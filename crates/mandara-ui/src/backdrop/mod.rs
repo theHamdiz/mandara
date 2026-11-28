@@ -102,6 +102,10 @@ const CUT: [usize; 2] = [6, 7];
 /// visibility below which it is not drawn, and the spectrum retry period.
 const RING_FRAME: Duration = Duration::from_millis(33);
 const RING_POLL: Duration = Duration::from_millis(250);
+/// Poll while a Niri backdrop paint waits for its canvas to configure.
+/// Without a deadline the primary host's wait would block forever on a
+/// static desktop and never pump the secondary socket.
+const BACKDROP_CONFIGURE_POLL: Duration = Duration::from_millis(50);
 const RING_EASE_RATE: f32 = 5.0;
 const RING_REST: f32 = 0.005;
 const RING_MAX_DT_S: f32 = 0.25;
@@ -1299,6 +1303,12 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         {
             r.sync_backdrop_canvases(&host);
         }
+        // A closed secondary canvas is retried after backoff; that deadline
+        // is in `next_wake`, but only `sync_backdrop_canvases` calls
+        // `ensure_canvas` again.
+        if r.backdrop.as_ref().is_some_and(|bd| bd.next_canvas_retry(Instant::now()).is_some_and(|d| d.is_zero())) {
+            r.sync_backdrop_canvases(&host);
+        }
         while let Ok(job) = jobs_rx.try_recv() {
             r.on_job(job, &mut host);
         }
@@ -1532,6 +1542,7 @@ impl Renderer {
         let assigned = scene.enabled && !out.name.is_empty() && assignment_any(&scene.displays, SurfaceKind::Wallpaper, &names);
         if !assigned {
             host.remove_canvas(id);
+            clear_niri_backdrop(&mut self.backdrop, &mut self.backdrop_pending, id);
             out.reset();
             out.geom = None;
             return Ok(());
@@ -1862,6 +1873,15 @@ impl Renderer {
         // A canvas the compositor closed is made again after a wait.
         if let Some(d) = host.next_canvas_retry(now) {
             at(d);
+        }
+        if let Some(bd) = self.backdrop.as_ref()
+            && let Some(d) = bd.next_canvas_retry(now)
+        {
+            at(d);
+        }
+        // Keep pumping the secondary socket while paints wait for Configure.
+        if !self.backdrop_pending.is_empty() {
+            at(BACKDROP_CONFIGURE_POLL);
         }
         for out in &self.outs {
             let animating = out.trans.is_some() || out.slots.iter().flatten().any(|s| matches!(s.cut_fade, CutFade::In(_) | CutFade::Out(_)));
