@@ -261,6 +261,16 @@ mandara msg brightness up 10           # down, set, status (laptop backlight thr
 mandara msg nightlight toggle          # on|off|auto, status, temperature <K>, schedule sun|fixed|always, preview <K> [s]
 ```
 
+`brightness status` also reports `soft_brightness`: whether the overlay is
+enabled (`enabled`), the single slider's requested level (`requested`), the
+hardware floor (`floor_percent`), the real hardware level (`hardware_level`),
+whether the current dimming is partly software-based (`software_dimming`) and
+the exact overlay opacity (`overlay_alpha`). Below the floor, hardware stays
+at the floor and the overlay supplies the rest; on a machine with no
+backlight, the whole range is software-based. Mandara's own lock screen is
+dimmed too (the alpha is passed to it when it starts). On KWin, Mandara uses
+Plasma's lock screen, which it cannot tint.
+
 `nightlight status` lists the screens it warms (`outputs`), the ones that
 refused (`held_by_another_app`), the night-light apps it found running
 (`held_by`) and, if its connection dropped, `error`.

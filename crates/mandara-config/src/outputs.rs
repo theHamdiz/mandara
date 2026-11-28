@@ -526,6 +526,15 @@ impl DisplayProfile {
     }
 }
 
+/// Software brightness: dim with a screen overlay below the hardware floor.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoftBrightness {
+    /// Use an overlay for the part of the brightness range the backlight
+    /// can't represent. Off by default: existing installs are unchanged.
+    pub enabled: bool,
+}
+
 /// Brightness of external monitors over DDC/CI.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -669,6 +678,8 @@ pub struct DisplaysConfig {
     /// Which outputs show each shell surface.
     pub surfaces: SurfaceAssignment,
     pub brightness: ExternalBrightness,
+    /// Software (overlay) dimming below the hardware brightness floor.
+    pub soft_brightness: SoftBrightness,
 }
 
 impl DisplaysConfig {
@@ -688,6 +699,7 @@ impl Default for DisplaysConfig {
             primary: None,
             surfaces: SurfaceAssignment::default(),
             brightness: ExternalBrightness::default(),
+            soft_brightness: SoftBrightness::default(),
         }
     }
 }
@@ -1236,6 +1248,9 @@ mod tests {
         assert_eq!(d.brightness.floor_percent(), 7);
         let loaded: DisplaysConfig = toml::from_str("revert_seconds = 0\n[brightness]\nmin_percent = 400\n").unwrap();
         assert!(loaded.revert_secs() >= defaults::MIN_REVERT_SECONDS && loaded.brightness.floor_percent() <= defaults::MAX_BRIGHTNESS_FLOOR_PERCENT);
+        assert!(!loaded.soft_brightness.enabled, "software dimming is opt-in");
+        let enabled: DisplaysConfig = toml::from_str("[soft_brightness]\nenabled = true\n").unwrap();
+        assert!(enabled.soft_brightness.enabled);
     }
 
     #[test]

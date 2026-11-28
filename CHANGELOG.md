@@ -6,6 +6,25 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The brightness slider now reaches into a software dimming range below the
+hardware floor.
+
+### New
+
+- **Software dimming below the hardware brightness floor.** Turn on *Studio →
+  Displays → Software dimming* and the one brightness slider keeps working
+  past the backlight's lowest step: hardware stays at the floor and a soft
+  overlay supplies the rest. It also works on machines with no backlight,
+  dims the lock screen, and shows a *Software dimming* note whenever the
+  range is overlay-based.
+
+### Improved
+
+- **Task progress tells PR hand-offs apart from user decisions.** A progress
+  task labelled `(waiting for PR)` now shows an "Awaiting PR" pill and a
+  steady accent light instead of the amber "Waiting" state, so finished work
+  waiting to be merged no longer reads as stalled.
+
 ### Fixed
 
 - **The console stays dark around login, restart and shutdown.** Mandara's

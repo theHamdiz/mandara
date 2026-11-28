@@ -187,7 +187,8 @@ and tick off tasks where they sit.
 - **Settings you can see.** Preview a change in Studio before making it
   part of your day. [Mandara Studio](docs/studio.md)
 - **Less app-hopping.** Lyrics, per-app sound, capture tools, a sorted
-  clipboard, night light and sound themes are close by. Drop files onto
+  clipboard, night light with software dimming below the hardware brightness
+  floor, and sound themes are close by. Drop files onto
   [floating shelves](docs/plugins.md#stash-floating-shelves), summon a drop zone
   with a shake, or install an app by dragging its package in. [More features](docs/more-features.md)
 - **A welcome of your own.** Matching lock and login screens, with your

@@ -74,8 +74,9 @@ const PREVIEW_SECONDS: &str = "4";
 /// section is drawn somewhere.
 const ARRANGEMENT_GROUP: &str = tk("Arrangement");
 const BRIGHTNESS_GROUP: &str = tk("External brightness");
+const SOFT_BRIGHTNESS_GROUP: &str = tk("Software dimming");
 const PROFILE_GROUPS: &[&str] = &[ARRANGEMENT_GROUP];
-const BRIGHTNESS_GROUPS: &[&str] = &[BRIGHTNESS_GROUP];
+const BRIGHTNESS_GROUPS: &[&str] = &[BRIGHTNESS_GROUP, SOFT_BRIGHTNESS_GROUP];
 
 /// Display picker under the canvas: equal cards, one per connected display.
 const MONITOR_GRID: CardGrid = CardGrid { min_w: 190.0, max_w: 300.0, gap: SPACE_10_PX };
@@ -1251,7 +1252,8 @@ impl StudioView {
             }
         };
         let rows = self.display_rows(BRIGHTNESS_GROUPS, cfg, p, cx);
-        page_section(section_head(t("Monitor brightness"), t("External monitors over DDC/CI, and how the brightness keys move them"), vec![], display.clone(), p), [body.into_any_element(), rows])
+        let soft_note = card(p).child(div().text_color(p.on_surface_variant.hsla()).child(t("Below the hardware floor, dimming is software-based")));
+        page_section(section_head(t("Monitor brightness"), t("External monitors over DDC/CI, and how the brightness keys move them"), vec![], display.clone(), p), [body.into_any_element(), soft_note.into_any_element(), rows])
     }
 
     // ── Night light ─────────────────────────────────────────────────────────

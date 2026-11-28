@@ -124,6 +124,8 @@ pub struct ShellView {
     panel_custom: bool,
     sidebar_custom: bool,
     groups: [SpringValue<Bounds<Pixels>>; 3],
+    /// Software-brightness overlay opacity, animated like the other surfaces.
+    soft_dim: SpringValue<f32>,
     pill_alpha: SpringValue<f32>,
     pill_radius: SpringValue<Pixels>,
     backdrop: SpringValue<Bounds<Pixels>>,
@@ -535,6 +537,7 @@ impl ShellView {
             panel_custom: false,
             sidebar_custom: false,
             groups: [SpringValue::new(zero, spring), SpringValue::new(zero, spring), SpringValue::new(zero, spring)],
+            soft_dim: SpringValue::new(0.0, spring),
             pill_alpha: SpringValue::new(0.0, spring),
             pill_radius: SpringValue::new(px(INITIAL_PILL_RADIUS_PX), spring),
             backdrop: SpringValue::new(zero, spring),
@@ -1146,6 +1149,7 @@ impl ShellView {
             }
         }
         animating |= self.backdrop.step(dt);
+        animating |= self.soft_dim.step(dt);
         animating |= self.pill_radius.step(dt);
         animating |= self.pill_alpha.step(dt);
         {
@@ -1458,6 +1462,7 @@ impl Render for ShellView {
         self.ensure_detached(window, cx);
         self.update_targets(&cfg);
         self.update_sides(&cfg);
+        self.soft_dim.set_target(crate::soft_brightness::alpha(cx).clamp(0.0, 1.0));
         // (After the targets: the notch has grown to hold its items.)
         let m = self.metrics;
         // (Before the panel: an open sidebar moves the panel.)
@@ -1625,9 +1630,14 @@ impl Render for ShellView {
             // hovered, and the occluding panels, chips and sidebar hide the
             // root's, so presses inside a panel never started the press grace
             // and a focus blip right after one closed it.
-            .child({
+            .children({
+                // Software dimming: a full-output tint below every shell UI
+                // element. It registers no input mask, so clicks still reach
+                // the windows underneath.
+                let dim = self.soft_dim.value().clamp(0.0, 1.0);
+                let tint = div().absolute().left_0().top_0().size_full().when(dim > 0.0, |el| el.bg(gpui::black().opacity(dim)));
                 let this = cx.entity().downgrade();
-                canvas(
+                let press = canvas(
                     |_, _, _| {},
                     move |_, _, window, _| {
                         let this = this.clone();
@@ -1640,7 +1650,8 @@ impl Render for ShellView {
                     },
                 )
                 .absolute()
-                .size_0()
+                .size_0();
+                [tint.into_any_element(), press.into_any_element()]
             })
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let sidebar_up = crate::state::config(cx).read(cx).get().sidebar_active() && (this.shell.read(cx).sidebar_visible_on(&this.monitor) || crate::state::config(cx).read(cx).get().sidebar.pinned());
