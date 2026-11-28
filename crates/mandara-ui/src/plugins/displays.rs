@@ -207,19 +207,40 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
                 return Err(t("No access to /dev/i2c-* (Studio → Displays explains how)").into());
             }
             let mut set = serde_json::Map::new();
+            let mut last_err: Option<String> = None;
             for m in ddc::monitors() {
-                set.insert(m.connector.clone(), json!(ddc::set_percent(&m.connector, percent, b.floor_percent())?));
+                match ddc::set_percent(&m.connector, percent, b.floor_percent()) {
+                    Ok(value) => {
+                        set.insert(m.connector.clone(), json!(value));
+                    }
+                    Err(err) => last_err = Some(err),
+                }
             }
             // `/dev/i2c-*` being open does not mean a monitor answered: only a
-            // successful write confirms external hardware brightness.
+            // successful write confirms external hardware brightness. One
+            // success still counts even when another monitor fails.
             let capable = !set.is_empty();
-            Ok((json!({ "brightness": set }), capable))
+            if !capable {
+                return Err(last_err.unwrap_or_else(|| t("No DDC/CI monitors answered").into()));
+            }
+            Ok((json!({ "brightness": set }), capable, last_err))
         })
         .await;
         cx.update(|cx| {
-            cx.default_global::<DdcCapable>().0 = result.as_ref().is_ok_and(|(_, capable)| *capable);
+            cx.default_global::<DdcCapable>().0 = result.as_ref().is_ok_and(|(_, capable, _)| *capable);
+            // soft_brightness::alpha reads DdcCapable; force a redraw so an
+            // overlay that was software-only clears once hardware confirms.
+            cx.refresh_windows();
         });
-        let _ = tx.send(result.map(|(value, _)| value.to_string())).await;
+        let reply = match result {
+            Ok((value, _, Some(err))) => {
+                tracing::warn!("DDC brightness: {err}");
+                Ok(value.to_string())
+            }
+            Ok((value, _, None)) => Ok(value.to_string()),
+            Err(err) => Err(err),
+        };
+        let _ = tx.send(reply).await;
     })
     .detach();
     Some(Output::Pending(rx))

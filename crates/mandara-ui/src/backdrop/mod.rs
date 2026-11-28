@@ -1228,6 +1228,8 @@ struct Renderer {
     events: async_channel::Sender<Event>,
     /// Niri Overview / between-workspace wallpaper copy (`place-within-backdrop`).
     backdrop: Option<Host>,
+    /// Wallpaper pixels waiting for the Niri backdrop canvas to configure.
+    backdrop_pending: HashMap<u32, Arc<tiny_skia::Pixmap>>,
 }
 
 fn key(parts: impl std::fmt::Debug) -> u64 {
@@ -1267,6 +1269,7 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         // the interactive wallpaper stays out of `place-within-backdrop` so
         // desktop clicks work (#239), and this passive surface fills the grey.
         backdrop: niri_backdrop_host(),
+        backdrop_pending: HashMap::new(),
     };
     loop {
         let mut new_scene = false;
@@ -1318,14 +1321,10 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         // (and follows a right-drag on the menu): sleep on until something
         // else happens (or a press arrives).
         while !host.wait(deadline.map(|d| d.saturating_duration_since(Instant::now())), &waker)? {
-            if let Some(bd) = r.backdrop.as_mut() {
-                let _ = bd.dispatch_pending();
-            }
+            r.pump_backdrop();
             r.report_drag(&mut host, &events);
         }
-        if let Some(bd) = r.backdrop.as_mut() {
-            let _ = bd.dispatch_pending();
-        }
+        r.pump_backdrop();
     }
 }
 
@@ -1470,11 +1469,21 @@ impl Renderer {
     /// wallpaper's outputs (same `wl_output` globals).
     fn sync_backdrop_canvases(&mut self, main: &Host) {
         let Some(bd) = self.backdrop.as_mut() else { return };
-        let _ = bd.dispatch_pending();
+        let _ = bd.pump();
         for info in main.outputs() {
             bd.ensure_canvas(info.id, None);
         }
-        let _ = bd.dispatch_pending();
+        let _ = bd.pump();
+        flush_backdrop_pending_hosts(bd, &mut self.backdrop_pending);
+    }
+
+    /// Reads the Niri backdrop socket and paints any wallpaper that was
+    /// waiting for its canvas to configure.
+    fn pump_backdrop(&mut self) {
+        let Some(bd) = self.backdrop.as_mut() else { return };
+        let _ = bd.pump();
+        let _ = bd.take_changed();
+        flush_backdrop_pending_hosts(bd, &mut self.backdrop_pending);
     }
 
     fn step(&mut self, host: &mut Host, now: Instant) {
@@ -1559,7 +1568,7 @@ impl Renderer {
             out.widgets.remove_all(host, id);
             out.reset();
             host.set_base(id, None); // no wallpaper: stay clear for other daemons
-            clear_niri_backdrop(&mut self.backdrop, id);
+            clear_niri_backdrop(&mut self.backdrop, &mut self.backdrop_pending, id);
             host.commit(id, false)?;
             return Ok(());
         };
@@ -1583,7 +1592,7 @@ impl Renderer {
             let ring_bands = Vec::new();
             let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
             let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
-            settle_pending(host, &mut self.outs[i], scene, self.alpha, &mut cx, &self.events, &mut self.backdrop)?;
+            settle_pending(host, &mut self.outs[i], scene, self.alpha, &mut cx, &self.events, &mut self.backdrop, &mut self.backdrop_pending)?;
         }
         let out = &mut self.outs[i];
         // Depth masks of the shown slots.
@@ -1648,7 +1657,7 @@ impl Renderer {
         let ring_bands = Vec::new();
         let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
         let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
-        match show(host, &mut self.outs[i], p.want, p.bg, p.cut, scene, self.alpha, &mut cx, plan, &self.events, &mut self.backdrop) {
+        match show(host, &mut self.outs[i], p.want, p.bg, p.cut, scene, self.alpha, &mut cx, plan, &self.events, &mut self.backdrop, &mut self.backdrop_pending) {
             Ok(()) if reply == overlay::Reply::Done => self.outs[i].swapped = Some(serial),
             Ok(()) => {}
             Err(err) => {
@@ -1711,7 +1720,7 @@ impl Renderer {
                 let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
                 let kind = self.outs[i].play_transition.take().unwrap_or(scene.wallpaper.transition);
                 self.outs[i].last_transition = Some(kind);
-                if let Err(err) = show(host, &mut self.outs[i], want, bg, cut, scene, self.alpha, &mut cx, Plan::Auto { prepared, kind }, &self.events, &mut self.backdrop) {
+                if let Err(err) = show(host, &mut self.outs[i], want, bg, cut, scene, self.alpha, &mut cx, Plan::Auto { prepared, kind }, &self.events, &mut self.backdrop, &mut self.backdrop_pending) {
                     tracing::warn!("wallpaper on {}: {err:#}", self.outs[i].name);
                 }
             }
@@ -2017,29 +2026,58 @@ fn paint_overview_root(host: &mut Host, id: u32, pixmap: &tiny_skia::Pixmap, fal
     }
 }
 
-/// Fills Niri's Overview / between-workspace backdrop with the same
-/// wallpaper pixels. No-op when the secondary host is absent or not ready.
-fn paint_niri_backdrop(backdrop: &mut Option<Host>, id: u32, pixmap: &tiny_skia::Pixmap) {
-    let Some(bd) = backdrop.as_mut() else { return };
-    let _ = bd.dispatch_pending();
-    bd.ensure_canvas(id, None);
-    if !bd.outputs().iter().any(|o| o.id == id && o.logical.is_some()) {
+/// Queues wallpaper pixels for Niri's Overview / between-workspace backdrop
+/// and paints them as soon as that canvas is configured.
+fn paint_niri_backdrop(
+    backdrop: &mut Option<Host>,
+    pending: &mut HashMap<u32, Arc<tiny_skia::Pixmap>>,
+    id: u32,
+    pixmap: &tiny_skia::Pixmap,
+) {
+    if backdrop.is_none() {
         return;
     }
-    paint_overview_root(bd, id, pixmap, None);
-    if let Err(err) = bd.commit(id, false) {
-        tracing::warn!("niri wallpaper backdrop: {err:#}");
+    pending.insert(id, Arc::new(pixmap.clone()));
+    if let Some(bd) = backdrop.as_mut() {
+        let _ = bd.pump();
+        bd.ensure_canvas(id, None);
+        let _ = bd.pump();
+        flush_backdrop_pending_hosts(bd, pending);
     }
 }
 
-fn clear_niri_backdrop(backdrop: &mut Option<Host>, id: u32) {
+fn clear_niri_backdrop(
+    backdrop: &mut Option<Host>,
+    pending: &mut HashMap<u32, Arc<tiny_skia::Pixmap>>,
+    id: u32,
+) {
+    pending.remove(&id);
     let Some(bd) = backdrop.as_mut() else { return };
     bd.set_base(id, None);
     let _ = bd.commit(id, false);
 }
 
+/// Paints any queued Niri backdrop wallpaper whose canvas is ready.
+fn flush_backdrop_pending_hosts(bd: &mut Host, pending: &mut HashMap<u32, Arc<tiny_skia::Pixmap>>) {
+    let ready: Vec<u32> = bd.outputs().into_iter().filter(|o| o.logical.is_some()).map(|o| o.id).collect();
+    let jobs: Vec<(u32, Arc<tiny_skia::Pixmap>)> = pending
+        .iter()
+        .filter(|(id, _)| ready.contains(id))
+        .map(|(id, pm)| (*id, Arc::clone(pm)))
+        .collect();
+    for (id, pixmap) in jobs {
+        paint_overview_root(bd, id, &pixmap, None);
+        if let Err(err) = bd.commit(id, false) {
+            tracing::warn!("niri wallpaper backdrop: {err:#}");
+            continue;
+        }
+        pending.remove(&id);
+    }
+}
+
 /// Shows the change waiting for its transition surface now, and closes
 /// that surface.
+#[allow(clippy::too_many_arguments)]
 fn settle_pending(
     host: &mut Host,
     out: &mut Out,
@@ -2048,10 +2086,11 @@ fn settle_pending(
     cx: &mut BakeCx<'_>,
     events: &async_channel::Sender<Event>,
     backdrop: &mut Option<Host>,
+    backdrop_pending: &mut HashMap<u32, Arc<tiny_skia::Pixmap>>,
 ) -> anyhow::Result<()> {
     let Some(p) = out.pending.take() else { return Ok(()) };
     let _ = events.send_blocking(Event::OverlayCancel(out.id, p.serial));
-    show(host, out, p.want, p.bg, p.cut, scene, alpha, cx, Plan::Cut, events, backdrop)
+    show(host, out, p.want, p.bg, p.cut, scene, alpha, cx, Plan::Cut, events, backdrop, backdrop_pending)
 }
 
 /// Puts a freshly loaded wallpaper on screen (starting its transition).
@@ -2068,10 +2107,11 @@ fn show(
     plan: Plan,
     events: &async_channel::Sender<Event>,
     backdrop: &mut Option<Host>,
+    backdrop_pending: &mut HashMap<u32, Arc<tiny_skia::Pixmap>>,
 ) -> anyhow::Result<()> {
     let id = out.id;
     // A change still playing on a transition surface lands first.
-    settle_pending(host, out, scene, alpha, cx, events, backdrop)?;
+    settle_pending(host, out, scene, alpha, cx, events, backdrop, backdrop_pending)?;
     // An interrupted transition ends where it is. If its wallpaper cannot
     // get its own pixels back right now, its plane still holds a baked
     // desktop that must not become the outgoing one: cut to the new one.
@@ -2136,9 +2176,9 @@ fn show(
     } else {
         paint_overview_root(host, id, &pixmap, hyprland_opaque_root());
     }
-    // Niri's Overview backdrop is a separate surface: keep it filled even
-    // when the interactive root stays transparent for a live scene.
-    paint_niri_backdrop(backdrop, id, &pixmap);
+    // Niri's Overview / between-workspace backdrop is a separate surface:
+    // keep it filled even when the interactive root stays transparent.
+    paint_niri_backdrop(backdrop, backdrop_pending, id, &pixmap);
     // A transition shows the whole incoming desktop on the incoming plane
     // (module docs); the wallpaper's own pixels wait for its end.
     let mut baked = None;

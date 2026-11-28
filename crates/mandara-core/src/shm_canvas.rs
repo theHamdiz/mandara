@@ -1368,11 +1368,36 @@ impl Host {
         self.conn.flush().context("Wayland flush")
     }
 
-    /// Dispatches pending events without sleeping. Used by a secondary
-    /// wallpaper connection (Niri's Overview backdrop) that shares the
-    /// primary host's wake loop.
-    pub fn dispatch_pending(&mut self) -> Result<()> {
-        self.queue.dispatch_pending(&mut self.state).context("Wayland dispatch")?;
+    /// Reads and dispatches any ready events without sleeping. Used by a
+    /// secondary wallpaper connection (Niri's Overview backdrop) that shares
+    /// the primary host's wake loop. `dispatch_pending` alone never drains
+    /// the socket, so Configure events would otherwise never arrive.
+    pub fn pump(&mut self) -> Result<()> {
+        let mut dispatched = self.queue.dispatch_pending(&mut self.state).context("Wayland dispatch")?;
+        self.conn.flush().context("Wayland flush")?;
+        let Some(guard) = self.queue.prepare_read() else {
+            let _ = self.queue.dispatch_pending(&mut self.state).context("Wayland dispatch")?;
+            return Ok(());
+        };
+        let fd = guard.connection_fd();
+        let mut fds = [rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN)];
+        let ts = rustix::event::Timespec { tv_sec: 0, tv_nsec: 0 };
+        match rustix::event::poll(&mut fds, Some(&ts)) {
+            Ok(_) => {}
+            Err(rustix::io::Errno::INTR) => {}
+            Err(err) => return Err(err).context("poll"),
+        }
+        if !fds[0].revents().is_empty() {
+            if let Err(err) = guard.read()
+                && !matches!(err, wayland_client::backend::WaylandError::Io(ref e) if e.kind() == std::io::ErrorKind::WouldBlock)
+            {
+                return Err(err).context("reading Wayland events");
+            }
+        } else {
+            drop(guard);
+        }
+        dispatched += self.queue.dispatch_pending(&mut self.state).context("Wayland dispatch")?;
+        let _ = dispatched;
         self.conn.flush().context("Wayland flush")?;
         Ok(())
     }
