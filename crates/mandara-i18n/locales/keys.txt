@@ -4891,6 +4891,7 @@ NixOS: how many of the newest generations a clean-up keeps (the running and boot
 No API key saved for this server
 No AUR helper is installed (paru, yay, pikaur, Aura, trizen or Shelly)
 No Bluetooth adapter
+No DDC/CI monitors answered
 No Docker or Podman socket found
 No Flatpak apps found
 No GPU

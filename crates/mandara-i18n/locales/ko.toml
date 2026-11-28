@@ -3195,6 +3195,7 @@
 "No Wayland display" = "Wayland 디스플레이 없음"
 "No Wi-Fi device" = "Wi-Fi 장치 없음"
 "No access beyond its own window" = "자체 창 외에는 접근 권한 없음"
+"No DDC/CI monitors answered" = "응답한 DDC/CI 모니터가 없습니다"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "/dev/i2c-*에 접근할 수 없습니다(Studio → 디스플레이에서 방법 안내)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "/dev/i2c-*에 접근할 수 없습니다. {group} 그룹에 자신을 추가한 뒤 다시 로그인하세요"
 "No access to the engine" = "엔진에 접근할 수 없습니다"

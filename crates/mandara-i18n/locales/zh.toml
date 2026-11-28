@@ -3253,6 +3253,7 @@
 "No VPN named \"{name}\"" = "没有名为“{name}”的 VPN"
 "No VPNs yet" = "尚无 VPN"
 "No Wayland display" = "没有 Wayland 显示"
+"No DDC/CI monitors answered" = "没有 DDC/CI 显示器应答"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "无法访问 /dev/i2c-*（Studio → 显示器 中有说明）"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "无法访问 /dev/i2c-*：请将自己加入 {group} 组并重新登录"
 "No boot entry chosen" = "未选择启动项"

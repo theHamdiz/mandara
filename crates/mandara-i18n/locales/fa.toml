@@ -3195,6 +3195,7 @@
 "No Wayland display" = "نمایشگر Wayland وجود ندارد"
 "No Wi-Fi device" = "دستگاه Wi-Fi وجود ندارد"
 "No access beyond its own window" = "بدون دسترسی فراتر از پنجرهٔ خود"
+"No DDC/CI monitors answered" = "هیچ نمایشگر DDC/CI پاسخ نداد"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "دسترسی به /dev/i2c-* وجود ندارد (استودیو ← نمایشگرها روش آن را توضیح می‌دهد)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "دسترسی به /dev/i2c-* وجود ندارد: خود را به گروه {group} اضافه کنید و دوباره وارد شوید"
 "No access to the engine" = "دسترسی به موتور وجود ندارد"

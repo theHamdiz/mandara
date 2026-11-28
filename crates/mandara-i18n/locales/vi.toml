@@ -3175,6 +3175,7 @@
 "No VPN named \"{name}\"" = "Không có VPN tên \"{name}\""
 "No VPNs yet" = "Chưa có VPN"
 "No Wayland display" = "Không có phiên Wayland"
+"No DDC/CI monitors answered" = "Không có màn hình DDC/CI nào trả lời"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "Không vào được /dev/i2c-* (Studio → Màn hình có cách làm)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "Không vào được /dev/i2c-*: thêm bạn vào nhóm {group} rồi đăng nhập lại"
 "No boot entry chosen" = "Chưa chọn mục khởi động"

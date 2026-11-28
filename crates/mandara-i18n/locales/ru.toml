@@ -3182,6 +3182,7 @@
 "No VPN named \"{name}\"" = "Нет VPN с именем «{name}»"
 "No VPNs yet" = "VPN пока нет"
 "No Wayland display" = "Нет дисплея Wayland"
+"No DDC/CI monitors answered" = "Ни один монитор DDC/CI не ответил"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "Нет доступа к /dev/i2c-* (как это исправить, объясняется в Studio → Дисплеи)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "Нет доступа к /dev/i2c-*: добавьте себя в группу {group} и войдите снова"
 "No boot entry chosen" = "Загрузочная запись не выбрана"

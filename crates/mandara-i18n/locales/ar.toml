@@ -3189,6 +3189,7 @@
 "No VPN named \"{name}\"" = "لا توجد VPN باسم «{name}»"
 "No VPNs yet" = "لا توجد شبكات VPN بعد"
 "No Wayland display" = "لا توجد شاشة Wayland"
+"No DDC/CI monitors answered" = "لم يستجب أي شاشة عبر DDC/CI"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "لا وصول إلى /dev/i2c-* (الستوديو ← الشاشات يشرح الطريقة)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "لا وصول إلى /dev/i2c-*: أضف نفسك إلى مجموعة {group} وسجّل الدخول مجددًا"
 "No boot entry chosen" = "لم يُختر مدخل إقلاع"

@@ -3182,6 +3182,7 @@
 "No VPN named \"{name}\"" = "Kein VPN namens „{name}“"
 "No VPNs yet" = "Noch keine VPNs"
 "No Wayland display" = "Kein Wayland-Display"
+"No DDC/CI monitors answered" = "Kein DDC/CI-Monitor hat geantwortet"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "Kein Zugriff auf /dev/i2c-* (Studio → Bildschirme erklärt, wie)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "Kein Zugriff auf /dev/i2c-*: füge dich der Gruppe {group} hinzu und melde dich erneut an"
 "No boot entry chosen" = "Kein Booteintrag gewählt"

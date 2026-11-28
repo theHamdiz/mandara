@@ -3175,6 +3175,7 @@
 "No VPN named \"{name}\"" = "Hakuna VPN iitwayo \"{name}\""
 "No VPNs yet" = "Bado hakuna VPN"
 "No Wayland display" = "Hakuna kionyesho cha Wayland"
+"No DDC/CI monitors answered" = "Hakuna kiona DDC/CI kilichojibu"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "Hakuna ufikiaji wa /dev/i2c-* (Studio → Vionyesho inaeleza jinsi)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "Hakuna ufikiaji wa /dev/i2c-*: jiongeze kwenye kundi la {group} na uingie tena"
 "No boot entry chosen" = "Hakuna ingizo la kuwasha lililochaguliwa"

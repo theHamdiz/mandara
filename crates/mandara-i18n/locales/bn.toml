@@ -3195,6 +3195,7 @@
 "No Wayland display" = "কোনো Wayland ডিসপ্লে নেই"
 "No Wi-Fi device" = "কোনো ওয়াই-ফাই ডিভাইস নেই"
 "No access beyond its own window" = "নিজের উইন্ডোর বাইরে কোনো অ্যাক্সেস নেই"
+"No DDC/CI monitors answered" = "কোনো DDC/CI মনিটর সাড়া দেয়নি"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "/dev/i2c-*-এ অ্যাক্সেস নেই (স্টুডিও → ডিসপ্লে-তে উপায় বলা আছে)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "/dev/i2c-*-এ অ্যাক্সেস নেই: নিজেকে {group} গ্রুপে যোগ করে আবার লগ ইন করুন"
 "No access to the engine" = "ইঞ্জিনে অ্যাক্সেস নেই"

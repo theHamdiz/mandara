@@ -3175,6 +3175,7 @@
 "No VPN named \"{name}\"" = "\"{name}\" పేరున్న VPN లేదు"
 "No VPNs yet" = "ఇంకా VPNలు లేవు"
 "No Wayland display" = "Wayland డిస్‌ప్లే లేదు"
+"No DDC/CI monitors answered" = "ఏ DDC/CI మానిటర్ స్పందించలేదు"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "/dev/i2c-*కు అందుబాటు లేదు (Studio → డిస్‌ప్లేలు వివరిస్తాయి)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "/dev/i2c-*కు అందుబాటు లేదు: {group} సమూహంలో చేరి మళ్ళీ లాగిన్ అవ్వండి"
 "No boot entry chosen" = "బూట్ అంశం ఎంచుకోలేదు"

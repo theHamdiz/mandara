@@ -3194,6 +3194,7 @@
 "No Wayland display" = "Tidak ada layar Wayland"
 "No Wi-Fi device" = "Tidak ada perangkat Wi-Fi"
 "No access beyond its own window" = "Tanpa akses selain jendelanya sendiri"
+"No DDC/CI monitors answered" = "Tidak ada monitor DDC/CI yang menjawab"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "Tidak ada akses ke /dev/i2c-* (Studio → Layar menjelaskan caranya)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "Tidak ada akses ke /dev/i2c-*: tambahkan diri Anda ke grup {group} lalu masuk lagi"
 "No access to the engine" = "Tidak ada akses ke mesin"

@@ -3183,6 +3183,7 @@
 "No VPN named \"{name}\"" = "\"{name}\" adlı VPN yok"
 "No VPNs yet" = "Henüz VPN yok"
 "No Wayland display" = "Wayland ekranı yok"
+"No DDC/CI monitors answered" = "Hiçbir DDC/CI monitör yanıt vermedi"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "/dev/i2c-* erişimi yok (Studio → Ekranlar nasıl yapılacağını açıklar)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "/dev/i2c-* erişimi yok: kendinizi {group} grubuna ekleyin ve yeniden oturum açın"
 "No boot entry chosen" = "Önyükleme girdisi seçilmedi"
