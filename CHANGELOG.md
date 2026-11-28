@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.41.2 — 2026-11-28
+
 The brightness slider now reaches into a software dimming range below the
 hardware floor, and Niri workspace scrolling shows the wallpaper again
 instead of a grey backdrop.
