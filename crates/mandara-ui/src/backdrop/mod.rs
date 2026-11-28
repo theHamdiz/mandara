@@ -1226,6 +1226,8 @@ struct Renderer {
     videos: video::Videos,
     video_states: HashMap<u32, video::OutVideo>,
     events: async_channel::Sender<Event>,
+    /// Niri Overview / between-workspace wallpaper copy (`place-within-backdrop`).
+    backdrop: Option<Host>,
 }
 
 fn key(parts: impl std::fmt::Debug) -> u64 {
@@ -1261,6 +1263,10 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         videos: video::Videos::default(),
         video_states: HashMap::new(),
         events: events.clone(),
+        // Niri's Overview / between-workspace backdrop needs its own copy:
+        // the interactive wallpaper stays out of `place-within-backdrop` so
+        // desktop clicks work (#239), and this passive surface fills the grey.
+        backdrop: niri_backdrop_host(),
     };
     loop {
         let mut new_scene = false;
@@ -1283,6 +1289,12 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         }
         if host.take_changed() {
             r.sync_outputs(&host, &events);
+            r.sync_backdrop_canvases(&host);
+        }
+        if let Some(bd) = r.backdrop.as_mut()
+            && bd.take_changed()
+        {
+            r.sync_backdrop_canvases(&host);
         }
         while let Ok(job) = jobs_rx.try_recv() {
             r.on_job(job, &mut host);
@@ -1298,12 +1310,40 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         r.report_presses(&mut host, &events);
         r.report_drag(&mut host, &events);
         host.release_idle();
+        if let Some(bd) = r.backdrop.as_mut() {
+            bd.release_idle();
+        }
         let deadline = r.next_wake(&host, Instant::now()).map(|d| Instant::now() + d);
         // Pointer motion over the desktop only moves the stored position
         // (and follows a right-drag on the menu): sleep on until something
         // else happens (or a press arrives).
         while !host.wait(deadline.map(|d| d.saturating_duration_since(Instant::now())), &waker)? {
+            if let Some(bd) = r.backdrop.as_mut() {
+                let _ = bd.dispatch_pending();
+            }
             r.report_drag(&mut host, &events);
+        }
+        if let Some(bd) = r.backdrop.as_mut() {
+            let _ = bd.dispatch_pending();
+        }
+    }
+}
+
+/// Second Wayland connection for Niri's Overview / between-workspace
+/// backdrop wallpaper. `None` on every other compositor, or when the
+/// connection fails (the interactive wallpaper still runs).
+fn niri_backdrop_host() -> Option<Host> {
+    if mandara_compositor::detected() != Some(mandara_compositor::CompositorKind::Niri) {
+        return None;
+    }
+    match Host::connect_with(CanvasLayer::Background, mandara_core::SurfaceRole::WallpaperBackdrop.namespace(), false) {
+        Ok(host) => {
+            tracing::info!("wallpaper: Niri overview backdrop surface");
+            Some(host)
+        }
+        Err(err) => {
+            tracing::warn!("wallpaper: Niri overview backdrop unavailable ({err:#})");
+            None
         }
     }
 }
@@ -1426,6 +1466,17 @@ impl Renderer {
         }
     }
 
+    /// Keeps the Niri backdrop host's canvases aligned with the interactive
+    /// wallpaper's outputs (same `wl_output` globals).
+    fn sync_backdrop_canvases(&mut self, main: &Host) {
+        let Some(bd) = self.backdrop.as_mut() else { return };
+        let _ = bd.dispatch_pending();
+        for info in main.outputs() {
+            bd.ensure_canvas(info.id, None);
+        }
+        let _ = bd.dispatch_pending();
+    }
+
     fn step(&mut self, host: &mut Host, now: Instant) {
         let Some(scene) = self.scene.clone() else { return };
         for i in 0..self.outs.len() {
@@ -1508,6 +1559,7 @@ impl Renderer {
             out.widgets.remove_all(host, id);
             out.reset();
             host.set_base(id, None); // no wallpaper: stay clear for other daemons
+            clear_niri_backdrop(&mut self.backdrop, id);
             host.commit(id, false)?;
             return Ok(());
         };
@@ -1531,7 +1583,7 @@ impl Renderer {
             let ring_bands = Vec::new();
             let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
             let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
-            settle_pending(host, &mut self.outs[i], scene, self.alpha, &mut cx, &self.events)?;
+            settle_pending(host, &mut self.outs[i], scene, self.alpha, &mut cx, &self.events, &mut self.backdrop)?;
         }
         let out = &mut self.outs[i];
         // Depth masks of the shown slots.
@@ -1584,11 +1636,11 @@ impl Renderer {
     /// now) or could not open (`Failed`: the planes fade to it).
     fn on_overlay(&mut self, out: u32, serial: u64, reply: overlay::Reply, host: &mut Host) {
         let Some(scene) = self.scene.as_ref() else { return };
-        let Some(o) = self.outs.iter_mut().find(|o| o.id == out) else { return };
-        if o.pending.as_ref().is_none_or(|p| p.serial != serial) {
+        let Some(i) = self.outs.iter().position(|o| o.id == out) else { return };
+        if self.outs[i].pending.as_ref().is_none_or(|p| p.serial != serial) {
             return;
         }
-        let Some(p) = o.pending.take() else { return };
+        let Some(p) = self.outs[i].pending.take() else { return };
         let plan = match reply {
             overlay::Reply::Done => Plan::Cut,
             overlay::Reply::Failed => Plan::Fade,
@@ -1596,11 +1648,11 @@ impl Renderer {
         let ring_bands = Vec::new();
         let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
         let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
-        match show(host, o, p.want, p.bg, p.cut, scene, self.alpha, &mut cx, plan, &self.events) {
-            Ok(()) if reply == overlay::Reply::Done => o.swapped = Some(serial),
+        match show(host, &mut self.outs[i], p.want, p.bg, p.cut, scene, self.alpha, &mut cx, plan, &self.events, &mut self.backdrop) {
+            Ok(()) if reply == overlay::Reply::Done => self.outs[i].swapped = Some(serial),
             Ok(()) => {}
             Err(err) => {
-                tracing::warn!("wallpaper on {}: {err:#}", o.name);
+                tracing::warn!("wallpaper on {}: {err:#}", self.outs[i].name);
                 // The surface must not stay over planes that couldn't change.
                 let _ = self.events.send_blocking(Event::OverlayCancel(out, serial));
             }
@@ -1632,35 +1684,35 @@ impl Renderer {
     fn on_job(&mut self, job: Job, host: &mut Host) {
         match job {
             Job::Loaded { out, serial, want, result } => {
-                let Some(o) = self.outs.iter_mut().find(|o| o.id == out) else { return };
-                if o.loading.as_ref().is_none_or(|(g, _)| *g != serial) {
+                let Some(i) = self.outs.iter().position(|o| o.id == out) else { return };
+                if self.outs[i].loading.as_ref().is_none_or(|(g, _)| *g != serial) {
                     return;
                 }
-                o.loading = None;
+                self.outs[i].loading = None;
                 let (bg, cut, prepared) = match result {
                     Ok(v) => v,
                     Err(err) => {
                         tracing::warn!("wallpaper: {err} (trying again in {} s)", LOAD_RETRY.as_secs());
-                        o.failed = Some((want, Instant::now()));
-                        o.play_transition = None;
+                        self.outs[i].failed = Some((want, Instant::now()));
+                        self.outs[i].play_transition = None;
                         return;
                     }
                 };
-                if o.geom.is_none_or(|g| g.physical != want.size) {
-                    o.play_transition = None;
+                if self.outs[i].geom.is_none_or(|g| g.physical != want.size) {
+                    self.outs[i].play_transition = None;
                     return;
                 }
                 let Some(scene) = self.scene.as_ref() else {
-                    o.play_transition = None;
+                    self.outs[i].play_transition = None;
                     return;
                 };
                 let ring_bands = self.tap.as_ref().filter(|t| t.is_active()).map(|t| t.bands().to_vec()).unwrap_or_default();
                 let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
                 let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
-                let kind = o.play_transition.take().unwrap_or(scene.wallpaper.transition);
-                o.last_transition = Some(kind);
-                if let Err(err) = show(host, o, want, bg, cut, scene, self.alpha, &mut cx, Plan::Auto { prepared, kind }, &self.events) {
-                    tracing::warn!("wallpaper on {}: {err:#}", o.name);
+                let kind = self.outs[i].play_transition.take().unwrap_or(scene.wallpaper.transition);
+                self.outs[i].last_transition = Some(kind);
+                if let Err(err) = show(host, &mut self.outs[i], want, bg, cut, scene, self.alpha, &mut cx, Plan::Auto { prepared, kind }, &self.events, &mut self.backdrop) {
+                    tracing::warn!("wallpaper on {}: {err:#}", self.outs[i].name);
                 }
             }
             Job::Cut { out, want, key, result } => {
@@ -1965,20 +2017,61 @@ fn paint_overview_root(host: &mut Host, id: u32, pixmap: &tiny_skia::Pixmap, fal
     }
 }
 
+/// Fills Niri's Overview / between-workspace backdrop with the same
+/// wallpaper pixels. No-op when the secondary host is absent or not ready.
+fn paint_niri_backdrop(backdrop: &mut Option<Host>, id: u32, pixmap: &tiny_skia::Pixmap) {
+    let Some(bd) = backdrop.as_mut() else { return };
+    let _ = bd.dispatch_pending();
+    bd.ensure_canvas(id, None);
+    if !bd.outputs().iter().any(|o| o.id == id && o.logical.is_some()) {
+        return;
+    }
+    paint_overview_root(bd, id, pixmap, None);
+    if let Err(err) = bd.commit(id, false) {
+        tracing::warn!("niri wallpaper backdrop: {err:#}");
+    }
+}
+
+fn clear_niri_backdrop(backdrop: &mut Option<Host>, id: u32) {
+    let Some(bd) = backdrop.as_mut() else { return };
+    bd.set_base(id, None);
+    let _ = bd.commit(id, false);
+}
+
 /// Shows the change waiting for its transition surface now, and closes
 /// that surface.
-fn settle_pending(host: &mut Host, out: &mut Out, scene: &Scene, alpha: bool, cx: &mut BakeCx<'_>, events: &async_channel::Sender<Event>) -> anyhow::Result<()> {
+fn settle_pending(
+    host: &mut Host,
+    out: &mut Out,
+    scene: &Scene,
+    alpha: bool,
+    cx: &mut BakeCx<'_>,
+    events: &async_channel::Sender<Event>,
+    backdrop: &mut Option<Host>,
+) -> anyhow::Result<()> {
     let Some(p) = out.pending.take() else { return Ok(()) };
     let _ = events.send_blocking(Event::OverlayCancel(out.id, p.serial));
-    show(host, out, p.want, p.bg, p.cut, scene, alpha, cx, Plan::Cut, events)
+    show(host, out, p.want, p.bg, p.cut, scene, alpha, cx, Plan::Cut, events, backdrop)
 }
 
 /// Puts a freshly loaded wallpaper on screen (starting its transition).
 #[allow(clippy::too_many_arguments)]
-fn show(host: &mut Host, out: &mut Out, want: Want, bg: paint::Background, cut: Option<(CutSource, CutKey)>, scene: &Scene, alpha: bool, cx: &mut BakeCx<'_>, plan: Plan, events: &async_channel::Sender<Event>) -> anyhow::Result<()> {
+fn show(
+    host: &mut Host,
+    out: &mut Out,
+    want: Want,
+    bg: paint::Background,
+    cut: Option<(CutSource, CutKey)>,
+    scene: &Scene,
+    alpha: bool,
+    cx: &mut BakeCx<'_>,
+    plan: Plan,
+    events: &async_channel::Sender<Event>,
+    backdrop: &mut Option<Host>,
+) -> anyhow::Result<()> {
     let id = out.id;
     // A change still playing on a transition surface lands first.
-    settle_pending(host, out, scene, alpha, cx, events)?;
+    settle_pending(host, out, scene, alpha, cx, events, backdrop)?;
     // An interrupted transition ends where it is. If its wallpaper cannot
     // get its own pixels back right now, its plane still holds a baked
     // desktop that must not become the outgoing one: cut to the new one.
@@ -2043,6 +2136,9 @@ fn show(host: &mut Host, out: &mut Out, want: Want, bg: paint::Background, cut: 
     } else {
         paint_overview_root(host, id, &pixmap, hyprland_opaque_root());
     }
+    // Niri's Overview backdrop is a separate surface: keep it filled even
+    // when the interactive root stays transparent for a live scene.
+    paint_niri_backdrop(backdrop, id, &pixmap);
     // A transition shows the whole incoming desktop on the incoming plane
     // (module docs); the wallpaper's own pixels wait for its end.
     let mut baked = None;

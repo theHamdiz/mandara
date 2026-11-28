@@ -70,11 +70,29 @@ impl Kiosk {
 
     /// The kiosk a greetd command runs, looking through the handoff wrapper.
     /// `None` when no known compositor appears in the command.
+    ///
+    /// Environment prefixes (`env KEY=VAL …`) are skipped so a path segment
+    /// like `XDG_CONFIG_HOME=/etc/niri` is never mistaken for Niri itself.
     pub fn in_command(command: &str) -> Option<Kiosk> {
         let command = command.trim();
         let handoff = format!("{INSTALLED_EXE} greeter handoff -- ");
         let inner = command.strip_prefix(&handoff).unwrap_or(command);
-        inner.split_whitespace().find_map(|word| {
+        let mut words = inner.split_whitespace().peekable();
+        while let Some(word) = words.peek().copied() {
+            if word == "env" {
+                words.next();
+                while words.peek().is_some_and(|w| w.contains('=')) {
+                    words.next();
+                }
+                continue;
+            }
+            if word.contains('=') {
+                words.next();
+                continue;
+            }
+            break;
+        }
+        words.find_map(|word| {
             let base = word.rsplit('/').next().unwrap_or(word);
             Kiosk::parse(base)
         })
@@ -803,6 +821,12 @@ mod tests {
         assert_eq!(Kiosk::in_command("cage -s -- mandara greeter"), Some(Kiosk::Cage));
         assert_eq!(Kiosk::in_command("Hyprland --config /etc/x.lua"), Some(Kiosk::Hyprland));
         assert_eq!(Kiosk::in_command("some-other-greeter"), None);
+        // An env assignment must not be read as the compositor: `/etc/niri`
+        // is a config path, not Niri itself.
+        assert_eq!(
+            Kiosk::in_command("env XDG_CONFIG_HOME=/etc/niri cage -s -m last -- /usr/local/lib/mandara/mandara-greeter greeter"),
+            Some(Kiosk::Cage)
+        );
         assert!(Kiosk::Cage.config_file().is_none());
         // The login screen shows on one monitor, and an update moves older
         // installs (stretched across every monitor) onto that command.

@@ -196,9 +196,9 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
         return None;
     }
     cx.default_global::<DdcLevel>().0 = Some(level);
-    // The request is queued, not confirmed: only a successful DDC access makes
-    // external monitors count as hardware for software dimming.
-    cx.default_global::<DdcCapable>().0 = false;
+    // Keep any earlier confirmed capability while the write is in flight: a
+    // brief `false` here would treat a known DDC monitor as software-only and
+    // flash the overlay for the duration of the job.
     let percent = (level * PERCENT) as f64;
     let (tx, rx) = async_channel::bounded(1);
     cx.spawn(async move |cx| {
@@ -210,12 +210,16 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
             for m in ddc::monitors() {
                 set.insert(m.connector.clone(), json!(ddc::set_percent(&m.connector, percent, b.floor_percent())?));
             }
-            Ok(json!({ "brightness": set }))
+            // `/dev/i2c-*` being open does not mean a monitor answered: only a
+            // successful write confirms external hardware brightness.
+            let capable = !set.is_empty();
+            Ok((json!({ "brightness": set }), capable))
         })
         .await;
-        let ok = result.is_ok();
-        cx.update(|cx| cx.default_global::<DdcCapable>().0 = ok);
-        let _ = tx.send(result.map(|value| value.to_string())).await;
+        cx.update(|cx| {
+            cx.default_global::<DdcCapable>().0 = result.as_ref().is_ok_and(|(_, capable)| *capable);
+        });
+        let _ = tx.send(result.map(|(value, _)| value.to_string())).await;
     })
     .detach();
     Some(Output::Pending(rx))

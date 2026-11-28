@@ -7,7 +7,8 @@ About → What's new shows it too.
 ## Unreleased
 
 The brightness slider now reaches into a software dimming range below the
-hardware floor.
+hardware floor, and Niri workspace scrolling shows the wallpaper again
+instead of a grey backdrop.
 
 ### New
 
@@ -38,6 +39,10 @@ hardware floor.
   the backlight's own read-back no longer overwrites the slider's request.
 - **The installer compares the compositor greetd actually runs.** A Niri or
   Hyprland login is no longer judged against cage's command.
+- **Niri no longer shows a grey gap when scrolling workspaces.** Mandara keeps
+  a passive wallpaper copy in Niri's Overview backdrop, so workspace and tile
+  navigation show the wallpaper again instead of the default grey — without
+  taking desktop right-clicks away from the interactive wallpaper.
 
 ## 0.41.1 — 2026-11-28
 

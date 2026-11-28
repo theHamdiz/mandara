@@ -660,8 +660,16 @@ pub struct Host {
 impl Host {
     /// Connects and binds the globals (`wl_subcompositor`, `wl_shm`,
     /// layer-shell are required; viewporter, fractional scale and alpha
-    /// modifier are used when present).
+    /// modifier are used when present). The desktop wallpaper takes
+    /// pointer input; an overlay preview never swallows clicks.
     pub fn connect(layer: CanvasLayer, namespace: &str) -> Result<Self> {
+        Self::connect_with(layer, namespace, layer != CanvasLayer::Overlay)
+    }
+
+    /// Like [`Self::connect`], with an explicit pointer-input choice.
+    /// Niri's Overview backdrop wallpaper uses `input: false` so it can
+    /// sit in `place-within-backdrop` without stealing desktop clicks.
+    pub fn connect_with(layer: CanvasLayer, namespace: &str, input: bool) -> Result<Self> {
         let conn = Connection::connect_to_env().context("connecting to the Wayland compositor")?;
         let (globals, mut queue) = registry_queue_init::<State>(&conn).context("reading Wayland globals")?;
         let qh = queue.handle();
@@ -673,9 +681,6 @@ impl Host {
         let fractional = globals.bind::<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ()).ok();
         let alpha = globals.bind::<wp_alpha_modifier_v1::WpAlphaModifierV1, _, _>(&qh, 1..=1, ()).ok();
         let xdg_output = globals.bind::<zxdg_output_manager_v1::ZxdgOutputManagerV1, _, _>(&qh, 1..=3, ()).ok();
-        // The desktop takes pointer input (its menu); an overlay preview
-        // never swallows clicks.
-        let input = layer != CanvasLayer::Overlay;
         let cursor_shape = if input { globals.bind::<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1, _, _>(&qh, 1..=1, ()).ok() } else { None };
         let data_device_manager = if input { globals.bind::<wl_data_device_manager::WlDataDeviceManager, _, _>(&qh, 1..=3, ()).ok() } else { None };
         let mut state = State {
@@ -1361,6 +1366,15 @@ impl Host {
 
     pub fn flush(&self) -> Result<()> {
         self.conn.flush().context("Wayland flush")
+    }
+
+    /// Dispatches pending events without sleeping. Used by a secondary
+    /// wallpaper connection (Niri's Overview backdrop) that shares the
+    /// primary host's wake loop.
+    pub fn dispatch_pending(&mut self) -> Result<()> {
+        self.queue.dispatch_pending(&mut self.state).context("Wayland dispatch")?;
+        self.conn.flush().context("Wayland flush")?;
+        Ok(())
     }
 }
 
