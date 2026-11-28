@@ -566,7 +566,13 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
         let first = running.next();
         // A decision takes priority over background work: the light holds
         // steady amber until the user answers instead of breathing on.
-        let show = if let Some(task) = b.waiting().next() {
+        // A user decision outranks a PR hand-off: otherwise a finished task
+        // waiting for review would hide the amber light asking for an answer.
+        let waiting = b
+            .waiting()
+            .find(|task| TaskState::from(*task) == TaskState::Waiting)
+            .or_else(|| b.waiting().next());
+        let show = if let Some(task) = waiting {
             Show::Waiting { tint: tint(task, now, palette), others: b.running().count() + b.waiting().count() - 1 }
         } else {
             match first {

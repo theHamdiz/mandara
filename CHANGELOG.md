@@ -31,6 +31,13 @@ hardware floor.
   login compositor, every Wayland and X11 session, and power actions keep the
   login VT in graphics mode until the graphical display takes over. Refresh
   the installed greeter to get the login part.
+- **The user-decision light wins over a pending PR.** The bar chip shows the
+  amber waiting light when both kinds of task are on the board.
+- **Software dimming stays accurate on machines without usable DDC/CI.** A
+  queued external-monitor request no longer counts as working hardware, and
+  the backlight's own read-back no longer overwrites the slider's request.
+- **The installer compares the compositor greetd actually runs.** A Niri or
+  Hyprland login is no longer judged against cage's command.
 
 ## 0.41.1 — 2026-11-28
 

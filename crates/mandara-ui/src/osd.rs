@@ -1134,7 +1134,9 @@ fn set_level(level: f32, cx: &mut App) -> Result<Output, String> {
         };
     };
     let raw = b.raw_for(hardware);
-    remember_backlight(raw as f32 / b.max.max(1) as f32);
+    let written = raw as f32 / b.max.max(1) as f32;
+    crate::soft_brightness::note_own_write(written);
+    remember_backlight(written);
     show(brightness_event(shown, cx), cx);
     Ok(Output::Pending(backlight::set_brightness(&b.name, raw)))
 }

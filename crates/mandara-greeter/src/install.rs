@@ -68,6 +68,18 @@ impl Kiosk {
         }
     }
 
+    /// The kiosk a greetd command runs, looking through the handoff wrapper.
+    /// `None` when no known compositor appears in the command.
+    pub fn in_command(command: &str) -> Option<Kiosk> {
+        let command = command.trim();
+        let handoff = format!("{INSTALLED_EXE} greeter handoff -- ");
+        let inner = command.strip_prefix(&handoff).unwrap_or(command);
+        inner.split_whitespace().find_map(|word| {
+            let base = word.rsplit('/').next().unwrap_or(word);
+            Kiosk::parse(base)
+        })
+    }
+
     /// The compositor config file this kiosk needs (cage needs none).
     pub fn config_file(self) -> Option<(&'static str, String)> {
         match self {
@@ -787,6 +799,10 @@ mod tests {
         assert_eq!(Kiosk::parse("Cage"), Some(Kiosk::Cage));
         assert_eq!(Kiosk::parse("hyprland"), Some(Kiosk::Hyprland));
         assert_eq!(Kiosk::parse("weston"), None);
+        assert_eq!(Kiosk::in_command(&Kiosk::Niri.command()), Some(Kiosk::Niri));
+        assert_eq!(Kiosk::in_command("cage -s -- mandara greeter"), Some(Kiosk::Cage));
+        assert_eq!(Kiosk::in_command("Hyprland --config /etc/x.lua"), Some(Kiosk::Hyprland));
+        assert_eq!(Kiosk::in_command("some-other-greeter"), None);
         assert!(Kiosk::Cage.config_file().is_none());
         // The login screen shows on one monitor, and an update moves older
         // installs (stretched across every monitor) onto that command.

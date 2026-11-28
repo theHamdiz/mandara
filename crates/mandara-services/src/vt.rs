@@ -92,8 +92,16 @@ mod tests {
 
     #[test]
     fn blanking_is_safe_without_a_console_vt() {
-        // cargo test runs on a pty in CI: KDGETMODE fails and this is a no-op
-        // (must not panic, clear the screen, or hide the cursor).
+        // On a developer's console VT, prepare() would really switch the mode
+        // and blank their screen. CI runs on a pty; skip the real-VT case.
+        let on_console = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/tty")
+            .is_ok_and(|tty| is_console_vt(tty.as_raw_fd()));
+        if on_console {
+            return;
+        }
         let _ = blank_if_vt();
         prepare();
     }

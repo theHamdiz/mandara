@@ -19,6 +19,12 @@ const PERCENT: f32 = 100.0;
 /// "No request yet": follow the hardware level until the slider is moved.
 const UNSET: u32 = u32::MAX;
 static REQUESTED: AtomicU32 = AtomicU32::new(UNSET);
+/// Hardware level our own last write asked for, so its read-back is not
+/// mistaken for the user moving brightness with a key.
+static OWN_WRITE: AtomicU32 = AtomicU32::new(UNSET);
+/// One backlight step is ~0.004; 0.02 tolerates rounding without hiding a
+/// real change from the brightness keys.
+const OWN_WRITE_TOLERANCE: f32 = 0.02;
 /// Last computed overlay alpha, so the separate lock-screen process can read
 /// it when it is spawned without needing an App.
 static ALPHA: AtomicU32 = AtomicU32::new(0);
@@ -42,6 +48,23 @@ pub fn set_requested(level: f32) {
     REQUESTED.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
 }
 
+/// Remembers the hardware level a slider write just asked for. The watcher
+/// reports that value back; it must not replace the stored request.
+pub fn note_own_write(level: f32) {
+    OWN_WRITE.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+}
+
+/// Whether `level` is the read-back of our own write. Consumes the expectation
+/// once, so a later genuine change to the same level still reaches the caller.
+fn is_own_write(level: f32) -> bool {
+    let bits = OWN_WRITE.load(Ordering::Relaxed);
+    if bits == UNSET {
+        return false;
+    }
+    OWN_WRITE.store(UNSET, Ordering::Relaxed);
+    (f32::from_bits(bits) - level).abs() <= OWN_WRITE_TOLERANCE
+}
+
 fn stored() -> Option<f32> {
     let bits = REQUESTED.load(Ordering::Relaxed);
     (bits != UNSET).then(|| f32::from_bits(bits))
@@ -62,7 +85,7 @@ fn hardware_level(cx: &App) -> Option<f32> {
 }
 
 fn has_hardware(cx: &App) -> bool {
-    mandara_services::backlight::primary().is_some() || crate::plugins::displays::ddc_level(cx).is_some()
+    mandara_services::backlight::primary().is_some() || crate::plugins::displays::ddc_capable(cx)
 }
 
 /// The level the single slider should show. When software dimming is on this
@@ -96,6 +119,9 @@ pub fn software(cx: &App) -> bool {
 /// An external brightness tool moved the hardware: follow it when it is above
 /// the floor (below it we would fight our own overlay).
 pub fn external_change(level: f32, cx: &App) {
+    if is_own_write(level) {
+        return;
+    }
     if enabled(cx) && level >= floor(cx) {
         set_requested(level);
     }
@@ -130,6 +156,15 @@ mod tests {
     fn without_hardware_the_whole_range_is_software() {
         assert!((alpha_for(0.5, 0.2, false) - 0.5).abs() < 0.001);
         assert_eq!(alpha_for(1.0, 0.2, false), 0.0);
+    }
+
+    #[test]
+    fn own_write_feedback_is_ignored_once_but_real_changes_are_not() {
+        note_own_write(0.2);
+        assert!(is_own_write(0.2));
+        assert!(!is_own_write(0.2));
+        note_own_write(0.2);
+        assert!(!is_own_write(0.5));
     }
 
     #[test]
