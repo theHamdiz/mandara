@@ -1446,6 +1446,9 @@ impl Renderer {
     fn sync_outputs(&mut self, host: &Host, events: &async_channel::Sender<Event>) {
         let infos = host.outputs();
         self.outs.retain(|o| infos.iter().any(|i| i.id == o.id));
+        // Drop Niri backdrop paints for outputs that are gone; keep entries
+        // for connected canvases that have not configured yet.
+        self.backdrop_pending.retain(|id, _| infos.iter().any(|i| i.id == *id));
         for info in &infos {
             let out = match self.outs.iter_mut().position(|o| o.id == info.id) {
                 Some(i) => &mut self.outs[i],
@@ -2038,11 +2041,18 @@ fn write_root_pixels(dst: &mut [u8], src: &[u8], abgr: bool) {
 /// buffer (Umbriel's overview). It needs full resolution: a smaller copy is
 /// stretched back up by the compositor and looks blurry. The fallback is
 /// recorded too, for when `commit` cannot reuse the pixel root.
-fn paint_overview_root(host: &mut Host, id: u32, pixmap: &tiny_skia::Pixmap, fallback: Option<[u8; 4]>) {
+/// Returns whether the pixel buffer was attached (`false` when the canvas
+/// is not ready or the upload failed — callers that queue paints keep them).
+fn paint_overview_root(host: &mut Host, id: u32, pixmap: &tiny_skia::Pixmap, fallback: Option<[u8; 4]>) -> bool {
     host.set_base(id, fallback);
     let size = (pixmap.width(), pixmap.height());
-    if let Err(err) = host.set_base_pixels(id, size, |dst, abgr| write_root_pixels(dst, pixmap.data(), abgr)) {
-        tracing::warn!("wallpaper overview root: {err:#}");
+    match host.set_base_pixels(id, size, |dst, abgr| write_root_pixels(dst, pixmap.data(), abgr)) {
+        Ok(true) => true,
+        Ok(false) => false,
+        Err(err) => {
+            tracing::warn!("wallpaper overview root: {err:#}");
+            false
+        }
     }
 }
 
@@ -2086,7 +2096,9 @@ fn flush_backdrop_pending_hosts(bd: &mut Host, pending: &mut HashMap<u32, Arc<ti
         .map(|(id, pm)| (*id, Arc::clone(pm)))
         .collect();
     for (id, pixmap) in jobs {
-        paint_overview_root(bd, id, &pixmap, None);
+        if !paint_overview_root(bd, id, &pixmap, None) {
+            continue;
+        }
         if let Err(err) = bd.commit(id, false) {
             tracing::warn!("niri wallpaper backdrop: {err:#}");
             continue;
