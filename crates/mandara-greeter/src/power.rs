@@ -62,6 +62,11 @@ impl PowerAction {
 
     async fn call(self) -> Result<(), String> {
         use mandara_services::logind::bus;
+        // Blank the login VT before logind tears the session down: logind
+        // switches it to text mode for its shutdown messages.
+        if matches!(self, PowerAction::Reboot | PowerAction::PowerOff) {
+            mandara_services::vt::prepare();
+        }
         let result = async {
             // FreeBSD: a bounded wait, and one more try when ConsoleKit2,
             // started by this call, left it unanswered.

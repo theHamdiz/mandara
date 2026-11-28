@@ -68,6 +68,36 @@ impl Kiosk {
         }
     }
 
+    /// The kiosk a greetd command runs, looking through the handoff wrapper.
+    /// `None` when no known compositor appears in the command.
+    ///
+    /// Environment prefixes (`env KEY=VAL …`) are skipped so a path segment
+    /// like `XDG_CONFIG_HOME=/etc/niri` is never mistaken for Niri itself.
+    pub fn in_command(command: &str) -> Option<Kiosk> {
+        let command = command.trim();
+        let handoff = format!("{INSTALLED_EXE} greeter handoff -- ");
+        let inner = command.strip_prefix(&handoff).unwrap_or(command);
+        let mut words = inner.split_whitespace().peekable();
+        while let Some(word) = words.peek().copied() {
+            if word == "env" {
+                words.next();
+                while words.peek().is_some_and(|w| w.contains('=')) {
+                    words.next();
+                }
+                continue;
+            }
+            if word.contains('=') {
+                words.next();
+                continue;
+            }
+            break;
+        }
+        words.find_map(|word| {
+            let base = word.rsplit('/').next().unwrap_or(word);
+            Kiosk::parse(base)
+        })
+    }
+
     /// The compositor config file this kiosk needs (cage needs none).
     pub fn config_file(self) -> Option<(&'static str, String)> {
         match self {
@@ -82,15 +112,8 @@ impl Kiosk {
         }
     }
 
-    /// Whether greetd runs an older command of this kiosk that an update
-    /// replaces: cage without `-m last` stretched the login screen across
-    /// every monitor.
-    pub fn outdated_command(self, command: &str) -> bool {
-        self == Kiosk::Cage && command.trim() == format!("cage -s -- {INSTALLED_EXE} greeter")
-    }
-
-    /// greetd's `default_session.command`.
-    pub fn command(self) -> String {
+    /// The compositor command run under the handoff wrapper.
+    fn inner_command(self) -> String {
         match self {
             // One output (`-m last`): cage stretches its window across every
             // monitor otherwise.
@@ -98,6 +121,28 @@ impl Kiosk {
             Kiosk::Niri => "niri -c /etc/mandara/greeter-niri.kdl".to_string(),
             Kiosk::Hyprland => format!("Hyprland --config {}", hyprland_greeter_config(hyprland_lua()).0),
         }
+    }
+
+    /// Whether greetd runs an older command of this kiosk that an update
+    /// replaces: cage without `-m last` stretched the login screen across
+    /// every monitor, and a command without the handoff prefix flashes the
+    /// VT while the login compositor starts.
+    pub fn outdated_command(self, command: &str) -> bool {
+        let command = command.trim();
+        let handoff = format!("{INSTALLED_EXE} greeter handoff -- ");
+        if !command.starts_with(&handoff) {
+            return true;
+        }
+        let inner = command.strip_prefix(&handoff).unwrap_or(command);
+        inner != self.inner_command()
+    }
+
+    /// greetd's `default_session.command`.
+    ///
+    /// The handoff prefix keeps the VT dark from the moment greetd starts
+    /// the greeter compositor, not only after a user session is chosen.
+    pub fn command(self) -> String {
+        format!("{INSTALLED_EXE} greeter handoff -- {}", self.inner_command())
     }
 }
 
@@ -740,7 +785,7 @@ mod tests {
         assert!(out.starts_with(MARKER));
         let t: toml::Table = toml::from_str(&out).unwrap();
         assert_eq!(t["terminal"]["vt"].as_integer(), Some(2));
-        assert_eq!(t["default_session"]["command"].as_str(), Some(format!("cage -s -m last -- {INSTALLED_EXE} greeter").as_str()));
+        assert_eq!(t["default_session"]["command"].as_str(), Some(Kiosk::Cage.command().as_str()));
         assert_eq!(t["default_session"]["user"].as_str(), Some("greeter"));
         assert_eq!(t["initial_session"]["command"].as_str(), Some("sway"));
     }
@@ -772,13 +817,26 @@ mod tests {
         assert_eq!(Kiosk::parse("Cage"), Some(Kiosk::Cage));
         assert_eq!(Kiosk::parse("hyprland"), Some(Kiosk::Hyprland));
         assert_eq!(Kiosk::parse("weston"), None);
+        assert_eq!(Kiosk::in_command(&Kiosk::Niri.command()), Some(Kiosk::Niri));
+        assert_eq!(Kiosk::in_command("cage -s -- mandara greeter"), Some(Kiosk::Cage));
+        assert_eq!(Kiosk::in_command("Hyprland --config /etc/x.lua"), Some(Kiosk::Hyprland));
+        assert_eq!(Kiosk::in_command("some-other-greeter"), None);
+        // An env assignment must not be read as the compositor: `/etc/niri`
+        // is a config path, not Niri itself.
+        assert_eq!(
+            Kiosk::in_command("env XDG_CONFIG_HOME=/etc/niri cage -s -m last -- /usr/local/lib/mandara/mandara-greeter greeter"),
+            Some(Kiosk::Cage)
+        );
         assert!(Kiosk::Cage.config_file().is_none());
         // The login screen shows on one monitor, and an update moves older
         // installs (stretched across every monitor) onto that command.
         assert!(Kiosk::Cage.command().contains(" -m last "));
         assert!(Kiosk::Cage.outdated_command(&format!("cage -s -- {INSTALLED_EXE} greeter")));
         assert!(!Kiosk::Cage.outdated_command(&Kiosk::Cage.command()));
-        assert!(!Kiosk::Niri.outdated_command(&format!("cage -s -- {INSTALLED_EXE} greeter")));
+        // A Niri install with a cage command is stale whatever the kiosk.
+        assert!(Kiosk::Niri.outdated_command(&format!("cage -s -- {INSTALLED_EXE} greeter")));
+        // The same kiosk without the handoff prefix is stale too.
+        assert!(Kiosk::Niri.outdated_command("niri -c /etc/mandara/greeter-niri.kdl"));
         assert!(Kiosk::Niri.config_file().unwrap().1.contains("spawn-at-startup"));
         assert!(Kiosk::Hyprland.command().contains("--config /etc/mandara/greeter-hyprland."));
         // hyprlang (≤ 0.56): current rule syntax (`windowrulev2` is an error).

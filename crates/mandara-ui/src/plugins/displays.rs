@@ -158,6 +158,13 @@ pub fn keep(cx: &mut App) -> gpui::Task<Result<bool, String>> {
 struct DdcLevel(Option<f32>);
 impl Global for DdcLevel {}
 
+/// Whether DDC access has actually succeeded, as opposed to a level merely
+/// queued by `sync_external`. Software dimming must not treat a queued request
+/// as hardware it can reach.
+#[derive(Default)]
+struct DdcCapable(bool);
+impl Global for DdcCapable {}
+
 /// Percent per whole.
 const PERCENT: f32 = 100.0;
 
@@ -171,26 +178,72 @@ pub fn ddc_level(cx: &App) -> Option<f32> {
     cx.try_global::<DdcLevel>().and_then(|l| l.0)
 }
 
+/// Whether external monitors are usable over DDC/CI. A queued brightness
+/// request does not count until the write succeeds.
+pub fn ddc_capable(cx: &App) -> bool {
+    cx.try_global::<DdcCapable>().is_some_and(|c| c.0)
+}
+
 /// Sets every DDC/CI monitor to `level` when the brightness keys should
 /// drive them (`sync_all`, or a machine without a backlight). `None` when
 /// they shouldn't.
 pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Output> {
     let b = config(cx).read(cx).get().displays.brightness.clone();
     if !b.ddc || (has_backlight && !b.sync_all) {
+        if !b.ddc {
+            cx.default_global::<DdcCapable>().0 = false;
+        }
         return None;
     }
     cx.default_global::<DdcLevel>().0 = Some(level);
+    // Keep any earlier confirmed capability while the write is in flight: a
+    // brief `false` here would treat a known DDC monitor as software-only and
+    // flash the overlay for the duration of the job.
     let percent = (level * PERCENT) as f64;
-    Some(pending(move || {
-        if ddc::access() != ddc::Access::Ready {
-            return Err(t("No access to /dev/i2c-* (Studio → Displays explains how)").into());
-        }
-        let mut set = serde_json::Map::new();
-        for m in ddc::monitors() {
-            set.insert(m.connector.clone(), json!(ddc::set_percent(&m.connector, percent, b.floor_percent())?));
-        }
-        Ok(json!({ "brightness": set }))
-    }))
+    let (tx, rx) = async_channel::bounded(1);
+    cx.spawn(async move |cx| {
+        let result = outputs::jobs::run(move || {
+            if ddc::access() != ddc::Access::Ready {
+                return Err(t("No access to /dev/i2c-* (Studio → Displays explains how)").into());
+            }
+            let mut set = serde_json::Map::new();
+            let mut last_err: Option<String> = None;
+            for m in ddc::monitors() {
+                match ddc::set_percent(&m.connector, percent, b.floor_percent()) {
+                    Ok(value) => {
+                        set.insert(m.connector.clone(), json!(value));
+                    }
+                    Err(err) => last_err = Some(err),
+                }
+            }
+            // `/dev/i2c-*` being open does not mean a monitor answered: only a
+            // successful write confirms external hardware brightness. One
+            // success still counts even when another monitor fails.
+            let capable = !set.is_empty();
+            if !capable {
+                return Err(last_err.unwrap_or_else(|| t("No DDC/CI monitors answered").into()));
+            }
+            Ok((json!({ "brightness": set }), capable, last_err))
+        })
+        .await;
+        cx.update(|cx| {
+            cx.default_global::<DdcCapable>().0 = result.as_ref().is_ok_and(|(_, capable, _)| *capable);
+            // soft_brightness::alpha reads DdcCapable; force a redraw so an
+            // overlay that was software-only clears once hardware confirms.
+            cx.refresh_windows();
+        });
+        let reply = match result {
+            Ok((value, _, Some(err))) => {
+                tracing::warn!("DDC brightness: {err}");
+                Ok(value.to_string())
+            }
+            Ok((value, _, None)) => Ok(value.to_string()),
+            Err(err) => Err(err),
+        };
+        let _ = tx.send(reply).await;
+    })
+    .detach();
+    Some(Output::Pending(rx))
 }
 
 /// Reads the external monitors' brightness once in the background so the
@@ -203,7 +256,10 @@ fn prime_ddc_level(cx: &mut App) {
     cx.spawn(async move |cx| {
         let level = mandara_services::runtime::unblock(|| { (ddc::access() == ddc::Access::Ready).then(ddc::monitors).and_then(|m| m.first().map(|m| m.percent() as f32 / PERCENT)) })
             .await;
-        cx.update(|cx| cx.default_global::<DdcLevel>().0 = level);
+        cx.update(|cx| {
+            cx.default_global::<DdcLevel>().0 = level;
+            cx.default_global::<DdcCapable>().0 = level.is_some();
+        });
     })
     .detach();
 }

@@ -100,6 +100,8 @@ const AVATAR_PX: u32 = 256;
 /// Set (to `1`) for the bare locker the supervisor falls back to when the
 /// full one keeps crashing: default look, no wallpaper, avatar or widgets.
 const MINIMAL_ENV: &str = "MANDARA_LOCK_MINIMAL";
+/// Software-brightness overlay alpha (0–1) the shell passes to its locker.
+const SOFT_ALPHA_ENV: &str = "MANDARA_SOFT_BRIGHTNESS_ALPHA";
 
 /// Keysyms the lock screen reacts to (from `xkbcommon/xkbcommon-keysyms.h`).
 mod xkbcommon_keysyms {
@@ -238,6 +240,11 @@ fn build_screen(demo: bool, deadline: Option<Instant>, minimal: bool) -> LockScr
         None,
         deadline,
     );
+    if let Ok(alpha) = std::env::var(SOFT_ALPHA_ENV)
+        && let Ok(alpha) = alpha.parse::<f32>()
+    {
+        screen.set_soft_alpha(alpha);
+    }
     if !minimal {
         screen.avatar = load_avatar(&screen.user, AVATAR_PX);
         let look = look::LockLook::from_config(&cfg);
@@ -436,6 +443,20 @@ enum Note {
     Info(String),
 }
 
+/// Multiply the RGB channels of a premultiplied frame by `1 - alpha`, leaving
+/// its alpha alone: a black overlay on an opaque lock surface.
+fn apply_soft_tint(pm: &mut PixmapMut<'_>, alpha: f32) {
+    if alpha <= 0.0 {
+        return;
+    }
+    let k = ((1.0 - alpha.clamp(0.0, 1.0)) * 256.0) as u32;
+    for rgba in pm.data_mut().as_chunks_mut::<4>().0 {
+        for channel in &mut rgba[..3] {
+            *channel = ((*channel as u32 * k) >> 8) as u8;
+        }
+    }
+}
+
 pub struct LockScreen {
     demo: bool,
     palette: MandaraPalette,
@@ -491,6 +512,9 @@ pub struct LockScreen {
     /// How light the wallpaper's top half is (Material You only): a light
     /// one gets a deeper scrim so the clock stays readable.
     wallpaper_luma: Option<f32>,
+    /// Opacity of the software-brightness overlay captured when this locker
+    /// started (`MANDARA_SOFT_BRIGHTNESS_ALPHA`).
+    soft_alpha: f32,
 }
 
 impl LockScreen {
@@ -549,7 +573,14 @@ impl LockScreen {
             morph: SpringValue::new(0.0, material::spring(crate::components::motion::Feel::DefaultSpatial)),
             spin: SpringValue::new(0.0, material::spring(crate::components::motion::Feel::FastSpatial)),
             wallpaper_luma: None,
+            soft_alpha: 0.0,
         }
+    }
+
+    /// The shell passes the current software-brightness alpha when it spawns
+    /// the locker; brightness can't normally change while the screen is locked.
+    pub fn set_soft_alpha(&mut self, alpha: f32) {
+        self.soft_alpha = alpha.clamp(0.0, 1.0);
     }
 
     /// Applies the configured look and starts loading its background.
@@ -935,6 +966,7 @@ impl LockApp for LockScreen {
             // OLED care: other outputs stay black. Settled before the
             // background is built, so these never cost a cached copy of it.
             pm.fill(tiny_skia::Color::BLACK);
+            apply_soft_tint(pm, self.soft_alpha);
             return;
         }
         let bg = self.background(w, h);
@@ -956,10 +988,12 @@ impl LockApp for LockScreen {
         self.widgets.draw(pm, alpha);
         if self.look.cfg.design == mandara_config::desktop::LockDesign::MaterialYou {
             self.draw_material(info, pm, now);
+            apply_soft_tint(pm, self.soft_alpha);
             return;
         }
         if self.look.cfg.design.tokens().is_some() {
             self.draw_design(info, pm, now, (lift, alpha, presence));
+            apply_soft_tint(pm, self.soft_alpha);
             return;
         }
         // One unit = a logical px on a 1080 px tall screen, in physical px.
@@ -985,9 +1019,11 @@ impl LockApp for LockScreen {
                 if self.demo {
                     paint::fade(pm, presence);
                 }
+                apply_soft_tint(pm, self.soft_alpha);
                 return;
             }
             self.draw_lower(info, pm, now, (fw, fh, cx, lift, alpha, presence, s, unit));
+            apply_soft_tint(pm, self.soft_alpha);
             return;
         }
         let (tw, th) = self.text.measure(&time, &clock_font);
@@ -1006,9 +1042,11 @@ impl LockApp for LockScreen {
             if self.demo {
                 paint::fade(pm, presence);
             }
+            apply_soft_tint(pm, self.soft_alpha);
             return;
         }
         self.draw_lower(info, pm, now, (fw, fh, cx, lift, alpha, presence, s, unit));
+        apply_soft_tint(pm, self.soft_alpha);
     }
 
 }
@@ -1362,6 +1400,9 @@ fn locker_command(demo: bool, kind: LockerKind) -> std::process::Command {
     if kind == LockerKind::Minimal {
         cmd.env(MINIMAL_ENV, "1");
     }
+    // The lock screen is a separate process; give it the current software
+    // dimming so the overlay covers it too.
+    cmd.env(SOFT_ALPHA_ENV, crate::soft_brightness::current_alpha().to_string());
     // Its own process group: the locker must outlive a dying shell.
     cmd.stdin(std::process::Stdio::null()).process_group(0);
     // What only the shell knows (now playing, unread count, weather).
@@ -1627,6 +1668,19 @@ mod tests {
     /// real time of each key press, however slowly the test runs).
     fn settled() -> Instant {
         Instant::now() + symbols::POP.max(symbols::FADE) + Duration::from_millis(100)
+    }
+
+    #[test]
+    fn software_dimming_darkens_the_lock_frame() {
+        let mut s = screen(false);
+        s.reveal.snap_to(1.0);
+        still_face(&mut s);
+        let bright = frame(&mut s, 1.0, settled());
+        s.set_soft_alpha(0.5);
+        let dim = frame(&mut s, 1.0, settled());
+        let light = |pm: &tiny_skia::Pixmap| -> u64 { pm.pixels().iter().map(|p| u64::from(p.red()) + u64::from(p.green()) + u64::from(p.blue())).sum() };
+        assert!(light(&dim) < light(&bright), "the overlay must darken the lock screen");
+        assert_eq!(dim.pixels()[0].alpha(), bright.pixels()[0].alpha(), "the lock surface stays opaque");
     }
 
     fn type_text(s: &mut LockScreen, text: &str) {

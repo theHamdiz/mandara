@@ -2,7 +2,9 @@
 # Modern Korean UI style: short noun labels for controls, polite 합니다/하세요 for sentences.
 
 " +{count} more" = " 외 {count}개"
+"Below the hardware floor, dimming is software-based" = "하드웨어 최저치 아래에서는 디밍이 소프트웨어 방식입니다"
 "Refresh a task's activity without changing its progress" = "진행률을 변경하지 않고 작업 활동 새로 고침"
+"Software dimming" = "소프트웨어 디밍"
 "\"English\" = \"Translation\" pairs, one file per language" = "\"English\" = \"번역\" 쌍, 언어마다 파일 하나"
 "\"{value}\" isn't a duration like 30m, 2h or 1h30m" = "\"{value}\"은(는) 30m, 2h, 1h30m 같은 기간 형식이 아닙니다"
 "%-d %B" = "%-m월 %-d일"
@@ -3193,6 +3195,7 @@
 "No Wayland display" = "Wayland 디스플레이 없음"
 "No Wi-Fi device" = "Wi-Fi 장치 없음"
 "No access beyond its own window" = "자체 창 외에는 접근 권한 없음"
+"No DDC/CI monitors answered" = "응답한 DDC/CI 모니터가 없습니다"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "/dev/i2c-*에 접근할 수 없습니다(Studio → 디스플레이에서 방법 안내)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "/dev/i2c-*에 접근할 수 없습니다. {group} 그룹에 자신을 추가한 뒤 다시 로그인하세요"
 "No access to the engine" = "엔진에 접근할 수 없습니다"
@@ -11173,3 +11176,4 @@
 "Idle brightness" = "Idle brightness"
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} 대기 중"
+"Awaiting PR" = "PR 대기 중"

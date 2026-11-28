@@ -545,10 +545,10 @@ fn running_light(color: Color, mode: LightMode, look: &LightLook) -> AnyElement 
 }
 
 /// The bar chip: an animated running light for an indeterminate task (a ring
-/// once it has a value), `+N` for the others, a solid amber light while a task
-/// waits for the user, a solid green / red light for 30 s after the last task
-/// finished, and — when `show_when_idle` is on — a quiet dim light while nothing
-/// is running.
+/// once it has a value), `+N` for the others, a steady amber light while a task
+/// waits for the user, a steady accent light while work awaits a PR, a solid
+/// green / red light for 30 s after the last task finished, and — when
+/// `show_when_idle` is on — a quiet dim light while nothing is running.
 fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     /// What the chip shows.
     enum Show {
@@ -566,7 +566,13 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
         let first = running.next();
         // A decision takes priority over background work: the light holds
         // steady amber until the user answers instead of breathing on.
-        let show = if let Some(task) = b.waiting().next() {
+        // A user decision outranks a PR hand-off: otherwise a finished task
+        // waiting for review would hide the amber light asking for an answer.
+        let waiting = b
+            .waiting()
+            .find(|task| TaskState::from(*task) == TaskState::Waiting)
+            .or_else(|| b.waiting().next());
+        let show = if let Some(task) = waiting {
             Show::Waiting { tint: tint(task, now, palette), others: b.running().count() + b.waiting().count() - 1 }
         } else {
             match first {
@@ -598,8 +604,9 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
                 .into_any_element()
         }
         Show::Waiting { tint, others } => {
-            // Hold the light steady: the agent is blocked on a decision, so
-            // breathing would wrongly read as active work.
+            // Hold the light steady: a user decision or a PR hand-off is not
+            // active work. The tint separates the two — amber for a decision,
+            // accent for a finished task waiting on its PR.
             let color = readable(tint, palette);
             chip.child(running_light(color, LightMode::Solid, &look))
                 .when(others > 0, |el| el.child(div().text_size(px(BAR_MORE_PX)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(format!("+{others}"))))

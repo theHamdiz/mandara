@@ -645,7 +645,9 @@ pub fn init(hub: &Entity<Hub>, cx: &mut App) {
             while let Ok(b) = rx.recv().await {
                 remember_backlight(b.level());
                 cx.update(|cx| {
-                    show(OsdEvent::brightness(b.level()), cx);
+                    crate::soft_brightness::external_change(b.level(), cx);
+                    let shown = crate::soft_brightness::level(cx).unwrap_or(b.level());
+                    show(brightness_event(shown, cx), cx);
                     crate::alerts::play_sound(mandara_services::sounds::SoundEvent::BrightnessChange, cx);
                     // The quick settings slider follows the brightness keys.
                     cx.refresh_windows();
@@ -1027,6 +1029,17 @@ fn state_badge(label: String, on: bool, palette: &MandaraPalette, s: f32) -> imp
 
 // ── Commands ─────────────────────────────────────────────────────────────
 
+/// A brightness pill that says when part of the dimming is software-based.
+fn brightness_event(level: f32, cx: &App) -> OsdEvent {
+    let payload = OsdPayload::level(level);
+    let payload = if crate::soft_brightness::software(cx) {
+        payload.with_title(format!("{} · {}", t("Brightness"), t("Software dimming")))
+    } else {
+        payload
+    };
+    OsdEvent::new(OsdKind::Brightness, payload)
+}
+
 fn event_for(kind: OsdKind, cx: &App) -> Result<OsdEvent, String> {
     let hub = crate::hub::hub(cx);
     let h = hub.read(cx);
@@ -1036,7 +1049,13 @@ fn event_for(kind: OsdKind, cx: &App) -> Result<OsdEvent, String> {
         OsdKind::Mic if h.audio.available => OsdEvent::mic(&h.audio),
         OsdKind::OutputDevice if h.audio.available => OsdEvent::output_device(&h.audio.output.name),
         OsdKind::Volume | OsdKind::Mic | OsdKind::OutputDevice => return Err(t("No audio server").into()),
-        OsdKind::Brightness => OsdEvent::brightness(backlight::primary().ok_or_else(|| t("This machine has no backlight"))?.level()),
+        OsdKind::Brightness => {
+            let level = crate::soft_brightness::level(cx)
+                .or_else(|| backlight::primary().map(|b| b.level()))
+                .or_else(|| crate::plugins::displays::ddc_level(cx))
+                .ok_or_else(|| t("This machine has no backlight").to_string())?;
+            brightness_event(level, cx)
+        }
         OsdKind::Layout => OsdEvent::layout(if h.keyboard_layout.is_empty() { t("Unknown") } else { &h.keyboard_layout }),
         OsdKind::CapsLock => OsdEvent::caps(leds().caps),
         OsdKind::NumLock => OsdEvent::num_lock(leds().num),
@@ -1070,10 +1089,10 @@ fn remember_backlight(level: f32) {
 /// The screen brightness (`0..=1`) for sliders: the laptop backlight, else
 /// the external monitors' DDC/CI level. `None` when neither can be changed.
 pub fn brightness_level(cx: &App) -> Option<f32> {
-    match BACKLIGHT_LEVEL.load(Ordering::Relaxed) {
+    crate::soft_brightness::level(cx).or_else(|| match BACKLIGHT_LEVEL.load(Ordering::Relaxed) {
         u32::MAX => crate::plugins::displays::ddc_level(cx),
         bits => Some(f32::from_bits(bits)),
-    }
+    })
 }
 
 /// Sets the brightness from a slider (`0..=1`); the slider sends its next
@@ -1092,18 +1111,33 @@ pub fn set_brightness(level: f32, cx: &mut App) -> crate::slider_model::Write {
 /// Sets the primary backlight to `level` (`0..=1`) via logind and shows the
 /// OSD right away.
 fn set_level(level: f32, cx: &mut App) -> Result<Output, String> {
+    // One slider: the requested level is remembered separately from hardware.
+    // Above the floor hardware follows it; below, hardware stays at the floor
+    // and `soft_brightness` paints the rest with an overlay.
+    let requested = level.clamp(0.0, 1.0);
+    let floor = crate::plugins::displays::min_level(cx);
+    let soft = crate::soft_brightness::enabled(cx);
+    crate::soft_brightness::set_requested(requested);
+    let hardware = if soft { requested.max(floor) } else { requested.clamp(floor, 1.0) };
     // Floor from Studio → Displays; external monitors follow over DDC/CI
     // when asked to (and always on desktops without a backlight).
-    let level = level.clamp(crate::plugins::displays::min_level(cx), 1.0);
     let primary = backlight::primary();
-    let external = crate::plugins::displays::sync_external(level, primary.is_some(), cx);
+    let external = crate::plugins::displays::sync_external(hardware, primary.is_some(), cx);
+    cx.refresh_windows();
+    let shown = if soft { requested } else { hardware };
     let Some(b) = primary else {
-        show(OsdEvent::brightness(level), cx);
-        return external.ok_or_else(|| t("This machine has no backlight").to_string());
+        show(brightness_event(shown, cx), cx);
+        return if soft || external.is_some() {
+            Ok(Output::Value(json!({ "brightness": hardware })))
+        } else {
+            Err(t("This machine has no backlight").to_string())
+        };
     };
-    let raw = b.raw_for(level);
-    remember_backlight(raw as f32 / b.max.max(1) as f32);
-    show(OsdEvent::brightness(raw as f32 / b.max.max(1) as f32), cx);
+    let raw = b.raw_for(hardware);
+    let written = raw as f32 / b.max.max(1) as f32;
+    crate::soft_brightness::note_own_write(written);
+    remember_backlight(written);
+    show(brightness_event(shown, cx), cx);
     Ok(Output::Pending(backlight::set_brightness(&b.name, raw)))
 }
 
@@ -1166,10 +1200,10 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         owner,
-        CommandSpec::new("brightness status", tk("Backlight devices and levels"), |_, _| {
+        CommandSpec::new("brightness status", tk("Backlight devices and levels"), |_, cx| {
             let devices = backlight::devices();
             let primary = backlight::primary().map(|b| b.name);
-            Ok(json!({ "primary": primary, "devices": devices }))
+            Ok(json!({ "primary": primary, "devices": devices, "soft_brightness": crate::soft_brightness::status(cx) }))
         }),
     );
     for (path, summary, sign) in [("brightness up", tk("Raise the screen brightness (percent step, default 5)"), 1.0_f32), ("brightness down", tk("Lower the screen brightness (percent step, default 5)"), -1.0)] {
@@ -1177,7 +1211,10 @@ pub fn register(r: &mut PluginRegistry) {
             owner,
             CommandSpec::new_output(path, summary, move |a, cx| {
                 let step = a.get(0).map(|s| s.parse::<f32>().map_err(|_| t("Step must be a number").to_string())).transpose()?.unwrap_or(DEFAULT_STEP_PERCENT);
-                let current = backlight::primary().map(|b| b.level()).or_else(|| crate::plugins::displays::ddc_level(cx)).ok_or_else(|| t("This machine has no backlight").to_string())?;
+                let current = crate::soft_brightness::level(cx)
+                    .or_else(|| backlight::primary().map(|b| b.level()))
+                    .or_else(|| crate::plugins::displays::ddc_level(cx))
+                    .ok_or_else(|| t("This machine has no backlight").to_string())?;
                 set_level(current + sign * step / PERCENT, cx)
             })
             .arg(ArgSpec::optional("step", ArgKind::Number, tk("percent"))),

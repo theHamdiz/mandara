@@ -2,7 +2,9 @@
 # Modern Persian (فارسی), concise UI style; polite «شما» form, ZWNJ (نیم‌فاصله) per standard orthography.
 
 " +{count} more" = " +{count} مورد دیگر"
+"Below the hardware floor, dimming is software-based" = "پایین‌تر از حد سخت‌افزاری، کاهش نور نرم‌افزاری است"
 "Refresh a task's activity without changing its progress" = "تازه کردن فعالیت یک وظیفه بدون تغییر پیشرفت آن"
+"Software dimming" = "کاهش نور نرم‌افزاری"
 "\"English\" = \"Translation\" pairs, one file per language" = "جفت‌های \"English\" = \"Translation\"، یک فایل برای هر زبان"
 "\"{value}\" isn't a duration like 30m, 2h or 1h30m" = "\"{value}\" مدت‌زمانی مانند 30m، 2h یا 1h30m نیست"
 "%-d %B" = "%-d %B"
@@ -3193,6 +3195,7 @@
 "No Wayland display" = "نمایشگر Wayland وجود ندارد"
 "No Wi-Fi device" = "دستگاه Wi-Fi وجود ندارد"
 "No access beyond its own window" = "بدون دسترسی فراتر از پنجرهٔ خود"
+"No DDC/CI monitors answered" = "هیچ نمایشگر DDC/CI پاسخ نداد"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "دسترسی به /dev/i2c-* وجود ندارد (استودیو ← نمایشگرها روش آن را توضیح می‌دهد)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "دسترسی به /dev/i2c-* وجود ندارد: خود را به گروه {group} اضافه کنید و دوباره وارد شوید"
 "No access to the engine" = "دسترسی به موتور وجود ندارد"
@@ -11174,3 +11177,4 @@
 "Idle brightness" = "Idle brightness"
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} در انتظار"
+"Awaiting PR" = "در انتظار PR"

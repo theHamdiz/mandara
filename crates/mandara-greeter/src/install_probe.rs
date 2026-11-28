@@ -21,7 +21,18 @@ pub struct InstallerProbe;
 
 impl InstallerProbe {
     fn plan(exe: &Path) -> Result<SwitchPlan, String> {
-        SwitchPlan::build(&SysRoot::system(), MANDARA, Kiosk::Cage, PathBuf::from(exe))
+        let root = SysRoot::system();
+        let detection = manager::detect(&root);
+        // Compare the installed command against the compositor greetd runs now,
+        // not against a hard-coded cage: a Niri or Hyprland login is stale when
+        // it still runs an older command of *that* kiosk.
+        let kiosk = detection
+            .greetd
+            .command
+            .as_deref()
+            .and_then(Kiosk::in_command)
+            .unwrap_or(Kiosk::Cage);
+        SwitchPlan::build(&root, MANDARA, kiosk, PathBuf::from(exe))
     }
 }
 

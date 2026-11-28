@@ -4,7 +4,7 @@
 //! KeePassXC when it's installed), a screen brightness slider (laptop
 //! backlight or DDC/CI monitors), plus the keep-awake command.
 
-use gpui::{App, Global, IntoElement, ParentElement, Styled, div, px};
+use gpui::{App, Global, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px};
 use mandara_core::ToGpui as _;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginInstance, PluginManifest, PluginRegistry};
 use mandara_services::{BluetoothCommand, NetworkCommand};
@@ -223,6 +223,7 @@ pub(super) fn tiles_with(
                 // Screen brightness, when this machine can change it.
                 let brightness = crate::osd::brightness_level(cx).map(|level| {
                     let shown = crate::slider_model::held(&BRIGHTNESS_SLIDER.into()).unwrap_or(level);
+                    let soft = crate::soft_brightness::software(cx);
                     div()
                         .pt(px(tokens::XS))
                         .flex()
@@ -234,9 +235,11 @@ pub(super) fn tiles_with(
                                 .items_center()
                                 .gap(px(tokens::SM))
                                 .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(mandara_i18n::t("Brightness")))
+                                .when(soft, |el| el.child(div().text_size(px(text::LABEL)).text_color(palette.primary.hsla()).child(mandara_i18n::t("Software dimming"))))
                                 .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(format!("{}%", (shown * PERCENT).round()))),
                         )
                         .child(super::panel_fx::big_slider(BRIGHTNESS_SLIDER, level, "sun", false, palette, |v, _, cx| crate::osd::set_brightness(v, cx)))
+                        .when(soft, |el| el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Below the hardware floor, dimming is software-based"))))
                 });
                 div().flex().flex_col().gap(px(tokens::SM)).child(row1).child(row2).child(row3).children(row4).children(brightness).into_any_element()
 }

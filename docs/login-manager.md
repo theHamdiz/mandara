@@ -816,11 +816,15 @@ under the field, follow-up prompts (OTP codes, "new password") reuse it.
 * **Black screen / greetd falls back to a text prompt** — check
   `journalctl -u greetd -b`. Make sure `cage` is installed and that
   `/usr/local/lib/mandara/mandara-greeter greeter` exists and is executable.
-* **A TTY/terminal flashes between login and the desktop** — Mandara wraps
-  every Wayland session with `mandara greeter handoff`, which keeps the login
-  VT in graphics mode until the compositor takes over. Update Mandara and
-  refresh the installed greeter with `sudo mandara greeter use mandara --apply`
-  so the new handoff is on the path greetd runs.
+* **A TTY/terminal flashes around login, restart or shutdown** — Mandara
+  wraps the login compositor and every Wayland and X11 session with
+  `mandara greeter handoff`, which keeps the login VT in graphics mode until
+  the display takes over. Power actions blank the console before logind
+  switches it back to text. Update Mandara and refresh the installed greeter
+  with `sudo mandara greeter use mandara --apply` so the new handoff is on the
+  path greetd runs. Other login managers and display managers start their own
+  sessions outside this handoff, and kernel shutdown messages after logind
+  are outside the shell's control.
 * **"GREETD_SOCK is not set"** — `mandara greeter` without `--demo` only runs
   under greetd.
 * **No avatar** — the greeter user can't read `~/.face`; set a picture in

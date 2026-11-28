@@ -2,7 +2,9 @@
 # Modern Bahasa Indonesia (EYD, KBBI), concise UI style; "Anda" for you.
 
 " +{count} more" = " +{count} lagi"
+"Below the hardware floor, dimming is software-based" = "Di bawah batas perangkat keras, peredupan berbasis perangkat lunak"
 "Refresh a task's activity without changing its progress" = "Segarkan aktivitas tugas tanpa mengubah progresnya"
+"Software dimming" = "Peredupan perangkat lunak"
 "\"English\" = \"Translation\" pairs, one file per language" = "Pasangan \"English\" = \"Terjemahan\", satu file per bahasa"
 "\"{value}\" isn't a duration like 30m, 2h or 1h30m" = "\"{value}\" bukan durasi seperti 30m, 2h, atau 1h30m"
 "%-d %B" = "%-d %B"
@@ -3192,6 +3194,7 @@
 "No Wayland display" = "Tidak ada layar Wayland"
 "No Wi-Fi device" = "Tidak ada perangkat Wi-Fi"
 "No access beyond its own window" = "Tanpa akses selain jendelanya sendiri"
+"No DDC/CI monitors answered" = "Tidak ada monitor DDC/CI yang menjawab"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "Tidak ada akses ke /dev/i2c-* (Studio → Layar menjelaskan caranya)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "Tidak ada akses ke /dev/i2c-*: tambahkan diri Anda ke grup {group} lalu masuk lagi"
 "No access to the engine" = "Tidak ada akses ke mesin"
@@ -11174,3 +11177,4 @@
 "Idle brightness" = "Idle brightness"
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} menunggu"
+"Awaiting PR" = "Menunggu PR"

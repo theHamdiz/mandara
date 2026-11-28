@@ -63,6 +63,7 @@ pub mod plugin_art;
 pub mod plugins;
 pub mod scrollbar;
 pub mod shell;
+pub mod soft_brightness;
 pub mod snip;
 pub mod state;
 pub mod style;

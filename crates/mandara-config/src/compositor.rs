@@ -1441,15 +1441,18 @@ pub fn emit_niri(cfg: &ManagedConfig) -> Emitted {
     for ns in SHELL_SURFACES.iter().chain(MANGO_NIRI_SURFACES) {
         let _ = writeln!(s, "layer-rule {{\n    match namespace={}\n    shadow {{ off; }}\n}}", kdl_str(&format!("^{ns}$")));
     }
-    // Explicit `false`: Niri only replaces `place_within_backdrop` when a
-    // later matching rule sets the property. Omitting it left an earlier
-    // `true` (pre-#239 drop-in, a Nix copy, or an unanchored `wallpaper`
-    // match) in force, and backdrop surfaces ignore all pointer input so
-    // the desktop right-click menu never opens. Workspaces stay see-through
-    // below so the Background wallpaper still shows outside the Overview.
+    // Interactive wallpaper stays out of the backdrop so right-clicks and
+    // desktop widgets keep pointer input. A separate passive copy
+    // (`mandara-wallpaper-backdrop`) fills Niri's Overview / between-workspace
+    // backdrop so it is not the default grey. Explicit `false` also clears an
+    // earlier `true` left in a copied drop-in or Nix config.
     let _ = writeln!(
         s,
         "layer-rule {{\n    match namespace=\"^mandara-wallpaper$\"\n    place-within-backdrop false\n}}"
+    );
+    let _ = writeln!(
+        s,
+        "layer-rule {{\n    match namespace=\"^mandara-wallpaper-backdrop$\"\n    place-within-backdrop true\n    shadow {{ off; }}\n}}"
     );
     if cfg.autostart() {
         let _ = writeln!(s, "spawn-at-startup {}", kdl_str(&cfg.mandara_bin));

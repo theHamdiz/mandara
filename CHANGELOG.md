@@ -6,6 +6,44 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The brightness slider now reaches into a software dimming range below the
+hardware floor, and Niri workspace scrolling shows the wallpaper again
+instead of a grey backdrop.
+
+### New
+
+- **Software dimming below the hardware brightness floor.** Turn on *Studio →
+  Displays → Software dimming* and the one brightness slider keeps working
+  past the backlight's lowest step: hardware stays at the floor and a soft
+  overlay supplies the rest. It also works on machines with no backlight,
+  dims the lock screen, and shows a *Software dimming* note whenever the
+  range is overlay-based.
+
+### Improved
+
+- **Task progress tells PR hand-offs apart from user decisions.** A progress
+  task labelled `(waiting for PR)` now shows an "Awaiting PR" pill and a
+  steady accent light instead of the amber "Waiting" state, so finished work
+  waiting to be merged no longer reads as stalled.
+
+### Fixed
+
+- **The console stays dark around login, restart and shutdown.** Mandara's
+  login compositor, every Wayland and X11 session, and power actions keep the
+  login VT in graphics mode until the graphical display takes over. Refresh
+  the installed greeter to get the login part.
+- **The user-decision light wins over a pending PR.** The bar chip shows the
+  amber waiting light when both kinds of task are on the board.
+- **Software dimming stays accurate on machines without usable DDC/CI.** A
+  queued external-monitor request no longer counts as working hardware, and
+  the backlight's own read-back no longer overwrites the slider's request.
+- **The installer compares the compositor greetd actually runs.** A Niri or
+  Hyprland login is no longer judged against cage's command.
+- **Niri no longer shows a grey gap when scrolling workspaces.** Mandara keeps
+  a passive wallpaper copy in Niri's Overview backdrop, so workspace and tile
+  navigation show the wallpaper again instead of the default grey — without
+  taking desktop right-clicks away from the interactive wallpaper.
+
 ## 0.41.1 — 2026-11-28
 
 The progress board keeps active work when it needs to drop a task.

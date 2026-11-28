@@ -27,16 +27,17 @@ pub struct Session {
 impl Session {
     /// The command greetd should run.
     pub fn command(&self) -> Vec<String> {
-        match self.kind {
-            // Wayland: wrap with `mandara greeter handoff` so the login VT
-            // stays in graphics mode until the compositor takes the display
-            // (greetd itself switches it back to text between greeter exit
-            // and the session).
-            SessionKind::Wayland => crate::handoff::wrap_wayland_command(&self.exec),
+        // Every session goes through `mandara greeter handoff` so the login
+        // VT stays in graphics mode until the compositor or X server takes
+        // the display. greetd itself switches it back to text between
+        // greeter exit and the session.
+        let inner: Vec<String> = match self.kind {
+            SessionKind::Wayland => self.exec.clone(),
             // X sessions need an X server; startx runs the session's Exec
-            // as its client. No VT handoff: startx owns the display.
+            // as its client.
             SessionKind::X11 => ["startx", "/usr/bin/env"].iter().map(|s| s.to_string()).chain(self.exec.iter().cloned()).collect(),
-        }
+        };
+        crate::handoff::wrap_command(&inner)
     }
 
     /// Environment for the session (`KEY=VALUE`).
@@ -280,10 +281,10 @@ DesktopNames=niri
     }
 
     #[test]
-    fn x11_sessions_go_through_startx() {
+    fn x11_sessions_go_through_handoff_and_startx() {
         let text = "[Desktop Entry]\nName=Xfce Session\nExec=startxfce4\nDesktopNames=XFCE\n";
         let s = parse_desktop("xfce", text, SessionKind::X11, "en", &|_| true).unwrap();
-        assert_eq!(s.command(), vec!["startx", "/usr/bin/env", "startxfce4"]);
+        assert!(s.command().ends_with(&["greeter".into(), "handoff".into(), "--".into(), "startx".into(), "/usr/bin/env".into(), "startxfce4".into()]), "{:?}", s.command());
         assert!(s.env().contains(&"XDG_SESSION_TYPE=x11".to_string()));
     }
 

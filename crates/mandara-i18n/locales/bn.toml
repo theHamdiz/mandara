@@ -2,7 +2,9 @@
 # Modern standard Bengali (চলিত), concise UI style; "আপনি" for you.
 
 " +{count} more" = " আরও +{count}টি"
+"Below the hardware floor, dimming is software-based" = "হার্ডওয়্যারের নিচে, ডিমিং সফটওয়্যার-ভিত্তিক"
 "Refresh a task's activity without changing its progress" = "অগ্রগতি না বদলে কাজের কার্যকলাপ রিফ্রেশ করুন"
+"Software dimming" = "সফটওয়্যার ডিমিং"
 "\"English\" = \"Translation\" pairs, one file per language" = "\"English\" = \"অনুবাদ\" জোড়া, প্রতিটি ভাষার জন্য একটি ফাইল"
 "\"{value}\" isn't a duration like 30m, 2h or 1h30m" = "\"{value}\" 30m, 2h বা 1h30m-এর মতো কোনো সময়কাল নয়"
 "%-d %B" = "%-d %B"
@@ -3193,6 +3195,7 @@
 "No Wayland display" = "কোনো Wayland ডিসপ্লে নেই"
 "No Wi-Fi device" = "কোনো ওয়াই-ফাই ডিভাইস নেই"
 "No access beyond its own window" = "নিজের উইন্ডোর বাইরে কোনো অ্যাক্সেস নেই"
+"No DDC/CI monitors answered" = "কোনো DDC/CI মনিটর সাড়া দেয়নি"
 "No access to /dev/i2c-* (Studio → Displays explains how)" = "/dev/i2c-*-এ অ্যাক্সেস নেই (স্টুডিও → ডিসপ্লে-তে উপায় বলা আছে)"
 "No access to /dev/i2c-*: add yourself to the {group} group and log in again" = "/dev/i2c-*-এ অ্যাক্সেস নেই: নিজেকে {group} গ্রুপে যোগ করে আবার লগ ইন করুন"
 "No access to the engine" = "ইঞ্জিনে অ্যাক্সেস নেই"
@@ -11175,3 +11178,4 @@
 "Idle brightness" = "Idle brightness"
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} অপেক্ষা করা হচ্ছে"
+"Awaiting PR" = "PR-এর অপেক্ষায়"

@@ -877,6 +877,7 @@ Available
 Available login screens
 Available models or workspaces on your configured AI server (JSON)
 Available to pair
+Awaiting PR
 Awake while media plays
 Away · the clock waits
 Ayah of the day
@@ -977,6 +978,7 @@ Behaviour
 Behind Fit and Center (hex)
 Behind the subject
 Bell and badge
+Below the hardware floor, dimming is software-based
 Below this, notifications go straight to the history
 Benjamin Franklin
 Beside the ring
@@ -4889,6 +4891,7 @@ NixOS: how many of the newest generations a clean-up keeps (the running and boot
 No API key saved for this server
 No AUR helper is installed (paru, yay, pikaur, Aura, trizen or Shelly)
 No Bluetooth adapter
+No DDC/CI monitors answered
 No Docker or Podman socket found
 No Flatpak apps found
 No GPU
@@ -7358,6 +7361,7 @@ Soft wash
 Softens the background
 Softness
 Software cursor
+Software dimming
 Solid
 Solid color
 Solid-state drive

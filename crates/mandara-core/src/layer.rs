@@ -37,6 +37,9 @@ pub const EXCLUSION_STRIP_THICKNESS_PX: f32 = 1.0;
 pub enum SurfaceRole {
     Bar,
     Wallpaper,
+    /// Niri Overview / between-workspace backdrop copy of the wallpaper
+    /// (`place-within-backdrop`; no pointer input).
+    WallpaperBackdrop,
     /// A wallpaper transition played on the GPU over the software
     /// wallpaper (background layer, only while it plays).
     WallpaperTransition,
@@ -74,6 +77,7 @@ impl SurfaceRole {
         match self {
             SurfaceRole::Bar => "mandara-bar",
             SurfaceRole::Wallpaper => "mandara-wallpaper",
+            SurfaceRole::WallpaperBackdrop => "mandara-wallpaper-backdrop",
             SurfaceRole::WallpaperTransition => "mandara-wallpaper-transition",
             SurfaceRole::Osd => "mandara-osd",
             SurfaceRole::Notifications => "mandara-notifications",
@@ -91,10 +95,11 @@ impl SurfaceRole {
         }
     }
 
-    pub const ALL: [SurfaceRole; 16] = [
+    pub const ALL: [SurfaceRole; 17] = [
         SurfaceRole::Exclusion,
         SurfaceRole::Bar,
         SurfaceRole::Wallpaper,
+        SurfaceRole::WallpaperBackdrop,
         SurfaceRole::WallpaperTransition,
         SurfaceRole::Osd,
         SurfaceRole::Notifications,

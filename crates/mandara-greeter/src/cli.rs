@@ -122,9 +122,10 @@ pub enum GreeterAction {
         /// manager.
         #[arg(long)]
         install: bool,
-        /// Mandara Login's kiosk compositor: cage (default), niri or hyprland.
-        #[arg(long, default_value = "cage")]
-        compositor: String,
+        /// Mandara Login's kiosk compositor: cage, niri or hyprland. When
+        /// omitted, keeps the compositor greetd already runs (or cage).
+        #[arg(long)]
+        compositor: Option<String>,
     },
     /// Undo a `greeter use` switch from its backup (`latest` or an id).
     Restore {
@@ -210,9 +211,14 @@ pub fn main(args: GreeterArgs) -> Result<()> {
             Ok(())
         }
         Some(GreeterAction::Use { name, dry_run, apply, compositor, install }) => {
-            let Some(kiosk) = Kiosk::parse(&compositor) else { bail!("unknown compositor {compositor:?} (cage, niri or hyprland)") };
             let exe = std::env::current_exe().unwrap_or_else(|_| "mandara".into());
             let root = SysRoot::system();
+            // A refresh without `--compositor` must keep Niri/Hyprland logins
+            // on that kiosk: defaulting to Cage would replace a working one.
+            let kiosk = match compositor.as_deref() {
+                Some(name) => Kiosk::parse(name).ok_or_else(|| anyhow::anyhow!("unknown compositor {name:?} (cage, niri or hyprland)"))?,
+                None => manager::detect(&root).greetd.command.as_deref().and_then(Kiosk::in_command).unwrap_or(Kiosk::Cage),
+            };
             let mut plan = SwitchPlan::build(&root, &name, kiosk, exe.clone()).map_err(anyhow::Error::msg)?;
             // `--install`: what's missing is installed first, so it no longer
             // blocks the plan.
