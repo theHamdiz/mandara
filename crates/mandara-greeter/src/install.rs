@@ -82,15 +82,8 @@ impl Kiosk {
         }
     }
 
-    /// Whether greetd runs an older command of this kiosk that an update
-    /// replaces: cage without `-m last` stretched the login screen across
-    /// every monitor.
-    pub fn outdated_command(self, command: &str) -> bool {
-        self == Kiosk::Cage && command.trim() == format!("cage -s -- {INSTALLED_EXE} greeter")
-    }
-
-    /// greetd's `default_session.command`.
-    pub fn command(self) -> String {
+    /// The compositor command run under the handoff wrapper.
+    fn inner_command(self) -> String {
         match self {
             // One output (`-m last`): cage stretches its window across every
             // monitor otherwise.
@@ -98,6 +91,28 @@ impl Kiosk {
             Kiosk::Niri => "niri -c /etc/mandara/greeter-niri.kdl".to_string(),
             Kiosk::Hyprland => format!("Hyprland --config {}", hyprland_greeter_config(hyprland_lua()).0),
         }
+    }
+
+    /// Whether greetd runs an older command of this kiosk that an update
+    /// replaces: cage without `-m last` stretched the login screen across
+    /// every monitor, and a command without the handoff prefix flashes the
+    /// VT while the login compositor starts.
+    pub fn outdated_command(self, command: &str) -> bool {
+        let command = command.trim();
+        let handoff = format!("{INSTALLED_EXE} greeter handoff -- ");
+        if !command.starts_with(&handoff) {
+            return true;
+        }
+        let inner = command.strip_prefix(&handoff).unwrap_or(command);
+        inner != self.inner_command()
+    }
+
+    /// greetd's `default_session.command`.
+    ///
+    /// The handoff prefix keeps the VT dark from the moment greetd starts
+    /// the greeter compositor, not only after a user session is chosen.
+    pub fn command(self) -> String {
+        format!("{INSTALLED_EXE} greeter handoff -- {}", self.inner_command())
     }
 }
 
@@ -740,7 +755,7 @@ mod tests {
         assert!(out.starts_with(MARKER));
         let t: toml::Table = toml::from_str(&out).unwrap();
         assert_eq!(t["terminal"]["vt"].as_integer(), Some(2));
-        assert_eq!(t["default_session"]["command"].as_str(), Some(format!("cage -s -m last -- {INSTALLED_EXE} greeter").as_str()));
+        assert_eq!(t["default_session"]["command"].as_str(), Some(Kiosk::Cage.command().as_str()));
         assert_eq!(t["default_session"]["user"].as_str(), Some("greeter"));
         assert_eq!(t["initial_session"]["command"].as_str(), Some("sway"));
     }
@@ -778,7 +793,10 @@ mod tests {
         assert!(Kiosk::Cage.command().contains(" -m last "));
         assert!(Kiosk::Cage.outdated_command(&format!("cage -s -- {INSTALLED_EXE} greeter")));
         assert!(!Kiosk::Cage.outdated_command(&Kiosk::Cage.command()));
-        assert!(!Kiosk::Niri.outdated_command(&format!("cage -s -- {INSTALLED_EXE} greeter")));
+        // A Niri install with a cage command is stale whatever the kiosk.
+        assert!(Kiosk::Niri.outdated_command(&format!("cage -s -- {INSTALLED_EXE} greeter")));
+        // The same kiosk without the handoff prefix is stale too.
+        assert!(Kiosk::Niri.outdated_command("niri -c /etc/mandara/greeter-niri.kdl"));
         assert!(Kiosk::Niri.config_file().unwrap().1.contains("spawn-at-startup"));
         assert!(Kiosk::Hyprland.command().contains("--config /etc/mandara/greeter-hyprland."));
         // hyprlang (≤ 0.56): current rule syntax (`windowrulev2` is an error).

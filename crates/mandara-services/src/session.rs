@@ -97,6 +97,12 @@ impl SessionAction {
 
     async fn call(self) -> Result<(), String> {
         use crate::actor::proxy;
+        // Keep the console dark while logind tears the session down: an
+        // active VT switched back to text shows a login prompt and kernel
+        // messages until the machine powers off. No-op on non-VT terminals.
+        if matches!(self, SessionAction::Reboot | SessionAction::Shutdown) {
+            crate::vt::prepare();
+        }
         let err = |e: zbus::Error| tf("{action} failed ({call}): {error}", &[("action", &self.label()), ("call", &self.describe()), ("error", &e)]);
         if self == SessionAction::Logout {
             match compositor_quit() {

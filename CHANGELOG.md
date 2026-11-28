@@ -6,6 +6,13 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Fixed
+
+- **The console stays dark around login, restart and shutdown.** Mandara's
+  login compositor, every Wayland and X11 session, and power actions keep the
+  login VT in graphics mode until the graphical display takes over. Refresh
+  the installed greeter to get the login part.
+
 ## 0.41.0 — 2026-11-28
 
 The task progress light redraws with less work each frame.

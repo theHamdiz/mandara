@@ -122,6 +122,7 @@ pub mod tray;
 pub mod updates;
 pub mod uptime;
 pub mod vpointer;
+pub mod vt;
 pub mod wallhaven;
 pub mod weather;
 pub mod web_api;
