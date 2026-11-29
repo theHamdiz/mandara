@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The brightness slider now makes its software dimming range visible.
+
+### Improved
+
+- **The brightness slider shows which part is software-based.** With software
+  dimming on, the quick-settings slider tints the range below the hardware
+  floor, puts a tick at the floor, and says how much of the current dimming
+  comes from the overlay — so one slider is still one slider, but its two
+  ranges are easy to see.
+
 ## 0.42.1 — 2026-11-29
 
 Niri logins no longer print systemd's deprecated `import-environment` warning.

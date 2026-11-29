@@ -4,7 +4,7 @@
 //! KeePassXC when it's installed), a screen brightness slider (laptop
 //! backlight or DDC/CI monitors), plus the keep-awake command.
 
-use gpui::{App, Global, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px};
+use gpui::{App, Bounds, Global, IntoElement, ParentElement, Styled, canvas, div, point, prelude::FluentBuilder as _, px};
 use mandara_core::ToGpui as _;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginInstance, PluginManifest, PluginRegistry};
 use mandara_services::{BluetoothCommand, NetworkCommand};
@@ -24,6 +24,25 @@ const BRIGHTNESS_SLIDER: &str = "qs-brightness";
 /// Gap between the brightness label line and its slider.
 const BRIGHTNESS_ROW_GAP_PX: f32 = 6.0;
 const PERCENT: f32 = 100.0;
+/// Ink of the band over the software part of the brightness track: visible
+/// against both the fill and the rest of the track without hiding either.
+const SOFTWARE_BAND_ALPHA: f32 = 0.14;
+/// Width of the hairline where hardware dimming ends and the overlay starts.
+const SOFTWARE_TICK_W_PX: f32 = 2.0;
+
+/// X offsets of a slider's software zone, from value 0 to `zone`, measured
+/// from the slider's start. Mirrored with the track in right-to-left layouts.
+fn software_zone_x(track: crate::slider_model::Track, zone: f32, width: f32, rtl: bool) -> (f32, f32) {
+    (track.position_of(0.0, 0.0, width, rtl), track.position_of(zone, 0.0, width, rtl))
+}
+
+/// Percent of the displayed brightness the overlay supplies, when that value
+/// is inside the software zone. Derived from the displayed slider value so a
+/// drag shows the chip at once, without waiting for the write's echo, and
+/// hides it as soon as the value is back above the floor.
+fn software_chip(shown: f32, zone: Option<f32>) -> Option<u32> {
+    zone.and_then(|z| (shown < z).then(|| ((z - shown) * PERCENT).round() as u32))
+}
 
 /// Holds the logind idle/sleep inhibitor while keep-awake is on.
 #[derive(Default)]
@@ -224,6 +243,34 @@ pub(super) fn tiles_with(
                 let brightness = crate::osd::brightness_level(cx).map(|level| {
                     let shown = crate::slider_model::held(&BRIGHTNESS_SLIDER.into()).unwrap_or(level);
                     let soft = crate::soft_brightness::software(cx);
+                    let zone = crate::soft_brightness::software_zone(cx);
+                    let chip = software_chip(shown, zone);
+                    // A tint over the software part of the track and a tick at
+                    // the hardware floor: the one slider reads as two ranges.
+                    let marker = zone.map(|zone| {
+                        let track = crate::slider::Size::Large.track();
+                        let d = crate::slider::Size::Large.dims();
+                        let rtl = crate::bidi::rtl();
+                        let band = palette.primary.with_alpha(SOFTWARE_BAND_ALPHA).hsla();
+                        let tick = palette.primary.hsla();
+                        canvas(|_, _, _| {}, move |bounds, _, window, _| {
+                            let (a, b) = software_zone_x(track, zone, f32::from(bounds.size.width), rtl);
+                            let (left, right) = (a.min(b), a.max(b));
+                            let y = (d.h - d.track_h) / 2.0;
+                            window.paint_quad(gpui::fill(
+                                Bounds::new(point(bounds.origin.x + px(left), bounds.origin.y + px(y)), gpui::size(px(right - left), px(d.track_h))),
+                                band,
+                            ).corner_radii(px(d.track_h / 2.0)));
+                            window.paint_quad(gpui::fill(
+                                Bounds::new(point(bounds.origin.x + px(b - SOFTWARE_TICK_W_PX / 2.0), bounds.origin.y + px(y)), gpui::size(px(SOFTWARE_TICK_W_PX), px(d.track_h))),
+                                tick,
+                            ).corner_radii(px(SOFTWARE_TICK_W_PX / 2.0)));
+                        })
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                    });
                     div()
                         .pt(px(tokens::XS))
                         .flex()
@@ -235,10 +282,11 @@ pub(super) fn tiles_with(
                                 .items_center()
                                 .gap(px(tokens::SM))
                                 .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(mandara_i18n::t("Brightness")))
-                                .when(soft, |el| el.child(div().text_size(px(text::LABEL)).text_color(palette.primary.hsla()).child(mandara_i18n::t("Software dimming"))))
+                                .children(chip.map(|amount| div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.primary.hsla()).child(format!("{} {}%", mandara_i18n::t("Software dimming"), amount))))
                                 .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(format!("{}%", (shown * PERCENT).round()))),
                         )
-                        .child(super::panel_fx::big_slider(BRIGHTNESS_SLIDER, level, "sun", false, palette, |v, _, cx| crate::osd::set_brightness(v, cx)))
+                        .child(super::panel_fx::big_slider(BRIGHTNESS_SLIDER, level, "sun", false, palette, |v, _, cx| crate::osd::set_brightness(v, cx)).children(marker))
+                        .children(zone.map(|z| div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(format!("{} 0–{}%", mandara_i18n::t("Software dimming"), (z * PERCENT).round()))))
                         .when(soft, |el| el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Below the hardware floor, dimming is software-based"))))
                 });
                 div().flex().flex_col().gap(px(tokens::SM)).child(row1).child(row2).child(row3).children(row4).children(brightness).into_any_element()
@@ -262,4 +310,31 @@ pub fn register(r: &mut PluginRegistry) {
         })
         .arg(ArgSpec::required("state", ArgKind::Enum, mandara_i18n::tk("on / off / toggle")).choices(&["on", "off", "toggle"])),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The chip tracks the displayed value, not a delayed hardware echo.
+    #[test]
+    fn the_chip_follows_the_displayed_value() {
+        assert_eq!(software_chip(0.1, Some(0.2)), Some(10));
+        assert_eq!(software_chip(0.2, Some(0.2)), None);
+        assert_eq!(software_chip(0.3, Some(0.2)), None);
+        assert_eq!(software_chip(0.1, None), None);
+    }
+
+    /// The marker follows the handle's travel and mirrors with the slider.
+    #[test]
+    fn the_software_zone_follows_the_track_and_its_mirror() {
+        let track = crate::slider::Size::Large.track();
+        let width = 260.0;
+        let (start, end) = software_zone_x(track, 0.2, width, false);
+        assert!((start - track.start_inset).abs() < 1e-3);
+        assert!((end - track.position_of(0.2, 0.0, width, false)).abs() < 1e-3);
+        let (rtl_start, rtl_end) = software_zone_x(track, 0.2, width, true);
+        assert!((width - rtl_start - track.start_inset).abs() < 1e-3);
+        assert!(((rtl_start - rtl_end).abs() - (start - end).abs()).abs() < 1e-3);
+    }
 }

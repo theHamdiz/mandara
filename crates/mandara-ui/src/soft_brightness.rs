@@ -116,6 +116,23 @@ pub fn software(cx: &App) -> bool {
     alpha(cx) > 0.0
 }
 
+/// The share of the single brightness slider that the overlay owns when
+/// software dimming is on: the hardware floor, or the whole track on a
+/// machine with no backlight. `None` when there is no software range to show.
+/// Kept pure so the slider's range marker is testable without an `App`.
+fn zone_for(enabled: bool, floor: f32, has_hardware: bool) -> Option<f32> {
+    if !enabled {
+        return None;
+    }
+    let zone = if has_hardware { floor.clamp(0.0, 1.0) } else { 1.0 };
+    (zone > 0.0).then_some(zone)
+}
+
+/// The software part of the slider, for the quick-settings range marker.
+pub fn software_zone(cx: &App) -> Option<f32> {
+    zone_for(enabled(cx), floor(cx), has_hardware(cx))
+}
+
 /// An external brightness tool moved the hardware: follow it when it is above
 /// the floor (below it we would fight our own overlay).
 pub fn external_change(level: f32, cx: &App) {
@@ -156,6 +173,14 @@ mod tests {
     fn without_hardware_the_whole_range_is_software() {
         assert!((alpha_for(0.5, 0.2, false) - 0.5).abs() < 0.001);
         assert_eq!(alpha_for(1.0, 0.2, false), 0.0);
+    }
+
+    #[test]
+    fn the_software_zone_is_the_floor_or_the_whole_track() {
+        assert_eq!(zone_for(false, 0.2, true), None);
+        assert_eq!(zone_for(true, 0.2, true), Some(0.2));
+        assert_eq!(zone_for(true, 0.2, false), Some(1.0));
+        assert_eq!(zone_for(true, 0.0, true), None);
     }
 
     #[test]
