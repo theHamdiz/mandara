@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.42.2 — 2026-11-29
+
 The brightness slider now makes its software dimming range visible.
 
 ### Improved
