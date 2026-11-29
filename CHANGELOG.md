@@ -8,6 +8,7 @@ About → What's new shows it too.
 
 Niri logins no longer print systemd's deprecated `import-environment` warning.
 The repository now ships Code of Conduct, Contributing and Security guides.
+The shell no longer scans every installed app on the UI thread at startup.
 
 ### New
 
@@ -20,6 +21,10 @@ The repository now ships Code of Conduct, Contributing and Security guides.
   warning.** Mandara Login's session handoff imports the login environment the
   supported way; Niri's own session wrapper is left untouched. Refresh the
   installed greeter to get the fix.
+- **Faster shell start on slow disks.** The dock no longer lists every
+  `.desktop` file (and resolves each icon) on the UI thread before the bar
+  can paint. App discovery runs in the background when the dock is on, and
+  the plugin registry is built before the UI event loop starts.
 
 ## 0.42.0 — 2026-11-29
 

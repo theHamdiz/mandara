@@ -37,6 +37,7 @@ pub mod sheet;
 pub mod stacks;
 mod smart_watch;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -374,34 +375,68 @@ pub(crate) fn open_trash(cx: &mut App) {
 }
 
 /// Follows windows for recent apps, lingering icons and launch bounces
-/// (once per shell).
+/// (once per shell, and only while the dock is on — see [`init`]).
 fn track_windows(cx: &mut App) {
     let windows = crate::windows::init(cx);
-    let apps: Rc<[DesktopApp]> = crate::apps::discover().into();
-    let update = Rc::new(move |cx: &mut App| {
-        let list = crate::windows::init(cx).read(cx).list().to_vec();
-        let now: Vec<String> = {
-            let mut ids: Vec<String> = list.iter().filter(|w| !crate::windows::is_shell(&w.app_id)).map(|w| crate::windows::desktop_entry_for(&w.app_id, &apps).map(|a| a.id.clone()).unwrap_or_else(|| w.app_id.clone())).collect();
-            ids.sort();
-            ids.dedup();
-            ids
-        };
-        crate::launcher_ext::warm_usage(cx);
-        let usage = crate::launcher_ext::usage_list(&config(cx).read(cx).snapshot(), USAGE_ROWS);
-        let s = shared(cx);
-        let before = std::mem::replace(&mut s.running, now.clone());
-        model::note_closed(&mut s.closed, &before, &now, CLOSED_CAP);
-        s.recent = model::recent_ids(&s.closed, &usage);
-        let running = |k: &str| list.iter().any(|w| crate::windows::same_app(k, &w.app_id)) || now.iter().any(|n| n.eq_ignore_ascii_case(k));
-        s.linger.retain(|k| running(k));
-        s.launching.retain(|k, t| !running(k) && t.elapsed() < LAUNCH_TIMEOUT);
-        s.generation += 1;
-        refresh_all(cx);
+    // Shared catalog: first paint stays empty, then a background scan fills
+    // it. Never call `apps::discover()` on the UI thread here.
+    let catalog = crate::apps::changes::init(cx);
+    let apps = Rc::new(std::cell::RefCell::new(catalog.read(cx).apps.clone()));
+    let update = Rc::new({
+        let apps = apps.clone();
+        move |cx: &mut App| {
+            let list = crate::windows::init(cx).read(cx).list().to_vec();
+            let catalog = apps.borrow();
+            let now: Vec<String> = {
+                let mut ids: Vec<String> = list
+                    .iter()
+                    .filter(|w| !crate::windows::is_shell(&w.app_id))
+                    .map(|w| crate::windows::desktop_entry_for(&w.app_id, &catalog).map(|a| a.id.clone()).unwrap_or_else(|| w.app_id.clone()))
+                    .collect();
+                ids.sort();
+                ids.dedup();
+                ids
+            };
+            drop(catalog);
+            crate::launcher_ext::warm_usage(cx);
+            let usage = crate::launcher_ext::usage_list(&config(cx).read(cx).snapshot(), USAGE_ROWS);
+            let s = shared(cx);
+            let before = std::mem::replace(&mut s.running, now.clone());
+            model::note_closed(&mut s.closed, &before, &now, CLOSED_CAP);
+            s.recent = model::recent_ids(&s.closed, &usage);
+            let running = |k: &str| list.iter().any(|w| crate::windows::same_app(k, &w.app_id)) || now.iter().any(|n| n.eq_ignore_ascii_case(k));
+            s.linger.retain(|k| running(k));
+            s.launching.retain(|k, t| !running(k) && t.elapsed() < LAUNCH_TIMEOUT);
+            s.generation += 1;
+            refresh_all(cx);
+        }
     });
     update(cx);
     let on_windows = update.clone();
     cx.observe(&windows, move |_, cx| on_windows(cx)).detach();
+    let on_catalog = update.clone();
+    cx.observe(&catalog, move |catalog, cx| {
+        *apps.borrow_mut() = catalog.read(cx).apps.clone();
+        on_catalog(cx);
+    })
+    .detach();
     cx.observe_global::<crate::launcher_ext::UsageRevision>(move |cx| update(cx)).detach();
+}
+
+/// Whether the dock should start its window/app tracker now.
+fn should_start_tracking(enabled: bool, already: bool) -> bool {
+    enabled && !already
+}
+
+#[cfg(test)]
+mod startup_tests {
+    #[test]
+    fn dock_tracking_waits_until_the_dock_is_on() {
+        assert!(!super::should_start_tracking(false, false));
+        assert!(super::should_start_tracking(true, false));
+        assert!(!super::should_start_tracking(true, true));
+        assert!(!super::should_start_tracking(false, true));
+    }
 }
 
 /// Follows the installer's queue: placeholders, pins on success.
@@ -681,13 +716,21 @@ impl DockView {
         };
         cx.observe(&windows, move |this, _, cx| mark(this, cx)).detach();
         cx.observe(&config(cx), |this: &mut Self, store, cx| {
-            let next = store.read(cx).get();
-            // Rescan apps only when it can matter: launcher customizations,
-            // or a pin of an app not seen yet (just installed).
-            let unknown = next.dock.pinned.iter().any(|p| p != mandara_config::dock::LAUNCHER_PIN && !this.apps.iter().any(|a| a.id.eq_ignore_ascii_case(p)));
-            if unknown || next.launcher.overrides.len() != this.cfg_launcher_overrides {
-                this.apps = crate::apps::discover().into();
-                this.cfg_launcher_overrides = next.launcher.overrides.len();
+            let (overrides, unknown) = {
+                let next = store.read(cx).get();
+                let unknown = next.dock.pinned.iter().any(|p| p != mandara_config::dock::LAUNCHER_PIN && !this.apps.iter().any(|a| a.id.eq_ignore_ascii_case(p)));
+                (next.launcher.overrides.len(), unknown)
+            };
+            // Refresh from the shared catalog when it can matter: launcher
+            // customizations, or a pin of an app not seen yet (just installed).
+            // Never scan `.desktop` files on the UI thread.
+            if unknown || overrides != this.cfg_launcher_overrides {
+                let catalog = crate::apps::changes::init(cx);
+                this.apps = catalog.read(cx).apps.clone();
+                this.cfg_launcher_overrides = overrides;
+                if unknown {
+                    crate::apps::changes::rescan(cx);
+                }
             }
             this.dirty = true;
             cx.notify();
@@ -2299,13 +2342,33 @@ pub fn init(cx: &mut App) {
             c.dock.normalize_pins();
         });
     }
-    track_windows(cx);
     install::wire_installer(cx);
+    // Window / app tracking scans every `.desktop` file (and resolves its
+    // icon). The dock is opt-in: a default install must not pay that on the
+    // UI thread before the bar paints. Start tracking the first time the
+    // dock is on, then keep it for the life of the shell.
+    let tracking = Rc::new(Cell::new(false));
+    let ensure_tracking = {
+        let tracking = tracking.clone();
+        Rc::new(move |cx: &mut App| {
+            if should_start_tracking(true, tracking.get()) {
+                tracking.set(true);
+                track_windows(cx);
+            }
+        })
+    };
+    let enabled = cx.global::<PluginRegistry>().is_enabled(ID, &config(cx).read(cx).get().plugins);
+    if enabled {
+        ensure_tracking(cx);
+    }
     reconcile(cx);
     let mut last = config(cx).read(cx).snapshot();
     cx.observe(&config(cx), move |store, cx| {
         let next = store.read(cx).snapshot();
         if next.dock != last.dock || next.plugins != last.plugins || next.displays != last.displays {
+            if cx.global::<PluginRegistry>().is_enabled(ID, &next.plugins) {
+                ensure_tracking(cx);
+            }
             last = next;
             reconcile(cx);
         }
