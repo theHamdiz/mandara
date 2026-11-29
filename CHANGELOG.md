@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.42.0 — 2026-11-29
+
 App templates and the native app switches now have one place in Studio, with
 their details and controls together on each card.
 
