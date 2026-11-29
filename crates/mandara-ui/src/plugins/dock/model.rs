@@ -782,11 +782,24 @@ pub fn recent_ids(closed: &[String], usage: &[(String, f64)]) -> Vec<String> {
     out
 }
 
+/// Maps stored running ids through the current desktop catalog so a raw
+/// Wayland `app_id` and its later desktop-file id compare as one application.
+pub fn align_running_ids(ids: &[String], apps: &[crate::apps::App]) -> Vec<String> {
+    let mut out: Vec<String> = ids
+        .iter()
+        .map(|id| crate::windows::desktop_entry_for(id, apps).map(|a| a.id.clone()).unwrap_or_else(|| id.clone()))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Records that the apps in `before` but not in `now` quit (keeping the
-/// newest `cap`).
+/// newest `cap`). Ids that name the same app (desktop id vs Wayland
+/// `app_id`) are treated as one, so a catalog refresh is not a quit.
 pub fn note_closed(closed: &mut Vec<String>, before: &[String], now: &[String], cap: usize) {
-    for id in before.iter().filter(|b| !now.contains(b)) {
-        closed.retain(|c| c != id);
+    for id in before.iter().filter(|b| !now.iter().any(|n| crate::windows::same_app(b, n))) {
+        closed.retain(|c| !crate::windows::same_app(c, id));
         closed.push(id.clone());
     }
     if closed.len() > cap {
@@ -1259,6 +1272,22 @@ mod tests {
             note_closed(&mut many, &[i.to_string()], &[], 3);
         }
         assert_eq!(many, ["3", "4", "5"]);
+    }
+
+    #[test]
+    fn a_catalog_identity_change_is_not_a_quit() {
+        let mut closed = vec![];
+        note_closed(&mut closed, &["org.demo.app".into()], &["app".into()], 4);
+        assert!(closed.is_empty(), "reverse-DNS app_id and desktop id are the same app");
+        let apps = [crate::apps::App {
+            id: "firefox".into(),
+            name: "Firefox".into(),
+            wm_class: Some("Navigator".into()),
+            ..Default::default()
+        }];
+        assert_eq!(align_running_ids(&["Navigator".into()], &apps), ["firefox"]);
+        note_closed(&mut closed, &align_running_ids(&["Navigator".into()], &apps), &["firefox".into()], 4);
+        assert!(closed.is_empty(), "wm_class remapped through the catalog must not look like a quit");
     }
 
     #[test]

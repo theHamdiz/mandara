@@ -397,11 +397,15 @@ fn track_windows(cx: &mut App) {
                 ids.dedup();
                 ids
             };
-            drop(catalog);
             crate::launcher_ext::warm_usage(cx);
             let usage = crate::launcher_ext::usage_list(&config(cx).read(cx).snapshot(), USAGE_ROWS);
             let s = shared(cx);
             let before = std::mem::replace(&mut s.running, now.clone());
+            // Remap the previous snapshot with the *current* catalog so a
+            // raw app_id that only now resolves to a desktop id is not
+            // treated as a quit when the background scan finishes.
+            let before = model::align_running_ids(&before, &catalog);
+            drop(catalog);
             model::note_closed(&mut s.closed, &before, &now, CLOSED_CAP);
             s.recent = model::recent_ids(&s.closed, &usage);
             let running = |k: &str| list.iter().any(|w| crate::windows::same_app(k, &w.app_id)) || now.iter().any(|n| n.eq_ignore_ascii_case(k));

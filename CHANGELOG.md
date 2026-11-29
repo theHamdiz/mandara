@@ -24,7 +24,9 @@ The shell no longer scans every installed app on the UI thread at startup.
 - **Faster shell start on slow disks.** The dock no longer lists every
   `.desktop` file (and resolves each icon) on the UI thread before the bar
   can paint. App discovery runs in the background when the dock is on, and
-  the plugin registry is built before the UI event loop starts.
+  the plugin registry is built before the UI event loop starts. When that
+  catalog finishes, a window that only then gets its desktop id is not
+  treated as recently closed.
 
 ## 0.42.0 — 2026-11-29
 
