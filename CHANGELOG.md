@@ -7,6 +7,12 @@ About → What's new shows it too.
 ## Unreleased
 
 Niri logins no longer print systemd's deprecated `import-environment` warning.
+The repository now ships Code of Conduct, Contributing and Security guides.
+
+### New
+
+- **Community policy files.** `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md` and
+  `SECURITY.md` are in the repository root, with links from the README.
 
 ### Fixed
 
