@@ -2,8 +2,13 @@
 //! Binary patches are the main method; the full download is the fallback
 //! (logic in `mandara_services::self_update`).
 
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
+use mandara_install::LoginProbe as _;
 use mandara_services::marketplace::{Finding, Vetting};
 use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Method, Progress, install, plugins};
 
@@ -112,6 +117,47 @@ fn restart_shell(exe: &std::path::Path) {
     }
 }
 
+/// argv for refreshing an already installed Mandara Login copy with `exe`.
+fn greeter_refresh_argv(exe: &Path) -> Vec<OsString> {
+    [exe.as_os_str().to_owned(), OsStr::new("greeter").to_owned(), OsStr::new("use").to_owned(), OsStr::new("mandara").to_owned(), OsStr::new("--apply").to_owned()].to_vec()
+}
+
+/// A fresh install is handled by `mandara install`. This only refreshes a
+/// login screen that is already active, so updates take effect at the next
+/// login without a separate manual step. Best effort: a missing privilege
+/// helper or a refusal leaves the old greeter in place and is logged.
+fn greeter_refresh_stamp(version: &str) -> PathBuf {
+    mandara_config::paths::state_dir().join("greeter-refresh").join(version)
+}
+
+fn refresh_installed_greeter(exe: &Path, version: &str) {
+    let probe = mandara_greeter::install_probe::InstallerProbe;
+    if !probe.active() || !probe.outdated(exe) {
+        return;
+    }
+    // The stamp is written before the elevated call: if the update CLI is
+    // invoked again (a supervised shell restarting, a retry), we must not
+    // prompt for authorization or touch the login screen a second time.
+    let stamp = greeter_refresh_stamp(version);
+    if stamp.exists() {
+        return;
+    }
+    let Some(parent) = stamp.parent() else { return };
+    if std::fs::create_dir_all(parent).is_err() || std::fs::write(&stamp, version).is_err() {
+        tracing::warn!("could not record the Mandara Login refresh for {version}");
+        return;
+    }
+    let Ok((program, argv)) = mandara_config::admin::setup_and_run(greeter_refresh_argv(exe)) else {
+        tracing::warn!("could not prepare the admin helper to refresh Mandara Login");
+        return;
+    };
+    match Command::new(program).args(argv).stdout(Stdio::null()).stderr(Stdio::null()).status() {
+        Ok(status) if status.success() => tracing::info!("refreshed the installed Mandara Login copy"),
+        Ok(status) => tracing::warn!("Mandara Login refresh exited with {status}"),
+        Err(error) => tracing::warn!("could not refresh Mandara Login: {error}"),
+    }
+}
+
 pub fn main(args: UpdateArgs) -> Result<()> {
     match args.action.unwrap_or(Action::Check { json: false }) {
         Action::Check { json } => {
@@ -167,6 +213,9 @@ pub fn main(args: UpdateArgs) -> Result<()> {
                 for (lang, e) in &packs.failed {
                     println!("the {} language pack downloads when {} starts ({e})", lang.code(), info.latest);
                 }
+                // Mandara Login runs a separate root-owned copy; keep it on
+                // the version just installed when it is already in use.
+                refresh_installed_greeter(&exe, &info.latest);
                 if let Some(notes) = crate::changelog_cli::update_notes(&info.latest, &info.notes) {
                     println!("\nWhat's new\n\n{notes}");
                 }
@@ -246,4 +295,26 @@ fn vetting_check() -> impl Fn(&std::path::Path, &str) -> Result<(), Finding> {
     mandara_ui::plugins::register_builtin(&mut registry);
     let reserved = mandara_plugins::vet::builtin_ids(&registry);
     move |dir, repo| mandara_plugins::vet::vet(dir, &reserved.iter().map(String::as_str).collect::<Vec<_>>(), Some(repo))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn greeter_refresh_uses_the_updated_binary() {
+        let argv = greeter_refresh_argv(Path::new("/home/alice/.local/bin/mandara"));
+        assert_eq!(
+            argv.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+            ["/home/alice/.local/bin/mandara", "greeter", "use", "mandara", "--apply"]
+        );
+    }
+
+    #[test]
+    fn greeter_refresh_stamp_is_per_version() {
+        let first = greeter_refresh_stamp("0.42.3");
+        let second = greeter_refresh_stamp("0.42.4");
+        assert_ne!(first, second);
+        assert!(first.ends_with("0.42.3"));
+    }
 }

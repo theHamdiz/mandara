@@ -267,6 +267,11 @@ NixOS updates through its own configuration, so on NixOS the panel manages
   [language packs](languages.md#language-packs) for the languages you use
   (about 300 KB each), and it says how the new version's size compares
   with yours.
+- **The login screen updates with the shell.** If Mandara Login is already
+  your login screen, the update refreshes its installed copy from the new
+  binary (with one authorization prompt per version). A per-version stamp
+  keeps a repeated update invocation from prompting or touching the login
+  screen again. A fresh install still sets it up through `mandara install`.
 - **Plugins too.** Mandara's own plugins are built in and update with the
   shell. Marketplace plugins update the same way, patch first with a full
   fallback (`mandara update plugins`, or **Update all** in Studio), reload
