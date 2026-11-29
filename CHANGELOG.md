@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.42.1 — 2026-11-29
+
 Niri logins no longer print systemd's deprecated `import-environment` warning.
 The repository now ships Code of Conduct, Contributing and Security guides.
 The shell no longer scans every installed app on the UI thread at startup.
