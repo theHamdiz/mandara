@@ -1,8 +1,10 @@
 //! Imported app templates and the user's own template document.
 
+mod native;
 mod review;
 mod layout;
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{
     Arc,
@@ -10,17 +12,19 @@ use std::sync::{
 };
 
 use gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, IntoElement, ParentElement,
-    SharedString, InteractiveElement as _, StatefulInteractiveElement as _, Styled, Task, div, prelude::FluentBuilder, px,
+    AnyElement, AppContext as _, ClickEvent, Context, Entity, FocusHandle, IntoElement, ParentElement,
+    SharedString, InteractiveElement as _, StatefulInteractiveElement as _, Styled, Task, Window, div, px,
 };
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui as _;
-use mandara_i18n::{t, tf};
+use mandara_i18n::{t, tf, tk};
 use mandara_services::app_themes::{catalog::Entry, jobs, manifest::Manifest, paths::Locations};
 use mandara_theme::MandaraPalette;
+use mandara_ui::bidi::Bidi as _;
 use mandara_ui::state::update_config;
 
 use super::StudioView;
+use super::choice;
 use crate::{text_field::TextField, tokens::*};
 
 fn button(id: impl Into<SharedString>, icon: &'static str, label: impl Into<SharedString>, filled: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
@@ -29,6 +33,21 @@ fn button(id: impl Into<SharedString>, icon: &'static str, label: impl Into<Shar
         .focusable()
         .tab_index(0)
         .focus(move |style| style.border_2().border_color(focus))
+}
+
+/// A setting rendered with Studio's shared switch, as in Settings: a label in
+/// reading order followed by the small toggle, never a filled action button.
+fn switch(id: impl Into<SharedString>, label: impl Into<SharedString>, on: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+    let focus = p.primary.hsla();
+    layout::controls_row()
+        .id(id.into())
+        .cursor_pointer()
+        .focusable()
+        .tab_index(0)
+        .focus(move |style| style.border_2().border_color(focus))
+        .items_center()
+        .child(div().text_size(px(TEXT_12_PX)).child(Into::<SharedString>::into(label)))
+        .child(mandara_ui::plugins::network::switch(on, p))
 }
 
 struct Job {
@@ -41,6 +60,7 @@ impl Drop for Job {
     }
 }
 
+#[derive(Clone)]
 struct Row {
     entry: Entry,
     search: String,
@@ -55,18 +75,83 @@ impl Row {
     }
 }
 
-/// Bound card construction per frame while search still covers the whole catalog.
-const CATALOG_ROWS_PER_PAGE: usize = 4;
 /// Keep catalog cards aligned with Studio's compact app tiles.
 const TEMPLATE_CARD_MIN_PX: f32 = 200.0;
 const TEMPLATE_CARD_MAX_PX: f32 = 320.0;
 
+/// The category a catalog row belongs to, with a label for uncategorized
+/// templates that need no translation of their own.
+fn category_key(entry: &Entry) -> String {
+    let category = entry.category.trim();
+    if category.is_empty() { t("Other").to_string() } else { category.to_string() }
+}
+
+fn category_label(category: &str) -> SharedString {
+    let mut chars = category.chars();
+    match chars.next() {
+        Some(first) => SharedString::from(format!("{}{}", first.to_uppercase(), chars.as_str())),
+        None => t("All").into(),
+    }
+}
+
+fn normalized_id(value: &str) -> String {
+    value.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect()
+}
+
+/// A catalog entry already provided by a disabled user template has no remote
+/// files to install; opening it there is the only sensible action. An enabled
+/// catalog entry keeps its own disable and update controls.
+fn has_local_template(cfg: &ShellConfig, entry: &Entry) -> bool {
+    if cfg.integrations.app_themes.enabled.contains(&entry.qualified_id()) {
+        return false;
+    }
+    let id = normalized_id(&entry.id);
+    let name = normalized_id(&entry.name);
+    cfg.integrations.app_themes.user.keys().any(|key| {
+        let local = normalized_id(key);
+        local == id || local == name
+    })
+}
+
+/// The four views of the Templates page. They share one toolbar, so a
+/// document is never hidden below a long catalog.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+enum TemplatesPanel {
+    #[default]
+    Catalog,
+    Native,
+    Own,
+    Sources,
+}
+
+impl TemplatesPanel {
+    const ALL: [TemplatesPanel; 4] = [TemplatesPanel::Native, TemplatesPanel::Catalog, TemplatesPanel::Own, TemplatesPanel::Sources];
+
+    fn slug(self) -> &'static str {
+        match self {
+            TemplatesPanel::Catalog => "catalog",
+            TemplatesPanel::Native => "native",
+            TemplatesPanel::Own => "own",
+            TemplatesPanel::Sources => "sources",
+        }
+    }
+
+    /// Translation key; the switch translates it at display time with `tr`.
+    fn label(self) -> &'static str {
+        match self {
+            TemplatesPanel::Catalog => tk("Browse app templates"),
+            TemplatesPanel::Native => tk("Mandara apps"),
+            TemplatesPanel::Own => tk("Your templates"),
+            TemplatesPanel::Sources => tk("Template sources"),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Templates {
-    open: bool,
+    panel: TemplatesPanel,
     rows: Arc<[Row]>,
     terms: Vec<String>,
-    page: usize,
     search: Option<Entity<TextField>>,
     editor: Option<Entity<TextField>>,
     sources: Option<Entity<TextField>>,
@@ -74,6 +159,9 @@ pub(super) struct Templates {
     busy: bool,
     error: Option<String>,
     review: Option<review::Pending>,
+    review_focus: Option<FocusHandle>,
+    category: Option<String>,
+    loaded: bool,
 }
 
 fn matches(row: &Row, terms: &[String]) -> bool {
@@ -95,62 +183,127 @@ fn editor_document(cfg: mandara_config::app_themes::AppThemesConfig) -> anyhow::
 }
 
 impl StudioView {
+    /// Entering the Templates page opens the catalog straight away, so there
+    /// is no browse step left to discover.
+    pub(super) fn enter_templates(&mut self, cx: &mut Context<Self>) {
+        if !self.app_templates.loaded {
+            self.load_app_templates(false, cx);
+        }
+        cx.notify();
+    }
+
+    fn set_template_panel(&mut self, panel: TemplatesPanel, window: &mut Window, cx: &mut Context<Self>) {
+        if self.app_templates.panel != panel {
+            match panel {
+                TemplatesPanel::Native => {}
+                TemplatesPanel::Own => {
+                    if let Some(editor) = self.app_templates.editor.clone() {
+                        editor.update(cx, |field, cx| field.focus(window, cx));
+                    } else {
+                        self.open_template_editor(window, cx);
+                    }
+                }
+                TemplatesPanel::Sources => {
+                    if let Some(field) = self.app_templates.sources.clone() {
+                        field.update(cx, |field, cx| field.focus(window, cx));
+                    } else {
+                        self.open_template_sources(window, cx);
+                    }
+                }
+                TemplatesPanel::Catalog => {
+                    if !self.app_templates.loaded && !self.app_templates.busy {
+                        self.load_app_templates(false, cx);
+                    }
+                }
+            }
+            self.app_templates.panel = panel;
+        }
+        cx.notify();
+    }
+
+    /// The page's four views in Studio's shared choice control, so their
+    /// shape follows Themes → Components → Chips like every other choice.
+    fn template_panel_bar(&self, current: TemplatesPanel, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.entity().downgrade();
+        let items = TemplatesPanel::ALL
+            .into_iter()
+            .map(|panel| {
+                let view = view.clone();
+                choice::ChoiceItem::new(
+                    SharedString::from(format!("app-templates-panel-{}", panel.slug())),
+                    SharedString::from(mandara_i18n::tr(panel.label())),
+                    panel == current,
+                    move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| this.set_template_panel(panel, window, cx));
+                    },
+                )
+            })
+            .collect();
+        choice::segmented(choice::Room::beside(self.page.column_w), &choice::SETTING_CHOICE, items, p)
+    }
+
+    /// Clickable category filters keep a large catalog to one short list.
+    fn template_category_bar(&self, rows: &[Row], p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        let mut categories: BTreeMap<String, usize> = BTreeMap::new();
+        for row in rows {
+            *categories.entry(category_key(&row.entry)).or_default() += 1;
+        }
+        let view = cx.entity().downgrade();
+        let mut items = Vec::with_capacity(categories.len() + 1);
+        items.push(choice::ChoiceItem::new(
+            SharedString::from("app-template-category-all"),
+            t("All"),
+            self.app_templates.category.is_none(),
+            {
+                let view = view.clone();
+                move |_, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.app_templates.category = None;
+                        cx.notify();
+                    });
+                }
+            },
+        ));
+        for category in categories.keys() {
+            let id = SharedString::from(format!("app-template-category-{category}"));
+            let label = category_label(category);
+            let active = self.app_templates.category.as_deref() == Some(category.as_str());
+            let selected = category.clone();
+            let view = view.clone();
+            items.push(choice::ChoiceItem::new(id, label, active, move |_, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.app_templates.category = Some(selected.clone());
+                    cx.notify();
+                });
+            }));
+        }
+        choice::segmented(
+            choice::Room::beside(self.page.column_w),
+            &choice::WIDGET_CHOICE,
+            items,
+            p,
+        )
+    }
+
     pub(super) fn app_templates(
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let panel = self.app_templates.panel;
         let mut content = div().flex().flex_col().gap(px(SPACE_12_PX));
-        let open = self.app_templates.open;
         content = content.child(
             layout::controls_row()
                 .flex_wrap()
+                .child(self.template_panel_bar(panel, p, cx)),
+        );
+        content = content.child(
+            layout::controls_row()
+                .items_center()
                 .child(
-                    button(
-                        "app-templates-browse",
-                        "grid",
-                        if open {
-                            t("Hide app templates")
-                        } else {
-                            t("Browse app templates")
-                        },
-                        false,
-                        p,
-                    )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            if open {
-                                this.app_templates = Templates::default();
-                            } else {
-                                this.app_templates.open = true;
-                                this.load_app_templates(false, cx);
-                            }
-                            cx.notify();
-                        },
-                    )),
-                )
-                .child(
-                    button(
-                        "app-templates-sources",
-                        "sliders",
-                        t("Template sources"),
-                        false,
-                        p,
-                    )
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        if this.app_templates.sources.is_some() {
-                            this.app_templates.sources = None;
-                        } else {
-                            this.open_template_sources(cx);
-                        }
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    button(
+                    switch(
                         "app-templates-hooks",
-                        "terminal",
                         t("Run template setup commands"),
                         cfg.integrations.app_themes.run_hooks,
                         p,
@@ -162,215 +315,50 @@ impl StudioView {
                         });
                     })),
                 )
+                .child(div().flex_1())
                 .child(
                     button(
-                        "app-templates-edit",
-                        "pencil",
-                        t("Your templates"),
+                        "app-templates-apply",
+                        "check",
+                        t("Apply app themes now"),
                         false,
                         p,
                     )
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        if this.app_templates.editor.is_some() {
-                            this.app_templates.editor = None;
-                        } else {
-                            this.open_template_editor(cx);
+                        if this.app_templates.busy {
+                            return;
                         }
+                        let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+                        let report = mandara_ui::state::export_app_themes_report(palette, cx);
+                        let cancel = Arc::new(AtomicBool::new(false));
+                        let token = cancel.clone();
+                        this.app_templates.busy = true;
+                        let task = cx.spawn(async move |view, cx| {
+                            let report = report.await;
+                            let _ = view.update(cx, |this, cx| {
+                                if token.load(Ordering::Acquire) {
+                                    return;
+                                }
+                                this.app_templates.error = (!report.errors.is_empty()).then(|| {
+                                    report
+                                        .errors
+                                        .iter()
+                                        .map(|(id, error)| format!("{id}: {error}"))
+                                        .collect::<Vec<_>>()
+                                        .join("\n")
+                                });
+                                this.app_templates.busy = false;
+                                cx.notify();
+                            });
+                        });
+                        this.app_templates.job = Some(Job {
+                            cancel,
+                            _task: task,
+                        });
                         cx.notify();
                     })),
                 ),
         );
-        if open {
-            if self.app_templates.search.is_none() {
-                let view = cx.entity().downgrade();
-                self.app_templates.search = Some(cx.new(|cx| {
-                    TextField::new(
-                        String::new(),
-                        t("Search app templates"),
-                        true,
-                        Rc::new(move |query, _, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                this.app_templates.terms =
-                                    query.split_whitespace().map(str::to_lowercase).collect();
-                                this.app_templates.page = 0;
-                                cx.notify();
-                            });
-                        }),
-                        cx,
-                    )
-                }));
-            }
-            content = content.child(
-                layout::controls_row()
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(self.app_templates.search.as_ref().unwrap().clone()),
-                    )
-                    .child(
-                        button("app-templates-refresh", "refresh", t("Refresh"), false, p)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.load_app_templates(true, cx)
-                            })),
-                    ),
-            );
-            content = content.child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t(
-                "Imported templates can run app setup commands. Check their instructions before switching them on. Theme changes use installed files without downloading again.",
-            )));
-            if self.app_templates.busy {
-                content = content.child(div().text_size(px(TEXT_12_PX)).child(t("Loading…")));
-            }
-            if self.app_templates.review.is_some() { content = content.child(self.template_review(p, cx)); }
-            let rows = self.app_templates.rows.clone();
-            let fit = super::grid::fit(
-                self.page.column_w,
-                CardGrid {
-                    min_w: TEMPLATE_CARD_MIN_PX,
-                    max_w: TEMPLATE_CARD_MAX_PX,
-                    gap: SPACE_8_PX,
-                },
-            );
-            let per_page = fit.cols * CATALOG_ROWS_PER_PAGE;
-            let count = rows
-                .iter()
-                .filter(|row| matches(row, &self.app_templates.terms))
-                .count();
-            let pages = count.div_ceil(per_page).max(1);
-            self.app_templates.page = self.app_templates.page.min(pages - 1);
-            let page = self.app_templates.page;
-            let cards: Vec<AnyElement> = rows
-                .iter()
-                .filter(|row| matches(row, &self.app_templates.terms))
-                .skip(page * per_page)
-                .take(per_page)
-                .map(|row| {
-                    let entry = row.entry.clone();
-                    let id = entry.qualified_id();
-                    let on = cfg.integrations.app_themes.enabled.contains(&id);
-                    let busy = self.app_templates.busy;
-                    let update_entry = entry.clone();
-                    let update_id = SharedString::from(format!("app-template-update-{id}"));
-                    let card = div()
-                        .rounded(px(RADIUS_16_PX))
-                        .p(px(SPACE_12_PX))
-                        .bg(p.surface_container.hsla())
-                        .flex()
-                        .flex_col()
-                        .gap(px(SPACE_8_PX))
-                        .child(div().text_size(px(TEXT_13_5_PX)).child(entry.name.clone()))
-                        .when(!row.aliases.is_empty(), |card| card.child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(row.aliases.clone())))
-                        .child(
-                            div()
-                                .text_size(px(TEXT_11_5_PX))
-                                .text_color(p.on_surface_variant.hsla())
-                                .child(format!("{} · {}", entry.source, entry.category)),
-                        )
-                        .child({
-                            let url = if entry.documentation_url.is_empty() {
-                                cfg.integrations
-                                    .app_themes
-                                    .sources
-                                    .iter()
-                                    .find(|source| source.id == entry.source)
-                                    .map(|source| {
-                                        source
-                                            .files_url
-                                            .replace("{app}", &entry.folder)
-                                            .replace("{file}", "README.md")
-                                    })
-                                    .unwrap_or_default()
-                            } else {
-                                entry.documentation_url.clone()
-                            };
-                            button(
-                                SharedString::from(format!("app-template-docs-{id}")),
-                                "info",
-                                t("Instructions"),
-                                false,
-                                p,
-                            )
-                            .on_click(move |_, _, cx| {
-                                if url.starts_with("https://") {
-                                    cx.open_url(&url);
-                                }
-                            })
-                        })
-                        .child(
-                            button(
-                                SharedString::from(format!("app-template-{id}")),
-                                if on { "check" } else { "plus" },
-                                if on { t("On") } else { t("Review") },
-                                on,
-                                p,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _: &ClickEvent, _, cx| {
-                                    if on {
-                                        update_config(cx, |config| config.integrations.app_themes.disable_catalog(&id));
-                                    } else if !busy {
-                                        this.install_app_template(entry.clone(), cx);
-                                    }
-                                },
-                            )),
-                        )
-                        .when(on, |card| {
-                            card.child(
-                                button(update_id, "refresh", t("Update template"), false, p)
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        if !this.app_templates.busy {
-                                            this.install_app_template(update_entry.clone(), cx);
-                                        }
-                                    })),
-                            )
-                        });
-                    card.into_any_element()
-                })
-                .collect();
-            content = content.child(fit.render(cards));
-            if pages > 1 {
-                let [previous_icon, next_icon] = layout::paging_icons();
-                content = content.child(
-                    layout::controls_row()
-                        .items_center()
-                        .child(
-                            button(
-                                "app-templates-previous",
-                                previous_icon,
-                                t("Previous"),
-                                false,
-                                p,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _: &ClickEvent, _, cx| {
-                                    this.app_templates.page = page.saturating_sub(1);
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                        .child(div().text_size(px(TEXT_12_PX)).child(tf(
-                            "Page {page} of {pages}",
-                            &[("page", &(page + 1)), ("pages", &pages)],
-                        )))
-                        .child(
-                            button("app-templates-next", next_icon, t("Next"), false, p)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.app_templates.page = (page + 1).min(pages - 1);
-                                    cx.notify();
-                                })),
-                        ),
-                );
-            }
-        }
-        if let Some(editor) = &self.app_templates.sources {
-            content = content
-                .child(
-                    div()
-                        .text_size(px(TEXT_12_PX))
-                        .text_color(p.on_surface_variant.hsla())
-                        .child(t("Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter.")),
-                )
-                .child(editor.clone());
-        }
         let status = mandara_ui::state::app_theme_status(cx);
         let automatic_error = (!status.errors.is_empty()).then(|| {
             status
@@ -393,51 +381,196 @@ impl StudioView {
                     .child(error.clone()),
             );
         }
-        if let Some(editor) = &self.app_templates.editor {
-            content = content
-                .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t(
-                    "Write or paste a template document. Use content for an inline template, or input_path for a file. Set enabled = true to apply it. Save with Ctrl+Enter.",
-                )))
-                .child(editor.clone());
-        }
-        content = content.child(
-            button(
-                "app-templates-apply",
-                "check",
-                t("Apply app themes now"),
-                false,
-                p,
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                if this.app_templates.busy {
-                    return;
+        match panel {
+            TemplatesPanel::Catalog => {
+                if !self.app_templates.loaded && !self.app_templates.busy {
+                    self.load_app_templates(false, cx);
                 }
-                let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
-                let report = mandara_ui::state::export_app_themes_report(palette, cx);
-                let cancel = Arc::new(AtomicBool::new(false));
-                this.app_templates.busy = true;
-                let task = cx.spawn(async move |view, cx| {
-                    let report = report.await;
-                    let _ = view.update(cx, |this, cx| {
-                        this.app_templates.error = (!report.errors.is_empty()).then(|| {
-                            report
-                                .errors
-                                .iter()
-                                .map(|(id, error)| format!("{id}: {error}"))
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        });
-                        this.app_templates.busy = false;
-                        cx.notify();
-                    });
-                });
-                this.app_templates.job = Some(Job {
-                    cancel,
-                    _task: task,
-                });
-                cx.notify();
-            })),
-        );
+                if self.app_templates.search.is_none() {
+                    let view = cx.entity().downgrade();
+                    self.app_templates.search = Some(cx.new(|cx| {
+                        TextField::new(
+                            String::new(),
+                            t("Search app templates"),
+                            true,
+                            Rc::new(move |query, _, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    this.app_templates.terms =
+                                        query.split_whitespace().map(str::to_lowercase).collect();
+                                    cx.notify();
+                                });
+                            }),
+                            cx,
+                        )
+                    }));
+                }
+                content = content.child(
+                    layout::controls_row()
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(self.app_templates.search.as_ref().unwrap().clone()),
+                        )
+                        .child(
+                            button("app-templates-refresh", "refresh", t("Refresh"), false, p)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.load_app_templates(true, cx)
+                                })),
+                        ),
+                );
+                let rows: Vec<Row> = self
+                    .app_templates
+                    .rows
+                    .iter()
+                    .filter(|row| !has_local_template(cfg, &row.entry))
+                    .cloned()
+                    .collect();
+                content = content.child(self.template_category_bar(&rows, p, cx));
+                content = content.child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t(
+                    "Imported templates can run app setup commands. Check their instructions before switching them on. Theme changes use installed files without downloading again.",
+                )));
+                if self.app_templates.busy {
+                    content = content.child(div().text_size(px(TEXT_12_PX)).child(t("Loading…")));
+                }
+                let terms = self.app_templates.terms.clone();
+                let category = self.app_templates.category.clone();
+                let fit = super::grid::fit(
+                    self.page.column_w,
+                    CardGrid {
+                        min_w: TEMPLATE_CARD_MIN_PX,
+                        max_w: TEMPLATE_CARD_MAX_PX,
+                        gap: SPACE_8_PX,
+                    },
+                );
+                let cards: Vec<AnyElement> = rows
+                    .iter()
+                    .filter(|row| matches(row, &terms) && category.as_deref().is_none_or(|selected| category_key(&row.entry) == selected))
+                    .map(|row| {
+                        let entry = row.entry.clone();
+                        let id = entry.qualified_id();
+                        let on = cfg.integrations.app_themes.enabled.contains(&id);
+                        let focus = p.primary.hsla();
+                        let switch = {
+                            let id = id.clone();
+                            let entry = entry.clone();
+                            div()
+                                .id(SharedString::from(format!("app-template-switch-{id}")))
+                                .cursor_pointer()
+                                .flex_none()
+                                .focusable()
+                                .tab_index(0)
+                                .focus(move |style| style.border_2().border_color(focus))
+                                .child(mandara_ui::plugins::network::switch(on, p))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    if this.app_templates.busy {
+                                        return;
+                                    }
+                                    if on {
+                                        update_config(cx, |config| {
+                                            config.integrations.app_themes.disable_catalog(&id);
+                                        });
+                                    } else {
+                                        this.enable_app_template(entry.clone(), cx);
+                                    }
+                                    cx.notify();
+                                }))
+                        };
+                        let mut card = super::compositor_page::card(p)
+                            .p(px(SPACE_12_PX))
+                            .gap(px(SPACE_8_PX))
+                            .child(
+                                div()
+                                    .row()
+                                    .items_center()
+                                    .gap(px(SPACE_8_PX))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .line_height(px(LEADING_16_PX))
+                                            .text_size(px(TEXT_13_5_PX))
+                                            .child(entry.name.clone()),
+                                    )
+                                    .child(switch),
+                            );
+                        if on {
+                            card = card
+                                .bg(p.primary.with_alpha(ALPHA_8).hsla())
+                                .border_1()
+                                .border_color(p.primary.with_alpha(ALPHA_35).hsla());
+                        }
+                        if !row.aliases.is_empty() {
+                            card = card.child(
+                                div()
+                                    .text_size(px(TEXT_11_5_PX))
+                                    .text_color(p.on_surface_variant.hsla())
+                                    .child(row.aliases.clone()),
+                            );
+                        }
+                        card = card.child(
+                            div()
+                                .text_size(px(TEXT_11_5_PX))
+                                .text_color(p.on_surface_variant.hsla())
+                                .child(format!("{} · {}", entry.source, entry.category)),
+                        );
+                        let action_entry = entry.clone();
+                        let action = if on {
+                            button(
+                                SharedString::from(format!("app-template-update-{id}")),
+                                "refresh",
+                                t("Update template"),
+                                false,
+                                p,
+                            )
+                        } else {
+                            button(
+                                SharedString::from(format!("app-template-review-{id}")),
+                                "plus",
+                                t("Review"),
+                                false,
+                                p,
+                            )
+                        };
+                        card.child(action.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if this.app_templates.busy {
+                                return;
+                            }
+                            if on {
+                                this.enable_app_template(action_entry.clone(), cx);
+                            } else {
+                                this.install_app_template(action_entry.clone(), cx);
+                            }
+                        })))
+                        .into_any_element()
+                    })
+                    .collect();
+                content = content.child(fit.render(cards));
+            }
+            TemplatesPanel::Native => {
+                content = content.child(self.native_app_section(cfg, p, cx));
+            }
+            TemplatesPanel::Own => {
+                if let Some(editor) = &self.app_templates.editor {
+                    content = content
+                        .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t(
+                            "Write or paste a template document. Use content for an inline template, or input_path for a file. Set enabled = true to apply it. Save with Ctrl+Enter.",
+                        )))
+                        .child(editor.clone());
+                }
+            }
+            TemplatesPanel::Sources => {
+                if let Some(field) = &self.app_templates.sources {
+                    content = content
+                        .child(
+                            div()
+                                .text_size(px(TEXT_12_PX))
+                                .text_color(p.on_surface_variant.hsla())
+                                .child(t("Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter.")),
+                        )
+                        .child(field.clone());
+                }
+            }
+        }
         content.into_any_element()
     }
 
@@ -448,7 +581,11 @@ impl StudioView {
         let locations = match Locations::current() {
             Ok(value) => value,
             Err(error) => {
+                // Mark loaded so Catalog / enter_templates stop retrying every
+                // frame; Refresh still calls this with busy clear and retries.
                 self.app_templates.error = Some(error.to_string());
+                self.app_templates.loaded = true;
+                cx.notify();
                 return;
             }
         };
@@ -473,8 +610,60 @@ impl StudioView {
                     .collect();
                 this.app_templates.error =
                     (!result.errors.is_empty()).then(|| result.errors.join("\n"));
+                this.app_templates.loaded = true;
                 this.app_templates.busy = false;
                 cx.notify();
+            });
+        });
+        self.app_templates.job = Some(Job {
+            cancel,
+            _task: task,
+        });
+        cx.notify();
+    }
+
+    fn enable_app_template(&mut self, entry: Entry, cx: &mut Context<Self>) {
+        let source = mandara_ui::state::config(cx)
+            .read(cx)
+            .get()
+            .integrations
+            .app_themes
+            .sources
+            .iter()
+            .find(|source| source.id == entry.source)
+            .cloned();
+        let Some(source) = source else {
+            self.app_templates.error = Some(tf("Could not install app template: {error}", &[("error", &format!("no source for {}", entry.qualified_id()))]));
+            return;
+        };
+        let locations = match Locations::current() {
+            Ok(value) => value,
+            Err(error) => {
+                self.app_templates.error = Some(error.to_string());
+                return;
+            }
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let token = cancel.clone();
+        self.app_templates.busy = true;
+        self.app_templates.error = None;
+        let task = cx.spawn(async move |view, cx| {
+            let result = jobs::install_review(source, entry, locations, token).await;
+            let _ = view.update(cx, |this, cx| {
+                match result {
+                    Ok(review) if review.shared_palette => {
+                        this.app_templates.review = Some(review::Pending::for_approval(review));
+                        this.app_templates.review_focus = None;
+                        this.app_templates.busy = false;
+                        cx.notify();
+                    }
+                    Ok(review) => this.approve_review(review.into(), cx),
+                    Err(error) => {
+                        this.app_templates.error = Some(tf("Could not install app template: {error}", &[("error", &format!("{error:#}"))]));
+                        this.app_templates.busy = false;
+                        cx.notify();
+                    }
+                }
             });
         });
         self.app_templates.job = Some(Job {
@@ -507,10 +696,15 @@ impl StudioView {
         self.app_templates.busy = true;
         self.app_templates.error = None;
         self.app_templates.review = None;
+        self.app_templates.review_focus = None;
         let task = cx.spawn(async move |view, cx| {
             let result = jobs::install_review(source, entry, locations, token).await;
             let _ = view.update(cx, |this, cx| {
                 match result {
+                    Ok(review) if review.shared_palette => {
+                        this.app_templates.review = Some(review::Pending::for_approval(review));
+                        this.app_templates.review_focus = None;
+                    }
                     Ok(review) => this.app_templates.review = Some(review.into()),
                     Err(error) => this.app_templates.error = Some(tf("Could not install app template: {error}", &[("error", &format!("{error:#}"))])),
                 }
@@ -522,7 +716,7 @@ impl StudioView {
         cx.notify();
     }
 
-    fn open_template_sources(&mut self, cx: &mut Context<Self>) {
+    fn open_template_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[derive(serde::Serialize, serde::Deserialize)]
         struct Sources {
             sources: Vec<mandara_config::app_themes::CatalogSource>,
@@ -536,7 +730,7 @@ impl StudioView {
             .clone();
         let document = toml::to_string_pretty(&Sources { sources }).unwrap_or_default();
         let view = cx.entity().downgrade();
-        self.app_templates.sources = Some(cx.new(|cx| {
+        let field = cx.new(|cx| {
             TextField::new(
                 document,
                 t("Catalog sources"),
@@ -569,8 +763,9 @@ impl StudioView {
                         if saved {
                             this.app_templates.job = None;
                             this.app_templates.rows = Arc::default();
+                            this.app_templates.loaded = false;
                             this.app_templates.busy = false;
-                            if this.app_templates.open {
+                            if this.app_templates.panel == TemplatesPanel::Catalog {
                                 this.load_app_templates(false, cx);
                             }
                         }
@@ -580,10 +775,12 @@ impl StudioView {
                 cx,
             )
             .multiline()
-        }));
+        });
+        field.update(cx, |field, cx| field.focus(window, cx));
+        self.app_templates.sources = Some(field);
     }
 
-    fn open_template_editor(&mut self, cx: &mut Context<Self>) {
+    fn open_template_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let cfg = mandara_ui::state::config(cx)
             .read(cx)
             .get()
@@ -598,7 +795,7 @@ impl StudioView {
             }
         };
         let view = cx.entity().downgrade();
-        self.app_templates.editor = Some(cx.new(|cx| {
+        let field = cx.new(|cx| {
             TextField::new(
                 document,
                 t("Template document"),
@@ -643,7 +840,9 @@ impl StudioView {
                 cx,
             )
             .multiline()
-        }));
+        });
+        field.update(cx, |field, cx| field.focus(window, cx));
+        self.app_templates.editor = Some(field);
     }
 }
 
@@ -666,24 +865,56 @@ mod tests {
     }
 
     #[test]
+    fn a_suffixed_user_template_does_not_hide_a_catalog_entry() {
+        let entry = Entry {
+            id: "rofi".into(),
+            source: "community".into(),
+            name: "Rofi".into(),
+            aliases: Vec::new(),
+            category: "launcher".into(),
+            documentation_url: String::new(),
+            files: Vec::new(),
+            manifest: None,
+            folder: "rofi".into(),
+        };
+        let mut config = ShellConfig::default();
+        config.integrations.app_themes.user.insert(
+            "rofi_backup".into(),
+            mandara_theme::templates::custom::Template::default(),
+        );
+        assert!(!has_local_template(&config, &entry));
+        config.integrations.app_themes.user.insert(
+            "rofi".into(),
+            mandara_theme::templates::custom::Template::default(),
+        );
+        assert!(has_local_template(&config, &entry));
+        config
+            .integrations
+            .app_themes
+            .enabled
+            .push(entry.qualified_id());
+        assert!(!has_local_template(&config, &entry));
+    }
+
+    #[test]
     fn catalog_search_matches_all_terms_without_changing_app_identity() {
         let row = Row::new(Entry {
-                id: "editor".into(),
-                source: "community".into(),
-                name: "Example Editor".into(),
-                aliases: vec!["Helium".into()],
-                category: "editor".into(),
-                documentation_url: String::new(),
-                files: Vec::new(),
-                manifest: None,
-                folder: "editor".into(),
-            });
+            id: "editor".into(),
+            source: "community".into(),
+            name: "Example Editor".into(),
+            aliases: vec!["Helium".into()],
+            category: "editor".into(),
+            documentation_url: String::new(),
+            files: Vec::new(),
+            manifest: None,
+            folder: "editor".into(),
+        });
         assert!(matches(&row, &["editor".into(), "community".into()]));
         assert!(!matches(&row, &["terminal".into()]));
         assert!(matches(&row, &["helium".into()]));
         assert_eq!(row.aliases.as_ref(), "Helium");
         assert_eq!(row.entry.qualified_id(), "community:editor");
-        assert!(!Templates::default().open);
+        assert_eq!(Templates::default().panel, TemplatesPanel::Catalog);
         assert!(
             Manifest::parse_user("[templates]")
                 .unwrap()

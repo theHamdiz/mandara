@@ -43,7 +43,7 @@ Zed's GPU-accelerated UI framework.
   plugins: 88 built-in plugins compiled into the shell, and third-party ones
   written in Rust, compiled to WebAssembly and run sandboxed.
 - **Ready-made desktops.** Studio offers 19 bar presets and 19 Looks, with
-  light and dark palettes and live settings across 32 pages.
+  light and dark palettes and live settings across 33 pages.
 - **Every compositor is first-class.** All ten supported compositors are
   modelled natively, not squeezed into a lowest common denominator: MangoWM's
   and River's bitmask tags; Niri's, Hyprland's, Umbriel's, Sway's and Aqueous's

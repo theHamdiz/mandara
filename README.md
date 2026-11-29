@@ -133,7 +133,7 @@ and tick off tasks where they sit.
    Corniche tide, Lighthouse sweep, Felucca drift, Magnetic, Mercury,
    Raindrop and five classic springs, with live previews, per-surface speeds
    and optional system accessibility preferences. [Motion controls](docs/motion.md).
-6. **Make changes and see them.** Mandara Studio has 32 pages of live
+6. **Make changes and see them.** Mandara Studio has 33 pages of live
    settings and previews. Give Studio its own shaped window and controls, or
    edit your compositor's shortcuts in a roomy split editor with conflict checks and Undo. Save bar arrangements as profiles;
    Studio remembers its window size. Community plugins show their names and

@@ -695,6 +695,7 @@ App permissions
 App permissions are available for Flatpak apps on Linux.
 App permissions supports up to 512 installed Flatpak apps.
 App reminders
+App templates and their sources
 App theme files
 App themes
 App tiles per row; fewer fit a narrower launcher
@@ -3230,7 +3231,6 @@ Hidden by default. Blurred shows them covered until you choose to see one
 Hidden docks come back when the pointer touches their screen edge
 Hide
 Hide and show speed
-Hide app templates
 Hide code
 Hide corners between displays
 Hide delay
@@ -3668,7 +3668,6 @@ Installs to {dir}
 Installs with Flatpak, for everyone
 Installs with Flatpak, for you only
 Instant
-Instructions
 Instrumental
 Integrated
 Integration
@@ -4350,6 +4349,7 @@ Mandara Studio itself
 Mandara Studio…
 Mandara and your apps follow your desktop's icon theme.
 Mandara answers pairing codes and connection requests (restart the shell to apply)
+Mandara apps
 Mandara asks for your administrator password, backs up greetd's PAM file and changes only its own marked lines.
 Mandara asks for your keyring password when an app needs a saved secret (gnome-keyring / Secret Service). Skipped while another prompter, such as GNOME Shell, is running
 Mandara asks for your password when an app needs administrator rights (polkit). Skipped if another agent is already running
@@ -5589,7 +5589,6 @@ Order of results without a search
 Organic warp
 Other
 Other Wi-Fi networks listed in the panel
-Other apps
 Other settings
 Other workspaces dim
 Other xkb options
@@ -7800,6 +7799,7 @@ Temperatures and wind speed in weather and system panels
 Temperatures shown
 Template document
 Template sources
+Templates
 Ten
 Ten past {hour}
 Ten rounded steps
@@ -9681,7 +9681,7 @@ a level for new, a cell (row,column) for select, a digit for digit and note
 a path key from `jannah paths`
 a reference: bukhari 1, muslim 2699a
 a reference: bukhari 1, muslim 2699a, abudawud 4031
-a section (home, themes, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>
+a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>
 a shelf id (default: the newest shelf)
 a shelf id, last (default) or all
 a style id from `wallgen styles`

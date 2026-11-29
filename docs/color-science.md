@@ -17,7 +17,7 @@
   Spicetify colour schemes receive Mandara's current palette. Apps that watch
   their theme files follow it live; Cava, tmux and Spicetify need the reload
   steps in the [App themes guide](app-themes.md). **Every app is off until you switch it on** in
-  Studio → Themes → Other apps (or `mandara msg config set
+  Studio → Templates → Mandara apps (or `mandara msg config set
   /integrations/gtk4 true`): until then Mandara writes nothing outside
   `~/.config/mandara` and `~/.cache/mandara`. Switching an app off takes
   back exactly what Mandara changed (the import line in `gtk.css`, the
