@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Niri logins no longer print systemd's deprecated `import-environment` warning.
+
+### Fixed
+
+- **Niri login no longer prints the systemd `import-environment` deprecation
+  warning.** Mandara Login's session handoff imports the login environment the
+  supported way; Niri's own session wrapper is left untouched. Refresh the
+  installed greeter to get the fix.
+
 ## 0.42.0 — 2026-11-29
 
 App templates and the native app switches now have one place in Studio, with
