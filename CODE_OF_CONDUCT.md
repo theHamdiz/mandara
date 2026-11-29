@@ -59,11 +59,12 @@ representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement by contacting
-[@theHamdiz](https://github.com/theHamdiz) privately on GitHub (for example via
-a private vulnerability report when the matter must stay confidential, or a
-direct message). All complaints will be reviewed and investigated promptly and
-fairly.
+reported to the community leaders responsible for enforcement through GitHub's
+private reporting: open a
+[private report](https://github.com/theHamdiz/mandara/security/advisories/new)
+and say that it concerns the Code of Conduct. Security vulnerabilities keep
+their own reporting process in [SECURITY.md](SECURITY.md). All complaints will
+be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the
 reporter of any incident.
