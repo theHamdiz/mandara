@@ -36,6 +36,14 @@ fn software_zone_x(track: crate::slider_model::Track, zone: f32, width: f32, rtl
     (track.position_of(0.0, 0.0, width, rtl), track.position_of(zone, 0.0, width, rtl))
 }
 
+/// Percent of the displayed brightness the overlay supplies, when that value
+/// is inside the software zone. Derived from the displayed slider value so a
+/// drag shows the chip at once, without waiting for the write's echo, and
+/// hides it as soon as the value is back above the floor.
+fn software_chip(shown: f32, zone: Option<f32>) -> Option<u32> {
+    zone.and_then(|z| (shown < z).then(|| ((z - shown) * PERCENT).round() as u32))
+}
+
 /// Holds the logind idle/sleep inhibitor while keep-awake is on.
 #[derive(Default)]
 pub struct KeepAwake(Option<mandara_services::session::Inhibitor>);
@@ -236,8 +244,7 @@ pub(super) fn tiles_with(
                     let shown = crate::slider_model::held(&BRIGHTNESS_SLIDER.into()).unwrap_or(level);
                     let soft = crate::soft_brightness::software(cx);
                     let zone = crate::soft_brightness::software_zone(cx);
-                    // How much of the current dimming the overlay supplies.
-                    let software_amount = ((zone.unwrap_or(0.0) - shown).max(0.0) * PERCENT).round();
+                    let chip = software_chip(shown, zone);
                     // A tint over the software part of the track and a tick at
                     // the hardware floor: the one slider reads as two ranges.
                     let marker = zone.map(|zone| {
@@ -275,11 +282,10 @@ pub(super) fn tiles_with(
                                 .items_center()
                                 .gap(px(tokens::SM))
                                 .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(mandara_i18n::t("Brightness")))
-                                .when(soft, |el| el.child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.primary.hsla()).child(format!("{} {}%", mandara_i18n::t("Software dimming"), software_amount))))
+                                .children(chip.map(|amount| div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.primary.hsla()).child(format!("{} {}%", mandara_i18n::t("Software dimming"), amount))))
                                 .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(format!("{}%", (shown * PERCENT).round()))),
                         )
-                        .child(super::panel_fx::big_slider(BRIGHTNESS_SLIDER, level, "sun", false, palette, |v, _, cx| crate::osd::set_brightness(v, cx)))
-                        .children(marker)
+                        .child(super::panel_fx::big_slider(BRIGHTNESS_SLIDER, level, "sun", false, palette, |v, _, cx| crate::osd::set_brightness(v, cx)).children(marker))
                         .children(zone.map(|z| div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(format!("{} 0–{}%", mandara_i18n::t("Software dimming"), (z * PERCENT).round()))))
                         .when(soft, |el| el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Below the hardware floor, dimming is software-based"))))
                 });
@@ -309,6 +315,15 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The chip tracks the displayed value, not a delayed hardware echo.
+    #[test]
+    fn the_chip_follows_the_displayed_value() {
+        assert_eq!(software_chip(0.1, Some(0.2)), Some(10));
+        assert_eq!(software_chip(0.2, Some(0.2)), None);
+        assert_eq!(software_chip(0.3, Some(0.2)), None);
+        assert_eq!(software_chip(0.1, None), None);
+    }
 
     /// The marker follows the handle's travel and mirrors with the slider.
     #[test]
