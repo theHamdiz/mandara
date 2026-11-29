@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.43.0 — 2026-11-29
+
 Updates now bring the login screen along with the shell.
 
 ### Improved

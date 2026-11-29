@@ -4163,7 +4163,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
 name = "mandara-app"
-version = "0.42.2"
+version = "0.43.0"
 dependencies = [
  "anyhow",
  "async-channel",

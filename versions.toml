@@ -4,8 +4,8 @@
 
 [mandara-app]
 kind = "binary"
-version = "0.42.2"
-hash = "d7721f7bb09eb644ad0ae4f29d554ec6"
+version = "0.43.0"
+hash = "89d64255f2f2c9292700902821bd414f"
 
 [mandara-compositor]
 kind = "library"
