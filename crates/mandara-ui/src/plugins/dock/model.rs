@@ -134,8 +134,15 @@ pub fn belongs(app_id: &str, pinned: &str, entry: Option<&DesktopApp>) -> bool {
         })
 }
 
-fn app_name(id: &str) -> String {
-    crate::plugins::window::app_name(id)
+/// A pending (empty) catalog must not trigger `entry_index()`'s cold
+/// filesystem read on the UI thread; a cheap friendly id is enough until the
+/// background scan publishes the real entries.
+fn app_name(id: &str, apps: &[DesktopApp]) -> String {
+    if apps.is_empty() {
+        crate::plugins::window::friendly_id(id)
+    } else {
+        crate::plugins::window::app_name(id)
+    }
 }
 
 /// The dock's slots, macOS order: pinned apps (with their windows) and the
@@ -166,7 +173,7 @@ pub fn items(input: &Inputs) -> Vec<Item> {
             }
         }
         if entry.is_none() && mine.is_empty() { continue; }
-        let name = entry.as_ref().map(|e| e.name.clone()).unwrap_or_else(|| app_name(id));
+        let name = entry.as_ref().map(|e| e.name.clone()).unwrap_or_else(|| app_name(id, input.apps));
         let icon_id = entry.as_ref().and_then(|e| e.wm_class.clone()).filter(|_| mine.is_empty()).or_else(|| mine.first().map(|w| w.app_id.clone())).unwrap_or_else(|| id.clone());
         out.push(Item { key: id.clone(), icon_id, name, desktop: entry, windows: mine, pinned: true, recent: false, kind: Kind::App });
     }
@@ -189,7 +196,7 @@ pub fn items(input: &Inputs) -> Vec<Item> {
         }
         // Most recently used window first within the app.
         list.sort_by_key(|w| windows.iter().position(|x| x.id == w.id));
-        let name = entry.as_ref().map(|e| e.name.clone()).unwrap_or_else(|| app_name(app_id));
+        let name = entry.as_ref().map(|e| e.name.clone()).unwrap_or_else(|| app_name(app_id, input.apps));
         out.push(Item { key: app_id.to_string(), icon_id: app_id.to_string(), name, desktop: entry, windows: list, pinned: false, recent: false, kind: Kind::App });
     }
     for job in input.installing {
@@ -782,11 +789,29 @@ pub fn recent_ids(closed: &[String], usage: &[(String, f64)]) -> Vec<String> {
     out
 }
 
+/// Maps stored running ids through the current desktop catalog so a raw
+/// Wayland `app_id` and its later desktop-file id compare as one application.
+pub fn align_running_ids(ids: &[String], apps: &[crate::apps::App]) -> Vec<String> {
+    let mut out = remap_ids(ids, apps);
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Remaps stored ids through the catalog while preserving their order (closed
+/// apps are kept oldest first, so sorting them would lose recency).
+pub fn remap_ids(ids: &[String], apps: &[crate::apps::App]) -> Vec<String> {
+    ids.iter()
+        .map(|id| crate::windows::desktop_entry_for(id, apps).map(|a| a.id.clone()).unwrap_or_else(|| id.clone()))
+        .collect()
+}
+
 /// Records that the apps in `before` but not in `now` quit (keeping the
-/// newest `cap`).
+/// newest `cap`). Ids that name the same app (desktop id vs Wayland
+/// `app_id`) are treated as one, so a catalog refresh is not a quit.
 pub fn note_closed(closed: &mut Vec<String>, before: &[String], now: &[String], cap: usize) {
-    for id in before.iter().filter(|b| !now.contains(b)) {
-        closed.retain(|c| c != id);
+    for id in before.iter().filter(|b| !now.iter().any(|n| crate::windows::same_app(b, n))) {
+        closed.retain(|c| !crate::windows::same_app(c, id));
         closed.push(id.clone());
     }
     if closed.len() > cap {
@@ -1259,6 +1284,24 @@ mod tests {
             note_closed(&mut many, &[i.to_string()], &[], 3);
         }
         assert_eq!(many, ["3", "4", "5"]);
+    }
+
+    #[test]
+    fn a_catalog_identity_change_is_not_a_quit() {
+        let mut closed = vec![];
+        note_closed(&mut closed, &["org.demo.app".into()], &["app".into()], 4);
+        assert!(closed.is_empty(), "reverse-DNS app_id and desktop id are the same app");
+        let apps = [crate::apps::App {
+            id: "firefox".into(),
+            name: "Firefox".into(),
+            wm_class: Some("Navigator".into()),
+            ..Default::default()
+        }];
+        assert_eq!(align_running_ids(&["Navigator".into()], &apps), ["firefox"]);
+        assert_eq!(remap_ids(&["Navigator".into(), "other".into()], &apps), ["firefox", "other"]);
+        assert_eq!(app_name("org.demo.App", &[]), "App");
+        note_closed(&mut closed, &align_running_ids(&["Navigator".into()], &apps), &["firefox".into()], 4);
+        assert!(closed.is_empty(), "wm_class remapped through the catalog must not look like a quit");
     }
 
     #[test]

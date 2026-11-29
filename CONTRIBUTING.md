@@ -1,0 +1,36 @@
+# Contributing to Mandara
+
+Thank you for wanting to help. Mandara is a Wayland desktop shell written in
+100% Rust; every change — people and AI coding agents alike — follows the same
+guide.
+
+## Start here
+
+| What you want to do | Where to go |
+|---|---|
+| Change the shell, Studio, greeter, or docs | **[AGENTS.md](AGENTS.md)** — repository map, build/check commands, hard rules, design principles, and how to add plugins, settings, commands and translations |
+| Write a third-party WebAssembly plugin | **[PLUGINS.md](PLUGINS.md)** |
+| Report a security issue | **[SECURITY.md](SECURITY.md)** |
+| Community standards | **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)** |
+
+Please read [AGENTS.md](AGENTS.md) before opening a pull request. In short:
+
+1. Prefer one topic per pull request.
+2. Use [Conventional Commits](https://www.conventionalcommits.org) (`fix:`,
+   `feat:`, `docs:`, …).
+3. Keep every user-visible string translated, avoid magic numbers, and never
+   rewrite a user's compositor config.
+4. Before you open the PR, run:
+
+   ```bash
+   cargo check --workspace --all-targets
+   cargo test --workspace
+   cargo clippy --workspace --all-targets
+   ```
+
+5. Update [CHANGELOG.md](CHANGELOG.md) under `## Unreleased` when people will
+   notice the change, and keep the related docs in sync.
+
+Questions and ideas belong in
+[GitHub Issues](https://github.com/theHamdiz/mandara/issues) or a draft pull
+request. Thanks for helping Mandara stay design-first and agent-ready.

@@ -825,6 +825,16 @@ under the field, follow-up prompts (OTP codes, "new password") reuse it.
   path greetd runs. Other login managers and display managers start their own
   sessions outside this handoff, and kernel shutdown messages after logind
   are outside the shell's control.
+* **"Calling import-environment without a list of variable names is
+  deprecated" at login** — Niri's `niri-session` wrapper still uses the bare
+  `systemctl --user import-environment` call. When Mandara Login starts a Niri
+  session, its handoff puts a tiny user-owned `systemctl` shim at the front of
+  the session's PATH. The shim imports the login environment through
+  `dbus-update-activation-environment --systemd --all` instead; it works under
+  `/bin/sh` as well as bash. The packaged wrapper is never edited, so Niri
+  updates cannot bring the warning back. Refresh the installed greeter with `sudo mandara
+  greeter use mandara --apply` to get the new handoff. Sessions started by
+  other login managers are outside this handoff.
 * **"GREETD_SOCK is not set"** — `mandara greeter` without `--demo` only runs
   under greetd.
 * **No avatar** — the greeter user can't read `~/.face`; set a picture in
