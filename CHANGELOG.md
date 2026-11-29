@@ -6,6 +6,12 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Updates now bring the login screen along with the shell.
+
+### Improved
+
+- **`mandara update apply` refreshes Mandara Login too.** When the login screen is already in use, the update installs its new binary there as well (asking for authorization once per version), so fixes take effect at the next login without a separate command. Fresh installs already set up Mandara Login as before.
+
 ## 0.42.2 — 2026-11-29
 
 The brightness slider now makes its software dimming range visible.
