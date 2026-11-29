@@ -96,10 +96,21 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 /// First executable `name` on a PATH-style search path, matching shell lookup.
+/// Relative candidates are resolved against the current directory; absolute
+/// candidates are kept as they are. Unresolvable entries are skipped.
 fn first_executable_on_path(name: &str, path: impl AsRef<std::ffi::OsStr>) -> Option<PathBuf> {
     std::env::split_paths(path.as_ref())
         .map(|dir| dir.join(name))
+        .filter_map(absolute_candidate)
         .find(|candidate| is_executable_file(candidate))
+}
+
+fn absolute_candidate(candidate: PathBuf) -> Option<PathBuf> {
+    if candidate.is_absolute() {
+        Some(candidate)
+    } else {
+        std::fs::canonicalize(candidate).ok()
+    }
 }
 
 /// Locates the system `systemctl` before our shim is prepended to PATH.
@@ -120,16 +131,25 @@ fn install_systemctl_shim() -> Option<PathBuf> {
 fn write_systemctl_shim(base: &Path, real: &Path) -> Option<PathBuf> {
     let dir = base.join("mandara/bin");
     std::fs::create_dir_all(&dir).ok()?;
-    let path = dir.join("systemctl");
-    std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .mode(0o700)
-        .open(&path)
-        .ok()?
-        .write_all(systemctl_shim_body(real).as_bytes())
-        .ok()?;
+    let published = dir.join("systemctl");
+    let staging = dir.join("systemctl.tmp");
+    let body = systemctl_shim_body(real);
+    let written = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o700)
+            .open(&staging)?;
+        file.write_all(body.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&staging, &published)
+    })();
+    if written.is_err() {
+        // A failed write must never replace an already published shim.
+        let _ = std::fs::remove_file(&staging);
+        return None;
+    }
     Some(dir)
 }
 
@@ -262,6 +282,40 @@ mod tests {
         );
         assert!(is_executable_file(&real));
         assert!(!is_executable_file(&decoy));
+    }
+
+    #[test]
+    fn path_lookup_resolves_relative_candidates_to_absolute() {
+        let cwd = std::env::current_dir().unwrap();
+        let temp = tempfile::Builder::new()
+            .prefix("mandara-path-")
+            .tempdir_in(&cwd)
+            .unwrap();
+        let bin = temp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let executable = bin.join("systemctl");
+        std::fs::write(&executable, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let relative = temp.path().strip_prefix(&cwd).unwrap().join("bin");
+        let path = std::env::join_paths([relative]).unwrap();
+        assert_eq!(
+            first_executable_on_path("systemctl", &path).as_deref(),
+            Some(executable.as_path())
+        );
+        assert_eq!(absolute_candidate(PathBuf::from("/usr/bin/systemctl")), Some(PathBuf::from("/usr/bin/systemctl")));
+        assert_eq!(absolute_candidate(PathBuf::from("no/such/systemctl")), None);
+    }
+
+    #[test]
+    fn failed_shim_write_keeps_the_published_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("mandara/bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let published = dir.join("systemctl");
+        std::fs::write(&published, "#!/bin/sh\necho old\n").unwrap();
+        std::fs::create_dir(dir.join("systemctl.tmp")).unwrap();
+        assert!(write_systemctl_shim(temp.path(), Path::new("/usr/bin/systemctl")).is_none());
+        assert_eq!(std::fs::read_to_string(&published).unwrap(), "#!/bin/sh\necho old\n");
     }
 
     #[test]
