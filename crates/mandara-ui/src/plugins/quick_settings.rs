@@ -36,12 +36,14 @@ fn software_zone_x(track: crate::slider_model::Track, zone: f32, width: f32, rtl
     (track.position_of(0.0, 0.0, width, rtl), track.position_of(zone, 0.0, width, rtl))
 }
 
-/// Percent of the displayed brightness the overlay supplies, when that value
-/// is inside the software zone. Derived from the displayed slider value so a
-/// drag shows the chip at once, without waiting for the write's echo, and
-/// hides it as soon as the value is back above the floor.
+/// Percent of the current dimming the overlay supplies, when the displayed
+/// value is inside the software zone. Derived from `shown` so a drag shows
+/// the chip at once, without waiting for the write's echo, and hides it as
+/// soon as the value is back above the floor. This is the overlay's opacity
+/// (`1 - shown / zone`), not the width of the software range: at 0% the
+/// screen is fully covered.
 fn software_chip(shown: f32, zone: Option<f32>) -> Option<u32> {
-    zone.and_then(|z| (shown < z).then(|| ((z - shown) * PERCENT).round() as u32))
+    zone.and_then(|z| (shown < z).then(|| ((1.0 - (shown / z).clamp(0.0, 1.0)) * PERCENT).round() as u32))
 }
 
 /// Holds the logind idle/sleep inhibitor while keep-awake is on.
@@ -319,7 +321,8 @@ mod tests {
     /// The chip tracks the displayed value, not a delayed hardware echo.
     #[test]
     fn the_chip_follows_the_displayed_value() {
-        assert_eq!(software_chip(0.1, Some(0.2)), Some(10));
+        assert_eq!(software_chip(0.1, Some(0.2)), Some(50));
+        assert_eq!(software_chip(0.0, Some(0.2)), Some(100));
         assert_eq!(software_chip(0.2, Some(0.2)), None);
         assert_eq!(software_chip(0.3, Some(0.2)), None);
         assert_eq!(software_chip(0.1, None), None);
