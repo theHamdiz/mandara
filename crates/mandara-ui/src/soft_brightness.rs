@@ -54,15 +54,21 @@ pub fn note_own_write(level: f32) {
     OWN_WRITE.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
 }
 
-/// Whether `level` is the read-back of our own write. Consumes the expectation
-/// once, so a later genuine change to the same level still reaches the caller.
+/// Whether `level` is a read-back of our own write. Drivers can report the
+/// same write more than once (and `actual_brightness` can differ by a step
+/// from `brightness`), so keep the expectation until a level outside the
+/// tolerance arrives; a single-consumption check lets the second report
+/// overwrite the slider's request and cancel software dimming.
 fn is_own_write(level: f32) -> bool {
     let bits = OWN_WRITE.load(Ordering::Relaxed);
     if bits == UNSET {
         return false;
     }
+    if (f32::from_bits(bits) - level).abs() <= OWN_WRITE_TOLERANCE {
+        return true;
+    }
     OWN_WRITE.store(UNSET, Ordering::Relaxed);
-    (f32::from_bits(bits) - level).abs() <= OWN_WRITE_TOLERANCE
+    false
 }
 
 fn stored() -> Option<f32> {
@@ -184,12 +190,13 @@ mod tests {
     }
 
     #[test]
-    fn own_write_feedback_is_ignored_once_but_real_changes_are_not() {
+    fn own_write_feedback_is_ignored_until_a_real_change_arrives() {
         note_own_write(0.2);
         assert!(is_own_write(0.2));
-        assert!(!is_own_write(0.2));
-        note_own_write(0.2);
+        assert!(is_own_write(0.19));
+        assert!(is_own_write(0.2));
         assert!(!is_own_write(0.5));
+        assert!(!is_own_write(0.2));
     }
 
     #[test]
