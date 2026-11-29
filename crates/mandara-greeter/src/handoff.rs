@@ -145,12 +145,8 @@ fn write_systemctl_shim_staged(base: &Path, real: &Path, staging_name: &str) -> 
     let staging = dir.join(staging_name);
     let body = systemctl_shim_body(real);
     let written = (|| -> std::io::Result<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .mode(0o700)
-            .open(&staging)?;
+        // Exclusive create: never truncate another writer's staging inode.
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o700).open(&staging)?;
         file.write_all(body.as_bytes())?;
         file.sync_all()?;
         std::fs::rename(&staging, &published)
