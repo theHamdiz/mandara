@@ -48,6 +48,16 @@ enum Action {
         #[arg(long)]
         force_dev: bool,
     },
+    /// Private: finish a post-update Mandara Login refresh from this binary.
+    ///
+    /// `update apply` re-invokes the just-installed image with this action so
+    /// the elevated helper copies that inode (via `/proc/<pid>/exe`), not the
+    /// still-running pre-update process.
+    #[command(hide = true)]
+    RefreshGreeter {
+        /// The just-installed release (per-version stamp key).
+        version: String,
+    },
     /// Marketplace plugin updates (first-party plugins update with the shell).
     Plugins {
         #[command(subcommand)]
@@ -117,9 +127,12 @@ fn restart_shell(exe: &std::path::Path) {
     }
 }
 
-/// argv for refreshing an already installed Mandara Login copy with `exe`.
-fn greeter_refresh_argv(exe: &Path) -> Vec<OsString> {
-    [exe.as_os_str().to_owned(), OsStr::new("greeter").to_owned(), OsStr::new("use").to_owned(), OsStr::new("mandara").to_owned(), OsStr::new("--apply").to_owned()].to_vec()
+/// argv for refreshing an already installed Mandara Login copy.
+///
+/// Same form as Studio's `greeter use` calls: the admin helper already
+/// copies the running binary, so the subcommand comes first.
+fn greeter_refresh_argv() -> Vec<OsString> {
+    [OsStr::new("greeter").to_owned(), OsStr::new("use").to_owned(), OsStr::new("mandara").to_owned(), OsStr::new("--apply").to_owned()].to_vec()
 }
 
 /// A fresh install is handled by `mandara install`. This only refreshes a
@@ -130,32 +143,95 @@ fn greeter_refresh_stamp(version: &str) -> PathBuf {
     mandara_config::paths::state_dir().join("greeter-refresh").join(version)
 }
 
-fn refresh_installed_greeter(exe: &Path, version: &str) {
-    let probe = mandara_greeter::install_probe::InstallerProbe;
-    if !probe.active() || !probe.outdated(exe) {
-        return;
+/// This process's own image: the inode root will copy through
+/// [`mandara_config::admin::setup_and_run`].
+fn running_image() -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        PathBuf::from(format!("/proc/{}/exe", std::process::id()))
     }
-    // The stamp is written before the elevated call: if the update CLI is
+    #[cfg(not(target_os = "linux"))]
+    {
+        std::env::current_exe().unwrap_or_default()
+    }
+}
+
+/// Claim the per-version stamp with exclusive creation (`O_EXCL`).
+/// `Ok(true)` — we own the refresh; `Ok(false)` — another process already
+/// claimed it; `Err(())` — I/O failure.
+fn claim_greeter_refresh_stamp_at(stamp: &Path, version: &str) -> Result<bool, ()> {
+    use std::io::Write as _;
+    let Some(parent) = stamp.parent() else {
+        return Err(());
+    };
+    std::fs::create_dir_all(parent).map_err(|_| ())?;
+    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(stamp) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(_) => return Err(()),
+    };
+    file.write_all(version.as_bytes()).map_err(|_| ())?;
+    Ok(true)
+}
+
+fn claim_greeter_refresh_stamp(version: &str) -> Result<bool, ()> {
+    claim_greeter_refresh_stamp_at(&greeter_refresh_stamp(version), version)
+}
+
+fn release_greeter_refresh_stamp(version: &str) {
+    let _ = std::fs::remove_file(greeter_refresh_stamp(version));
+}
+
+/// Elevate from this running image so root copies its inode into Mandara Login.
+fn elevate_greeter_refresh(version: &str) {
+    // The stamp is claimed before the elevated call: if the update CLI is
     // invoked again (a supervised shell restarting, a retry), we must not
     // prompt for authorization or touch the login screen a second time.
-    let stamp = greeter_refresh_stamp(version);
-    if stamp.exists() {
-        return;
+    // Exclusive creation makes concurrent Apply processes race-safe. A
+    // failed elevate releases the stamp so a later retry can try again.
+    match claim_greeter_refresh_stamp(version) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(()) => {
+            tracing::warn!("could not record the Mandara Login refresh for {version}");
+            return;
+        }
     }
-    let Some(parent) = stamp.parent() else { return };
-    if std::fs::create_dir_all(parent).is_err() || std::fs::write(&stamp, version).is_err() {
-        tracing::warn!("could not record the Mandara Login refresh for {version}");
-        return;
-    }
-    let Ok((program, argv)) = mandara_config::admin::setup_and_run(greeter_refresh_argv(exe)) else {
+    let Ok((program, argv)) = mandara_config::admin::setup_and_run(greeter_refresh_argv()) else {
+        release_greeter_refresh_stamp(version);
         tracing::warn!("could not prepare the admin helper to refresh Mandara Login");
         return;
     };
     match Command::new(program).args(argv).stdout(Stdio::null()).stderr(Stdio::null()).status() {
         Ok(status) if status.success() => tracing::info!("refreshed the installed Mandara Login copy"),
-        Ok(status) => tracing::warn!("Mandara Login refresh exited with {status}"),
-        Err(error) => tracing::warn!("could not refresh Mandara Login: {error}"),
+        Ok(status) => {
+            release_greeter_refresh_stamp(version);
+            tracing::warn!("Mandara Login refresh exited with {status}");
+        }
+        Err(error) => {
+            release_greeter_refresh_stamp(version);
+            tracing::warn!("could not refresh Mandara Login: {error}");
+        }
     }
+}
+
+fn refresh_installed_greeter(exe: &Path, version: &str) {
+    let probe = mandara_greeter::install_probe::InstallerProbe;
+    if !probe.active() || !probe.outdated(exe) {
+        return;
+    }
+    // Root copies this process's inode via `/proc/<pid>/exe`. After an
+    // update the still-running process is the old image, so re-invoke the
+    // just-installed binary to elevate from the new one.
+    if !mandara_config::admin::same_contents(&running_image(), exe) {
+        match Command::new(exe).args(["update", "refresh-greeter", version]).stdout(Stdio::null()).stderr(Stdio::null()).status() {
+            Ok(status) if status.success() => {}
+            Ok(status) => tracing::warn!("Mandara Login refresh exited with {status}"),
+            Err(error) => tracing::warn!("could not refresh Mandara Login: {error}"),
+        }
+        return;
+    }
+    elevate_greeter_refresh(version);
 }
 
 pub fn main(args: UpdateArgs) -> Result<()> {
@@ -235,6 +311,11 @@ pub fn main(args: UpdateArgs) -> Result<()> {
             }
             Ok(())
         }
+        Action::RefreshGreeter { version } => {
+            // Invoked only by `update apply` after installing this binary.
+            elevate_greeter_refresh(&version);
+            Ok(())
+        }
         Action::Plugins { action } => plugins_main(action.unwrap_or(PluginAction::Check { json: false })),
     }
 }
@@ -302,12 +383,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn greeter_refresh_uses_the_updated_binary() {
-        let argv = greeter_refresh_argv(Path::new("/home/alice/.local/bin/mandara"));
-        assert_eq!(
-            argv.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(),
-            ["/home/alice/.local/bin/mandara", "greeter", "use", "mandara", "--apply"]
-        );
+    fn greeter_refresh_argv_starts_with_the_subcommand() {
+        let argv = greeter_refresh_argv();
+        assert_eq!(argv.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["greeter", "use", "mandara", "--apply"]);
     }
 
     #[test]
@@ -316,5 +394,14 @@ mod tests {
         let second = greeter_refresh_stamp("0.42.4");
         assert_ne!(first, second);
         assert!(first.ends_with("0.42.3"));
+    }
+
+    #[test]
+    fn greeter_refresh_stamp_claim_is_exclusive() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = dir.path().join("greeter-refresh").join("0.42.3");
+        assert_eq!(claim_greeter_refresh_stamp_at(&stamp, "0.42.3"), Ok(true));
+        assert_eq!(std::fs::read_to_string(&stamp).unwrap(), "0.42.3");
+        assert_eq!(claim_greeter_refresh_stamp_at(&stamp, "0.42.3"), Ok(false));
     }
 }
