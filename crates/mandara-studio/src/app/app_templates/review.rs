@@ -13,7 +13,10 @@ use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::app_themes::approval::Review;
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// Keep long multi-client manifests bounded during each view build.
 const ROWS_PER_PAGE: usize = 16;
@@ -28,6 +31,27 @@ const POPUP_MAX_W_PX: f32 = 620.0;
 const POPUP_SHADOW_ALPHA: f32 = 0.32;
 const POPUP_SHADOW_Y_PX: f32 = 18.0;
 const POPUP_SHADOW_BLUR_PX: f32 = 48.0;
+
+/// Next popup control under Tab / Shift+Tab. Empty order stays at 0; both
+/// directions wrap so focus never leaves the modal.
+fn wrap_tab(current: Option<usize>, len: usize, shift: bool) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    if shift {
+        match current {
+            Some(0) | None => len - 1,
+            Some(index) => index - 1,
+        }
+    } else {
+        match current {
+            Some(index) if index + 1 == len => 0,
+            Some(index) => index + 1,
+            None => 0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind { File, Command, Action }
 struct Line {
@@ -320,18 +344,7 @@ impl StudioView {
                                 return;
                             }
                             let current = tab_order.iter().position(|handle| handle.is_focused(window));
-                            let next = if event.keystroke.modifiers.shift {
-                                match current {
-                                    Some(index) => index.saturating_sub(1),
-                                    None => tab_order.len() - 1,
-                                }
-                            } else {
-                                match current {
-                                    Some(index) if index + 1 == tab_order.len() => 0,
-                                    Some(index) => index + 1,
-                                    None => 0,
-                                }
-                            };
+                            let next = wrap_tab(current, tab_order.len(), event.keystroke.modifiers.shift);
                             tab_order[next].focus(window, cx);
                         }
                         _ => {}
@@ -390,10 +403,15 @@ impl StudioView {
         mandara_ui::state::update_config(cx, |config| config.integrations.app_themes = next);
         let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
         let report = mandara_ui::state::export_app_themes_report(palette, cx);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let token = cancel.clone();
         self.app_templates.busy = true;
         let task = cx.spawn(async move |view, cx| {
             let report = report.await;
             let _ = view.update(cx, |this, cx| {
+                if token.load(Ordering::Acquire) {
+                    return;
+                }
                 this.app_templates.error = (!report.errors.is_empty()).then(|| {
                     report
                         .errors
@@ -407,7 +425,7 @@ impl StudioView {
             });
         });
         self.app_templates.job = Some(Job {
-            cancel: Arc::new(AtomicBool::new(false)),
+            cancel,
             _task: task,
         });
         cx.notify();
@@ -451,4 +469,14 @@ mod tests {
         assert!(pending.lines[1].text.contains("shared app palette"));
     }
 
+    #[test]
+    fn review_popup_tab_wraps_in_both_directions() {
+        assert_eq!(wrap_tab(Some(0), 3, true), 2);
+        assert_eq!(wrap_tab(Some(2), 3, true), 1);
+        assert_eq!(wrap_tab(None, 3, true), 2);
+        assert_eq!(wrap_tab(Some(2), 3, false), 0);
+        assert_eq!(wrap_tab(Some(0), 3, false), 1);
+        assert_eq!(wrap_tab(None, 3, false), 0);
+        assert_eq!(wrap_tab(None, 0, false), 0);
+    }
 }

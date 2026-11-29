@@ -1,4 +1,4 @@
-//! Templates → Other apps: the apps Mandara can theme natively, as a compact
+//! Templates → Mandara apps: the apps Mandara can theme natively, as a compact
 //! grid of tiles (glyph, name, switch) grouped by kind.
 //!
 //! Every app is off until switched on: nothing is written to another app's
@@ -142,12 +142,16 @@ impl StudioView {
         let on = registry::get(cfg, setting).as_bool().unwrap_or(false);
         let open = is_open(tile.path);
         let path = tile.path;
+        let focus = p.primary.hsla();
         let toggle = {
             let setting = setting.clone();
             div()
                 .id(SharedString::from(format!("app-theme-{path}")))
                 .cursor_pointer()
                 .flex_none()
+                .focusable()
+                .tab_index(0)
+                .focus(move |style| style.border_2().border_color(focus))
                 .child(mandara_ui::plugins::network::switch(on, p))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.apply(&setting, Value::from(!on), cx)
@@ -163,8 +167,18 @@ impl StudioView {
             .justify_center()
             .cursor_pointer()
             .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+            .focusable()
             .tab_index(0)
-            .child(gpui::svg().path("icons/chevron-right.svg").size(px(ICON_13_PX)).flex_none().text_color(p.on_surface_variant.hsla()).with_transformation(gpui::Transformation::rotate(gpui::radians(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 }))))
+            .focus(move |style| style.border_2().border_color(focus))
+            .child(icon(
+                if open {
+                    "arrow-down"
+                } else {
+                    mandara_ui::bidi::dir_icon("chevron-right")
+                },
+                ICON_13_PX,
+                p.on_surface_variant,
+            ))
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 toggle_open(path);
                 cx.notify();
@@ -212,6 +226,9 @@ impl StudioView {
                                 .id("app-theme-kvantum-apply")
                                 .cursor_pointer()
                                 .flex_none()
+                                .focusable()
+                                .tab_index(0)
+                                .focus(move |style| style.border_2().border_color(focus))
                                 .when(!on, |el| el.opacity(ALPHA_45))
                                 .child(mandara_ui::plugins::network::switch(applied, p))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

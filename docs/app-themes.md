@@ -43,7 +43,7 @@ Restart an app if it does not reload GTK styles itself.
 
 ## Helium and other Chromium browsers
 
-Search **Helium** in **Browse app templates** and review the **Chromium based**
+Search **Helium** in **Studio → Templates** and review the **Chromium based**
 package. The shared template also covers Chrome, Chromium and Brave. It sets
 `BrowserThemeColor`; the browser derives its own theme from that colour, and
 web pages keep their own styling.
@@ -58,8 +58,8 @@ a browser nor changes an app's theme merely because it appears in the catalog.
 
 ## More apps and your own templates
 
-In **Studio → Templates**, choose **Browse app templates** to search
-available catalogs. **Review** opens a centered popup that downloads just that
+**Studio → Templates** opens on the catalog so you can search available
+templates directly. **Review** opens a centered popup that downloads just that
 app and lists the files and commands it uses. Read the list, then use the card's
 switch to apply your palette. **Update template** fetches and applies a newer
 revision directly.

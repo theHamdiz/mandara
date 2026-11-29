@@ -331,10 +331,14 @@ impl StudioView {
                         let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
                         let report = mandara_ui::state::export_app_themes_report(palette, cx);
                         let cancel = Arc::new(AtomicBool::new(false));
+                        let token = cancel.clone();
                         this.app_templates.busy = true;
                         let task = cx.spawn(async move |view, cx| {
                             let report = report.await;
                             let _ = view.update(cx, |this, cx| {
+                                if token.load(Ordering::Acquire) {
+                                    return;
+                                }
                                 this.app_templates.error = (!report.errors.is_empty()).then(|| {
                                     report
                                         .errors
@@ -577,7 +581,11 @@ impl StudioView {
         let locations = match Locations::current() {
             Ok(value) => value,
             Err(error) => {
+                // Mark loaded so Catalog / enter_templates stop retrying every
+                // frame; Refresh still calls this with busy clear and retries.
                 self.app_templates.error = Some(error.to_string());
+                self.app_templates.loaded = true;
+                cx.notify();
                 return;
             }
         };
