@@ -6,6 +6,13 @@ About → What's new shows it too.
 
 ## Unreleased
 
+App templates and the native app switches now have one place in Studio, with
+their details and controls together on each card.
+
+### New
+
+- **Templates have their own page in Studio's sidebar.** The app-template catalog opens straight away, without pagination. Clickable category chips narrow the list. A switch at the top moves between the catalog, **Mandara apps**, **Template sources** and **Your templates**, with the editor above the cards. Native app switches moved here from Themes; ordinary theme choices stay there. Each template card keeps its details inline and adds an enable switch that applies immediately. Catalog entries already in Your templates are hidden here.
+
 ## 0.41.2 — 2026-11-28
 
 The brightness slider now reaches into a software dimming range below the

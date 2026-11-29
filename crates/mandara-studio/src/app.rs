@@ -54,7 +54,6 @@ pub use time_card::set_demo as set_time_demo;
 pub use users_page::set_demo as set_users_demo;
 mod activity;
 mod app_templates;
-mod app_themes_page;
 pub mod apps_page;
 mod audio_page;
 mod auth_widgets;
@@ -327,6 +326,7 @@ impl StudioView {
             self.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
             self.themes = None;
             self.app_templates = Default::default();
+            if section == Section::Templates { self.enter_templates(cx); }
             self.studio_looks.release();
             self.native_shortcuts.release();
             keybind_conflicts::release(cx);
@@ -1765,6 +1765,7 @@ impl Render for StudioView {
                 Section::Motion => self.motion_page(&cfg, &p, cx),
                 Section::Home => self.home_page(&cfg, &p, window, cx),
                 Section::Themes => self.themes_page(&cfg, &p, window, cx),
+                Section::Templates => self.app_templates(&cfg, &p, cx),
                 Section::Plugins => self.store_page(&cfg, &p, window, cx),
                 Section::About => self.about(&cfg, &p, window, cx),
                 Section::Performance => {
@@ -1895,6 +1896,7 @@ impl Render for StudioView {
         let modal = self.plugin_modal_layer(&cfg, &p, window, cx);
         let edge_choice = self.stash_collision_layer(&cfg, &p, cx);
         let dock_picker = self.dock_picker_layer(&p, cx);
+        let template_review = self.template_review_layer(&p, window, cx);
         // Right-to-left languages mirror everything (`mandara_ui::bidi`):
         // the sidebar sits on the right and text aligns to the right.
         div()
@@ -1914,7 +1916,8 @@ impl Render for StudioView {
             .child(studio_frame::window(studio_frame.as_ref(), nav, content.into_any_element(), titlebar, &p)
                 .children(modal)
                 .children(edge_choice)
-                .children(dock_picker))
+                .children(dock_picker)
+                .children(template_review))
             .children(frame_meter::end())
     }
 }
@@ -2003,7 +2006,8 @@ fn group_order(section: Section) -> Option<&'static [&'static str]> {
     Some(match section {
         Section::Bars => &["Layout", "Spacing", "Shape", APPEARANCE, "Screen frame", "Behaviour", "Clock", SIDE_BARS, SIDE_BAR_SHAPE, SIDE_BAR_ITEMS, SIDE_BAR_MATERIAL, PANELS, PANEL_MOTION],
         Section::Launcher => &["Size & placement", "Button", "Results", "Grid", "Beacon search bar", "Search providers", "Ranking", "General", "Starting apps", "Pinned & hidden apps"],
-        Section::Themes => &["Mode", "Style", "Components", "Tuning", "Accessibility", "Wallpaper colors", "Icons", "Cursor", "App themes"],
+        Section::Themes => &["Mode", "Style", "Components", "Tuning", "Accessibility", "Wallpaper colors", "Icons", "Cursor"],
+        Section::Templates => &["App themes"],
         Section::Wallpaper => &["Desktop", "Sketch transition", "Light & dark", "Video", "Depth clock", "Picker", "Slideshow", "Source", "When to change", "Slideshow transition", "Displays", "Wallhaven"],
         _ => return None,
     })

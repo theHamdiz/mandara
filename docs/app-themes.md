@@ -1,6 +1,6 @@
 # App themes
 
-Open **Studio → Themes → Other apps** and enable the apps you want to
+Open **Studio → Templates → Mandara apps** and enable the apps you want to
 match Mandara's palette. Every integration starts off. Changing the shell's
 theme or light/dark mode regenerates enabled theme files in the background.
 The apps themselves are optional and installed separately; Mandara's installer
@@ -58,18 +58,25 @@ a browser nor changes an app's theme merely because it appears in the catalog.
 
 ## More apps and your own templates
 
-In **Studio → Themes → Other apps**, choose **Browse app templates** to search
-available catalogs. **Review** downloads just that app and lists the files and
-commands it uses. Read the list, then choose **Enable** to apply your
-palette. **Update template** fetches a newer revision for another review.
+In **Studio → Templates**, choose **Browse app templates** to search
+available catalogs. **Review** opens a centered popup that downloads just that
+app and lists the files and commands it uses. Read the list, then use the card's
+switch to apply your palette. **Update template** fetches and applies a newer
+revision directly.
 Approved revisions keep working offline. Changing a theme, a Look or light/dark mode uses installed files and works
 offline. Templates use Mandara's palette, so they work with built-in themes,
 wallpaper colours and your own themes without a separate theme for each app.
 
-The catalog is searched as a whole and displayed a page at a time. Use
-**Instructions** for each app's requirements and activation steps. Apps and
-their helper programs remain separate installations. The installer offers Bash
-for imported scripts; app-specific helpers are listed in each package’s instructions. **Template sources** lets
+The catalog is searched as a whole and shown without pagination. Clickable
+category chips narrow it to one kind of app; search and category combine.
+Each card keeps the template's name, source, category and Update action
+together. Its switch enables or retires the template immediately; **Review**
+is there when you want to inspect the files first. Catalog entries already
+present in **Your templates** are hidden here. A switch at the top moves
+between the catalog, **Template sources** and **Your templates**, so editing a
+document never hides below the cards. Apps and their helper programs remain separate
+installations. The installer offers Bash for imported scripts; app-specific
+helpers are listed in each package’s instructions. **Template sources** lets
 you edit the HTTPS catalogs in TOML; save with Ctrl+Enter. Nothing in a catalog
 is downloaded or enabled merely by starting the shell.
 

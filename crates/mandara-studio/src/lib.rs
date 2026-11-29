@@ -627,6 +627,7 @@ mod tests {
         assert_eq!(plugin_target("plugins/weather/settings").map(|(id, v)| (id, v == app::plugin_modal::ModalView::Settings)), Some(("weather".into(), true)));
         assert_eq!(plugin_target("plugins/weather").map(|(id, v)| (id, v == app::plugin_modal::ModalView::Detail)), Some(("weather".into(), true)));
         assert_eq!(resolve_section("Login-Screen"), Some(Section::LoginScreen));
+        assert_eq!(resolve_section("templates"), Some(Section::Templates));
         assert_eq!(resolve_section(""), None);
         assert_eq!(resolve_section("appearance"), Some(Section::Themes), "the merged Appearance page still opens");
     }

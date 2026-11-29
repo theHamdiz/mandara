@@ -127,6 +127,7 @@ mandara msg studio bars/sidebars            # Bars → Sidebars: what each edge 
 mandara msg studio bars/sidebars/sidebar    # … scrolled to the sidebar panel's tabs and widgets
 mandara msg studio bars/sidebars/side-bar   # … scrolled to the side bar's layout and settings
 mandara msg studio desktop/context-menu     # Desktop → Context menu: the right-click ring or list
+mandara msg studio templates                # open Templates: browse, theme native apps and edit templates
 ```
 
 The Bars page also accepts `bars/bar`, `bars/panels` and `bars/edges`.

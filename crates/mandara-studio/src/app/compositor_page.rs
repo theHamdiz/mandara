@@ -59,12 +59,18 @@ pub(super) fn tip(text: impl Into<SharedString>, p: &MandaraPalette) -> impl Fn(
     move |_, cx| gpui::AppContext::new(cx, |_| Tip { text: text.clone(), bg, fg }).into()
 }
 
+/// Radius of a settings card, from the selected Look's card design.
+pub(super) fn card_radius() -> f32 {
+    mandara_ui::style::studio_card_metrics().map_or(RADIUS_20_PX, |(radius, _)| radius)
+}
+
 /// A settings card. Children (hover fills, bands, previews) are clipped to
 /// its rounded corners.
 pub(super) fn card(p: &MandaraPalette) -> Div {
     // Shaped and lifted in the card designs of Themes → Components.
     use mandara_ui::components::surfaces::{CardSurface as _, Fill};
-    let (radius, padding) = mandara_ui::style::studio_card_metrics().unwrap_or((RADIUS_20_PX, SPACE_18_PX));
+    let radius = card_radius();
+    let padding = mandara_ui::style::studio_card_metrics().map_or(SPACE_18_PX, |(_, padding)| padding);
     div().clipped_card_surface(radius, Fill(p.surface_container, None), Vec::new(), p).p(px(padding)).row().flex_col().gap(px(SPACE_12_PX))
 }
 

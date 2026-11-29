@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::*;
 
-const LOOK: [Section; 4] = [Section::Themes, Section::Wallpaper, Section::Typography, Section::Motion];
+const LOOK: [Section; 5] = [Section::Themes, Section::Templates, Section::Wallpaper, Section::Typography, Section::Motion];
 /// A wallpaper the scheme settings can point at (never read by these tests).
 const WALLPAPER: &str = "/srv/walls/corniche.jpg";
 /// How far gamut mapping may bend a rotated hue, degrees.
@@ -284,7 +284,7 @@ fn look_pages_show_each_group_once() {
         assert_eq!(titles.len(), n, "{:?} repeats a group", section.title());
         assert_eq!(groups.iter().map(|(_, l)| l.len()).sum::<usize>(), in_section(section).count());
     }
-    let themes = crate::app::group_rows(in_section(Section::Themes));
-    let apps = themes.iter().find(|(t, _)| *t == "App themes").map(|(_, l)| l.len());
+    let templates = crate::app::group_rows(in_section(Section::Templates));
+    let apps = templates.iter().find(|(t, _)| *t == "App themes").map(|(_, l)| l.len());
     assert!(apps >= Some(17), "every app theme sits in one card");
 }

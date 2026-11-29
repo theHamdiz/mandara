@@ -1,4 +1,4 @@
-//! Studio → Themes → Other apps: the apps Mandara can theme, as a compact
+//! Templates → Other apps: the apps Mandara can theme natively, as a compact
 //! grid of tiles (glyph, name, switch) grouped by kind.
 //!
 //! Every app is off until switched on: nothing is written to another app's
@@ -22,9 +22,11 @@ use mandara_ui::icons::icon;
 use mandara_ui::style::ClipRounded as _;
 use serde_json::Value;
 
-use super::StudioView;
-use super::compositor_page::group_title;
-use super::themes_page::section_head;
+use super::super::compositor_page as compositor;
+use crate::app::StudioView;
+use crate::app::compositor_page::group_title;
+use crate::app::grid;
+use crate::app::themes_page::section_head;
 use crate::registry;
 use crate::tokens::*;
 
@@ -102,25 +104,18 @@ fn toggle_open(path: &'static str) {
 }
 
 impl StudioView {
-    /// The "Other apps" section: a header and the tile groups.
-    pub(super) fn app_themes_section(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    /// The "Mandara apps" section: a header and the tile groups.
+    pub(super) fn native_app_section(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let fonts = mandara_ui::fonts::fonts(cx);
         let on_count = GROUPS.iter().flat_map(|(_, tiles)| tiles.iter()).filter(|tile| {
                 registry::by_path(tile.path).is_some_and(|s| registry::get(cfg, s).as_bool() == Some(true))
             })
-            .count()
-            + cfg.integrations.app_themes.enabled.len()
-            + cfg
-                .integrations
-                .app_themes
-                .user
-                .values()
-                .filter(|entry| entry.enabled).count();
+            .count();
         let badge = (on_count > 0).then(|| {
-            super::compositor_page::badge(mandara_i18n::tf("{count} on", &[("count", &on_count)]), p.primary).into_any_element()
+            compositor::badge(mandara_i18n::tf("{count} on", &[("count", &on_count)]), p.primary).into_any_element()
         });
         let head = section_head(
-            t("Other apps"),
+            t("Mandara apps"),
             t(
                 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions.",
             ),
@@ -128,7 +123,7 @@ impl StudioView {
             fonts.display.clone(),
             p,
         );
-        let fit = super::grid::fit(self.page.column_w, TILE_GRID);
+        let fit = grid::fit(self.page.column_w, TILE_GRID);
         let mut col = div().row().flex_col().gap(px(SPACE_14_PX)).child(head);
         for (title, tiles) in GROUPS {
             let (items, details): (Vec<AnyElement>, Vec<Option<AnyElement>>) = tiles.iter().filter_map(|tile| self.app_tile(tile, cfg, p, cx)).unzip();
@@ -136,7 +131,7 @@ impl StudioView {
             // tiles, so the grid itself stays one even line of tiles.
             col = col.child(div().row().flex_col().gap(px(SPACE_8_PX)).child(group_title(tr(title), p)).child(fit.render(items)).children(details.into_iter().flatten()));
         }
-        col.child(self.app_templates(cfg, p, cx)).into_any_element()
+        col.into_any_element()
     }
 
     /// One app: glyph, name, disclosure chevron and switch; and, when
@@ -193,7 +188,7 @@ impl StudioView {
             .child(toggle);
         let detail = open.then(|| {
             let mut d = div()
-                .rounded(px(RADIUS_16_PX))
+                .rounded(px(compositor::card_radius()))
                 .p(px(SPACE_14_PX))
                 .bg(p.surface_container.hsla())
                 .row()
@@ -229,7 +224,7 @@ impl StudioView {
         });
         let tile = div()
             .clip_rounded()
-            .rounded(px(RADIUS_16_PX))
+            .rounded(px(compositor::card_radius()))
             .p(px(SPACE_10_PX))
             .bg(if on { p.primary.with_alpha(ALPHA_8).hsla() } else { p.surface_container.hsla() })
             .border_1()
@@ -252,9 +247,9 @@ mod tests {
         }
         let unique: HashSet<&&str> = tiled.iter().collect();
         assert_eq!(unique.len(), tiled.len(), "no app twice");
-        // Every app switch on the Themes page is a tile (Kvantum's activation
+        // Every native app switch in this section is a tile (Kvantum's
         // sits inside Kvantum's tile).
-        for s in registry::in_section(registry::Section::Themes).filter(|s| s.path.starts_with("/integrations/")) {
+        for s in registry::in_section(registry::Section::Templates).filter(|s| s.path.starts_with("/integrations/")) {
             assert!(s.path == KVANTUM_APPLY_PATH || tiled.contains(&s.path), "{} has no tile", s.path);
         }
     }

@@ -42,6 +42,9 @@ pub enum Section {
     /// Looks, designed and wallpaper themes, light / dark, palette tuning,
     /// style, icons and app themes: every color-and-shape choice on one page.
     Themes,
+    /// App templates: browse catalogs, review and apply them, and edit the
+    /// user's own template document.
+    Templates,
     Bars,
     Launcher,
     /// The app dock (W4).
@@ -89,10 +92,11 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 32] = [
+    pub const ALL: [Section; 33] = [
         Section::AiShellAgent,
         Section::Home,
         Section::Themes,
+        Section::Templates,
         Section::Bars,
         Section::Launcher,
         Section::Dock,
@@ -131,6 +135,7 @@ impl Section {
             Section::AiShellAgent => tk("AI Shell Agent"),
             Section::Home => tk("Home"),
             Section::Themes => tk("Themes"),
+            Section::Templates => tk("Templates"),
             Section::Bars => tk("Bars"),
             Section::Launcher => tk("Launcher"),
             Section::Dock => tk("Dock"),
@@ -175,6 +180,7 @@ impl Section {
             Section::AiShellAgent => tk("Describe what you want; the agent turns it into Mandara commands"),
             Section::Home => tk("Your shell at a glance"),
             Section::Themes => tk("Colours, light and dark, shapes and app themes"),
+            Section::Templates => tk("App templates and their sources"),
             Section::Bars => tk("Layout, plugins and the look of every bar"),
             Section::Launcher => tk("How apps, files and commands are found"),
             Section::Dock => tk("Pinned apps, placement and behaviour"),
@@ -214,6 +220,7 @@ impl Section {
             Section::AiShellAgent => "zap",
             Section::Home => "grid",
             Section::Themes => "droplet",
+            Section::Templates => "layers",
             Section::Wallpaper => "image",
             Section::Desktop => "clock",
             Section::Typography => "text-scan",
@@ -325,7 +332,7 @@ impl NavGroup {
     pub fn sections(self) -> &'static [Section] {
         use Section::*;
         match self {
-            NavGroup::LookAndFeel => &[Themes, Wallpaper, Desktop, Typography, Motion],
+            NavGroup::LookAndFeel => &[Themes, Templates, Wallpaper, Desktop, Typography, Motion],
             NavGroup::Desktop => &[Bars, Dock, Launcher, WindowSwitcher, Notifications, Osd],
             NavGroup::System => &[Displays, Audio, Network, Power, Input, Shortcuts, DateTime, Applications],
             NavGroup::Security => &[Users, LoginScreen, Privacy],
@@ -1266,14 +1273,14 @@ fn build() -> Vec<Setting> {
         sd(Audio, tk("Visualizer"), "/plugins/settings/media/visualizer_bars", tk("Number of bars"), tk("How many bars or dots the spectrum uses"), slider(8.0, 64.0, 2.0, ""), Value::from(32)),
         sd(Audio, tk("Visualizer"), "/plugins/settings/media/visualizer_smoothing", tk("Smoothing"), tk("Higher values fall back more slowly for a calmer motion"), slider(0.0, 0.95, 0.05, ""), Value::from(0.35)),
         // App themes (cross-app sync)
-        s(Themes, tk("App themes"), "/integrations/ghostty", "Ghostty", tk("Terminal colors follow the theme"), Toggle),
-        s(Themes, tk("App themes"), "/integrations/gtk4", tk("GTK 3 / 4 & libadwaita"), tk("Local GTK styles also reach Celluloid and Rufin Flatpaks. In Rufin, choose System for both theme and accent. Personal CSS is backed up and restored."), Toggle),
-        s(Themes, tk("App themes"), "/integrations/qt6", tk("Qt 5 / 6 (qt6ct, qt5ct)"), tk("Writes a mandara scheme and points qt6ct / qt5ct at it so Qt apps use Mandara colours"), Toggle),
-        s(Themes, tk("App themes"), "/integrations/kvantum", "Kvantum", tk("A “Mandara” Kvantum theme in ~/.cache/mandara/themes/kvantum"), Toggle),
-        s(Themes, tk("App themes"), "/integrations/kvantum_apply", tk("Use the Kvantum theme"), tk("Links it into ~/.config/Kvantum and runs kvantummanager --set Mandara"), Toggle),
-        s(Themes, tk("App themes"), "/integrations/zed", "Zed", tk("A “Mandara” editor theme"), Toggle),
-        s(Themes, tk("App themes"), "/integrations/fuzzel", "Fuzzel", tk("Launcher colors"), Toggle),
-        s(Themes, tk("App themes"), "/integrations/btop", "btop", tk("A “mandara” btop theme"), Toggle),
+        s(Templates, tk("App themes"), "/integrations/ghostty", "Ghostty", tk("Terminal colors follow the theme"), Toggle),
+        s(Templates, tk("App themes"), "/integrations/gtk4", tk("GTK 3 / 4 & libadwaita"), tk("Local GTK styles also reach Celluloid and Rufin Flatpaks. In Rufin, choose System for both theme and accent. Personal CSS is backed up and restored."), Toggle),
+        s(Templates, tk("App themes"), "/integrations/qt6", tk("Qt 5 / 6 (qt6ct, qt5ct)"), tk("Writes a mandara scheme and points qt6ct / qt5ct at it so Qt apps use Mandara colours"), Toggle),
+        s(Templates, tk("App themes"), "/integrations/kvantum", "Kvantum", tk("A “Mandara” Kvantum theme in ~/.cache/mandara/themes/kvantum"), Toggle),
+        s(Templates, tk("App themes"), "/integrations/kvantum_apply", tk("Use the Kvantum theme"), tk("Links it into ~/.config/Kvantum and runs kvantummanager --set Mandara"), Toggle),
+        s(Templates, tk("App themes"), "/integrations/zed", "Zed", tk("A “Mandara” editor theme"), Toggle),
+        s(Templates, tk("App themes"), "/integrations/fuzzel", "Fuzzel", tk("Launcher colors"), Toggle),
+        s(Templates, tk("App themes"), "/integrations/btop", "btop", tk("A “mandara” btop theme"), Toggle),
     ]
 }
 
