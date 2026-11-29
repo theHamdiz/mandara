@@ -16,6 +16,7 @@ use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Runs as `mandara greeter handoff -- <session…>`: prepares the VT, then
 /// replaces this process with the session.
@@ -128,11 +129,20 @@ fn install_systemctl_shim() -> Option<PathBuf> {
     write_systemctl_shim(&base, &real)
 }
 
+static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
+
 fn write_systemctl_shim(base: &Path, real: &Path) -> Option<PathBuf> {
+    // Each writer gets its own staging entry, so two sessions starting at
+    // once cannot truncate each other's file before the rename.
+    let name = format!("systemctl.{}-{}.tmp", std::process::id(), STAGING_SEQ.fetch_add(1, Ordering::Relaxed));
+    write_systemctl_shim_staged(base, real, &name)
+}
+
+fn write_systemctl_shim_staged(base: &Path, real: &Path, staging_name: &str) -> Option<PathBuf> {
     let dir = base.join("mandara/bin");
     std::fs::create_dir_all(&dir).ok()?;
     let published = dir.join("systemctl");
-    let staging = dir.join("systemctl.tmp");
+    let staging = dir.join(staging_name);
     let body = systemctl_shim_body(real);
     let written = (|| -> std::io::Result<()> {
         let mut file = std::fs::OpenOptions::new()
@@ -313,9 +323,27 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let published = dir.join("systemctl");
         std::fs::write(&published, "#!/bin/sh\necho old\n").unwrap();
-        std::fs::create_dir(dir.join("systemctl.tmp")).unwrap();
-        assert!(write_systemctl_shim(temp.path(), Path::new("/usr/bin/systemctl")).is_none());
+        std::fs::create_dir(dir.join("test-staging")).unwrap();
+        assert!(write_systemctl_shim_staged(temp.path(), Path::new("/usr/bin/systemctl"), "test-staging").is_none());
         assert_eq!(std::fs::read_to_string(&published).unwrap(), "#!/bin/sh\necho old\n");
+    }
+
+    #[test]
+    fn concurrent_writers_do_not_share_a_staging_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().to_path_buf();
+        std::thread::scope(|scope| {
+            for real in ["/usr/bin/systemctl", "/bin/systemctl"] {
+                let base = base.clone();
+                scope.spawn(move || {
+                    assert!(write_systemctl_shim(&base, Path::new(real)).is_some());
+                });
+            }
+        });
+        let dir = base.join("mandara/bin");
+        let published = std::fs::read_to_string(dir.join("systemctl")).unwrap();
+        assert!(published.contains("exec '/usr/bin/systemctl' \"$@\"") || published.contains("exec '/bin/systemctl' \"$@\""));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no staging files left behind");
     }
 
     #[test]

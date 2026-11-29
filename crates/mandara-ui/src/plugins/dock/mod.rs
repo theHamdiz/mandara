@@ -405,8 +405,11 @@ fn track_windows(cx: &mut App) {
             // raw app_id that only now resolves to a desktop id is not
             // treated as a quit when the background scan finishes.
             let before = model::align_running_ids(&before, &catalog);
-            drop(catalog);
             model::note_closed(&mut s.closed, &before, &now, CLOSED_CAP);
+            // A quit recorded before the catalog arrived kept the raw app id;
+            // resolve it now so recents use the same desktop identity.
+            s.closed = model::remap_ids(&s.closed, &catalog);
+            drop(catalog);
             s.recent = model::recent_ids(&s.closed, &usage);
             let running = |k: &str| list.iter().any(|w| crate::windows::same_app(k, &w.app_id)) || now.iter().any(|n| n.eq_ignore_ascii_case(k));
             s.linger.retain(|k| running(k));

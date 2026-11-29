@@ -121,7 +121,8 @@ impl Catalog {
         let changes = Some(cx.spawn(async move |this, cx| {
             // Register before scanning so an install during discovery is
             // retained in the channel and picked up by the watcher loop.
-            let watcher = Watch::new(roots);
+            // Watcher setup does filesystem checks, so keep it off the UI thread.
+            let watcher = cx.background_spawn(async move { Watch::new(roots) }).await;
             let seq = scans.fetch_add(1, Ordering::Relaxed) + 1;
             let apps = cx.background_spawn(async { discover_blocking() }).await;
             if this
