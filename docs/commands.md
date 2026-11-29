@@ -264,7 +264,8 @@ mandara msg nightlight toggle          # on|off|auto, status, temperature <K>, s
 
 `brightness status` also reports `soft_brightness`: whether the overlay is
 enabled (`enabled`), the single slider's requested level (`requested`), the
-hardware floor (`floor_percent`), the real hardware level (`hardware_level`),
+hardware floor (`floor_percent`), where the software range ends
+(`software_ceiling_percent`, three times the floor), the real hardware level (`hardware_level`),
 whether the current dimming is partly software-based (`software_dimming`) and
 the exact overlay opacity (`overlay_alpha`). Below the floor, hardware stays
 at the floor and the overlay supplies the rest; on a machine with no

@@ -298,9 +298,11 @@ The rest of what's built in.
   brightness keys work out of the box (`mandara msg brightness up|down`
   through logind, no root needed; a key your compositor config already
   binds is left alone). External monitors follow over DDC/CI. With software
-  dimming on, the slider tints the part below the hardware floor and marks
-  the floor with a tick; the label beside it says how much of the dimming is
-  overlay-based, and a line under the track gives the software range.
+  dimming on, the slider tints the software range and marks where it ends;
+  the label beside it says how much of the dimming is overlay-based, and a
+  line under the track gives the software range. That range is three times
+  the hardware floor: with a 1% floor the backlight stops at 1% but the
+  slider reaches dark gradually through 0–3%.
 - **Displays & night light**: arrange monitors, change modes with a
   keep-or-revert countdown, save profiles that switch on hotplug, choose
   which displays show the bar, dock, OSDs, notifications and wallpaper, and
