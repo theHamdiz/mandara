@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The brightness slider now makes its software dimming range visible.
+
 ### Improved
 
 - **The brightness slider shows which part is software-based.** With software
