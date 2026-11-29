@@ -435,17 +435,6 @@ fn should_start_tracking(enabled: bool, already: bool) -> bool {
     enabled && !already
 }
 
-#[cfg(test)]
-mod startup_tests {
-    #[test]
-    fn dock_tracking_waits_until_the_dock_is_on() {
-        assert!(!super::should_start_tracking(false, false));
-        assert!(super::should_start_tracking(true, false));
-        assert!(!super::should_start_tracking(true, true));
-        assert!(!super::should_start_tracking(false, true));
-    }
-}
-
 /// Follows the installer's queue: placeholders, pins on success.
 pub(crate) fn follow_installs(cx: &mut App) {
     let Some(bridge) = install::bridge(cx) else { return };
@@ -2644,6 +2633,16 @@ mod tests {
             hub.mark_changed(source);
             assert_ne!(hub.revision(HUB_SOURCES), before);
         }
+    }
+
+    #[test]
+    fn dock_tracking_waits_until_the_dock_is_on() {
+        // Kept at the bottom of this file: a mid-file `#[cfg(test)]` would
+        // truncate Studio's settings-audit source scan and hide real readers.
+        assert!(!should_start_tracking(false, false));
+        assert!(should_start_tracking(true, false));
+        assert!(!should_start_tracking(true, true));
+        assert!(!should_start_tracking(false, true));
     }
 
     #[test]
