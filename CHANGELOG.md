@@ -16,6 +16,30 @@ The brightness slider now makes its software dimming range visible.
   comes from the overlay — so one slider is still one slider, but its two
   ranges are easy to see.
 
+## 0.42.1 — 2026-11-29
+
+Niri logins no longer print systemd's deprecated `import-environment` warning.
+The repository now ships Code of Conduct, Contributing and Security guides.
+The shell no longer scans every installed app on the UI thread at startup.
+
+### New
+
+- **Community policy files.** `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md` and
+  `SECURITY.md` are in the repository root, with links from the README.
+
+### Fixed
+
+- **Niri login no longer prints the systemd `import-environment` deprecation
+  warning.** Mandara Login's session handoff imports the login environment the
+  supported way; Niri's own session wrapper is left untouched. Refresh the
+  installed greeter to get the fix.
+- **Faster shell start on slow disks.** The dock no longer lists every
+  `.desktop` file (and resolves each icon) on the UI thread before the bar
+  can paint. App discovery runs in the background when the dock is on, and
+  the plugin registry is built before the UI event loop starts. When that
+  catalog finishes, a window that only then gets its desktop id is not
+  treated as recently closed.
+
 ## 0.42.0 — 2026-11-29
 
 App templates and the native app switches now have one place in Studio, with

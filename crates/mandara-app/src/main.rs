@@ -491,7 +491,9 @@ fn run_shell() -> Result<()> {
         anyhow::bail!("Mandara Shell requires a Wayland session (WAYLAND_DISPLAY is not set)");
     }
     // The output query is a Wayland round trip of its own: run it while
-    // the config is read and the IPC socket bound.
+    // the config is read and the IPC socket bound. The plugin registry
+    // (including third-party discovery) is built here too, before the GPUI
+    // app starts, so the UI thread's first callback isn't held up by it.
     let outputs = std::thread::Builder::new().name("mandara-outputs".into()).spawn(mandara_core::query_outputs).context("spawning the output query")?;
     let store = ConfigStore::open_default().context("opening config")?;
     tracing::info!("config: {} (allocator: {})", store.path().display(), alloc::NAME);
@@ -510,6 +512,9 @@ fn run_shell() -> Result<()> {
     });
     let watcher = store.watch(CONFIG_WATCH_DEBOUNCE).context("watching config")?;
     let requests = ipc::serve(&paths::ipc_socket())?;
+    // PluginRegistry holds `Rc` handlers, so it can't cross threads: build
+    // it on this thread while the output query runs.
+    let registry = build_registry();
     let outputs = match outputs.join() {
         Ok(Ok(outputs)) => outputs,
         Ok(Err(err)) => {
@@ -531,7 +536,7 @@ fn run_shell() -> Result<()> {
         mandara_core::set_build_info(cx, build_info());
         let cfg = store.snapshot();
         cx.set_global(Fonts::resolve(&cfg.typography, cx));
-        cx.set_global(build_registry());
+        cx.set_global(registry);
         let (config, _shell) = mandara_ui::init_state(store, cx);
         if let Some(repaired) = repaired {
             cx.spawn(async move |cx| {

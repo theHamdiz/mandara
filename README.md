@@ -367,8 +367,8 @@ and a GitHub marketplace. [Start here](PLUGINS.md).
 - **[Using Mandara](docs/usage.md)**: commands and default shortcuts
 - **[Plugins](docs/plugins.md)** and **[writing your own](PLUGINS.md)**
 - **[Why Mandara](docs/why-mandara.md)**: how it compares with other shells
-- **[Building from source](docs/building.md)**, with locked dependencies fetched through Git, and
-  **[contributing](AGENTS.md)**
+- **[Building from source](docs/building.md)**, with locked dependencies fetched through Git
+- **[Contributing](CONTRIBUTING.md)** ([full guide](AGENTS.md)), **[Code of Conduct](CODE_OF_CONDUCT.md)**, and **[Security](SECURITY.md)**
 
 ## Star history
 
