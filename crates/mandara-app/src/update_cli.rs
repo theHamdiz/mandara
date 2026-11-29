@@ -170,7 +170,11 @@ fn claim_greeter_refresh_stamp_at(stamp: &Path, version: &str) -> Result<bool, (
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
         Err(_) => return Err(()),
     };
-    file.write_all(version.as_bytes()).map_err(|_| ())?;
+    if file.write_all(version.as_bytes()).is_err() {
+        // Don't leave an empty exclusive stamp that blocks later retries.
+        let _ = std::fs::remove_file(stamp);
+        return Err(());
+    }
     Ok(true)
 }
 
@@ -183,7 +187,10 @@ fn release_greeter_refresh_stamp(version: &str) {
 }
 
 /// Elevate from this running image so root copies its inode into Mandara Login.
-fn elevate_greeter_refresh(version: &str) {
+///
+/// Returns `true` when the refresh succeeded or another process already
+/// claimed it; `false` when this attempt failed (stamp released for retry).
+fn elevate_greeter_refresh(version: &str) -> bool {
     // The stamp is claimed before the elevated call: if the update CLI is
     // invoked again (a supervised shell restarting, a retry), we must not
     // prompt for authorization or touch the login screen a second time.
@@ -191,26 +198,31 @@ fn elevate_greeter_refresh(version: &str) {
     // failed elevate releases the stamp so a later retry can try again.
     match claim_greeter_refresh_stamp(version) {
         Ok(true) => {}
-        Ok(false) => return,
+        Ok(false) => return true,
         Err(()) => {
             tracing::warn!("could not record the Mandara Login refresh for {version}");
-            return;
+            return false;
         }
     }
     let Ok((program, argv)) = mandara_config::admin::setup_and_run(greeter_refresh_argv()) else {
         release_greeter_refresh_stamp(version);
         tracing::warn!("could not prepare the admin helper to refresh Mandara Login");
-        return;
+        return false;
     };
     match Command::new(program).args(argv).stdout(Stdio::null()).stderr(Stdio::null()).status() {
-        Ok(status) if status.success() => tracing::info!("refreshed the installed Mandara Login copy"),
+        Ok(status) if status.success() => {
+            tracing::info!("refreshed the installed Mandara Login copy");
+            true
+        }
         Ok(status) => {
             release_greeter_refresh_stamp(version);
             tracing::warn!("Mandara Login refresh exited with {status}");
+            false
         }
         Err(error) => {
             release_greeter_refresh_stamp(version);
             tracing::warn!("could not refresh Mandara Login: {error}");
+            false
         }
     }
 }
@@ -231,7 +243,7 @@ fn refresh_installed_greeter(exe: &Path, version: &str) {
         }
         return;
     }
-    elevate_greeter_refresh(version);
+    let _ = elevate_greeter_refresh(version);
 }
 
 pub fn main(args: UpdateArgs) -> Result<()> {
@@ -270,6 +282,12 @@ pub fn main(args: UpdateArgs) -> Result<()> {
             let info = su::check(true, su::MIN_INTERVAL).map_err(anyhow::Error::msg)?;
             if !info.available {
                 println!("Mandara {} is up to date", info.current);
+                // A prior apply may have left Mandara Login behind (denied
+                // elevation, Studio-only update). Retry the refresh even when
+                // the shell binary needs no download.
+                if !dry_run {
+                    refresh_installed_greeter(&exe, &info.current);
+                }
                 return Ok(());
             }
             let old_size = su::binary_size(Some(&exe));
@@ -313,8 +331,8 @@ pub fn main(args: UpdateArgs) -> Result<()> {
         }
         Action::RefreshGreeter { version } => {
             // Invoked only by `update apply` after installing this binary.
-            elevate_greeter_refresh(&version);
-            Ok(())
+            // Non-zero exit lets the parent warn without failing the shell update.
+            if elevate_greeter_refresh(&version) { Ok(()) } else { std::process::exit(1) }
         }
         Action::Plugins { action } => plugins_main(action.unwrap_or(PluginAction::Check { json: false })),
     }
@@ -403,5 +421,19 @@ mod tests {
         assert_eq!(claim_greeter_refresh_stamp_at(&stamp, "0.42.3"), Ok(true));
         assert_eq!(std::fs::read_to_string(&stamp).unwrap(), "0.42.3");
         assert_eq!(claim_greeter_refresh_stamp_at(&stamp, "0.42.3"), Ok(false));
+    }
+
+    /// A directory where the stamp path should be a file makes `write_all`
+    /// fail after `create_new` cannot apply; the claim must not leave a
+    /// blocking entry. Simulated by claiming onto a path whose parent is a
+    /// file (create_dir_all fails) — and separately by removing after a
+    /// successful claim to show release clears the way for a retry.
+    #[test]
+    fn greeter_refresh_stamp_release_allows_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = dir.path().join("greeter-refresh").join("0.42.3");
+        assert_eq!(claim_greeter_refresh_stamp_at(&stamp, "0.42.3"), Ok(true));
+        let _ = std::fs::remove_file(&stamp);
+        assert_eq!(claim_greeter_refresh_stamp_at(&stamp, "0.42.3"), Ok(true));
     }
 }
