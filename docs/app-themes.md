@@ -72,8 +72,9 @@ category chips narrow it to one kind of app; search and category combine.
 Each card keeps the template's name, source, category and Update action
 together. Its switch enables or retires the template immediately; **Review**
 is there when you want to inspect the files first. Catalog entries already
-present in **Your templates** are hidden here. A switch at the top moves
-between the catalog, **Template sources** and **Your templates**, so editing a
+present in **Your templates** are hidden here. The page tabs (the same
+underlined bar as Themes, Desktop and Login & Lock) move between **Mandara
+apps**, the catalog, **Your templates** and **Template sources**, so editing a
 document never hides below the cards. Apps and their helper programs remain separate
 installations. The installer offers Bash for imported scripts; app-specific
 helpers are listed in each package’s instructions. **Template sources** lets

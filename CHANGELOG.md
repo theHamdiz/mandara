@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Templates uses the same page tabs as the rest of Studio.
+
+### Improved
+
+- **Templates uses the same page tabs as Themes.** Studio → Templates now
+  has the underlined tab bar shared with Themes, Desktop and Login & Lock,
+  instead of a separate segmented switch.
+
 ## 0.44.0 — 2026-11-30
 
 Software dimming now reaches fullscreen windows, has a wider range, and brightness can live on the bar.

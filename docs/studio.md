@@ -893,9 +893,10 @@ to login screen**. KWin shows a reason because Plasma owns its secure
 locker. [Details](lock-and-login.md#widgets-on-login-and-lock-screens).
 
 **Templates** opens on a
-searchable catalog with every match in one list; its top switch moves between
-the catalog, **Mandara apps**, **Template sources** and **Your templates**, with
-the selected editor directly below it. Native app switches live under **Mandara
+searchable catalog with every match in one list; its page tabs (the same
+underlined bar as Themes, Desktop and Login & Lock) move between
+**Mandara apps**, the catalog, **Your templates** and **Template sources**, with
+the selected editor directly below them. Native app switches live under **Mandara
 apps**; install or update individual templates and write your own TOML there.
 Setup commands are a separate opt-in. Results and errors
 appear on the page; [App themes](app-themes.md) explains setup and restoration.

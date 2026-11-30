@@ -17,7 +17,7 @@ use gpui::{
 };
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui as _;
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::app_themes::{catalog::Entry, jobs, manifest::Manifest, paths::Locations};
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
@@ -136,13 +136,30 @@ impl TemplatesPanel {
         }
     }
 
-    /// Translation key; the switch translates it at display time with `tr`.
-    fn label(self) -> &'static str {
+    /// Translation key; [`PageTab::label`] translates it at display time.
+    fn title(self) -> &'static str {
         match self {
             TemplatesPanel::Catalog => tk("Browse app templates"),
             TemplatesPanel::Native => tk("Mandara apps"),
             TemplatesPanel::Own => tk("Your templates"),
             TemplatesPanel::Sources => tk("Template sources"),
+        }
+    }
+}
+
+impl super::page_tabs::PageTab for TemplatesPanel {
+    fn slug(self) -> &'static str {
+        TemplatesPanel::slug(self)
+    }
+    fn label(self) -> String {
+        tr(self.title())
+    }
+    fn icon(self) -> &'static str {
+        match self {
+            TemplatesPanel::Catalog => "grid",
+            TemplatesPanel::Native => "window",
+            TemplatesPanel::Own => "note",
+            TemplatesPanel::Sources => "globe",
         }
     }
 }
@@ -221,25 +238,18 @@ impl StudioView {
         cx.notify();
     }
 
-    /// The page's four views in Studio's shared choice control, so their
-    /// shape follows Themes → Components → Chips like every other choice.
-    fn template_panel_bar(&self, current: TemplatesPanel, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let view = cx.entity().downgrade();
-        let items = TemplatesPanel::ALL
-            .into_iter()
-            .map(|panel| {
-                let view = view.clone();
-                choice::ChoiceItem::new(
-                    SharedString::from(format!("app-templates-panel-{}", panel.slug())),
-                    SharedString::from(mandara_i18n::tr(panel.label())),
-                    panel == current,
-                    move |_, window, cx| {
-                        let _ = view.update(cx, |this, cx| this.set_template_panel(panel, window, cx));
-                    },
-                )
-            })
-            .collect();
-        choice::segmented(choice::Room::beside(self.page.column_w), &choice::SETTING_CHOICE, items, p)
+    /// The page's four views as Studio's underlined page tabs (same bar as
+    /// Themes, Desktop and Login screen).
+    fn template_panel_bar(&mut self, current: TemplatesPanel, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        super::page_tabs::bar(
+            "templates-tabs",
+            &TemplatesPanel::ALL,
+            current,
+            p,
+            |view, panel, window, cx| view.set_template_panel(panel, window, cx),
+            window,
+            cx,
+        )
     }
 
     /// Clickable category filters keep a large catalog to one short list.
@@ -289,15 +299,12 @@ impl StudioView {
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let panel = self.app_templates.panel;
+        let tabs = self.template_panel_bar(panel, p, window, cx);
         let mut content = div().flex().flex_col().gap(px(SPACE_12_PX));
-        content = content.child(
-            layout::controls_row()
-                .flex_wrap()
-                .child(self.template_panel_bar(panel, p, cx)),
-        );
         content = content.child(
             layout::controls_row()
                 .items_center()
@@ -571,7 +578,7 @@ impl StudioView {
                 }
             }
         }
-        content.into_any_element()
+        div().row().flex_col().gap(px(SPACE_22_PX)).child(tabs).child(content).into_any_element()
     }
 
     fn load_app_templates(&mut self, refresh: bool, cx: &mut Context<Self>) {
@@ -921,5 +928,17 @@ mod tests {
                 .templates
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn templates_page_tabs_have_stable_slugs_and_icons() {
+        use super::super::page_tabs::PageTab;
+        let mut slugs = std::collections::BTreeSet::new();
+        for tab in TemplatesPanel::ALL {
+            assert!(slugs.insert(tab.slug()), "duplicate slug {}", tab.slug());
+            assert!(!tab.label().is_empty());
+            assert!(mandara_ui::icons::ICON_NAMES.contains(&tab.icon()), "unknown icon {}", tab.icon());
+        }
+        assert_eq!(slugs.len(), TemplatesPanel::ALL.len());
     }
 }
