@@ -14,6 +14,12 @@ Templates uses the same page tabs as the rest of Studio.
   has the underlined tab bar shared with Themes, Desktop and Login & Lock,
   instead of a separate segmented switch.
 
+### Fixed
+
+- **Arrow keys stay on Studio's page tabs.** Moving through Templates (and
+  every other underlined tab bar) with the arrows no longer jumps focus into
+  an editor; Enter, Space and click still open the tab as before.
+
 ## 0.44.0 — 2026-11-30
 
 Software dimming now reaches fullscreen windows, has a wider range, and brightness can live on the bar.

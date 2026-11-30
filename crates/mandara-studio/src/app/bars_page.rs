@@ -37,7 +37,7 @@ impl StudioView {
     /// its layout editor. All controls retain their existing config paths.
     pub(super) fn bars_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.bars_tab;
-        let tabs = page_tabs::bar("bars-tabs", &BarsTab::ALL, tab, p, |view, tab, _, cx| view.show_bars_tab(tab, cx), window, cx);
+        let tabs = page_tabs::bar("bars-tabs", &BarsTab::ALL, tab, p, |view, tab, _, _, cx| view.show_bars_tab(tab, cx), window, cx);
         if let Some(body) = page_tabs::plugin_body("bars-tabs", super::grid::PageMetrics::of(window, cx).column_w, p, window, cx) {
             return div().row().flex_col().gap(px(SPACE_22_PX)).child(tabs).child(body).into_any_element();
         }

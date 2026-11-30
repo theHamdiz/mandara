@@ -218,7 +218,7 @@ impl StudioView {
     /// The whole Desktop page: the tabs, then the shown tab.
     pub(super) fn desktop_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.desktop_tab;
-        let bar = super::page_tabs::bar("desktop-tabs", &DesktopTab::ALL, tab, p, |view, tab, _, cx| view.set_desktop_tab(tab, cx), window, cx);
+        let bar = super::page_tabs::bar("desktop-tabs", &DesktopTab::ALL, tab, p, |view, tab, _, _, cx| view.set_desktop_tab(tab, cx), window, cx);
         if let Some(body) = super::page_tabs::plugin_body("desktop-tabs", super::grid::PageMetrics::of(window, cx).column_w, p, window, cx) {
             return div().row().flex_col().gap(px(SPACE_22_PX)).child(bar).child(body).into_any_element();
         }

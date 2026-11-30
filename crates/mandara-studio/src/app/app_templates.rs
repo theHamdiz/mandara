@@ -185,6 +185,18 @@ fn matches(row: &Row, terms: &[String]) -> bool {
     terms.iter().all(|term| row.search.contains(term))
 }
 
+/// Your templates and Template sources focus their editor only on click,
+/// Enter or Space — never when arrows move onto the tab.
+fn focuses_template_field(panel: TemplatesPanel, how: super::page_tabs::TabActivation) -> bool {
+    matches!(
+        (panel, how),
+        (
+            TemplatesPanel::Own | TemplatesPanel::Sources,
+            super::page_tabs::TabActivation::Activate
+        )
+    )
+}
+
 fn editor_document(cfg: mandara_config::app_themes::AppThemesConfig) -> anyhow::Result<String> {
     let mut document = Manifest {
         templates: cfg.user,
@@ -209,22 +221,34 @@ impl StudioView {
         cx.notify();
     }
 
-    fn set_template_panel(&mut self, panel: TemplatesPanel, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_template_panel(
+        &mut self,
+        panel: TemplatesPanel,
+        how: super::page_tabs::TabActivation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.app_templates.panel != panel {
             match panel {
                 TemplatesPanel::Native => {}
                 TemplatesPanel::Own => {
-                    if let Some(editor) = self.app_templates.editor.clone() {
-                        editor.update(cx, |field, cx| field.focus(window, cx));
-                    } else {
-                        self.open_template_editor(window, cx);
+                    if self.app_templates.editor.is_none() {
+                        self.open_template_editor(cx);
+                    }
+                    if focuses_template_field(panel, how) {
+                        if let Some(editor) = self.app_templates.editor.clone() {
+                            editor.update(cx, |field, cx| field.focus(window, cx));
+                        }
                     }
                 }
                 TemplatesPanel::Sources => {
-                    if let Some(field) = self.app_templates.sources.clone() {
-                        field.update(cx, |field, cx| field.focus(window, cx));
-                    } else {
-                        self.open_template_sources(window, cx);
+                    if self.app_templates.sources.is_none() {
+                        self.open_template_sources(cx);
+                    }
+                    if focuses_template_field(panel, how) {
+                        if let Some(field) = self.app_templates.sources.clone() {
+                            field.update(cx, |field, cx| field.focus(window, cx));
+                        }
                     }
                 }
                 TemplatesPanel::Catalog => {
@@ -246,7 +270,7 @@ impl StudioView {
             &TemplatesPanel::ALL,
             current,
             p,
-            |view, panel, window, cx| view.set_template_panel(panel, window, cx),
+            |view, panel, how, window, cx| view.set_template_panel(panel, how, window, cx),
             window,
             cx,
         )
@@ -723,7 +747,7 @@ impl StudioView {
         cx.notify();
     }
 
-    fn open_template_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_template_sources(&mut self, cx: &mut Context<Self>) {
         #[derive(serde::Serialize, serde::Deserialize)]
         struct Sources {
             sources: Vec<mandara_config::app_themes::CatalogSource>,
@@ -783,11 +807,10 @@ impl StudioView {
             )
             .multiline()
         });
-        field.update(cx, |field, cx| field.focus(window, cx));
         self.app_templates.sources = Some(field);
     }
 
-    fn open_template_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_template_editor(&mut self, cx: &mut Context<Self>) {
         let cfg = mandara_ui::state::config(cx)
             .read(cx)
             .get()
@@ -848,7 +871,6 @@ impl StudioView {
             )
             .multiline()
         });
-        field.update(cx, |field, cx| field.focus(window, cx));
         self.app_templates.editor = Some(field);
     }
 }
@@ -940,5 +962,16 @@ mod tests {
             assert!(mandara_ui::icons::ICON_NAMES.contains(&tab.icon()), "unknown icon {}", tab.icon());
         }
         assert_eq!(slugs.len(), TemplatesPanel::ALL.len());
+    }
+
+    #[test]
+    fn own_and_sources_focus_only_on_explicit_activation() {
+        use super::super::page_tabs::TabActivation;
+        assert!(focuses_template_field(TemplatesPanel::Own, TabActivation::Activate));
+        assert!(focuses_template_field(TemplatesPanel::Sources, TabActivation::Activate));
+        assert!(!focuses_template_field(TemplatesPanel::Own, TabActivation::Navigate));
+        assert!(!focuses_template_field(TemplatesPanel::Sources, TabActivation::Navigate));
+        assert!(!focuses_template_field(TemplatesPanel::Catalog, TabActivation::Activate));
+        assert!(!focuses_template_field(TemplatesPanel::Native, TabActivation::Activate));
     }
 }

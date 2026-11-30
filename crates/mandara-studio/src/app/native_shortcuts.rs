@@ -193,7 +193,7 @@ impl StudioView {
             &ShortcutsTab::ALL,
             self.shortcuts_tab,
             p,
-            |view, tab, _, cx| {
+            |view, tab, _, _, cx| {
                 view.shortcuts_tab = tab;
                 view.capturing = None;
                 view.native_shortcuts.release();
