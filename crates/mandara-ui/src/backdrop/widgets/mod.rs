@@ -619,7 +619,7 @@ pub fn toggle_ids(w: &mandara_config::desktop_widgets::TogglesWidget) -> Vec<Str
 
 
 /// What else `w` shows from the scene (the forecast, the cities), hashed.
-fn data_key(w: &DesktopWidget, scene: &WidgetScene) -> u64 {
+pub(crate) fn data_key(w: &DesktopWidget, scene: &WidgetScene) -> u64 {
     match &w.kind {
         WidgetKind::Weather(_) => cache_key::debug(&scene.forecast),
         WidgetKind::WorldClock(_) => key(&scene.world_cities),
@@ -655,7 +655,7 @@ fn data_key(w: &DesktopWidget, scene: &WidgetScene) -> u64 {
 }
 
 /// A clock face that shows seconds (its live plane redraws each second).
-fn ticks_seconds(c: &ClockWidget) -> bool {
+pub(crate) fn ticks_seconds(c: &ClockWidget) -> bool {
     c.seconds && matches!(c.face, ClockFace::Superscript | ClockFace::Analog)
 }
 

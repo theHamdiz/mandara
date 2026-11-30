@@ -1042,7 +1042,17 @@ impl WallpaperView {
     }
 
     /// Depth layer 2 for this frame (and the redraw it needs).
-    fn clock_layer(&mut self, cfg: &mandara_config::ShellConfig, window: &mut Window, cx: &mut Context<Self>) -> (gpui::AnyElement, Option<gpui::AnyElement>) {
+    ///
+    /// `bands` is this frame's spectrum when the caller already owns the
+    /// shared [`SpectrumTap`] (GPUI wallpaper + painted widgets). Pass
+    /// `None` to open the tap here for the audio ring alone.
+    fn clock_layer(
+        &mut self,
+        cfg: &mandara_config::ShellConfig,
+        bands: Option<[f32; mandara_services::spectrum::BANDS]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (gpui::AnyElement, Option<gpui::AnyElement>) {
         use crate::desktop;
         let vp = window.viewport_size();
         let (w, h) = (f32::from(vp.width).max(1.0), f32::from(vp.height).max(1.0));
@@ -1064,7 +1074,7 @@ impl WallpaperView {
         };
         // The ring listens only while music plays and the desktop shows.
         let want = wc.audio_ring && Self::music_playing(cx) && self.desktop_visible(cx);
-        let bands = crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want, cx);
+        let bands = bands.or_else(|| crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want, cx));
         let dt = self.ring_at.elapsed().as_secs_f32().min(RING_MAX_DT_S);
         self.ring_at = Instant::now();
         let target = if bands.is_some() { 1.0 } else { 0.0 };
@@ -1117,7 +1127,7 @@ impl Render for WallpaperView {
             self.drop_player(window);
             let mut root = div().size_full().relative();
             if live && clock_visible(&cfg, self.monitor.as_deref(), crate::desktop_edit::active(cx), crate::desktop_plugins::enabled(mandara_config::desktop_widgets::plugin_ids::CLOCKS, &cfg, cx)) {
-                let (clock, pill) = self.clock_layer(&cfg, window, cx);
+                let (clock, pill) = self.clock_layer(&cfg, None, window, cx);
                 root = root.child(clock).children(pill);
             }
             // A live scene covers the wallpaper; painted widgets ride the
@@ -1213,9 +1223,20 @@ impl Render for WallpaperView {
         let clock = self.current.is_some() && clock_visible(&cfg, self.monitor.as_deref(), crate::desktop_edit::active(cx), crate::desktop_plugins::enabled(mandara_config::desktop_widgets::plugin_ids::CLOCKS, &cfg, cx));
         // The subject cut-out is aligned to a cover-cropped image only.
         let covers = self.fill == mandara_config::desktop::WallpaperFill::Cover;
-        let request = if clock && covers { crate::depth::Request::of(&cfg.wallpaper) } else { None };
+        let editing = crate::desktop_edit::active(cx);
+        let behind_widget = (!cfg.desktop.widgets.hidden || editing)
+            && cfg.desktop.widgets.painted().any(|w| w.place.depth == mandara_config::desktop_widgets::Depth::Behind);
+        let request = if covers && (clock || behind_widget) { crate::depth::Request::of(&cfg.wallpaper) } else { None };
         self.sync_cutout(request, cx);
-        let (clock_el, pill_el) = match clock.then(|| self.clock_layer(&cfg, window, cx)) {
+        // One SpectrumTap request per frame: the audio ring and painted
+        // visualizers share it; a lone `false` would clear the other.
+        let want_vis = cfg.desktop.widgets.painted().any(|w| matches!(w.kind, mandara_config::desktop_widgets::WidgetKind::Visualizer(_)))
+            && Self::music_playing(cx)
+            && self.desktop_visible(cx);
+        let keep_ring = cfg.wallpaper.audio_ring && Self::music_playing(cx) && self.desktop_visible(cx);
+        let spectrum = crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis || keep_ring, cx);
+        let bands = spectrum.map(|b| b.to_vec()).unwrap_or_default();
+        let (clock_el, pill_el) = match clock.then(|| self.clock_layer(&cfg, spectrum, window, cx)) {
             Some((c, p)) => (Some(c), p),
             None => (None, None),
         };
@@ -1273,13 +1294,6 @@ impl Render for WallpaperView {
         };
         // Studio → Desktop → Widgets items: the software canvas paints them
         // when it is running; this GPUI layer must when it is the desktop.
-        // Keep the shared spectrum tap alive for the audio ring too — a
-        // `bands(..., false)` call would clear it.
-        let want_vis = cfg.desktop.widgets.painted().any(|w| matches!(w.kind, mandara_config::desktop_widgets::WidgetKind::Visualizer(_)))
-            && Self::music_playing(cx)
-            && self.desktop_visible(cx);
-        let keep_ring = cfg.wallpaper.audio_ring && Self::music_playing(cx) && self.desktop_visible(cx);
-        let bands = crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis || keep_ring, cx).map(|b| b.to_vec()).unwrap_or_default();
         let primary = mandara_core::frame_palette(window, cx).primary;
         let (behind_widgets, front_widgets, wake) = self.painted.elements(&cfg, self.monitor.as_deref(), (vw, vh), scale, primary, &bands, window, cx);
         if let Some(delay) = wake {

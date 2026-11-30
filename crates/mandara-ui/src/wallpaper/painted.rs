@@ -22,6 +22,10 @@ use crate::lock::paint::TextPainter;
 
 /// Seconds per minute: clocks refresh with the minute.
 const SECS_PER_MINUTE: i64 = 60;
+/// Milliseconds in one second (running Pomodoro / seconds-clock wake).
+const MS_PER_SECOND: i64 = 1000;
+/// Milliseconds in one minute (clock / date wake remainder).
+const MS_PER_MINUTE: i64 = SECS_PER_MINUTE * MS_PER_SECOND;
 /// How often a system-monitor sample is taken on this path when the widget
 /// does not ask for a shorter interval.
 const MONITOR_SAMPLE: Duration = Duration::from_secs(2);
@@ -83,7 +87,10 @@ impl Host {
         let frame = (physical.0 as f32, physical.1 as f32);
         let fonts = FontNames::from(&crate::fonts::fonts(cx));
         let lang = mandara_i18n::language();
-        let minute = chrono::Local::now().timestamp().div_euclid(SECS_PER_MINUTE);
+        let now = chrono::Local::now();
+        let minute = now.timestamp().div_euclid(SECS_PER_MINUTE);
+        let second = now.timestamp();
+        let anim_frame = now.timestamp_millis().div_euclid(ANIM_FRAME.as_millis() as i64);
         let output_names: Vec<Vec<&str>> = vec![names.clone()];
         match widgets::sampler_wanted(&scene, &output_names) {
             Some((wants, every)) => {
@@ -114,7 +121,12 @@ impl Host {
         });
         let text = self.painter.get_or_insert_with(TextPainter::new);
         for w in &on_output {
-            let k = cache_key((content_key(w), primary.to_rgba8(), &fonts, lang, physical, minute, sample_gen, spectrum));
+            let tick = layer_tick(w, &scene, minute, second, anim_frame, sample_gen, spectrum);
+            let k = cache_key((
+                (content_key(w), widgets::data_key(w, &scene), tick),
+                (primary.to_rgba8(), scene.surface.to_rgba8(), scene.on_surface.to_rgba8(), &fonts, lang, physical),
+                (scene.h24, scene.rtl, scene.week_start, scene.units.is_imperial(), &scene.weather, &scene.hijri),
+            ));
             if self.layers.get(&w.id).is_some_and(|layer| layer.key == k) {
                 continue;
             }
@@ -189,15 +201,41 @@ fn bands_key(bands: &[f32]) -> u64 {
     h.finish()
 }
 
+/// When this widget's painted pixels must change on the GPUI path (one
+/// image holds both the software canvas's static and live planes).
+fn layer_tick(w: &mandara_config::desktop_widgets::DesktopWidget, scene: &widgets::WidgetScene, minute: i64, second: i64, anim_frame: i64, sample_gen: Option<u64>, spectrum: u64) -> u64 {
+    match &w.kind {
+        WidgetKind::Monitor(_) => cache_key(sample_gen),
+        WidgetKind::Visualizer(_) => cache_key(spectrum),
+        WidgetKind::Pomodoro(_) if scene.data.pomodoro.as_ref().is_some_and(|p| p.running) => cache_key(second),
+        WidgetKind::Clock(c) if widgets::ticks_seconds(c) => cache_key(second),
+        WidgetKind::Pet(_) | WidgetKind::Bubbles(_) => cache_key(anim_frame),
+        WidgetKind::Media(m)
+            if m.layout == mandara_config::desktop_widgets::MediaLayout::Vinyl
+                && m.spin
+                && scene.data.media.as_ref().is_some_and(|info| info.playing) =>
+        {
+            cache_key(anim_frame)
+        }
+        _ => cache_key(minute),
+    }
+}
+
 fn wake_after(scene: &widgets::WidgetScene, monitor: bool, sampled_at: Option<Instant>, every: Duration) -> Option<Duration> {
     let mut soon = None;
     let push = |slot: &mut Option<Duration>, d: Duration| {
         *slot = Some(slot.map_or(d, |cur| cur.min(d)));
     };
+    let desktop_seen = !scene.visible.is_empty();
     if monitor {
         let wait = sampled_at.map_or(Duration::ZERO, |t| every.saturating_sub(t.elapsed()));
         push(&mut soon, wait);
     }
+    let now = chrono::Local::now();
+    let until_ms = |period: i64| {
+        let into = now.timestamp_millis().rem_euclid(period);
+        u64::try_from(period - into).unwrap_or(1).max(1)
+    };
     if scene.items.iter().any(|w| {
         matches!(
             w.kind,
@@ -208,17 +246,18 @@ fn wake_after(scene: &widgets::WidgetScene, monitor: bool, sampled_at: Option<In
                 | WidgetKind::Date(_)
                 | WidgetKind::Sky(_)
                 | WidgetKind::Glance(_)
-                | WidgetKind::Pomodoro(_)
         )
     }) {
-        let now = chrono::Local::now();
-        let into = u64::try_from(now.timestamp_millis().rem_euclid(SECS_PER_MINUTE * 1000)).unwrap_or(0);
-        // Named: remainder of the current minute, in ms (clocks / timers).
-        let rest_ms = (SECS_PER_MINUTE as u64 * 1000).saturating_sub(into).max(1);
-        push(&mut soon, Duration::from_millis(rest_ms));
+        push(&mut soon, Duration::from_millis(until_ms(MS_PER_MINUTE)));
+    }
+    if scene.items.iter().any(|w| match &w.kind {
+        WidgetKind::Clock(c) => widgets::ticks_seconds(c),
+        WidgetKind::Pomodoro(_) => scene.data.pomodoro.as_ref().is_some_and(|p| p.running),
+        _ => false,
+    }) {
+        push(&mut soon, Duration::from_millis(until_ms(MS_PER_SECOND)));
     }
     // Animation and spectrum only while this output's desktop is visible.
-    let desktop_seen = !scene.visible.is_empty();
     if desktop_seen
         && ((scene.any_visualizer() && scene.music) || scene.items.iter().any(|w| matches!(w.kind, WidgetKind::Pet(_) | WidgetKind::Bubbles(_))))
     {
@@ -284,5 +323,30 @@ mod tests {
         };
         let wake = wake_after(&scene, true, Some(Instant::now()), MONITOR_SAMPLE).expect("wake");
         assert!(wake <= MONITOR_SAMPLE);
+    }
+
+    #[test]
+    fn wake_after_asks_for_a_second_tick_while_pomodoro_runs() {
+        let scene = widgets::WidgetScene {
+            items: vec![DesktopWidget { kind: WidgetKind::Pomodoro(Default::default()), ..Default::default() }],
+            data: widgets::WidgetData {
+                pomodoro: Some(widgets::PomodoroState {
+                    running: true,
+                    ends_ms: Some(chrono::Local::now().timestamp_millis() + 60_000),
+                    ..widgets::PomodoroState::idle()
+                }),
+                ..Default::default()
+            },
+            visible: vec!["DP-1".into()],
+            ..Default::default()
+        };
+        let wake = wake_after(&scene, false, None, MONITOR_SAMPLE).expect("wake");
+        assert!(wake <= Duration::from_millis(MS_PER_SECOND as u64), "{wake:?}");
+    }
+
+    #[test]
+    fn bands_key_changes_when_levels_move() {
+        assert_ne!(bands_key(&[0.1, 0.2]), bands_key(&[0.3, 0.2]));
+        assert_eq!(bands_key(&[0.1, 0.2]), bands_key(&[0.1, 0.2]));
     }
 }
