@@ -1273,12 +1273,15 @@ impl Render for WallpaperView {
         };
         // Studio → Desktop → Widgets items: the software canvas paints them
         // when it is running; this GPUI layer must when it is the desktop.
+        // Keep the shared spectrum tap alive for the audio ring too — a
+        // `bands(..., false)` call would clear it.
         let want_vis = cfg.desktop.widgets.painted().any(|w| matches!(w.kind, mandara_config::desktop_widgets::WidgetKind::Visualizer(_)))
             && Self::music_playing(cx)
             && self.desktop_visible(cx);
-        let bands = crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis, cx).map(|b| b.to_vec()).unwrap_or_default();
+        let keep_ring = cfg.wallpaper.audio_ring && Self::music_playing(cx) && self.desktop_visible(cx);
+        let bands = crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis || keep_ring, cx).map(|b| b.to_vec()).unwrap_or_default();
         let primary = mandara_core::frame_palette(window, cx).primary;
-        let (widgets, wake) = self.painted.elements(&cfg, self.monitor.as_deref(), (vw, vh), scale, primary, &bands, window, cx);
+        let (behind_widgets, front_widgets, wake) = self.painted.elements(&cfg, self.monitor.as_deref(), (vw, vh), scale, primary, &bands, window, cx);
         if let Some(delay) = wake {
             crate::plugins::panel_fx::redraw_in(delay, window, cx);
         }
@@ -1292,12 +1295,14 @@ impl Render for WallpaperView {
                 // 2 · clock, date, weather, audio ring
                 .when_some(clock_el, |el, c| el.child(c))
                 .when_some(pill_below, |el, p| el.child(p))
-                // 3 · the subject in front of the clock
+                // 2b · widgets behind the subject
+                .children(behind_widgets)
+                // 3 · the subject in front of the clock / behind-widgets
                 .when_some(self.retired.as_ref(), |el, c| el.child(cut(c, (1.0 - c.progress()) * limit(c))))
                 .when_some(self.cutout.as_ref(), |el, c| el.child(cut(c, c.progress() * limit(c) * subject_in)))
                 .when_some(pill_above, |el, p| el.child(p))
-                // 4 · wallpaper-plane widgets (clocks, monitors, …)
-                .children(widgets),
+                // 4 · wallpaper-plane widgets in front
+                .children(front_widgets),
             cx,
         )
     }
