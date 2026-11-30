@@ -235,20 +235,10 @@ impl StudioView {
                     if self.app_templates.editor.is_none() {
                         self.open_template_editor(cx);
                     }
-                    if focuses_template_field(panel, how)
-                        && let Some(editor) = self.app_templates.editor.clone()
-                    {
-                        editor.update(cx, |field, cx| field.focus(window, cx));
-                    }
                 }
                 TemplatesPanel::Sources => {
                     if self.app_templates.sources.is_none() {
                         self.open_template_sources(cx);
-                    }
-                    if focuses_template_field(panel, how)
-                        && let Some(field) = self.app_templates.sources.clone()
-                    {
-                        field.update(cx, |field, cx| field.focus(window, cx));
                     }
                 }
                 TemplatesPanel::Catalog => {
@@ -259,7 +249,41 @@ impl StudioView {
             }
             self.app_templates.panel = panel;
         }
+        // Outside the change guard so Enter / Space / click on an already-
+        // selected Own or Sources tab (after arrowing onto it) still focus.
+        self.focus_template_field(panel, how, window, cx);
         cx.notify();
+    }
+
+    fn focus_template_field(
+        &mut self,
+        panel: TemplatesPanel,
+        how: super::page_tabs::TabActivation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !focuses_template_field(panel, how) {
+            return;
+        }
+        match panel {
+            TemplatesPanel::Own => {
+                if self.app_templates.editor.is_none() {
+                    self.open_template_editor(cx);
+                }
+                if let Some(editor) = self.app_templates.editor.clone() {
+                    editor.update(cx, |field, cx| field.focus(window, cx));
+                }
+            }
+            TemplatesPanel::Sources => {
+                if self.app_templates.sources.is_none() {
+                    self.open_template_sources(cx);
+                }
+                if let Some(field) = self.app_templates.sources.clone() {
+                    field.update(cx, |field, cx| field.focus(window, cx));
+                }
+            }
+            TemplatesPanel::Native | TemplatesPanel::Catalog => {}
+        }
     }
 
     /// The page's four views as Studio's underlined page tabs (same bar as
@@ -973,5 +997,18 @@ mod tests {
         assert!(!focuses_template_field(TemplatesPanel::Sources, TabActivation::Navigate));
         assert!(!focuses_template_field(TemplatesPanel::Catalog, TabActivation::Activate));
         assert!(!focuses_template_field(TemplatesPanel::Native, TabActivation::Activate));
+    }
+
+    #[test]
+    fn activate_after_navigate_on_the_same_panel_still_requests_focus() {
+        use super::super::page_tabs::TabActivation;
+        // Arrow onto Own (Navigate), then Enter (Activate): focus must still
+        // run even though the panel did not change between the two calls.
+        let panel = TemplatesPanel::Own;
+        assert!(!focuses_template_field(panel, TabActivation::Navigate));
+        assert!(focuses_template_field(panel, TabActivation::Activate));
+        let panel = TemplatesPanel::Sources;
+        assert!(!focuses_template_field(panel, TabActivation::Navigate));
+        assert!(focuses_template_field(panel, TabActivation::Activate));
     }
 }
