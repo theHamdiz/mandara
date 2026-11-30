@@ -235,20 +235,20 @@ impl StudioView {
                     if self.app_templates.editor.is_none() {
                         self.open_template_editor(cx);
                     }
-                    if focuses_template_field(panel, how) {
-                        if let Some(editor) = self.app_templates.editor.clone() {
-                            editor.update(cx, |field, cx| field.focus(window, cx));
-                        }
+                    if focuses_template_field(panel, how)
+                        && let Some(editor) = self.app_templates.editor.clone()
+                    {
+                        editor.update(cx, |field, cx| field.focus(window, cx));
                     }
                 }
                 TemplatesPanel::Sources => {
                     if self.app_templates.sources.is_none() {
                         self.open_template_sources(cx);
                     }
-                    if focuses_template_field(panel, how) {
-                        if let Some(field) = self.app_templates.sources.clone() {
-                            field.update(cx, |field, cx| field.focus(window, cx));
-                        }
+                    if focuses_template_field(panel, how)
+                        && let Some(field) = self.app_templates.sources.clone()
+                    {
+                        field.update(cx, |field, cx| field.focus(window, cx));
                     }
                 }
                 TemplatesPanel::Catalog => {
