@@ -51,6 +51,23 @@ pub fn hardware_for(requested: f32, floor: f32, ceiling: f32) -> f32 {
     }
 }
 
+/// Invert [`hardware_for`]: the request that would have written `hardware`.
+/// An external tool reports the backlight level, not the slider request; at
+/// the floor that maps to 0% so the overlay matches the actual panel.
+fn request_for_hardware(hardware: f32, floor: f32, ceiling: f32) -> f32 {
+    let hardware = hardware.clamp(0.0, 1.0);
+    if ceiling <= floor {
+        return hardware;
+    }
+    if hardware <= floor {
+        return 0.0;
+    }
+    if hardware >= ceiling {
+        return hardware;
+    }
+    ceiling * (hardware - floor) / (ceiling - floor)
+}
+
 /// The alpha for a request, its hardware floor and the software ceiling.
 /// Kept pure and shared with the slider's percentage chip.
 pub fn alpha_for(requested: f32, floor: f32, ceiling: f32) -> f32 {
@@ -187,15 +204,18 @@ pub fn software_zone(cx: &App) -> Option<f32> {
 }
 
 /// An external brightness tool moved the hardware: follow it anywhere in the
-/// slider's range, including inside the software zone. Our own writes are
-/// still recognised by [`is_own_write`], so their read-backs do not overwrite
-/// the request.
+/// slider's range, including inside the software zone. The report is the
+/// backlight level, so it is inverted through [`request_for_hardware`] before
+/// storage — storing it raw would make [`alpha_for`] dim further than the
+/// panel actually is. Our own writes are still recognised by [`is_own_write`],
+/// so their read-backs do not overwrite the request.
 pub fn external_change(level: f32, cx: &App) {
     if is_own_write(level) {
         return;
     }
     if enabled(cx) {
-        set_requested(level);
+        let floor = effective_floor(cx);
+        set_requested(request_for_hardware(level, floor, ceiling_for(floor, has_hardware(cx))));
     }
 }
 
@@ -237,6 +257,22 @@ mod tests {
         assert!((hardware_for(0.029, 0.01, 0.03) - 0.029333).abs() < 1e-4);
         assert!((hardware_for(0.03, 0.01, 0.03) - 0.03).abs() < 1e-6);
         assert!((hardware_for(0.5, 0.01, 0.03) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn external_hardware_reports_invert_to_matching_requests() {
+        // Floor report → 0% request so alpha is full over the actual panel.
+        assert!((request_for_hardware(0.01, 0.01, 0.03) - 0.0).abs() < 1e-6);
+        assert!((alpha_for(0.0, 0.01, 0.03) - 1.0).abs() < 1e-6);
+        // Mid-ramp inverts and alpha matches the real hardware.
+        let mid = request_for_hardware(0.02, 0.01, 0.03);
+        assert!((mid - 0.015).abs() < 1e-6);
+        assert!((hardware_for(mid, 0.01, 0.03) - 0.02).abs() < 1e-6);
+        assert!((alpha_for(mid, 0.01, 0.03) - 0.25).abs() < 1e-6);
+        // At and above the ceiling the report is the request.
+        assert!((request_for_hardware(0.03, 0.01, 0.03) - 0.03).abs() < 1e-6);
+        assert!((request_for_hardware(0.5, 0.01, 0.03) - 0.5).abs() < 1e-6);
+        assert_eq!(alpha_for(0.5, 0.01, 0.03), 0.0);
     }
 
     #[test]
