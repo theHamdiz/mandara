@@ -251,7 +251,7 @@ pub(super) fn tiles_with(
                     let shown = crate::slider_model::held(&BRIGHTNESS_SLIDER.into()).unwrap_or(level);
                     let soft = crate::soft_brightness::software(cx);
                     let zone = crate::soft_brightness::software_zone(cx);
-                    let chip = software_chip(shown, zone, crate::plugins::displays::min_level(cx));
+                    let chip = software_chip(shown, zone, crate::soft_brightness::effective_floor(cx));
                     // A tint over the software part of the track and a tick at
                     // the hardware floor: the one slider reads as two ranges.
                     let marker = zone.map(|zone| {

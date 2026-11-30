@@ -81,21 +81,18 @@ pub fn note_own_write(level: f32) {
     OWN_WRITE.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
 }
 
-/// Whether `level` is a read-back of our own write. Drivers can report the
-/// same write more than once (and `actual_brightness` can differ by a step
-/// from `brightness`), so keep the expectation until a level outside the
-/// tolerance arrives; a single-consumption check lets the second report
-/// overwrite the slider's request and cancel software dimming.
+/// Whether `level` is the read-back of our own write. The watcher already
+/// drops consecutive reports of the same level, so consume the expectation on
+/// the first match: a later genuine change to a nearby level then updates the
+/// request instead of being mistaken for another echo.
 fn is_own_write(level: f32) -> bool {
     let bits = OWN_WRITE.load(Ordering::Relaxed);
     if bits == UNSET {
         return false;
     }
-    if (f32::from_bits(bits) - level).abs() <= OWN_WRITE_TOLERANCE {
-        return true;
-    }
+    // Consume before comparing, so nothing suppresses a later real change.
     OWN_WRITE.store(UNSET, Ordering::Relaxed);
-    false
+    (f32::from_bits(bits) - level).abs() <= OWN_WRITE_TOLERANCE
 }
 
 fn stored() -> Option<f32> {
@@ -109,6 +106,16 @@ pub fn enabled(cx: &App) -> bool {
 
 fn floor(cx: &App) -> f32 {
     crate::plugins::displays::min_level(cx)
+}
+
+/// The floor the overlay maths uses: the configured hardware floor when there
+/// is hardware to drive, or 1 when the overlay owns the whole range.
+fn floor_for(floor: f32, has_hardware: bool) -> f32 {
+    if has_hardware { floor } else { 1.0 }
+}
+
+pub fn effective_floor(cx: &App) -> f32 {
+    floor_for(floor(cx), has_hardware(cx))
 }
 
 fn hardware_level(cx: &App) -> Option<f32> {
@@ -129,7 +136,7 @@ pub fn software_ceiling(cx: &App) -> f32 {
 
 /// The continuous hardware level the OSD should write for a request.
 pub fn hardware_for_request(requested: f32, cx: &App) -> f32 {
-    let floor = floor(cx);
+    let floor = effective_floor(cx);
     hardware_for(requested, floor, ceiling_for(floor, has_hardware(cx)))
 }
 
@@ -150,7 +157,7 @@ pub fn alpha(cx: &App) -> f32 {
         0.0
     } else {
         let requested = stored().or_else(|| hardware_level(cx)).unwrap_or(1.0);
-        let floor = floor(cx);
+        let floor = effective_floor(cx);
         alpha_for(requested, floor, ceiling_for(floor, has_hardware(cx)))
     };
     ALPHA.store(value.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
@@ -218,6 +225,12 @@ mod tests {
     }
 
     #[test]
+    fn the_effective_floor_is_one_without_hardware() {
+        assert!((floor_for(0.01, true) - 0.01).abs() < 1e-6);
+        assert!((floor_for(0.01, false) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn hardware_ramps_to_the_ceiling_without_a_jump() {
         assert!((hardware_for(0.0, 0.01, 0.03) - 0.01).abs() < 1e-6);
         assert!((hardware_for(0.029, 0.01, 0.03) - 0.029333).abs() < 1e-4);
@@ -243,11 +256,11 @@ mod tests {
     }
 
     #[test]
-    fn own_write_feedback_is_ignored_until_a_real_change_arrives() {
+    fn own_write_feedback_is_ignored_once_then_a_real_change_arrives() {
         note_own_write(0.2);
         assert!(is_own_write(0.2));
-        assert!(is_own_write(0.19));
-        assert!(is_own_write(0.2));
+        assert!(!is_own_write(0.2));
+        note_own_write(0.2);
         assert!(!is_own_write(0.5));
         assert!(!is_own_write(0.2));
     }
