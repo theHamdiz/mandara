@@ -1,10 +1,12 @@
 //! Software brightness: dim with a screen overlay the part of the brightness
 //! range hardware can't represent.
 //!
-//! One slider still owns brightness. Above the configured floor the backlight
-//! (or DDC/CI monitors) follows it; below the floor hardware stays at the
-//! floor and the overlay supplies the rest. On a machine with no backlight at
-//! all the overlay covers the whole range, so the slider works there too.
+//! One slider still owns brightness. Hardware never goes below the configured
+//! floor, but the overlay takes over at three times that floor, so the
+//! software part of the slider is wider than the hardware floor itself. Above
+//! that software ceiling the backlight (or DDC/CI monitors) follows the slider;
+//! below it hardware stays at the floor and the overlay supplies the rest. On
+//! a machine with no backlight at all the overlay covers the whole range.
 //!
 //! The requested level lives here rather than in config: changing it is a
 //! transient UI action, not a settings write.
@@ -16,6 +18,10 @@ use serde_json::json;
 
 /// Percent per whole.
 const PERCENT: f32 = 100.0;
+/// The overlay owns three times the hardware floor: with a 1% floor the
+/// slider's software range is 0–3%, while the backlight still stops at 1%.
+/// This is fixed so the single Studio toggle remains the only control.
+const SOFTWARE_RANGE_MULTIPLIER: f32 = 3.0;
 /// "No request yet": follow the hardware level until the slider is moved.
 const UNSET: u32 = u32::MAX;
 static REQUESTED: AtomicU32 = AtomicU32::new(UNSET);
@@ -33,15 +39,53 @@ pub fn current_alpha() -> f32 {
     f32::from_bits(ALPHA.load(Ordering::Relaxed))
 }
 
-/// The alpha for a request, a hardware floor and whether hardware exists.
-/// Kept pure so the maths is testable without an App.
-fn alpha_for(requested: f32, floor: f32, has_hardware: bool) -> f32 {
-    let base = if has_hardware { floor.clamp(0.0, 1.0) } else { 1.0 };
-    if base <= 0.0 || requested >= base {
+/// The hardware level for a request. It ramps continuously from the floor at
+/// 0% to the ceiling at the software ceiling, then follows the request, so
+/// hardware never jumps when the overlay ends. A machine with no hardware
+/// passes floor == ceiling == 1 and only the overlay changes.
+pub fn hardware_for(requested: f32, floor: f32, ceiling: f32) -> f32 {
+    if requested >= ceiling {
+        requested.max(floor)
+    } else {
+        floor + (ceiling - floor) * (requested / ceiling).clamp(0.0, 1.0)
+    }
+}
+
+/// Invert [`hardware_for`]: the request that would have written `hardware`.
+/// An external tool reports the backlight level, not the slider request; at
+/// the floor that maps to 0% so the overlay matches the actual panel.
+fn request_for_hardware(hardware: f32, floor: f32, ceiling: f32) -> f32 {
+    let hardware = hardware.clamp(0.0, 1.0);
+    if ceiling <= floor {
+        return hardware;
+    }
+    if hardware <= floor {
+        return 0.0;
+    }
+    if hardware >= ceiling {
+        return hardware;
+    }
+    ceiling * (hardware - floor) / (ceiling - floor)
+}
+
+/// The alpha for a request, its hardware floor and the software ceiling.
+/// Kept pure and shared with the slider's percentage chip.
+pub fn alpha_for(requested: f32, floor: f32, ceiling: f32) -> f32 {
+    if ceiling <= 0.0 || requested >= ceiling {
+        return 0.0;
+    }
+    let base = hardware_for(requested, floor, ceiling);
+    if base <= 0.0 {
         0.0
     } else {
         (1.0 - requested / base).clamp(0.0, 1.0)
     }
+}
+
+/// Where the overlay stops being needed: three times the hardware floor, or
+/// the whole track when there is no hardware to drive.
+fn ceiling_for(floor: f32, has_hardware: bool) -> f32 {
+    if has_hardware { (floor * SOFTWARE_RANGE_MULTIPLIER).clamp(0.0, 1.0) } else { 1.0 }
 }
 
 pub fn set_requested(level: f32) {
@@ -54,8 +98,12 @@ pub fn note_own_write(level: f32) {
     OWN_WRITE.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
 }
 
-/// Whether `level` is the read-back of our own write. Consumes the expectation
-/// once, so a later genuine change to the same level still reaches the caller.
+/// Whether `level` is the read-back of our own write. The pending expectation
+/// is consumed by the first report whatever its value: a mismatch is a genuine
+/// external change and must not leave behind an echo that could suppress a
+/// later real change to the same level. A step-sized match absorbs
+/// `actual_brightness` rounding; the watcher itself drops duplicate reports of
+/// an unchanged level.
 fn is_own_write(level: f32) -> bool {
     let bits = OWN_WRITE.load(Ordering::Relaxed);
     if bits == UNSET {
@@ -78,6 +126,16 @@ fn floor(cx: &App) -> f32 {
     crate::plugins::displays::min_level(cx)
 }
 
+/// The floor the overlay maths uses: the configured hardware floor when there
+/// is hardware to drive, or 1 when the overlay owns the whole range.
+fn floor_for(floor: f32, has_hardware: bool) -> f32 {
+    if has_hardware { floor } else { 1.0 }
+}
+
+pub fn effective_floor(cx: &App) -> f32 {
+    floor_for(floor(cx), has_hardware(cx))
+}
+
 fn hardware_level(cx: &App) -> Option<f32> {
     mandara_services::backlight::primary()
         .map(|b| b.level())
@@ -86,6 +144,18 @@ fn hardware_level(cx: &App) -> Option<f32> {
 
 fn has_hardware(cx: &App) -> bool {
     mandara_services::backlight::primary().is_some() || crate::plugins::displays::ddc_capable(cx)
+}
+
+/// The slider level where the overlay is no longer needed. Hardware still
+/// bottoms out at [`floor`] below it.
+pub fn software_ceiling(cx: &App) -> f32 {
+    ceiling_for(floor(cx), has_hardware(cx))
+}
+
+/// The continuous hardware level the OSD should write for a request.
+pub fn hardware_for_request(requested: f32, cx: &App) -> f32 {
+    let floor = effective_floor(cx);
+    hardware_for(requested, floor, ceiling_for(floor, has_hardware(cx)))
 }
 
 /// The level the single slider should show. When software dimming is on this
@@ -105,7 +175,8 @@ pub fn alpha(cx: &App) -> f32 {
         0.0
     } else {
         let requested = stored().or_else(|| hardware_level(cx)).unwrap_or(1.0);
-        alpha_for(requested, floor(cx), has_hardware(cx))
+        let floor = effective_floor(cx);
+        alpha_for(requested, floor, ceiling_for(floor, has_hardware(cx)))
     };
     ALPHA.store(value.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     value
@@ -117,14 +188,13 @@ pub fn software(cx: &App) -> bool {
 }
 
 /// The share of the single brightness slider that the overlay owns when
-/// software dimming is on: the hardware floor, or the whole track on a
-/// machine with no backlight. `None` when there is no software range to show.
-/// Kept pure so the slider's range marker is testable without an `App`.
+/// software dimming is on: three times the hardware floor, or the whole track
+/// on a machine with no backlight. `None` when there is no software range.
 fn zone_for(enabled: bool, floor: f32, has_hardware: bool) -> Option<f32> {
     if !enabled {
         return None;
     }
-    let zone = if has_hardware { floor.clamp(0.0, 1.0) } else { 1.0 };
+    let zone = ceiling_for(floor, has_hardware);
     (zone > 0.0).then_some(zone)
 }
 
@@ -133,14 +203,19 @@ pub fn software_zone(cx: &App) -> Option<f32> {
     zone_for(enabled(cx), floor(cx), has_hardware(cx))
 }
 
-/// An external brightness tool moved the hardware: follow it when it is above
-/// the floor (below it we would fight our own overlay).
+/// An external brightness tool moved the hardware: follow it anywhere in the
+/// slider's range, including inside the software zone. The report is the
+/// backlight level, so it is inverted through [`request_for_hardware`] before
+/// storage — storing it raw would make [`alpha_for`] dim further than the
+/// panel actually is. Our own writes are still recognised by [`is_own_write`],
+/// so their read-backs do not overwrite the request.
 pub fn external_change(level: f32, cx: &App) {
     if is_own_write(level) {
         return;
     }
-    if enabled(cx) && level >= floor(cx) {
-        set_requested(level);
+    if enabled(cx) {
+        let floor = effective_floor(cx);
+        set_requested(request_for_hardware(level, floor, ceiling_for(floor, has_hardware(cx))));
     }
 }
 
@@ -151,6 +226,7 @@ pub fn status(cx: &App) -> serde_json::Value {
         "enabled": enabled(cx),
         "requested": requested,
         "floor_percent": (floor(cx) * PERCENT).round() as u32,
+        "software_ceiling_percent": (software_ceiling(cx) * PERCENT).round() as u32,
         "hardware_level": hardware_level(cx),
         "software_dimming": software(cx),
         "overlay_alpha": alpha(cx),
@@ -162,40 +238,76 @@ mod tests {
     use super::*;
 
     #[test]
-    fn overlay_only_below_the_hardware_floor() {
-        assert_eq!(alpha_for(0.5, 0.2, true), 0.0);
-        assert_eq!(alpha_for(0.2, 0.2, true), 0.0);
-        assert!((alpha_for(0.1, 0.2, true) - 0.5).abs() < 0.001);
-        assert!((alpha_for(0.0, 0.2, true) - 1.0).abs() < 0.001);
+    fn overlay_only_below_the_software_ceiling() {
+        assert_eq!(alpha_for(0.7, 0.2, 0.6), 0.0);
+        assert_eq!(alpha_for(0.6, 0.2, 0.6), 0.0);
+        assert!((alpha_for(0.3, 0.2, 0.6) - 0.25).abs() < 0.001);
+        assert!((alpha_for(0.0, 0.2, 0.6) - 1.0).abs() < 0.001);
     }
 
     #[test]
-    fn without_hardware_the_whole_range_is_software() {
-        assert!((alpha_for(0.5, 0.2, false) - 0.5).abs() < 0.001);
-        assert_eq!(alpha_for(1.0, 0.2, false), 0.0);
+    fn the_effective_floor_is_one_without_hardware() {
+        assert!((floor_for(0.01, true) - 0.01).abs() < 1e-6);
+        assert!((floor_for(0.01, false) - 1.0).abs() < 1e-6);
     }
 
     #[test]
-    fn the_software_zone_is_the_floor_or_the_whole_track() {
+    fn hardware_ramps_to_the_ceiling_without_a_jump() {
+        assert!((hardware_for(0.0, 0.01, 0.03) - 0.01).abs() < 1e-6);
+        assert!((hardware_for(0.029, 0.01, 0.03) - 0.029333).abs() < 1e-4);
+        assert!((hardware_for(0.03, 0.01, 0.03) - 0.03).abs() < 1e-6);
+        assert!((hardware_for(0.5, 0.01, 0.03) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn external_hardware_reports_invert_to_matching_requests() {
+        // Floor report → 0% request so alpha is full over the actual panel.
+        assert!((request_for_hardware(0.01, 0.01, 0.03) - 0.0).abs() < 1e-6);
+        assert!((alpha_for(0.0, 0.01, 0.03) - 1.0).abs() < 1e-6);
+        // Mid-ramp inverts and alpha matches the real hardware.
+        let mid = request_for_hardware(0.02, 0.01, 0.03);
+        assert!((mid - 0.015).abs() < 1e-6);
+        assert!((hardware_for(mid, 0.01, 0.03) - 0.02).abs() < 1e-6);
+        assert!((alpha_for(mid, 0.01, 0.03) - 0.25).abs() < 1e-6);
+        // At and above the ceiling the report is the request.
+        assert!((request_for_hardware(0.03, 0.01, 0.03) - 0.03).abs() < 1e-6);
+        assert!((request_for_hardware(0.5, 0.01, 0.03) - 0.5).abs() < 1e-6);
+        assert_eq!(alpha_for(0.5, 0.01, 0.03), 0.0);
+    }
+
+    #[test]
+    fn the_ceiling_is_three_times_the_hardware_floor() {
+        assert!((ceiling_for(0.01, true) - 0.03).abs() < 1e-6);
+        assert!((ceiling_for(0.2, true) - 0.6).abs() < 1e-6);
+        assert_eq!(ceiling_for(0.5, true), 1.0);
+        assert_eq!(ceiling_for(0.01, false), 1.0);
+    }
+
+    #[test]
+    fn the_software_zone_is_three_floors_or_the_whole_track() {
         assert_eq!(zone_for(false, 0.2, true), None);
-        assert_eq!(zone_for(true, 0.2, true), Some(0.2));
+        assert_eq!(zone_for(true, 0.2, true), Some(0.6));
+        assert_eq!(zone_for(true, 0.01, true), Some(0.03));
         assert_eq!(zone_for(true, 0.2, false), Some(1.0));
         assert_eq!(zone_for(true, 0.0, true), None);
     }
 
     #[test]
-    fn own_write_feedback_is_ignored_once_but_real_changes_are_not() {
+    fn own_write_feedback_is_ignored_once_then_a_real_change_arrives() {
+        note_own_write(0.2);
+        // A mismatch is consumed as an external change, not held as an echo.
+        assert!(!is_own_write(0.5));
+        assert!(!is_own_write(0.2));
         note_own_write(0.2);
         assert!(is_own_write(0.2));
         assert!(!is_own_write(0.2));
-        note_own_write(0.2);
-        assert!(!is_own_write(0.5));
     }
 
     #[test]
     fn levels_are_clamped() {
-        assert_eq!(alpha_for(-1.0, 0.2, true), 1.0);
-        assert_eq!(alpha_for(2.0, 0.2, true), 0.0);
-        assert_eq!(alpha_for(0.1, 0.0, true), 0.0);
+        assert_eq!(alpha_for(-1.0, 0.2, 0.6), 1.0);
+        assert_eq!(alpha_for(2.0, 0.2, 0.6), 0.0);
+        assert_eq!(alpha_for(0.1, 0.0, 0.0), 0.0);
+        assert!((alpha_for(0.5, 1.0, 1.0) - 0.5).abs() < 0.001);
     }
 }

@@ -248,12 +248,24 @@ fn missing(desired: &[Spec], existing: &[Spec]) -> Vec<Spec> {
     desired.iter().filter(|s| !existing.contains(s)).cloned().collect()
 }
 
+/// The shell surface must be above fullscreen windows when the bar asks for
+/// it, and also when software dimming is on: a `Top` surface can be covered
+/// by a fullscreen window, leaving the dim overlay unseen exactly where the
+/// screen is brightest.
+fn shell_layer(over_fullscreen: bool, software_dimming: bool) -> gpui::layer_shell::Layer {
+    if over_fullscreen || software_dimming {
+        gpui::layer_shell::Layer::Overlay
+    } else {
+        gpui::layer_shell::Layer::Top
+    }
+}
+
 fn open(spec: Spec, wallpaper: bool, cx: &mut App) -> Option<SurfaceSet> {
     let (w, h) = spec.size;
     let mut main = LayerSurfaceSpec::shell(size(px(w), px(h)), spec.display);
-    if mandara_ui::state::config(cx).read(cx).get().bar.over_fullscreen {
-        main.layer = gpui::layer_shell::Layer::Overlay;
-    }
+    let store = mandara_ui::state::config(cx);
+    let cfg = store.read(cx);
+    main.layer = shell_layer(cfg.get().bar.over_fullscreen, cfg.get().displays.soft_brightness.enabled);
     let monitor = spec.monitor.clone();
     let shell = match cx.open_window(main.window_options(), move |window, cx| cx.new(|cx| ShellView::new(monitor, (w, h), window, cx))) {
         Ok(handle) => {
@@ -301,6 +313,14 @@ mod tests {
     fn opaque_fallback_wallpapers_stay_below_desktop_cards() {
         assert_eq!(wallpaper_layer(false), gpui::layer_shell::Layer::Background);
         assert_eq!(wallpaper_layer(true), gpui::layer_shell::Layer::Bottom);
+    }
+
+    #[test]
+    fn software_dimming_puts_the_shell_above_fullscreen_windows() {
+        assert_eq!(shell_layer(false, false), gpui::layer_shell::Layer::Top);
+        assert_eq!(shell_layer(true, false), gpui::layer_shell::Layer::Overlay);
+        assert_eq!(shell_layer(false, true), gpui::layer_shell::Layer::Overlay);
+        assert_eq!(shell_layer(true, true), gpui::layer_shell::Layer::Overlay);
     }
 
     #[test]

@@ -6,6 +6,32 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Software dimming now reaches fullscreen windows, has a wider range, and brightness can live on the bar.
+
+### Improved
+
+- **The software range is three times the hardware floor.** With a 1% floor
+  the backlight still stops at 1%, but the slider now fades gradually through
+  0–3% instead of only 0–1%. Hardware ramps continuously up to that ceiling,
+  so it never jumps when the overlay ends.
+- **Brightness can live on the bar.** Add the *Quick settings* plugin to your
+  bar items for a sun chip with the current percentage; its sun turns the
+  accent colour while dimming is software-based, and clicking it opens the
+  sidebar's quick settings.
+
+### Fixed
+
+- **Software dimming now covers fullscreen windows.** While the toggle is on,
+  the shell surfaces use the overlay layer, so a fullscreen game or video
+  can no longer sit above the dimming tint. (This also puts the bar above
+  fullscreen windows, the same as the existing *over fullscreen* option.)
+- **Desktop right-click on Niri when a Nix rule matched desktop too.** Mandara's
+  Niri drop-in now also sets `place-within-backdrop false` on `mandara-desktop`
+  (and the desktop menu / edit surfaces), so a combined
+  `mandara-(wallpaper|desktop)` backdrop rule no longer swallows desktop
+  clicks. Only the passive `mandara-wallpaper-backdrop` copy stays in the
+  Overview backdrop.
+
 ## 0.43.0 — 2026-11-29
 
 Updates now bring the login screen along with the shell.
