@@ -32,6 +32,7 @@ use crate::style::ClipRounded as _;
 use crate::state::{ShellState, config, shell, update_config};
 
 mod cache;
+mod painted;
 
 /// An online wallpaper is prefetched once the pointer rests on it this long (network politeness).
 const PREFETCH_DWELL: Duration = Duration::from_millis(450);
@@ -834,6 +835,9 @@ pub struct WallpaperView {
     ring_at: Instant,
     /// Date pill text, rebuilt once a minute.
     date: Option<(i64, crate::desktop::DateLine)>,
+    /// Wallpaper-plane widgets when this GPUI layer is the desktop (the
+    /// software canvas is off). Cards stay on their own surfaces.
+    painted: painted::Host,
 }
 
 /// A layer-3 image with its fade.
@@ -900,6 +904,7 @@ impl WallpaperView {
             ring: 0.0,
             ring_at: now,
             date: None,
+            painted: painted::Host::default(),
         }
     }
 
@@ -1115,6 +1120,11 @@ impl Render for WallpaperView {
                 let (clock, pill) = self.clock_layer(&cfg, window, cx);
                 root = root.child(clock).children(pill);
             }
+            // A live scene covers the wallpaper; painted widgets ride the
+            // software canvas there. With no software canvas, drop them.
+            for image in self.painted.take_retired() {
+                let _ = window.drop_image(image);
+            }
             return self.with_desktop_menu(root, cx);
         }
         // Per-output and light / dark variants, then the main wallpaper.
@@ -1261,6 +1271,17 @@ impl Render for WallpaperView {
             (None, None, Some(p)) => vec![layer(p, previous_size)],
             (None, None, None) => Vec::new(),
         };
+        // Studio → Desktop → Widgets items: the software canvas paints them
+        // when it is running; this GPUI layer must when it is the desktop.
+        let want_vis = cfg.desktop.widgets.painted().any(|w| matches!(w.kind, mandara_config::desktop_widgets::WidgetKind::Visualizer(_)))
+            && Self::music_playing(cx)
+            && self.desktop_visible(cx);
+        let bands = crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis, cx).map(|b| b.to_vec()).unwrap_or_default();
+        let primary = mandara_core::frame_palette(window, cx).primary;
+        let (widgets, wake) = self.painted.elements(&cfg, self.monitor.as_deref(), (vw, vh), scale, primary, &bands, window, cx);
+        if let Some(delay) = wake {
+            crate::plugins::panel_fx::redraw_in(delay, window, cx);
+        }
         self.with_desktop_menu(
             div()
                 .size_full()
@@ -1274,7 +1295,9 @@ impl Render for WallpaperView {
                 // 3 · the subject in front of the clock
                 .when_some(self.retired.as_ref(), |el, c| el.child(cut(c, (1.0 - c.progress()) * limit(c))))
                 .when_some(self.cutout.as_ref(), |el, c| el.child(cut(c, c.progress() * limit(c) * subject_in)))
-                .when_some(pill_above, |el, p| el.child(p)),
+                .when_some(pill_above, |el, p| el.child(p))
+                // 4 · wallpaper-plane widgets (clocks, monitors, …)
+                .children(widgets),
             cx,
         )
     }

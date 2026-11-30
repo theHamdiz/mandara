@@ -656,8 +656,9 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
 }
 
 /// The widgets part of the scene. Visibility and playback are looked up
-/// only while a widget needs them.
-fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String], cx: &mut App) -> widgets::WidgetScene {
+/// only while a widget needs them. Also used by the GPUI wallpaper path
+/// when the software canvas is off ([`crate::wallpaper`]).
+pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String], cx: &mut App) -> widgets::WidgetScene {
     use mandara_config::desktop_widgets::WidgetKind;
     // A widget whose plugin is switched off isn't drawn.
     let items: Vec<_> = cfg.desktop.widgets.painted().filter(|w| crate::desktop_plugins::shows(w, cfg, cx)).cloned().collect();
