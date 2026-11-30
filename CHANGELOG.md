@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.44.1 — 2026-11-30
+
 Templates uses the same page tabs as the rest of Studio.
 
 ### Improved
