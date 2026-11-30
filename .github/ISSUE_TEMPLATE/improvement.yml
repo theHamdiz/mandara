@@ -1,0 +1,73 @@
+name: Improvement
+description: Polish, UX refinement or quality upgrade to something Mandara already has.
+title: "[Improve]: "
+labels: ["improvement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this when Mandara already does the thing, but it could feel clearer,
+        faster, more accessible or more consistent with the design system.
+
+        Brand-new capabilities belong under **Feature request**.
+
+  - type: textarea
+    id: current
+    attributes:
+      label: What exists today?
+      description: Where in the shell or Studio, and how it behaves now.
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested improvement
+      description: Concrete change. Prefer measurable outcomes (fewer clicks, clearer labels, better contrast) over vague “make it nicer”.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of improvement
+      multiple: true
+      options:
+        - Visual design / Look consistency
+        - Interaction / choreography
+        - Accessibility / keyboard / contrast
+        - Clarity of copy or settings
+        - Defaults / discoverability
+        - Code quality / maintainability (no user-facing change)
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: priority_feel
+    attributes:
+      label: How strongly does this affect daily use?
+      options:
+        - Mild — nice to have
+        - Moderate — I hit this often
+        - Strong — it regularly gets in the way
+    validations:
+      required: true
+
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Screenshots, other shells, or Studio pages that show the gap. No personal data in screenshots.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched for a duplicate improvement or feature request
+          required: true
+        - label: I agree to follow the [Code of Conduct](https://github.com/theHamdiz/mandara/blob/main/CODE_OF_CONDUCT.md)
+          required: true

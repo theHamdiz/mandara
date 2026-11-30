@@ -32,5 +32,10 @@ Please read [AGENTS.md](AGENTS.md) before opening a pull request. In short:
    notice the change, and keep the related docs in sync.
 
 Questions and ideas belong in
-[GitHub Issues](https://github.com/theHamdiz/mandara/issues) or a draft pull
-request. Thanks for helping Mandara stay design-first and agent-ready.
+[GitHub Issues](https://github.com/theHamdiz/mandara/issues/new/choose) —
+pick the matching form (bug, feature, improvement, collaboration, docs,
+performance, compositor, translation or plugin) — or open a draft pull
+request. Day-to-day help is on [Discord](https://discord.gg/kPBaS2reQ3);
+security reports go through [SECURITY.md](SECURITY.md) only.
+
+Thanks for helping Mandara stay design-first and agent-ready.

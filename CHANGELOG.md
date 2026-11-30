@@ -18,6 +18,13 @@ Desktop clocks and monitors show again when Mandara draws the wallpaper with GPU
   but the live desktop stayed empty. The GPUI wallpaper now paints those
   widgets with the same painters. (#268)
 
+### Improved
+
+- **Clearer GitHub issue forms.** New issue opens a chooser for bug, feature,
+  improvement, collaboration, documentation, performance, compositor,
+  translation and plugin reports, with contact links for security, docs and
+  Discord.
+
 ## 0.44.1 — 2026-11-30
 
 Templates uses the same page tabs as the rest of Studio.

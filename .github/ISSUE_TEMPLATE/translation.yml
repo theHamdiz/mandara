@@ -1,0 +1,97 @@
+name: Translation
+description: Missing string, wrong translation, RTL layout issue or language-pack problem.
+title: "[i18n]: "
+labels: ["i18n", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Mandara ships twenty-one interface languages. English is the catalog
+        key; every user-visible string should appear in all catalogs.
+
+        Language codes today: `ar`, `bn`, `de`, `es`, `fa`, `fr`, `hi`, `id`,
+        `it`, `ja`, `ko`, `mr`, `pt`, `ru`, `sw`, `te`, `tr`, `ur`, `vi`, `zh`
+        (plus English as the source).
+
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language
+      options:
+        - Arabic (ar)
+        - Bengali (bn)
+        - German (de)
+        - Spanish (es)
+        - Persian (fa)
+        - French (fr)
+        - Hindi (hi)
+        - Indonesian (id)
+        - Italian (it)
+        - Japanese (ja)
+        - Korean (ko)
+        - Marathi (mr)
+        - Portuguese (pt)
+        - Russian (ru)
+        - Swahili (sw)
+        - Telugu (te)
+        - Turkish (tr)
+        - Urdu (ur)
+        - Vietnamese (vi)
+        - Chinese (zh)
+        - English source string / catalog tooling
+        - Multiple / unsure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: issue_kind
+    attributes:
+      label: Kind of issue
+      options:
+        - Missing translation
+        - Incorrect or awkward translation
+        - RTL / mirroring layout
+        - Truncation or overflow
+        - Language pack download / install
+        - New language request
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: english_key
+    attributes:
+      label: English source text
+      description: The English string as shown in the UI (that is the catalog key).
+      placeholder: Recent shell frame timings with p50 / p95 / p99
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Where it appears, the current translation if wrong, and your suggested wording if you have one.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: willing_to_help
+    attributes:
+      label: Can you contribute the translation?
+      options:
+        - No
+        - Yes — I can edit `crates/mandara-i18n/locales/`
+        - Yes — draft PR coming
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked a current Mandara build (debug reads locales from the tree; release uses language packs)
+          required: true
+        - label: I agree to follow the [Code of Conduct](https://github.com/theHamdiz/mandara/blob/main/CODE_OF_CONDUCT.md)
+          required: true
