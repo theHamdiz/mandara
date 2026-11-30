@@ -81,20 +81,19 @@ pub fn note_own_write(level: f32) {
     OWN_WRITE.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
 }
 
-/// Whether `level` is the read-back of our own write. A step-sized tolerance
-/// absorbs `actual_brightness` rounding; only a recognised read-back consumes
-/// the expectation, so duplicate reports of that write stay ignored while a
-/// genuine change still reaches [`external_change`].
+/// Whether `level` is the read-back of our own write. The pending expectation
+/// is consumed by the first report whatever its value: a mismatch is a genuine
+/// external change and must not leave behind an echo that could suppress a
+/// later real change to the same level. A step-sized match absorbs
+/// `actual_brightness` rounding; the watcher itself drops duplicate reports of
+/// an unchanged level.
 fn is_own_write(level: f32) -> bool {
     let bits = OWN_WRITE.load(Ordering::Relaxed);
     if bits == UNSET {
         return false;
     }
-    let matched = (f32::from_bits(bits) - level).abs() <= OWN_WRITE_TOLERANCE;
-    if matched {
-        OWN_WRITE.store(UNSET, Ordering::Relaxed);
-    }
-    matched
+    OWN_WRITE.store(UNSET, Ordering::Relaxed);
+    (f32::from_bits(bits) - level).abs() <= OWN_WRITE_TOLERANCE
 }
 
 fn stored() -> Option<f32> {
@@ -260,14 +259,12 @@ mod tests {
     #[test]
     fn own_write_feedback_is_ignored_once_then_a_real_change_arrives() {
         note_own_write(0.2);
-        // A genuine change does not consume the pending write.
+        // A mismatch is consumed as an external change, not held as an echo.
         assert!(!is_own_write(0.5));
-        assert!(is_own_write(0.2));
-        // The recognised read-back consumes it.
         assert!(!is_own_write(0.2));
         note_own_write(0.2);
-        assert!(!is_own_write(0.5));
         assert!(is_own_write(0.2));
+        assert!(!is_own_write(0.2));
     }
 
     #[test]
