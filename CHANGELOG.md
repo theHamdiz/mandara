@@ -6,6 +6,22 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Software dimming now reaches fullscreen windows and brightness can live on the bar.
+
+### Improved
+
+- **Brightness can live on the bar.** Add the *Quick settings* plugin to your
+  bar items for a sun chip with the current percentage; its sun turns the
+  accent colour while dimming is software-based, and clicking it opens the
+  sidebar's quick settings.
+
+### Fixed
+
+- **Software dimming now covers fullscreen windows.** While the toggle is on,
+  the shell surfaces use the overlay layer, so a fullscreen game or video
+  can no longer sit above the dimming tint. (This also puts the bar above
+  fullscreen windows, the same as the existing *over fullscreen* option.)
+
 ## 0.43.0 — 2026-11-29
 
 Updates now bring the login screen along with the shell.

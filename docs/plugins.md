@@ -59,7 +59,7 @@ The 88 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Network** | Wi-Fi and wired connectivity |
 | **Bluetooth** | Bluetooth devices |
 | **Audio** | Output/input selection, volume and microphone |
-| **Quick settings** | Toggles for the sidebar |
+| **Quick settings** | Toggles for the sidebar, and an optional brightness chip for the bar |
 | **Screenshot** | Region, window and screen capture, and screen recording (GPU Screen Recorder, wf-recorder or the built-in AV1 encoder) with pause, sound and recent recordings |
 | **Clipboard** | Clipboard history sorted by kind, with collections |
 | **Main menu** | Right-click empty bar space |

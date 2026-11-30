@@ -2,7 +2,10 @@
 //! light/dark appearance, keep-awake, night light, mute all sound,
 //! presentation mode when its plugin is on, and
 //! KeePassXC when it's installed), a screen brightness slider (laptop
-//! backlight or DDC/CI monitors), plus the keep-awake command.
+//! backlight or DDC/CI monitors), an optional brightness chip for the bar,
+//! plus the keep-awake command.
+
+use std::rc::Rc;
 
 use gpui::{App, Bounds, Global, IntoElement, ParentElement, Styled, canvas, div, point, prelude::FluentBuilder as _, px};
 use mandara_core::ToGpui as _;
@@ -29,6 +32,9 @@ const PERCENT: f32 = 100.0;
 const SOFTWARE_BAND_ALPHA: f32 = 0.14;
 /// Width of the hairline where hardware dimming ends and the overlay starts.
 const SOFTWARE_TICK_W_PX: f32 = 2.0;
+/// The bar chip's icon size and its gap to the percentage.
+const BAR_ICON_PX: f32 = 15.0;
+const BAR_GAP_PX: f32 = 5.0;
 
 /// X offsets of a slider's software zone, from value 0 to `zone`, measured
 /// from the slider's start. Mirrored with the track in right-to-left layouts.
@@ -294,10 +300,38 @@ pub(super) fn tiles_with(
                 div().flex().flex_col().gap(px(tokens::SM)).child(row1).child(row2).child(row3).children(row4).children(brightness).into_any_element()
 }
 
+/// The bar chip's readout, kept pure for the test.
+fn brightness_chip_text(level: f32) -> String {
+    format!("{}%", (level * PERCENT).round())
+}
+
+/// A small bar chip so brightness is reachable without opening the sidebar.
+/// The sun turns accent-coloured while part of the dimming is software-based.
+fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
+    let level = crate::osd::brightness_level(cx).unwrap_or(0.0);
+    let soft = crate::soft_brightness::software(cx);
+    let ink = if soft { palette.primary } else { palette.on_surface };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(BAR_GAP_PX))
+        .child(crate::icons::icon("sun", BAR_ICON_PX, ink))
+        .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface.hsla()).child(brightness_chip_text(level)))
+        .into_any_element()
+}
+
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Quick settings"), mandara_i18n::tk("Toggles for the sidebar"),None), |window, cx, _| {
+        // The bar view reads only statics and the config snapshot; `set_level`
+        // refreshes windows, so no timer is needed to keep it current.
+        let bar = fn_view(None, |palette, _, cx| brightness_chip(palette, cx), window, cx);
         let sidebar = fn_view(None, |palette, _, cx| tiles(palette, cx), window, cx);
-        PluginInstance { sidebar: Some(sidebar), ..PluginInstance::empty() }
+        PluginInstance {
+            bar: Some(bar),
+            sidebar: Some(sidebar),
+            on_click: Some(Rc::new(|_, cx| crate::state::shell(cx).update(cx, |s, cx| s.set_sidebar(true, cx)))),
+            ..PluginInstance::empty()
+        }
     });
     // The tiles read the hub and settings; nothing outside the view.
     r.sidebar_card(ID, mandara_plugins::CardRelease::Views);
@@ -317,6 +351,13 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bar_chip_rounds_the_brightness_percentage() {
+        assert_eq!(brightness_chip_text(0.5), "50%");
+        assert_eq!(brightness_chip_text(0.0), "0%");
+        assert_eq!(brightness_chip_text(1.0), "100%");
+    }
 
     /// The chip tracks the displayed value, not a delayed hardware echo.
     #[test]
