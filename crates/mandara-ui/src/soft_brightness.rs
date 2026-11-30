@@ -39,13 +39,29 @@ pub fn current_alpha() -> f32 {
     f32::from_bits(ALPHA.load(Ordering::Relaxed))
 }
 
-/// The alpha for a request and the level where software dimming ends.
-/// Kept pure so the maths is testable without an App.
-fn alpha_for(requested: f32, ceiling: f32) -> f32 {
+/// The hardware level for a request. It ramps continuously from the floor at
+/// 0% to the ceiling at the software ceiling, then follows the request, so
+/// hardware never jumps when the overlay ends. A machine with no hardware
+/// passes floor == ceiling == 1 and only the overlay changes.
+pub fn hardware_for(requested: f32, floor: f32, ceiling: f32) -> f32 {
+    if requested >= ceiling {
+        requested.max(floor)
+    } else {
+        floor + (ceiling - floor) * (requested / ceiling).clamp(0.0, 1.0)
+    }
+}
+
+/// The alpha for a request, its hardware floor and the software ceiling.
+/// Kept pure and shared with the slider's percentage chip.
+pub fn alpha_for(requested: f32, floor: f32, ceiling: f32) -> f32 {
     if ceiling <= 0.0 || requested >= ceiling {
+        return 0.0;
+    }
+    let base = hardware_for(requested, floor, ceiling);
+    if base <= 0.0 {
         0.0
     } else {
-        (1.0 - requested / ceiling).clamp(0.0, 1.0)
+        (1.0 - requested / base).clamp(0.0, 1.0)
     }
 }
 
@@ -111,6 +127,12 @@ pub fn software_ceiling(cx: &App) -> f32 {
     ceiling_for(floor(cx), has_hardware(cx))
 }
 
+/// The continuous hardware level the OSD should write for a request.
+pub fn hardware_for_request(requested: f32, cx: &App) -> f32 {
+    let floor = floor(cx);
+    hardware_for(requested, floor, ceiling_for(floor, has_hardware(cx)))
+}
+
 /// The level the single slider should show. When software dimming is on this
 /// is the *requested* level, even where hardware can't reach it; otherwise
 /// `None` and the caller falls back to the real hardware level.
@@ -128,7 +150,8 @@ pub fn alpha(cx: &App) -> f32 {
         0.0
     } else {
         let requested = stored().or_else(|| hardware_level(cx)).unwrap_or(1.0);
-        alpha_for(requested, software_ceiling(cx))
+        let floor = floor(cx);
+        alpha_for(requested, floor, ceiling_for(floor, has_hardware(cx)))
     };
     ALPHA.store(value.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     value
@@ -155,13 +178,15 @@ pub fn software_zone(cx: &App) -> Option<f32> {
     zone_for(enabled(cx), floor(cx), has_hardware(cx))
 }
 
-/// An external brightness tool moved the hardware: follow it when it is above
-/// the software ceiling (below it we would fight our own overlay).
+/// An external brightness tool moved the hardware: follow it anywhere in the
+/// slider's range, including inside the software zone. Our own writes are
+/// still recognised by [`is_own_write`], so their read-backs do not overwrite
+/// the request.
 pub fn external_change(level: f32, cx: &App) {
     if is_own_write(level) {
         return;
     }
-    if enabled(cx) && level >= software_ceiling(cx) {
+    if enabled(cx) {
         set_requested(level);
     }
 }
@@ -186,10 +211,18 @@ mod tests {
 
     #[test]
     fn overlay_only_below_the_software_ceiling() {
-        assert_eq!(alpha_for(0.7, 0.6), 0.0);
-        assert_eq!(alpha_for(0.6, 0.6), 0.0);
-        assert!((alpha_for(0.3, 0.6) - 0.5).abs() < 0.001);
-        assert!((alpha_for(0.0, 0.6) - 1.0).abs() < 0.001);
+        assert_eq!(alpha_for(0.7, 0.2, 0.6), 0.0);
+        assert_eq!(alpha_for(0.6, 0.2, 0.6), 0.0);
+        assert!((alpha_for(0.3, 0.2, 0.6) - 0.25).abs() < 0.001);
+        assert!((alpha_for(0.0, 0.2, 0.6) - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn hardware_ramps_to_the_ceiling_without_a_jump() {
+        assert!((hardware_for(0.0, 0.01, 0.03) - 0.01).abs() < 1e-6);
+        assert!((hardware_for(0.029, 0.01, 0.03) - 0.029333).abs() < 1e-4);
+        assert!((hardware_for(0.03, 0.01, 0.03) - 0.03).abs() < 1e-6);
+        assert!((hardware_for(0.5, 0.01, 0.03) - 0.5).abs() < 1e-6);
     }
 
     #[test]
@@ -221,8 +254,9 @@ mod tests {
 
     #[test]
     fn levels_are_clamped() {
-        assert_eq!(alpha_for(-1.0, 0.2), 1.0);
-        assert_eq!(alpha_for(2.0, 0.2), 0.0);
-        assert_eq!(alpha_for(0.1, 0.0), 0.0);
+        assert_eq!(alpha_for(-1.0, 0.2, 0.6), 1.0);
+        assert_eq!(alpha_for(2.0, 0.2, 0.6), 0.0);
+        assert_eq!(alpha_for(0.1, 0.0, 0.0), 0.0);
+        assert!((alpha_for(0.5, 1.0, 1.0) - 0.5).abs() < 0.001);
     }
 }

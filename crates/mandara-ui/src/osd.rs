@@ -1112,15 +1112,14 @@ pub fn set_brightness(level: f32, cx: &mut App) -> crate::slider_model::Write {
 /// OSD right away.
 fn set_level(level: f32, cx: &mut App) -> Result<Output, String> {
     // One slider: the requested level is remembered separately from hardware.
-    // Hardware bottoms out at the floor; the overlay takes over at three times
-    // that floor, so the software range stays wider than the hardware floor.
+    // Hardware ramps continuously from the floor to the software ceiling and
+    // follows the request above it, so it never jumps when the overlay ends.
     let requested = level.clamp(0.0, 1.0);
     let floor = crate::plugins::displays::min_level(cx);
     let soft = crate::soft_brightness::enabled(cx);
     crate::soft_brightness::set_requested(requested);
-    let ceiling = crate::soft_brightness::software_ceiling(cx);
     let hardware = if soft {
-        if requested < ceiling { floor } else { requested }
+        crate::soft_brightness::hardware_for_request(requested, cx)
     } else {
         requested.clamp(floor, 1.0)
     };

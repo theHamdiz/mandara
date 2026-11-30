@@ -6,10 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Software dimming now reaches fullscreen windows and brightness can live on the bar.
+Software dimming now reaches fullscreen windows, has a wider range, and brightness can live on the bar.
 
 ### Improved
 
+- **The software range is three times the hardware floor.** With a 1% floor
+  the backlight still stops at 1%, but the slider now fades gradually through
+  0–3% instead of only 0–1%. Hardware ramps continuously up to that ceiling,
+  so it never jumps when the overlay ends.
 - **Brightness can live on the bar.** Add the *Quick settings* plugin to your
   bar items for a sun chip with the current percentage; its sun turns the
   accent colour while dimming is software-based, and clicking it opens the
@@ -37,11 +41,10 @@ The brightness slider now makes its software dimming range visible.
 ### Improved
 
 - **The brightness slider shows which part is software-based.** With software
-  dimming on, the quick-settings slider tints the software range, puts a tick
-  where it ends, and says how much of the current dimming comes from the
-  overlay — so one slider is still one slider, but its two ranges are easy to
-  see. The software range is now three times the hardware floor (1% → 0–3%),
-  while the backlight still stops at 1%.
+  dimming on, the quick-settings slider tints the range below the hardware
+  floor, puts a tick at the floor, and says how much of the current dimming
+  comes from the overlay — so one slider is still one slider, but its two
+  ranges are easy to see.
 
 ## 0.42.1 — 2026-11-29
 

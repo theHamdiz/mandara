@@ -45,11 +45,10 @@ fn software_zone_x(track: crate::slider_model::Track, zone: f32, width: f32, rtl
 /// Percent of the current dimming the overlay supplies, when the displayed
 /// value is inside the software zone. Derived from `shown` so a drag shows
 /// the chip at once, without waiting for the write's echo, and hides it as
-/// soon as the value is back above the floor. This is the overlay's opacity
-/// (`1 - shown / zone`), not the width of the software range: at 0% the
-/// screen is fully covered.
-fn software_chip(shown: f32, zone: Option<f32>) -> Option<u32> {
-    zone.and_then(|z| (shown < z).then(|| ((1.0 - (shown / z).clamp(0.0, 1.0)) * PERCENT).round() as u32))
+/// soon as the value is back above the ceiling. This is the same continuous
+/// overlay opacity the shell paints, not the width of the software range.
+fn software_chip(shown: f32, zone: Option<f32>, floor: f32) -> Option<u32> {
+    zone.and_then(|z| (shown < z).then(|| (crate::soft_brightness::alpha_for(shown, floor, z) * PERCENT).round() as u32))
 }
 
 /// Holds the logind idle/sleep inhibitor while keep-awake is on.
@@ -252,7 +251,7 @@ pub(super) fn tiles_with(
                     let shown = crate::slider_model::held(&BRIGHTNESS_SLIDER.into()).unwrap_or(level);
                     let soft = crate::soft_brightness::software(cx);
                     let zone = crate::soft_brightness::software_zone(cx);
-                    let chip = software_chip(shown, zone);
+                    let chip = software_chip(shown, zone, crate::plugins::displays::min_level(cx));
                     // A tint over the software part of the track and a tick at
                     // the hardware floor: the one slider reads as two ranges.
                     let marker = zone.map(|zone| {
@@ -362,11 +361,12 @@ mod tests {
     /// The chip tracks the displayed value, not a delayed hardware echo.
     #[test]
     fn the_chip_follows_the_displayed_value() {
-        assert_eq!(software_chip(0.1, Some(0.2)), Some(50));
-        assert_eq!(software_chip(0.0, Some(0.2)), Some(100));
-        assert_eq!(software_chip(0.2, Some(0.2)), None);
-        assert_eq!(software_chip(0.3, Some(0.2)), None);
-        assert_eq!(software_chip(0.1, None), None);
+        let floor = 0.2 / 3.0;
+        assert_eq!(software_chip(0.1, Some(0.2), floor), Some(25));
+        assert_eq!(software_chip(0.0, Some(0.2), floor), Some(100));
+        assert_eq!(software_chip(0.2, Some(0.2), floor), None);
+        assert_eq!(software_chip(0.3, Some(0.2), floor), None);
+        assert_eq!(software_chip(0.1, None, floor), None);
     }
 
     /// The marker follows the handle's travel and mirrors with the slider.
