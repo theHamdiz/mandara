@@ -25,6 +25,12 @@ Software dimming now reaches fullscreen windows, has a wider range, and brightne
   the shell surfaces use the overlay layer, so a fullscreen game or video
   can no longer sit above the dimming tint. (This also puts the bar above
   fullscreen windows, the same as the existing *over fullscreen* option.)
+- **Desktop right-click on Niri when a Nix rule matched desktop too.** Mandara's
+  Niri drop-in now also sets `place-within-backdrop false` on `mandara-desktop`
+  (and the desktop menu / edit surfaces), so a combined
+  `mandara-(wallpaper|desktop)` backdrop rule no longer swallows desktop
+  clicks. Only the passive `mandara-wallpaper-backdrop` copy stays in the
+  Overview backdrop.
 
 ## 0.43.0 — 2026-11-29
 

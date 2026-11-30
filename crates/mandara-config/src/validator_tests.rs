@@ -198,18 +198,22 @@ fn hyprland_validates_every_dropin() {
 
 
 /// Niri needs see-through workspaces so the Background-layer wallpaper shows
-/// outside the Overview. The interactive wallpaper must stay out of the
-/// backdrop (pointer input for the desktop menu); a separate passive copy
-/// fills the Overview / between-workspace backdrop so it is not grey.
+/// outside the Overview. The interactive wallpaper and desktop surfaces must
+/// stay out of the backdrop (pointer input for the desktop menu); a separate
+/// passive copy fills the Overview / between-workspace backdrop so it is not
+/// grey. Clearing `mandara-desktop` also overrides a Nix `layer-rules` match
+/// on `mandara-(wallpaper|desktop)` that left desktop in the backdrop.
 #[test]
 fn niri_wallpaper_shows_outside_the_overview() {
     for (_, cfg, colors) in configs() {
         let text = emit_niri(&managed(&cfg, colors, None)).text;
         assert!(text.contains("background-color \"transparent\""), "{text}");
-        assert!(
-            text.contains("match namespace=\"^mandara-wallpaper$\"\n    place-within-backdrop false"),
-            "must clear backdrop placement so the desktop menu gets pointer input:\n{text}"
-        );
+        for ns in ["mandara-wallpaper", "mandara-desktop", "mandara-desktop-menu", "mandara-desktop-edit"] {
+            assert!(
+                text.contains(&format!("match namespace=\"^{ns}$\"\n    place-within-backdrop false")),
+                "must clear backdrop placement on {ns} so the desktop menu gets pointer input:\n{text}"
+            );
+        }
         assert!(
             text.contains("match namespace=\"^mandara-wallpaper-backdrop$\"\n    place-within-backdrop true"),
             "passive backdrop copy fills Overview / between-workspace backdrop:\n{text}"

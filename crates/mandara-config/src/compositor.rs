@@ -1441,15 +1441,18 @@ pub fn emit_niri(cfg: &ManagedConfig) -> Emitted {
     for ns in SHELL_SURFACES.iter().chain(MANGO_NIRI_SURFACES) {
         let _ = writeln!(s, "layer-rule {{\n    match namespace={}\n    shadow {{ off; }}\n}}", kdl_str(&format!("^{ns}$")));
     }
-    // Interactive wallpaper stays out of the backdrop so right-clicks and
-    // desktop widgets keep pointer input. A separate passive copy
-    // (`mandara-wallpaper-backdrop`) fills Niri's Overview / between-workspace
-    // backdrop so it is not the default grey. Explicit `false` also clears an
-    // earlier `true` left in a copied drop-in or Nix config.
-    let _ = writeln!(
-        s,
-        "layer-rule {{\n    match namespace=\"^mandara-wallpaper$\"\n    place-within-backdrop false\n}}"
-    );
+    // Interactive wallpaper and desktop surfaces stay out of the backdrop so
+    // right-clicks and desktop widgets keep pointer input. A separate passive
+    // copy (`mandara-wallpaper-backdrop`) fills Niri's Overview /
+    // between-workspace backdrop so it is not the default grey. Explicit
+    // `false` also clears an earlier `true` left in a copied drop-in or Nix
+    // config (including a combined `mandara-(wallpaper|desktop)` match).
+    for ns in ["mandara-wallpaper", "mandara-desktop", "mandara-desktop-menu", "mandara-desktop-edit"] {
+        let _ = writeln!(
+            s,
+            "layer-rule {{\n    match namespace=\"^{ns}$\"\n    place-within-backdrop false\n}}"
+        );
+    }
     let _ = writeln!(
         s,
         "layer-rule {{\n    match namespace=\"^mandara-wallpaper-backdrop$\"\n    place-within-backdrop true\n    shadow {{ off; }}\n}}"
