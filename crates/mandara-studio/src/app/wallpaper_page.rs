@@ -360,7 +360,7 @@ impl StudioView {
 
     /// One slim row of underlined tabs (it scrolls sideways when narrow).
     fn wallpaper_tab_bar(&mut self, tabs: &[WallpaperTab], current: WallpaperTab, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        super::page_tabs::bar("wallpaper-tabs", tabs, current, p, |view, tab, _, cx| view.set_wallpaper_tab(tab, cx), window, cx)
+        super::page_tabs::bar("wallpaper-tabs", tabs, current, p, |view, tab, _, _, cx| view.set_wallpaper_tab(tab, cx), window, cx)
     }
 
     // ── Wallpaper tab ────────────────────────────────────────────────────

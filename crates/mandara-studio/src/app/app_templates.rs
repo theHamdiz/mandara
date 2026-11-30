@@ -17,7 +17,7 @@ use gpui::{
 };
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui as _;
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::app_themes::{catalog::Entry, jobs, manifest::Manifest, paths::Locations};
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
@@ -136,13 +136,30 @@ impl TemplatesPanel {
         }
     }
 
-    /// Translation key; the switch translates it at display time with `tr`.
-    fn label(self) -> &'static str {
+    /// Translation key; [`PageTab::label`] translates it at display time.
+    fn title(self) -> &'static str {
         match self {
             TemplatesPanel::Catalog => tk("Browse app templates"),
             TemplatesPanel::Native => tk("Mandara apps"),
             TemplatesPanel::Own => tk("Your templates"),
             TemplatesPanel::Sources => tk("Template sources"),
+        }
+    }
+}
+
+impl super::page_tabs::PageTab for TemplatesPanel {
+    fn slug(self) -> &'static str {
+        TemplatesPanel::slug(self)
+    }
+    fn label(self) -> String {
+        tr(self.title())
+    }
+    fn icon(self) -> &'static str {
+        match self {
+            TemplatesPanel::Catalog => "grid",
+            TemplatesPanel::Native => "window",
+            TemplatesPanel::Own => "note",
+            TemplatesPanel::Sources => "globe",
         }
     }
 }
@@ -166,6 +183,18 @@ pub(super) struct Templates {
 
 fn matches(row: &Row, terms: &[String]) -> bool {
     terms.iter().all(|term| row.search.contains(term))
+}
+
+/// Your templates and Template sources focus their editor only on click,
+/// Enter or Space — never when arrows move onto the tab.
+fn focuses_template_field(panel: TemplatesPanel, how: super::page_tabs::TabActivation) -> bool {
+    matches!(
+        (panel, how),
+        (
+            TemplatesPanel::Own | TemplatesPanel::Sources,
+            super::page_tabs::TabActivation::Activate
+        )
+    )
 }
 
 fn editor_document(cfg: mandara_config::app_themes::AppThemesConfig) -> anyhow::Result<String> {
@@ -192,22 +221,24 @@ impl StudioView {
         cx.notify();
     }
 
-    fn set_template_panel(&mut self, panel: TemplatesPanel, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_template_panel(
+        &mut self,
+        panel: TemplatesPanel,
+        how: super::page_tabs::TabActivation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.app_templates.panel != panel {
             match panel {
                 TemplatesPanel::Native => {}
                 TemplatesPanel::Own => {
-                    if let Some(editor) = self.app_templates.editor.clone() {
-                        editor.update(cx, |field, cx| field.focus(window, cx));
-                    } else {
-                        self.open_template_editor(window, cx);
+                    if self.app_templates.editor.is_none() {
+                        self.open_template_editor(cx);
                     }
                 }
                 TemplatesPanel::Sources => {
-                    if let Some(field) = self.app_templates.sources.clone() {
-                        field.update(cx, |field, cx| field.focus(window, cx));
-                    } else {
-                        self.open_template_sources(window, cx);
+                    if self.app_templates.sources.is_none() {
+                        self.open_template_sources(cx);
                     }
                 }
                 TemplatesPanel::Catalog => {
@@ -218,28 +249,55 @@ impl StudioView {
             }
             self.app_templates.panel = panel;
         }
+        // Outside the change guard so Enter / Space / click on an already-
+        // selected Own or Sources tab (after arrowing onto it) still focus.
+        self.focus_template_field(panel, how, window, cx);
         cx.notify();
     }
 
-    /// The page's four views in Studio's shared choice control, so their
-    /// shape follows Themes → Components → Chips like every other choice.
-    fn template_panel_bar(&self, current: TemplatesPanel, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let view = cx.entity().downgrade();
-        let items = TemplatesPanel::ALL
-            .into_iter()
-            .map(|panel| {
-                let view = view.clone();
-                choice::ChoiceItem::new(
-                    SharedString::from(format!("app-templates-panel-{}", panel.slug())),
-                    SharedString::from(mandara_i18n::tr(panel.label())),
-                    panel == current,
-                    move |_, window, cx| {
-                        let _ = view.update(cx, |this, cx| this.set_template_panel(panel, window, cx));
-                    },
-                )
-            })
-            .collect();
-        choice::segmented(choice::Room::beside(self.page.column_w), &choice::SETTING_CHOICE, items, p)
+    fn focus_template_field(
+        &mut self,
+        panel: TemplatesPanel,
+        how: super::page_tabs::TabActivation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !focuses_template_field(panel, how) {
+            return;
+        }
+        match panel {
+            TemplatesPanel::Own => {
+                if self.app_templates.editor.is_none() {
+                    self.open_template_editor(cx);
+                }
+                if let Some(editor) = self.app_templates.editor.clone() {
+                    editor.update(cx, |field, cx| field.focus(window, cx));
+                }
+            }
+            TemplatesPanel::Sources => {
+                if self.app_templates.sources.is_none() {
+                    self.open_template_sources(cx);
+                }
+                if let Some(field) = self.app_templates.sources.clone() {
+                    field.update(cx, |field, cx| field.focus(window, cx));
+                }
+            }
+            TemplatesPanel::Native | TemplatesPanel::Catalog => {}
+        }
+    }
+
+    /// The page's four views as Studio's underlined page tabs (same bar as
+    /// Themes, Desktop and Login screen).
+    fn template_panel_bar(&mut self, current: TemplatesPanel, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        super::page_tabs::bar(
+            "templates-tabs",
+            &TemplatesPanel::ALL,
+            current,
+            p,
+            |view, panel, how, window, cx| view.set_template_panel(panel, how, window, cx),
+            window,
+            cx,
+        )
     }
 
     /// Clickable category filters keep a large catalog to one short list.
@@ -289,15 +347,12 @@ impl StudioView {
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let panel = self.app_templates.panel;
+        let tabs = self.template_panel_bar(panel, p, window, cx);
         let mut content = div().flex().flex_col().gap(px(SPACE_12_PX));
-        content = content.child(
-            layout::controls_row()
-                .flex_wrap()
-                .child(self.template_panel_bar(panel, p, cx)),
-        );
         content = content.child(
             layout::controls_row()
                 .items_center()
@@ -571,7 +626,7 @@ impl StudioView {
                 }
             }
         }
-        content.into_any_element()
+        div().row().flex_col().gap(px(SPACE_22_PX)).child(tabs).child(content).into_any_element()
     }
 
     fn load_app_templates(&mut self, refresh: bool, cx: &mut Context<Self>) {
@@ -716,7 +771,7 @@ impl StudioView {
         cx.notify();
     }
 
-    fn open_template_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_template_sources(&mut self, cx: &mut Context<Self>) {
         #[derive(serde::Serialize, serde::Deserialize)]
         struct Sources {
             sources: Vec<mandara_config::app_themes::CatalogSource>,
@@ -776,11 +831,10 @@ impl StudioView {
             )
             .multiline()
         });
-        field.update(cx, |field, cx| field.focus(window, cx));
         self.app_templates.sources = Some(field);
     }
 
-    fn open_template_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_template_editor(&mut self, cx: &mut Context<Self>) {
         let cfg = mandara_ui::state::config(cx)
             .read(cx)
             .get()
@@ -841,7 +895,6 @@ impl StudioView {
             )
             .multiline()
         });
-        field.update(cx, |field, cx| field.focus(window, cx));
         self.app_templates.editor = Some(field);
     }
 }
@@ -921,5 +974,41 @@ mod tests {
                 .templates
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn templates_page_tabs_have_stable_slugs_and_icons() {
+        use super::super::page_tabs::PageTab;
+        let mut slugs = std::collections::BTreeSet::new();
+        for tab in TemplatesPanel::ALL {
+            assert!(slugs.insert(tab.slug()), "duplicate slug {}", tab.slug());
+            assert!(!tab.label().is_empty());
+            assert!(mandara_ui::icons::ICON_NAMES.contains(&tab.icon()), "unknown icon {}", tab.icon());
+        }
+        assert_eq!(slugs.len(), TemplatesPanel::ALL.len());
+    }
+
+    #[test]
+    fn own_and_sources_focus_only_on_explicit_activation() {
+        use super::super::page_tabs::TabActivation;
+        assert!(focuses_template_field(TemplatesPanel::Own, TabActivation::Activate));
+        assert!(focuses_template_field(TemplatesPanel::Sources, TabActivation::Activate));
+        assert!(!focuses_template_field(TemplatesPanel::Own, TabActivation::Navigate));
+        assert!(!focuses_template_field(TemplatesPanel::Sources, TabActivation::Navigate));
+        assert!(!focuses_template_field(TemplatesPanel::Catalog, TabActivation::Activate));
+        assert!(!focuses_template_field(TemplatesPanel::Native, TabActivation::Activate));
+    }
+
+    #[test]
+    fn activate_after_navigate_on_the_same_panel_still_requests_focus() {
+        use super::super::page_tabs::TabActivation;
+        // Arrow onto Own (Navigate), then Enter (Activate): focus must still
+        // run even though the panel did not change between the two calls.
+        let panel = TemplatesPanel::Own;
+        assert!(!focuses_template_field(panel, TabActivation::Navigate));
+        assert!(focuses_template_field(panel, TabActivation::Activate));
+        let panel = TemplatesPanel::Sources;
+        assert!(!focuses_template_field(panel, TabActivation::Navigate));
+        assert!(focuses_template_field(panel, TabActivation::Activate));
     }
 }

@@ -79,6 +79,17 @@ pub(super) trait PageTab: Copy + Eq + 'static {
     fn icon(self) -> &'static str;
 }
 
+/// How the user chose a tab. Arrow / Home / End only move selection and keep
+/// focus on the tab bar; click, Enter and Space may run open side effects
+/// (for example focusing an editor inside the tab).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TabActivation {
+    /// Keyboard arrows, Home or End: switch the tab; leave focus on the bar.
+    Navigate,
+    /// Click, Enter or Space: switch and run the tab's open side effects.
+    Activate,
+}
+
 /// Resolves horizontal arrows in reading order, wrapping at either end.
 /// Home and End select array endpoints; activation and unrelated keys stay
 /// with GPUI. A nonempty list requires `at < count`.
@@ -112,11 +123,20 @@ impl TabState {
 
 /// Renders focusable tabs with arrow selection and scrolling to the focused tab.
 /// Keep `id` stable and distinct from other tab bars in the window so their
-/// focus and scroll state remain separate. `select` owns the page transition.
-/// Native activation handles Enter/Space; arrows move focus in reading order.
+/// focus and scroll state remain separate. `select` owns the page transition
+/// and receives [`TabActivation`] so open side effects (focusing an editor)
+/// run only on click, Enter or Space — never on arrow navigation.
 /// A guarded frame callback retries scrolling after the initial layout,
 /// without retaining the view or scheduling frames after state settles.
-pub(super) fn bar<V: 'static, T: PageTab>(id: &'static str, tabs: &[T], current: T, p: &MandaraPalette, select: fn(&mut V, T, &mut Window, &mut Context<V>), window: &mut Window, cx: &mut Context<V>) -> AnyElement {
+pub(super) fn bar<V: 'static, T: PageTab>(
+    id: &'static str,
+    tabs: &[T],
+    current: T,
+    p: &MandaraPalette,
+    select: fn(&mut V, T, TabActivation, &mut Window, &mut Context<V>),
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
     // Plugin tabs follow the page's own and share its keyboard navigation.
     let page = plugin_page(id);
     let plugin_tabs = page.map(|page| mandara_ui::plugins::external::studio_tabs(page, cx)).unwrap_or_default();
@@ -155,12 +175,12 @@ pub(super) fn bar<V: 'static, T: PageTab>(id: &'static str, tabs: &[T], current:
     // Selects tab `at` of all of them: the page's own first, then plugins'.
     let pick = {
         let (choices, plugin_choices) = (choices.clone(), plugin_choices.clone());
-        Rc::new(move |view: &mut V, at: usize, window: &mut Window, cx: &mut Context<V>| match choices.get(at) {
+        Rc::new(move |view: &mut V, at: usize, how: TabActivation, window: &mut Window, cx: &mut Context<V>| match choices.get(at) {
             Some(&tab) => {
                 if let Some(page) = page {
                     choose_plugin_tab(page, None, cx);
                 }
-                select(view, tab, window, cx);
+                select(view, tab, how, window, cx);
             }
             None => {
                 if let (Some(page), Some(choice)) = (page, plugin_choices.get(at - choices.len())) {
@@ -190,10 +210,14 @@ pub(super) fn bar<V: 'static, T: PageTab>(id: &'static str, tabs: &[T], current:
             .focus(|style| style.bg(p.surface_container_high.hsla()).text_color(p.on_surface.hsla()))
             .when(on, |el| el.text_color(p.on_surface.hsla()).font_weight(FontWeight::SEMIBOLD))
             .when(!on, |el| el.text_color(p.on_surface_variant.hsla()).hover(|style| style.text_color(p.on_surface.hsla())))
-            .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| pick(view, at, window, cx)))
+            .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| pick(view, at, TabActivation::Activate, window, cx)))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                let Some(next) = arrows(at, event, window, cx) else { return };
-                pick_key(view, next, window, cx);
+                let (next, how) = match event.keystroke.key.as_str() {
+                    "enter" | "space" => (Some(at), TabActivation::Activate),
+                    _ => (arrows(at, event, window, cx), TabActivation::Navigate),
+                };
+                let Some(next) = next else { return };
+                pick_key(view, next, how, window, cx);
                 cx.stop_propagation();
             }))
             .child(icon(tab.icon(), ICON_14_PX, if on { p.primary } else { p.on_surface_variant }))
@@ -215,14 +239,14 @@ pub(super) fn bar<V: 'static, T: PageTab>(id: &'static str, tabs: &[T], current:
             .focus(|style| style.bg(p.surface_container_high.hsla()).text_color(p.on_surface.hsla()))
             .when(on, |el| el.text_color(p.on_surface.hsla()).font_weight(FontWeight::SEMIBOLD))
             .when(!on, |el| el.text_color(p.on_surface_variant.hsla()).hover(|style| style.text_color(p.on_surface.hsla())))
-            .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| pick(view, at, window, cx)))
+            .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| pick(view, at, TabActivation::Activate, window, cx)))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                let target = match event.keystroke.key.as_str() {
-                    "enter" | "space" => Some(at),
-                    _ => arrows(at, event, window, cx),
+                let (next, how) = match event.keystroke.key.as_str() {
+                    "enter" | "space" => (Some(at), TabActivation::Activate),
+                    _ => (arrows(at, event, window, cx), TabActivation::Navigate),
                 };
-                if let Some(next) = target {
-                    pick_key(view, next, window, cx);
+                if let Some(next) = next {
+                    pick_key(view, next, how, window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -258,5 +282,10 @@ mod tests {
         assert_eq!(arrow_target(2, 5, "end", false), Some(4));
         for key in ["enter", "space", "tab", "up", "escape"] { assert_eq!(arrow_target(0, 5, key, false), None); }
         assert_eq!(arrow_target(0, 0, "left", false), None);
+    }
+
+    #[test]
+    fn activate_and_navigate_are_distinct_selection_paths() {
+        assert_ne!(TabActivation::Activate, TabActivation::Navigate);
     }
 }

@@ -1765,7 +1765,7 @@ impl Render for StudioView {
                 Section::Motion => self.motion_page(&cfg, &p, cx),
                 Section::Home => self.home_page(&cfg, &p, window, cx),
                 Section::Themes => self.themes_page(&cfg, &p, window, cx),
-                Section::Templates => self.app_templates(&cfg, &p, cx),
+                Section::Templates => self.app_templates(&cfg, &p, window, cx),
                 Section::Plugins => self.store_page(&cfg, &p, window, cx),
                 Section::About => self.about(&cfg, &p, window, cx),
                 Section::Performance => {

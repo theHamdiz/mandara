@@ -103,7 +103,7 @@ impl StudioView {
             &AuthTab::ALL,
             self.auth_tab,
             p,
-            |view, tab, _, cx| view.show_auth_tab(tab, cx),
+            |view, tab, _, _, cx| view.show_auth_tab(tab, cx),
             window,
             cx,
         );
