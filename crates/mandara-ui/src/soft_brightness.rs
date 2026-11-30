@@ -81,18 +81,20 @@ pub fn note_own_write(level: f32) {
     OWN_WRITE.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
 }
 
-/// Whether `level` is the read-back of our own write. The watcher already
-/// drops consecutive reports of the same level, so consume the expectation on
-/// the first match: a later genuine change to a nearby level then updates the
-/// request instead of being mistaken for another echo.
+/// Whether `level` is the read-back of our own write. A step-sized tolerance
+/// absorbs `actual_brightness` rounding; only a recognised read-back consumes
+/// the expectation, so duplicate reports of that write stay ignored while a
+/// genuine change still reaches [`external_change`].
 fn is_own_write(level: f32) -> bool {
     let bits = OWN_WRITE.load(Ordering::Relaxed);
     if bits == UNSET {
         return false;
     }
-    // Consume before comparing, so nothing suppresses a later real change.
-    OWN_WRITE.store(UNSET, Ordering::Relaxed);
-    (f32::from_bits(bits) - level).abs() <= OWN_WRITE_TOLERANCE
+    let matched = (f32::from_bits(bits) - level).abs() <= OWN_WRITE_TOLERANCE;
+    if matched {
+        OWN_WRITE.store(UNSET, Ordering::Relaxed);
+    }
+    matched
 }
 
 fn stored() -> Option<f32> {
@@ -258,11 +260,14 @@ mod tests {
     #[test]
     fn own_write_feedback_is_ignored_once_then_a_real_change_arrives() {
         note_own_write(0.2);
+        // A genuine change does not consume the pending write.
+        assert!(!is_own_write(0.5));
         assert!(is_own_write(0.2));
+        // The recognised read-back consumes it.
         assert!(!is_own_write(0.2));
         note_own_write(0.2);
         assert!(!is_own_write(0.5));
-        assert!(!is_own_write(0.2));
+        assert!(is_own_write(0.2));
     }
 
     #[test]
