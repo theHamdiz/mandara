@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.44.0 — 2026-11-30
+
 Software dimming now reaches fullscreen windows, has a wider range, and brightness can live on the bar.
 
 ### Improved
