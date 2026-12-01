@@ -1,0 +1,84 @@
+name: Plugin
+description: Built-in plugin bug/request, marketplace issue, or third-party WebAssembly plugin problem.
+title: "[Plugin]: "
+labels: ["plugin", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Built-in plugins live in this repository. Third-party plugins are
+        WebAssembly components (`PLUGINS.md`) and may need an issue on their
+        own repo — open one here when the host, vetting, marketplace or
+        permissions look wrong.
+
+  - type: dropdown
+    id: plugin_kind
+    attributes:
+      label: Plugin kind
+      options:
+        - Built-in (ships with Mandara)
+        - Third-party WebAssembly
+        - Marketplace / install / update flow
+        - Plugin host / permissions / vetting
+        - Unsure
+    validations:
+      required: true
+
+  - type: input
+    id: plugin_id
+    attributes:
+      label: Plugin id or name
+      description: Built-in id (for example `weather`) or the third-party package id.
+      placeholder: weather · moon-phase
+    validations:
+      required: true
+
+  - type: input
+    id: mandara_version
+    attributes:
+      label: Mandara version
+      placeholder: mandara 0.44.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: topic
+    attributes:
+      label: Topic
+      options:
+        - Bug in plugin UI or behaviour
+        - Settings / Studio page for the plugin
+        - Permission or capability grant
+        - "plugins vet / install refused"
+        - Hot reload / load error
+        - Feature request for a built-in plugin
+        - New built-in plugin idea
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: What happens, steps, and any `mandara msg --json plugins list` excerpt (no personal paths).
+    validations:
+      required: true
+
+  - type: textarea
+    id: third_party
+    attributes:
+      label: Third-party links (if applicable)
+      description: Repository URL, release asset name, and whether `mandara msg plugins vet` reported Broken / Malicious / Placeholder.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: For third-party plugins, I checked the plugin's own issue tracker when the fault looks like plugin code
+          required: false
+        - label: I agree to follow the [Code of Conduct](https://github.com/theHamdiz/mandara/blob/main/CODE_OF_CONDUCT.md)
+          required: true

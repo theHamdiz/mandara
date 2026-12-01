@@ -1,0 +1,72 @@
+name: Collaboration
+description: Partnership, packaging, research, design or community collaboration with Mandara.
+title: "[Collab]: "
+labels: ["collaboration", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this for anything that is not a single bug or feature — packaging
+        Mandara for a new distribution, academic or design research, event
+        demos, sustained co-maintenance, or other partnerships.
+
+        Ordinary bug and feature work still belongs in those forms.
+
+  - type: dropdown
+    id: collab_type
+    attributes:
+      label: Kind of collaboration
+      options:
+        - Distro / packaging
+        - Compositor or desktop project partnership
+        - Design / brand / documentation
+        - Academic or research
+        - Event, talk or demo
+        - Sustained co-maintenance
+        - Sponsorship or funding discussion
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: who
+    attributes:
+      label: Who are you?
+      description: Person or organisation, and a public link if you have one (site, Distro package page, lab page).
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What are you proposing?
+      description: Goals, scope, timeline if known, and what you need from Mandara maintainers.
+    validations:
+      required: true
+
+  - type: textarea
+    id: mutual
+    attributes:
+      label: Mutual benefit
+      description: What Mandara users or the project gain, and what you gain.
+    validations:
+      required: true
+
+  - type: input
+    id: contact
+    attributes:
+      label: Preferred contact
+      description: This field is public on the issue. Prefer a GitHub handle; only add email or other details you are willing to publish.
+      placeholder: "@yourhandle"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: This is not a security report (those go through SECURITY.md)
+          required: true
+        - label: I agree to follow the [Code of Conduct](https://github.com/theHamdiz/mandara/blob/main/CODE_OF_CONDUCT.md)
+          required: true

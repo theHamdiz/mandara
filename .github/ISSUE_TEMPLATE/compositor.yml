@@ -1,0 +1,98 @@
+name: Compositor
+description: Behaviour that only appears on one compositor, or a gap in Mandara's driver for it.
+title: "[Compositor]: "
+labels: ["compositor", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Mandara treats MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic,
+        KWin, Aqueous, labwc and COSMIC as first-class. Use this form when the
+        bug or missing capability is clearly compositor-bound (tags vs
+        workspaces, layer rules, generated config, IPC).
+
+        Mandara never rewrites your main compositor config — only
+        `~/.config/mandara/generated/` drop-ins plus one include line.
+
+  - type: dropdown
+    id: compositor
+    attributes:
+      label: Compositor
+      options:
+        - MangoWM
+        - Niri
+        - Hyprland
+        - Umbriel
+        - Sway
+        - River Classic
+        - KWin (Plasma)
+        - Aqueous
+        - labwc
+        - COSMIC
+        - Other / unsure
+    validations:
+      required: true
+
+  - type: input
+    id: compositor_version
+    attributes:
+      label: Compositor version
+      placeholder: mango 0.18.4 · niri 25.08 · Hyprland 0.51.0
+    validations:
+      required: true
+
+  - type: input
+    id: mandara_version
+    attributes:
+      label: Mandara version
+      placeholder: mandara 0.44.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: topic
+    attributes:
+      label: Topic
+      multiple: true
+      options:
+        - Workspaces / tags / navigation model
+        - Window or layer rules
+        - Keybinds / generated binds
+        - IPC / event stream
+        - Borders / SceneFX / blur
+        - Output / monitor layout
+        - Include / drop-in config (`~/.config/mandara/generated/`)
+        - Config doctor / validation rollback
+        - Missing capability (lock in Studio?)
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: What happens?
+      description: Expected vs actual, and whether the compositor's own checker accepts Mandara's drop-in.
+    validations:
+      required: true
+
+  - type: textarea
+    id: config_bits
+    attributes:
+      label: Relevant config snippets
+      description: |
+        Prefer Mandara's generated file and the single include line — not your
+        whole compositor config. Redact personal paths.
+      render: shell
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: I confirmed this does not reproduce the same way on another compositor I have (or I only run one)
+          required: false
+        - label: I agree to follow the [Code of Conduct](https://github.com/theHamdiz/mandara/blob/main/CODE_OF_CONDUCT.md)
+          required: true

@@ -1,0 +1,166 @@
+name: Bug report
+description: Something in Mandara is broken or behaves incorrectly.
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
+type: bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Clear reproduction steps save
+        hours of guessing — especially compositor, Mandara version and whether
+        you can reproduce in the demo sandbox.
+
+        **Security issues:** do not use this form. Report privately via
+        [SECURITY.md](https://github.com/theHamdiz/mandara/blob/main/SECURITY.md).
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What went wrong?
+      description: One or two sentences. What you did, what you expected, what happened instead.
+      placeholder: Opening Studio → Desktop → Widgets shows the clock in the preview, but the live desktop has no clock.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps from a fresh or known state. Prefer the demo sandbox when you can (`cargo xtask sandbox`).
+      placeholder: |
+        1. Start Mandara on Niri
+        2. Studio → Desktop → Widgets → enable Day Block clock
+        3. Close Studio and look at the wallpaper
+      render: markdown
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What should have happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happened instead, including any toast, crash or log line.
+    validations:
+      required: true
+
+  - type: input
+    id: mandara_version
+    attributes:
+      label: Mandara version
+      description: Output of `mandara --version` (or the release tag from GitHub Releases / your package).
+      placeholder: mandara 0.44.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_source
+    attributes:
+      label: How was Mandara installed?
+      options:
+        - GitHub release binary
+        - AUR / Arch package
+        - Nix flake
+        - Built from source
+        - Distro package (other)
+        - Other / unsure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: compositor
+    attributes:
+      label: Compositor
+      description: Mandara's first-class backends. Pick the one that was running when it failed.
+      options:
+        - MangoWM
+        - Niri
+        - Hyprland
+        - Umbriel
+        - Sway
+        - River Classic
+        - KWin (Plasma)
+        - Aqueous
+        - labwc
+        - COSMIC
+        - Other / unsure
+    validations:
+      required: true
+
+  - type: input
+    id: compositor_version
+    attributes:
+      label: Compositor version
+      description: If known (`niri --version`, `Hyprland -v`, package version, …).
+      placeholder: niri 25.08
+    validations:
+      required: false
+
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution / OS
+      description: Linux distribution or FreeBSD release.
+      placeholder: Arch Linux / CachyOS / NixOS 25.11 / FreeBSD 14.2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it show up?
+      multiple: true
+      options:
+        - Bar / dock / islands
+        - Desktop widgets or wallpaper
+        - Studio (settings)
+        - Launcher / clipboard / OSD
+        - Notifications / tray
+        - Lock screen / login (greeter)
+        - Plugins (built-in)
+        - Third-party WebAssembly plugin
+        - Installer / updater
+        - IPC / `mandara msg`
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional but helpful)
+      description: |
+        Paste anything relevant. Useful starters:
+        `mandara msg --json shell state`, `mandara msg diagnostics frames`,
+        and compositor logs. Strip personal paths, network names and locations.
+      render: shell
+    validations:
+      required: false
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or recordings
+      description: Drag images below, or describe what to look for. Prefer the demo sandbox so no personal data appears.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues for a duplicate
+          required: true
+        - label: This is not a security vulnerability (those go through SECURITY.md)
+          required: true
+        - label: I agree to follow the [Code of Conduct](https://github.com/theHamdiz/mandara/blob/main/CODE_OF_CONDUCT.md)
+          required: true

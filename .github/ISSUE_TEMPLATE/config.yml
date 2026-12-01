@@ -1,0 +1,19 @@
+# Issue chooser for Mandara. Prefer a form below; blank issues stay available
+# to maintainers. Security never goes through a public issue.
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/theHamdiz/mandara/security/advisories/new
+    about: Report privately through GitHub Security Advisories — never as a public issue. See SECURITY.md.
+  - name: Documentation
+    url: https://github.com/theHamdiz/mandara/blob/main/docs/README.md
+    about: Guides for install, Studio, plugins, commands, configuration and development.
+  - name: Discord community
+    url: https://discord.gg/kPBaS2reQ3
+    about: Questions, setup help and informal discussion with other Mandara users.
+  - name: Contributing guide
+    url: https://github.com/theHamdiz/mandara/blob/main/CONTRIBUTING.md
+    about: How to change the shell, write a plugin, or open a pull request.
+  - name: Support Mandara
+    url: https://ko-fi.com/thehamdiz
+    about: Optional support for ongoing development (Ko-fi).

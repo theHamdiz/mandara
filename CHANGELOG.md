@@ -6,6 +6,31 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Desktop clocks and monitors show again when Mandara draws the wallpaper with GPUI.
+
+### Fixed
+
+- **Desktop widgets show on the GPUI wallpaper.** Studio → Desktop → Widgets
+  items (clocks, system monitors and the rest painted on the wallpaper) only
+  drew on the software wallpaper canvas. When that canvas was off or had
+  fallen back to GPUI (`MANDARA_WALLPAPER_RENDERER=gpui`, or after it failed),
+  the Studio preview still showed them and Cards & visualizers still worked,
+  but the live desktop stayed empty. The GPUI wallpaper now paints those
+  widgets with the same painters. (#268)
+
+### Improved
+
+- **Clearer GitHub issue forms.** New issue opens a chooser for bug, feature,
+  improvement, collaboration, documentation, performance, compositor,
+  translation and plugin reports, with contact links for security, docs and
+  Discord.
+- **`diagnostics frames` names the wallpaper renderer.** The report includes
+  `wallpaper_renderer` (`software` / `gpui` / `none`) and `desktop_widgets`
+  (how many Wallpaper-plane widgets the software scene last carried). A
+  software→GPUI fallback also clears the old `desktop_passes` counters, so a
+  leftover non-zero count cannot be mistaken for the software path still
+  running.
+
 ## 0.44.1 — 2026-11-30
 
 Templates uses the same page tabs as the rest of Studio.

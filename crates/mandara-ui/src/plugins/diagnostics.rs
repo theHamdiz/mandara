@@ -11,6 +11,7 @@
 //! Recording costs two `Instant::now()` calls and a mutex push per frame.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -96,6 +97,13 @@ static DESKTOP: Mutex<Option<DesktopPasses>> = Mutex::new(None);
 /// Live passes of the desktop renderer: seconds, readings and animation
 /// frames of the desktop widgets.
 static DESKTOP_LIVE: Mutex<Option<DesktopPasses>> = Mutex::new(None);
+/// Software wallpaper thread is alive in this process (`GlobalBackdrop`).
+static SOFTWARE_WALLPAPER: AtomicBool = AtomicBool::new(false);
+/// Software canvas failed and GPUI wallpapers were enabled, or the process
+/// started with `MANDARA_WALLPAPER_RENDERER=gpui`.
+static GPUI_WALLPAPER: AtomicBool = AtomicBool::new(false);
+/// Wallpaper-plane widgets in the last software scene (0 when software is off).
+static DESKTOP_WIDGET_ITEMS: AtomicUsize = AtomicUsize::new(0);
 
 /// Records one desktop renderer pass that took `took`.
 pub fn record_desktop(took: Duration) {
@@ -105,6 +113,46 @@ pub fn record_desktop(took: Duration) {
 /// Records one live desktop-widget pass that took `took`.
 pub fn record_desktop_live(took: Duration) {
     record_into(&DESKTOP_LIVE, took);
+}
+
+/// Marks whether the software wallpaper thread is running.
+///
+/// When it stops (env forced GPUI, or the canvas failed and fell back), the
+/// cumulative `desktop_passes` / `desktop_live_passes` counters are cleared
+/// so a stale non-zero count cannot be read as "still on the software path".
+pub fn set_software_wallpaper(alive: bool) {
+    SOFTWARE_WALLPAPER.store(alive, Ordering::Relaxed);
+    if !alive {
+        DESKTOP_WIDGET_ITEMS.store(0, Ordering::Relaxed);
+        clear_passes(&DESKTOP);
+        clear_passes(&DESKTOP_LIVE);
+    }
+}
+
+fn clear_passes(passes: &Mutex<Option<DesktopPasses>>) {
+    let mut guard = passes.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = None;
+}
+
+/// Marks that GPUI wallpaper windows are the desktop (env or fallback).
+pub fn set_gpui_wallpaper(active: bool) {
+    GPUI_WALLPAPER.store(active, Ordering::Relaxed);
+}
+
+/// How many Studio → Desktop → Widgets items the software scene last carried.
+pub fn set_desktop_widget_items(n: usize) {
+    DESKTOP_WIDGET_ITEMS.store(n, Ordering::Relaxed);
+}
+
+/// `"software"`, `"gpui"`, or `"none"` — what is drawing the wallpaper now.
+fn wallpaper_renderer() -> &'static str {
+    if SOFTWARE_WALLPAPER.load(Ordering::Relaxed) {
+        "software"
+    } else if GPUI_WALLPAPER.load(Ordering::Relaxed) || !crate::backdrop::software_enabled() {
+        "gpui"
+    } else {
+        "none"
+    }
 }
 
 fn record_into(passes: &Mutex<Option<DesktopPasses>>, took: Duration) {
@@ -244,6 +292,8 @@ pub fn frames_report() -> Value {
     let (desktop, desktop_total) = read(&DESKTOP);
     let (live, live_total) = read(&DESKTOP_LIVE);
     json!({
+        "wallpaper_renderer": wallpaper_renderer(),
+        "desktop_widgets": DESKTOP_WIDGET_ITEMS.load(Ordering::Relaxed),
         "desktop_ms": stats(&desktop),
         "desktop_passes": desktop_total,
         "desktop_live_ms": stats(&live),
@@ -396,6 +446,32 @@ mod tests {
         assert_eq!(with_ring(|r| r.frames.len()), CAPACITY);
         let report = frames_report();
         assert!(report["interval_ms"]["p50"].as_f64().is_some());
+        assert!(report["wallpaper_renderer"].as_str().is_some());
+        assert!(report["desktop_widgets"].as_u64().is_some());
+    }
+
+    #[test]
+    fn wallpaper_renderer_tracks_software_and_gpui() {
+        set_software_wallpaper(false);
+        set_gpui_wallpaper(false);
+        // Without an env override the default preference is software, but
+        // nothing is running yet.
+        assert_eq!(wallpaper_renderer(), if crate::backdrop::software_enabled() { "none" } else { "gpui" });
+        set_software_wallpaper(true);
+        set_desktop_widget_items(2);
+        record_desktop(Duration::from_millis(3));
+        assert_eq!(wallpaper_renderer(), "software");
+        assert_eq!(frames_report()["desktop_widgets"], 2);
+        assert_eq!(frames_report()["desktop_passes"], 1);
+        // Falling back must drop the cumulative counters: a leftover
+        // `desktop_passes > 0` used to look like the software path was still
+        // alive (github.com/theHamdiz/mandara/issues/268).
+        set_software_wallpaper(false);
+        set_gpui_wallpaper(true);
+        assert_eq!(wallpaper_renderer(), "gpui");
+        assert_eq!(frames_report()["desktop_widgets"], 0);
+        assert_eq!(frames_report()["desktop_passes"], 0);
+        set_gpui_wallpaper(false);
     }
 
     #[test]

@@ -1,0 +1,106 @@
+name: Performance
+description: Frame time, memory, CPU, startup or idle-resource regression.
+title: "[Perf]: "
+labels: ["performance", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Mandara treats resource numbers as measured, not guessed. Please include
+        before/after figures from a **release** build when you can.
+
+        Useful commands:
+        - `mandara msg diagnostics frames`
+        - `cargo xtask resource-check target/release/mandara` (developers)
+        - Your compositor's own profiler if the cost is outside Mandara
+
+        Do not try to prove 144 Hz on a display that does not run at 144 Hz —
+        report frame build time and whether the desktop feels stuck instead.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What feels wrong?
+      description: Stutter, high idle RAM, slow Studio open, wallpaper hitch, …
+    validations:
+      required: true
+
+  - type: input
+    id: mandara_version
+    attributes:
+      label: Mandara version
+      description: Output of `mandara --version`, and the previous version if this is a regression.
+      placeholder: 0.44.1 (was fine on 0.43.0)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: compositor
+    attributes:
+      label: Compositor
+      options:
+        - MangoWM
+        - Niri
+        - Hyprland
+        - Umbriel
+        - Sway
+        - River Classic
+        - KWin (Plasma)
+        - Aqueous
+        - labwc
+        - COSMIC
+        - Other / unsure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: metric
+    attributes:
+      label: What did you measure?
+      multiple: true
+      options:
+        - Frame build / interval (`diagnostics frames`)
+        - Idle RSS / memory
+        - Idle CPU
+        - Startup time
+        - Studio open / page switch
+        - Wallpaper / widget paint
+        - Subjective stutter only (no numbers yet)
+    validations:
+      required: true
+
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Numbers
+      description: Paste command output or a short table (before → after). Round ceilings are fine; inventing figures is not.
+      render: shell
+    validations:
+      required: false
+
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware sketch
+      description: GPU, resolution, refresh rate of the display under test, and whether HDR or fractional scale is on.
+      placeholder: AMD RX 7800 XT · 3840×2160 @ 60 Hz · scale 1.0
+    validations:
+      required: false
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce the cost
+      description: Steps, which surfaces are open, and whether it happens idle or only under load.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: Figures come from a release build or I clearly marked them as debug / subjective
+          required: true
+        - label: I agree to follow the [Code of Conduct](https://github.com/theHamdiz/mandara/blob/main/CODE_OF_CONDUCT.md)
+          required: true

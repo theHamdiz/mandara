@@ -619,7 +619,7 @@ pub fn toggle_ids(w: &mandara_config::desktop_widgets::TogglesWidget) -> Vec<Str
 
 
 /// What else `w` shows from the scene (the forecast, the cities), hashed.
-fn data_key(w: &DesktopWidget, scene: &WidgetScene) -> u64 {
+pub(crate) fn data_key(w: &DesktopWidget, scene: &WidgetScene) -> u64 {
     match &w.kind {
         WidgetKind::Weather(_) => cache_key::debug(&scene.forecast),
         WidgetKind::WorldClock(_) => key(&scene.world_cities),
@@ -655,7 +655,7 @@ fn data_key(w: &DesktopWidget, scene: &WidgetScene) -> u64 {
 }
 
 /// A clock face that shows seconds (its live plane redraws each second).
-fn ticks_seconds(c: &ClockWidget) -> bool {
+pub(crate) fn ticks_seconds(c: &ClockWidget) -> bool {
     c.seconds && matches!(c.face, ClockFace::Superscript | ClockFace::Analog)
 }
 
@@ -1896,18 +1896,47 @@ impl PreviewLayer {
 }
 
 /// `w` alone on a transparent `size` frame, cropped to what it draws (see
-/// [`PreviewLayer`]).
+/// [`PreviewLayer`]). Studio and gallery tiles use example scene data.
 pub fn preview_layer(w: &DesktopWidget, size: (u32, u32), fonts: &FontNames, primary: Color, text: &mut TextPainter) -> Option<(image::RgbaImage, PreviewLayer)> {
-    let names: [&str; 0] = [];
-    let o = OutputCx { id: 0, names: &names, logical: (size.0 as f32, size.1 as f32), physical: size, scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR, tone: None, primary, fonts, depth: false, subject: None, safe: Insets::default() };
     let scene = WidgetScene::preview(vec![w.clone()]);
+    live_layer(w, size, fonts, primary, &scene, None, text, &preview_bands())
+}
+
+/// Like [`preview_layer`], but with a live [`WidgetScene`] and optional
+/// system-monitor sampler — what the GPUI wallpaper draws when the software
+/// canvas is unavailable (`MANDARA_WALLPAPER_RENDERER=gpui` or a fallback).
+#[allow(clippy::too_many_arguments)]
+pub fn live_layer(
+    w: &DesktopWidget,
+    size: (u32, u32),
+    fonts: &FontNames,
+    primary: Color,
+    scene: &WidgetScene,
+    sampler: Option<&sysmon::Sampler>,
+    text: &mut TextPainter,
+    bands: &[f32],
+) -> Option<(image::RgbaImage, PreviewLayer)> {
+    let names: [&str; 0] = [];
+    let o = OutputCx {
+        id: 0,
+        names: &names,
+        logical: (size.0 as f32, size.1 as f32),
+        physical: size,
+        scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+        tone: None,
+        primary,
+        fonts,
+        depth: false,
+        subject: None,
+        safe: Insets::default(),
+    };
     let now = Local::now();
     let output = o.output_rect();
     let opacity = w.place.opacity();
     let (union, outer, parts): (Rect, (f32, f32, f32, f32), Vec<(Rect, Pixmap)>) = {
-        let laid = lay_out(w, &o, &scene, None, &now, text)?;
+        let laid = lay_out(w, &o, scene, sampler, &now, text)?;
         let (rect, live) = (laid.rect(false, o.scale120, output), laid.rect(true, o.scale120, output));
-        let inks = inks_for(w, &o, &scene, rect.union(&live));
+        let inks = inks_for(w, &o, scene, rect.union(&live));
         let style = style_for(w, o.fonts, inks, opacity, laid.k);
         let mut parts = Vec::new();
         for (r, is_live) in [(rect, false), (live, true)] {
@@ -1915,11 +1944,7 @@ pub fn preview_layer(w: &DesktopWidget, size: (u32, u32), fonts: &FontNames, pri
                 continue;
             }
             let mut pm = Pixmap::new(r.w, r.h)?;
-            paint_preview(&mut pm,
-                w,
-                &laid, text, is_live, r, &style,
-                &preview_bands(),
-            );
+            paint_preview(&mut pm, w, &laid, text, is_live, r, &style, bands);
             parts.push((r, pm));
         }
         (rect.union(&live), laid.outer, parts)

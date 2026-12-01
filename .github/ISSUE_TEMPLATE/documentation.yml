@@ -1,0 +1,62 @@
+name: Documentation
+description: Missing, wrong or unclear docs (guides, README, PLUGINS.md, comments users rely on).
+title: "[Docs]: "
+labels: ["documentation", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Point at the page or section that needs work. Ideal reports say what
+        you searched for and what was missing or misleading.
+
+  - type: input
+    id: location
+    attributes:
+      label: Document or URL
+      description: Path in the repo (`docs/install.md`), website page, or Studio help text.
+      placeholder: docs/configuration.md#bar
+    validations:
+      required: true
+
+  - type: dropdown
+    id: docs_kind
+    attributes:
+      label: What is wrong?
+      options:
+        - Missing information
+        - Incorrect or outdated
+        - Unclear / hard to follow
+        - Broken link or screenshot
+        - Translation of docs
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: What you expected to find, and what would have helped.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: willing_to_help
+    attributes:
+      label: Can you send a docs PR?
+      options:
+        - "No"
+        - Yes, with a pointer to the right place
+        - Yes, draft PR coming
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked the latest docs on `main` (not only an older release)
+          required: true
+        - label: I agree to follow the [Code of Conduct](https://github.com/theHamdiz/mandara/blob/main/CODE_OF_CONDUCT.md)
+          required: true

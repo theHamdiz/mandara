@@ -32,6 +32,7 @@ use crate::style::ClipRounded as _;
 use crate::state::{ShellState, config, shell, update_config};
 
 mod cache;
+mod painted;
 
 /// An online wallpaper is prefetched once the pointer rests on it this long (network politeness).
 const PREFETCH_DWELL: Duration = Duration::from_millis(450);
@@ -834,6 +835,9 @@ pub struct WallpaperView {
     ring_at: Instant,
     /// Date pill text, rebuilt once a minute.
     date: Option<(i64, crate::desktop::DateLine)>,
+    /// Wallpaper-plane widgets when this GPUI layer is the desktop (the
+    /// software canvas is off). Cards stay on their own surfaces.
+    painted: painted::Host,
 }
 
 /// A layer-3 image with its fade.
@@ -900,6 +904,7 @@ impl WallpaperView {
             ring: 0.0,
             ring_at: now,
             date: None,
+            painted: painted::Host::default(),
         }
     }
 
@@ -1037,7 +1042,19 @@ impl WallpaperView {
     }
 
     /// Depth layer 2 for this frame (and the redraw it needs).
-    fn clock_layer(&mut self, cfg: &mandara_config::ShellConfig, window: &mut Window, cx: &mut Context<Self>) -> (gpui::AnyElement, Option<gpui::AnyElement>) {
+    ///
+    /// When `tap_owned` is true, `bands` is this frame's shared spectrum and
+    /// this method must not call [`SpectrumTap::bands`] again (a `false`
+    /// request would clear a visualizer subscription). The ring only uses
+    /// those bands while its own `want` is true.
+    fn clock_layer(
+        &mut self,
+        cfg: &mandara_config::ShellConfig,
+        bands: Option<[f32; mandara_services::spectrum::BANDS]>,
+        tap_owned: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (gpui::AnyElement, Option<gpui::AnyElement>) {
         use crate::desktop;
         let vp = window.viewport_size();
         let (w, h) = (f32::from(vp.width).max(1.0), f32::from(vp.height).max(1.0));
@@ -1059,7 +1076,11 @@ impl WallpaperView {
         };
         // The ring listens only while music plays and the desktop shows.
         let want = wc.audio_ring && Self::music_playing(cx) && self.desktop_visible(cx);
-        let bands = crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want, cx);
+        let bands = if tap_owned {
+            bands.filter(|_| want)
+        } else {
+            crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want, cx)
+        };
         let dt = self.ring_at.elapsed().as_secs_f32().min(RING_MAX_DT_S);
         self.ring_at = Instant::now();
         let target = if bands.is_some() { 1.0 } else { 0.0 };
@@ -1111,9 +1132,48 @@ impl Render for WallpaperView {
             self.tone = None;
             self.drop_player(window);
             let mut root = div().size_full().relative();
-            if live && clock_visible(&cfg, self.monitor.as_deref(), crate::desktop_edit::active(cx), crate::desktop_plugins::enabled(mandara_config::desktop_widgets::plugin_ids::CLOCKS, &cfg, cx)) {
-                let (clock, pill) = self.clock_layer(&cfg, window, cx);
+            let paint_widgets = live && !crate::backdrop::software_enabled();
+            let show_clock = live
+                && clock_visible(
+                    &cfg,
+                    self.monitor.as_deref(),
+                    crate::desktop_edit::active(cx),
+                    crate::desktop_plugins::enabled(mandara_config::desktop_widgets::plugin_ids::CLOCKS, &cfg, cx),
+                );
+            // Own the tap once when both the depth clock and painted widgets
+            // may listen; otherwise let clock_layer open it for the ring alone.
+            let spectrum = if show_clock || paint_widgets {
+                let want_vis = paint_widgets
+                    && cfg.desktop.widgets.painted().any(|w| matches!(w.kind, mandara_config::desktop_widgets::WidgetKind::Visualizer(_)))
+                    && Self::music_playing(cx)
+                    && self.desktop_visible(cx);
+                let keep_ring = show_clock && cfg.wallpaper.audio_ring && Self::music_playing(cx) && self.desktop_visible(cx);
+                crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis || keep_ring, cx)
+            } else {
+                None
+            };
+            if show_clock {
+                let (clock, pill) = self.clock_layer(&cfg, spectrum, true, window, cx);
                 root = root.child(clock).children(pill);
+            }
+            // A live scene covers the wallpaper; the software canvas paints
+            // widgets there. When that canvas is off, this GPUI layer must.
+            if paint_widgets {
+                let vp = window.viewport_size();
+                let (vw, vh) = (f32::from(vp.width).max(1.0), f32::from(vp.height).max(1.0));
+                let scale = window.scale_factor();
+                let bands = spectrum.map(|b| b.to_vec()).unwrap_or_default();
+                let primary = mandara_core::frame_palette(window, cx).primary;
+                let (behind_widgets, front_widgets, wake) =
+                    self.painted.elements(&cfg, self.monitor.as_deref(), (vw, vh), scale, primary, &bands, window, cx);
+                if let Some(delay) = wake {
+                    crate::plugins::panel_fx::redraw_in(delay, window, cx);
+                }
+                root = root.children(behind_widgets).children(front_widgets);
+            } else {
+                for image in self.painted.take_retired() {
+                    let _ = window.drop_image(image);
+                }
             }
             return self.with_desktop_menu(root, cx);
         }
@@ -1203,9 +1263,20 @@ impl Render for WallpaperView {
         let clock = self.current.is_some() && clock_visible(&cfg, self.monitor.as_deref(), crate::desktop_edit::active(cx), crate::desktop_plugins::enabled(mandara_config::desktop_widgets::plugin_ids::CLOCKS, &cfg, cx));
         // The subject cut-out is aligned to a cover-cropped image only.
         let covers = self.fill == mandara_config::desktop::WallpaperFill::Cover;
-        let request = if clock && covers { crate::depth::Request::of(&cfg.wallpaper) } else { None };
+        let editing = crate::desktop_edit::active(cx);
+        let behind_widget = (!cfg.desktop.widgets.hidden || editing)
+            && cfg.desktop.widgets.painted().any(|w| w.place.depth == mandara_config::desktop_widgets::Depth::Behind);
+        let request = if covers && (clock || behind_widget) { crate::depth::Request::of(&cfg.wallpaper) } else { None };
         self.sync_cutout(request, cx);
-        let (clock_el, pill_el) = match clock.then(|| self.clock_layer(&cfg, window, cx)) {
+        // One SpectrumTap request per frame: the audio ring and painted
+        // visualizers share it; a lone `false` would clear the other.
+        let want_vis = cfg.desktop.widgets.painted().any(|w| matches!(w.kind, mandara_config::desktop_widgets::WidgetKind::Visualizer(_)))
+            && Self::music_playing(cx)
+            && self.desktop_visible(cx);
+        let keep_ring = cfg.wallpaper.audio_ring && Self::music_playing(cx) && self.desktop_visible(cx);
+        let spectrum = crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis || keep_ring, cx);
+        let bands = spectrum.map(|b| b.to_vec()).unwrap_or_default();
+        let (clock_el, pill_el) = match clock.then(|| self.clock_layer(&cfg, spectrum, true, window, cx)) {
             Some((c, p)) => (Some(c), p),
             None => (None, None),
         };
@@ -1261,6 +1332,13 @@ impl Render for WallpaperView {
             (None, None, Some(p)) => vec![layer(p, previous_size)],
             (None, None, None) => Vec::new(),
         };
+        // Studio → Desktop → Widgets items: the software canvas paints them
+        // when it is running; this GPUI layer must when it is the desktop.
+        let primary = mandara_core::frame_palette(window, cx).primary;
+        let (behind_widgets, front_widgets, wake) = self.painted.elements(&cfg, self.monitor.as_deref(), (vw, vh), scale, primary, &bands, window, cx);
+        if let Some(delay) = wake {
+            crate::plugins::panel_fx::redraw_in(delay, window, cx);
+        }
         self.with_desktop_menu(
             div()
                 .size_full()
@@ -1271,10 +1349,14 @@ impl Render for WallpaperView {
                 // 2 · clock, date, weather, audio ring
                 .when_some(clock_el, |el, c| el.child(c))
                 .when_some(pill_below, |el, p| el.child(p))
-                // 3 · the subject in front of the clock
+                // 2b · widgets behind the subject
+                .children(behind_widgets)
+                // 3 · the subject in front of the clock / behind-widgets
                 .when_some(self.retired.as_ref(), |el, c| el.child(cut(c, (1.0 - c.progress()) * limit(c))))
                 .when_some(self.cutout.as_ref(), |el, c| el.child(cut(c, c.progress() * limit(c) * subject_in)))
-                .when_some(pill_above, |el, p| el.child(p)),
+                .when_some(pill_above, |el, p| el.child(p))
+                // 4 · wallpaper-plane widgets in front
+                .children(front_widgets),
             cx,
         )
     }

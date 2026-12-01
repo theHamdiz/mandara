@@ -1,0 +1,15 @@
+# Keep GitHub Actions current without a flood of Cargo PRs — Rust deps are
+# reviewed in the workspace lockfile by maintainers and CI.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+    commit-message:
+      prefix: chore
+      include: scope

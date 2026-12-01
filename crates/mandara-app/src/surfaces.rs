@@ -42,7 +42,11 @@ struct Remeasure(u64);
 impl gpui::Global for Remeasure {}
 
 pub(super) fn init(outputs: Vec<OutputGeometry>, cx: &mut App) {
-    cx.set_global(Surfaces { gpui_wallpapers: !mandara_ui::backdrop::software_enabled(), ..Default::default() });
+    let gpui_wallpapers = !mandara_ui::backdrop::software_enabled();
+    if gpui_wallpapers {
+        mandara_ui::plugins::diagnostics::set_gpui_wallpaper(true);
+    }
+    cx.set_global(Surfaces { gpui_wallpapers, ..Default::default() });
     cx.set_global(Remeasure::default());
     reconcile(&outputs, true, cx);
     cx.observe_displays(|_, cx| remeasure(cx)).detach();
@@ -143,6 +147,7 @@ fn query_after_change(displays: &[DisplayKey], mut query: impl FnMut() -> anyhow
 /// The software renderer calls this if it cannot start. Future outputs
 /// then receive the same fallback as the outputs connected now.
 pub(super) fn enable_gpui_wallpapers(cx: &mut App) {
+    mandara_ui::plugins::diagnostics::set_gpui_wallpaper(true);
     let mut state = std::mem::take(cx.global_mut::<Surfaces>());
     state.gpui_wallpapers = true;
     for set in &mut state.sets {
