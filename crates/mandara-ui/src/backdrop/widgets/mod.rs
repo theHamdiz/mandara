@@ -736,6 +736,23 @@ impl OutWidgets {
             .collect()
     }
 
+    /// How many Widgets-tab items currently have at least one mapped plane
+    /// on this output (static and/or live). Differs from [`Self::geometry`]
+    /// when a layout exists but `paint` has not attached a buffer yet (#268).
+    pub fn mapped_count(&self, host: &impl Planes, id: u32) -> usize {
+        self.states
+            .iter()
+            .enumerate()
+            .filter(|(i, st)| {
+                if st.id.is_empty() {
+                    return false;
+                }
+                let (a, b) = planes(*i);
+                host.is_mapped(id, a) || host.is_mapped(id, b)
+            })
+            .count()
+    }
+
     /// The widget and action under `p` (physical px), the topmost widget
     /// first.
     pub fn hit(&self, p: (f32, f32)) -> Option<(String, actions::Action)> {
@@ -1230,9 +1247,16 @@ pub fn lay_out(w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, sampler
         WidgetKind::Photo(p) => (fun::photo(p, scene.data.pictures.get(&w.id), if p.folder.trim().is_empty() { "~/Pictures" } else { p.folder.trim() }, &Lingo::of(&Default::default(), scene.rtl, None), k, &mut m), 0.0),
         WidgetKind::Sticker(st) => (fun::sticker(st, scene.data.pictures.get(&w.id), &Lingo::of(&Default::default(), scene.rtl, None), k, &mut m), 0.0),
         WidgetKind::Media(mw) => (media_view::media(mw, scene.data.media.as_ref(), now, &Lingo::of(&mw.locale, scene.rtl, None), k, &mut m), 0.0),
-        // The machine is read once in the background: nothing until then
-        // (an empty `@` and zero uptime would read as broken).
-        WidgetKind::Fetch(f) => (info::fetch(f, scene.data.fetch.as_ref()?, &scene.data.palette, &Lingo::of(&f.locale, scene.rtl, None), k, &mut m), 0.0),
+        // The machine is read once in the background. Until then show the
+        // loading empty state — skipping the plane made `desktop_widgets`
+        // count the item while nothing appeared on the desktop (#268).
+        WidgetKind::Fetch(f) => {
+            let l = Lingo::of(&f.locale, scene.rtl, None);
+            match scene.data.fetch.as_ref() {
+                Some(info) => (info::fetch(f, info, &scene.data.palette, &l, k, &mut m), 0.0),
+                None => (empty::layout(&info::fetch_waiting(), f.look.font, &l, k, &mut m), 0.0),
+            }
+        }
         WidgetKind::ScreenTime(st) => (info::screen_time(st, scene.data.screen.as_ref(), &Lingo::of(&st.locale, scene.rtl, None), k, &mut m), 0.0),
         WidgetKind::Prayer(p) => {
             let l = Lingo::of_plugin(&p.locale, scene.rtl, plugin);
@@ -1492,7 +1516,12 @@ pub fn step_static(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>
             if rect.is_empty() {
                 host.hide(o.id, p_static);
                 st.static_key = Some(skey);
-            } else if host.paint(o.id, p_static, Place::Rect(rect), None, false, true, |pm| {
+            // Keep the shm buffer after the compositor releases it: some
+            // setups blank a subsurface once the client drops the only copy
+            // (wallpaper planes are fine because the root keeps a picture).
+            // Live planes already keep theirs; static Widgets-tab items must
+            // too, or they vanish after the first paint (#268).
+            } else if host.paint(o.id, p_static, Place::Rect(rect), None, true, true, |pm| {
                 laid.paint(pm, text, false, rect, &style)
             })? {
                 st.static_key = Some(skey);
@@ -2259,19 +2288,22 @@ mod tests {
         exists: std::collections::BTreeSet<usize>,
         bytes: std::collections::BTreeMap<usize, u64>,
         rects: std::collections::BTreeMap<usize, Rect>,
+        /// Last `keep` flag passed to each plane's paint (#268).
+        keeps: std::collections::BTreeMap<usize, bool>,
         /// Paints and plane moves so far.
         paints: usize,
         moves: usize,
     }
 
     impl Planes for Recorder {
-        fn paint(&mut self, _id: u32, index: usize, place: Place, _damage: Option<Rect>, _keep: bool, _clear: bool, paint: impl FnOnce(&mut tiny_skia::PixmapMut<'_>)) -> anyhow::Result<bool> {
+        fn paint(&mut self, _id: u32, index: usize, place: Place, _damage: Option<Rect>, keep: bool, _clear: bool, paint: impl FnOnce(&mut tiny_skia::PixmapMut<'_>)) -> anyhow::Result<bool> {
             let Place::Rect(r) = place else { panic!("widgets paint plain rects") };
             let mut pm = Pixmap::new(r.w.max(1), r.h.max(1)).expect("plane pixmap");
             paint(&mut pm.as_mut());
             self.exists.insert(index);
             self.bytes.insert(index, u64::from(r.w.max(1)) * u64::from(r.h.max(1)) * 4);
             self.rects.insert(index, r);
+            self.keeps.insert(index, keep);
             self.paints += 1;
             Ok(true)
         }
@@ -2288,6 +2320,10 @@ mod tests {
 
         fn has_plane(&self, _id: u32, index: usize) -> bool {
             self.exists.contains(&index)
+        }
+
+        fn is_mapped(&self, _id: u32, index: usize) -> bool {
+            self.bytes.contains_key(&index)
         }
 
         fn frame_ready(&self, _id: u32) -> bool {
@@ -2463,6 +2499,87 @@ mod tests {
         .unwrap();
         assert!(widgets.states[0].vis.is_some());
         assert!(host.paints > painted);
+    }
+
+    /// Studio → Desktop → Widgets items must paint without a wallpaper tone
+    /// (no loaded slot yet, failed load, or Mandara not owning the picture).
+    /// Dropping them when `tone` is `None` left the live desktop empty while
+    /// Studio's own preview (which paints alone) still looked fine (#268).
+    #[test]
+    fn widgets_tab_items_paint_without_a_wallpaper_tone() {
+        let fonts = FontNames::default();
+        let names = ["DP-1"];
+        let o = OutputCx {
+            id: 1,
+            names: &names,
+            logical: (1920.0, 1080.0),
+            physical: (1920, 1080),
+            scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+            tone: None,
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: &fonts,
+            depth: false,
+            subject: None,
+            safe: Insets::default(),
+        };
+        let mut host = Recorder::default();
+        let mut ws = OutWidgets::default();
+        let mut text = TextPainter::new();
+        let shared = Shared::default();
+        let now = Local::now();
+        let clock = DesktopWidget { id: "clock-1".into(), kind: WidgetKind::Clock(Default::default()), ..Default::default() };
+        let profile = DesktopWidget { id: "profile-1".into(), kind: WidgetKind::Profile(Default::default()), ..Default::default() };
+        step_static(&mut host, &mut ws, &o, &scene(vec![clock, profile]), &shared, &mut text, now, 0).expect("step");
+        assert_eq!(ws.geometry().len(), 2, "both widgets get hit geometry without a tone");
+        assert_eq!(host.mapped().len(), 2, "both static planes are mapped");
+        assert_eq!(ws.mapped_count(&host, 1), 2, "mapped_count follows attached planes, not only layout rects");
+        assert!(host.keeps.values().all(|k| *k), "static Widgets-tab planes keep their shm buffers (#268)");
+    }
+
+    /// A Fetch widget with no machine readout used to vanish entirely
+    /// (`lay_out` returned `None`). The scene still counted it in
+    /// `desktop_widgets` while the plane never appeared (#268).
+    #[test]
+    fn fetch_without_machine_info_still_maps_a_loading_plane() {
+        let fonts = FontNames::default();
+        let names = ["DP-1"];
+        let o = OutputCx {
+            id: 1,
+            names: &names,
+            logical: (1920.0, 1080.0),
+            physical: (1920, 1080),
+            scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+            tone: None,
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: &fonts,
+            depth: false,
+            subject: None,
+            safe: Insets::default(),
+        };
+        let mut host = Recorder::default();
+        let mut ws = OutWidgets::default();
+        let mut text = TextPainter::new();
+        let shared = Shared::default();
+        let now = Local::now();
+        let fetch = DesktopWidget { id: "fetch-1".into(), kind: WidgetKind::Fetch(Default::default()), ..Default::default() };
+        let mut s = scene(vec![fetch]);
+        step_static(&mut host, &mut ws, &o, &s, &shared, &mut text, now, 0).expect("step");
+        assert_eq!(ws.geometry().len(), 1, "loading empty state still maps a plane");
+        assert_eq!(host.mapped().len(), 1);
+        assert_eq!(host.keeps.get(&host.mapped()[0]), Some(&true));
+        s.data.fetch = Some(FetchInfo {
+            user: "u".into(),
+            host: "h".into(),
+            os: "Linux".into(),
+            kernel: "6".into(),
+            desktop: "mango".into(),
+            cpu: "cpu".into(),
+            ..Default::default()
+        });
+        let before = host.paints;
+        step_static(&mut host, &mut ws, &o, &s, &shared, &mut text, now, 0).expect("step");
+        assert!(host.paints > before, "real fetch data repaints the plane");
+        assert_eq!(ws.geometry().len(), 1);
     }
 
     #[test]

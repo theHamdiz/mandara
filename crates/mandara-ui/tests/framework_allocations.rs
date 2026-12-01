@@ -141,6 +141,7 @@ fn unchanged_widget_traversal_allocates_only_its_returned_layer_order() {
         fn hide(&mut self,_:u32,_:usize) {}
         fn remove_plane(&mut self,_:u32,_:usize) {}
         fn has_plane(&self,_:u32,_:usize)->bool { false }
+        fn is_mapped(&self,_:u32,_:usize)->bool { false }
         fn frame_ready(&self,_:u32)->bool { true }
         fn move_plane(&mut self,_:u32,_:usize,_:Rect)->bool { true }
     }

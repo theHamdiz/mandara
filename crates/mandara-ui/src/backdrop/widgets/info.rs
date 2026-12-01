@@ -234,6 +234,11 @@ pub(super) fn prayer_off() -> Empty {
     Empty::new("crescent", tk("Prayer times"), tk("Switch on the Prayer times plugin to see today's times")).setup(format!("plugins/{}", crate::plugins::prayer::ID))
 }
 
+/// The fetch card before the first machine readout lands.
+pub(super) fn fetch_waiting() -> Empty {
+    Empty::new("monitor", tk("Machine card"), tk("Loading…"))
+}
+
 /// Screen time: today's total, a bar per day and the top apps.
 pub fn screen_time(w: &ScreenTimeWidget, s: Option<&ScreenInfo>, l: &Lingo, k: f32, m: &mut dyn Measure) -> Composition {
     let px = |v: f32| v * k;
