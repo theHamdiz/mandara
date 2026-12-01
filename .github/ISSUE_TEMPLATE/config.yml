@@ -1,6 +1,6 @@
 # Issue chooser for Mandara. Prefer a form below; blank issues stay available
 # to maintainers. Security never goes through a public issue.
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
     url: https://github.com/theHamdiz/mandara/security/advisories/new

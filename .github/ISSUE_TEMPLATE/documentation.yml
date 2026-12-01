@@ -45,7 +45,7 @@ body:
     attributes:
       label: Can you send a docs PR?
       options:
-        - No
+        - "No"
         - Yes, with a pointer to the right place
         - Yes, draft PR coming
     validations:

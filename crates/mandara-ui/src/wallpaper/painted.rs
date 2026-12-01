@@ -227,7 +227,7 @@ fn wake_after(scene: &widgets::WidgetScene, monitor: bool, sampled_at: Option<In
         *slot = Some(slot.map_or(d, |cur| cur.min(d)));
     };
     let desktop_seen = !scene.visible.is_empty();
-    if monitor {
+    if desktop_seen && monitor {
         let wait = sampled_at.map_or(Duration::ZERO, |t| every.saturating_sub(t.elapsed()));
         push(&mut soon, wait);
     }
@@ -236,25 +236,30 @@ fn wake_after(scene: &widgets::WidgetScene, monitor: bool, sampled_at: Option<In
         let into = now.timestamp_millis().rem_euclid(period);
         u64::try_from(period - into).unwrap_or(1).max(1)
     };
-    if scene.items.iter().any(|w| {
-        matches!(
-            w.kind,
-            WidgetKind::Clock(_)
-                | WidgetKind::WorldClock(_)
-                | WidgetKind::Countdown(_)
-                | WidgetKind::Progress(_)
-                | WidgetKind::Date(_)
-                | WidgetKind::Sky(_)
-                | WidgetKind::Glance(_)
-        )
-    }) {
+    // Tick wakes match the software canvas: nothing while this output is hidden.
+    if desktop_seen
+        && scene.items.iter().any(|w| {
+            matches!(
+                w.kind,
+                WidgetKind::Clock(_)
+                    | WidgetKind::WorldClock(_)
+                    | WidgetKind::Countdown(_)
+                    | WidgetKind::Progress(_)
+                    | WidgetKind::Date(_)
+                    | WidgetKind::Sky(_)
+                    | WidgetKind::Glance(_)
+            )
+        })
+    {
         push(&mut soon, Duration::from_millis(until_ms(MS_PER_MINUTE)));
     }
-    if scene.items.iter().any(|w| match &w.kind {
-        WidgetKind::Clock(c) => widgets::ticks_seconds(c),
-        WidgetKind::Pomodoro(_) => scene.data.pomodoro.as_ref().is_some_and(|p| p.running),
-        _ => false,
-    }) {
+    if desktop_seen
+        && scene.items.iter().any(|w| match &w.kind {
+            WidgetKind::Clock(c) => widgets::ticks_seconds(c),
+            WidgetKind::Pomodoro(_) => scene.data.pomodoro.as_ref().is_some_and(|p| p.running),
+            _ => false,
+        })
+    {
         push(&mut soon, Duration::from_millis(until_ms(MS_PER_SECOND)));
     }
     // Animation and spectrum only while this output's desktop is visible.
@@ -319,6 +324,7 @@ mod tests {
                 DesktopWidget { kind: WidgetKind::Clock(Default::default()), ..Default::default() },
                 DesktopWidget { kind: WidgetKind::Monitor(Default::default()), ..Default::default() },
             ],
+            visible: vec!["DP-1".into()],
             ..Default::default()
         };
         let wake = wake_after(&scene, true, Some(Instant::now()), MONITOR_SAMPLE).expect("wake");
@@ -342,6 +348,27 @@ mod tests {
         };
         let wake = wake_after(&scene, false, None, MONITOR_SAMPLE).expect("wake");
         assert!(wake <= Duration::from_millis(MS_PER_SECOND as u64), "{wake:?}");
+    }
+
+    #[test]
+    fn wake_after_stays_quiet_while_the_desktop_is_hidden() {
+        let scene = widgets::WidgetScene {
+            items: vec![
+                DesktopWidget { kind: WidgetKind::Clock(Default::default()), ..Default::default() },
+                DesktopWidget { kind: WidgetKind::Pomodoro(Default::default()), ..Default::default() },
+            ],
+            data: widgets::WidgetData {
+                pomodoro: Some(widgets::PomodoroState {
+                    running: true,
+                    ends_ms: Some(chrono::Local::now().timestamp_millis() + 60_000),
+                    ..widgets::PomodoroState::idle()
+                }),
+                ..Default::default()
+            },
+            visible: Vec::new(),
+            ..Default::default()
+        };
+        assert!(wake_after(&scene, true, Some(Instant::now()), MONITOR_SAMPLE).is_none());
     }
 
     #[test]

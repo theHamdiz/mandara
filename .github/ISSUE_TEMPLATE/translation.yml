@@ -80,8 +80,8 @@ body:
     attributes:
       label: Can you contribute the translation?
       options:
-        - No
-        - Yes — I can edit `crates/mandara-i18n/locales/`
+        - "No"
+        - "Yes — I can edit crates/mandara-i18n/locales/"
         - Yes — draft PR coming
     validations:
       required: true

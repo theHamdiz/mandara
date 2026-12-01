@@ -56,8 +56,8 @@ body:
     id: contact
     attributes:
       label: Preferred contact
-      description: GitHub handle is enough if conversation can stay on the issue. Optional email or Matrix/Discord for private follow-up.
-      placeholder: "@yourhandle · optional@example.com"
+      description: This field is public on the issue. Prefer a GitHub handle; only add email or other details you are willing to publish.
+      placeholder: "@yourhandle"
     validations:
       required: false
 
