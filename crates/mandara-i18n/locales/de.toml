@@ -4498,6 +4498,7 @@
 "How often transfer rates are measured" = "Wie oft die Übertragungsraten gemessen werden"
 "Nearly full at" = "Fast voll bei"
 "Networks shown" = "Angezeigte Netzwerke"
+"VPNs shown" = "Angezeigte VPNs"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "Glocke und Zähler"
@@ -4535,6 +4536,7 @@
 "{n} devices" = "{n} Geräte"
 
 "Other Wi-Fi networks listed in the panel" = "Weitere WLAN-Netze im Panel"
+"Saved VPNs listed in the panel" = "Gespeicherte VPNs, die im Panel aufgelistet werden"
 "Sensors listed before the list folds" = "Sensoren, bevor die Liste eingeklappt wird"
 "Tasks in the panel" = "Aufgaben im Panel"
 "Tasks in the sidebar card" = "Aufgaben in der Seitenleistenkarte"

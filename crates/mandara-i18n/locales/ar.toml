@@ -4502,6 +4502,7 @@
 "How often transfer rates are measured" = "عدد مرات قياس معدلات النقل"
 "Nearly full at" = "شبه ممتلئ عند"
 "Networks shown" = "الشبكات المعروضة"
+"VPNs shown" = "شبكات VPN المعروضة"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "الجرس والشارة"
@@ -4539,6 +4540,7 @@
 "{n} devices" = "{n} أجهزة"
 
 "Other Wi-Fi networks listed in the panel" = "شبكات Wi-Fi الأخرى المدرجة في اللوحة"
+"Saved VPNs listed in the panel" = "شبكات VPN المحفوظة المدرجة في اللوحة"
 "Sensors listed before the list folds" = "المستشعرات المعروضة قبل طي القائمة"
 "Tasks in the panel" = "المهام في اللوحة"
 "Tasks in the sidebar card" = "المهام في بطاقة الشريط الجانبي"

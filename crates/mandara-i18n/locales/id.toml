@@ -3070,6 +3070,7 @@
 "NetworkManager's OpenVPN plugin isn't installed (networkmanager-openvpn)" = "Plugin OpenVPN NetworkManager belum terpasang (networkmanager-openvpn)"
 "Networking isn't available" = "Jaringan tidak tersedia"
 "Networks shown" = "Jaringan yang ditampilkan"
+"VPNs shown" = "VPN yang ditampilkan"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "Lonceng dan lencana"
@@ -3676,6 +3677,7 @@
 "Organic warp" = "Lengkungan organik"
 "Other" = "Lainnya"
 "Other Wi-Fi networks listed in the panel" = "Jaringan Wi-Fi lain yang tercantum di panel"
+"Saved VPNs listed in the panel" = "VPN tersimpan yang dicantumkan di panel"
 "Other apps" = "Aplikasi lain"
 "Other settings" = "Pengaturan lain"
 "Other xkb options" = "Opsi xkb lainnya"

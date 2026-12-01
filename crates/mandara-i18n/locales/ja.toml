@@ -4500,6 +4500,7 @@
 "How often transfer rates are measured" = "転送速度を計測する頻度"
 "Nearly full at" = "ほぼ満杯"
 "Networks shown" = "表示するネットワーク数"
+"VPNs shown" = "表示するVPN数"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "ベルとバッジ"
@@ -4537,6 +4538,7 @@
 "{n} devices" = "{n} 台のデバイス"
 
 "Other Wi-Fi networks listed in the panel" = "パネルに表示するほかの Wi-Fi ネットワーク"
+"Saved VPNs listed in the panel" = "パネルに表示する保存済みVPN"
 "Sensors listed before the list folds" = "リストを折りたたむ前に表示するセンサー数"
 "Tasks in the panel" = "パネルのタスク数"
 "Tasks in the sidebar card" = "サイドバーカードのタスク数"

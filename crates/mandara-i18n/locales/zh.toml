@@ -4494,6 +4494,7 @@
 "How often transfer rates are measured" = "测量传输速率的频率"
 "Nearly full at" = "接近已满阈值"
 "Networks shown" = "显示的网络"
+"VPNs shown" = "显示的 VPN"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "铃铛和角标"
@@ -4531,6 +4532,7 @@
 "{n} devices" = "{n} 台设备"
 
 "Other Wi-Fi networks listed in the panel" = "面板中列出的其他 Wi-Fi 网络"
+"Saved VPNs listed in the panel" = "面板中列出的已保存 VPN"
 "Sensors listed before the list folds" = "列表折叠前显示的传感器"
 "Tasks in the panel" = "面板中的任务"
 "Tasks in the sidebar card" = "侧栏卡片中的任务"

@@ -4475,6 +4475,7 @@
 "How often transfer rates are measured" = "బదిలీ రేట్లు ఎంత తరచు కొలవబడతాయి"
 "Nearly full at" = "దాదాపు నిండిన వద్ద"
 "Networks shown" = "చూపిన నెట్‌వర్క్‌లు"
+"VPNs shown" = "చూపే VPNలు"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "గంట మరియు బ్యాడ్జ్"
@@ -4512,6 +4513,7 @@
 "{n} devices" = "{n} పరికరాలు"
 
 "Other Wi-Fi networks listed in the panel" = "ప్యానెల్‌లో జాబితా అయిన ఇతర Wi-Fi నెట్‌వర్క్‌లు"
+"Saved VPNs listed in the panel" = "ప్యానెల్‌లో జాబితా చేసే సేవ్ చేసిన VPNలు"
 "Sensors listed before the list folds" = "జాబితా మడవకముందు జాబితా అయిన సెన్సార్‌లు"
 "Tasks in the panel" = "ప్యానెల్‌లో పనులు"
 "Tasks in the sidebar card" = "పక్కపట్టీ కార్డులో పనులు"

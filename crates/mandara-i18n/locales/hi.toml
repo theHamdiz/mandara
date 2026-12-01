@@ -4500,6 +4500,7 @@
 "How often transfer rates are measured" = "ट्रांसफ़र दर कितनी बार मापी जाए"
 "Nearly full at" = "लगभग भरा"
 "Networks shown" = "दिखाए गए नेटवर्क"
+"VPNs shown" = "दिखाए गए VPN"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "घंटी और बैज"
@@ -4537,6 +4538,7 @@
 "{n} devices" = "{n} डिवाइस"
 
 "Other Wi-Fi networks listed in the panel" = "पैनल में दिखने वाले अन्य Wi-Fi नेटवर्क"
+"Saved VPNs listed in the panel" = "पैनल में सूचीबद्ध सहेजे गए VPN"
 "Sensors listed before the list folds" = "सूची सिमटने से पहले दिखने वाले सेंसर"
 "Tasks in the panel" = "पैनल में कार्य"
 "Tasks in the sidebar card" = "साइडबार कार्ड में कार्य"

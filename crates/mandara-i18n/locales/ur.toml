@@ -3071,6 +3071,7 @@
 "NetworkManager's OpenVPN plugin isn't installed (networkmanager-openvpn)" = "NetworkManager کا OpenVPN پلگ اِن انسٹال نہیں (networkmanager-openvpn)"
 "Networking isn't available" = "نیٹ ورکنگ دستیاب نہیں"
 "Networks shown" = "دکھائے گئے نیٹ ورکس"
+"VPNs shown" = "دکھائے گئے VPN"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "گھنٹی اور بیج"
@@ -3677,6 +3678,7 @@
 "Organic warp" = "قدرتی خم"
 "Other" = "دیگر"
 "Other Wi-Fi networks listed in the panel" = "پینل میں درج دیگر Wi-Fi نیٹ ورکس"
+"Saved VPNs listed in the panel" = "پینل میں درج محفوظ شدہ VPN"
 "Other apps" = "دیگر ایپس"
 "Other settings" = "دیگر ترتیبات"
 "Other xkb options" = "دیگر xkb اختیارات"

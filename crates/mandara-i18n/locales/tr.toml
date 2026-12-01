@@ -4499,6 +4499,7 @@
 "How often transfer rates are measured" = "Aktarım hızlarının ne sıklıkla ölçüleceği"
 "Nearly full at" = "Neredeyse dolu"
 "Networks shown" = "Gösterilen ağlar"
+"VPNs shown" = "Gösterilen VPN'ler"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "Zil ve rozet"
@@ -4536,6 +4537,7 @@
 "{n} devices" = "{n} cihaz"
 
 "Other Wi-Fi networks listed in the panel" = "Panelde listelenen diğer Wi-Fi ağları"
+"Saved VPNs listed in the panel" = "Panelde listelenen kayıtlı VPN'ler"
 "Sensors listed before the list folds" = "Liste katlanmadan önce gösterilen sensörler"
 "Tasks in the panel" = "Paneldeki görevler"
 "Tasks in the sidebar card" = "Kenar çubuğu kartındaki görevler"

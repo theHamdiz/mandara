@@ -270,7 +270,7 @@ fixed:
 | Services (`services`) | `list_refresh_s`, `failed_check_s` (plus default view, alert, journal lines) | 4 s, 60 s |
 | Drives (`drives`) | `usage_every_s`, `full_warn_percent` | 10 s, 90 % |
 | Network speed (`net-speed`) | `interval_s` | 1 s |
-| Network (`network`) | `networks_shown`, `bar_style` (`icon`, `name`, `signal`, `both`), `bar_width` (room for the name, 60–240 px) | 7, icon, 120 px |
+| Network (`network`) | `networks_shown`, `vpns_shown`, `bar_style` (`icon`, `name`, `signal`, `both`), `bar_width` (room for the name, 60–240 px) | 7, 4, icon, 120 px |
 | Clock (`clock`) | `agenda_rows` | 5 |
 | To-do (`todo`) | `panel_rows`, `card_rows`, `default_list` (list name; empty: Inbox), `show_completed`, `sort` (`newest`, `oldest`, `alphabetical`), `bar_count` (empty: all lists, or a list name) | 14, 8, Inbox, on, newest, all |
 | Notes (`notes`) | `default_topic` (empty: Notes), `storage_folder` (empty: `~/.local/share/mandara/notes`), `preview_by_default`, `editor_font` (`sans`, `mono`), `editor_size` | Notes, data folder, on, sans, 13 px |

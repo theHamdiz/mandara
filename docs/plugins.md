@@ -56,7 +56,7 @@ The 88 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Services** | systemd units: failed alerts, start, stop, enable and journal | *(opt-in)*
 | **Power** | Power profiles, battery health and charge history |
 | **Updates** | Pending package updates from pacman, the AUR, APT, DNF, Zypper and Flatpak | *(opt-in)*
-| **Network** | Wi-Fi and wired connectivity |
+| **Network** | Wi-Fi and wired connectivity, with a switch per saved VPN |
 | **Bluetooth** | Bluetooth devices |
 | **Audio** | Output/input selection, volume and microphone |
 | **Quick settings** | Toggles for the sidebar, and an optional brightness chip for the bar |

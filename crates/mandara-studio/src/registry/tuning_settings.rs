@@ -76,6 +76,7 @@ pub fn entries() -> Vec<Setting> {
         // Network speed / Network
         plugin(NET_SPEED, "/plugins/settings/net-speed/interval_s", REFRESH, tk("How often transfer rates are measured"), ints(net_speed::INTERVAL_S_RANGE, S_STEP, " s"), net_speed::DEFAULT_INTERVAL_S),
         plugin(NETWORK, "/plugins/settings/network/networks_shown", tk("Networks shown"), tk("Other Wi-Fi networks listed in the panel"), ints(network::NETWORKS_SHOWN_RANGE, COUNT_STEP, ""), network::DEFAULT_NETWORKS_SHOWN),
+        plugin(NETWORK, "/plugins/settings/network/vpns_shown", tk("VPNs shown"), tk("Saved VPNs listed in the panel"), ints(network::VPNS_SHOWN_RANGE, COUNT_STEP, ""), network::DEFAULT_VPNS_SHOWN),
         // Clock / To-do
         plugin(CLOCK, "/plugins/settings/clock/agenda_rows", tk("Agenda events"), tk("Upcoming events listed under the calendar"), ints(clock::AGENDA_ROWS_RANGE, COUNT_STEP, ""), clock::DEFAULT_AGENDA_ROWS),
         plugin(TODO, "/plugins/settings/todo/panel_rows", tk("Tasks in the panel"), tk("Tasks listed at most"), ints(todo::ROWS_RANGE, COUNT_STEP, ""), todo::DEFAULT_PANEL_ROWS),

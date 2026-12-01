@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Connect and disconnect your VPNs right from the bar's Network panel.
+
+### New
+
+- **VPNs in the Network panel.** The bar's Network panel lists your saved
+  NetworkManager VPNs (WireGuard, OpenVPN and other plugins) with a switch
+  to connect or disconnect each one, without opening Studio. Connecting
+  one also makes it the VPN `network vpn up` reconnects. How many are
+  listed is Studio → Plugins → Network → *VPNs shown* (4 by default).
+
 ## 0.44.3 — 2026-12-01
 
 Desktop Widgets-tab items show again on the software wallpaper, even without a loaded image.

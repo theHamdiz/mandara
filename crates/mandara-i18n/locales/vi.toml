@@ -4475,6 +4475,7 @@
 "How often transfer rates are measured" = "Bao lâu thì đo tốc độ truyền"
 "Nearly full at" = "Gần đầy khi"
 "Networks shown" = "Số mạng được hiện"
+"VPNs shown" = "Số VPN hiển thị"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "Chuông và huy hiệu"
@@ -4512,6 +4513,7 @@
 "{n} devices" = "{n} thiết bị"
 
 "Other Wi-Fi networks listed in the panel" = "Các mạng Wi-Fi khác được liệt kê trong bảng"
+"Saved VPNs listed in the panel" = "Các VPN đã lưu được liệt kê trong bảng điều khiển"
 "Sensors listed before the list folds" = "Số cảm biến hiện trước khi danh sách gập"
 "Tasks in the panel" = "Việc trong bảng"
 "Tasks in the sidebar card" = "Việc trong thẻ thanh bên"

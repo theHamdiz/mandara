@@ -3071,6 +3071,7 @@
 "NetworkManager's OpenVPN plugin isn't installed (networkmanager-openvpn)" = "NetworkManager-এর OpenVPN প্লাগইন ইনস্টল করা নেই (networkmanager-openvpn)"
 "Networking isn't available" = "নেটওয়ার্কিং উপলভ্য নয়"
 "Networks shown" = "দেখানো নেটওয়ার্ক"
+"VPNs shown" = "দেখানো VPN"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "ঘণ্টা ও ব্যাজ"
@@ -3677,6 +3678,7 @@
 "Organic warp" = "জৈব বাঁক"
 "Other" = "অন্যান্য"
 "Other Wi-Fi networks listed in the panel" = "প্যানেলে তালিকাভুক্ত অন্যান্য ওয়াই-ফাই নেটওয়ার্ক"
+"Saved VPNs listed in the panel" = "প্যানেলে তালিকাভুক্ত সংরক্ষিত VPN"
 "Other apps" = "অন্যান্য অ্যাপ"
 "Other settings" = "অন্যান্য সেটিংস"
 "Other xkb options" = "অন্যান্য xkb বিকল্প"
