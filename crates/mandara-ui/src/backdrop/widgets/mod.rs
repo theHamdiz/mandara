@@ -736,6 +736,23 @@ impl OutWidgets {
             .collect()
     }
 
+    /// How many Widgets-tab items currently have at least one mapped plane
+    /// on this output (static and/or live). Differs from [`Self::geometry`]
+    /// when a layout exists but `paint` has not attached a buffer yet (#268).
+    pub fn mapped_count(&self, host: &impl Planes, id: u32) -> usize {
+        self.states
+            .iter()
+            .enumerate()
+            .filter(|(i, st)| {
+                if st.id.is_empty() {
+                    return false;
+                }
+                let (a, b) = planes(*i);
+                host.is_mapped(id, a) || host.is_mapped(id, b)
+            })
+            .count()
+    }
+
     /// The widget and action under `p` (physical px), the topmost widget
     /// first.
     pub fn hit(&self, p: (f32, f32)) -> Option<(String, actions::Action)> {
@@ -2305,6 +2322,10 @@ mod tests {
             self.exists.contains(&index)
         }
 
+        fn is_mapped(&self, _id: u32, index: usize) -> bool {
+            self.bytes.contains_key(&index)
+        }
+
         fn frame_ready(&self, _id: u32) -> bool {
             true
         }
@@ -2511,6 +2532,7 @@ mod tests {
         step_static(&mut host, &mut ws, &o, &scene(vec![clock, profile]), &shared, &mut text, now, 0).expect("step");
         assert_eq!(ws.geometry().len(), 2, "both widgets get hit geometry without a tone");
         assert_eq!(host.mapped().len(), 2, "both static planes are mapped");
+        assert_eq!(ws.mapped_count(&host, 1), 2, "mapped_count follows attached planes, not only layout rects");
         assert!(host.keeps.values().all(|k| *k), "static Widgets-tab planes keep their shm buffers (#268)");
     }
 

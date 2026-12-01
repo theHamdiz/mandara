@@ -1416,6 +1416,8 @@ pub trait Planes {
     fn remove_plane(&mut self, id: u32, index: usize);
     /// The plane exists (painted, or hidden but not removed).
     fn has_plane(&self, id: u32, index: usize) -> bool;
+    /// See [`Host::is_mapped`].
+    fn is_mapped(&self, id: u32, index: usize) -> bool;
     /// See [`Host::frame_ready`].
     fn frame_ready(&self, id: u32) -> bool;
     /// See [`Host::move_plane`].
@@ -1441,6 +1443,10 @@ impl Planes for Host {
 
     fn has_plane(&self, id: u32, index: usize) -> bool {
         self.state.outputs.iter().find(|o| o.global == id).and_then(|o| o.canvas.as_ref()).and_then(|c| c.planes.get(index)).is_some_and(|p| p.surface.is_some() || !p.buffers.is_empty())
+    }
+
+    fn is_mapped(&self, id: u32, index: usize) -> bool {
+        Host::is_mapped(self, id, index)
     }
 
     fn frame_ready(&self, id: u32) -> bool {

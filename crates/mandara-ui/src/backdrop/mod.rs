@@ -1515,10 +1515,10 @@ impl Renderer {
                 tracing::warn!("wallpaper on {}: {err:#}", self.outs[i].name);
             }
         }
-        // How many Widgets-tab items actually have painted planes right now
-        // (across every output). Differs from `desktop_widgets` when a slot
-        // is missing or a layout returns nothing (#268).
-        let mapped = self.outs.iter().map(|o| o.widgets.geometry().len()).sum();
+        // How many Widgets-tab items currently have a mapped plane (across
+        // every output). Differs from `desktop_widgets` / layout geometry
+        // when a paint has not attached a buffer yet (#268).
+        let mapped = self.outs.iter().map(|o| o.widgets.mapped_count(host, o.id)).sum();
         crate::plugins::diagnostics::set_desktop_widgets_mapped(mapped);
         self.step_video(host, &scene, now);
         self.step_ring(host, &scene, now);
