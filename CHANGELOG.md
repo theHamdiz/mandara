@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.44.2 — 2026-12-01
+
 Desktop clocks and monitors show again when Mandara draws the wallpaper with GPUI.
 
 ### Fixed
