@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.44.3 — 2026-12-01
+
 Desktop Widgets-tab items show again on the software wallpaper, even without a loaded image.
 
 ### Fixed
