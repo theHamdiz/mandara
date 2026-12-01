@@ -6750,6 +6750,7 @@ Save what you changed on the active look as a new look of your own
 Save your subscriptions as an OPML file
 Saved
 Saved VPNs and which are connected
+Saved VPNs listed in the panel
 Saved Wi-Fi networks
 Saved Wi-Fi networks with autoconnect and priority
 Saved articles
@@ -9111,6 +9112,7 @@ VPN notifications
 VPN {name}
 VPN {name} connected
 VPN {name} disconnected
+VPNs shown
 VRAM
 VRAM {n}
 Valid. The shell isn't running, so its load state is unknown.

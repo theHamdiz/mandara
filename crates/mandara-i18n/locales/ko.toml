@@ -3071,6 +3071,7 @@
 "NetworkManager's OpenVPN plugin isn't installed (networkmanager-openvpn)" = "NetworkManager의 OpenVPN 플러그인이 설치되어 있지 않습니다(networkmanager-openvpn)"
 "Networking isn't available" = "네트워크를 사용할 수 없습니다"
 "Networks shown" = "표시할 네트워크 수"
+"VPNs shown" = "표시할 VPN 수"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "종과 배지"
@@ -3677,6 +3678,7 @@
 "Organic warp" = "유기적 왜곡"
 "Other" = "기타"
 "Other Wi-Fi networks listed in the panel" = "패널에 표시할 다른 Wi-Fi 네트워크"
+"Saved VPNs listed in the panel" = "패널에 표시할 저장된 VPN"
 "Other apps" = "다른 앱"
 "Other settings" = "기타 설정"
 "Other xkb options" = "기타 xkb 옵션"

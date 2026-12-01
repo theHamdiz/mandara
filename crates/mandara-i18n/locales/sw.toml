@@ -4475,6 +4475,7 @@
 "How often transfer rates are measured" = "Mara ngapi kasi za uhamisho hupimwa"
 "Nearly full at" = "Karibu imejaa kwa"
 "Networks shown" = "Mitandao inayoonyeshwa"
+"VPNs shown" = "VPN zinazoonyeshwa"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "Kengele na beji"
@@ -4512,6 +4513,7 @@
 "{n} devices" = "Vifaa {n}"
 
 "Other Wi-Fi networks listed in the panel" = "Mitandao mingine ya Wi-Fi iliyoorodheshwa katika paneli"
+"Saved VPNs listed in the panel" = "VPN zilizohifadhiwa zinazoorodheshwa kwenye paneli"
 "Sensors listed before the list folds" = "Vihisi vilivyoorodheshwa kabla orodha kujikunja"
 "Tasks in the panel" = "Kazi katika paneli"
 "Tasks in the sidebar card" = "Kazi katika kadi ya upau wa kando"

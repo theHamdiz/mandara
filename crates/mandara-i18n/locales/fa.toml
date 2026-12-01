@@ -3071,6 +3071,7 @@
 "NetworkManager's OpenVPN plugin isn't installed (networkmanager-openvpn)" = "افزونهٔ OpenVPN برای NetworkManager نصب نیست (networkmanager-openvpn)"
 "Networking isn't available" = "شبکه در دسترس نیست"
 "Networks shown" = "تعداد شبکه‌های نمایش‌داده‌شده"
+"VPNs shown" = "VPNهای نمایش‌داده‌شده"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "زنگ و نشان"
@@ -3677,6 +3678,7 @@
 "Organic warp" = "پیچش ارگانیک"
 "Other" = "دیگر"
 "Other Wi-Fi networks listed in the panel" = "شبکه‌های Wi-Fi دیگری که در پنل فهرست می‌شوند"
+"Saved VPNs listed in the panel" = "VPNهای ذخیره‌شده‌ای که در پنل فهرست می‌شوند"
 "Other apps" = "برنامه‌های دیگر"
 "Other settings" = "تنظیمات دیگر"
 "Other xkb options" = "گزینه‌های دیگر xkb"

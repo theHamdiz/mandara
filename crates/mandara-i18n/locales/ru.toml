@@ -4499,6 +4499,7 @@
 "How often transfer rates are measured" = "Как часто измеряется скорость передачи"
 "Nearly full at" = "Почти заполнен при"
 "Networks shown" = "Показано сетей"
+"VPNs shown" = "Показывать VPN"
 
 # ── Bar chips (live bar items) ──
 "Bell and badge" = "Колокольчик и счётчик"
@@ -4536,6 +4537,7 @@
 "{n} devices" = "Устройств: {n}"
 
 "Other Wi-Fi networks listed in the panel" = "Другие сети Wi-Fi в панели"
+"Saved VPNs listed in the panel" = "Сохранённые VPN, перечисленные в панели"
 "Sensors listed before the list folds" = "Датчики до сворачивания списка"
 "Tasks in the panel" = "Задачи в панели"
 "Tasks in the sidebar card" = "Задачи в карточке боковой панели"

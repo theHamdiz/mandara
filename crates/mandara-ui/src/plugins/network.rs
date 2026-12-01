@@ -1,10 +1,12 @@
 //! Network plugin (NetworkManager): connectivity icon in the bar (or a chip
 //! with the network's name and / or its signal, `bar_style`); a panel
 //! with the current connection as a hero (signal, band, live throughput),
-//! the Wi-Fi radio switch, rescan, and nearby networks with signal bars,
-//! lock badges and connect / disconnect actions.
+//! the Wi-Fi radio switch, rescan, saved VPNs with a connect switch, and
+//! nearby networks with signal bars, lock badges and connect / disconnect
+//! actions.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,6 +18,7 @@ use mandara_config::bar_display::{BarDisplay, NETWORK_BAR_WIDTH, NETWORK_BAR_WID
 use mandara_core::{ToGpui, oklab_gradient};
 use mandara_i18n::{Lang, t, tf, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
+use mandara_services::nm_admin::{self, DbusNm, VpnInfo};
 use mandara_services::network::{AccessPoint, Connectivity, NetworkCommand, NetworkState, strength_tier};
 use mandara_theme::MandaraPalette;
 use serde_json::json;
@@ -33,6 +36,7 @@ use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::icon;
 use crate::kit::{icon_button, reveal, text};
+use crate::state::update_config;
 use crate::widgets::system::format_bytes;
 
 pub const ID: &str = "network";
@@ -46,6 +50,13 @@ const ROW_H: f32 = 48.0;
 /// Other Wi-Fi networks listed (`networks_shown`).
 pub const DEFAULT_NETWORKS_SHOWN: i64 = 7;
 pub const NETWORKS_SHOWN_RANGE: (i64, i64) = (1, 20);
+/// Saved VPNs listed (`vpns_shown`).
+pub const DEFAULT_VPNS_SHOWN: i64 = 4;
+pub const VPNS_SHOWN_RANGE: (i64, i64) = (1, 20);
+/// While the panel is open, saved VPNs are read again this often, so
+/// profiles imported or removed elsewhere show up (a change in the
+/// connected set reloads at once).
+const VPN_REFRESH: Duration = Duration::from_secs(5);
 const GAP: f32 = 12.0;
 /// Height of the "no networks" empty state.
 const EMPTY_LIST_H: f32 = 96.0;
@@ -103,6 +114,8 @@ const ROW_GAP_PX: f32 = 12.0;
 const ROW_BARS_W_PX: f32 = 18.0;
 const ROW_DETAIL_GAP_PX: f32 = 4.0;
 const LOCK_ICON_PX: f32 = 10.0;
+/// VPN row glyph, centred in the signal-bars column.
+const VPN_ICON_PX: f32 = 16.0;
 
 pub fn status_icon(state: &NetworkState) -> &'static str {
     match state.connectivity {
@@ -235,6 +248,148 @@ fn sample_rates(rates: &Rc<RefCell<Rates>>, window: &gpui::Window, cx: &mut App)
 
 fn rate(bytes_per_sec: &u64) -> String {
     tf("{size}/s", &[("size", &format_bytes(*bytes_per_sec))])
+}
+
+// ── VPNs (saved NetworkManager VPN and WireGuard profiles) ───────────────
+
+/// The panel's VPN list, read off the UI thread while the panel is open.
+#[derive(Default)]
+struct Vpns {
+    list: Vec<VpnInfo>,
+    /// When the list was last read, and the connected VPNs it was read for.
+    read: Option<(Instant, Vec<String>)>,
+    in_flight: bool,
+    /// Profiles (uuids) being switched.
+    busy: HashSet<String>,
+    /// The last failed switch: `(uuid, message)`, shown on its row.
+    error: Option<(String, String)>,
+}
+
+/// Runs blocking NetworkManager work on its own thread (as the `network vpn`
+/// commands do) and hands the result to `done` on the UI thread.
+fn nm_work<T: Send + 'static>(cx: &mut App, f: impl FnOnce(&DbusNm) -> anyhow::Result<T> + Send + 'static, done: impl FnOnce(anyhow::Result<T>, &mut App) + 'static) {
+    let (tx, rx) = async_channel::bounded(1);
+    // A thread that fails to start drops `tx`, which ends the wait below.
+    let _ = std::thread::Builder::new().name("mandara-nm".into()).spawn(move || {
+        let _ = tx.send_blocking(DbusNm::connect().and_then(|nm| f(&nm)));
+    });
+    cx.spawn(async move |cx| {
+        let result = rx.recv().await.unwrap_or_else(|_| Err(anyhow::anyhow!(t("The service did not reply"))));
+        cx.update(|cx| done(result, cx));
+    })
+    .detach();
+}
+
+/// Reads the saved VPNs when the connected set changed or the list is
+/// older than [`VPN_REFRESH`]; re-renders the calling view when it lands.
+fn load_vpns(vpns: &Rc<RefCell<Vpns>>, connected: &[String], window: &gpui::Window, cx: &mut App) {
+    {
+        let mut v = vpns.borrow_mut();
+        if v.in_flight || v.read.as_ref().is_some_and(|(at, seen)| seen == connected && at.elapsed() < VPN_REFRESH) {
+            return;
+        }
+        v.in_flight = true;
+        v.read = Some((Instant::now(), connected.to_vec()));
+    }
+    let view = window.current_view();
+    let vpns = vpns.clone();
+    nm_work(cx, |nm| nm_admin::vpns(nm), move |result, cx| {
+        {
+            let mut v = vpns.borrow_mut();
+            v.in_flight = false;
+            // Without NetworkManager the section stays hidden.
+            v.list = result.unwrap_or_default();
+        }
+        cx.notify(view);
+    });
+}
+
+/// Connects a VPN that is off, or disconnects one that is on or connecting;
+/// connecting remembers it for `network vpn up`.
+fn switch_vpn(vpns: &Rc<RefCell<Vpns>>, vpn: &VpnInfo, window: &gpui::Window, cx: &mut App) {
+    let uuid = vpn.uuid.clone();
+    {
+        let mut v = vpns.borrow_mut();
+        if !v.busy.insert(uuid.clone()) {
+            return;
+        }
+        v.error = None;
+    }
+    let up = !(vpn.active || vpn.connecting);
+    if up {
+        let name = vpn.name.clone();
+        update_config(cx, move |c| c.network.last_vpn = Some(name));
+    }
+    let view = window.current_view();
+    let vpns = vpns.clone();
+    let id = uuid.clone();
+    nm_work(cx, move |nm| nm_admin::vpn_set(nm, &id, up), move |result, cx| {
+        {
+            let mut v = vpns.borrow_mut();
+            v.busy.remove(&uuid);
+            // Read again at once: the profile is now connecting or off.
+            v.read = None;
+            if let Err(e) = result {
+                v.error = Some((uuid, format!("{e:#}")));
+            }
+        }
+        cx.notify(view);
+    });
+}
+
+/// What a VPN's plugin is called on its row.
+fn vpn_kind_label(kind: &str) -> &str {
+    match kind {
+        "wireguard" => "WireGuard",
+        "openvpn" => "OpenVPN",
+        other => other,
+    }
+}
+
+fn vpn_row(i: usize, vpn: &VpnInfo, vpns: &Rc<RefCell<Vpns>>, palette: &MandaraPalette) -> AnyElement {
+    let accent = readable(palette.primary, palette);
+    let hover = wash(WASH_SOFT, palette);
+    let (busy, error) = {
+        let v = vpns.borrow();
+        (v.busy.contains(&vpn.uuid), v.error.as_ref().filter(|(u, _)| *u == vpn.uuid).map(|(_, e)| e.clone()))
+    };
+    let status: SharedString = match (&error, vpn.active, vpn.connecting || busy) {
+        (Some(e), _, _) => e.clone().into(),
+        (None, true, _) => t("Connected").into(),
+        (None, false, true) => t("Connecting…").into(),
+        (None, false, false) => t("Off").into(),
+    };
+    let on = vpn.active || vpn.connecting;
+    let (vpn, vpns) = (vpn.clone(), vpns.clone());
+    div()
+        .id(("vpn", i))
+        .h(px(ROW_H))
+        .px(px(ROW_PAD_X_PX))
+        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
+        .flex()
+        .items_center()
+        .gap(px(ROW_GAP_PX))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover.hsla()))
+        .child(div().w(px(ROW_BARS_W_PX)).flex().justify_center().child(icon("shield", VPN_ICON_PX, if vpn.active { accent } else { palette.on_surface_variant })))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).truncate().child(vpn.name.clone()))
+                .child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .text_color(if error.is_some() { palette.urgent_coral.hsla() } else { palette.on_surface_variant.hsla() })
+                        .truncate()
+                        .child(format!("{} · {status}", vpn_kind_label(&vpn.kind))),
+                ),
+        )
+        .child(panel_fx::switch(on, palette))
+        .on_click(move |_, window, cx| switch_vpn(&vpns, &vpn, window, cx))
+        .into_any_element()
 }
 
 // ── Views ────────────────────────────────────────────────────────────────
@@ -391,21 +546,29 @@ fn ap_row(i: usize, ap: &AccessPoint, palette: &MandaraPalette) -> AnyElement {
 
 fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
     let rates = Rc::new(RefCell::new(Rates::default()));
+    let vpns = Rc::new(RefCell::new(Vpns::default()));
     move |palette, window, cx| {
         let shape = PanelShape::of(cx);
-        if p.progress() > 0.0 {
-            sample_rates(&rates, window, cx);
-            redraw_in(RATE_EVERY, window, cx);
-        }
         // Borrow this frame's hub state instead of cloning its lists.
         let hub = hub(cx);
+        if p.progress() > 0.0 {
+            sample_rates(&rates, window, cx);
+            let connected = hub.read(cx).network.vpns.clone();
+            load_vpns(&vpns, &connected, window, cx);
+            redraw_in(RATE_EVERY, window, cx);
+        }
         let state = &hub.read(cx).network;
-        let limit: i64 = crate::state::config(cx).read(cx).snapshot().plugins.setting(ID, "networks_shown", DEFAULT_NETWORKS_SHOWN);
+        let plugins = &crate::state::config(cx).read(cx).snapshot().plugins;
+        let limit: i64 = plugins.setting(ID, "networks_shown", DEFAULT_NETWORKS_SHOWN);
         let limit = limit.clamp(NETWORKS_SHOWN_RANGE.0, NETWORKS_SHOWN_RANGE.1) as usize;
+        let vpn_limit: i64 = plugins.setting(ID, "vpns_shown", DEFAULT_VPNS_SHOWN);
+        let vpn_limit = vpn_limit.clamp(VPNS_SHOWN_RANGE.0, VPNS_SHOWN_RANGE.1) as usize;
+        let vpn_rows = vpns.borrow().list.len().min(vpn_limit);
+        let vpn_block = if vpn_rows > 0 { GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + vpn_rows as f32 * ROW_H } else { 0.0 };
         let others: Vec<&AccessPoint> = state.access_points.iter().filter(|a| !a.active).take(limit).collect();
         let list_h = if !state.wifi_enabled { 0.0 } else if others.is_empty() { EMPTY_LIST_H } else { others.len() as f32 * ROW_H };
         let list_block = if state.wifi_enabled { GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + list_h } else { 0.0 };
-        size_cell.set(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + HERO_H + list_block)));
+        size_cell.set(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + HERO_H + vpn_block + list_block)));
         let accent = readable(palette.primary, palette);
         let controls = div()
             .flex()
@@ -426,6 +589,14 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             .child(reveal(&p, 0, header(status_icon(state), accent, t("Network"), subtitle(state), palette, Some(controls.into_any_element()))))
             .child(div().h(px(GAP)))
             .child(reveal(&p, 1, hero(state, &mut rates.borrow_mut(), palette, shape.inner(PAD))));
+        if vpn_rows > 0 {
+            let rows: Vec<AnyElement> = vpns.borrow().list.iter().take(vpn_rows).enumerate().map(|(i, v)| vpn_row(i, v, &vpns, palette)).collect();
+            col = col.child(div().h(px(GAP))).child(reveal(
+                &p,
+                2,
+                div().flex().flex_col().gap(px(LIST_LABEL_GAP_PX)).child(section(t("VPN"), palette, None)).child(div().flex().flex_col().children(rows)),
+            ));
+        }
         if state.wifi_enabled {
             let count = state.access_points.iter().filter(|a| !a.active).count();
             let list = if others.is_empty() {
@@ -435,7 +606,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             };
             col = col.child(div().h(px(GAP))).child(reveal(
                 &p,
-                2,
+                3,
                 div()
                     .flex()
                     .flex_col()
