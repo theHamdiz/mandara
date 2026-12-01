@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Desktop Widgets-tab items show again on the software wallpaper, even without a loaded image.
+
 ### Fixed
 
 - **Desktop Widgets-tab items show on the software wallpaper.** Studio →
