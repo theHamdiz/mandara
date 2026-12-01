@@ -331,6 +331,7 @@ pub fn init_on(layer: CanvasLayer, fallback: impl FnOnce(&mut App) + 'static, cx
     }
     let driver = Rc::new(RefCell::new(Driver { tx, waker, outputs: Vec::new(), last: None, watching_idle: false, watching_power: false, overlay_failures: 0 }));
     cx.set_global(GlobalBackdrop(driver));
+    crate::plugins::diagnostics::set_software_wallpaper(true);
 
     let mut fallback = Some(fallback);
     cx.spawn(async move |cx| {
@@ -369,6 +370,7 @@ pub fn init_on(layer: CanvasLayer, fallback: impl FnOnce(&mut App) + 'static, cx
                 Event::OverlaySwapped(out, serial) => overlay::swapped(out, serial, cx),
                 Event::Failed(why) => {
                     tracing::warn!("wallpaper: software renderer unavailable ({why}); using GPUI windows");
+                    crate::plugins::diagnostics::set_software_wallpaper(false);
                     cx.remove_global::<GlobalBackdrop>();
                     if let Some(f) = fallback.take() {
                         f(cx);
@@ -486,6 +488,7 @@ pub(crate) fn refresh(cx: &mut App) {
     if d.last.as_ref() == Some(&scene) {
         return;
     }
+    crate::plugins::diagnostics::set_desktop_widget_items(scene.widgets.items.len());
     d.last = Some(scene.clone());
     if d.tx.send(Msg::Scene(Box::new(scene))).is_ok() {
         d.waker.wake();

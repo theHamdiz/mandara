@@ -24,6 +24,12 @@ Desktop clocks and monitors show again when Mandara draws the wallpaper with GPU
   improvement, collaboration, documentation, performance, compositor,
   translation and plugin reports, with contact links for security, docs and
   Discord.
+- **`diagnostics frames` names the wallpaper renderer.** The report includes
+  `wallpaper_renderer` (`software` / `gpui` / `none`) and `desktop_widgets`
+  (how many Wallpaper-plane widgets the software scene last carried). A
+  software→GPUI fallback also clears the old `desktop_passes` counters, so a
+  leftover non-zero count cannot be mistaken for the software path still
+  running.
 
 ## 0.44.1 — 2026-11-30
 
