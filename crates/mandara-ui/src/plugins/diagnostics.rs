@@ -104,6 +104,10 @@ static SOFTWARE_WALLPAPER: AtomicBool = AtomicBool::new(false);
 static GPUI_WALLPAPER: AtomicBool = AtomicBool::new(false);
 /// Wallpaper-plane widgets in the last software scene (0 when software is off).
 static DESKTOP_WIDGET_ITEMS: AtomicUsize = AtomicUsize::new(0);
+/// Widgets-tab items that currently have a non-empty painted plane (summed
+/// across outputs). Zero while the software path carries items in the scene
+/// but has not laid them out yet (#268).
+static DESKTOP_WIDGETS_MAPPED: AtomicUsize = AtomicUsize::new(0);
 
 /// Records one desktop renderer pass that took `took`.
 pub fn record_desktop(took: Duration) {
@@ -124,6 +128,7 @@ pub fn set_software_wallpaper(alive: bool) {
     SOFTWARE_WALLPAPER.store(alive, Ordering::Relaxed);
     if !alive {
         DESKTOP_WIDGET_ITEMS.store(0, Ordering::Relaxed);
+        DESKTOP_WIDGETS_MAPPED.store(0, Ordering::Relaxed);
         clear_passes(&DESKTOP);
         clear_passes(&DESKTOP_LIVE);
     }
@@ -142,6 +147,11 @@ pub fn set_gpui_wallpaper(active: bool) {
 /// How many Studio → Desktop → Widgets items the software scene last carried.
 pub fn set_desktop_widget_items(n: usize) {
     DESKTOP_WIDGET_ITEMS.store(n, Ordering::Relaxed);
+}
+
+/// How many of those items currently have a painted plane on some output.
+pub fn set_desktop_widgets_mapped(n: usize) {
+    DESKTOP_WIDGETS_MAPPED.store(n, Ordering::Relaxed);
 }
 
 /// `"software"`, `"gpui"`, or `"none"` — what is drawing the wallpaper now.
@@ -294,6 +304,7 @@ pub fn frames_report() -> Value {
     json!({
         "wallpaper_renderer": wallpaper_renderer(),
         "desktop_widgets": DESKTOP_WIDGET_ITEMS.load(Ordering::Relaxed),
+        "desktop_widgets_mapped": DESKTOP_WIDGETS_MAPPED.load(Ordering::Relaxed),
         "desktop_ms": stats(&desktop),
         "desktop_passes": desktop_total,
         "desktop_live_ms": stats(&live),
@@ -459,9 +470,11 @@ mod tests {
         assert_eq!(wallpaper_renderer(), if crate::backdrop::software_enabled() { "none" } else { "gpui" });
         set_software_wallpaper(true);
         set_desktop_widget_items(2);
+        set_desktop_widgets_mapped(1);
         record_desktop(Duration::from_millis(3));
         assert_eq!(wallpaper_renderer(), "software");
         assert_eq!(frames_report()["desktop_widgets"], 2);
+        assert_eq!(frames_report()["desktop_widgets_mapped"], 1);
         assert_eq!(frames_report()["desktop_passes"], 1);
         // Falling back must drop the cumulative counters: a leftover
         // `desktop_passes > 0` used to look like the software path was still
@@ -470,6 +483,7 @@ mod tests {
         set_gpui_wallpaper(true);
         assert_eq!(wallpaper_renderer(), "gpui");
         assert_eq!(frames_report()["desktop_widgets"], 0);
+        assert_eq!(frames_report()["desktop_widgets_mapped"], 0);
         assert_eq!(frames_report()["desktop_passes"], 0);
         set_gpui_wallpaper(false);
     }

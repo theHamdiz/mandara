@@ -6,6 +6,25 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Fixed
+
+- **Desktop Widgets-tab items show on the software wallpaper.** Studio →
+  Desktop → Widgets items could stay invisible on the live desktop while the
+  Studio preview looked fine: they were cleared when Mandara was not drawing
+  the wallpaper image, they waited on a loaded wallpaper slot, static widget
+  planes dropped their shared-memory buffer after the first paint (some
+  compositors then blanked the subsurface), and Fetch / Profile / Glance data
+  was skipped when the notebook store was not ready. Those paths now paint
+  without a wallpaper slot, keep their buffers, and fill widget data
+  independently. (#268)
+
+### Improved
+
+- **`diagnostics frames` reports mapped Widgets-tab planes.** The report
+  includes `desktop_widgets_mapped` (how many of those items currently have a
+  painted plane), so a scene that carries widgets but never lays them out is
+  easy to spot next to `desktop_widgets`.
+
 ## 0.44.2 — 2026-12-01
 
 Desktop clocks and monitors show again when Mandara draws the wallpaper with GPUI.

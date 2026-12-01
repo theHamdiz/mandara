@@ -715,30 +715,35 @@ fn widget_data(items: &[mandara_config::desktop_widgets::DesktopWidget], cfg: &m
     if has(|k| matches!(k, K::Date(_))) {
         d.events = calendar_events(cfg, cx);
     }
-    let Some(p) = cx.try_global::<crate::productivity::GlobalProductivity>().map(|g| g.0.clone()) else { return d };
-    let p = p.read(cx);
-    if has(|k| matches!(k, K::Todo(_))) {
-        let mut todos: Vec<widgets::TodoItem> = p.book.todos.iter().map(|t| widgets::TodoItem { id: t.id, text: t.text.clone(), done: t.done, list: t.list }).collect();
-        // Open tasks first, newest first within each.
-        todos.sort_by_key(|t| t.done);
-        d.todos = todos;
-        d.lists = p.book.lists.iter().map(|l| (l.id, l.name.clone())).collect();
-    }
-    if has(|k| matches!(k, K::Note(_) | K::Notebook(_))) {
-        d.notes = p.notes.notes.iter().filter(|n| !n.text.trim().is_empty()).take(SCENE_NOTES).map(|n| widgets::NoteItem { title: n.title(), body: n.preview().chars().take(NOTE_BODY_CHARS).collect() }).collect();
-    }
-    if has(|k| matches!(k, K::Pomodoro(_))) {
-        let t = &p.pomodoro;
-        let now_ms = chrono::Local::now().timestamp_millis();
-        let phase = match t.phase {
-            crate::productivity::Phase::Focus => mandara_i18n::tk("Focus"),
-            crate::productivity::Phase::ShortBreak => mandara_i18n::tk("Short break"),
-            crate::productivity::Phase::LongBreak => mandara_i18n::tk("Long break"),
-        };
-        let ms = |d: Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
-        // Rounded to whole seconds so a scene rebuilt mid-second compares equal.
-        let ends = t.running().then(|| (now_ms + ms(t.left())).div_euclid(SECOND_MS) * SECOND_MS);
-        d.pomodoro = Some(widgets::PomodoroState { phase, ends_ms: ends, paused_ms: ms(t.paused_left), length_ms: ms(t.length), running: t.running(), completed: t.completed, long_every: crate::productivity::PomodoroRules::from_config(cx).long_every });
+    // Profile, fetch, glance and the rest must not wait on the notebook /
+    // to-do store: an early return here left those widgets with no data
+    // (and fetch with no layout at all) while Studio's preview still showed
+    // sample content (#268).
+    if let Some(p) = cx.try_global::<crate::productivity::GlobalProductivity>().map(|g| g.0.clone()) {
+        let p = p.read(cx);
+        if has(|k| matches!(k, K::Todo(_))) {
+            let mut todos: Vec<widgets::TodoItem> = p.book.todos.iter().map(|t| widgets::TodoItem { id: t.id, text: t.text.clone(), done: t.done, list: t.list }).collect();
+            // Open tasks first, newest first within each.
+            todos.sort_by_key(|t| t.done);
+            d.todos = todos;
+            d.lists = p.book.lists.iter().map(|l| (l.id, l.name.clone())).collect();
+        }
+        if has(|k| matches!(k, K::Note(_) | K::Notebook(_))) {
+            d.notes = p.notes.notes.iter().filter(|n| !n.text.trim().is_empty()).take(SCENE_NOTES).map(|n| widgets::NoteItem { title: n.title(), body: n.preview().chars().take(NOTE_BODY_CHARS).collect() }).collect();
+        }
+        if has(|k| matches!(k, K::Pomodoro(_))) {
+            let t = &p.pomodoro;
+            let now_ms = chrono::Local::now().timestamp_millis();
+            let phase = match t.phase {
+                crate::productivity::Phase::Focus => mandara_i18n::tk("Focus"),
+                crate::productivity::Phase::ShortBreak => mandara_i18n::tk("Short break"),
+                crate::productivity::Phase::LongBreak => mandara_i18n::tk("Long break"),
+            };
+            let ms = |d: Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
+            // Rounded to whole seconds so a scene rebuilt mid-second compares equal.
+            let ends = t.running().then(|| (now_ms + ms(t.left())).div_euclid(SECOND_MS) * SECOND_MS);
+            d.pomodoro = Some(widgets::PomodoroState { phase, ends_ms: ends, paused_ms: ms(t.paused_left), length_ms: ms(t.length), running: t.running(), completed: t.completed, long_every: crate::productivity::PomodoroRules::from_config(cx).long_every });
+        }
     }
     if let Some(turns) = cx.try_global::<crate::desktop_actions::Turns>() {
         let ours = turns.0.iter().filter(|(id, _)| items.iter().any(|w| &w.id == *id));
@@ -1510,6 +1515,11 @@ impl Renderer {
                 tracing::warn!("wallpaper on {}: {err:#}", self.outs[i].name);
             }
         }
+        // How many Widgets-tab items actually have painted planes right now
+        // (across every output). Differs from `desktop_widgets` when a slot
+        // is missing or a layout returns nothing (#268).
+        let mapped = self.outs.iter().map(|o| o.widgets.geometry().len()).sum();
+        crate::plugins::diagnostics::set_desktop_widgets_mapped(mapped);
         self.step_video(host, &scene, now);
         self.step_ring(host, &scene, now);
         if !scene.widgets.items.is_empty() || self.wshared.sampler.is_some() || self.wshared.listening() {
@@ -1579,14 +1589,27 @@ impl Renderer {
             size: geom.physical,
         });
         let Some(want) = want else {
-            // Nothing to show: a transparent canvas (another daemon may draw).
+            // No wallpaper image: leave the canvas transparent so another
+            // daemon can draw the picture, but still paint Widgets-tab items
+            // on it. Clearing them here made Studio's preview look fine
+            // (it paints alone) while the live desktop stayed empty (#268).
             for p in WALLPAPER.into_iter().chain(CUT).chain([RING, HALO, DIGITS, PILL, video::FILL_PLANE]) {
                 host.hide(id, p);
             }
-            out.widgets.remove_all(host, id);
-            out.reset();
-            host.set_base(id, None); // no wallpaper: stay clear for other daemons
+            out.slots = [None, None];
+            out.trans = None;
+            out.pending = None;
+            out.loading = None;
+            out.play_transition = None;
+            out.painted.cut = [None, None];
+            out.painted.geo = None;
+            out.painted.digits = None;
+            out.painted.halo = None;
+            out.painted.pill = None;
+            host.set_base(id, None);
             clear_niri_backdrop(&mut self.backdrop, &mut self.backdrop_pending, id);
+            let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
+            decor(host, &mut self.outs[i], scene, text, self.viewport, &self.wshared)?;
             host.commit(id, false)?;
             return Ok(());
         };
@@ -2386,21 +2409,27 @@ fn reveal(kind: WallpaperTransition, e: f32, g: Geom, rtl: bool) -> View {
 /// Lays out and paints the clock layer (only the planes whose content
 /// changed) and the depth cut-out over it, for the live slot
 /// ([`Out::live_slot`]).
+///
+/// Widgets-tab items need only the output's geometry: they paint even when
+/// the wallpaper slot is not ready yet (still loading, failed, or no image
+/// at all). The depth clock and subject cut-out still wait for a slot.
 fn decor(host: &mut Host, out: &mut Out, scene: &Scene, text: &mut TextPainter, viewport: bool, wshared: &widgets::Shared) -> anyhow::Result<()> {
     let id = out.id;
     let cfg = &scene.wallpaper;
     let has_widgets = !scene.widgets.items.is_empty();
     let live = out.live_slot();
-    let geom = match out.geom {
-        Some(g) if (cfg.desktop_clock || has_widgets) && out.slots[live].is_some() => g,
-        _ => {
-            hide_decor(host, out);
-            return Ok(());
-        }
+    let Some(geom) = out.geom else {
+        hide_decor(host, out);
+        return Ok(());
     };
+    if !(cfg.desktop_clock || has_widgets) {
+        hide_decor(host, out);
+        return Ok(());
+    }
     let names: Vec<String> = out.aliases.clone();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let legacy = if clock_shows_here(scene, &names) {
+    let slot_ready = out.slots[live].is_some();
+    let legacy = if clock_shows_here(scene, &names) && slot_ready {
         depth_clock(host, out, scene, text, viewport, geom)?
     } else {
         if out.painted.geo.is_some() || out.painted.digits.is_some() || out.painted.halo.is_some() || out.painted.pill.is_some() {
@@ -2410,13 +2439,17 @@ fn decor(host: &mut Host, out: &mut Out, scene: &Scene, text: &mut TextPainter, 
             out.painted.halo = None;
             out.painted.digits = None;
             out.painted.pill = None;
+            out.painted.geo = None;
+            out.painted.accent = None;
         }
         None
     };
 
     // Desktop widgets: their planes, and where the subject must cover them.
     // Run with an empty list too: the planes of widgets that went away (or
-    // were switched off) are removed there, not just forgotten.
+    // were switched off) are removed there, not just forgotten. Tone and
+    // subject come from the slot when it exists; without one, auto ink
+    // falls back to the theme primary (#268).
     let layers = {
         let slot = out.slots[live].as_ref();
         let tone = slot.map(|s| &s.tone);

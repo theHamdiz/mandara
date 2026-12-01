@@ -86,7 +86,7 @@ mandara msg desktop widgets hide            # show|hide|toggle every desktop wid
 mandara msg desktop widgets press todo-1 todo:3   # what a click on a widget does: todo:<id>, toggle:<wifi|dnd|…>, pomodoro, media:<play-pause|next|previous>, level:volume:0.4, step:brightness:1, copy:<text>, open:<path|url>, launch:<app>, next, refresh, panel:<id>, search, studio:<page>, read:<jannah|quran|hadith>:<ref>
 mandara msg desktop widgets press todo-1 todo-edit:3  # edit task 3 at this visible widget; todo-add starts a new task
 mandara msg desktop widgets press note-1 note    # edit the note directly on its visible desktop widget
-mandara msg diagnostics frames              # frame build times, wallpaper_renderer (software/gpui/none), desktop_widgets count, desktop_ms / desktop_live_ms
+mandara msg diagnostics frames              # frame build times, wallpaper_renderer (software/gpui/none), desktop_widgets / desktop_widgets_mapped, desktop_ms / desktop_live_ms
 mandara msg desktop menu DP-1 800 500       # the desktop's right-click menu at a point (logical px)
 mandara msg wallpaper picker toggle         # wallpaper set|next|random|list|current
 mandara msg wallpaper slideshow on          # off|toggle|<interval: 45, 30m, 2h, 1d>
