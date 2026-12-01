@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.45.0 — 2026-12-01
+
 Connect and disconnect your VPNs right from the bar's Network panel.
 
 ### New
