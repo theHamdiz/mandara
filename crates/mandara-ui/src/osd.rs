@@ -93,8 +93,8 @@ const BADGE_PAD_PX: f32 = 11.0;
 const BADGE_TEXT_BUMP_PX: f32 = 0.5;
 const BADGE_ALPHA_DARK: f32 = 0.18;
 const BADGE_ALPHA_LIGHT: f32 = 0.13;
-/// Default brightness step and percent scale for the commands.
-const DEFAULT_STEP_PERCENT: f32 = 5.0;
+/// Default brightness step for keys, commands, and the bar chip.
+pub(crate) const DEFAULT_STEP_PERCENT: f32 = 5.0;
 const PERCENT: f32 = 100.0;
 /// Slack after the hold so the fade-out wake lands after the deadline.
 const FADE_WAKE_SLACK: Duration = Duration::from_millis(16);

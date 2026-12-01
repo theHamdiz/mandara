@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Improved
+
+- **Core work feedback stays visible.** Task progress is a built-in shell
+  function for scripts, long builds and AI agents, not an external status
+  add-on. Its quiet idle light is now on by default, so the same bar location
+  carries idle, running, waiting and completion states.
+- **Adjust brightness right from the bar.** The Quick settings brightness chip
+  is now a bar item and its scroll wheel changes brightness by the normal key
+  increment, without opening the sidebar.
+
 ## 0.44.2 — 2026-12-01
 
 Desktop clocks and monitors show again when Mandara draws the wallpaper with GPUI.

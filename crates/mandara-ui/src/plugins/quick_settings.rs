@@ -7,7 +7,8 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Bounds, Global, IntoElement, ParentElement, Styled, canvas, div, point, prelude::FluentBuilder as _, px};
+use gpui::InteractiveElement as _;
+use gpui::{App, Bounds, Global, IntoElement, ParentElement, ScrollDelta, ScrollEvent, Styled, canvas, div, point, prelude::FluentBuilder as _, px};
 use mandara_core::ToGpui as _;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginInstance, PluginManifest, PluginRegistry};
 use mandara_services::{BluetoothCommand, NetworkCommand};
@@ -35,6 +36,8 @@ const SOFTWARE_TICK_W_PX: f32 = 2.0;
 /// The bar chip's icon size and its gap to the percentage.
 const BAR_ICON_PX: f32 = 15.0;
 const BAR_GAP_PX: f32 = 5.0;
+/// Ignore tiny touchpad noise while the pointer is over the bar chip.
+const BAR_SCROLL_DEAD_ZONE: f32 = 0.01;
 
 /// X offsets of a slider's software zone, from value 0 to `zone`, measured
 /// from the slider's start. Mirrored with the track in right-to-left layouts.
@@ -304,6 +307,21 @@ fn brightness_chip_text(level: f32) -> String {
     format!("{}%", (level * PERCENT).round())
 }
 
+/// Apply a wheel step over the brightness chip, using the same step as the
+/// brightness keys and commands.
+fn scroll_brightness(e: &ScrollEvent, cx: &mut App) {
+    let dy = match e.delta {
+        ScrollDelta::Lines(lines) => lines.y,
+        ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / super::audio::SCROLL_PX_PER_LINE,
+    };
+    if dy.abs() > BAR_SCROLL_DEAD_ZONE
+        && let Some(level) = crate::osd::brightness_level(cx)
+    {
+        let next = level + dy.signum() * crate::osd::DEFAULT_STEP_PERCENT / PERCENT;
+        let _ = crate::osd::set_brightness(next, cx);
+    }
+}
+
 /// A small bar chip so brightness is reachable without opening the sidebar.
 /// The sun turns accent-coloured while part of the dimming is software-based.
 fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
@@ -311,11 +329,15 @@ fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
     let soft = crate::soft_brightness::software(cx);
     let ink = if soft { palette.primary } else { palette.on_surface };
     div()
+        .id("quick-settings-brightness")
         .flex()
         .items_center()
         .gap(px(BAR_GAP_PX))
         .child(crate::icons::icon("sun", BAR_ICON_PX, ink))
         .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface.hsla()).child(brightness_chip_text(level)))
+        // Match the volume chip: a wheel notch moves brightness by the
+        // standard brightness-key increment without opening the sidebar.
+        .on_scroll(|e: &ScrollEvent, _, cx| scroll_brightness(e, cx))
         .into_any_element()
 }
 

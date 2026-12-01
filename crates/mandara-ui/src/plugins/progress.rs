@@ -18,8 +18,8 @@
 //!
 //! Settings (`[plugins.settings.progress]`): `notify` (post a desktop
 //! notification when a task finishes or fails, default on), and
-//! `show_when_idle` (draw a quiet ring in the bar when no task is active,
-//! default off).
+//! `show_when_idle` (draw a quiet light in the bar when no task is active,
+//! default on).
 //!
 //! Commands: `progress start <id> [label…]`, `progress set <id> <value>
 //! [label…]` (`40`, `40%` or `3/10`), `progress touch <id> [label…]` (refresh
@@ -462,7 +462,7 @@ fn light_look_from(config: &ShellConfig) -> (LightLook, bool) {
             max_alpha,
             idle_alpha: num("light_idle_alpha", LIGHT_IDLE_ALPHA_DEFAULT, LIGHT_ALPHA_RANGE),
         },
-        p.setting(ID, "show_when_idle", false),
+        p.setting(ID, "show_when_idle", true),
     )
 }
 
@@ -619,9 +619,8 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
             chip.child(running_light(color, LightMode::Solid, &look)).into_any_element()
         }
         Show::Nothing => {
-            // Default off: leave the pill empty so existing installs don't
-            // suddenly get a permanent chip. When on, the dim light row keeps
-            // the same vocabulary as running / done / failed.
+            // Core work feedback stays resident by default. The dim light row
+            // keeps the same vocabulary as running / done / failed.
             if show_when_idle {
                 chip.child(running_light(readable(palette.on_surface, palette), LightMode::Idle, &look)).into_any_element()
             } else {
@@ -803,9 +802,9 @@ mod tests {
     }
 
     #[test]
-    fn show_when_idle_defaults_off() {
+    fn show_when_idle_defaults_on() {
         let cfg = mandara_config::ShellConfig::default();
-        assert!(!cfg.plugins.setting(ID, "show_when_idle", false));
+        assert!(cfg.plugins.setting(ID, "show_when_idle", true));
     }
 
     /// The cached look must carry every setting, including the idle toggle,
@@ -822,7 +821,7 @@ mod tests {
         assert_eq!(look.min_alpha, LIGHT_MIN_ALPHA_DEFAULT as f32);
         assert_eq!(look.max_alpha, LIGHT_MAX_ALPHA_DEFAULT as f32);
         assert_eq!(look.idle_alpha, LIGHT_IDLE_ALPHA_DEFAULT as f32);
-        assert!(!show_when_idle);
+        assert!(show_when_idle);
     }
 
     /// Indeterminate rows are exactly the cached rows with no fraction; this

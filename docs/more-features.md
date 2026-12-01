@@ -295,7 +295,8 @@ The rest of what's built in.
   panels with submenus, check and radio items. Left-click activates,
   middle-click is the secondary action, the wheel scrolls.
 - **Brightness**: a slider in the sidebar's quick settings (also available as
-  a sun-and-percentage chip if you add *Quick settings* to your bar items).
+  a sun-and-percentage chip if you add *Quick settings* to your bar items;
+  scroll it to adjust brightness).
   The laptop brightness keys work out of the box (`mandara msg brightness up|down`
   through logind, no root needed; a key your compositor config already
   binds is left alone). External monitors follow over DDC/CI. With software
