@@ -691,6 +691,9 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
     match setting.path {
         "/lock/clock_style" if setting.control.has_value() && cfg.lock.design != mandara_config::desktop::LockDesign::Mandara => Some(tk("This design sets its own clock layout.")),
         "/lock/show_avatar" if cfg.lock.design == mandara_config::desktop::LockDesign::Meridian => Some(tk("Meridian has no profile picture.")),
+        "/lock/password_shape_ms" if cfg.lock.password_symbols != mandara_config::desktop::PasswordSymbols::ShapesToDots => Some(tk("Applies when password symbols morph from shapes into dots.")),
+        "/lock/field_style" if cfg.lock.design == mandara_config::desktop::LockDesign::Meridian => Some(tk("Meridian draws a hairline underline instead of a box.")),
+        "/lock/avatar_shape" if matches!(cfg.lock.design, mandara_config::desktop::LockDesign::Meridian | mandara_config::desktop::LockDesign::MaterialYou) => Some(tk("This design uses its own avatar silhouette.")),
         "/edges/launcher_bottom" if cfg.dock_enabled() => Some(tk("Click only while the dock is on")),
         "/notifications/joined" => alert_settings::joined_locked(cfg),
         "/session_menu/position" if cfg.session_menu.style == mandara_config::power::SessionMenuStyle::Grid => Some(tk("The grid always opens in the middle")),
@@ -1429,16 +1432,27 @@ mod tests {
 
     #[test]
     fn preset_owned_lock_settings_explain_their_limits_and_leave_preview_available() {
+        use mandara_config::desktop::{LockDesign, PasswordSymbols};
         let clock = by_path("/lock/clock_style").unwrap();
         let avatar = by_path("/lock/show_avatar").unwrap();
+        let field_style = by_path("/lock/field_style").unwrap();
+        let avatar_shape = by_path("/lock/avatar_shape").unwrap();
+        let hold = by_path("/lock/password_shape_ms").unwrap();
         let preview = settings().iter().find(|setting| setting.path == "/lock/clock_style" && matches!(setting.control, Control::Command { .. })).unwrap();
-        for design in mandara_config::desktop::LockDesign::ALL {
+        for design in LockDesign::ALL {
             let mut cfg = ShellConfig::default();
             cfg.lock.design = design;
-            assert_eq!(locked(clock, &cfg).is_some(), design != mandara_config::desktop::LockDesign::Mandara);
-            assert_eq!(locked(avatar, &cfg).is_some(), design == mandara_config::desktop::LockDesign::Meridian);
+            assert_eq!(locked(clock, &cfg).is_some(), design != LockDesign::Mandara);
+            assert_eq!(locked(avatar, &cfg).is_some(), design == LockDesign::Meridian);
+            assert_eq!(locked(field_style, &cfg).is_some(), design == LockDesign::Meridian);
+            assert_eq!(locked(avatar_shape, &cfg).is_some(), matches!(design, LockDesign::Meridian | LockDesign::MaterialYou));
             assert!(locked(preview, &cfg).is_none());
         }
+        let mut cfg = ShellConfig::default();
+        cfg.lock.password_symbols = PasswordSymbols::ShapesToDots;
+        assert!(locked(hold, &cfg).is_none());
+        cfg.lock.password_symbols = PasswordSymbols::Dots;
+        assert!(locked(hold, &cfg).is_some());
     }
 
     #[test]

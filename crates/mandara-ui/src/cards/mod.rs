@@ -47,19 +47,32 @@ const IGNORE_ZONES: f32 = -1.0;
 /// region, so it never catches clicks).
 pub const SHADOW_PAD_PX: f32 = 14.0;
 
-/// What a visible card needs from the media state.
+/// What a visible card needs from the media & audio state.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct MediaPresence {
     /// A player is loaded (playing or paused).
     pub active: bool,
     pub playing: bool,
+    /// At least one unmuted non-MPRIS playback stream (e.g. a Steam game or
+    /// browser tab) is actively outputting sound.
+    pub audio: bool,
 }
 
 impl MediaPresence {
     pub fn of(cx: &App) -> Self {
         let hub = crate::hub::hub(cx);
-        let m = hub.read(cx).media.as_ref();
-        Self { active: m.is_some_and(|m| m.status != PlaybackStatus::Stopped), playing: m.is_some_and(|m| m.status == PlaybackStatus::Playing) }
+        let h = hub.read(cx);
+        let m = h.media.as_ref();
+        Self {
+            active: m.is_some_and(|m| m.status != PlaybackStatus::Stopped),
+            playing: m.is_some_and(|m| m.status == PlaybackStatus::Playing),
+            audio: h.audio.playback_active && !h.audio.all_muted,
+        }
+    }
+
+    /// True whenever an MPRIS player OR another desktop sound stream is active.
+    pub fn audio_playing(self) -> bool {
+        self.playing || self.audio
     }
 }
 
@@ -69,21 +82,21 @@ pub struct MediaClock {
     pub seen: MediaPresence,
     /// No active player since then.
     pub inactive_since: Option<Instant>,
-    /// Not playing since then.
+    /// Neither media nor audio playing since then.
     pub quiet_since: Option<Instant>,
 }
 
 impl MediaClock {
-    /// Follows `now_state` (call on every media change).
+    /// Follows `now_state` (call on every media or audio change).
     pub fn observe(&mut self, state: MediaPresence, now: Instant) {
         if state.active {
             self.inactive_since = None;
-        } else if self.inactive_since.is_none() {
+        } else if self.seen.active && self.inactive_since.is_none() {
             self.inactive_since = Some(now);
         }
-        if state.playing {
+        if state.audio_playing() {
             self.quiet_since = None;
-        } else if self.quiet_since.is_none() {
+        } else if self.seen.audio_playing() && self.quiet_since.is_none() {
             self.quiet_since = Some(now);
         }
         self.seen = state;
@@ -107,7 +120,7 @@ pub fn visible(card: &str, widget: &DesktopWidget, clock: &MediaClock, cfg: &She
             within(clock.inactive_since, opts.grace())
         }
         WAVE | FRAMED_BARS | MIRRORED_BARS => {
-            if !clock.seen.playing && clock.quiet_since.is_none() {
+            if !clock.seen.audio_playing() && clock.quiet_since.is_none() {
                 return (false, None);
             }
             within(clock.quiet_since, cfg.visualizers.silence())
@@ -526,7 +539,7 @@ mod tests {
         let (want, _) = plan(&cfg, &outs, &MediaClock::default(), false, t0);
         assert_eq!(want.iter().map(|(k, _)| k.card.as_str()).collect::<Vec<_>>(), [CALENDAR]);
         // Playing: all three.
-        clock.observe(MediaPresence { active: true, playing: true }, t0);
+        clock.observe(MediaPresence { active: true, playing: true, audio: false }, t0);
         let (want, _) = plan(&cfg, &outs, &clock, false, t0);
         assert_eq!(want.len(), 3);
         // Stopped: both media cards linger, the visualizer for the silence
@@ -544,10 +557,25 @@ mod tests {
     }
 
     #[test]
+    fn game_or_browser_audio_opens_visualizers_without_mpris() {
+        let cfg = cfg_with(&[(NOW_PLAYING, Anchor::BottomLeft), (WAVE, Anchor::Bottom), (FRAMED_BARS, Anchor::BottomRight)]);
+        let outs = [out("DP-1", 2560, 1440)];
+        let t0 = Instant::now();
+        let mut clock = MediaClock::default();
+        clock.observe(MediaPresence { active: false, playing: false, audio: true }, t0);
+        let (want, _) = plan(&cfg, &outs, &clock, false, t0);
+        assert_eq!(want.iter().map(|(k, _)| k.card.as_str()).collect::<Vec<_>>(), [WAVE, FRAMED_BARS]);
+        let t1 = t0 + Duration::from_secs(1);
+        clock.observe(MediaPresence::default(), t1);
+        let (want, _) = plan(&cfg, &outs, &clock, false, t1 + cfg.visualizers.silence() + Duration::from_millis(1));
+        assert!(want.is_empty());
+    }
+
+    #[test]
     fn surfaces_are_sized_to_the_card_never_the_output() {
         let cfg = cfg_with(&[(NOW_PLAYING, Anchor::BottomLeft), (FRAMED_BARS, Anchor::BottomRight), (WAVE, Anchor::Bottom), (CALENDAR, Anchor::TopRight)]);
         let mut clock = MediaClock::default();
-        clock.observe(MediaPresence { active: true, playing: true }, Instant::now());
+        clock.observe(MediaPresence { active: true, playing: true, audio: false }, Instant::now());
         let (want, _) = plan(&cfg, &[out("DP-1", 2560, 1440)], &clock, false, Instant::now());
         for (k, _) in &want {
             let (w, h) = (k.rect.2, k.rect.3);

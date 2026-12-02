@@ -114,10 +114,13 @@ fn run(events: &async_channel::Sender<Event>, shared: Arc<Mutex<Shared>>, contro
                     let limit = read_limit_for_mime(mime, &policy);
                     read(offer.receive(mime).ok()?, READ_TIMEOUT, limit)
                 }) {
+                    let has_blob = matches!(entry.content, crate::clipboard::ClipContent::Image { .. } | crate::clipboard::ClipContent::TextFile { .. });
                     if events.send_blocking(Event::Entry(entry)).is_err() {
                         break;
                     }
-                    pin.release_into_queue();
+                    if has_blob {
+                        pin.release_into_queue();
+                    }
                 }
             }
             ClipboardEvent::Cleared { .. } => if events.send_blocking(Event::Cleared).is_err() { break; },

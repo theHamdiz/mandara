@@ -265,7 +265,7 @@ fn wake_after(scene: &widgets::WidgetScene, monitor: bool, sampled_at: Option<In
     }
     // Animation and spectrum only while this output's desktop is visible.
     if desktop_seen
-        && ((scene.any_visualizer() && scene.music) || scene.items.iter().any(|w| matches!(w.kind, WidgetKind::Pet(_) | WidgetKind::Bubbles(_))))
+        && ((scene.any_visualizer() && scene.active_audio()) || scene.items.iter().any(|w| matches!(w.kind, WidgetKind::Pet(_) | WidgetKind::Bubbles(_))))
     {
         push(&mut soon, ANIM_FRAME);
     }

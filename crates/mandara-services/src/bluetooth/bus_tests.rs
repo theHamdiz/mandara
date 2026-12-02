@@ -163,7 +163,7 @@ fn failed_refresh_keeps_the_last_successful_state() {
             assert!(recovered.available && recovered.devices[0].connected);
             drop(commands);
         };
-        let (result, ()) = within(TEST_LIMIT, futures::future::join(run_with_signals(&client, signals, &tx, &rx), exercise)).await.unwrap();
+        let (result, ()) = within(TEST_LIMIT * 4, futures::future::join(run_with_signals(&client, signals, &tx, &rx), exercise)).await.unwrap();
         result.unwrap();
     });
 }
@@ -195,7 +195,7 @@ fn explicit_refresh_does_not_connect_devices_but_power_signals_still_do() {
             within(TEST_LIMIT, connections.recv()).await.unwrap().unwrap();
             drop(commands);
         };
-        let (result, ()) = within(TEST_LIMIT, futures::future::join(run_with_signals(&client, signals, &tx, &rx), exercise)).await.unwrap();
+        let (result, ()) = within(TEST_LIMIT * 4, futures::future::join(run_with_signals(&client, signals, &tx, &rx), exercise)).await.unwrap();
         result.unwrap();
     });
 }

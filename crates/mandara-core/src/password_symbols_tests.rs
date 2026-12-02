@@ -215,3 +215,43 @@ fn svgs_are_shared_and_well_formed() {
     }
     assert_eq!(Symbol::from_asset_path("icons/circle.svg"), None);
 }
+
+#[test]
+fn distinct_shapes_never_pick_circle_or_repeat_neighbours() {
+    for seed in [1u64, 7, 42, 0xCAFE_BABE, seed_from_clock()] {
+        let seq: Vec<Symbol> = (0..180).map(|i| distinct_symbol_at(seed, i)).collect();
+        assert!(!seq.contains(&Symbol::Circle));
+        for w in seq.windows(2) {
+            assert_ne!(w[0], w[1], "seed {seed}");
+        }
+        let n = Symbol::NON_CIRCLE.len();
+        for run in seq.chunks_exact(n) {
+            for s in Symbol::NON_CIRCLE {
+                assert!(run.contains(&s));
+            }
+        }
+    }
+}
+
+#[test]
+fn shape_to_dot_morph_holds_morphs_smoothly_and_snaps_under_reduced_motion() {
+    let hold = Duration::from_millis(500);
+    // Reduced motion settles to a crisp dot immediately.
+    assert_eq!(morph_state(Duration::ZERO, hold, false), (1.0, 1.0, 1.0));
+    // During hold, shape stays un-morphed while spring pop runs.
+    assert_eq!(morph_state(Duration::from_millis(200), hold, true).0, 0.0);
+    assert_eq!(morph_state(hold, hold, true), (0.0, 1.0, 1.0));
+    // Midway through MORPH, morph_t is ~0.5 and stays valid.
+    let mid = morph_state(hold + MORPH / 2, hold, true);
+    assert!((mid.0 - 0.5).abs() < 0.05, "mid morph_t {}", mid.0);
+    assert_eq!(morph_state(hold + MORPH, hold, true), (1.0, 1.0, 1.0));
+
+    // Zero-twist resampled rings stay well-formed across morph progress.
+    for s in Symbol::NON_CIRCLE {
+        let mid_path = morph_skia_path(s, 0.5).expect("morphed path");
+        let b = mid_path.bounds();
+        assert!(b.width() > 0.5 && b.height() > 0.5, "{s:?}: {b:?}");
+        let end_path = morph_skia_path(s, 1.0).expect("circle end");
+        assert!(end_path.bounds().width() > 0.9);
+    }
+}

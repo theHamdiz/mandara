@@ -207,6 +207,17 @@ impl BlobPin {
         self.paths.push(path.to_path_buf());
     }
 
+    fn unpin(&mut self, path: &Path) {
+        if let Some(pos) = self.paths.iter().position(|p| p == path) {
+            self.paths.swap_remove(pos);
+        }
+        if let Ok(mut s) = self.shared.lock()
+            && let Some(pos) = s.pending_blobs.iter().position(|p| p == path)
+        {
+            s.pending_blobs.swap_remove(pos);
+        }
+    }
+
     /// Leaves pinned paths in `Shared::pending_blobs` after `Event::Entry` is
     /// queued so the actor removes them once `entries` contains the entry.
     fn release_into_queue(mut self) {
@@ -562,11 +573,11 @@ fn store_large_text(dir: &Path, text: &str) -> ClipContent {
     store_large_text_pinned(dir, text, None)
 }
 
-fn store_large_text_pinned(dir: &Path, text: &str, pin: Option<&mut BlobPin>) -> ClipContent {
+fn store_large_text_pinned(dir: &Path, text: &str, mut pin: Option<&mut BlobPin>) -> ClipContent {
     let texts_dir = dir.join("texts");
     let file_name = format!("{:016x}.txt", hash(text.as_bytes()));
     let path = texts_dir.join(&file_name);
-    if let Some(pin) = pin {
+    if let Some(pin) = pin.as_deref_mut() {
         pin.pin(&path);
     }
     let already_complete = path.is_file() && std::fs::metadata(&path).is_ok_and(|meta| meta.len() == text.len() as u64);
@@ -575,6 +586,9 @@ fn store_large_text_pinned(dir: &Path, text: &str, pin: Option<&mut BlobPin>) ->
         let (preview, chars, lines) = inline_preview(text);
         ClipContent::TextFile { path, preview, bytes: text.len(), chars, lines }
     } else {
+        if let Some(pin) = pin {
+            pin.unpin(&path);
+        }
         ClipContent::Text { text: text.to_string() }
     }
 }
@@ -941,6 +955,10 @@ fn sweep_store_with_pending(dir: &Path, entries: &[ClipEntry], pending: &[PathBu
     let mut keep_images = std::collections::HashSet::new();
     let mut keep_thumbs = std::collections::HashSet::new();
     let mut keep_texts = std::collections::HashSet::new();
+    let mut keep_image_tmps = Vec::new();
+    let mut keep_thumb_tmps = Vec::new();
+    let mut keep_text_tmps = Vec::new();
+    let tmp_prefix = |name: &str| format!(".{name}.");
     for e in entries {
         match &e.content {
             ClipContent::Image { path, .. } => {
@@ -959,14 +977,23 @@ fn sweep_store_with_pending(dir: &Path, entries: &[ClipEntry], pending: &[PathBu
     for path in pending {
         keep_images.insert(path.clone());
         keep_texts.insert(path.clone());
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            let prefix = tmp_prefix(name);
+            keep_image_tmps.push(prefix.clone());
+            keep_text_tmps.push(prefix);
+        }
         if let Some((jpg, png)) = thumb_file_names(path) {
+            keep_thumb_tmps.push(tmp_prefix(&jpg));
+            keep_thumb_tmps.push(tmp_prefix(&png));
             keep_thumbs.insert(jpg);
             keep_thumbs.insert(png);
         }
     }
+    let is_pending_tmp = |name: &str, prefixes: &[String]| name.ends_with(".tmp") && prefixes.iter().any(|p| name.starts_with(p.as_str()));
     if let Ok(entries) = std::fs::read_dir(dir.join("images")) {
         for f in entries.flatten() {
-            if !keep_images.contains(&f.path()) {
+            let name = f.file_name();
+            if !keep_images.contains(&f.path()) && !is_pending_tmp(&name.to_string_lossy(), &keep_image_tmps) {
                 let _ = std::fs::remove_file(f.path());
             }
         }
@@ -974,14 +1001,16 @@ fn sweep_store_with_pending(dir: &Path, entries: &[ClipEntry], pending: &[PathBu
     if let Ok(entries) = std::fs::read_dir(dir.join("thumbs")) {
         for f in entries.flatten() {
             let name = f.file_name();
-            if !keep_thumbs.contains(&*name.to_string_lossy()) {
+            let s = name.to_string_lossy();
+            if !keep_thumbs.contains(&*s) && !is_pending_tmp(&s, &keep_thumb_tmps) {
                 let _ = std::fs::remove_file(f.path());
             }
         }
     }
     if let Ok(entries) = std::fs::read_dir(dir.join("texts")) {
         for f in entries.flatten() {
-            if !keep_texts.contains(&f.path()) {
+            let name = f.file_name();
+            if !keep_texts.contains(&f.path()) && !is_pending_tmp(&name.to_string_lossy(), &keep_text_tmps) {
                 let _ = std::fs::remove_file(f.path());
             }
         }
@@ -1410,8 +1439,8 @@ async fn persist_history(entries: &Arc<Vec<ClipEntry>>, shared: &Arc<Mutex<Share
     crate::runtime::unblock(move || {
         let ok = if persist { save(&store_dir(), &snapshot) } else { forget_disk() };
         if ok {
-            let pending = shared.lock().map(|s| s.pending_blobs.clone()).unwrap_or_default();
-            sweep_store_with_pending(&store_dir(), &snapshot, &pending);
+            let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+            sweep_store_with_pending(&store_dir(), &snapshot, &guard.pending_blobs);
         }
         ok
     })
@@ -1864,6 +1893,31 @@ mod tests {
         let ClipContent::Image { path: img_path, .. } = &img_entry.content else { panic!("expected Image") };
         let thumb_path = ensure_disk_thumb_in(&dir.path().join("thumbs"), img_path, None).unwrap();
         assert!(text_path.is_file() && img_path.is_file() && thumb_path.is_file());
+
+        // In-flight `.tmp` staging files belonging to pinned captures survive concurrent sweeps,
+        // while orphaned `.tmp` files from unrelated/crashed writes are removed.
+        let pending_img_tmp = dir.path().join("images").join(format!(".{}.123.0.tmp", img_path.file_name().unwrap().to_string_lossy()));
+        let (jpg_thumb, _) = thumb_file_names(img_path).unwrap();
+        let pending_thumb_tmp = dir.path().join("thumbs").join(format!(".{jpg_thumb}.123.1.tmp"));
+        let pending_text_tmp = dir.path().join("texts").join(format!(".{}.123.2.tmp", text_path.file_name().unwrap().to_string_lossy()));
+        let orphan_img_tmp = dir.path().join("images/.stale.png.999.0.tmp");
+        let orphan_thumb_tmp = dir.path().join("thumbs/.stale.png.jpg.999.1.tmp");
+        let orphan_text_tmp = dir.path().join("texts/.stale.txt.999.2.tmp");
+        for p in [&pending_img_tmp, &pending_thumb_tmp, &pending_text_tmp, &orphan_img_tmp, &orphan_thumb_tmp, &orphan_text_tmp] {
+            std::fs::write(p, b"tmp").unwrap();
+        }
+        sweep_store_with_pending(dir.path(), &[], &pending);
+        assert!(pending_img_tmp.is_file() && pending_thumb_tmp.is_file() && pending_text_tmp.is_file());
+        assert!(!orphan_img_tmp.exists() && !orphan_thumb_tmp.exists() && !orphan_text_tmp.exists());
+
+        // When `store_large_text_pinned` falls back to inline `Text` on write failure, it unpins the failed path.
+        let blocked = tempfile::tempdir().unwrap();
+        std::fs::write(blocked.path().join("texts"), b"not a dir").unwrap();
+        let mut fail_pin = BlobPin::new(shared.clone());
+        let fallback = store_large_text_pinned(blocked.path(), &big, Some(&mut fail_pin));
+        assert!(matches!(fallback, ClipContent::Text { .. }));
+        assert_eq!(shared.lock().unwrap().pending_blobs.len(), 2, "failed spill write must not leak pending pin");
+        drop(fail_pin);
 
         // Once unpinned and absent from entries, sweep cleans them.
         sweep_store_with_pending(dir.path(), &[], &[]);

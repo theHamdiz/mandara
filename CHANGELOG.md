@@ -6,7 +6,26 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Fix zero panel close-delay freezes, Esc closing the snipping tool, Arabic font syncing, Stash reliability, and Clipboard memory usage.
+Customize the lock screen with morphing password symbols, bring Steam games and non-MPRIS audio to every visualizer, and fix zero panel close-delay freezes, Esc closing the snipping tool, Arabic font syncing, Stash reliability, and Clipboard memory usage.
+
+### New
+
+- **Audio visualizers follow Steam games and non-MPRIS audio.** Any unmuted
+  audio stream playing on a live PipeWire / PulseAudio sink (including Steam
+  games and apps that do not expose MPRIS) now activates the desktop audio
+  visualizers, clock audio ring, and the Media panel's **Live audio**
+  spectrum, and automatically follows the active playback sink even when a
+  game sends sound directly to another output device.
+- **Morphing password symbols and lock-screen customization.** Typed password
+  characters now default to popping in as distinct shapes before morphing
+  smoothly into dots (`lock.password_symbols = "shapes-to-dots"`, configurable
+  hold time via `lock.password_shape_ms`), alongside `shapes` and `dots`.
+  Studio → Login & Lock Screens → Lock also adds `lock.clock_scale`,
+  `lock.clock_color` (`surface`, `accent`, `gradient`, `dim`),
+  `lock.vignette`, `lock.field_style` (`glass`, `solid`, `outlined`,
+  `underline`), `lock.field_width`, `lock.avatar_shape` (`circle`, `squircle`,
+  `rounded-square`, `scalloped`), custom `lock.greeting` (supporting
+  `{user}`), and custom `lock.prompt_text`.
 
 ### Fixed
 

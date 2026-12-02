@@ -121,13 +121,26 @@ changes; an empty collection starts no painter or weather service.
 - **Password symbols**: on both screens each typed character appears as
   one of ten small soft shapes after Material 3's expressive shape set
   (circle, rounded square, triangle, diamond, pentagon, arch, semicircle,
-  oval, scalloped cookie and four-leaf clover). A shape depends only on the
-  character's position and a random seed renewed with each attempt, never
-  on the character, and neighbours never match. Symbols start at the
-  field's start edge (the right edge in right-to-left languages) and keep
-  their places while you type or delete; a full field scrolls by one so
-  the newest stays visible. Choose plain dots in Studio → Login & Lock Screens → Lock →
-  **Password symbols** (`lock.password_symbols = "dots"`) or Studio → Login & Lock Screens → Login → **Hide typing as**. Reduced motion skips the pop and fade.
+  oval, scalloped cookie and four-leaf clover). On the lock screen the
+  default (`lock.password_symbols = "shapes-to-dots"`) pops each character
+  in as a random shape, holds it briefly (`lock.password_shape_ms`), and
+  morphs it smoothly into a dot; you can also keep permanent shapes
+  (`"shapes"`) or plain dots (`"dots"`) in Studio → Login & Lock Screens → Lock →
+  **Password symbols** (or on the login screen via **Hide typing as**).
+  A shape depends only on the character's position and a random seed renewed
+  with each attempt, never on the character, and neighbours never match.
+  Symbols start at the field's start edge (the right edge in right-to-left
+  languages) and keep their places while you type or delete; a full field
+  scrolls by one so the newest stays visible. Reduced motion skips the pop,
+  morph and fade.
+- **Lock screen customization**: Studio → Login & Lock Screens → Lock lets
+  you tune clock size (`lock.clock_scale`) and tint (`lock.clock_color`:
+  theme text, accent, OKLCH accent gradient or muted), corner vignette
+  (`lock.vignette`), password field style (`lock.field_style`: glass pill,
+  solid pill, outlined or underline), width (`lock.field_width`) and
+  placeholder (`lock.prompt_text`), avatar silhouette (`lock.avatar_shape`:
+  circle, squircle, rounded square or scalloped) and a custom greeting
+  (`lock.greeting`, supporting `{user}` for your display name).
 
 <p align="center">
   <img src="screenshots/studio-login.webp" alt="Studio: the login screen designer with a live preview, the Try it buttons and the three Looks: Mandara, Midnight card and Material You" width="100%"/>

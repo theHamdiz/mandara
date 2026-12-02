@@ -243,7 +243,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 | Page | Settings |
 |---|---|
 | Login & Lock Screens → Login | the greeter's own designer (look, timings, backgrounds) |
-| Login & Lock Screens → Lock | **design** (`lock.design`: `mandara`, `midnight-card`, `material-you`, `ghostline`, `chrome-halo` or `meridian`), clock, background, blur, dim, what it shows, OLED care, **low-battery mark** (`lock.low_battery_percent`), **password symbols** (`lock.password_symbols`: shapes or dots) |
+| Login & Lock Screens → Lock | **design** (`lock.design`: `mandara`, `midnight-card`, `material-you`, `ghostline`, `chrome-halo` or `meridian`), clock (`lock.clock_style`, `lock.clock_scale`, `lock.clock_color`), background (`lock.background`, `lock.blur`, `lock.dim`, `lock.vignette`), password input (`lock.field_style`, `lock.field_width`, `lock.prompt_text`), **password symbols** (`lock.password_symbols`: `shapes-to-dots`, `shapes`, or `dots`; `lock.password_shape_ms` hold time), avatar & greeting (`lock.show_avatar`, `lock.avatar_shape`, `lock.greeting`), what it shows, OLED care, **low-battery mark** (`lock.low_battery_percent`) |
 | Privacy | indicators, ignored apps, camera poll (`privacy.*`) |
 | General → Security | polkit agent, keyring prompter, **password dialog width** (`general.auth_dialog_width`, 360–640 px, both the polkit and keyring-unlock dialogs) |
 
@@ -743,12 +743,14 @@ reserved edge, and right-to-left languages mirror the anchor.
 
 `[visualizers]` paces the three visualizers: `fps` (15–60, default 30 — a
 timer asks for the next frame, the display's refresh never drives them)
-and `silence_s` (1–60, default 5). They subscribe to the spectrum only
-while a player is *playing*; after `silence_s` of silence they drop the
-subscription and stop drawing (zero CPU); while the player still says it
-is playing a new track wakes them, and they listen again for 1 s every 30 s (a quiet intro); a
-quiet subscription is only checked four times a second, never drawn at
-the frame rate, and once playback stops their surface is destroyed after the same window.
+and `silence_s` (1–60, default 5). They subscribe to the spectrum while a
+player is *playing* or while any unmuted app or game sends audio to a live
+output sink; after `silence_s` of silence they drop the subscription and
+stop drawing (zero CPU); while playback remains active a new sound or track
+wakes them, and they listen again for 1 s every 30 s (a quiet intro or
+game menu); a quiet subscription is only checked four times a second, never
+drawn at the frame rate, and once playback stops their surface is destroyed
+after the same window.
 
 ```toml
 [[desktop.widgets.items]]

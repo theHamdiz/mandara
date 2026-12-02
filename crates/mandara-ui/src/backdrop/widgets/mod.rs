@@ -83,6 +83,9 @@ const HIDDEN_BEHIND_COVERAGE: f32 = 0.6;
 const VIS_POLL: Duration = Duration::from_millis(250);
 /// Retry period of the spectrum subscription.
 const SPECTRUM_RETRY: Duration = Duration::from_secs(2);
+/// After a silence timeout while playback stays open (e.g. a paused game menu),
+/// re-check for live sound this often.
+const REPROBE_SILENCE: Duration = Duration::from_secs(30);
 /// Region around a widget sampled for its automatic ink, as a fraction of
 /// the box (centre ± half).
 const TONE_HALF: f32 = 0.5;
@@ -116,8 +119,10 @@ pub struct WidgetScene {
     pub weather: Option<(&'static str, String)>,
     /// Outputs where the desktop is visible; hidden widgets never schedule ticks.
     pub visible: Vec<String>,
-    /// A player is playing (filled only while a visualizer exists).
+    /// An MPRIS player is playing (filled only while a visualizer/pet exists).
     pub music: bool,
+    /// Any desktop sound stream (MPRIS, Steam game, browser) is active.
+    pub audio: bool,
     pub units: Units,
     pub h24: bool,
     pub rtl: bool,
@@ -505,6 +510,7 @@ impl Default for WidgetScene {
             weather: None,
             visible: Vec::new(),
             music: false,
+            audio: false,
             units: Units::default(),
             h24: true,
             rtl: false,
@@ -596,6 +602,11 @@ impl WidgetScene {
 
     pub fn any_visualizer(&self) -> bool {
         self.items.iter().any(|w| matches!(w.kind, WidgetKind::Visualizer(_)))
+    }
+
+    /// True whenever an MPRIS player OR any non-MPRIS audio stream is active.
+    pub fn active_audio(&self) -> bool {
+        self.music || self.audio
     }
 }
 
@@ -790,9 +801,11 @@ pub struct Shared {
     tap: Option<mandara_services::spectrum::Spectrum>,
     tap_tried: Option<Instant>,
     silent_since: Option<Instant>,
-    /// Stopped listening after the silence timeout (until music restarts).
+    /// Stopped listening after the silence timeout (until sound restarts or
+    /// the periodic reprobe fires).
     silenced: bool,
     music_was: bool,
+    reprobe_at: Option<Instant>,
 }
 
 impl Shared {
@@ -1241,7 +1254,7 @@ pub fn lay_out(w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, sampler
         WidgetKind::Palette(pw) => (identity::palette(pw, &scene.data.palette, &Lingo::of(&pw.locale, scene.rtl, None), k, &mut m), 0.0),
         WidgetKind::Pet(pw) => {
             let poked = scene.data.poked.get(&w.id).map(|at| now.timestamp_millis() - at).filter(|d| (0..fun::POKE_MS).contains(d));
-            (fun::pet(pw, now, poked, scene.music, k, &mut m), 0.0)
+            (fun::pet(pw, now, poked, scene.active_audio(), k, &mut m), 0.0)
         }
         WidgetKind::Bubbles(b) => (fun::bubbles(b, now, k), 0.0),
         WidgetKind::Photo(p) => (fun::photo(p, scene.data.pictures.get(&w.id), if p.folder.trim().is_empty() { "~/Pictures" } else { p.folder.trim() }, &Lingo::of(&Default::default(), scene.rtl, None), k, &mut m), 0.0),
@@ -1635,7 +1648,7 @@ pub fn sampler_wanted(scene: &WidgetScene, outputs: &[Vec<&str>]) -> Option<(sys
 /// Whether the visualizers should listen now. `silent_for` is how long the
 /// spectrum has been quiet while listening.
 pub fn should_listen(scene: &WidgetScene, outputs: &[Vec<&str>], silenced: bool) -> bool {
-    scene.music
+    scene.active_audio()
         && !silenced
         && scene.items.iter().any(|w| {
             matches!(w.kind, WidgetKind::Visualizer(_)) && outputs.iter().any(|names| {
@@ -1665,11 +1678,14 @@ pub fn step_services(shared: &mut Shared, scene: &WidgetScene, outputs: &[Vec<&s
         }
         None => shared.sampler = None,
     }
-    // Music starting again lifts a silence stop.
-    if scene.music && !shared.music_was {
+    let audio_active = scene.active_audio();
+    // Sound starting again (or the periodic reprobe while a game keeps an
+    // uncorked stream open after a pause) lifts a silence stop.
+    if audio_active && (!shared.music_was || shared.reprobe_at.is_some_and(|t| now >= t)) {
         shared.silenced = false;
+        shared.reprobe_at = None;
     }
-    shared.music_was = scene.music;
+    shared.music_was = audio_active;
     if should_listen(scene, outputs, shared.silenced) {
         if shared.tap.is_none() && shared.tap_tried.is_none_or(|t| now.saturating_duration_since(t) >= SPECTRUM_RETRY) {
             shared.tap_tried = Some(now);
@@ -1680,10 +1696,12 @@ pub fn step_services(shared: &mut Shared, scene: &WidgetScene, outputs: &[Vec<&s
             if tap.is_active() {
                 shared.silent_since = None;
             } else if now.saturating_duration_since(*shared.silent_since.get_or_insert(now)) >= silence_limit(scene) {
-                // Freeze: the planes keep their last frame; capture stops.
+                // Freeze: the planes keep their last frame; capture stops until
+                // playback restarts or REPROBE_SILENCE elapses.
                 shared.tap = None;
                 shared.silenced = true;
                 shared.silent_since = None;
+                shared.reprobe_at = Some(now + REPROBE_SILENCE);
             }
         }
     } else {
@@ -1800,7 +1818,7 @@ pub fn next_wake(ws: &OutWidgets, o_names: &[&str], scene: &WidgetScene, shared:
                             every.saturating_sub(at.saturating_duration_since(t))
                         }));
             }
-            WidgetKind::Visualizer(v) if visible && scene.music && !shared.silenced => {
+            WidgetKind::Visualizer(v) if visible && scene.active_audio() && !shared.silenced => {
                 if shared.tap.as_ref().is_some_and(|t| t.is_active()) {
                     let period = Duration::from_secs_f32(1.0 / v.fps() as f32);
                     let last = ws.states.get(i).and_then(|s| s.frame_at);
@@ -1810,6 +1828,11 @@ pub fn next_wake(ws: &OutWidgets, o_names: &[&str], scene: &WidgetScene, shared:
                 } else {
                     // Waiting for sound (or the silence timeout).
                     soon(VIS_POLL);
+                }
+            }
+            WidgetKind::Visualizer(_) if visible && scene.active_audio() && shared.silenced => {
+                if let Some(reprobe) = shared.reprobe_at {
+                    soon(reprobe.saturating_duration_since(at));
                 }
             }
             _ => {}
@@ -2159,6 +2182,23 @@ mod tests {
         step_services(&mut shared, &WidgetScene { music: false, ..s.clone() }, &outs, t0);
         step_services(&mut shared, &s, &outs, t0);
         assert!(!shared.silenced, "music restarting lifts the stop");
+    }
+
+    #[test]
+    fn visualizer_listens_for_non_mpris_game_audio_and_reprobes_after_silence() {
+        let outs = vec![vec!["DP-1"]];
+        let vis = DesktopWidget { kind: WidgetKind::Visualizer(PlaneVisualizer { silence_s: 2, ..Default::default() }), ..Default::default() };
+        let game_only = WidgetScene { music: false, audio: true, ..scene(vec![vis]) };
+        assert!(should_listen(&game_only, &outs, false));
+        let mut shared = Shared::default();
+        let t0 = Instant::now();
+        shared.silenced = true;
+        shared.music_was = true;
+        shared.reprobe_at = Some(t0 + REPROBE_SILENCE);
+        let wake = next_wake(&OutWidgets::default(), &["DP-1"], &game_only, &shared, Local::now(), t0);
+        assert_eq!(wake, Some(REPROBE_SILENCE));
+        step_services(&mut shared, &game_only, &outs, t0 + REPROBE_SILENCE);
+        assert!(!shared.silenced, "reprobe wakes after silence when game stays open");
     }
 
     #[test]

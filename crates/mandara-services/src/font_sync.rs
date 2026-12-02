@@ -518,13 +518,21 @@ pub fn apply(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &
     };
     let off: Vec<String> = record.before.iter().map(|b| b.group.clone()).filter(|g| !keep(g)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     if !off.is_empty() {
-        let partial = restore_groups_inner(env, gsettings, &mut record, Some(&off))?;
-        report.changed.extend(partial.changed);
-        report.kept.extend(partial.kept);
-        // Selective restore may clear `families` when that group held the
-        // last entry — re-assert ownership metadata for the targets we keep.
-        record.families = Some(families.clone());
-        checkpoint(env, &record)?;
+        match restore_groups_inner(env, gsettings, &mut record, Some(&off)) {
+            Ok(partial) => {
+                report.changed.extend(partial.changed);
+                report.kept.extend(partial.kept);
+                // Selective restore may clear `families` when that group held the
+                // last entry — re-assert ownership metadata for the targets we keep.
+                record.families = Some(families.clone());
+                checkpoint(env, &record)?;
+            }
+            Err(err) => {
+                record.families = Some(families.clone());
+                let _ = persist_record(env, &record);
+                return Err(err);
+            }
+        }
     }
 
     let mut errors: Vec<String> = Vec::new();
@@ -1358,5 +1366,32 @@ mod tests {
         env.flatpak_apps = Some(flatpak);
         restore(&env, &gs).unwrap();
         assert!(!fp_conf.exists(), "once root returns, restore removes the drop-in cleanly");
+    }
+
+    #[test]
+    fn selective_restore_in_apply_persists_partial_progress_on_error() {
+        let root = tempfile::tempdir().unwrap();
+        let flatpak = root.path().join("var-app");
+        std::fs::create_dir_all(flatpak.join("app.example.App/config")).unwrap();
+        let mut env = ApplyEnv::under(root.path());
+        env.flatpak_apps = Some(flatpak.clone());
+        let gs = FakeGs::default();
+        let targets = Targets { fontconfig: true, gtk: true, qt: false, kde: false, browsers: false };
+        apply(&families(), targets, &env, &gs).unwrap();
+        let fp_conf = flatpak.join("app.example.App/config").join(FONTCONFIG_REL);
+        let user_conf = env.config.join(FONTCONFIG_REL);
+        assert!(fp_conf.exists() && user_conf.exists());
+
+        // Turn off fontconfig while its flatpak root is gone: the local user drop-in restores,
+        // flatpak fails, and the saved record must keep only the unresolved entries plus GTK.
+        env.flatpak_apps = None;
+        let next_targets = Targets { fontconfig: false, gtk: true, qt: false, kde: false, browsers: false };
+        let err = apply(&families(), next_targets, &env, &gs).expect_err("unresolved flatpak must abort apply");
+        assert!(err.contains("flatpak:app.example.App"), "unexpected error: {err}");
+        assert!(!user_conf.exists(), "user drop-in restored and dropped from record");
+        let rec = load(&env.record).unwrap().expect("record preserved");
+        assert!(rec.before.iter().any(|b| b.target == "flatpak:app.example.App"), "unresolved flatpak kept");
+        assert!(rec.before.iter().all(|b| b.target == "flatpak:app.example.App" || b.group == "gtk"), "resolved fontconfig entry removed: {:?}", rec.before);
+        assert!(rec.families.is_some(), "ownership families kept for retry");
     }
 }

@@ -756,6 +756,16 @@ pub(crate) fn music_playing(cx: &App) -> bool {
         .is_some_and(|g| g.0.read(cx).media.as_ref().is_some_and(|m| m.status == mandara_services::PlaybackStatus::Playing && !m.title.is_empty()))
 }
 
+/// Any audio is playing right now — either an MPRIS media track or an active
+/// desktop sound stream (Steam games, browsers, voices).
+pub(crate) fn audio_playing(cx: &App) -> bool {
+    music_playing(cx)
+        || cx.try_global::<crate::hub::GlobalHub>().is_some_and(|g| {
+            let h = g.0.read(cx);
+            h.audio.playback_active && !h.audio.all_muted
+        })
+}
+
 // ── Background surface ───────────────────────────────────────────────────
 
 /// Changes only when live wallpaper ownership changes.
@@ -875,6 +885,16 @@ impl WallpaperView {
         cx.observe(&config, |_, _, cx| cx.notify()).detach();
         let masks = crate::depth::masks(cx);
         cx.observe(&masks, |_, _, cx| cx.notify()).detach();
+        if let Some(hub) = cx.try_global::<crate::hub::GlobalHub>().map(|g| g.0.clone()) {
+            let mut seen = (music_playing(cx), audio_playing(cx));
+            cx.observe(&hub, move |_, _, cx| {
+                let next = (music_playing(cx), audio_playing(cx));
+                if next != std::mem::replace(&mut seen, next) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         let now = Instant::now();
         Self {
             config,
@@ -1037,8 +1057,8 @@ impl WallpaperView {
         self.monitor.as_deref().is_none_or(|m| desktop_visible(m, cx))
     }
 
-    fn music_playing(cx: &App) -> bool {
-        music_playing(cx)
+    fn audio_playing(cx: &App) -> bool {
+        audio_playing(cx)
     }
 
     /// Depth layer 2 for this frame (and the redraw it needs).
@@ -1074,8 +1094,8 @@ impl WallpaperView {
         } else {
             None
         };
-        // The ring listens only while music plays and the desktop shows.
-        let want = wc.audio_ring && Self::music_playing(cx) && self.desktop_visible(cx);
+        // The ring listens only while sound plays and the desktop shows.
+        let want = wc.audio_ring && Self::audio_playing(cx) && self.desktop_visible(cx);
         let bands = if tap_owned {
             bands.filter(|_| want)
         } else {
@@ -1145,9 +1165,9 @@ impl Render for WallpaperView {
             let spectrum = if show_clock || paint_widgets {
                 let want_vis = paint_widgets
                     && cfg.desktop.widgets.painted().any(|w| matches!(w.kind, mandara_config::desktop_widgets::WidgetKind::Visualizer(_)))
-                    && Self::music_playing(cx)
+                    && Self::audio_playing(cx)
                     && self.desktop_visible(cx);
-                let keep_ring = show_clock && cfg.wallpaper.audio_ring && Self::music_playing(cx) && self.desktop_visible(cx);
+                let keep_ring = show_clock && cfg.wallpaper.audio_ring && Self::audio_playing(cx) && self.desktop_visible(cx);
                 crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis || keep_ring, cx)
             } else {
                 None
@@ -1271,9 +1291,9 @@ impl Render for WallpaperView {
         // One SpectrumTap request per frame: the audio ring and painted
         // visualizers share it; a lone `false` would clear the other.
         let want_vis = cfg.desktop.widgets.painted().any(|w| matches!(w.kind, mandara_config::desktop_widgets::WidgetKind::Visualizer(_)))
-            && Self::music_playing(cx)
+            && Self::audio_playing(cx)
             && self.desktop_visible(cx);
-        let keep_ring = cfg.wallpaper.audio_ring && Self::music_playing(cx) && self.desktop_visible(cx);
+        let keep_ring = cfg.wallpaper.audio_ring && Self::audio_playing(cx) && self.desktop_visible(cx);
         let spectrum = crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis || keep_ring, cx);
         let bands = spectrum.map(|b| b.to_vec()).unwrap_or_default();
         let (clock_el, pill_el) = match clock.then(|| self.clock_layer(&cfg, spectrum, true, window, cx)) {

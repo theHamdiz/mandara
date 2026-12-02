@@ -127,7 +127,9 @@ The rest of what's built in.
 - **Synced lyrics** in the media panel from lrclib.net: karaoke glow in the
   album-art colors, Arabic lines right-to-left, cached offline. The panel
   keeps one size while lyrics load, are missing or fail, so its controls
-  never move under the pointer.
+  never move under the pointer. When non-MPRIS apps or Steam games play
+  unmuted audio without a media player, the panel also shows a **Live audio**
+  spectrum synced to the active output sink.
 - **Screenshot studio**: region, window, screen, or **All displays** in
   one image with monitor positions and different scales preserved. KWin
   uses its native ScreenShot2 service. Drag a corner or edge handle of a

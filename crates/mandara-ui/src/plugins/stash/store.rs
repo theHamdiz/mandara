@@ -33,6 +33,11 @@ pub fn shelf_dir(shelf: u64) -> PathBuf {
     root().join(shelf.to_string())
 }
 
+/// Extracts the numeric shelf id from a shelf folder path.
+pub fn shelf_id_from_dir(dir: &Path) -> Option<u64> {
+    dir.file_name().and_then(|n| n.to_str()).and_then(|s| s.parse::<u64>().ok())
+}
+
 /// Pre-scaled tile thumbnail cache (`$XDG_CACHE_HOME/mandara/stash/.thumbs/`).
 pub fn thumbs_root() -> PathBuf {
     root().join(".thumbs")
@@ -281,7 +286,12 @@ pub fn commit_relocation_cleanup(from_dir: &Path, sources: &[PathBuf], remove_di
 /// Folds any legacy multi-shelf entries in `state` into a single active shelf,
 /// staging blobs non-destructively and persisting `save_path` (when given) before
 /// deleting any source blob or directory.
+#[cfg(test)]
 pub fn consolidate_single_shelf_to(state: &mut StashState, save_path: Option<&Path>, root_dir: &Path) {
+    consolidate_single_shelf_with_seq(state, save_path, root_dir, None, None);
+}
+
+fn consolidate_single_shelf_with_seq(state: &mut StashState, save_path: Option<&Path>, root_dir: &Path, seq: Option<u64>, last_saved: Option<&AtomicU64>) {
     if state.shelves.len() <= 1 {
         return;
     }
@@ -329,6 +339,9 @@ pub fn consolidate_single_shelf_to(state: &mut StashState, save_path: Option<&Pa
             rollback_staged_destinations(&staged_destinations);
             state.shelves = original_shelves;
             return;
+        }
+        if let (Some(seq), Some(last_saved)) = (seq, last_saved) {
+            last_saved.store(seq, Ordering::Release);
         }
     }
     for (sec_dir, sources, remove_dir) in cleanups {
@@ -397,7 +410,10 @@ pub fn purge_stale_thumbs_in(thumbs_dir: &Path, live_items: &std::collections::H
 pub fn load() -> StashState {
     let _guard = STATE_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut state = load_from(&state_path());
-    consolidate_single_shelf_to(&mut state, Some(&state_path()), &root());
+    if state.shelves.len() > 1 {
+        let seq = next_save_seq();
+        consolidate_single_shelf_with_seq(&mut state, Some(&state_path()), &root(), Some(seq), Some(&LAST_SAVED_SEQ));
+    }
     state
 }
 
@@ -526,15 +542,13 @@ pub fn remove_blob(dir: &Path, blob: &str) {
     let _ = std::fs::remove_file(dir.join(blob));
 }
 
-/// What the cache holds and decides under `limit`: removes the folders of
-/// evicted closed shelves and of shelves the state no longer knows (keeping
-/// `protected` shelves—such as closed shelves mid-restore—intact).
-/// Returns the plan and the bytes the open shelves hold.
-pub fn enforce_limit(open: &[u64], closed: &[(u64, u64)], protected: &[u64], limit: u64) -> (Eviction, u64) {
-    enforce_limit_in(&root(), open, closed, protected, limit)
+/// Computes which closed shelves and orphaned on-disk folders are eligible for
+/// eviction under `limit` without deleting any folders yet.
+pub fn plan_eviction_scan(open: &[u64], closed: &[(u64, u64)], protected: &[u64], limit: u64) -> (Eviction, u64, Vec<u64>) {
+    plan_eviction_scan_in(&root(), open, closed, protected, limit)
 }
 
-fn enforce_limit_in(root: &Path, open: &[u64], closed: &[(u64, u64)], protected: &[u64], limit: u64) -> (Eviction, u64) {
+fn plan_eviction_scan_in(root: &Path, open: &[u64], closed: &[(u64, u64)], protected: &[u64], limit: u64) -> (Eviction, u64, Vec<u64>) {
     let open_bytes: u64 = open.iter().map(|id| dir_bytes(&root.join(id.to_string()))).sum();
     let closed_sizes: Vec<(u64, u64, u64)> = closed
         .iter()
@@ -542,18 +556,27 @@ fn enforce_limit_in(root: &Path, open: &[u64], closed: &[(u64, u64)], protected:
         .map(|(id, at)| (*id, dir_bytes(&root.join(id.to_string())), *at))
         .collect();
     let plan = model::plan_eviction(open_bytes, &closed_sizes, limit);
-    for id in &plan.evict {
-        let _ = std::fs::remove_dir_all(root.join(id.to_string()));
-    }
     // Folders of shelves that are gone for good (an emptied close whose
     // removal was interrupted, a hand-edited state).
+    let mut orphans = Vec::new();
     if let Ok(entries) = std::fs::read_dir(root) {
         for e in entries.flatten() {
             let Some(id) = e.file_name().to_str().and_then(|n| n.parse::<u64>().ok()) else { continue };
             if !open.contains(&id) && !closed.iter().any(|c| c.0 == id) && !protected.contains(&id) {
-                let _ = std::fs::remove_dir_all(root.join(id.to_string()));
+                orphans.push(id);
             }
         }
+    }
+    (plan, open_bytes, orphans)
+}
+
+/// Removes `evict` and orphan folders under `limit`, returning the eviction plan
+/// and open bytes (used by storage unit tests).
+#[cfg(test)]
+fn enforce_limit_in(root: &Path, open: &[u64], closed: &[(u64, u64)], protected: &[u64], limit: u64) -> (Eviction, u64) {
+    let (plan, open_bytes, orphans) = plan_eviction_scan_in(root, open, closed, protected, limit);
+    for id in plan.evict.iter().chain(&orphans) {
+        let _ = std::fs::remove_dir_all(root.join(id.to_string()));
     }
     (plan, open_bytes)
 }
@@ -834,5 +857,44 @@ mod tests {
         assert_eq!(plan.evict, [11]);
         assert!(restoring_dir.join("a.bin").is_file(), "protected restoring shelf folder preserved");
         assert!(!evictable_dir.exists(), "non-protected oldest closed shelf evicted");
+    }
+
+    #[test]
+    fn consolidation_advances_save_seq_and_plan_scan_is_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_file = dir.path().join("stash.json");
+        let root = dir.path().join("shelves");
+        let io_lock = Mutex::new(());
+        let last_saved = AtomicU64::new(0);
+
+        let mut state = StashState::default();
+        let a = state.take_id();
+        let b = state.take_id();
+        let item = state.take_id();
+        let mut sh_a = model::Shelf::new(a, 1, None, (0.0, 0.0), (320.0, 380.0), mandara_config::stash::ShelfView::List);
+        sh_a.minimized = false;
+        let mut sh_b = model::Shelf::new(b, 2, None, (0.0, 0.0), (320.0, 380.0), mandara_config::stash::ShelfView::List);
+        let b_dir = root.join(b.to_string());
+        let blob = write_blob(&b_dir, "keep", "txt", b"payload").unwrap();
+        sh_b.items.push(model::Item { id: item, added: 1, kind: model::ItemKind::Text { blob, preview: "payload".into(), chars: 7, html: None } });
+        state.shelves.push(sh_a);
+        state.shelves.push(sh_b);
+
+        // An older queued save (seq = 5) vs consolidation (seq = 6) must not overwrite consolidation.
+        consolidate_single_shelf_with_seq(&mut state, Some(&state_file), &root, Some(6), Some(&last_saved));
+        assert_eq!(last_saved.load(Ordering::Acquire), 6);
+        assert_eq!(state.shelves.len(), 1);
+        let consolidated_json = std::fs::read_to_string(&state_file).unwrap();
+        save_sequenced_into(&state_file, &io_lock, &last_saved, 5, "{\"stale\":true}", &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(&state_file).unwrap(), consolidated_json);
+
+        // `plan_eviction_scan_in` never deletes directories prematurely.
+        let closed_dir = root.join("99");
+        std::fs::create_dir_all(&closed_dir).unwrap();
+        std::fs::write(closed_dir.join("x.bin"), vec![7u8; 64]).unwrap();
+        let (plan, _, orphans) = plan_eviction_scan_in(&root, &[a], &[(99, 1)], &[], 1);
+        assert_eq!(plan.evict, [99]);
+        assert!(orphans.is_empty());
+        assert!(closed_dir.join("x.bin").is_file(), "scan phase must not delete directories yet");
     }
 }

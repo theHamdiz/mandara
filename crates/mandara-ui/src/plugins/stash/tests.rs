@@ -138,3 +138,30 @@ fn restoring_specific_shelf_minimizes_others_and_filters_icon_updates() {
     assert!(icons.contains_key(&item1));
     assert!(!icons.contains_key(&item2), "minimized shelf icon result dropped");
 }
+
+#[test]
+fn close_preserving_and_protected_ids_keep_restoring_and_inflight_shelves() {
+    let mut s = StashState::default();
+    let mut closed_ids = Vec::new();
+    for i in 0..=model::CLOSED_KEEP {
+        let id = s.take_id();
+        let item = s.take_id();
+        let mut sh = Shelf::new(id, i as u64, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
+        sh.items.push(Item { id: item, added: i as u64, kind: ItemKind::Url { url: format!("https://e.org/{i}"), title: None, icon: None } });
+        s.shelves.push(sh);
+        let protected = closed_ids.first().copied().into_iter().collect::<Vec<_>>();
+        let (_, gone) = s.close_preserving(id, false, i as u64 + 1, &protected).unwrap();
+        closed_ids.push(id);
+        if i == model::CLOSED_KEEP {
+            // Protected oldest closed shelf (`closed_ids[0]`) survived trim; next oldest (`closed_ids[1]`) was evicted instead.
+            assert_eq!(gone, vec![closed_ids[1]]);
+        }
+    }
+    assert!(s.closed.iter().any(|c| c.shelf.id == closed_ids[0]));
+
+    let mut rt = Stash::default();
+    rt.restoring_closed.push(11);
+    rt.pending_cleanups.push((PathBuf::from("/tmp/stash/22"), Vec::new(), true));
+    rt.in_flight_cleanups.push((PathBuf::from("/tmp/stash/33"), Vec::new(), true));
+    assert_eq!(protected_shelf_ids(&rt), vec![11, 22, 33]);
+}

@@ -119,13 +119,28 @@ pub fn glass_rim(pm: &mut PixmapMut<'_>, path: &Option<Path>, x: f32, y: f32, w:
     stroke(pm, path, &paint, width);
 }
 
+/// Paints an image pixmap scaled and clipped to `path` inside the square box `(x, y, side)`.
+pub fn image_in_path(pm: &mut PixmapMut<'_>, image: &tiny_skia::Pixmap, (x, y, side): (f32, f32, f32), path: &Option<Path>, opacity: f32) {
+    let scale = side / image.width().min(image.height()).max(1) as f32;
+    let tx = x + (side - image.width() as f32 * scale) / 2.0;
+    let ty = y + (side - image.height() as f32 * scale) / 2.0;
+    let p = Paint {
+        anti_alias: true,
+        shader: Pattern::new(
+            image.as_ref(),
+            SpreadMode::Pad,
+            FilterQuality::Bicubic,
+            opacity.clamp(0.0, 1.0),
+            Transform::from_row(scale, 0.0, 0.0, scale, tx, ty),
+        ),
+        ..Paint::default()
+    };
+    fill(pm, path, &p);
+}
+
 /// Paints an image pixmap scaled into a circle.
 pub fn image_circle(pm: &mut PixmapMut<'_>, image: &tiny_skia::Pixmap, cx: f32, cy: f32, r: f32, opacity: f32) {
-    let scale = (2.0 * r) / image.width().min(image.height()) as f32;
-    let tx = cx - image.width() as f32 * scale / 2.0;
-    let ty = cy - image.height() as f32 * scale / 2.0;
-    let p = Paint { anti_alias: true, shader: Pattern::new(image.as_ref(), SpreadMode::Pad, FilterQuality::Bicubic, opacity.clamp(0.0, 1.0), Transform::from_row(scale, 0.0, 0.0, scale, tx, ty)), ..Paint::default() };
-    fill(pm, &circle(cx, cy, r), &p);
+    image_in_path(pm, image, (cx - r, cy - r, 2.0 * r), &circle(cx, cy, r), opacity);
 }
 
 /// Paints an image covering the whole pixmap (center crop).
@@ -504,6 +519,75 @@ impl TextPainter {
         self.draw(pm, text, font, cx - w / 2.0, y, color, opacity);
         (w, h)
     }
+
+    /// Draws `text` with its top-left at `(x, y)` tinted by a perceptual
+    /// OKLCH gradient from `from` to `to` across its width.
+    #[expect(clippy::too_many_arguments, reason = "text position and two gradient stops")]
+    pub fn draw_gradient(&mut self, pm: &mut PixmapMut<'_>, text: &str, font: &Font<'_>, x: f32, y: f32, from: Color, to: Color, opacity: f32) -> (f32, f32) {
+        let (text_w, text_h) = self.measure(text, font);
+        if opacity <= 0.003 || text.is_empty() {
+            return (text_w, text_h);
+        }
+        const LUT_LEN: usize = 64;
+        let lut: [[u8; 4]; LUT_LEN] = std::array::from_fn(|i| from.mix(to, i as f32 / (LUT_LEN - 1) as f32).to_rgba8());
+        let base = cosmic_text::Color::rgba(255, 255, 255, 255);
+        let (ox, oy) = (x.round() as i32, y.round() as i32);
+        let (pw, ph) = (pm.width() as i32, pm.height() as i32);
+        let span = text_w.max(1.0);
+        let key = self.shape(text, font);
+        let Self { fonts, glyphs, shaped, .. } = self;
+        let Some(Shaped { buffer, .. }) = shaped.get_mut(&key) else {
+            return (text_w, text_h);
+        };
+        let data = pm.data_mut();
+        buffer.draw(fonts, glyphs, base, |gx, gy, w, h, c| {
+            composite_glyph_gradient(data, (pw, ph), (ox + gx, oy + gy, w, h), ox, span, &lut, c.a(), opacity);
+        });
+        (text_w, text_h)
+    }
+
+    /// Draws `text` horizontally centered on `cx` with an OKLCH gradient;
+    /// returns its size.
+    #[expect(clippy::too_many_arguments, reason = "centered text coordinates and two gradient stops")]
+    pub fn draw_centered_gradient(&mut self, pm: &mut PixmapMut<'_>, text: &str, font: &Font<'_>, cx: f32, y: f32, from: Color, to: Color, opacity: f32) -> (f32, f32) {
+        let (w, h) = self.measure(text, font);
+        self.draw_gradient(pm, text, font, cx - w / 2.0, y, from, to, opacity);
+        (w, h)
+    }
+}
+
+/// Composites a glyph bitmap using per-column OKLCH gradient stops.
+#[inline]
+#[expect(clippy::too_many_arguments, reason = "raster scanline coordinates, LUT and coverage")]
+fn composite_glyph_gradient(data: &mut [u8], (pw, ph): (i32, i32), (x, y, w, h): (i32, i32, u32, u32), origin_x: i32, span: f32, lut: &[[u8; 4]], coverage_a: u8, opacity: f32) {
+    let base_alpha = coverage_a as f32 / 255.0 * opacity;
+    if base_alpha <= 0.0 || lut.is_empty() {
+        return;
+    }
+    let last = (lut.len() - 1) as f32;
+    for xx in 0..w as i32 {
+        let px = x + xx;
+        if px < 0 || px >= pw {
+            continue;
+        }
+        let t = ((px - origin_x) as f32 / span).clamp(0.0, 1.0);
+        let rgba = lut[(t * last).round() as usize];
+        let alpha = base_alpha * (rgba[3] as f32 / 255.0);
+        let (sr, sg, sb) = (rgba[0] as f32 * alpha, rgba[1] as f32 * alpha, rgba[2] as f32 * alpha);
+        let inv = 1.0 - alpha;
+        for yy in 0..h as i32 {
+            let py = y + yy;
+            if py < 0 || py >= ph {
+                continue;
+            }
+            let i = ((py * pw + px) * 4) as usize;
+            let d = &mut data[i..i + 4];
+            d[0] = (sr + d[0] as f32 * inv).min(255.0) as u8;
+            d[1] = (sg + d[1] as f32 * inv).min(255.0) as u8;
+            d[2] = (sb + d[2] as f32 * inv).min(255.0) as u8;
+            d[3] = (alpha * 255.0 + d[3] as f32 * inv).round().min(255.0) as u8;
+        }
+    }
 }
 
 /// Composites cosmic-text coverage into the shared premultiplied canvas.
@@ -717,6 +801,20 @@ mod tests {
             painter.set_arabic_font(&second);
             assert_eq!(painter.fallbacks.first().map(String::as_str), Some(second.as_str()));
         }
+    }
+
+    #[test]
+    fn gradient_text_blends_across_width_and_clips_custom_avatar_shapes() {
+        let mut painter = TextPainter::new();
+        let mut pm = tiny_skia::Pixmap::new(160, 60).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(10, 10, 12, 255));
+        let font = Font { family: "Inter", size: 28.0, weight: 700, tabular: true, tracking: 0.0 };
+        let (w, h) = painter.draw_centered_gradient(&mut pm.as_mut(), "12:34", &font, 80.0, 12.0, Color::hex("#ff4444"), Color::hex("#4488ff"), 1.0);
+        assert!(w > 20.0 && h > 10.0);
+        // Left half leans warmer than right half.
+        let left_r: u32 = pm.pixels().iter().enumerate().filter(|(i, p)| i % 160 < 80 && p.red() > 40).map(|(_, p)| u32::from(p.red())).sum();
+        let right_b: u32 = pm.pixels().iter().enumerate().filter(|(i, p)| i % 160 >= 80 && p.blue() > 40).map(|(_, p)| u32::from(p.blue())).sum();
+        assert!(left_r > 0 && right_b > 0);
     }
 }
 

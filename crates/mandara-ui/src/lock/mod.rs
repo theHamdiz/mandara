@@ -774,6 +774,24 @@ impl LockScreen {
                     if extra > 0.0 {
                         m.fill_rect(rect, &paint::solid(palette.surface_dim, extra), tiny_skia::Transform::identity(), None);
                     }
+                    let vignette = self.look.cfg.vignette();
+                    if vignette > 0.001
+                        && let Some(shader) = tiny_skia::RadialGradient::new(
+                            tiny_skia::Point::from_xy(0.0, 0.0),
+                            tiny_skia::Point::from_xy(0.0, 0.0),
+                            1.0,
+                            vec![
+                                tiny_skia::GradientStop::new(0.0, tiny_skia::Color::TRANSPARENT),
+                                tiny_skia::GradientStop::new(0.45, tiny_skia::Color::TRANSPARENT),
+                                tiny_skia::GradientStop::new(1.0, paint::skia(Color::hex("#000000"), vignette * 0.72)),
+                            ],
+                            tiny_skia::SpreadMode::Pad,
+                            tiny_skia::Transform::from_row(fw * 0.56, 0.0, 0.0, fh * 0.56, fw / 2.0, fh / 2.0),
+                        )
+                    {
+                        let vp = tiny_skia::Paint { shader, ..Default::default() };
+                        m.fill_rect(rect, &vp, tiny_skia::Transform::identity(), None);
+                    }
                 }
                 // A faint primary bloom behind the clock.
                 paint::glow(&mut m, fw * 0.5, fh * 0.26, fw.min(fh) * 0.55, paint::skia(palette.primary_glow, 0.10));
@@ -916,7 +934,11 @@ impl LockApp for LockScreen {
             moving |= s.step(dt);
         }
         let animate = self.animate_symbols();
-        let popping = animate && (self.typed.last().is_some_and(|t| now.duration_since(*t) < symbols::POP) || self.fades.active(now, animate));
+        let symbol_window = match self.look.cfg.password_symbols {
+            mandara_config::desktop::PasswordSymbols::ShapesToDots => self.look.password_shape_hold() + symbols::MORPH,
+            _ => symbols::POP,
+        };
+        let popping = animate && (self.typed.last().is_some_and(|t| now.duration_since(*t) < symbol_window.max(symbols::POP)) || self.fades.active(now, animate));
         self.animating = moving || popping || self.phase == Phase::Checking;
         if !self.animating {
             self.clock.idle();
@@ -1002,7 +1024,7 @@ impl LockApp for LockScreen {
         }
         // One unit = a logical px on a 1080 px tall screen, in physical px.
         let unit = L::scale(logical_h) * s;
-        let clock_size = L::CLOCK_SIZE * unit * if self.look.compact() { COMPACT_CLOCK } else { 1.0 };
+        let clock_size = L::CLOCK_SIZE * unit * self.look.cfg.clock_scale() * if self.look.compact() { COMPACT_CLOCK } else { 1.0 };
         let (time, ampm) = self.time_strings();
         let stacked = self.look.stacked() && !self.look.custom_time;
         // The date sits over the clock, as on the login screen.
@@ -1015,8 +1037,8 @@ impl LockApp for LockScreen {
             let (hours, minutes) = time.split_once(':').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((time.clone(), String::new()));
             let (_, line_h) = self.text.measure(&hours, &clock_font);
             paint::glow(pm, cx, clock_y + line_h, line_h, paint::skia(p.primary_glow, 0.14 * alpha));
-            self.text.draw_centered(pm, &hours, &clock_font, cx, clock_y, p.on_surface, alpha);
-            self.text.draw_centered(pm, &minutes, &clock_font, cx, clock_y + line_h * STACK_LINE, p.primary, alpha);
+            self.draw_clock_text(pm, &hours, &clock_font, cx, clock_y, p.on_surface, alpha, false);
+            self.draw_clock_text(pm, &minutes, &clock_font, cx, clock_y + line_h * STACK_LINE, p.primary, alpha, true);
             let th = line_h * (1.0 + STACK_LINE);
             self.draw_info(pm, cx, clock_y + th * 0.98, alpha, s);
             if !info.focused {
@@ -1031,12 +1053,13 @@ impl LockApp for LockScreen {
             return;
         }
         let (tw, th) = self.text.measure(&time, &clock_font);
-        let ampm_font = Font { family: &self.fonts.ui, size: clock_size * 0.2, weight: 500, tabular: false, tracking: 0.06 };
+        let ui_font = self.fonts.ui.clone();
+        let ampm_font = Font { family: &ui_font, size: clock_size * 0.2, weight: 500, tabular: false, tracking: 0.06 };
         let ampm_w = ampm.as_ref().map(|a| self.text.measure(a, &ampm_font).0 + 10.0 * s).unwrap_or(0.0);
         let clock_x = cx - (tw + ampm_w) / 2.0;
         // Soft glow behind the digits.
         paint::glow(pm, cx, clock_y + th * 0.5, tw * 0.7, paint::skia(p.primary_glow, 0.14 * alpha));
-        self.text.draw(pm, &time, &clock_font, clock_x, clock_y, p.on_surface, alpha);
+        self.draw_clock_text_at(pm, &time, &clock_font, clock_x, clock_y, p.on_surface, alpha, false);
         if let Some(a) = &ampm {
             self.text.draw(pm, a, &ampm_font, clock_x + tw + 10.0 * s, clock_y + th * 0.62, p.on_surface_variant, alpha);
         }
@@ -1056,6 +1079,133 @@ impl LockApp for LockScreen {
 }
 
 impl LockScreen {
+    /// Renders clock text centered on `cx` according to `lock.clock_color`.
+    #[expect(clippy::too_many_arguments, reason = "clock coordinates, palette default and gradient direction")]
+    pub(super) fn draw_clock_text(&mut self, pm: &mut PixmapMut<'_>, text: &str, font: &Font<'_>, cx: f32, y: f32, default_color: Color, alpha: f32, reverse_gradient: bool) -> (f32, f32) {
+        let (w, h) = self.text.measure(text, font);
+        self.draw_clock_text_at(pm, text, font, cx - w / 2.0, y, default_color, alpha, reverse_gradient);
+        (w, h)
+    }
+
+    /// Renders clock text at `(x, y)` according to `lock.clock_color`.
+    #[expect(clippy::too_many_arguments, reason = "clock coordinates, palette default and gradient direction")]
+    pub(super) fn draw_clock_text_at(&mut self, pm: &mut PixmapMut<'_>, text: &str, font: &Font<'_>, x: f32, y: f32, default_color: Color, alpha: f32, reverse_gradient: bool) -> (f32, f32) {
+        let p = &self.palette;
+        match self.look.cfg.clock_color {
+            mandara_config::desktop::LockClockColor::Surface => {
+                self.text.draw(pm, text, font, x, y, default_color, alpha);
+                self.text.measure(text, font)
+            }
+            mandara_config::desktop::LockClockColor::Accent => {
+                let c = if reverse_gradient { p.secondary } else { p.primary };
+                self.text.draw(pm, text, font, x, y, c, alpha);
+                self.text.measure(text, font)
+            }
+            mandara_config::desktop::LockClockColor::Gradient => {
+                let (from, to) = if reverse_gradient { (p.accent_gradient_end, p.accent_gradient_start) } else { (p.accent_gradient_start, p.accent_gradient_end) };
+                self.text.draw_gradient(pm, text, font, x, y, from, to, alpha)
+            }
+            mandara_config::desktop::LockClockColor::Dim => {
+                self.text.draw(pm, text, font, x, y, p.on_surface_variant, alpha);
+                self.text.measure(text, font)
+            }
+        }
+    }
+
+    /// Renders masked password characters in the field, shared across all
+    /// lock-screen designs: `dots`, `shapes`, or `shapes-to-dots` morph.
+    pub(super) fn draw_password_symbols(&mut self, pm: &mut PixmapMut<'_>, (left, right, cy): (f32, f32, f32), text_px: f32, p: &MandaraPalette, alpha: f32, now: Instant) {
+        let n = self.dots_visible();
+        let left = left.round();
+        let width = right.round() - left;
+        let row = Row::new(width, text_px, 1.0);
+        let mode = self.look.cfg.password_symbols;
+        let hold = self.look.password_shape_hold();
+        let dot_d = (text_px * symbols::DOT_EM).round();
+        let animate = self.animate_symbols();
+        let elapsed = now.duration_since(self.started).as_secs_f32();
+        let checking = self.phase == Phase::Checking;
+        let seed = self.symbol_seed;
+        let draw_path = |pm: &mut PixmapMut<'_>, x: f32, path: &tiny_skia::Path, d: f32, scale: f32, opacity: f32, slot: usize| {
+            let wave = if checking && animate { 0.45 + 0.55 * ((elapsed * 6.0 - slot as f32 * 0.55).sin() * 0.5 + 0.5) } else { 1.0 };
+            let k = d * scale.max(0.0);
+            let (cx, sy) = (x + row.size / 2.0, cy.round());
+            let tr = tiny_skia::Transform::from_row(k, 0.0, 0.0, k, cx - k / 2.0, sy - k / 2.0);
+            pm.fill_path(path, &paint::solid(p.on_surface, alpha * opacity * wave), tiny_skia::FillRule::Winding, tr, None);
+        };
+        let first = row.first_shown(n);
+        for ix in first..n {
+            let Some(x) = row.left(ix, n, left, width, self.rtl) else { continue };
+            let slot = ix - first;
+            match (mode, self.phase, self.typed.get(ix)) {
+                (mandara_config::desktop::PasswordSymbols::Dots, _, Some(at)) if self.phase == Phase::Idle => {
+                    let (scale, opacity) = symbols::appear(now.saturating_duration_since(*at), animate);
+                    if let Some(path) = Symbol::Circle.skia_path() {
+                        draw_path(pm, x, path, dot_d, scale, opacity, slot);
+                    }
+                }
+                (mandara_config::desktop::PasswordSymbols::Dots, _, _) => {
+                    if let Some(path) = Symbol::Circle.skia_path() {
+                        draw_path(pm, x, path, dot_d, 1.0, 1.0, slot);
+                    }
+                }
+                (mandara_config::desktop::PasswordSymbols::Shapes, Phase::Idle, Some(at)) => {
+                    let (scale, opacity) = symbols::appear(now.saturating_duration_since(*at), animate);
+                    if let Some(path) = symbols::symbol_at(seed, ix).skia_path() {
+                        draw_path(pm, x, path, row.size, scale, opacity, slot);
+                    }
+                }
+                (mandara_config::desktop::PasswordSymbols::Shapes, _, _) => {
+                    if let Some(path) = symbols::symbol_at(seed, ix).skia_path() {
+                        draw_path(pm, x, path, row.size, 1.0, 1.0, slot);
+                    }
+                }
+                (mandara_config::desktop::PasswordSymbols::ShapesToDots, Phase::Idle, Some(at)) => {
+                    let age = now.saturating_duration_since(*at);
+                    let (appear_scale, appear_alpha) = symbols::appear(age, animate);
+                    let (morph_t, morph_scale, morph_alpha) = symbols::morph_state(age, hold, animate);
+                    let scale = appear_scale * morph_scale;
+                    let opacity = appear_alpha * morph_alpha;
+                    if morph_t >= 1.0 - f32::EPSILON {
+                        if let Some(path) = Symbol::Circle.skia_path() {
+                            draw_path(pm, x, path, dot_d, scale, opacity, slot);
+                        }
+                    } else {
+                        let d = row.size + (dot_d - row.size) * morph_t;
+                        let shape = symbols::distinct_symbol_at(seed, ix);
+                        if let Some(morphed) = symbols::morph_skia_path(shape, morph_t) {
+                            draw_path(pm, x, &morphed, d, scale, opacity, slot);
+                        } else if let Some(path) = shape.skia_path() {
+                            draw_path(pm, x, path, d, scale, opacity, slot);
+                        }
+                    }
+                }
+                (mandara_config::desktop::PasswordSymbols::ShapesToDots, _, _) => {
+                    if let Some(path) = Symbol::Circle.skia_path() {
+                        draw_path(pm, x, path, dot_d, 1.0, 1.0, slot);
+                    }
+                }
+            }
+        }
+        if self.phase == Phase::Idle {
+            for (ix, scale, opacity) in self.fades.live(now, animate) {
+                let Some(x) = row.left(ix, n, left, width, self.rtl) else { continue };
+                match mode {
+                    mandara_config::desktop::PasswordSymbols::Shapes => {
+                        if let Some(path) = symbols::symbol_at(seed, ix).skia_path() {
+                            draw_path(pm, x, path, row.size, scale, opacity, 0);
+                        }
+                    }
+                    mandara_config::desktop::PasswordSymbols::Dots | mandara_config::desktop::PasswordSymbols::ShapesToDots => {
+                        if let Some(path) = Symbol::Circle.skia_path() {
+                            draw_path(pm, x, path, dot_d, scale, opacity, 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// The date line over the clock.
     fn draw_date(&mut self, pm: &mut PixmapMut<'_>, cx: f32, y: f32, alpha: f32, unit: f32) {
         if !self.look.cfg.show_date {
@@ -1095,50 +1245,91 @@ impl LockScreen {
         let card_top = custom.map_or(card_top, |layout| layout.top + lift * 0.6);
         let r = tokens.map_or(L::AVATAR, |tokens| tokens.avatar) / 2.0 * unit;
         let ay = card_top + r;
+        let avatar_shape = self.look.cfg.avatar_shape;
         if show_avatar {
-        paint::glow(pm, cx, ay, r * 2.4, paint::skia(p.primary_glow, 0.28 * alpha));
-        paint::soft_shadow(pm, cx - r, ay - r, r * 2.0, r * 2.0, r, 14.0 * s, 0.30 * alpha);
-        match &self.avatar {
-            Some(img) => paint::image_circle(pm, img, cx, ay, r, alpha),
-            None => {
-                let fillp = paint::linear((cx - r, ay - r), (cx + r, ay + r), paint::skia(p.accent_gradient_start, alpha), paint::skia(p.accent_gradient_end, alpha));
-                paint::fill(pm, &paint::circle(cx, ay, r), &fillp);
-                let mono = Font { family: &self.fonts.display, size: r * 0.82, weight: 500, tabular: false, tracking: 0.0 };
-                let letters = initials(&self.user.display);
-                let (_, lh) = self.text.measure(&letters, &mono);
-                self.text.draw_centered(pm, &letters, &mono, cx, ay - lh / 2.0, p.on_primary, alpha);
+            paint::glow(pm, cx, ay, r * 2.4, paint::skia(p.primary_glow, 0.28 * alpha));
+            let shadow_radius = match avatar_shape {
+                mandara_config::desktop::LockAvatarShape::Circle => r,
+                mandara_config::desktop::LockAvatarShape::Squircle => r * 0.72,
+                mandara_config::desktop::LockAvatarShape::RoundedSquare => r * 0.48,
+                mandara_config::desktop::LockAvatarShape::Scalloped => r * 0.85,
+            };
+            paint::soft_shadow(pm, cx - r, ay - r, r * 2.0, r * 2.0, shadow_radius, 14.0 * s, 0.30 * alpha);
+            let avatar_outline = avatar_path(avatar_shape, cx, ay, r);
+            match &self.avatar {
+                Some(img) => paint::image_in_path(pm, img, (cx - r, ay - r, r * 2.0), &avatar_outline, alpha),
+                None => {
+                    let fillp = paint::linear((cx - r, ay - r), (cx + r, ay + r), paint::skia(p.accent_gradient_start, alpha), paint::skia(p.accent_gradient_end, alpha));
+                    paint::fill(pm, &avatar_outline, &fillp);
+                    let mono = Font { family: &self.fonts.display, size: r * 0.82, weight: 500, tabular: false, tracking: 0.0 };
+                    let letters = initials(&self.user.display);
+                    let (_, lh) = self.text.measure(&letters, &mono);
+                    self.text.draw_centered(pm, &letters, &mono, cx, ay - lh / 2.0, p.on_primary, alpha);
+                }
             }
-        }
-        let rim = paint::linear((cx - r, ay - r), (cx + r, ay + r), paint::skia(p.accent_gradient_start, 0.95 * alpha), paint::skia(p.accent_gradient_end, 0.95 * alpha));
-        paint::stroke(pm, &paint::circle(cx, ay, r + 3.0 * s), &rim, 2.5 * s);
+            let rim = paint::linear((cx - r, ay - r), (cx + r, ay + r), paint::skia(p.accent_gradient_start, 0.95 * alpha), paint::skia(p.accent_gradient_end, 0.95 * alpha));
+            paint::stroke(pm, &avatar_path(avatar_shape, cx, ay, r + 3.0 * s), &rim, 2.5 * s);
         }
 
         let name_font = Font { family: &self.fonts.ui, size: tokens.map_or(L::NAME_SIZE, |tokens| tokens.name) * unit, weight: 600, tabular: false, tracking: 0.0 };
         // Without the avatar the card is just the name.
         let name_y = if show_avatar { ay + r + L::NAME_GAP * unit } else { card_top };
-        self.text.draw_centered(pm, &self.user.display, &name_font, custom.map_or(cx, |layout| layout.name_x), name_y, p.on_surface, alpha);
+        let heading = self.look.resolved_greeting(&self.user.display);
+        self.text.draw_centered(pm, &heading, &name_font, custom.map_or(cx, |layout| layout.name_x), name_y, p.on_surface, alpha);
 
-        // The glass password field.
-        let (pw, ph) = (custom.map_or(L::FIELD_W * unit, |layout| layout.field_width), tokens.map_or(L::FIELD_H, |tokens| tokens.field_height) * unit);
+        // The password field.
+        let width_scale = self.look.cfg.field_width() / mandara_config::desktop::defaults::LOCK_FIELD_W_PX;
+        let pw = custom.map_or(self.look.cfg.field_width() * unit, |layout| layout.field_width * width_scale).min(fw - 48.0 * s).max(160.0 * s);
+        let ph = tokens.map_or(L::FIELD_H, |tokens| tokens.field_height) * unit;
         let px = cx - pw / 2.0 + self.shake.value() * s;
         let py = fh / 2.0 + (L::FIELD_CENTER - L::FIELD_H / 2.0) * unit + lift * 0.6;
         let py = custom.map_or(py, |layout| layout.field_y + lift * 0.6);
         let radius = tokens.map_or(ph / 2.0, |tokens| tokens.card_radius.min(tokens.field_height / 2.0) * unit);
         let pill = paint::rounded_rect(px, py, pw, ph, radius);
+        let n = self.dots_visible();
+        let active = n > 0 || self.phase != Phase::Idle;
+        let flash = self.flash.value().clamp(0.0, 1.0);
+        let error = matches!(self.note, Some(Note::Error(_)));
+        let underline_ink = if flash > 0.01 {
+            p.primary.mix(p.urgent_coral, flash)
+        } else if error {
+            p.urgent_coral
+        } else if active {
+            p.primary
+        } else {
+            p.outline
+        };
         if self.look.cfg.design == mandara_config::desktop::LockDesign::Meridian {
             paint::fill(pm, &paint::rounded_rect(px, py + ph, pw, unit, 0.0), &paint::solid(p.primary, alpha));
-        } else if tokens.is_some() {
-            paint::fill(pm, &pill, &paint::solid(p.surface_dim, alpha));
-            paint::stroke(pm, &pill, &paint::solid(p.outline, alpha * 0.5), unit);
         } else {
-        paint::soft_shadow(pm, px, py, pw, ph, radius, 18.0 * s, 0.32 * alpha);
-        paint::fill(pm, &pill, &paint::solid(p.surface_container_high, 0.58 * alpha));
-        let sheen = paint::linear((px, py), (px, py + ph), paint::skia(Color::hex("#ffffff"), 0.07 * alpha), paint::skia(Color::hex("#ffffff"), 0.0));
-        paint::fill(pm, &pill, &sheen);
-        paint::glass_rim(pm, &pill, px, py, pw, ph, p.specular_rim_light, p.specular_rim_shadow, alpha, 1.0 * s);
+            match self.look.cfg.field_style {
+                mandara_config::desktop::LockFieldStyle::Glass => {
+                    if tokens.is_some() {
+                        paint::fill(pm, &pill, &paint::solid(p.surface_dim, alpha));
+                        paint::stroke(pm, &pill, &paint::solid(p.outline, alpha * 0.5), unit);
+                    } else {
+                        paint::soft_shadow(pm, px, py, pw, ph, radius, 18.0 * s, 0.32 * alpha);
+                        paint::fill(pm, &pill, &paint::solid(p.surface_container_high, 0.58 * alpha));
+                        let sheen = paint::linear((px, py), (px, py + ph), paint::skia(Color::hex("#ffffff"), 0.07 * alpha), paint::skia(Color::hex("#ffffff"), 0.0));
+                        paint::fill(pm, &pill, &sheen);
+                        paint::glass_rim(pm, &pill, px, py, pw, ph, p.specular_rim_light, p.specular_rim_shadow, alpha, 1.0 * s);
+                    }
+                }
+                mandara_config::desktop::LockFieldStyle::Solid => {
+                    paint::soft_shadow(pm, px, py, pw, ph, radius, 14.0 * s, 0.24 * alpha);
+                    paint::fill(pm, &pill, &paint::solid(p.surface_container, 0.94 * alpha));
+                    paint::stroke(pm, &pill, &paint::solid(p.outline, 0.55 * alpha), 1.0 * s);
+                }
+                mandara_config::desktop::LockFieldStyle::Outlined => {
+                    paint::fill(pm, &pill, &paint::solid(p.surface_container_high, 0.22 * alpha));
+                    paint::stroke(pm, &pill, &paint::solid(if active { p.primary } else { p.outline }, 0.85 * alpha), 1.5 * s);
+                }
+                mandara_config::desktop::LockFieldStyle::Underline => {
+                    paint::fill(pm, &paint::rounded_rect(px, py + ph - 2.0 * s, pw, 2.0 * s, s), &paint::solid(underline_ink, alpha));
+                }
+            }
         }
-        let flash = self.flash.value().clamp(0.0, 1.0);
-        if flash > 0.01 {
+        if flash > 0.01 && self.look.cfg.field_style != mandara_config::desktop::LockFieldStyle::Underline {
             paint::stroke(pm, &pill, &paint::solid(p.urgent_coral, flash * alpha), 1.6 * s);
         }
 
@@ -1146,8 +1337,6 @@ impl LockScreen {
         let bx = px + pw - ph / 2.0;
         let by = py + ph / 2.0;
         let br = ph / 2.0 - 6.0 * s;
-        let n = self.dots_visible();
-        let active = n > 0 || self.phase != Phase::Idle;
         if active {
             let grad = paint::linear((bx - br, by - br), (bx + br, by + br), paint::skia(p.accent_gradient_start, alpha), paint::skia(p.accent_gradient_end, alpha));
             paint::fill(pm, &paint::circle(bx, by, br), &grad);
@@ -1182,43 +1371,13 @@ impl LockScreen {
         let text_px = PASSWORD_TEXT_PX * s;
         if n == 0 && self.phase == Phase::Idle {
             let ph_font = Font { family: &self.fonts.ui, size: text_px, weight: 400, tabular: false, tracking: 0.0 };
-            let label = t("Enter password");
-            let (_, lh) = self.text.measure(label, &ph_font);
-            self.text.draw_centered(pm, label, &ph_font, field_c, by - lh / 2.0, p.on_surface_variant, 0.75 * alpha);
+            let label = self.look.custom_prompt().unwrap_or_else(|| t("Enter password")).to_string();
+            let (_, lh) = self.text.measure(&label, &ph_font);
+            self.text.draw_centered(pm, &label, &ph_font, field_c, by - lh / 2.0, p.on_surface_variant, 0.75 * alpha);
         }
         // Laid out in device pixels from a fixed start edge (the right in
         // right-to-left languages), so typing never moves earlier symbols.
-        let left = field_l.round();
-        let width = field_r.round() - left;
-        let row = Row::new(width, text_px, 1.0);
-        let dots = self.look.cfg.password_symbols == mandara_config::desktop::PasswordSymbols::Dots;
-        let animate = self.animate_symbols();
-        let elapsed = now.duration_since(self.started).as_secs_f32();
-        let checking = self.phase == Phase::Checking;
-        let symbol = |pm: &mut PixmapMut<'_>, ix: usize, x: f32, scale: f32, opacity: f32, slot: usize| {
-            let (shape, d) = if dots { (Symbol::Circle, (text_px * symbols::DOT_EM).round()) } else { (symbols::symbol_at(self.symbol_seed, ix), row.size) };
-            let Some(path) = shape.skia_path() else { return };
-            let wave = if checking { 0.45 + 0.55 * ((elapsed * 6.0 - slot as f32 * 0.55).sin() * 0.5 + 0.5) } else { 1.0 };
-            let k = d * scale.max(0.0);
-            let (cx, cy) = (x + row.size / 2.0, by.round());
-            let tr = tiny_skia::Transform::from_row(k, 0.0, 0.0, k, cx - k / 2.0, cy - k / 2.0);
-            pm.fill_path(path, &paint::solid(p.on_surface, alpha * opacity * wave), tiny_skia::FillRule::Winding, tr, None);
-        };
-        for ix in row.first_shown(n)..n {
-            let Some(x) = row.left(ix, n, left, width, self.rtl) else { continue };
-            let (scale, opacity) = match (self.phase, self.typed.get(ix)) {
-                (Phase::Idle, Some(at)) => symbols::appear(now.saturating_duration_since(*at), animate),
-                _ => (1.0, 1.0),
-            };
-            symbol(pm, ix, x, scale, opacity, ix - row.first_shown(n));
-        }
-        if self.phase == Phase::Idle {
-            for (ix, scale, opacity) in self.fades.live(now, animate) {
-                if let Some(x) = row.left(ix, n, left, width, self.rtl) {
-                    symbol(pm, ix, x, scale, opacity, 0);
-                }
-            }
-        }
+        self.draw_password_symbols(pm, (field_l, field_r, by), text_px, &p, alpha, now);
 
         // Status line + Caps Lock.
         let mut y = py + ph + 14.0 * s;
@@ -1261,6 +1420,17 @@ impl LockScreen {
         if self.demo {
             paint::fade(pm, presence);
         }
+    }
+}
+
+fn avatar_path(shape: mandara_config::desktop::LockAvatarShape, cx: f32, cy: f32, r: f32) -> Option<tiny_skia::Path> {
+    let side = r * 2.0;
+    let (x, y) = (cx - r, cy - r);
+    match shape {
+        mandara_config::desktop::LockAvatarShape::Circle => paint::circle(cx, cy, r),
+        mandara_config::desktop::LockAvatarShape::Squircle => mandara_core::shape::Shape::Squircle.skia_path(x, y, side, side),
+        mandara_config::desktop::LockAvatarShape::RoundedSquare => paint::rounded_rect(x, y, side, side, r * 0.48),
+        mandara_config::desktop::LockAvatarShape::Scalloped => mandara_core::avatar_shape::skia_path(0.0, x, y, side),
     }
 }
 
@@ -1668,10 +1838,11 @@ mod tests {
         s.look.cfg.show_date = false;
     }
 
-    /// A moment after every pop and fade so far is over (they start at the
+    /// A moment after every pop, morph and fade so far is over (they start at the
     /// real time of each key press, however slowly the test runs).
     fn settled() -> Instant {
-        Instant::now() + symbols::POP.max(symbols::FADE) + Duration::from_millis(100)
+        let hold = Duration::from_millis(u64::from(mandara_config::desktop::defaults::LOCK_SHAPE_HOLD_MS));
+        Instant::now() + symbols::POP.max(symbols::FADE).max(hold + symbols::MORPH) + Duration::from_millis(100)
     }
 
     #[test]
@@ -2017,26 +2188,92 @@ mod tests {
 
     #[test]
     fn typing_and_deleting_never_move_the_other_symbols() {
-        for rtl in [false, true] {
-            for scale in [1.0, 1.5, 1.75] {
-                let mut s = screen(false);
-                s.reveal.snap_to(1.0);
-                s.rtl = rtl;
-                still_face(&mut s);
-                type_text(&mut s, "abc");
-                let three = frame(&mut s, scale, settled());
-                type_text(&mut s, "d");
-                let four = frame(&mut s, scale, settled());
-                // Only the new symbol's box changed: no re-centring.
-                let (x0, y0, x1, y1) = diff_box(&three, &four).expect("the fourth symbol is drawn");
-                let row = Row::new(1000.0, PASSWORD_TEXT_PX * scale, 1.0);
-                assert!(x1 - x0 < row.advance as u32, "{} px changed at scale {scale}, rtl {rtl}", x1 - x0 + 1);
-                assert!(y1 - y0 <= row.size as u32 + 1);
-                // Deleting it (once its fade is over) restores the first frame exactly.
-                press(&mut s, keys::BACKSPACE);
-                let back = frame(&mut s, scale, settled());
-                assert_eq!(diff_box(&three, &back), None, "scale {scale}, rtl {rtl}");
+        for mode in [mandara_config::desktop::PasswordSymbols::Shapes, mandara_config::desktop::PasswordSymbols::ShapesToDots] {
+            for rtl in [false, true] {
+                for scale in [1.0, 1.5, 1.75] {
+                    let mut s = screen(false);
+                    s.look.cfg.password_symbols = mode;
+                    s.reveal.snap_to(1.0);
+                    s.rtl = rtl;
+                    still_face(&mut s);
+                    type_text(&mut s, "abc");
+                    let three = frame(&mut s, scale, settled());
+                    type_text(&mut s, "d");
+                    let four = frame(&mut s, scale, settled());
+                    // Only the new symbol's box changed: no re-centring.
+                    let (x0, y0, x1, y1) = diff_box(&three, &four).expect("the fourth symbol is drawn");
+                    let row = Row::new(1000.0, PASSWORD_TEXT_PX * scale, 1.0);
+                    assert!(x1 - x0 < row.advance as u32, "{} px changed at scale {scale}, rtl {rtl}, mode {mode:?}", x1 - x0 + 1);
+                    assert!(y1 - y0 <= row.size as u32 + 1);
+                    // Deleting it (once its fade is over) restores the first frame exactly.
+                    press(&mut s, keys::BACKSPACE);
+                    let back = frame(&mut s, scale, settled());
+                    assert_eq!(diff_box(&three, &back), None, "scale {scale}, rtl {rtl}, mode {mode:?}");
+                }
             }
+        }
+    }
+
+    #[test]
+    fn shapes_to_dots_morphs_from_shape_into_dot_and_idles_when_done() {
+        let mut s = screen(false);
+        s.look.cfg.password_symbols = mandara_config::desktop::PasswordSymbols::ShapesToDots;
+        s.reveal.snap_to(1.0);
+        still_face(&mut s);
+        type_text(&mut s, "ab");
+        let born = *s.typed.last().unwrap();
+        let hold = s.look.password_shape_hold();
+
+        // During hold + morph, the animation loop remains active and mid-hold
+        // renders a distinct random shape rather than the settled dot.
+        let _ = s.update(born + hold / 2);
+        assert!(s.animating, "still holding shape before morph");
+        let mid_hold = frame(&mut s, 1.0, born + hold / 2);
+
+        let _ = s.update(born + hold + symbols::MORPH / 2);
+        assert!(s.animating, "still morphing into dot");
+        let mid_morph = frame(&mut s, 1.0, born + hold + symbols::MORPH / 2);
+
+        let done_at = born + hold + symbols::MORPH + Duration::from_millis(50);
+        let _ = s.update(done_at);
+        assert!(!s.animating, "animation stops once every shape settles into a dot");
+        let settled_dots = frame(&mut s, 1.0, done_at);
+
+        assert!(diff_box(&mid_hold, &settled_dots).is_some());
+        assert!(diff_box(&mid_morph, &settled_dots).is_some());
+    }
+
+    #[test]
+    fn lock_customizations_apply_across_clock_field_avatar_and_vignette() {
+        use mandara_config::desktop::{LockAvatarShape, LockClockColor, LockFieldStyle};
+        let mut base = screen(false);
+        base.reveal.snap_to(1.0);
+        still_face(&mut base);
+        let default_pm = frame(&mut base, 1.0, settled());
+
+        for mutate in [
+            Box::new(|s: &mut LockScreen| s.look.cfg.clock_scale = 1.35) as Box<dyn FnOnce(&mut LockScreen)>,
+            Box::new(|s| s.look.cfg.clock_color = LockClockColor::Gradient),
+            Box::new(|s| s.look.cfg.clock_color = LockClockColor::Accent),
+            Box::new(|s| s.look.cfg.clock_color = LockClockColor::Dim),
+            Box::new(|s| s.look.cfg.vignette = 0.65),
+            Box::new(|s| s.look.cfg.field_style = LockFieldStyle::Solid),
+            Box::new(|s| s.look.cfg.field_style = LockFieldStyle::Outlined),
+            Box::new(|s| s.look.cfg.field_style = LockFieldStyle::Underline),
+            Box::new(|s| s.look.cfg.field_width = 460.0),
+            Box::new(|s| s.look.cfg.avatar_shape = LockAvatarShape::Squircle),
+            Box::new(|s| s.look.cfg.avatar_shape = LockAvatarShape::RoundedSquare),
+            Box::new(|s| s.look.cfg.avatar_shape = LockAvatarShape::Scalloped),
+            Box::new(|s| s.look.cfg.greeting = "Welcome back, {user}".into()),
+            Box::new(|s| s.look.cfg.prompt_text = "Passphrase".into()),
+        ] {
+            let mut s = screen(false);
+            s.reveal.snap_to(1.0);
+            still_face(&mut s);
+            mutate(&mut s);
+            let customized = frame(&mut s, 1.0, settled());
+            assert!(customized.data().as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+            assert!(diff_box(&default_pm, &customized).is_some(), "customization must visibly change rendered frame");
         }
     }
 

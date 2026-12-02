@@ -233,7 +233,14 @@ impl StashState {
     /// Closes shelf `id`: it moves to the closed list (restorable), or with
     /// `empty` it is forgotten. Returns the closed shelf and the shelves
     /// that dropped off the end of the closed list (their folders can go).
+    #[cfg(test)]
     pub fn close(&mut self, id: u64, empty: bool, now: u64) -> Option<(Shelf, Vec<u64>)> {
+        self.close_preserving(id, empty, now, &[])
+    }
+
+    /// Like [`Self::close`], skipping any closed shelf id in `protected`
+    /// (such as a shelf mid-restore) when trimming the closed history.
+    pub fn close_preserving(&mut self, id: u64, empty: bool, now: u64, protected: &[u64]) -> Option<(Shelf, Vec<u64>)> {
         let at = self.shelves.iter().position(|s| s.id == id)?;
         let shelf = self.shelves.remove(at);
         let mut gone = Vec::new();
@@ -242,7 +249,8 @@ impl StashState {
         } else {
             self.closed.push(ClosedShelf { shelf: shelf.clone(), closed: now });
             while self.closed.len() > CLOSED_KEEP {
-                gone.push(self.closed.remove(0).shelf.id);
+                let Some(evict) = self.closed.iter().position(|c| !protected.contains(&c.shelf.id)) else { break };
+                gone.push(self.closed.remove(evict).shelf.id);
             }
         }
         Some((shelf, gone))

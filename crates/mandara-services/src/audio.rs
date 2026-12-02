@@ -92,6 +92,9 @@ pub struct AudioState {
     pub input: Channel,
     /// Global mute ("Mute all sound", [`mute`]) is on.
     pub all_muted: bool,
+    /// At least one unmuted, uncorked audio playback stream is active on an unmuted output
+    /// (covers Steam games, browsers, and apps without MPRIS).
+    pub playback_active: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -219,11 +222,39 @@ fn text(c: &Option<CString>) -> String {
 }
 
 fn read_state(p: &mut Pulse) -> Result<AudioState, String> {
-    let (sink, source) = p.heard_defaults()?;
+    let (default_sink, source) = p.defaults()?;
+    let sinks = p.request::<protocol::SinkInfoList>(Command::GetSinkInfoList).ok();
+    let inputs = p.request::<protocol::SinkInputInfoList>(Command::GetSinkInputInfoList).ok();
+    let facts: Vec<heard::SinkFacts> = sinks.as_ref().map(|list| list.iter().map(heard::SinkFacts::of).collect()).unwrap_or_default();
+    let sink = match (default_sink, sinks.as_ref(), inputs.as_ref()) {
+        (Some(default), Some(_), Some(inputs)) => {
+            let name = default.to_string_lossy().into_owned();
+            if facts.iter().any(|s| s.name == name && s.volume_ignored) {
+                let streams: Vec<heard::StreamFacts> = inputs
+                    .iter()
+                    .map(|i| heard::StreamFacts { sink: i.sink_index, link_group: heard::raw_prop(&i.props, "node.link-group") })
+                    .collect();
+                let output = heard::easy_effects_output();
+                let chosen = heard::heard(&name, &facts, &streams, output.as_deref());
+                CString::new(chosen).ok().or(Some(default))
+            } else {
+                Some(default)
+            }
+        }
+        (default, _, _) => default,
+    };
     let mut state = AudioState { available: true, ..Default::default() };
     if let Some(name) = sink {
         let s = p.sink(name)?;
         state.output = Channel { volume: linear(&s.cvolume), muted: s.muted, name: text(&s.description), device: s.name.to_string_lossy().into_owned(), codec: heard::codec_label(&s.props) };
+    }
+    if let (Some(sinks), Some(inputs)) = (sinks.as_deref(), inputs.as_deref()) {
+        let sink_muted: Vec<(u32, bool)> = sinks.iter().map(|s| (s.index, s.muted)).collect();
+        let stream_checks: Vec<StreamPlayback> = inputs
+            .iter()
+            .map(|i| StreamPlayback::new(i.sink_index, i.corked, i.muted, heard::raw_prop(&i.props, "node.link-group")))
+            .collect();
+        state.playback_active = has_active_playback(&stream_checks, &facts, &sink_muted);
     }
     // No microphone: the server names a placeholder default source that
     // doesn't resolve; the output is still there.
@@ -233,6 +264,36 @@ fn read_state(p: &mut Pulse) -> Result<AudioState, String> {
         state.input = Channel { volume: linear(&s.cvolume), muted: s.muted, name: text(&s.description), device: s.name.to_string_lossy().into_owned(), codec: heard::codec_label(&s.props) };
     }
     Ok(state)
+}
+
+struct StreamPlayback {
+    sink_index: u32,
+    corked: bool,
+    muted: bool,
+    link_group: Option<String>,
+}
+
+impl StreamPlayback {
+    fn new(sink_index: u32, corked: bool, muted: bool, link_group: Option<String>) -> Self {
+        Self { sink_index, corked, muted, link_group }
+    }
+}
+
+fn has_active_playback(streams: &[StreamPlayback], sinks: &[heard::SinkFacts], sink_muted: &[(u32, bool)]) -> bool {
+    streams.iter().any(|st| {
+        if st.corked || st.muted {
+            return false;
+        }
+        // Ignore an effects processor's idle pass-through loopback stream feeding a physical sink.
+        let is_virtual_loopback = st.link_group.as_deref().is_some_and(|lg| {
+            sinks.iter().any(|sf| sf.virtual_sink && sf.link_group.as_deref() == Some(lg))
+        });
+        if is_virtual_loopback {
+            return false;
+        }
+        let target_muted = sink_muted.iter().find(|(id, _)| *id == st.sink_index).is_some_and(|(_, muted)| *muted);
+        !target_muted
+    })
 }
 
 /// Switches global mute and starts its guard (it stops on its own).
@@ -636,7 +697,12 @@ pub fn spawn_audio_service() -> AudioService {
             let result = (|| -> Result<(), String> {
                 let mut p = Pulse::connect("Mandara Shell (events)")?;
                 p.sock.get_ref().set_read_timeout(None).map_err(|e| e.to_string())?;
-                p.ack(Command::Subscribe(protocol::SubscriptionMask::SINK | protocol::SubscriptionMask::SOURCE | protocol::SubscriptionMask::SERVER))?;
+                p.ack(Command::Subscribe(
+                    protocol::SubscriptionMask::SINK
+                        | protocol::SubscriptionMask::SOURCE
+                        | protocol::SubscriptionMask::SERVER
+                        | protocol::SubscriptionMask::SINK_INPUT,
+                ))?;
                 backoff.reset();
                 server_back.store(true, std::sync::atomic::Ordering::Release);
                 if poke_tx.force_send(()).is_err() {
@@ -685,7 +751,10 @@ pub fn spawn_audio_service() -> AudioService {
                     *conn = Pulse::connect("Mandara Shell").ok();
                 }
                 match conn.as_mut().map(read_state) {
-                    Some(Ok(s)) => AudioState { all_muted, ..s },
+                    Some(Ok(s)) => {
+                        let playback_active = s.playback_active && !all_muted;
+                        AudioState { all_muted, playback_active, ..s }
+                    }
                     Some(Err(_)) => {
                         *conn = None; // reconnect next round
                         AudioState::default()
@@ -708,6 +777,9 @@ pub fn spawn_audio_service() -> AudioService {
                 }
             }
             if last.as_ref() != Some(&state) {
+                if last.as_ref().is_none_or(|prev| prev.output.device != state.output.device || prev.playback_active != state.playback_active) {
+                    crate::spectrum::notify_sink_change();
+                }
                 if tx.send(state.clone()).await.is_err() {
                     return;
                 }
@@ -790,5 +862,34 @@ mod tests {
             let state = read_state(&mut p).unwrap();
             assert!(state.available);
         }
+    }
+
+    #[test]
+    fn active_playback_covers_games_and_ignores_muted_corked_or_idle_effects() {
+        let sinks = [
+            heard::SinkFacts { index: 1, name: "speakers".into(), running: true, ..Default::default() },
+            heard::SinkFacts { index: 2, name: "easyeffects".into(), virtual_sink: true, link_group: Some("ee_group".into()), ..Default::default() },
+        ];
+        let unmuted = [(1, false), (2, false)];
+
+        // Uncorked unmuted game stream -> active playback even without MPRIS.
+        let game = [StreamPlayback::new(1, false, false, None)];
+        assert!(has_active_playback(&game, &sinks, &unmuted));
+
+        // Paused (corked) or stream-muted -> inactive.
+        assert!(!has_active_playback(&[StreamPlayback::new(1, true, false, None)], &sinks, &unmuted));
+        assert!(!has_active_playback(&[StreamPlayback::new(1, false, true, None)], &sinks, &unmuted));
+
+        // Target sink muted -> inactive.
+        assert!(!has_active_playback(&game, &sinks, &[(1, true), (2, false)]));
+
+        // Idle EasyEffects pass-through loopback alone -> inactive; real stream feeding it -> active.
+        let idle_ee = [StreamPlayback::new(1, false, false, Some("ee_group".into()))];
+        assert!(!has_active_playback(&idle_ee, &sinks, &unmuted));
+        let active_ee = [
+            StreamPlayback::new(1, false, false, Some("ee_group".into())),
+            StreamPlayback::new(2, false, false, None),
+        ];
+        assert!(has_active_playback(&active_ee, &sinks, &unmuted));
     }
 }

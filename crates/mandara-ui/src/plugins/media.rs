@@ -1049,6 +1049,37 @@ fn empty(p: &PanelCx, palette: &MandaraPalette, idle_player: Option<&str>) -> An
         .into_any_element()
 }
 
+fn active_audio(p: &PanelCx, palette: &MandaraPalette, bands: &[f32], cx: &App) -> AnyElement {
+    let accent = readable(palette.primary, palette);
+    let accent_end = readable(palette.secondary, palette);
+    div()
+        .size_full()
+        .p(px(PAD))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap(px(HEAD_GAP))
+        .child(reveal(
+            p,
+            0,
+            div()
+                .flex()
+                .items_center()
+                .gap(px(HEAD_ROW_GAP_PX))
+                .child(icon("volume-2", CHIP_ICON_PX, accent))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(EMPTY_GAP_PX))
+                        .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).child(t("Live audio")))
+                        .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(t("Visualizing sound from apps and games"))),
+                ),
+        ))
+        .child(reveal(p, 1, super::visualizer::media_visualizer(bands, None, accent, accent_end, palette, VIZ_H, cx)))
+        .into_any_element()
+}
+
 /// A full-bleed layer cut to the panel's rounded silhouette.
 fn layer(shape: PanelShape) -> gpui::Div {
     shape.clip(div().absolute().top_0().left_0().size_full())
@@ -1138,8 +1169,16 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, drag: R
         if let Some(left) = held.filter(|_| visible) {
             redraw_in(left, window, cx);
         }
+        let audio_active = crate::wallpaper::audio_playing(cx);
         let Some(snap) = snap else {
             set_size(&size_cell, panel_height(PanelState::Empty, None));
+            if audio_active {
+                let bands = SpectrumTap::bands(&tap, visible, cx);
+                if visible {
+                    redraw_in(if bands.is_some() { LIVE_FRAME } else { PLAYING_FRAME }, window, cx);
+                }
+                return active_audio(&p, palette, bands.as_ref().map_or(&[][..], |b| &b[..]), cx);
+            }
             SpectrumTap::bands(&tap, false, cx);
             let idle = snapshot(cx);
             return empty(&p, palette, idle.as_ref().map(|s| s.state.identity.as_str()));
@@ -1174,7 +1213,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, drag: R
             (None, false)
         };
         let art = backdrop(&fx, state.art_path.as_deref(), window, cx);
-        let bands = SpectrumTap::bands(&tap, visible && playing, cx);
+        let bands = SpectrumTap::bands(&tap, visible && (playing || audio_active), cx);
         if visible {
             let frame = if bands.is_some() || theme_moving || art.fading || lyrics_moving || drag.drag.get().is_some() {
                 LIVE_FRAME
@@ -1261,7 +1300,7 @@ pub fn register(r: &mut PluginRegistry) {
             cx,
         );
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PLAYING_H))));
-        let panel = domain_view(Domains::MEDIA, None, panel_view(panel_cx.clone(), size_cell.clone(), Rc::default()), window, cx);
+        let panel = domain_view(Domains::MEDIA.union(Domains::AUDIO), None, panel_view(panel_cx.clone(), size_cell.clone(), Rc::default()), window, cx);
         let side_drag: Rc<ScrubState> = Rc::default();
         let side_labels = Rc::new(RefCell::new(ScrubLabels::default()));
         let side_cover = Rc::new(RefCell::new(CoverSlot::default()));

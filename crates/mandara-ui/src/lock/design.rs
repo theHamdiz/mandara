@@ -103,6 +103,7 @@ impl LockScreen {
         let unit = L::screen_scale(info.width as f32, info.height as f32) * info.scale;
         let avatar = self.look.cfg.show_avatar && design != LockDesign::Meridian;
         let layout = layout(design, w, h, unit, self.rtl, avatar).expect("preset layout");
+        let clock_size = tokens.clock * self.look.cfg.clock_scale() * unit;
         let wide = w >= h * SPLIT_ASPECT;
         let clock_x = if wide && matches!(design, LockDesign::Ghostline | LockDesign::ChromeHalo) {
             w - layout.cx
@@ -110,15 +111,16 @@ impl LockScreen {
             w / 2.0
         };
         let clock_y = if design == LockDesign::ChromeHalo && !wide {
-            tokens.clock * unit * HALO_RATIO / 2.0
+            clock_size * HALO_RATIO / 2.0
         } else if wide && matches!(design, LockDesign::Ghostline | LockDesign::ChromeHalo) {
-            h / 2.0 - tokens.clock * unit / 2.0
+            h / 2.0 - clock_size / 2.0
         } else {
             L::CLOCK_TOP * unit
         };
+        let display = self.fonts.display.clone();
         let font = Font {
-            family: &self.fonts.display,
-            size: tokens.clock * unit,
+            family: &display,
+            size: clock_size,
             weight: tokens.clock_weight,
             tabular: true,
             tracking: -0.01,
@@ -157,7 +159,7 @@ impl LockScreen {
                     );
                     y += GRID * unit;
                 }
-                let ruler_x = clock_x + tokens.clock * unit;
+                let ruler_x = clock_x + clock_size;
                 for tick in 0..=24 {
                     let y = clock_y + tick as f32 * clock_height / 24.0;
                     let width = if tick % 6 == 0 {
@@ -173,7 +175,7 @@ impl LockScreen {
                 }
             }
             LockDesign::ChromeHalo => {
-                let radius = tokens.clock * unit * HALO_RATIO / 2.0;
+                let radius = clock_size * HALO_RATIO / 2.0;
                 let cy = clock_y + line_h / 2.0;
                 let ring = paint::circle(clock_x, cy, radius);
                 let rim = paint::linear(
@@ -201,34 +203,10 @@ impl LockScreen {
         }
         if design != LockDesign::Meridian {
             if stacked && let Some((hours, minutes)) = time.split_once(':') {
-                self.text.draw_centered(
-                    pm,
-                    hours,
-                    &font,
-                    clock_x,
-                    clock_y + lift,
-                    p.on_surface,
-                    alpha,
-                );
-                self.text.draw_centered(
-                    pm,
-                    minutes,
-                    &font,
-                    clock_x,
-                    clock_y + line_h + lift,
-                    p.primary,
-                    alpha,
-                );
+                self.draw_clock_text(pm, hours, &font, clock_x, clock_y + lift, p.on_surface, alpha, false);
+                self.draw_clock_text(pm, minutes, &font, clock_x, clock_y + line_h + lift, p.primary, alpha, true);
             } else {
-                self.text.draw_centered(
-                    pm,
-                    &time,
-                    &font,
-                    clock_x,
-                    clock_y + lift,
-                    p.on_surface,
-                    alpha,
-                );
+                self.draw_clock_text(pm, &time, &font, clock_x, clock_y + lift, p.on_surface, alpha, false);
             }
             self.draw_date(
                 pm,
@@ -245,7 +223,8 @@ impl LockScreen {
                 unit,
             );
             if info.focused {
-                let pw = tokens.card_width * unit;
+                let card_base = tokens.card_width.max(self.look.cfg.field_width() + PANEL_PAD);
+                let pw = (card_base * unit).min(w - PANEL_PAD * unit);
                 let top = layout.top - PANEL_PAD * unit + lift * 0.6;
                 let ph = (PANEL_HEIGHT - if avatar { 0.0 } else { tokens.avatar }) * unit;
                 let rect = paint::rounded_rect(
@@ -275,18 +254,10 @@ impl LockScreen {
             }
         } else {
             let vast = Font {
-                size: tokens.clock * unit * HALO_RATIO,
+                size: clock_size * HALO_RATIO,
                 ..font
             };
-            self.text.draw_centered(
-                pm,
-                &time,
-                &vast,
-                w / 2.0,
-                h * HORIZON,
-                p.on_surface,
-                alpha * 0.075,
-            );
+            self.draw_clock_text(pm, &time, &vast, w / 2.0, h * HORIZON, p.on_surface, alpha * 0.075, false);
             self.draw_date(pm, w / 2.0, PANEL_PAD * unit, alpha, unit);
             self.draw_info(
                 pm,
