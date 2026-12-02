@@ -282,3 +282,23 @@ fn stash_session_save_and_scan_guards_reject_stale_completions() {
     assert!(!apply_cache_scan_over_limit(&mut rt, 3, 4, None));
     assert_eq!(rt.over_limit, Some(1234));
 }
+
+#[test]
+fn can_open_on_outputs_waits_for_sized_outputs() {
+    assert!(can_open_on_outputs(None));
+    assert!(!can_open_on_outputs(Some(&[])));
+    assert!(!can_open_on_outputs(Some(&[mandara_core::OutputGeometry {
+        name: "HDMI-A-1".into(),
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 1080,
+    }])));
+    assert!(can_open_on_outputs(Some(&[mandara_core::OutputGeometry {
+        name: "HDMI-A-1".into(),
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    }])));
+}

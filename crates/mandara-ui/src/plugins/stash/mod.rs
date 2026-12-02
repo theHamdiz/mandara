@@ -151,6 +151,12 @@ pub fn entity(cx: &mut App) -> Entity<Stash> {
     }
     let e = cx.new(|_| Stash::default());
     cx.set_global(GlobalStash(e.clone()));
+    cx.observe_global::<crate::overlays::Outputs>(|cx| {
+        if running(cx) {
+            reconcile(cx);
+        }
+    })
+    .detach();
     e
 }
 
@@ -452,11 +458,18 @@ fn set_only_shown_shelf(state: &mut StashState, shelf: u64) -> bool {
     was_minimized
 }
 
+fn can_open_on_outputs(outputs_known: Option<&[mandara_core::OutputGeometry]>) -> bool {
+    outputs_known.is_none_or(|outs| outs.iter().any(|o| o.has_size()))
+}
+
 /// Opens a window for the single active shown shelf and closes any extras.
 fn reconcile(cx: &mut App) {
     let Some(e) = entity_ref(cx) else { return };
+    let live_window_ids: Vec<gpui::WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
+    let allow_open = can_open_on_outputs(cx.try_global::<crate::overlays::Outputs>().map(|o| o.0.as_slice()));
     let mut dropped_thumbs = Vec::new();
     let (open, close): (Option<u64>, Vec<WindowHandle<shelf::ShelfWindow>>) = e.update(cx, |s, _| {
+        s.windows.retain(|_, w| live_window_ids.contains(&w.window_id()));
         let primary_open = s.state.shelves.iter().rev().find(|sh| !sh.minimized).map(|sh| sh.id);
         for sh in &mut s.state.shelves {
             if Some(sh.id) != primary_open {
@@ -471,7 +484,7 @@ fn reconcile(cx: &mut App) {
                 close.extend(s.windows.remove(&id));
             }
         }
-        let open = primary_open.filter(|id| !s.windows.contains_key(id));
+        let open = primary_open.filter(|id| allow_open && !s.windows.contains_key(id));
         (open, close)
     });
     for image in dropped_thumbs {

@@ -6,7 +6,7 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Customize the lock screen with morphing password symbols, bring Steam games and non-MPRIS audio to every visualizer, and fix zero panel close-delay freezes, Esc closing the snipping tool, Arabic font syncing, Stash reliability, and Clipboard memory usage.
+Customize the lock screen with morphing password symbols, bring Steam games and non-MPRIS audio to every visualizer, and fix zero panel close-delay freezes, Esc closing the snipping tool, dock and desktop surfaces across monitor hotplug/DPMS, Arabic font syncing, Stash reliability, and Clipboard memory usage.
 
 ### New
 
@@ -42,6 +42,13 @@ Customize the lock screen with morphing password symbols, bring Steam games and 
   snipping toolbar still switches to the idle toolbar, and Studio → Plugins →
   Screenshot → *Escape key* (`escape = "toolbar"`) brings back the previous
   behavior. (#275)
+- **Dock, desktop cards, floating panels, and Stash shelves recover across monitor power cycles and hotplug.**
+  The dock now tracks output changes once fresh Wayland geometry is published,
+  reopening missing or re-added monitors after DPMS sleep, suspend, monitor
+  hotplug, scale changes, and delayed multi-monitor startup, while updating
+  shifted monitor origins in place for smart auto-hide. Desktop widget cards,
+  remembered floating panels, and open Stash shelves follow the same output
+  updates and refresh cleanly when displays reconnect. (#277)
 - **Arabic font selection applies across GPUI, lock screen, and Flatpaks.**
   Changing the Arabic font (such as `Alexandria`) updates GPUI font fallbacks
   and live windows immediately, prefers the configured Arabic font over generic

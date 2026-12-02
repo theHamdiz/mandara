@@ -2254,12 +2254,71 @@ pub(crate) fn display_for(monitor: &str, cx: &App) -> Option<gpui::DisplayId> {
 }
 
 /// What a dock surface was opened with (a change reopens it).
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct SurfaceKey {
     position: DockPosition,
     overlay: bool,
     exclusive: Option<i32>,
     thickness: i32,
+    /// Output display handle and logical surface span `(w, h)` so a
+    /// re-added `wl_output` or mode/scale change reopens the surface.
+    display: Option<gpui::DisplayId>,
+    size: (i32, i32),
+}
+
+fn surface_layout(d: &DockConfig, output: &mandara_core::OutputGeometry, thickness: f32) -> (Anchor, (f32, f32)) {
+    match d.position {
+        DockPosition::Bottom => (Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, (output.width as f32, thickness)),
+        DockPosition::Left => (Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM, (thickness, output.height as f32)),
+        DockPosition::Right => (Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM, (thickness, output.height as f32)),
+    }
+}
+
+fn surface_key(
+    d: &DockConfig,
+    exclusive: Option<i32>,
+    thickness: f32,
+    output: &mandara_core::OutputGeometry,
+    display: Option<gpui::DisplayId>,
+) -> (Anchor, (f32, f32), SurfaceKey) {
+    let (anchor, sz) = surface_layout(d, output, thickness);
+    let key = SurfaceKey {
+        position: d.position,
+        overlay: d.overlay,
+        exclusive,
+        thickness: thickness as i32,
+        display,
+        size: (sz.0.round() as i32, sz.1.round() as i32),
+    };
+    (anchor, sz, key)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ExistingSurfaceAction {
+    Keep { origin: (f32, f32) },
+    Close,
+}
+
+fn classify_existing_surface(
+    alive: bool,
+    current_key: &SurfaceKey,
+    target: Option<(&mandara_core::OutputGeometry, Option<gpui::DisplayId>)>,
+    d: &DockConfig,
+    exclusive: Option<i32>,
+    thickness: f32,
+) -> Option<ExistingSurfaceAction> {
+    if !alive {
+        return None;
+    }
+    let Some((output, display)) = target.filter(|(o, _)| o.has_size()) else {
+        return Some(ExistingSurfaceAction::Close);
+    };
+    let (_, _, want_key) = surface_key(d, exclusive, thickness, output, display);
+    if want_key == *current_key {
+        Some(ExistingSurfaceAction::Keep { origin: (output.x as f32, output.y as f32) })
+    } else {
+        Some(ExistingSurfaceAction::Close)
+    }
 }
 
 #[derive(Default)]
@@ -2277,25 +2336,43 @@ pub fn stays_out_for_launcher(cfg: &DockConfig, launcher_open: bool) -> bool {
     launcher_open && cfg.position == DockPosition::Bottom
 }
 
-/// Opens / closes / reopens dock surfaces to match the config. A dock that
-/// opens is shown for a moment whatever its hiding mode, so switching it
-/// on (Studio, Plugins, `mandara msg dock on`) always visibly works.
+/// Opens / closes / reopens dock surfaces to match the config and active
+/// outputs. A dock that opens is shown for a moment whatever its hiding
+/// mode, so switching it on (Studio, Plugins, `mandara msg dock on`) always
+/// visibly works.
 fn reconcile(cx: &mut App) {
     let cfg = config(cx).read(cx).snapshot();
     let enabled = cx.global::<PluginRegistry>().is_enabled(ID, &cfg.plugins);
+    if !enabled && cx.try_global::<Docks>().is_none_or(|d| d.0.is_empty()) {
+        if !cx.has_global::<Docks>() {
+            cx.set_global(Docks::default());
+        }
+        return;
+    }
     let d = cfg.dock_sanitized();
     let thickness = surface_thickness(&d);
     let exclusive = (d.reserve_space && d.auto_hide == DockAutoHide::Never).then(|| d.band().round() as i32);
-    let key = SurfaceKey { position: d.position, overlay: d.overlay, exclusive, thickness: thickness as i32 };
-    let all = outputs(cx);
+    let all: Vec<_> = outputs(cx).into_iter().filter(|o| o.has_size()).collect();
     let names: Vec<String> = all.iter().map(|o| o.name.clone()).collect();
     let mut docks = std::mem::take(&mut cx.default_global::<Docks>().0);
-    docks.retain(|(_, k, h)| {
-        let keep = alive(h, cx) && *k == key;
-        if !keep && alive(h, cx) {
-            let _ = h.update(cx, |_, window, _| window.remove_window());
+    docks.retain(|(name, k, h)| {
+        let target = all.iter().find(|o| o.name == *name).map(|o| (o, crate::outputs::display_for(&o.name, cx)));
+        match classify_existing_surface(alive(h, cx), k, target, &d, exclusive, thickness) {
+            Some(ExistingSurfaceAction::Keep { origin }) => {
+                let _ = h.update(cx, |v, _, cx| {
+                    if v.origin != origin {
+                        v.origin = origin;
+                        cx.notify();
+                    }
+                });
+                true
+            }
+            Some(ExistingSurfaceAction::Close) => {
+                let _ = h.update(cx, |_, window, _| window.remove_window());
+                false
+            }
+            None => false,
         }
-        keep
     });
     let open: Vec<String> = docks.iter().map(|(n, ..)| n.clone()).collect();
     let (to_open, to_close) = model::plan_surfaces(&cfg, enabled, &names, &open);
@@ -2308,13 +2385,9 @@ fn reconcile(cx: &mut App) {
     });
     for name in to_open {
         let Some(o) = all.iter().find(|o| o.name == name) else { continue };
-        let (anchor, sz) = match d.position {
-            DockPosition::Bottom => (Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, (o.width as f32, thickness)),
-            DockPosition::Left => (Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM, (thickness, o.height as f32)),
-            DockPosition::Right => (Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM, (thickness, o.height as f32)),
-        };
-        let layer = if d.overlay { Layer::Overlay } else { Layer::Top };
         let display = crate::outputs::display_for(&o.name, cx);
+        let (anchor, sz, key) = surface_key(&d, exclusive, thickness, o, display);
+        let layer = if d.overlay { Layer::Overlay } else { Layer::Top };
         // A zone of 0 keeps clear of other surfaces' zones (a bottom bar).
         let options = layer_options(SurfaceRole::Dock, layer, anchor, sz, Some(exclusive.map(|z| z as f32).unwrap_or(0.0)), KeyboardInteractivity::None, display);
         let n = o.name.clone();
@@ -2322,7 +2395,7 @@ fn reconcile(cx: &mut App) {
         match cx.open_window(options, move |_, cx| cx.new(|cx| DockView::new(n, origin, true, cx))) {
             Ok(h) => {
                 tracing::info!("dock: shown on {}", o.name);
-                docks.push((o.name.clone(), key.clone(), h));
+                docks.push((o.name.clone(), key, h));
             }
             Err(err) => tracing::error!("dock surface: {err:#}"),
         }
@@ -2330,7 +2403,7 @@ fn reconcile(cx: &mut App) {
     cx.set_global(Docks(docks));
 }
 
-/// Starts the dock (when enabled) and follows the config.
+/// Starts the dock (when enabled) and follows the config and outputs.
 pub fn init(cx: &mut App) {
     // Clean up pins written by older builds (once).
     if config(cx).read(cx).get().dock.clone().normalize_pins() {
@@ -2370,6 +2443,7 @@ pub fn init(cx: &mut App) {
         }
     })
     .detach();
+    cx.observe_global::<crate::overlays::Outputs>(reconcile).detach();
 }
 
 fn each_dock(cx: &mut App, f: impl Fn(&mut DockView, &mut Context<DockView>)) -> usize {
@@ -2430,7 +2504,7 @@ fn status_json(cx: &mut App) -> serde_json::Value {
     let enabled = cx.global::<PluginRegistry>().is_enabled(ID, &snapshot.plugins);
     json!({
         "enabled": enabled,
-        "surfaces": cx.try_global::<Docks>().map(|d| d.0.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>()).unwrap_or_default(),
+        "surfaces": cx.try_global::<Docks>().map(|d| d.0.iter().filter(|(_, _, h)| alive(h, cx)).map(|(n, ..)| n.clone()).collect::<Vec<_>>()).unwrap_or_default(),
         "auto_hide": cfg.auto_hide,
         "icon_size": cfg.icon_size,
         "magnification": cfg.magnification,
@@ -2848,5 +2922,64 @@ mod tests {
             assert!(frames < 120, "settles");
         }
         assert!((slot.hover.value() - 1.0).abs() <= HOVER_EPSILON);
+    }
+
+    #[test]
+    fn surface_key_and_reconcile_handle_hotplug_dpms_and_origin_shifts() {
+        let d = DockConfig::default();
+        let thickness = surface_thickness(&d);
+        let exclusive = None;
+        let hdmi1 = mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1920, height: 1080 };
+        let hdmi2 = mandara_core::OutputGeometry { name: "HDMI-A-2".into(), x: 1920, y: 0, width: 2048, height: 1152 };
+
+        let (_, _, key_hdmi1) = surface_key(&d, exclusive, thickness, &hdmi1, Some(gpui::DisplayId::new(1)));
+        let (_, _, key_hdmi2) = surface_key(&d, exclusive, thickness, &hdmi2, Some(gpui::DisplayId::new(2)));
+        assert_ne!(key_hdmi1, key_hdmi2);
+
+        // Kept output whose global origin shifted keeps the surface and returns the new origin.
+        let shifted_hdmi2 = mandara_core::OutputGeometry { x: 0, ..hdmi2.clone() };
+        assert_eq!(
+            classify_existing_surface(true, &key_hdmi2, Some((&shifted_hdmi2, Some(gpui::DisplayId::new(2)))), &d, exclusive, thickness),
+            Some(ExistingSurfaceAction::Keep { origin: (0.0, 0.0) }),
+        );
+
+        // Recreated wl_output (new DisplayId) with identical geometry forces a reopen even before Closed lands.
+        assert_eq!(
+            classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(9)))), &d, exclusive, thickness),
+            Some(ExistingSurfaceAction::Close),
+        );
+
+        // Logical size / fractional scale change on the bottom edge forces a reopen; height-only does not.
+        let taller_hdmi1 = mandara_core::OutputGeometry { height: 1200, ..hdmi1.clone() };
+        assert_eq!(
+            classify_existing_surface(true, &key_hdmi1, Some((&taller_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, thickness),
+            Some(ExistingSurfaceAction::Keep { origin: (0.0, 0.0) }),
+        );
+        let wider_hdmi1 = mandara_core::OutputGeometry { width: 2560, ..hdmi1.clone() };
+        assert_eq!(
+            classify_existing_surface(true, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, thickness),
+            Some(ExistingSurfaceAction::Close),
+        );
+
+        // Disconnected or zero-sized output closes cleanly; already-closed window is dropped without remove_window.
+        let zero_hdmi1 = mandara_core::OutputGeometry { width: 0, height: 0, ..hdmi1 };
+        assert_eq!(classify_existing_surface(true, &key_hdmi1, None, &d, exclusive, thickness), Some(ExistingSurfaceAction::Close));
+        assert_eq!(classify_existing_surface(true, &key_hdmi1, Some((&zero_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, thickness), Some(ExistingSurfaceAction::Close));
+        assert_eq!(classify_existing_surface(false, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, thickness), None);
+
+        // Multi-output delayed arrival + DPMS cycle planning.
+        let cfg = mandara_config::ShellConfig::default();
+        let (open1, close1) = model::plan_surfaces(&cfg, true, &["HDMI-A-1".into()], &[]);
+        assert_eq!(open1, vec!["HDMI-A-1"]);
+        assert!(close1.is_empty());
+
+        let (open2, close2) = model::plan_surfaces(&cfg, true, &["HDMI-A-1".into(), "HDMI-A-2".into()], &["HDMI-A-1".into()]);
+        assert_eq!(open2, vec!["HDMI-A-2"]);
+        assert!(close2.is_empty());
+
+        // After HDMI-A-1 disappears (closed via Closed or classify_existing_surface) and comes back, it is planned to open again.
+        let (open_back, close_back) = model::plan_surfaces(&cfg, true, &["HDMI-A-1".into(), "HDMI-A-2".into()], &["HDMI-A-2".into()]);
+        assert_eq!(open_back, vec!["HDMI-A-1"]);
+        assert!(close_back.is_empty());
     }
 }

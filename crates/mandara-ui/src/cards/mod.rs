@@ -282,9 +282,15 @@ impl Handle {
     }
 }
 
+struct OpenSurface {
+    key: Key,
+    display: Option<gpui::DisplayId>,
+    handle: Handle,
+}
+
 #[derive(Default)]
 struct Host {
-    open: Vec<(Key, Handle)>,
+    open: Vec<OpenSurface>,
     clock: MediaClock,
     /// Re-check once the earliest grace period ends.
     timer: Option<(Instant, Task<()>)>,
@@ -294,6 +300,24 @@ impl Global for Host {}
 
 fn alive(h: AnyWindowHandle, cx: &App) -> bool {
     cx.windows().iter().any(|w| w.window_id() == h.window_id())
+}
+
+fn should_keep_open_surface(
+    alive: bool,
+    open_key: &Key,
+    open_display: Option<gpui::DisplayId>,
+    current_display: Option<gpui::DisplayId>,
+    want: &[(Key, usize)],
+) -> bool {
+    alive && open_display == current_display && want.iter().any(|(k, _)| *k == *open_key)
+}
+
+fn should_reconcile_on_outputs(
+    widgets: &mandara_config::desktop_widgets::DesktopWidgetsConfig,
+    editing: bool,
+    open: usize,
+) -> bool {
+    ((!widgets.hidden || editing) && dc::enabled_cards(widgets).next().is_some()) || open > 0
 }
 
 fn outputs(cx: &App) -> Vec<mandara_core::OutputGeometry> {
@@ -310,9 +334,9 @@ pub fn open_count(cx: &App) -> usize {
 pub(crate) fn input_exclusions(output: &str, cx: &App) -> Vec<mandara_core::shm_canvas::Rect> {
     let Some(host) = cx.try_global::<Host>() else { return Vec::new() };
     host.open.iter()
-        .filter(|(key, _)| key.output == output && !matches!(key.card.as_str(), WAVE | FRAMED_BARS | MIRRORED_BARS))
-        .map(|(key, _)| {
-            let (x, y, w, h) = key.rect;
+        .filter(|s| s.key.output == output && !matches!(s.key.card.as_str(), WAVE | FRAMED_BARS | MIRRORED_BARS))
+        .map(|s| {
+            let (x, y, w, h) = s.key.rect;
             mandara_core::shm_canvas::Rect::new(x, y, w as u32, h as u32)
         })
         .collect()
@@ -332,7 +356,7 @@ fn plan(cfg: &ShellConfig, outs: &[mandara_core::OutputGeometry], clock: &MediaC
             continue;
         }
         for (i, o) in outs.iter().enumerate() {
-            if !w.place.shows_on(&[o.name.as_str()]) {
+            if !o.has_size() || !w.place.shows_on(&[o.name.as_str()]) {
                 continue;
             }
             let output = (o.width as f32, o.height as f32);
@@ -373,22 +397,24 @@ fn reconcile(cx: &mut App) {
     host.clock.observe(presence, now);
     let outs = outputs(cx);
     let (want, next) = plan(&cfg, &outs, &host.clock, crate::bidi::rtl(), now);
-    // Close what is no longer wanted (or whose window went away).
+    // Close what is no longer wanted (or whose window / display went away).
     let mut keep = Vec::new();
-    for (key, handle) in std::mem::take(&mut host.open) {
-        if !alive(handle.any(), cx) {
+    for entry in std::mem::take(&mut host.open) {
+        let live = alive(entry.handle.any(), cx);
+        if !live {
             continue;
         }
-        if want.iter().any(|(k, _)| *k == key) {
-            keep.push((key, handle));
+        let current_display = crate::outputs::display_for(&entry.key.output, cx);
+        if should_keep_open_surface(live, &entry.key, entry.display, current_display, &want) {
+            keep.push(entry);
         } else {
-            tracing::info!("desktop card {} on {}: hidden", key.card, key.output);
-            handle.close(cx);
+            tracing::info!("desktop card {} on {}: hidden", entry.key.card, entry.key.output);
+            entry.handle.close(cx);
         }
     }
     host.open = keep;
     for (key, _) in want {
-        if host.open.iter().any(|(k, _)| *k == key) {
+        if host.open.iter().any(|s| s.key == key) {
             continue;
         }
         let rect = Bounds { origin: point(px(key.rect.0 as f32), px(key.rect.1 as f32)), size: size(px(key.rect.2 as f32), px(key.rect.3 as f32)) };
@@ -444,7 +470,7 @@ fn reconcile(cx: &mut App) {
         match opened {
             Ok(h) => {
                 tracing::info!("desktop card {} on {}: {}×{} surface", key.card, key.output, key.rect.2, key.rect.3);
-                host.open.push((key, h));
+                host.open.push(OpenSurface { key, display, handle: h });
             }
             Err(err) => tracing::error!("desktop card surface: {err:#}"),
         }
@@ -500,6 +526,13 @@ pub fn init(cx: &mut App) {
         } else if cx.has_global::<Host>() {
             // Keep the clock in step while no card is placed.
             cx.global_mut::<Host>().clock.observe(presence, Instant::now());
+        }
+    })
+    .detach();
+    cx.observe_global::<crate::overlays::Outputs>(|cx| {
+        let cfg = config(cx).read(cx).snapshot();
+        if should_reconcile_on_outputs(&cfg.desktop.widgets, crate::desktop_edit::active(cx), open_count(cx)) {
+            reconcile(cx);
         }
     })
     .detach();
@@ -599,5 +632,30 @@ mod tests {
         assert_eq!(f32::from(area.origin.x), cfg.bar.vertical_width());
         let (want, _) = plan(&cfg, &[out("DP-1", 2560, 1440)], &MediaClock::default(), false, Instant::now());
         assert!(want[0].0.rect.0 as f32 + SHADOW_PAD_PX > cfg.bar.vertical_width());
+    }
+
+    #[test]
+    fn plan_ignores_zero_sized_outputs_and_reconcile_tracks_display_ids() {
+        let cfg = cfg_with(&[(CALENDAR, Anchor::TopRight)]);
+        let (want, _) = plan(&cfg, &[out("HDMI-A-1", 0, 1080), out("HDMI-A-2", 2560, 0), out("DP-1", 1920, 1080)], &MediaClock::default(), false, Instant::now());
+        assert_eq!(want.len(), 1);
+        assert_eq!(want[0].0.output, "DP-1");
+
+        let key = &want[0].0;
+        let d1 = Some(gpui::DisplayId::new(1));
+        let d2 = Some(gpui::DisplayId::new(2));
+        assert!(should_keep_open_surface(true, key, d1, d1, &want));
+        assert!(!should_keep_open_surface(true, key, d1, d2, &want), "recreated wl_output replaces card surface");
+        assert!(!should_keep_open_surface(false, key, d1, d1, &want));
+        assert!(!should_keep_open_surface(true, key, d1, d1, &[]));
+
+        let empty_cfg = ShellConfig::default();
+        assert!(!should_reconcile_on_outputs(&empty_cfg.desktop.widgets, false, 0));
+        assert!(should_reconcile_on_outputs(&empty_cfg.desktop.widgets, false, 1));
+        assert!(should_reconcile_on_outputs(&cfg.desktop.widgets, false, 0));
+        let mut hidden_cfg = cfg.clone();
+        hidden_cfg.desktop.widgets.hidden = true;
+        assert!(!should_reconcile_on_outputs(&hidden_cfg.desktop.widgets, false, 0));
+        assert!(should_reconcile_on_outputs(&hidden_cfg.desktop.widgets, true, 0));
     }
 }
