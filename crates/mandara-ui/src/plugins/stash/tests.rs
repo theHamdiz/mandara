@@ -226,7 +226,7 @@ fn stash_session_save_and_scan_guards_reject_stale_completions() {
     };
 
     let (cont, retry, trimmed) = finish_save_completion(&mut rt, 9, 41, Err((anyhow::anyhow!("stale stop"), cleanup_old)));
-    assert!((cont, retry) == (false, false) && trimmed.is_empty());
+    assert!((cont, retry, trimmed) == (false, false, false));
     assert!(rt.saving);
     assert_eq!(rt.in_flight_cleanups, cleanup_new);
     assert!(!rt.dirty);
@@ -236,6 +236,32 @@ fn stash_session_save_and_scan_guards_reject_stale_completions() {
     assert!((cont, retry) == (true, true));
     assert!(!rt.saving && rt.dirty && rt.active_save.is_none());
     assert_eq!(rt.pending_cleanups, cleanup_new);
+
+    // 2b) Successful save completion that trims overflowed closed shelves queues folder
+    //     removals via `pending_cleanups` and marks `dirty = true` rather than deleting early.
+    let mut overflow = StashState::default();
+    let mut trimmed_ids = Vec::new();
+    for i in 0..=model::CLOSED_KEEP {
+        let id = overflow.take_id();
+        let item = overflow.take_id();
+        let mut sh = Shelf::new(id, i as u64, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
+        sh.items.push(Item { id: item, added: i as u64, kind: ItemKind::Url { url: format!("https://e.org/t/{i}"), title: None, icon: None } });
+        overflow.closed.push(model::ClosedShelf { shelf: sh, closed: i as u64 + 1 });
+        trimmed_ids.push(id);
+    }
+    let mut rt_trim = Stash {
+        running: true,
+        session_id: 11,
+        saving: true,
+        active_save: Some((11, 55)),
+        state: overflow,
+        ..Default::default()
+    };
+    let (cont, retry, did_trim) = finish_save_completion(&mut rt_trim, 11, 55, Ok(()));
+    assert!((cont, retry, did_trim) == (true, false, true));
+    assert_eq!(rt_trim.state.closed.len(), model::CLOSED_KEEP);
+    assert!(rt_trim.dirty);
+    assert_eq!(rt_trim.pending_cleanups, vec![(store::shelf_dir(trimmed_ids[0]), Vec::new(), true)]);
 
     // 3) Cache scans require running + loaded + matching session + latest scan_seq.
     let mut rt = Stash {

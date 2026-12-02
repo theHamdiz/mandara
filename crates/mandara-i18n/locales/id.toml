@@ -11230,3 +11230,7 @@
 "Couldn't remove Mandara's fontconfig drop-in at {path} ({reason})." = "Tidak dapat menghapus berkas fontconfig Mandara di {path} ({reason})."
 "Done. Fontconfig aliases are in place." = "Selesai. Alias fontconfig sudah terpasang."
 "Done. Mandara's fontconfig drop-in was removed." = "Selesai. Berkas fontconfig Mandara telah dihapus."
+"Fontconfig aliases are in place, though syncing other desktop targets failed: {error}" = "Alias fontconfig sudah terpasang, meskipun sinkronisasi target desktop lain gagal: {error}"
+"Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}" = "Berkas fontconfig Mandara telah dihapus, meskipun pemulihan target desktop lain gagal: {error}"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again." = "{path} dimiliki root dan direktori konfigurasi Anda berada di luar folder beranda, sehingga Studio tidak dapat meminta hak istimewa otomatis. Sesuaikan izin di sana lalu sinkronkan lagi."
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring." = "{path} dimiliki root dan direktori konfigurasi Anda berada di luar folder beranda, sehingga Studio tidak dapat menghapus berkas Mandara secara otomatis. Hapus secara manual untuk menyelesaikan pemulihan."

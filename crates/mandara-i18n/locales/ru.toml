@@ -11470,3 +11470,7 @@
 "Couldn't remove Mandara's fontconfig drop-in at {path} ({reason})." = "Не удалось удалить файл fontconfig Mandara из {path} ({reason})."
 "Done. Fontconfig aliases are in place." = "Готово. Псевдонимы fontconfig установлены."
 "Done. Mandara's fontconfig drop-in was removed." = "Готово. Файл fontconfig Mandara удалён."
+"Fontconfig aliases are in place, though syncing other desktop targets failed: {error}" = "Псевдонимы fontconfig установлены, но синхронизация других целей рабочего стола завершилась с ошибкой: {error}"
+"Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}" = "Файл fontconfig Mandara удалён, но восстановление других целей рабочего стола завершилось с ошибкой: {error}"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again." = "{path} принадлежит root, а каталог конфигурации находится за пределами вашей домашней папки, поэтому Studio не может автоматически повысить права. Измените права доступа там и повторите синхронизацию."
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring." = "{path} принадлежит root, а каталог конфигурации находится за пределами вашей домашней папки, поэтому Studio не может автоматически удалить файл Mandara. Удалите его вручную, чтобы завершить восстановление."

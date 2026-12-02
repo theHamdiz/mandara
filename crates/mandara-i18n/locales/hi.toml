@@ -11473,3 +11473,7 @@
 "Couldn't remove Mandara's fontconfig drop-in at {path} ({reason})." = "{path} से Mandara की fontconfig ड्रॉप-इन फ़ाइल नहीं हटाई जा सकी ({reason})।"
 "Done. Fontconfig aliases are in place." = "हो गया। Fontconfig उपनाम लागू हो गए हैं।"
 "Done. Mandara's fontconfig drop-in was removed." = "हो गया। Mandara की fontconfig ड्रॉप-इन फ़ाइल हटा दी गई।"
+"Fontconfig aliases are in place, though syncing other desktop targets failed: {error}" = "Fontconfig उपनाम लागू हो गए हैं, हालांकि अन्य डेस्कटॉप लक्ष्यों को सिंक करना विफल रहा: {error}"
+"Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}" = "Mandara की fontconfig ड्रॉप-इन फ़ाइल हटा दी गई, हालांकि अन्य डेस्कटॉप लक्ष्यों को पुनर्स्थापित करना विफल रहा: {error}"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again." = "{path} का स्वामित्व root के पास है और आपकी कॉन्फ़िग निर्देशिका आपके होम फ़ोल्डर से बाहर है, इसलिए Studio स्वचालित रूप से अनुमति नहीं बढ़ा सकता। वहाँ अनुमतियाँ ठीक करके फिर से सिंक करें।"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring." = "{path} का स्वामित्व root के पास है और आपकी कॉन्फ़िग निर्देशिका आपके होम फ़ोल्डर से बाहर है, इसलिए Studio स्वचालित रूप से Mandara की ड्रॉप-इन फ़ाइल नहीं हटा सकता। पुनर्स्थापना पूरी करने के लिए इसे मैन्युअल रूप से हटाएँ।"

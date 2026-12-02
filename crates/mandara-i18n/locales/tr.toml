@@ -11470,3 +11470,7 @@
 "Couldn't remove Mandara's fontconfig drop-in at {path} ({reason})." = "Mandara'nın fontconfig yapılandırma dosyası {path} konumundan kaldırılamadı ({reason})."
 "Done. Fontconfig aliases are in place." = "Tamamlandı. Fontconfig takma adları yerleştirildi."
 "Done. Mandara's fontconfig drop-in was removed." = "Tamamlandı. Mandara'nın fontconfig yapılandırma dosyası kaldırıldı."
+"Fontconfig aliases are in place, though syncing other desktop targets failed: {error}" = "Fontconfig takma adları yerleştirildi, ancak diğer masaüstü hedefleri eşitleme başarısız oldu: {error}"
+"Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}" = "Mandara'nın fontconfig yapılandırma dosyası kaldırıldı, ancak diğer masaüstü hedeflerini geri yükleme başarısız oldu: {error}"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again." = "{path} root kullanıcısına ait ve yapılandırma dizininiz ev klasörünüzün dışında olduğundan Studio yetkiyi otomatik yükseltemiyor. Oradaki izinleri düzenleyip yeniden eşitleyin."
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring." = "{path} root kullanıcısına ait ve yapılandırma dizininiz ev klasörünüzün dışında olduğundan Studio Mandara dosyasını otomatik kaldıramıyor. Geri yüklemeyi tamamlamak için dosyayı elle kaldırın."

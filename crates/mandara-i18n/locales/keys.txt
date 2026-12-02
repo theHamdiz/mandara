@@ -2890,6 +2890,7 @@ Follows which window has focus
 Follows your desktop
 Font
 Fontconfig
+Fontconfig aliases are in place, though syncing other desktop targets failed: {error}
 Fontconfig drop-in is owned by root
 Fontconfig drop-in isn't writable
 Fontconfig folder is owned by root
@@ -3146,7 +3147,6 @@ Grain colour
 Grain contrast
 Grain size
 Grain strength
-Grant & apply
 Graphics
 Graphics acceleration
 Graphics devices
@@ -4427,6 +4427,7 @@ Mandara's KeePassXC dialog is off (Studio → General → Keyrings & passwords)
 Mandara's admin helper isn't set up, so the update can't run as administrator.
 Mandara's balanced spring with a soft landing
 Mandara's drop-in
+Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}
 Mandara's launcher, dock and tray use it, and GTK, Qt and KDE apps follow (apps already open may need a restart).
 Mandara's launcher, dock and tray use it.
 Mandara's own look, as it has always been
@@ -6423,7 +6424,6 @@ Remove an app from the dock
 Remove an article from your saved ones
 Remove an autostart entry Mandara added
 Remove an icon theme Mandara installed (never one from a package or your own folders)
-Remove drop-in
 Remove duplicates ({n})
 Remove every finished task
 Remove every item from shelves (they stay open)
@@ -10602,6 +10602,8 @@ your default
 {path} is a custom autostart entry; Mandara left it unchanged
 {path} is a development build; rebuild it from source (or pass --force-dev)
 {path} is made by Nix (Home Manager or NixOS) and is read-only: add this line to its Nix configuration, rebuild, and run `mandara setup` again: {line}
+{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again.
+{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring.
 {path} is owned by root, so automatic font sync cannot write its drop-in there. Approve once to install Mandara's aliases in ~/.config/fontconfig/conf.d without touching your fonts.conf.
 {path} is owned by root, so automatic sync cannot remove Mandara's drop-in there. Approve once to remove it cleanly.
 {path} isn't a file

@@ -183,9 +183,14 @@ fn pick_monitor_source(default_sink: Option<&str>, sinks: &[MonitorCandidate], a
     let default_has_audio = default_cand.is_some_and(|d| !d.muted && (active_sink_indices.contains(&d.index) || (active_sink_indices.is_empty() && d.running)));
     if !default_has_audio {
         // When a game or app plays directly to a headset/USB sink while another
-        // idle sink is set as default, monitor the active output instead.
+        // idle sink is set as default, monitor an active physical output first,
+        // then an active virtual monitor (e.g. an effects sink on a non-default
+        // device), before falling back to an idle default monitor.
         if let Some(active) = sinks.iter().find(|s| !s.virtual_sink && !s.muted && active_sink_indices.contains(&s.index)) {
             return Some(format!("{}.monitor", active.name));
+        }
+        if let Some(active_virtual) = sinks.iter().find(|s| s.virtual_sink && !s.muted && active_sink_indices.contains(&s.index)) {
+            return Some(format!("{}.monitor", active_virtual.name));
         }
         if active_sink_indices.is_empty()
             && let Some(running) = sinks.iter().find(|s| !s.virtual_sink && !s.muted && s.running)
@@ -201,38 +206,30 @@ fn resolve_monitor_source(sock: &mut BufReader<UnixStream>, version: u16) -> Res
     let (_, info) = protocol::read_reply_message::<protocol::ServerInfo>(sock, version).map_err(|e| format!("server info: {e}"))?;
     let default_sink = info.default_sink_name.map(|s| s.to_string_lossy().into_owned());
 
-    let sinks = match protocol::write_command_message(sock.get_mut(), TAG_SINK_LIST, &Command::GetSinkInfoList, version) {
-        Ok(()) => protocol::read_reply_message::<protocol::SinkInfoList>(sock, version)
-            .ok()
-            .map(|(_, list)| {
-                list.into_iter()
-                    .map(|s| {
-                        let facts = crate::audio::heard::SinkFacts::of(&s);
-                        MonitorCandidate {
-                            index: s.index,
-                            name: facts.name,
-                            running: facts.running,
-                            muted: s.muted,
-                            virtual_sink: facts.virtual_sink,
-                            link_group: facts.link_group,
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    };
-    let streams = match protocol::write_command_message(sock.get_mut(), TAG_SINK_INPUT_LIST, &Command::GetSinkInputInfoList, version) {
-        Ok(()) => protocol::read_reply_message::<protocol::SinkInputInfoList>(sock, version)
-            .ok()
-            .map(|(_, list)| {
-                list.into_iter()
-                    .map(|st| crate::audio::StreamPlayback::new(st.sink_index, st.corked, st.muted, crate::audio::heard::raw_prop(&st.props, "node.link-group")))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    };
+    protocol::write_command_message(sock.get_mut(), TAG_SINK_LIST, &Command::GetSinkInfoList, version).map_err(err)?;
+    let (_, sink_list) = protocol::read_reply_message::<protocol::SinkInfoList>(sock, version).map_err(|e| format!("sink list: {e}"))?;
+    let sinks: Vec<MonitorCandidate> = sink_list
+        .into_iter()
+        .map(|s| {
+            let facts = crate::audio::heard::SinkFacts::of(&s);
+            MonitorCandidate {
+                index: s.index,
+                name: facts.name,
+                running: facts.running,
+                muted: s.muted,
+                virtual_sink: facts.virtual_sink,
+                link_group: facts.link_group,
+            }
+        })
+        .collect();
+
+    protocol::write_command_message(sock.get_mut(), TAG_SINK_INPUT_LIST, &Command::GetSinkInputInfoList, version).map_err(err)?;
+    let (_, input_list) = protocol::read_reply_message::<protocol::SinkInputInfoList>(sock, version).map_err(|e| format!("sink input list: {e}"))?;
+    let streams: Vec<crate::audio::StreamPlayback> = input_list
+        .into_iter()
+        .map(|st| crate::audio::StreamPlayback::new(st.sink_index, st.corked, st.muted, crate::audio::heard::raw_prop(&st.props, "node.link-group")))
+        .collect();
+
     let active_indices = active_monitor_indices(&sinks, &streams);
     pick_monitor_source(default_sink.as_deref(), &sinks, &active_indices).ok_or_else(|| "no default output".to_string())
 }
@@ -600,5 +597,49 @@ mod tests {
         // Successful probe consumes epoch 2 even when monitor did not change.
         probe.mark_resolved(2, t0 + RECONNECT_RETRY + Duration::from_millis(10));
         assert!(!probe.due(2, t0 + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn monitor_selection_falls_back_to_active_virtual_sink_when_physical_sinks_idle() {
+        let idle_default = MonitorCandidate { index: 1, name: "speakers".into(), running: false, muted: false, virtual_sink: false, link_group: None };
+        let headset_phys = MonitorCandidate { index: 2, name: "headset".into(), running: true, muted: false, virtual_sink: false, link_group: None };
+        let ee_virtual = MonitorCandidate { index: 4, name: "easyeffects".into(), running: true, muted: false, virtual_sink: true, link_group: Some("ee_group".into()) };
+        let sinks = [idle_default, headset_phys, ee_virtual];
+
+        let streams = [
+            // App plays into virtual effects sink (`index: 4`), whose loopback feeds physical sink `2`.
+            crate::audio::StreamPlayback::new(4, false, false, None),
+            crate::audio::StreamPlayback::new(2, false, false, Some("ee_group".into())),
+        ];
+        let active = active_monitor_indices(&sinks, &streams);
+        assert_eq!(active, vec![4]);
+        assert_eq!(pick_monitor_source(Some("speakers"), &sinks, &active).as_deref(), Some("easyeffects.monitor"));
+    }
+
+    #[test]
+    fn resolve_monitor_source_propagates_list_query_failures() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let mut client_reader = BufReader::new(client);
+        let server_thread = std::thread::spawn(move || {
+            let mut srv_reader = BufReader::new(server);
+            let _ = protocol::read_command_message(&mut srv_reader, protocol::MAX_VERSION).unwrap();
+            let info = protocol::ServerInfo {
+                server_name: None,
+                server_version: None,
+                user_name: None,
+                host_name: None,
+                sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::Float32Le, channels: 2, sample_rate: 48_000 },
+                default_sink_name: Some(std::ffi::CString::new("speakers").unwrap()),
+                default_source_name: None,
+                cookie: 0,
+                channel_map: Default::default(),
+            };
+            protocol::write_reply_message(srv_reader.get_mut(), TAG_SERVER_INFO, &info, protocol::MAX_VERSION).unwrap();
+            // Receive TAG_SINK_LIST then drop connection before replying so list query fails.
+            let _ = protocol::read_command_message(&mut srv_reader, protocol::MAX_VERSION);
+        });
+        let err = resolve_monitor_source(&mut client_reader, protocol::MAX_VERSION).unwrap_err();
+        assert!(err.contains("sink list"), "expected list query error, got: {err}");
+        server_thread.join().unwrap();
     }
 }

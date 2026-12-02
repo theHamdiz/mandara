@@ -714,7 +714,7 @@ impl SearchCtx {
             "emoji" => launcher_ext::emoji_hits(q, limit),
             "windows" => launcher_ext::window_hits(q, &self.windows, limit, |id| self.catalog.window_names.get(id).cloned().unwrap_or_else(|| crate::plugins::window::friendly_id(id))),
             "clipboard" => {
-                let key = clipboard_cache_key(q, &self.clipboard.entries);
+                let key = clipboard_cache_key(q, &self.clipboard.entries, &self.clipboard.collections);
                 let resolved = self.spilled_clipboard.as_ref().filter(|(k, _)| k == &key).map(|(_, ids)| ids);
                 launcher_ext::clipboard_hits_nonblocking(q, &self.clipboard.entries, &self.clipboard.collections, resolved, limit).0
             }
@@ -725,8 +725,21 @@ impl SearchCtx {
     }
 }
 
-fn clipboard_cache_key(subq: &str, entries: &[mandara_services::ClipEntry]) -> String {
-    format!("{subq}\0{}\0{}", entries.len(), entries.first().map_or(0, |e| e.id))
+fn clipboard_cache_key(subq: &str, entries: &[mandara_services::ClipEntry], collections: &[mandara_services::clipboard::ClipCollection]) -> String {
+    use std::hash::{Hash as _, Hasher as _};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    entries.len().hash(&mut hasher);
+    for entry in entries {
+        entry.id.hash(&mut hasher);
+        entry.collections.hash(&mut hasher);
+    }
+    collections.len().hash(&mut hasher);
+    for col in collections {
+        col.id.hash(&mut hasher);
+        col.name.hash(&mut hasher);
+    }
+    format!("{subq}\0{:016x}", hasher.finish())
 }
 
 fn clipboard_subquery<'a>(query: &'a str, ctx: &SearchCtx) -> Option<(&'a str, usize)> {
@@ -1370,7 +1383,7 @@ fn with_results(
         if candidates.is_empty() {
             return None;
         }
-        let cache_key = clipboard_cache_key(subq, &ctx.clipboard.entries);
+        let cache_key = clipboard_cache_key(subq, &ctx.clipboard.entries, &ctx.clipboard.collections);
         let search_q = subq.to_string();
         let collections = ctx.clipboard.collections.clone();
         let task = cx.background_executor().spawn(async move {
@@ -1631,11 +1644,15 @@ impl LauncherView {
         first_frame::guard("launcher", window, cx, |this| this.first.drawn(), |this, cx| this.close(cx));
         cx.observe(&shell, |this: &mut Self, shell, cx| {
             // Reopening while the close animation runs revives the surface.
+            let was_closing = this.closing;
             this.closing = !shell.read(cx).launcher_open;
             if this.closing { this.agent = None; }
             if !this.closing {
                 this.entered = false;
                 this.leave_task = None;
+                if was_closing {
+                    this.refilter_preserving_selection(cx);
+                }
             }
             cx.notify();
         })
@@ -1865,7 +1882,7 @@ impl LauncherView {
             self.ctx.spilled_clipboard = None;
             return;
         };
-        let cache_key = clipboard_cache_key(subq, &self.ctx.clipboard.entries);
+        let cache_key = clipboard_cache_key(subq, &self.ctx.clipboard.entries, &self.ctx.clipboard.collections);
         if self.ctx.spilled_clipboard.as_ref().is_some_and(|(k, _)| k == &cache_key) {
             return;
         }
@@ -3551,9 +3568,23 @@ mod tests {
         // After background resolution records matching id 42, `provider_hits` surfaces it immediately.
         let mut matched = std::collections::HashSet::new();
         matched.insert(42);
-        ctx.spilled_clipboard = Some((clipboard_cache_key("secret_tail_marker_xyz", &ctx.clipboard.entries), matched));
+        ctx.spilled_clipboard = Some((clipboard_cache_key("secret_tail_marker_xyz", &ctx.clipboard.entries, &ctx.clipboard.collections), matched));
         let resolved = ctx.provider_hits("clipboard", "secret_tail_marker_xyz", 10);
         assert_eq!(resolved.iter().map(|h| h.key.as_str()).collect::<Vec<_>>(), vec!["42"]);
+
+        // Renaming a collection or mutating membership changes `clipboard_cache_key`
+        // so stale spilled matches cannot linger across collection edits.
+        let before_rename = clipboard_cache_key("work", &ctx.clipboard.entries, &ctx.clipboard.collections);
+        ctx.clipboard.collections = vec![mandara_services::clipboard::ClipCollection { id: 7, name: "Work".into(), created: 0 }];
+        let after_add = clipboard_cache_key("work", &ctx.clipboard.entries, &ctx.clipboard.collections);
+        assert_ne!(before_rename, after_add);
+        ctx.clipboard.collections = vec![mandara_services::clipboard::ClipCollection { id: 7, name: "Archive".into(), created: 0 }];
+        let after_rename = clipboard_cache_key("work", &ctx.clipboard.entries, &ctx.clipboard.collections);
+        assert_ne!(after_add, after_rename);
+        let mut moved = (*ctx.clipboard.entries).clone();
+        moved[0].collections.push(7);
+        ctx.clipboard.entries = std::sync::Arc::new(moved);
+        assert_ne!(after_rename, clipboard_cache_key("work", &ctx.clipboard.entries, &ctx.clipboard.collections));
     }
 
     #[test]

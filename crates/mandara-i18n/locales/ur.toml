@@ -11230,3 +11230,7 @@
 "Couldn't remove Mandara's fontconfig drop-in at {path} ({reason})." = "{path} سے Mandara کی fontconfig ڈراپ اِن فائل نہیں ہٹائی جا سکی ({reason})۔"
 "Done. Fontconfig aliases are in place." = "مکمل۔ Fontconfig متبادلات نصب ہو گئے ہیں۔"
 "Done. Mandara's fontconfig drop-in was removed." = "مکمل۔ Mandara کی fontconfig ڈراپ اِن فائل ہٹا دی گئی۔"
+"Fontconfig aliases are in place, though syncing other desktop targets failed: {error}" = "Fontconfig متبادلات نصب ہو گئے ہیں، تاہم دیگر ڈیسک ٹاپ اہداف کی ہم آہنگی ناکام رہی: {error}"
+"Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}" = "Mandara کی fontconfig ڈراپ اِن فائل ہٹا دی گئی، تاہم دیگر ڈیسک ٹاپ اہداف کی بحالی ناکام رہی: {error}"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again." = "{path} کی ملکیت root کے پاس ہے اور آپ کی کنفیگ ڈائریکٹری ہوم فولڈر سے باہر ہے، اس لیے Studio خودکار طور پر اجازتیں نہیں بڑھا سکتا۔ وہاں اجازتیں درست کر کے دوبارہ ہم آہنگ کریں۔"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring." = "{path} کی ملکیت root کے پاس ہے اور آپ کی کنفیگ ڈائریکٹری ہوم فولڈر سے باہر ہے، اس لیے Studio خودکار طور پر Mandara کی فائل نہیں ہٹا سکتا۔ بحالی مکمل کرنے کے لیے اسے دستی طور پر ہٹائیں۔"

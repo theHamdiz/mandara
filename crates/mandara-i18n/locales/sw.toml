@@ -11129,3 +11129,7 @@
 "Couldn't remove Mandara's fontconfig drop-in at {path} ({reason})." = "Haikuweza kuondoa faili ya fontconfig ya Mandara katika {path} ({reason})."
 "Done. Fontconfig aliases are in place." = "Imekamilika. Lakabu za fontconfig zimewekwa."
 "Done. Mandara's fontconfig drop-in was removed." = "Imekamilika. Faili ya fontconfig ya Mandara imeondolewa."
+"Fontconfig aliases are in place, though syncing other desktop targets failed: {error}" = "Lakabu za fontconfig zimewekwa, ingawa usawazishaji wa shabaha nyingine za eneo-kazi umeshindwa: {error}"
+"Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}" = "Faili ya fontconfig ya Mandara imeondolewa, ingawa kurejesha shabaha nyingine za eneo-kazi kumeshindwa: {error}"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again." = "{path} inamilikiwa na root na saraka yako ya usanidi iko nje ya folda yako ya nyumbani, kwa hivyo Studio haiwezi kupandisha ruhusa kiotomatiki. Rekebisha ruhusa hapo kisha usawazishe tena."
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring." = "{path} inamilikiwa na root na saraka yako ya usanidi iko nje ya folda yako ya nyumbani, kwa hivyo Studio haiwezi kuondoa faili ya Mandara kiotomatiki. Iongeze kuiondoa kwa mkono kukamilisha urejeshaji."

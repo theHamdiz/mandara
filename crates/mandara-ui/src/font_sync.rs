@@ -84,6 +84,19 @@ fn ensure_worker() -> Result<(), String> {
     }
 }
 
+fn format_silent_notice(err: &str, notice: Option<font_sync::FontconfigNotice>) -> Option<(std::path::PathBuf, &'static str, &str)> {
+    match notice {
+        Some(font_sync::FontconfigNotice { access: font_sync::FontconfigAccess::OwnedByRoot { path }, need }) => {
+            let msg = match need {
+                font_sync::FontconfigNeed::Apply => "open Studio -> Typography to apply fontconfig with permission",
+                font_sync::FontconfigNeed::Restore => "open Studio -> Typography to remove Mandara's fontconfig drop-in with permission",
+            };
+            Some((path, msg, err))
+        }
+        _ => None,
+    }
+}
+
 fn worker_loop() {
     loop {
         // Take the batch in its own scope: the guard must be gone before the
@@ -114,16 +127,17 @@ fn worker_loop() {
                     Ok(_) => clear_silent_error(),
                     Err(err) => {
                         if should_log_silent_error(&err) {
-                            match font_sync::fontconfig_access(&env) {
-                                font_sync::FontconfigAccess::OwnedByRoot { path } => {
+                            let notice = font_sync::fontconfig_action_needed(&job.cfg, &env);
+                            match format_silent_notice(&err, notice) {
+                                Some((path, hint, err)) => {
                                     tracing::warn!(
                                         error = %err,
                                         root_path = %path.display(),
-                                        "system font sync: {} is owned by root; open Studio -> Typography to apply fontconfig with permission",
-                                        path.display()
+                                        "system font sync: {} is owned by root; {hint}",
+                                        path.display(),
                                     );
                                 }
-                                _ => tracing::warn!(error = %err, "system font sync"),
+                                None => tracing::warn!(error = %err, "system font sync"),
                             }
                         }
                     }
@@ -243,5 +257,39 @@ mod tests {
         assert!(dedup_silent_error(&mut last, "different error"));
         last = None;
         assert!(dedup_silent_error(&mut last, "permission denied"));
+    }
+
+    #[test]
+    fn silent_elevation_hint_respects_job_config_and_action_kind() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let p = std::path::PathBuf::from("/tmp/fc");
+        assert!(format_silent_notice("gtk err", None).is_none());
+        let apply_hint = format_silent_notice(
+            "fc err",
+            Some(font_sync::FontconfigNotice { access: font_sync::FontconfigAccess::OwnedByRoot { path: p.clone() }, need: font_sync::FontconfigNeed::Apply }),
+        )
+        .unwrap();
+        assert!(apply_hint.1.contains("apply"));
+        let restore_hint = format_silent_notice(
+            "fc err",
+            Some(font_sync::FontconfigNotice { access: font_sync::FontconfigAccess::OwnedByRoot { path: p }, need: font_sync::FontconfigNeed::Restore }),
+        )
+        .unwrap();
+        assert!(restore_hint.1.contains("remove"));
+
+        // GTK-only failure keeps `fontconfig_action_needed == None` even when `conf.d` is read-only.
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let conf_d = env.config.join("fontconfig/conf.d");
+        std::fs::create_dir_all(&conf_d).unwrap();
+        std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let mut cfg = mandara_config::ShellConfig::default();
+        cfg.typography.sync.enabled = true;
+        cfg.typography.sync.fontconfig = false;
+        cfg.typography.sync.browsers = false;
+        cfg.typography.sync.gtk = true;
+        assert!(font_sync::fontconfig_action_needed(&cfg, &env).is_none());
+        std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }

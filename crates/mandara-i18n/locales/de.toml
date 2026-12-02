@@ -11469,3 +11469,7 @@
 "Couldn't remove Mandara's fontconfig drop-in at {path} ({reason})." = "Mandaras Fontconfig-Drop-in konnte unter {path} nicht entfernt werden ({reason})."
 "Done. Fontconfig aliases are in place." = "Fertig. Fontconfig-Aliase sind eingerichtet."
 "Done. Mandara's fontconfig drop-in was removed." = "Fertig. Mandaras Fontconfig-Drop-in wurde entfernt."
+"Fontconfig aliases are in place, though syncing other desktop targets failed: {error}" = "Fontconfig-Aliase sind eingerichtet, aber die Synchronisierung anderer Desktop-Ziele ist fehlgeschlagen: {error}"
+"Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}" = "Mandaras Fontconfig-Drop-in wurde entfernt, aber die Wiederherstellung anderer Desktop-Ziele ist fehlgeschlagen: {error}"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again." = "{path} gehört root und dein Konfigurationsordner liegt außerhalb deines Home-Verzeichnisses, daher kann Studio nicht automatisch höhere Rechte anfordern. Passe dort die Berechtigungen an und synchronisiere erneut."
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring." = "{path} gehört root und dein Konfigurationsordner liegt außerhalb deines Home-Verzeichnisses, daher kann Studio Mandaras Drop-in nicht automatisch entfernen. Entferne es manuell, um die Wiederherstellung abzuschließen."

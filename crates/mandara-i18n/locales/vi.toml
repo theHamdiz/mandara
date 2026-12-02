@@ -11129,3 +11129,7 @@
 "Couldn't remove Mandara's fontconfig drop-in at {path} ({reason})." = "Không thể xóa tệp fontconfig của Mandara tại {path} ({reason})."
 "Done. Fontconfig aliases are in place." = "Xong. Các bí danh fontconfig đã được thiết lập."
 "Done. Mandara's fontconfig drop-in was removed." = "Xong. Đã xóa tệp fontconfig của Mandara."
+"Fontconfig aliases are in place, though syncing other desktop targets failed: {error}" = "Các bí danh fontconfig đã được thiết lập, nhưng đồng bộ các mục tiêu màn hình khác thất bại: {error}"
+"Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}" = "Đã xóa tệp fontconfig của Mandara, nhưng khôi phục các mục tiêu màn hình khác thất bại: {error}"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again." = "{path} thuộc sở hữu của root và thư mục cấu hình của bạn nằm ngoài thư mục chính, nên Studio không thể tự động nâng quyền. Hãy chỉnh quyền ở đó rồi đồng bộ lại."
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring." = "{path} thuộc sở hữu của root và thư mục cấu hình của bạn nằm ngoài thư mục chính, nên Studio không thể tự động xóa tệp của Mandara. Hãy xóa thủ công để hoàn tất khôi phục."

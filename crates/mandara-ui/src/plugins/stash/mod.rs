@@ -346,27 +346,33 @@ fn change<R>(cx: &mut App, f: impl FnOnce(&mut Stash, &mut Context<Stash>) -> R)
 const SAVE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Applies a completed `save_soon` result only if `s` is still in the same
-/// running session and save token; returns `(should_continue_saving, need_retry, trimmed_dirs)`.
+/// running session and save token; returns `(should_continue_saving, need_retry, did_trim)`.
 fn finish_save_completion(
     s: &mut Stash,
     session_id: u64,
     seq: u64,
     res: Result<(), (anyhow::Error, Vec<(PathBuf, Vec<PathBuf>, bool)>)>,
-) -> (bool, bool, Vec<u64>) {
+) -> (bool, bool, bool) {
     if !s.running || s.session_id != session_id || s.active_save != Some((session_id, seq)) {
-        return (false, false, Vec::new());
+        return (false, false, false);
     }
     s.saving = false;
     s.active_save = None;
+    let had_cleanups = !s.in_flight_cleanups.is_empty();
     s.in_flight_cleanups.clear();
     if let Err((err, cleanups)) = res {
         tracing::warn!("stash: saving: {err:#}");
         s.pending_cleanups.splice(0..0, cleanups);
         s.dirty = true;
-        (true, true, Vec::new())
+        (true, true, false)
     } else {
         let trimmed = s.state.trim_closed_preserving(&protected_shelf_ids(s));
-        (true, false, trimmed)
+        let did_trim = !trimmed.is_empty();
+        for id in trimmed {
+            s.pending_cleanups.push((store::shelf_dir(id), Vec::new(), true));
+            s.dirty = true;
+        }
+        (true, false, did_trim || had_cleanups)
     }
 }
 
@@ -400,10 +406,16 @@ fn save_soon(cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let res = task.await;
-        let (retry, trimmed, live_items) = cx.update(|cx| {
-            let Some(e) = entity_ref(cx) else { return (false, Vec::new(), None) };
-            let (running, need_retry, trimmed) = e.update(cx, |s, _| finish_save_completion(s, session_id, seq, res));
-            let live_items = (!trimmed.is_empty()).then(|| {
+        let (retry, live_items) = cx.update(|cx| {
+            let Some(e) = entity_ref(cx) else { return (false, None) };
+            let (running, need_retry, purge_thumbs) = e.update(cx, |s, cx| {
+                let (running, need_retry, purge_thumbs) = finish_save_completion(s, session_id, seq, res);
+                if purge_thumbs && !need_retry {
+                    cx.notify();
+                }
+                (running, need_retry, purge_thumbs)
+            });
+            let live_items = (purge_thumbs && !need_retry).then(|| {
                 e.read(cx)
                     .state
                     .shelves
@@ -412,23 +424,14 @@ fn save_soon(cx: &mut App) {
                     .flat_map(|sh| sh.items.iter().map(|i| i.id))
                     .collect::<std::collections::HashSet<u64>>()
             });
-            if !trimmed.is_empty() {
-                e.update(cx, |s, cx| {
-                    s.dirty = true;
-                    cx.notify();
-                });
-            }
             if running && !need_retry {
                 save_soon(cx);
             }
-            (need_retry, trimmed, live_items)
+            (need_retry, live_items)
         });
         if let Some(live) = live_items {
             cx.background_executor()
-                .spawn(async move {
-                    trimmed.iter().for_each(|id| store::remove_shelf_dir(*id));
-                    store::purge_stale_thumbs(&live, store::THUMBS_CACHE_MAX_BYTES);
-                })
+                .spawn(async move { store::purge_stale_thumbs(&live, store::THUMBS_CACHE_MAX_BYTES) })
                 .detach();
         }
         if retry {
@@ -1517,32 +1520,18 @@ pub fn register(r: &mut PluginRegistry) {
                             }
                             return;
                         }
-                        let (outcome, trimmed, live_items) = change(cx, |s, _| {
+                        let outcome = change(cx, |s, _| {
                             s.restoring_closed.retain(|cid| *cid != closed_id);
                             let out = apply_staged_restore(&mut s.state, closed_id, primary, &from_dir, reloc);
                             if let RestoreOutcome::Merged { cleanup: Some(cleanup), .. } = &out {
                                 s.pending_cleanups.push(cleanup.clone());
                             }
-                            let trimmed = s.state.trim_closed_preserving(&protected_shelf_ids(s));
-                            let live = (!trimmed.is_empty()).then(|| {
-                                s.state
-                                    .shelves
-                                    .iter()
-                                    .chain(s.state.closed.iter().map(|c| &c.shelf))
-                                    .flat_map(|sh| sh.items.iter().map(|i| i.id))
-                                    .collect::<std::collections::HashSet<u64>>()
-                            });
-                            (out, trimmed, live)
+                            for id in s.state.trim_closed_preserving(&protected_shelf_ids(s)) {
+                                s.pending_cleanups.push((store::shelf_dir(id), Vec::new(), true));
+                            }
+                            out
                         })
-                        .unwrap_or((RestoreOutcome::Cancelled { staged_destinations: Vec::new() }, Vec::new(), None));
-                        if let Some(live) = live_items {
-                            cx.background_executor()
-                                .spawn(async move {
-                                    trimmed.iter().for_each(|id| store::remove_shelf_dir(*id));
-                                    store::purge_stale_thumbs(&live, store::THUMBS_CACHE_MAX_BYTES);
-                                })
-                                .detach();
-                        }
+                        .unwrap_or(RestoreOutcome::Cancelled { staged_destinations: Vec::new() });
                         match outcome {
                             RestoreOutcome::Merged { added_ids, .. } => {
                                 if !added_ids.is_empty() {

@@ -11229,3 +11229,7 @@
 "Couldn't remove Mandara's fontconfig drop-in at {path} ({reason})." = "{path}에서 Mandara fontconfig 설정 파일을 제거하지 못했습니다 ({reason})."
 "Done. Fontconfig aliases are in place." = "완료되었습니다. Fontconfig 별칭이 적용되었습니다."
 "Done. Mandara's fontconfig drop-in was removed." = "완료되었습니다. Mandara fontconfig 설정 파일이 제거되었습니다."
+"Fontconfig aliases are in place, though syncing other desktop targets failed: {error}" = "Fontconfig 별칭은 적용되었으나 다른 데스크톱 대상 동기화에 실패했습니다: {error}"
+"Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}" = "Mandara fontconfig 설정 파일은 제거되었으나 다른 데스크톱 대상 복원에 실패했습니다: {error}"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again." = "{path}의 소유자가 root이고 설정 디렉터리가 홈 폴더 밖에 있어 Studio가 자동으로 권한을 상승할 수 없습니다. 해당 위치의 권한을 조정한 뒤 다시 동기화하세요."
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring." = "{path}의 소유자가 root이고 설정 디렉터리가 홈 폴더 밖에 있어 Studio가 Mandara 설정 파일을 자동으로 제거할 수 없습니다. 복원을 마치려면 수동으로 삭제하세요."

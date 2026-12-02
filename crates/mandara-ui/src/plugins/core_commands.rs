@@ -510,13 +510,7 @@ pub fn register(r: &mut PluginRegistry) {
                     })
                     .map_err(|err| {
                         let env = mandara_services::font_sync::ApplyEnv::current();
-                        match mandara_services::font_sync::fontconfig_access(&env) {
-                            mandara_services::font_sync::FontconfigAccess::OwnedByRoot { path } => format!(
-                                "{err} ({} is owned by root; open Studio → Typography to authorize or run `pkexec mandara fonts-admin ...`)",
-                                path.display()
-                            ),
-                            _ => err,
-                        }
+                        format_fonts_sync_error(&err, mandara_services::font_sync::fontconfig_action_needed(&cfg, &env))
                     });
                 let _ = tx.send_blocking(result);
             });
@@ -1095,6 +1089,26 @@ pub fn save_current_look(cfg: &mandara_config::ShellConfig, name: Option<&str>) 
     Ok(look)
 }
 
+pub(crate) fn format_fonts_sync_error(err: &str, notice: Option<mandara_services::font_sync::FontconfigNotice>) -> String {
+    match notice {
+        Some(mandara_services::font_sync::FontconfigNotice {
+            access: mandara_services::font_sync::FontconfigAccess::OwnedByRoot { path },
+            need: mandara_services::font_sync::FontconfigNeed::Apply,
+        }) => format!(
+            "{err} ({} is owned by root; open Studio → Typography to authorize applying fontconfig)",
+            path.display()
+        ),
+        Some(mandara_services::font_sync::FontconfigNotice {
+            access: mandara_services::font_sync::FontconfigAccess::OwnedByRoot { path },
+            need: mandara_services::font_sync::FontconfigNeed::Restore,
+        }) => format!(
+            "{err} ({} is owned by root; open Studio → Typography to authorize removing Mandara's fontconfig drop-in)",
+            path.display()
+        ),
+        _ => err.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod model_job_tests {
     use super::*;
@@ -1105,5 +1119,24 @@ mod model_job_tests {
         assert_eq!(reply.recv_blocking().unwrap().unwrap(),r#"{"installed":true}"#);
         let mandara_plugins::Output::Pending(reply)=model_job(||Err("disk failure".into())) else {panic!("file work must be pending")};
         assert_eq!(reply.recv_blocking().unwrap(),Err("disk failure".into()));
+    }
+
+    #[test]
+    fn fonts_sync_error_hint_is_studio_only_and_gated_by_notice() {
+        use mandara_services::font_sync::{FontconfigAccess, FontconfigNeed, FontconfigNotice};
+
+        assert_eq!(format_fonts_sync_error("gtk error", None), "gtk error");
+        let apply_msg = format_fonts_sync_error(
+            "fc error",
+            Some(FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path: "/tmp/fc".into() }, need: FontconfigNeed::Apply }),
+        );
+        assert!(apply_msg.contains("Studio → Typography"));
+        assert!(!apply_msg.contains("pkexec"));
+        let restore_msg = format_fonts_sync_error(
+            "fc error",
+            Some(FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path: "/tmp/fc".into() }, need: FontconfigNeed::Restore }),
+        );
+        assert!(restore_msg.contains("removing"));
+        assert!(!restore_msg.contains("pkexec"));
     }
 }

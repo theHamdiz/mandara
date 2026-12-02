@@ -11466,3 +11466,7 @@
 "Couldn't remove Mandara's fontconfig drop-in at {path} ({reason})." = "无法从 {path} 移除 Mandara 的 fontconfig 配置文件（{reason}）。"
 "Done. Fontconfig aliases are in place." = "已完成。Fontconfig 字体别名已配置。"
 "Done. Mandara's fontconfig drop-in was removed." = "已完成。已移除 Mandara 的 fontconfig 配置文件。"
+"Fontconfig aliases are in place, though syncing other desktop targets failed: {error}" = "Fontconfig 字体别名已配置，但同步其他桌面目标失败：{error}"
+"Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}" = "已移除 Mandara 的 fontconfig 配置文件，但恢复其他桌面目标失败：{error}"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again." = "{path} 归 root 所有，且你的配置目录位于主目录之外，因此 Studio 无法自动提权。请调整该处权限后再同步。"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring." = "{path} 归 root 所有，且你的配置目录位于主目录之外，因此 Studio 无法自动移除 Mandara 的配置文件。请手动删除以完成恢复。"

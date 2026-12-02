@@ -286,12 +286,11 @@ impl ClipEntry {
         let content = match &self.content {
             ClipContent::Text { text } => contains_ci(text, word),
             ClipContent::TextFile { preview, bytes, .. } => {
-                let hay = if preview.len() < *bytes && !word.is_ascii() {
-                    &preview[..safe_lowercase_end(preview, STREAM_SIGMA_HOLDBACK)]
+                if preview.len() < *bytes && !word.is_ascii() {
+                    contains_ci_preview_prefix(preview, word)
                 } else {
-                    preview.as_str()
-                };
-                contains_ci(hay, word)
+                    contains_ci(preview, word)
+                }
             }
             ClipContent::Image { mime, .. } => contains_ci(mime, word),
             ClipContent::Files { .. } => paths.iter().any(|p| contains_ci(p, word)),
@@ -329,6 +328,25 @@ impl ClipEntry {
 /// How many characters of a text's head the one-line preview folds, per
 /// character shown (whitespace runs collapse, so a little more is read).
 const PREVIEW_HEAD_FACTOR: usize = 4;
+
+/// Case-insensitive substring check against a truncated UTF-8 preview for a
+/// non-ASCII lowercase `needle`: preserves trailing `Σ`/ignorable context during
+/// `to_lowercase()`, then restricts searchable output to `safe_lowercase_end` so
+/// neither `"ΟΣ"` nor `"ΟΣΣ"` at a truncation cut triggers false sigma matches.
+fn contains_ci_preview_prefix(preview: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let safe_end = safe_lowercase_end(preview, STREAM_SIGMA_HOLDBACK);
+    if safe_end == preview.len() {
+        return contains_ci(preview, needle);
+    }
+    let lower_full = preview.to_lowercase();
+    let tail_lower_bytes: usize = preview[safe_end..].chars().map(|ch| ch.to_lowercase().map(char::len_utf8).sum::<usize>()).sum();
+    let keep_end = lower_full.len().saturating_sub(tail_lower_bytes);
+    let prefix = if lower_full.is_char_boundary(keep_end) { &lower_full[..keep_end] } else { "" };
+    prefix.contains(needle)
+}
 
 /// Case-insensitive substring test; `needle` is already lower-case. ASCII
 /// needles compare in place, without lower-casing the haystack.
@@ -1955,6 +1973,16 @@ mod tests {
         assert!(matches!(e2.content, ClipContent::TextFile { .. }));
         assert!(!e2.matches_in_memory("ος", &[]));
         assert!(e2.matches("ος", &[]));
+
+        // 2b) Truncated "ΟΣΣΑ" (preview sees "ΟΣΣ"): contextual lowercasing keeps the preceding 'Σ'
+        //     non-final (`σ`), so searching for "ος" matches neither in-memory nor full-file.
+        let mut repeated_sigma = "a".repeat(INLINE_TEXT_BYTES - 6);
+        repeated_sigma.push_str("ΟΣΣΑ");
+        let e2b = capture_in(dir.path(), &["text/plain"], &policy, "", |_| Some(repeated_sigma.clone().into_bytes())).unwrap();
+        assert!(matches!(e2b.content, ClipContent::TextFile { .. }));
+        assert!(!e2b.matches_in_memory("ος", &[]));
+        assert!(!e2b.matches("ος", &[]));
+        assert!(e2b.matches("οσσα", &[]));
 
         // 3) True EOF inside the preview (`preview.len() >= bytes`) keeps in-memory final-sigma match.
         let mut eof_path = dir.path().join("texts");
