@@ -61,7 +61,9 @@ fn staged_restore_prevents_duplicates_handles_cancel_and_partial_failures() {
     s.close(closed_a, false, 10);
 
     let mut sh_b = Shelf::new(closed_b, 2, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
-    sh_b.items.push(Item { id: item_b, added: 3, kind: ItemKind::Url { url: "https://mandara.dev".into(), title: None, icon: None } });
+    let from_b = dir.path().join(closed_b.to_string());
+    let blob_b = store::write_blob(&from_b, "staged", "txt", b"cancel-me").unwrap();
+    sh_b.items.push(Item { id: item_b, added: 3, kind: ItemKind::Text { blob: blob_b.clone(), preview: "cancel-me".into(), chars: 9, html: None } });
     s.shelves.push(sh_b);
     s.close(closed_b, false, 20);
 
@@ -78,11 +80,61 @@ fn staged_restore_prevents_duplicates_handles_cancel_and_partial_failures() {
     assert!(!cleanup.2, "directory must stay while unmoved items remain in closed shelf");
     assert!(s.closed.iter().any(|c| c.shelf.id == closed_a && c.shelf.items.len() == 1 && c.shelf.items[0].id == item_bad));
 
-    // Destination disappearing while staging runs cancels merge and leaves closed shelf untouched.
-    let from_b = dir.path().join(closed_b.to_string());
+    // Destination disappearing while staging runs cancels merge, rolls back staged
+    // destination blobs, and leaves closed shelf and source blob intact.
     let reloc_b = store::stage_item_blobs(&from_b, &to_dir, &s.closed[1].shelf.items);
+    assert_eq!(reloc_b.staged_destinations.len(), 1);
+    let staged_dst = reloc_b.staged_destinations[0].clone();
+    assert!(staged_dst.is_file());
     s.shelves.clear();
     let out_b = apply_staged_restore(&mut s, closed_b, primary, &from_b, reloc_b);
-    assert!(matches!(out_b, RestoreOutcome::Cancelled { .. }));
+    let RestoreOutcome::Cancelled { staged_destinations } = out_b else { panic!("expected cancel") };
+    assert_eq!(staged_destinations, std::slice::from_ref(&staged_dst));
+    store::rollback_staged_destinations(&staged_destinations);
+    assert!(!staged_dst.exists(), "rollback removed staged destination copy");
+    assert!(from_b.join(&blob_b).is_file(), "source blob preserved on cancellation");
     assert!(s.closed.iter().any(|c| c.shelf.id == closed_b && c.shelf.items.len() == 1));
+}
+
+#[test]
+fn restoring_specific_shelf_minimizes_others_and_filters_icon_updates() {
+    let mut s = StashState::default();
+    let first = s.take_id();
+    let second = s.take_id();
+    let mut sh1 = Shelf::new(first, 1, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
+    sh1.minimized = true;
+    let item1 = s.take_id();
+    sh1.items.push(Item {
+        id: item1,
+        added: 1,
+        kind: ItemKind::File { path: PathBuf::from("/tmp/a"), dir: false, mime: "text/plain".into() },
+    });
+    let mut sh2 = Shelf::new(second, 2, None, (10.0, 10.0), (320.0, 380.0), ShelfView::List);
+    let item2 = s.take_id();
+    sh2.items.push(Item {
+        id: item2,
+        added: 2,
+        kind: ItemKind::File { path: PathBuf::from("/tmp/b"), dir: false, mime: "text/plain".into() },
+    });
+    s.shelves.push(sh1);
+    s.shelves.push(sh2);
+
+    // Selecting `first` minimizes `second` so reverse-order reconcile keeps `first` visible.
+    assert!(set_only_shown_shelf(&mut s, first));
+    assert!(!s.shelves[0].minimized);
+    assert!(s.shelves[1].minimized);
+
+    // Late icon results only insert items on currently shown shelves.
+    let mut icons = HashMap::new();
+    let changed = retain_shown_icons(
+        &mut icons,
+        &s,
+        vec![
+            (item1, Some(PathBuf::from("/icons/a.svg"))),
+            (item2, Some(PathBuf::from("/icons/b.svg"))),
+        ],
+    );
+    assert!(changed);
+    assert!(icons.contains_key(&item1));
+    assert!(!icons.contains_key(&item2), "minimized shelf icon result dropped");
 }

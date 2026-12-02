@@ -3,8 +3,20 @@
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::model::{self, Eviction, StashState};
+
+static STATE_IO_LOCK: Mutex<()> = Mutex::new(());
+static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
+static LAST_SAVED_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Returns a monotonically increasing snapshot sequence number so older
+/// background saves can never overwrite newer state on disk.
+pub fn next_save_seq() -> u64 {
+    SAVE_SEQ.fetch_add(1, Ordering::AcqRel) + 1
+}
 
 /// `$XDG_STATE_HOME/mandara/stash.json`.
 pub fn state_path() -> PathBuf {
@@ -81,17 +93,39 @@ fn copy_blob_atomic(src: &Path, dst: &Path, to_dir: &Path, seq: u64) -> std::io:
             let _ = std::fs::remove_file(&tmp);
             Err(e)
         }
-        Err(_) => {
-            // Filesystem lacks hard links: promote only if target still does not exist.
-            if dst.exists() {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
-            }
-            std::fs::rename(&tmp, dst).inspect_err(|_| {
-                let _ = std::fs::remove_file(&tmp);
-            })
+        Err(_) => copy_blob_no_hardlink(src, dst, &tmp),
+    }
+}
+
+fn copy_blob_no_hardlink(src: &Path, dst: &Path, tmp: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    #[cfg(target_os = "linux")]
+    match rustix::fs::renameat_with(rustix::fs::CWD, tmp, rustix::fs::CWD, dst, rustix::fs::RenameFlags::NOREPLACE) {
+        Ok(()) => return Ok(()),
+        Err(rustix::io::Errno::EXIST) => {
+            let _ = std::fs::remove_file(tmp);
+            return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+        }
+        Err(rustix::io::Errno::NOSYS | rustix::io::Errno::NOTSUP | rustix::io::Errno::INVAL) => {}
+        Err(err) => {
+            let _ = std::fs::remove_file(tmp);
+            return Err(std::io::Error::from(err));
         }
     }
+    // Neither `hard_link` nor `renameat2(RENAME_NOREPLACE)` succeeded: remove the
+    // temp staging file and claim `dst` atomically via `O_CREAT | O_EXCL`.
+    let _ = std::fs::remove_file(tmp);
+    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(dst)?;
+    let res = std::fs::File::open(src).and_then(|mut inp| {
+        std::io::copy(&mut inp, &mut out)?;
+        out.flush()
+    });
+    drop(out);
+    if let Err(err) = res {
+        let _ = std::fs::remove_file(dst);
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn stage_single_blob(from_dir: &Path, to_dir: &Path, blob: &str, seq: &mut u64) -> std::io::Result<(String, PathBuf, PathBuf)> {
@@ -142,7 +176,15 @@ pub fn stage_item_blobs(from_dir: &Path, to_dir: &Path, items: &[model::Item]) -
         use std::os::unix::fs::DirBuilderExt as _;
         if let Err(e) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(to_dir) {
             tracing::warn!("stash: creating {}: {e}", to_dir.display());
-            return StagedRelocation { unmoved_items: items.to_vec(), ..Default::default() };
+            let mut out = StagedRelocation::default();
+            for item in items {
+                if item.kind.blobs().next().is_none() {
+                    out.moved_items.push(item.clone());
+                } else {
+                    out.unmoved_items.push(item.clone());
+                }
+            }
+            return out;
         }
     }
     let mut out = StagedRelocation::default();
@@ -353,6 +395,7 @@ pub fn purge_stale_thumbs_in(thumbs_dir: &Path, live_items: &std::collections::H
 /// `stash.json.bad` and an empty stash starts). Any legacy multi-shelf
 /// history is folded into a single active shelf with all blobs moved cleanly.
 pub fn load() -> StashState {
+    let _guard = STATE_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut state = load_from(&state_path());
     consolidate_single_shelf_to(&mut state, Some(&state_path()), &root());
     state
@@ -380,13 +423,27 @@ pub fn load_from(path: &Path) -> StashState {
     }
 }
 
-/// Writes the stash atomically (a crash never leaves half a file).
-pub fn save(json: &str) -> anyhow::Result<()> {
-    save_to(&state_path(), json)
-}
-
 pub fn save_to(path: &Path, json: &str) -> anyhow::Result<()> {
     mandara_config::write_atomic(path, json.as_bytes())
+}
+
+/// Serializes manifest writes and commits relocation cleanups in snapshot
+/// sequence order so an older save never overwrites a newer snapshot or deletes
+/// sources prematurely.
+pub fn save_sequenced_with_cleanups(seq: u64, json: &str, cleanups: &[(PathBuf, Vec<PathBuf>, bool)]) -> anyhow::Result<()> {
+    save_sequenced_into(&state_path(), &STATE_IO_LOCK, &LAST_SAVED_SEQ, seq, json, cleanups)
+}
+
+fn save_sequenced_into(path: &Path, io_lock: &Mutex<()>, last_saved: &AtomicU64, seq: u64, json: &str, cleanups: &[(PathBuf, Vec<PathBuf>, bool)]) -> anyhow::Result<()> {
+    let _guard = io_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if seq > last_saved.load(Ordering::Acquire) {
+        save_to(path, json)?;
+        last_saved.store(seq, Ordering::Release);
+    }
+    for (from_dir, sources, remove_dir) in cleanups {
+        commit_relocation_cleanup(from_dir, sources, *remove_dir);
+    }
+    Ok(())
 }
 
 /// A new file in a shelf's folder `dir` with `bytes`, named `<stem>.<ext>`
@@ -470,23 +527,31 @@ pub fn remove_blob(dir: &Path, blob: &str) {
 }
 
 /// What the cache holds and decides under `limit`: removes the folders of
-/// evicted closed shelves and of shelves the state no longer knows.
+/// evicted closed shelves and of shelves the state no longer knows (keeping
+/// `protected` shelves—such as closed shelves mid-restore—intact).
 /// Returns the plan and the bytes the open shelves hold.
-pub fn enforce_limit(open: &[u64], closed: &[(u64, u64)], limit: u64) -> (Eviction, u64) {
-    let root = root();
-    let open_bytes: u64 = open.iter().map(|id| dir_bytes(&shelf_dir(*id))).sum();
-    let closed_sizes: Vec<(u64, u64, u64)> = closed.iter().map(|(id, at)| (*id, dir_bytes(&shelf_dir(*id)), *at)).collect();
+pub fn enforce_limit(open: &[u64], closed: &[(u64, u64)], protected: &[u64], limit: u64) -> (Eviction, u64) {
+    enforce_limit_in(&root(), open, closed, protected, limit)
+}
+
+fn enforce_limit_in(root: &Path, open: &[u64], closed: &[(u64, u64)], protected: &[u64], limit: u64) -> (Eviction, u64) {
+    let open_bytes: u64 = open.iter().map(|id| dir_bytes(&root.join(id.to_string()))).sum();
+    let closed_sizes: Vec<(u64, u64, u64)> = closed
+        .iter()
+        .filter(|(id, _)| !protected.contains(id))
+        .map(|(id, at)| (*id, dir_bytes(&root.join(id.to_string())), *at))
+        .collect();
     let plan = model::plan_eviction(open_bytes, &closed_sizes, limit);
     for id in &plan.evict {
-        remove_shelf_dir(*id);
+        let _ = std::fs::remove_dir_all(root.join(id.to_string()));
     }
     // Folders of shelves that are gone for good (an emptied close whose
     // removal was interrupted, a hand-edited state).
-    if let Ok(entries) = std::fs::read_dir(&root) {
+    if let Ok(entries) = std::fs::read_dir(root) {
         for e in entries.flatten() {
             let Some(id) = e.file_name().to_str().and_then(|n| n.parse::<u64>().ok()) else { continue };
-            if !open.contains(&id) && !closed.iter().any(|c| c.0 == id) {
-                remove_shelf_dir(id);
+            if !open.contains(&id) && !closed.iter().any(|c| c.0 == id) && !protected.contains(&id) {
+                let _ = std::fs::remove_dir_all(root.join(id.to_string()));
             }
         }
     }
@@ -682,5 +747,92 @@ mod tests {
         purge_stale_thumbs_in(dir.path(), &live, 64);
         let remaining: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
         assert_eq!(remaining.len(), 1);
+    }
+
+    #[test]
+    fn copy_blob_no_hardlink_never_overwrites_existing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.txt");
+        let tmp = dir.path().join("tmp.txt");
+        let dst = dir.path().join("dst.txt");
+        std::fs::write(&src, b"new-content").unwrap();
+        std::fs::write(&tmp, b"new-content").unwrap();
+        std::fs::write(&dst, b"existing-content").unwrap();
+
+        let err = copy_blob_no_hardlink(&src, &dst, &tmp).expect_err("existing target must fail with AlreadyExists");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&dst).unwrap(), b"existing-content");
+        assert!(!tmp.exists(), "temp file cleaned on collision");
+
+        let dst_fresh = dir.path().join("fresh.txt");
+        std::fs::write(&tmp, b"new-content").unwrap();
+        copy_blob_no_hardlink(&src, &dst_fresh, &tmp).unwrap();
+        assert_eq!(std::fs::read(&dst_fresh).unwrap(), b"new-content");
+        assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn stage_item_blobs_keeps_blobless_items_when_target_dir_cannot_be_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let from_dir = dir.path().join("from");
+        let blob = write_blob(&from_dir, "doc", "txt", b"hello").unwrap();
+        let blocked_to = dir.path().join("blocked");
+        std::fs::write(&blocked_to, b"not a directory").unwrap();
+
+        let items = vec![
+            model::Item {
+                id: 1,
+                added: 1,
+                kind: model::ItemKind::Url { url: "https://mandara.dev".into(), title: None, icon: None },
+            },
+            model::Item {
+                id: 2,
+                added: 2,
+                kind: model::ItemKind::File { path: PathBuf::from("/tmp/x"), dir: false, mime: "text/plain".into() },
+            },
+            model::Item {
+                id: 3,
+                added: 3,
+                kind: model::ItemKind::Text { blob, preview: "hello".into(), chars: 5, html: None },
+            },
+        ];
+
+        let reloc = stage_item_blobs(&from_dir, &blocked_to, &items);
+        let moved_ids: Vec<u64> = reloc.moved_items.iter().map(|i| i.id).collect();
+        let unmoved_ids: Vec<u64> = reloc.unmoved_items.iter().map(|i| i.id).collect();
+        assert_eq!(moved_ids, [1, 2]);
+        assert_eq!(unmoved_ids, [3]);
+    }
+
+    #[test]
+    fn save_sequenced_prevents_stale_writes_and_enforce_limit_protects_restoring_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_file = dir.path().join("stash.json");
+        let io_lock = Mutex::new(());
+        let last_saved = AtomicU64::new(0);
+        let from_dir = dir.path().join("9");
+        let src = from_dir.join("note.txt");
+        std::fs::create_dir_all(&from_dir).unwrap();
+        std::fs::write(&src, b"note").unwrap();
+
+        // Newer snapshot (seq = 2) writes first; older snapshot (seq = 1) arriving later must not overwrite it.
+        save_sequenced_into(&state_file, &io_lock, &last_saved, 2, "{\"seq\":2}", &[(from_dir.clone(), vec![src.clone()], true)]).unwrap();
+        assert!(!from_dir.exists());
+        save_sequenced_into(&state_file, &io_lock, &last_saved, 1, "{\"seq\":1}", &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(&state_file).unwrap(), "{\"seq\":2}");
+
+        // enforce_limit_in must not evict or orphan-delete closed shelves in `protected`.
+        let root = dir.path().join("cache");
+        let restoring_dir = root.join("10");
+        let evictable_dir = root.join("11");
+        std::fs::create_dir_all(&restoring_dir).unwrap();
+        std::fs::create_dir_all(&evictable_dir).unwrap();
+        std::fs::write(restoring_dir.join("a.bin"), vec![1u8; 64]).unwrap();
+        std::fs::write(evictable_dir.join("b.bin"), vec![2u8; 64]).unwrap();
+
+        let (plan, _open_bytes) = enforce_limit_in(&root, &[], &[(10, 100), (11, 200)], &[10], 10);
+        assert_eq!(plan.evict, [11]);
+        assert!(restoring_dir.join("a.bin").is_file(), "protected restoring shelf folder preserved");
+        assert!(!evictable_dir.exists(), "non-protected oldest closed shelf evicted");
     }
 }

@@ -23,13 +23,33 @@ struct StopState {
 }
 
 /// Dropping the service wakes its watcher even when the clipboard is idle.
-pub(super) struct Stop(Arc<Mutex<StopState>>);
+/// Call [`Stop::finish_blocking`] on shutdown when disk cleanup needs to be
+/// sure the watcher thread is no longer writing to the clipboard store.
+pub(super) struct Stop {
+    state: Arc<Mutex<StopState>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Stop {
+    fn signal(&mut self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.stopped = true;
+        if let Some(handle) = state.handle.take() {
+            handle.cancel();
+        }
+    }
+
+    pub(super) fn finish_blocking(mut self) {
+        self.signal();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 
 impl Drop for Stop {
     fn drop(&mut self) {
-        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        state.stopped = true;
-        if let Some(handle) = state.handle.take() { handle.cancel(); }
+        self.signal();
     }
 }
 
@@ -37,7 +57,7 @@ pub(super) fn start(events: async_channel::Sender<Event>, shared: Arc<Mutex<Shar
     let state = Arc::new(Mutex::new(StopState::default()));
     let control = state.clone();
     let failed = events.clone();
-    if let Err(e) = std::thread::Builder::new().name("mandara-clipboard-watch".into()).spawn(move || {
+    let thread = match std::thread::Builder::new().name("mandara-clipboard-watch".into()).spawn(move || {
         let mut backoff = crate::runtime::Backoff::new(RESTART_MIN, RESTART_MAX);
         loop {
             let started = std::time::Instant::now();
@@ -65,10 +85,14 @@ pub(super) fn start(events: async_channel::Sender<Event>, shared: Arc<Mutex<Shar
             }
         }
     }) {
-        let _ = failed.try_send(Event::Ready(false));
-        tracing::warn!("starting clipboard watcher: {e}");
-    }
-    Stop(state)
+        Ok(thread) => Some(thread),
+        Err(e) => {
+            let _ = failed.try_send(Event::Ready(false));
+            tracing::warn!("starting clipboard watcher: {e}");
+            None
+        }
+    };
+    Stop { state, thread }
 }
 
 fn run(events: &async_channel::Sender<Event>, shared: Arc<Mutex<Shared>>, control: Arc<Mutex<StopState>>) -> Result<(), String> {
@@ -85,12 +109,15 @@ fn run(events: &async_channel::Sender<Event>, shared: Arc<Mutex<Shared>>, contro
             ClipboardEvent::Changed { mime_types, mut offer, .. } => {
                 let types: Vec<&str> = mime_types.iter().map(String::as_str).collect();
                 let (policy, app) = shared.lock().map(|s| (s.policy.clone(), s.focused_app.clone())).unwrap_or_default();
-                if let Some(entry) = capture(&types, &policy, &app, |mime| {
+                let mut pin = BlobPin::new(shared.clone());
+                if let Some(entry) = capture_with_pin(&store_dir(), &types, &policy, &app, Some(&mut pin), |mime| {
                     let limit = read_limit_for_mime(mime, &policy);
                     read(offer.receive(mime).ok()?, READ_TIMEOUT, limit)
-                }) && events.send_blocking(Event::Entry(entry)).is_err()
-                {
-                    break;
+                }) {
+                    if events.send_blocking(Event::Entry(entry)).is_err() {
+                        break;
+                    }
+                    pin.release_into_queue();
                 }
             }
             ClipboardEvent::Cleared { .. } => if events.send_blocking(Event::Cleared).is_err() { break; },

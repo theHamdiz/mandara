@@ -727,8 +727,11 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
             continue;
         }
         if before.target == FONTCONFIG_REL || before.target.starts_with(FLATPAK_PREFIX) {
-            pending.remove(idx);
-            continue;
+            let target = before.target.clone();
+            keep.push(pending.remove(idx));
+            keep.extend(pending.drain(idx..));
+            record.before = keep;
+            return Err(format!("Cannot resolve fontconfig restore target: {target}"));
         }
         let Some((rel, section, key)) = ini_meta(&before.target) else {
             keep.push(pending.remove(idx));
@@ -1330,5 +1333,30 @@ mod tests {
         assert!(apply(&families(), targets, &env, &gs).is_err(), "failed fontconfig target is still reported");
         assert!(env.config.join("gtk-3.0/settings.ini").exists(), "GTK still updated despite fontconfig failure");
         assert!(env.config.join("gtk-4.0/settings.ini").exists(), "GTK4 still updated despite fontconfig failure");
+    }
+
+    #[test]
+    fn unresolved_flatpak_restore_returns_error_and_preserves_record() {
+        let root = tempfile::tempdir().unwrap();
+        let flatpak = root.path().join("var-app");
+        std::fs::create_dir_all(flatpak.join("app.example.App/config")).unwrap();
+        let mut env = ApplyEnv::under(root.path());
+        env.flatpak_apps = Some(flatpak.clone());
+        let gs = FakeGs::default();
+        let targets = Targets { fontconfig: true, gtk: false, qt: false, kde: false, browsers: false };
+        apply(&families(), targets, &env, &gs).unwrap();
+        let fp_conf = flatpak.join("app.example.App/config").join(FONTCONFIG_REL);
+        assert!(fp_conf.exists());
+
+        env.flatpak_apps = None;
+        let err = restore(&env, &gs).expect_err("unresolved flatpak target must fail restore");
+        assert!(err.contains("flatpak:app.example.App"), "unexpected error: {err}");
+        let rec = load(&env.record).unwrap().expect("record preserved");
+        assert!(rec.before.iter().any(|b| b.target == "flatpak:app.example.App"), "flatpak entry kept in record");
+        assert!(fp_conf.exists(), "file untouched while flatpak root unavailable");
+
+        env.flatpak_apps = Some(flatpak);
+        restore(&env, &gs).unwrap();
+        assert!(!fp_conf.exists(), "once root returns, restore removes the drop-in cleanly");
     }
 }

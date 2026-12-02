@@ -200,11 +200,12 @@ pub fn stop(cx: &mut App) {
         return;
     }
     mandara_core::shake::set_level(mandara_core::shake::ShakeSensitivity::Off);
-    let (windows, state, cleanups) = e.update(cx, |s, _| {
+    let (windows, state, cleanups, save_seq) = e.update(cx, |s, _| {
         let state = s.loaded.then(|| s.state.clone());
         let cleanups = std::mem::take(&mut s.pending_cleanups);
         let windows: Vec<_> = s.windows.drain().map(|(_, w)| w).collect();
-        (windows, state, cleanups)
+        let seq = state.as_ref().map(|_| store::next_save_seq()).unwrap_or(0);
+        (windows, state, cleanups, seq)
     });
     cx.defer(move |cx| {
         for w in windows {
@@ -227,12 +228,8 @@ pub fn stop(cx: &mut App) {
             .spawn(async move {
                 match serde_json::to_string(&state) {
                     Ok(json) => {
-                        if let Err(e) = store::save(&json) {
+                        if let Err(e) = store::save_sequenced_with_cleanups(save_seq, &json, &cleanups) {
                             tracing::warn!("stash: saving: {e:#}");
-                        } else {
-                            for (from_dir, sources, remove_dir) in cleanups {
-                                store::commit_relocation_cleanup(&from_dir, &sources, remove_dir);
-                            }
                         }
                     }
                     Err(e) => tracing::warn!("stash: serializing: {e:#}"),
@@ -309,59 +306,82 @@ fn change<R>(cx: &mut App, f: impl FnOnce(&mut Stash, &mut Context<Stash>) -> R)
     Some(r)
 }
 
+/// Delay before retrying a failed background stash state save.
+const SAVE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Writes the state off the UI thread; changes during a write are written
 /// right after it (one write in flight).
 fn save_soon(cx: &mut App) {
     let Some(e) = entity_ref(cx) else { return };
     let payload = e.update(cx, |s, _| {
-        if s.saving || !s.dirty {
+        if !s.running || s.saving || !s.dirty {
             return None;
         }
         s.saving = true;
         s.dirty = false;
         let cleanups = std::mem::take(&mut s.pending_cleanups);
-        Some((s.state.clone(), cleanups))
+        let seq = store::next_save_seq();
+        Some((seq, s.state.clone(), cleanups))
     });
-    let Some((state, cleanups)) = payload else { return };
+    let Some((seq, state, cleanups)) = payload else { return };
     let task = cx.background_executor().spawn(async move {
         let json = match serde_json::to_string(&state) {
             Ok(json) => json,
             Err(err) => return Err((anyhow::Error::from(err), cleanups)),
         };
-        if let Err(err) = store::save(&json) {
+        if let Err(err) = store::save_sequenced_with_cleanups(seq, &json, &cleanups) {
             return Err((err, cleanups));
-        }
-        for (from_dir, sources, remove_dir) in cleanups {
-            store::commit_relocation_cleanup(&from_dir, &sources, remove_dir);
         }
         Ok(())
     });
     cx.spawn(async move |cx| {
         let res = task.await;
-        cx.update(|cx| {
-            if let Some(e) = entity_ref(cx) {
-                e.update(cx, |s, _| {
-                    s.saving = false;
-                    if let Err((err, cleanups)) = res {
-                        tracing::warn!("stash: saving: {err:#}");
-                        s.pending_cleanups.splice(0..0, cleanups);
-                    }
-                });
+        let retry = cx.update(|cx| {
+            let Some(e) = entity_ref(cx) else { return false };
+            let (running, need_retry) = e.update(cx, |s, _| {
+                s.saving = false;
+                if let Err((err, cleanups)) = res {
+                    tracing::warn!("stash: saving: {err:#}");
+                    s.pending_cleanups.splice(0..0, cleanups);
+                    s.dirty = true;
+                    (s.running, s.running)
+                } else {
+                    (s.running, false)
+                }
+            });
+            if running && !need_retry {
+                save_soon(cx);
             }
-            save_soon(cx);
+            need_retry
         });
+        if retry {
+            cx.background_executor().timer(SAVE_RETRY_DELAY).await;
+            cx.update(save_soon);
+        }
     })
     .detach();
+}
+
+/// Ensures `shelf` is the sole un-minimized shelf before `reconcile` inspects
+/// open shelves, returning whether `shelf` was previously minimized.
+fn set_only_shown_shelf(state: &mut StashState, shelf: u64) -> bool {
+    let was_minimized = state.shelf(shelf).is_some_and(|sh| sh.minimized);
+    for sh in &mut state.shelves {
+        sh.minimized = sh.id != shelf;
+    }
+    was_minimized
 }
 
 /// Opens a window for the single active shown shelf and closes any extras.
 fn reconcile(cx: &mut App) {
     let Some(e) = entity_ref(cx) else { return };
+    let mut dropped_thumbs = Vec::new();
     let (open, close): (Option<u64>, Vec<WindowHandle<shelf::ShelfWindow>>) = e.update(cx, |s, _| {
         let primary_open = s.state.shelves.iter().rev().find(|sh| !sh.minimized).map(|sh| sh.id);
         for sh in &mut s.state.shelves {
             if Some(sh.id) != primary_open {
                 sh.minimized = true;
+                s.thumbs.release_shelf(sh.id, |i| dropped_thumbs.push(i));
             }
         }
         let alive: Vec<u64> = s.windows.keys().copied().collect();
@@ -374,6 +394,9 @@ fn reconcile(cx: &mut App) {
         let open = primary_open.filter(|id| !s.windows.contains_key(id));
         (open, close)
     });
+    for image in dropped_thumbs {
+        cx.drop_image(image, None);
+    }
     // Deferred: a shelf's own button (minimize, close) closes its window.
     if !close.is_empty() {
         cx.defer(move |cx| {
@@ -421,10 +444,8 @@ pub fn new_shelf(output: Option<String>, at: Option<(f32, f32)>, origin: Origin,
     let result = change(cx, move |st, _| {
         if let Some(existing_id) = st.state.latest() {
             let moved_output = st.state.shelf(existing_id).is_some_and(|sh| out_for_move != sh.output);
-            let mut was_minimized = false;
+            let was_minimized = set_only_shown_shelf(&mut st.state, existing_id);
             if let Some(sh) = st.state.shelf_mut(existing_id) {
-                was_minimized = sh.minimized;
-                sh.minimized = false;
                 sh.output = out_for_move;
                 (sh.x, sh.y, sh.w, sh.h) = (x, y, w, h);
             }
@@ -504,6 +525,24 @@ fn add_items(shelf: u64, kinds: Vec<ItemKind>, from: Option<Point<Pixels>>, cx: 
     enforce_cache(cx);
 }
 
+/// Keeps only icon resolutions whose item still belongs to an un-minimized shelf.
+fn retain_shown_icons(icons: &mut HashMap<u64, Option<PathBuf>>, state: &StashState, found: Vec<(u64, Option<PathBuf>)>) -> bool {
+    let shown: std::collections::HashSet<u64> = state
+        .shelves
+        .iter()
+        .filter(|sh| !sh.minimized)
+        .flat_map(|sh| sh.items.iter().map(|i| i.id))
+        .collect();
+    let mut changed = false;
+    for (id, path) in found {
+        if shown.contains(&id) {
+            icons.insert(id, path);
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Resolves the file-type icons of `items` (all when `None`) off the UI
 /// thread.
 fn resolve_icons(items: Option<Vec<u64>>, cx: &mut App) {
@@ -532,8 +571,7 @@ fn resolve_icons(items: Option<Vec<u64>>, cx: &mut App) {
         cx.update(|cx| {
             if let Some(e) = entity_ref(cx) {
                 e.update(cx, |s, cx| {
-                    if s.running {
-                        s.icons.extend(found);
+                    if s.running && retain_shown_icons(&mut s.icons, &s.state, found) {
                         cx.notify();
                     }
                 });
@@ -787,10 +825,7 @@ pub fn minimize(shelf: u64, cx: &mut App) {
 /// Shows a minimized shelf again.
 pub fn restore_shelf(shelf: u64, cx: &mut App) {
     let was_minimized = change(cx, |s, _| {
-        let was_minimized = s.state.shelf(shelf).is_some_and(|sh| sh.minimized);
-        if let Some(sh) = s.state.shelf_mut(shelf) {
-            sh.minimized = false;
-        }
+        let was_minimized = set_only_shown_shelf(&mut s.state, shelf);
         s.ui.entry(shelf).or_default().opened = Some(Instant::now());
         was_minimized
     })
@@ -999,21 +1034,22 @@ pub(crate) fn kick_thumbs(cx: &mut App) {
 }
 
 /// Applies the cache limit off the UI thread: evicts the oldest closed
-/// shelves; when open shelves alone pass it, says so (never deletes them).
+/// shelves (never touching shelves mid-restore); when open shelves alone pass
+/// it, says so (never deletes them).
 fn enforce_cache(cx: &mut App) {
     let Some(e) = entity_ref(cx) else { return };
     let limit = settings(cx).max_cache_bytes();
-    let (open, closed, open_items, closed_items): (Vec<u64>, Vec<(u64, u64)>, Vec<u64>, Vec<(u64, Vec<u64>)>) = {
+    let (open, closed, restoring, open_items, closed_items): (Vec<u64>, Vec<(u64, u64)>, Vec<u64>, Vec<u64>, Vec<(u64, Vec<u64>)>) = {
         let s = e.read(cx);
         let open_items = s.state.shelves.iter().flat_map(|sh| sh.items.iter().map(|i| i.id)).collect();
         let closed_items = s.state.closed.iter().map(|c| (c.shelf.id, c.shelf.items.iter().map(|i| i.id).collect())).collect();
-        (s.state.shelves.iter().map(|sh| sh.id).collect(), s.state.closed.iter().map(|c| (c.shelf.id, c.closed)).collect(), open_items, closed_items)
+        (s.state.shelves.iter().map(|sh| sh.id).collect(), s.state.closed.iter().map(|c| (c.shelf.id, c.closed)).collect(), s.restoring_closed.clone(), open_items, closed_items)
     };
     let task = cx.background_executor().spawn(async move {
-        let (plan, open_bytes) = store::enforce_limit(&open, &closed, limit);
+        let (plan, open_bytes) = store::enforce_limit(&open, &closed, &restoring, limit);
         let live_items: std::collections::HashSet<u64> = open_items
             .into_iter()
-            .chain(closed_items.into_iter().filter(|(id, _)| !plan.evict.contains(id)).flat_map(|(_, ids)| ids))
+            .chain(closed_items.into_iter().filter(|(id, _)| restoring.contains(id) || !plan.evict.contains(id)).flat_map(|(_, ids)| ids))
             .collect();
         store::purge_stale_thumbs(&live_items, store::THUMBS_CACHE_MAX_BYTES);
         (plan, open_bytes)
@@ -1294,16 +1330,16 @@ pub fn register(r: &mut PluginRegistry) {
                         return (None, false, None);
                     };
                     s.restoring_closed.push(closed_id);
-                    let mut was_minimized = false;
-                    if let Some(sh) = s.state.shelf_mut(primary) {
-                        was_minimized = sh.minimized;
-                        sh.minimized = false;
-                    }
+                    let was_minimized = set_only_shown_shelf(&mut s.state, primary);
                     s.ui.entry(primary).or_default().opened = Some(Instant::now());
                     return (Some(primary), was_minimized, Some((closed_id, primary, items)));
                 }
-                let back = s.state.restore(id);
+                let Some((closed_id, _)) = pick_closed_for_restore(&s.state, &s.restoring_closed, id) else {
+                    return (None, false, None);
+                };
+                let back = s.state.restore(Some(closed_id));
                 if let Some(b) = back {
+                    set_only_shown_shelf(&mut s.state, b);
                     s.ui.insert(b, ShelfUi { opened: Some(Instant::now()), ..ShelfUi::default() });
                 }
                 (back, false, None)
