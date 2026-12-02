@@ -134,14 +134,17 @@ The rest of what's built in.
   region to resize it, or inside it to move it (mouse or finger); a press
   outside starts a new one. Capture tools also offer arrows, boxes and
   circles; copy, save or clipboard-only; **copy text (OCR)**, offline and pure
-  Rust (PP-OCRv5); and **screen recording** (below). **Esc closes the
-  tool** (or set `escape = "toolbar"` in Studio → Plugins → Screenshot,
-  or click **Pause** on the toolbar, to leave snipping without closing
-  the tool): the frozen frame goes away and a compact toolbar stays, so
-  you can open a bar panel first, then pick **Capture now** or **Capture
-  in 3 s** (a countdown that is never in the frame; Esc cancels it). The
-  toolbar moves between the top and bottom edge with one click (or M), and
-  `mandara msg screenshot region --delay 3` does the same from a keybind.
+  Rust (PP-OCRv5); and **screen recording** (below). During snipping,
+  **Esc closes the tool** by default (or set `escape = "toolbar"` in
+  Studio → Plugins → Screenshot to pause to the compact toolbar instead).
+  Click **Pause** on the toolbar to leave snipping without closing the
+  tool: the frozen frame goes away and a compact toolbar stays (Esc closes
+  it too), so you can open a bar panel first, then pick **Capture now** or
+  **Capture in 3 s** (a countdown that is never in the frame; Esc cancels
+  the countdown back to the compact toolbar even when `escape = "close"`).
+  The toolbar moves between the top and bottom edge with one click (or M),
+  and `mandara msg screenshot region --delay 3` runs the same countdown
+  from a keybind (Esc cancels and closes it).
 - **Screen recorder**: the screenshot panel records the screen (the display
   with the focused window, or one you pick), an area or the focused window.
   It records with **GPU Screen Recorder** (encoded on the graphics card) or

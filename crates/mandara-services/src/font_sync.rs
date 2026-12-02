@@ -236,6 +236,21 @@ fn save_record(env: &ApplyEnv, record: &Record) -> Result<(), String> {
     write(&env.record, &text)
 }
 
+/// Unicode ranges covering the Arabic script (Arabic, Supplement, Extended-A/B,
+/// and Presentation Forms A/B) so Fontconfig detects Arabic-character queries
+/// independently of locale `lang=`.
+const ARABIC_SCRIPT_RANGES: &[std::ops::RangeInclusive<u32>] = &[
+    0x0600..=0x06FF,
+    0x0750..=0x077F,
+    0x0870..=0x08FF,
+    0xFB50..=0xFBB1,
+    0xFBD3..=0xFD3F,
+    0xFD50..=0xFD8F,
+    0xFD92..=0xFDC7,
+    0xFDF0..=0xFDFF,
+    0xFE70..=0xFEFC,
+];
+
 fn fontconfig_body(f: &Families) -> String {
     use std::fmt::Write as _;
 
@@ -276,17 +291,33 @@ fn fontconfig_body(f: &Families) -> String {
     );
 
     if !arabic_trimmed.is_empty() {
-        // Explicit Arabic-script queries (`lang=ar`) enforce the configured Arabic
-        // font unless an explicit scripture/calligraphy font was requested.
+        // Trigger the Arabic override only when Arabic characters are actually
+        // selected in `charset`, never on `lang=ar` alone (so Latin-only
+        // requests such as monospace faces in Arabic locales stay intact, while
+        // Arabic characters under any locale still prefer the configured
+        // Arabic family ahead of covering Latin faces like DejaVu Sans).
+        // Explicit Arabic calligraphy/scripture fonts keep priority.
+        out.push_str(
+            "  <match target=\"pattern\">\n\
+             \x20   <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>Amiri</string></test>\n\
+             \x20   <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>Amiri Quran</string></test>\n\
+             \x20   <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>Scheherazade New</string></test>\n\
+             \x20   <edit name=\"mandara_ar\" mode=\"assign\">\n\
+             \x20     <or>\n",
+        );
+        for range in ARABIC_SCRIPT_RANGES {
+            for cp in range.clone() {
+                let _ = writeln!(out, "        <contains><name>charset</name><charset><int>0x{cp:04x}</int></charset></contains>");
+            }
+        }
         let _ = writeln!(
             out,
             concat!(
+                "      </or>\n",
+                "    </edit>\n",
+                "  </match>\n",
                 "  <match target=\"pattern\">\n",
-                "    <test name=\"lang\" compare=\"contains\"><string>ar</string></test>\n",
-                "    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>{arabic}</string></test>\n",
-                "    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>Amiri</string></test>\n",
-                "    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>Amiri Quran</string></test>\n",
-                "    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>Scheherazade New</string></test>\n",
+                "    <test name=\"mandara_ar\"><bool>true</bool></test>\n",
                 "    <edit name=\"family\" mode=\"prepend\" binding=\"strong\"><string>{arabic}</string></edit>\n",
                 "  </match>"
             ),
@@ -294,7 +325,8 @@ fn fontconfig_body(f: &Families) -> String {
         );
 
         // Append the Arabic fallback strongly to UI/display/common desktop faces
-        // so mixed-script text under `en_US` locales uses the configured Arabic face.
+        // so queries without an explicit Arabic `charset` still fall back to it
+        // when the primary face lacks Arabic glyphs.
         let mut seen: Vec<&str> = Vec::new();
         for fam in [f.ui.as_str(), f.display.as_str(), f.mono.as_str(), "Adwaita Sans", "Cantarell", "DejaVu Sans", "Noto Sans"] {
             let trimmed = fam.trim();
@@ -1036,7 +1068,9 @@ mod tests {
         let gs = FakeGs::default();
         let f = families();
         let body = fontconfig_body(&f);
-        assert!(body.contains("<string>ar</string>"));
+        assert!(body.contains("<edit name=\"mandara_ar\" mode=\"assign\">"));
+        assert!(body.contains("<int>0x0600</int>"));
+        assert!(!body.contains("<test name=\"lang\""));
         assert!(body.contains("<string>Alexandria</string>"));
         assert!(body.contains("<string>Adwaita Sans</string>"));
         assert!(body.contains("<string>Inter</string>"));
@@ -1049,6 +1083,239 @@ mod tests {
 
         restore(&env, &gs).unwrap();
         assert!(!fp_conf.exists(), "flatpak fontconfig drop-in cleanly removed on restore");
+    }
+
+    fn build_minimal_ttf(family: &str, ranges: &[(u16, u16)], fixed_pitch: bool) -> Vec<u8> {
+        let mut tables: Vec<([u8; 4], Vec<u8>)> = Vec::new();
+
+        // OS/2 (78 bytes)
+        let mut os2 = vec![0u8; 78];
+        os2[0..2].copy_from_slice(&1u16.to_be_bytes());
+        os2[4..6].copy_from_slice(&400u16.to_be_bytes()); // usWeightClass
+        os2[6..8].copy_from_slice(&5u16.to_be_bytes()); // usWidthClass
+        os2[64..66].copy_from_slice(&0x0020u16.to_be_bytes()); // firstChar
+        os2[66..68].copy_from_slice(&0xFFFFu16.to_be_bytes()); // lastChar
+        tables.push((*b"OS/2", os2));
+
+        // cmap format 4 (Platform 3, Encoding 1)
+        let seg_count = ranges.len() + 1;
+        let seg_bytes = seg_count * 2;
+        let search_range = (1usize << (seg_count.ilog2() as usize)) * 2;
+        let entry_selector = seg_count.ilog2() as u16;
+        let range_shift = ((seg_count * 2) - search_range) as u16;
+
+        let mut fmt4 = Vec::new();
+        fmt4.extend_from_slice(&4u16.to_be_bytes()); // format
+        let fmt4_len = (16 + seg_bytes * 4) as u16;
+        fmt4.extend_from_slice(&fmt4_len.to_be_bytes());
+        fmt4.extend_from_slice(&0u16.to_be_bytes()); // language
+        fmt4.extend_from_slice(&((seg_count * 2) as u16).to_be_bytes());
+        fmt4.extend_from_slice(&(search_range as u16).to_be_bytes());
+        fmt4.extend_from_slice(&entry_selector.to_be_bytes());
+        fmt4.extend_from_slice(&range_shift.to_be_bytes());
+        for &(_, end) in ranges {
+            fmt4.extend_from_slice(&end.to_be_bytes());
+        }
+        fmt4.extend_from_slice(&0xFFFFu16.to_be_bytes());
+        fmt4.extend_from_slice(&0u16.to_be_bytes()); // reservedPad
+        for &(start, _) in ranges {
+            fmt4.extend_from_slice(&start.to_be_bytes());
+        }
+        fmt4.extend_from_slice(&0xFFFFu16.to_be_bytes());
+        for &(start, _) in ranges {
+            let delta = (1i32 - i32::from(start)) as i16;
+            fmt4.extend_from_slice(&delta.to_be_bytes());
+        }
+        fmt4.extend_from_slice(&1i16.to_be_bytes());
+        for _ in 0..seg_count {
+            fmt4.extend_from_slice(&0u16.to_be_bytes());
+        }
+
+        let mut cmap = Vec::new();
+        cmap.extend_from_slice(&0u16.to_be_bytes()); // version
+        cmap.extend_from_slice(&1u16.to_be_bytes()); // numTables
+        cmap.extend_from_slice(&3u16.to_be_bytes()); // platformID: Windows
+        cmap.extend_from_slice(&1u16.to_be_bytes()); // encodingID: Unicode BMP
+        cmap.extend_from_slice(&12u32.to_be_bytes()); // offset
+        cmap.extend_from_slice(&fmt4);
+        tables.push((*b"cmap", cmap));
+
+        // glyf (4 bytes empty glyph data)
+        tables.push((*b"glyf", vec![0u8; 4]));
+
+        // head (54 bytes)
+        let mut head = vec![0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes()); // magicNumber
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes()); // unitsPerEm
+        head[40..42].copy_from_slice(&1000i16.to_be_bytes()); // xMax
+        head[42..44].copy_from_slice(&1000i16.to_be_bytes()); // yMax
+        tables.push((*b"head", head));
+
+        // hhea (36 bytes)
+        let mut hhea = vec![0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+        hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+        hhea[34..36].copy_from_slice(&2u16.to_be_bytes()); // numberOfHMetrics
+        tables.push((*b"hhea", hhea));
+
+        // hmtx (2 glyphs * 4 bytes)
+        let mut hmtx = Vec::new();
+        hmtx.extend_from_slice(&500u16.to_be_bytes());
+        hmtx.extend_from_slice(&0i16.to_be_bytes());
+        hmtx.extend_from_slice(&500u16.to_be_bytes());
+        hmtx.extend_from_slice(&0i16.to_be_bytes());
+        tables.push((*b"hmtx", hmtx));
+
+        // loca (short format: 3 u16 entries = 6 bytes)
+        tables.push((*b"loca", vec![0u8; 6]));
+
+        // maxp (6 bytes v0.5 or 32 bytes v1.0)
+        let mut maxp = vec![0u8; 32];
+        maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        maxp[4..6].copy_from_slice(&2u16.to_be_bytes()); // numGlyphs
+        tables.push((*b"maxp", maxp));
+
+        // name (NameID 1, 2, 4, 6 in UTF-16BE)
+        let records = [(1u16, family), (2, "Regular"), (4, family), (6, family)];
+        let mut strings = Vec::new();
+        let mut recs = Vec::new();
+        for (id, val) in records {
+            let off = strings.len() as u16;
+            for code in val.encode_utf16() {
+                strings.extend_from_slice(&code.to_be_bytes());
+            }
+            let len = (strings.len() as u16) - off;
+            recs.push((id, len, off));
+        }
+        let mut name = Vec::new();
+        name.extend_from_slice(&0u16.to_be_bytes()); // format
+        name.extend_from_slice(&(recs.len() as u16).to_be_bytes());
+        name.extend_from_slice(&((6 + recs.len() * 12) as u16).to_be_bytes());
+        for (id, len, off) in recs {
+            name.extend_from_slice(&3u16.to_be_bytes()); // platformID
+            name.extend_from_slice(&1u16.to_be_bytes()); // encodingID
+            name.extend_from_slice(&0x0409u16.to_be_bytes()); // en-US
+            name.extend_from_slice(&id.to_be_bytes());
+            name.extend_from_slice(&len.to_be_bytes());
+            name.extend_from_slice(&off.to_be_bytes());
+        }
+        name.extend_from_slice(&strings);
+        tables.push((*b"name", name));
+
+        // post (32 bytes v3.0)
+        let mut post = vec![0u8; 32];
+        post[0..4].copy_from_slice(&0x0003_0000u32.to_be_bytes());
+        post[12..16].copy_from_slice(&(if fixed_pitch { 1u32 } else { 0u32 }).to_be_bytes());
+        tables.push((*b"post", post));
+
+        tables.sort_by_key(|(tag, _)| *tag);
+        let num_tables = tables.len() as u16;
+        let entry_sel = num_tables.ilog2() as u16;
+        let search_r = (1u16 << entry_sel) * 16;
+        let range_s = num_tables * 16 - search_r;
+
+        let mut sfnt = Vec::new();
+        sfnt.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        sfnt.extend_from_slice(&num_tables.to_be_bytes());
+        sfnt.extend_from_slice(&search_r.to_be_bytes());
+        sfnt.extend_from_slice(&entry_sel.to_be_bytes());
+        sfnt.extend_from_slice(&range_s.to_be_bytes());
+
+        let header_size = 12 + tables.len() * 16;
+        let mut offset = header_size;
+        for (tag, data) in &tables {
+            sfnt.extend_from_slice(tag);
+            sfnt.extend_from_slice(&0u32.to_be_bytes());
+            sfnt.extend_from_slice(&(offset as u32).to_be_bytes());
+            sfnt.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            offset += (data.len() + 3) & !3;
+        }
+        for (_, data) in tables {
+            sfnt.extend_from_slice(&data);
+            while sfnt.len() % 4 != 0 {
+                sfnt.push(0);
+            }
+        }
+        sfnt
+    }
+
+    #[test]
+    fn fontconfig_prefers_arabic_only_for_arabic_codepoints() {
+        let Ok(probe) = std::process::Command::new("fc-match").arg("--version").output() else {
+            return;
+        };
+        if !probe.status.success() {
+            return;
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let fonts_dir = root.path().join("fonts");
+        let cache_dir = root.path().join("fc-cache");
+        let home_dir = root.path().join("home");
+        std::fs::create_dir_all(&fonts_dir).unwrap();
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        std::fs::create_dir_all(&home_dir).unwrap();
+
+        // Simulate DejaVu Sans (covers both Latin and Arabic), TestMono (Latin),
+        // TestArabic (Arabic), and Amiri (explicit Arabic calligraphy).
+        std::fs::write(fonts_dir.join("DejaVuSans.ttf"), build_minimal_ttf("DejaVu Sans", &[(0x0020, 0x007E), (0x0600, 0x06FF)], false)).unwrap();
+        std::fs::write(fonts_dir.join("TestMono.ttf"), build_minimal_ttf("TestMono", &[(0x0020, 0x007E)], true)).unwrap();
+        std::fs::write(fonts_dir.join("TestArabic.ttf"), build_minimal_ttf("TestArabic", &[(0x0600, 0x06FF)], false)).unwrap();
+        std::fs::write(fonts_dir.join("Amiri.ttf"), build_minimal_ttf("Amiri", &[(0x0600, 0x06FF)], false)).unwrap();
+
+        let f = Families {
+            ui: "DejaVu Sans".into(),
+            display: "DejaVu Sans".into(),
+            mono: "TestMono".into(),
+            arabic: "TestArabic".into(),
+        };
+        let rules_path = root.path().join("mandara.conf");
+        std::fs::write(&rules_path, fontconfig_body(&f)).unwrap();
+
+        let fc_conf = root.path().join("fonts.conf");
+        std::fs::write(
+            &fc_conf,
+            format!(
+                "<?xml version=\"1.0\"?>\n\
+                 <!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n\
+                 <fontconfig>\n\
+                   <dir>{}</dir>\n\
+                   <cachedir>{}</cachedir>\n\
+                   <include>{}</include>\n\
+                 </fontconfig>\n",
+                fonts_dir.display(),
+                cache_dir.display(),
+                rules_path.display(),
+            ),
+        )
+        .unwrap();
+
+        let fc_match = |pat: &str| -> String {
+            let out = std::process::Command::new("fc-match")
+                .env("FONTCONFIG_FILE", &fc_conf)
+                .env("HOME", &home_dir)
+                .args(["-f", "%{family}", pat])
+                .output()
+                .expect("fc-match runs");
+            assert!(out.status.success(), "fc-match failed for {pat}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        // Latin UI font stays primary under en and ar locales when no Arabic codepoint is queried.
+        assert_eq!(fc_match("DejaVu Sans:lang=en"), "DejaVu Sans");
+        assert_eq!(fc_match("DejaVu Sans:lang=en:charset=0041"), "DejaVu Sans");
+        assert_eq!(fc_match("TestMono:lang=ar"), "TestMono");
+        assert_eq!(fc_match("TestMono:lang=ar:charset=0041"), "TestMono");
+
+        // Arabic codepoints under any locale switch to the configured Arabic face even if UI covers Arabic.
+        assert_eq!(fc_match("DejaVu Sans:lang=en:charset=0627"), "TestArabic");
+        assert_eq!(fc_match("TestMono:lang=ar:charset=0627"), "TestArabic");
+        assert_eq!(fc_match("sans-serif:lang=en:charset=0627"), "TestArabic");
+
+        // Explicit calligraphy fonts remain unaffected.
+        assert_eq!(fc_match("Amiri:lang=ar:charset=0627"), "Amiri");
     }
 
     #[test]

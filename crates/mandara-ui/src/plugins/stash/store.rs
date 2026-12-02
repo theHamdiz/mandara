@@ -34,89 +34,264 @@ pub fn blob_path(shelf: u64, blob: &str) -> PathBuf {
 /// Most pre-scaled shelf thumbnail bytes kept on disk (`8 MiB`).
 pub const THUMBS_CACHE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Moves blob files for `items` from `from_dir` into `to_dir`, renaming on collision
-/// so no existing file is ever overwritten, and updates each item's blob names.
-pub fn move_item_blobs(from_dir: &Path, to_dir: &Path, items: &mut [model::Item]) {
-    if from_dir == to_dir || items.is_empty() {
-        return;
-    }
-    let has_blobs = items.iter().any(|i| i.kind.blobs().next().is_some());
-    if !has_blobs {
-        return;
-    }
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        if let Err(e) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(to_dir) {
-            tracing::warn!("stash: creating {}: {e}", to_dir.display());
-            return;
-        }
-    }
-    let relocate = |blob: &mut String| {
-        if blob.contains('/') || blob.starts_with('.') || blob.is_empty() {
-            return;
-        }
-        let src = from_dir.join(blob.as_str());
-        if !src.exists() {
-            return;
-        }
-        let target_name = if !to_dir.join(blob.as_str()).exists() {
-            blob.clone()
-        } else {
-            let p = Path::new(blob.as_str());
-            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("item");
-            let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("bin");
-            let mut chosen = None;
-            for n in 2..10_000u32 {
-                let candidate = format!("{stem}-{n}.{ext}");
-                if !to_dir.join(&candidate).exists() {
-                    chosen = Some(candidate);
-                    break;
+/// Outcome of non-destructively staging item blobs from `from_dir` into `to_dir`.
+#[derive(Debug, Default)]
+pub struct StagedRelocation {
+    /// Items ready to move into the destination shelf, with destination blob names.
+    pub moved_items: Vec<model::Item>,
+    /// Items whose blobs could not be staged (kept intact with original blob names).
+    pub unmoved_items: Vec<model::Item>,
+    /// Source blob files in `from_dir` safe to remove only after saving the manifest.
+    pub staged_sources: Vec<PathBuf>,
+    /// Newly staged destination files in `to_dir` to delete on rollback.
+    pub staged_destinations: Vec<PathBuf>,
+}
+
+fn copy_blob_atomic(src: &Path, dst: &Path, to_dir: &Path, seq: u64) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let pid = std::process::id();
+    let mut tmp = None;
+    for attempt in 0..1000u32 {
+        let candidate = to_dir.join(format!(".stage-{pid}-{seq}-{attempt}.tmp"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&candidate) {
+            Ok(mut out) => {
+                let res = std::fs::File::open(src).and_then(|mut inp| {
+                    std::io::copy(&mut inp, &mut out)?;
+                    out.flush()
+                });
+                drop(out);
+                if let Err(err) = res {
+                    let _ = std::fs::remove_file(&candidate);
+                    return Err(err);
                 }
+                tmp = Some(candidate);
+                break;
             }
-            match chosen {
-                Some(c) => c,
-                None => return,
-            }
-        };
-        let dst = to_dir.join(&target_name);
-        let moved = std::fs::rename(&src, &dst).is_ok()
-            || (std::fs::copy(&src, &dst).is_ok() && std::fs::remove_file(&src).is_ok());
-        if moved {
-            *blob = target_name;
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
         }
-    };
-    for item in items.iter_mut() {
-        match &mut item.kind {
-            model::ItemKind::Image { blob, .. } | model::ItemKind::Data { blob, .. } => relocate(blob),
-            model::ItemKind::Text { blob, html, .. } => {
-                relocate(blob);
-                if let Some(h) = html {
-                    relocate(h);
-                }
+    }
+    let tmp = tmp.ok_or_else(|| std::io::Error::other("no temporary staging name"))?;
+    match std::fs::hard_link(&tmp, dst) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&tmp);
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+        Err(_) => {
+            // Filesystem lacks hard links: promote only if target still does not exist.
+            if dst.exists() {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
             }
-            model::ItemKind::Url { icon: Some(blob), .. } => relocate(blob),
-            model::ItemKind::Url { icon: None, .. } | model::ItemKind::File { .. } => {}
+            std::fs::rename(&tmp, dst).inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })
         }
     }
 }
 
+fn stage_single_blob(from_dir: &Path, to_dir: &Path, blob: &str, seq: &mut u64) -> std::io::Result<(String, PathBuf, PathBuf)> {
+    if blob.is_empty() || blob.contains('/') || blob.contains('\\') || blob.starts_with('.') {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    let src = from_dir.join(blob);
+    if !src.is_file() {
+        return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+    }
+    let p = Path::new(blob);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("item");
+    let ext = p.extension().and_then(|s| s.to_str());
+    for n in 1..10_000u32 {
+        let candidate = if n == 1 {
+            blob.to_string()
+        } else if let Some(ext) = ext {
+            format!("{stem}-{n}.{ext}")
+        } else {
+            format!("{stem}-{n}")
+        };
+        let dst = to_dir.join(&candidate);
+        match std::fs::hard_link(&src, &dst) {
+            Ok(()) => return Ok((candidate, src, dst)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {
+                *seq += 1;
+                match copy_blob_atomic(&src, &dst, to_dir, *seq) {
+                    Ok(()) => return Ok((candidate, src, dst)),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+    }
+    Err(std::io::Error::other("no free target blob name"))
+}
+
+/// Non-destructively stages blob files for `items` from `from_dir` into `to_dir`,
+/// renaming on collision so existing targets are never overwritten and keeping all
+/// source files intact until the caller commits cleanup.
+pub fn stage_item_blobs(from_dir: &Path, to_dir: &Path, items: &[model::Item]) -> StagedRelocation {
+    if items.is_empty() || from_dir == to_dir {
+        return StagedRelocation { moved_items: items.to_vec(), ..Default::default() };
+    }
+    let has_blobs = items.iter().any(|i| i.kind.blobs().next().is_some());
+    if has_blobs {
+        use std::os::unix::fs::DirBuilderExt as _;
+        if let Err(e) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(to_dir) {
+            tracing::warn!("stash: creating {}: {e}", to_dir.display());
+            return StagedRelocation { unmoved_items: items.to_vec(), ..Default::default() };
+        }
+    }
+    let mut out = StagedRelocation::default();
+    let mut seq = 0u64;
+    for item in items {
+        let mut staged = item.clone();
+        let mut item_srcs = Vec::new();
+        let mut item_dsts = Vec::new();
+        let ok = match &mut staged.kind {
+            model::ItemKind::Image { blob, .. } | model::ItemKind::Data { blob, .. } => match stage_single_blob(from_dir, to_dir, blob, &mut seq) {
+                Ok((name, src, dst)) => {
+                    *blob = name;
+                    item_srcs.push(src);
+                    item_dsts.push(dst);
+                    true
+                }
+                Err(_) => false,
+            },
+            model::ItemKind::Text { blob, html, .. } => {
+                let main_ok = match stage_single_blob(from_dir, to_dir, blob, &mut seq) {
+                    Ok((name, src, dst)) => {
+                        *blob = name;
+                        item_srcs.push(src);
+                        item_dsts.push(dst);
+                        true
+                    }
+                    Err(_) => false,
+                };
+                let html_ok = if !main_ok {
+                    false
+                } else if let Some(h) = html {
+                    match stage_single_blob(from_dir, to_dir, h, &mut seq) {
+                        Ok((name, src, dst)) => {
+                            *h = name;
+                            item_srcs.push(src);
+                            item_dsts.push(dst);
+                            true
+                        }
+                        Err(_) => false,
+                    }
+                } else {
+                    true
+                };
+                main_ok && html_ok
+            }
+            model::ItemKind::Url { icon: Some(blob), .. } => match stage_single_blob(from_dir, to_dir, blob, &mut seq) {
+                Ok((name, src, dst)) => {
+                    *blob = name;
+                    item_srcs.push(src);
+                    item_dsts.push(dst);
+                    true
+                }
+                Err(_) => false,
+            },
+            model::ItemKind::Url { icon: None, .. } | model::ItemKind::File { .. } => true,
+        };
+        if ok {
+            out.staged_sources.extend(item_srcs);
+            out.staged_destinations.extend(item_dsts);
+            out.moved_items.push(staged);
+        } else {
+            rollback_staged_destinations(&item_dsts);
+            out.unmoved_items.push(item.clone());
+        }
+    }
+    out
+}
+
+/// Removes staged destination copies when a relocation is aborted or save fails.
+pub fn rollback_staged_destinations(destinations: &[PathBuf]) {
+    for path in destinations {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Deletes original source blobs (and `from_dir` when all items moved) after
+/// the updated manifest is durably on disk.
+pub fn commit_relocation_cleanup(from_dir: &Path, sources: &[PathBuf], remove_dir: bool) {
+    for src in sources {
+        if let Err(e) = std::fs::remove_file(src)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("stash: removing {}: {e}", src.display());
+        }
+    }
+    if remove_dir
+        && let Err(e) = std::fs::remove_dir_all(from_dir)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("stash: removing {}: {e}", from_dir.display());
+    }
+}
+
 /// Folds any legacy multi-shelf entries in `state` into a single active shelf,
-/// moving all on-disk blobs into the primary shelf's folder so zero items are lost.
-pub fn consolidate_single_shelf(state: &mut StashState, root_dir: &Path) {
+/// staging blobs non-destructively and persisting `save_path` (when given) before
+/// deleting any source blob or directory.
+pub fn consolidate_single_shelf_to(state: &mut StashState, save_path: Option<&Path>, root_dir: &Path) {
     if state.shelves.len() <= 1 {
         return;
     }
     let keep_ix = state.shelves.iter().position(|s| !s.minimized).unwrap_or(0);
-    let mut all = std::mem::take(&mut state.shelves);
-    let mut primary = all.remove(keep_ix);
+    let original_shelves = state.shelves.clone();
+    let all = std::mem::take(&mut state.shelves);
+    let mut primary = None;
+    let mut secondaries = Vec::new();
+    for (ix, sh) in all.into_iter().enumerate() {
+        if ix == keep_ix {
+            primary = Some(sh);
+        } else {
+            secondaries.push(sh);
+        }
+    }
+    let Some(mut primary) = primary else {
+        state.shelves = original_shelves;
+        return;
+    };
     let primary_dir = root_dir.join(primary.id.to_string());
-    for mut sec in all {
+    let mut cleanups = Vec::new();
+    let mut staged_destinations = Vec::new();
+    let mut remaining_secondaries = Vec::new();
+    for mut sec in secondaries {
         let sec_dir = root_dir.join(sec.id.to_string());
-        move_item_blobs(&sec_dir, &primary_dir, &mut sec.items);
-        primary.items.extend(sec.items);
-        let _ = std::fs::remove_dir_all(&sec_dir);
+        let reloc = stage_item_blobs(&sec_dir, &primary_dir, &sec.items);
+        primary.items.extend(reloc.moved_items);
+        staged_destinations.extend(reloc.staged_destinations);
+        let all_moved = reloc.unmoved_items.is_empty();
+        cleanups.push((sec_dir, reloc.staged_sources, all_moved));
+        if !all_moved {
+            sec.items = reloc.unmoved_items;
+            sec.minimized = true;
+            remaining_secondaries.push(sec);
+        }
     }
     state.shelves.push(primary);
+    state.shelves.extend(remaining_secondaries);
+    if let Some(path) = save_path {
+        let saved = serde_json::to_string(state)
+            .map_err(anyhow::Error::from)
+            .and_then(|json| save_to(path, &json));
+        if let Err(err) = saved {
+            tracing::warn!("stash: saving consolidated state failed ({err:#}); keeping original shelves");
+            rollback_staged_destinations(&staged_destinations);
+            state.shelves = original_shelves;
+            return;
+        }
+    }
+    for (sec_dir, sources, remove_dir) in cleanups {
+        commit_relocation_cleanup(&sec_dir, &sources, remove_dir);
+    }
 }
 
 /// Removes cached disk thumbnails generated for `item_id`.
@@ -179,7 +354,7 @@ pub fn purge_stale_thumbs_in(thumbs_dir: &Path, live_items: &std::collections::H
 /// history is folded into a single active shelf with all blobs moved cleanly.
 pub fn load() -> StashState {
     let mut state = load_from(&state_path());
-    consolidate_single_shelf(&mut state, &root());
+    consolidate_single_shelf_to(&mut state, Some(&state_path()), &root());
     state
 }
 
@@ -392,7 +567,7 @@ mod tests {
         sh2.items.push(model::Item { id: i2, added: 2, kind: model::ItemKind::Text { blob: b2, preview: "second".into(), chars: 6, html: None } });
         s.shelves.push(sh1);
         s.shelves.push(sh2);
-        consolidate_single_shelf(&mut s, root);
+        consolidate_single_shelf_to(&mut s, None, root);
         assert_eq!(s.shelves.len(), 1);
         assert_eq!(s.shelves[0].id, id2, "visible shelf wins over minimized");
         assert_eq!(s.shelves[0].items.len(), 2);
@@ -407,6 +582,91 @@ mod tests {
             .collect();
         texts.sort();
         assert_eq!(texts, ["first", "second"]);
+    }
+
+    #[test]
+    fn stage_item_blobs_handles_collisions_and_partial_failures_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        let from_dir = dir.path().join("from");
+        let to_dir = dir.path().join("to");
+        let existing_dst = write_blob(&to_dir, "note", "txt", b"existing").unwrap();
+        assert_eq!(existing_dst, "note.txt");
+
+        let b_ok = write_blob(&from_dir, "note", "txt", b"from-closed").unwrap();
+        let b_partial = write_blob(&from_dir, "rich", "txt", b"body").unwrap();
+
+        let items = vec![
+            model::Item {
+                id: 1,
+                added: 1,
+                kind: model::ItemKind::Text { blob: b_ok.clone(), preview: "from-closed".into(), chars: 11, html: None },
+            },
+            model::Item {
+                id: 2,
+                added: 2,
+                kind: model::ItemKind::Text { blob: b_partial.clone(), preview: "body".into(), chars: 4, html: Some("missing.html".into()) },
+            },
+        ];
+
+        let reloc = stage_item_blobs(&from_dir, &to_dir, &items);
+        assert_eq!(reloc.moved_items.len(), 1);
+        assert_eq!(reloc.unmoved_items.len(), 1);
+        assert_eq!(reloc.unmoved_items[0].id, 2);
+        // Existing target file in `to_dir` was never overwritten.
+        assert_eq!(std::fs::read(to_dir.join("note.txt")).unwrap(), b"existing");
+        // Colliding staged file received a suffix, and partial item's first blob was rolled back.
+        let model::ItemKind::Text { blob: ref moved_blob, .. } = reloc.moved_items[0].kind else { panic!("expected text") };
+        assert_eq!(moved_blob, "note-2.txt");
+        assert_eq!(std::fs::read(to_dir.join("note-2.txt")).unwrap(), b"from-closed");
+        assert!(!to_dir.join("rich.txt").exists(), "rolled back failed multi-blob item from target");
+        // Sources remain untouched until explicit commit cleanup.
+        assert!(from_dir.join("note.txt").is_file());
+        assert!(from_dir.join("rich.txt").is_file());
+    }
+
+    #[test]
+    fn consolidate_rolls_back_on_save_error_and_preserves_unmoved_secondary_shelf() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        let mut s = StashState::default();
+        let id1 = s.take_id();
+        let id2 = s.take_id();
+        let mut sh1 = model::Shelf::new(id1, 1, None, (0.0, 0.0), (320.0, 380.0), mandara_config::stash::ShelfView::Grid);
+        sh1.minimized = true;
+        let sh2 = model::Shelf::new(id2, 2, None, (20.0, 20.0), (320.0, 380.0), mandara_config::stash::ShelfView::Grid);
+
+        let b_good = write_blob(&root.join(id1.to_string()), "good", "txt", b"good").unwrap();
+        let i_good = s.take_id();
+        let i_bad = s.take_id();
+        sh1.items.push(model::Item { id: i_good, added: 1, kind: model::ItemKind::Text { blob: b_good, preview: "good".into(), chars: 4, html: None } });
+        sh1.items.push(model::Item { id: i_bad, added: 2, kind: model::ItemKind::Text { blob: "missing.txt".into(), preview: "bad".into(), chars: 3, html: None } });
+        s.shelves.push(sh1);
+        s.shelves.push(sh2);
+
+        // Saving through a blocker file fails: pre-consolidation state and directories must survive.
+        let blocker = root.join("blocker");
+        std::fs::write(&blocker, b"not a dir").unwrap();
+        let failing_save = blocker.join("stash.json");
+        consolidate_single_shelf_to(&mut s, Some(&failing_save), root);
+        assert_eq!(s.shelves.len(), 2);
+        assert!(root.join(id1.to_string()).join("good.txt").is_file());
+        assert!(!root.join(id2.to_string()).join("good.txt").exists(), "destination rolled back on save error");
+
+        // Saving to a valid path commits the good item and preserves the secondary shelf for the unmoved item.
+        let ok_save = root.join("stash.json");
+        consolidate_single_shelf_to(&mut s, Some(&ok_save), root);
+        assert_eq!(s.shelves.len(), 2);
+        assert_eq!(s.shelves[0].id, id2);
+        assert_eq!(s.shelves[0].items.len(), 1);
+        assert_eq!(s.shelves[1].id, id1);
+        assert!(s.shelves[1].minimized);
+        assert_eq!(s.shelves[1].items.len(), 1);
+        assert_eq!(s.shelves[1].items[0].id, i_bad);
+        assert!(!root.join(id1.to_string()).join("good.txt").exists());
+        assert!(root.join(id2.to_string()).join("good.txt").is_file());
+        s.sanitize();
+        assert_eq!(load_from(&ok_save), s);
     }
 
     #[test]

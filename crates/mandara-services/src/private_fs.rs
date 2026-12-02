@@ -27,7 +27,10 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     create_dir(dir)?;
     let tmp = dir.join(format!("{name}.tmp"));
-    write(&tmp, bytes)?;
+    if let Err(err) = write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
     std::fs::rename(&tmp, dir.join(name)).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })

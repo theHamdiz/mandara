@@ -35,3 +35,54 @@ fn listing_reports_shelves_items_and_closed_ones() {
     assert_eq!(j["closed"][0]["id"], closed);
     assert_eq!(j["closed"][0]["items"], 1);
 }
+
+#[test]
+fn staged_restore_prevents_duplicates_handles_cancel_and_partial_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = StashState::default();
+    let primary = s.take_id();
+    let closed_a = s.take_id();
+    let closed_b = s.take_id();
+
+    let item_ok = s.take_id();
+    let item_bad = s.take_id();
+    let item_b = s.take_id();
+
+    s.shelves.push(Shelf::new(primary, 1, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List));
+
+    let from_a = dir.path().join(closed_a.to_string());
+    let to_dir = dir.path().join(primary.to_string());
+    let blob_ok = store::write_blob(&from_a, "good", "txt", b"hello").unwrap();
+
+    let mut sh_a = Shelf::new(closed_a, 1, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
+    sh_a.items.push(Item { id: item_ok, added: 1, kind: ItemKind::Text { blob: blob_ok, preview: "hello".into(), chars: 5, html: None } });
+    sh_a.items.push(Item { id: item_bad, added: 2, kind: ItemKind::Text { blob: "missing.txt".into(), preview: "bad".into(), chars: 3, html: None } });
+    s.shelves.push(sh_a);
+    s.close(closed_a, false, 10);
+
+    let mut sh_b = Shelf::new(closed_b, 2, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
+    sh_b.items.push(Item { id: item_b, added: 3, kind: ItemKind::Url { url: "https://mandara.dev".into(), title: None, icon: None } });
+    s.shelves.push(sh_b);
+    s.close(closed_b, false, 20);
+
+    // Selecting while in-flight skips closed shelves currently being staged.
+    assert_eq!(pick_closed_for_restore(&s, &[closed_b], None).map(|(id, _)| id), Some(closed_a));
+    assert_eq!(pick_closed_for_restore(&s, &[closed_b], Some(closed_b)), None);
+
+    // Partial failure keeps `closed_a` with only unmoved items and preserves `from_a`.
+    let reloc_a = store::stage_item_blobs(&from_a, &to_dir, &s.closed[0].shelf.items);
+    let out_a = apply_staged_restore(&mut s, closed_a, primary, &from_a, reloc_a);
+    let RestoreOutcome::Merged { added_ids, cleanup } = out_a else { panic!("expected merge") };
+    assert_eq!(added_ids, [item_ok]);
+    let cleanup = cleanup.expect("good item source queued for cleanup");
+    assert!(!cleanup.2, "directory must stay while unmoved items remain in closed shelf");
+    assert!(s.closed.iter().any(|c| c.shelf.id == closed_a && c.shelf.items.len() == 1 && c.shelf.items[0].id == item_bad));
+
+    // Destination disappearing while staging runs cancels merge and leaves closed shelf untouched.
+    let from_b = dir.path().join(closed_b.to_string());
+    let reloc_b = store::stage_item_blobs(&from_b, &to_dir, &s.closed[1].shelf.items);
+    s.shelves.clear();
+    let out_b = apply_staged_restore(&mut s, closed_b, primary, &from_b, reloc_b);
+    assert!(matches!(out_b, RestoreOutcome::Cancelled { .. }));
+    assert!(s.closed.iter().any(|c| c.shelf.id == closed_b && c.shelf.items.len() == 1));
+}

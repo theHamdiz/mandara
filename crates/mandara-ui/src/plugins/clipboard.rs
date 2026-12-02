@@ -254,6 +254,15 @@ enum Naming {
     Rename(u32),
 }
 
+/// Identifies one off-thread full-text scan over spilled clipboard entries.
+#[derive(Clone, PartialEq, Eq)]
+struct SpilledSearchKey {
+    entries_ptr: usize,
+    query: String,
+    filter: Filter,
+    signature: u64,
+}
+
 /// A search's results, kept while nothing they depend on changes.
 #[derive(Default)]
 struct SearchCache {
@@ -263,6 +272,10 @@ struct SearchCache {
     pinned_shown: usize,
     /// Index results belong to this exact immutable history snapshot.
     entries: std::sync::Weak<Vec<ClipEntry>>,
+    /// Ids of `TextFile` entries whose spilled bodies matched off the UI thread.
+    spilled_hits: Vec<u64>,
+    /// True until an off-thread pass checks `TextFile` bodies beyond `preview`.
+    spilled_pending: bool,
     pinned: Vec<usize>,
     main: Vec<usize>,
 }
@@ -273,7 +286,25 @@ impl SearchCache {
         self.entries.as_ptr() == Arc::as_ptr(entries) && self.query == query && self.filter == filter && self.signature == signature && self.pinned_shown == pinned_shown
     }
 
-    /// Reuses result capacity when search inputs change; indices never outlive their snapshot key.
+    fn key(&self) -> SpilledSearchKey {
+        SpilledSearchKey {
+            entries_ptr: self.entries.as_ptr() as usize,
+            query: self.query.clone(),
+            filter: self.filter,
+            signature: self.signature,
+        }
+    }
+
+    fn matches_spilled_key(&self, entries: &Arc<Vec<ClipEntry>>, key: &SpilledSearchKey) -> bool {
+        self.entries.as_ptr() as usize == key.entries_ptr
+            && Arc::as_ptr(entries) as usize == key.entries_ptr
+            && self.query == key.query
+            && self.filter == key.filter
+            && self.signature == key.signature
+    }
+
+    /// Reuses result capacity when search inputs change; indices never outlive
+    /// their snapshot key and never touch spilled `texts/` files on render.
     fn resolve(&mut self, entries: &Arc<Vec<ClipEntry>>, collections: &[ClipCollection], filter: Filter, query: &str, pinned_shown: usize) {
         let signature = signature(entries, collections);
         if self.current(entries, query, filter, signature, pinned_shown) { return; }
@@ -283,15 +314,37 @@ impl SearchCache {
         self.signature = signature;
         self.pinned_shown = pinned_shown;
         self.entries = Arc::downgrade(entries);
+        self.spilled_hits.clear();
+        self.spilled_pending = entries
+            .iter()
+            .any(|entry| filter.admits(entry) && matches!(entry.content, ClipContent::TextFile { .. }) && !entry.matches_in_memory(query, collections));
+        self.rebuild_indices(entries, collections);
+    }
+
+    fn rebuild_indices(&mut self, entries: &[ClipEntry], collections: &[ClipCollection]) {
         self.pinned.clear();
         self.main.clear();
-        for (index, entry) in entries.iter().enumerate().filter(|(_, entry)| filter.admits(entry) && entry.matches(query, collections)) {
-            if filter == Filter::All && entry.pinned {
-                if self.pinned.len() < pinned_shown { self.pinned.push(index); }
+        for (index, entry) in entries.iter().enumerate().filter(|(_, entry)| {
+            self.filter.admits(entry)
+                && (entry.matches_in_memory(&self.query, collections)
+                    || (matches!(entry.content, ClipContent::TextFile { .. }) && self.spilled_hits.contains(&entry.id)))
+        }) {
+            if self.filter == Filter::All && entry.pinned {
+                if self.pinned.len() < self.pinned_shown { self.pinned.push(index); }
             } else {
                 self.main.push(index);
             }
         }
+    }
+
+    fn apply_spilled_hits(&mut self, entries: &[ClipEntry], collections: &[ClipCollection], hits: Vec<u64>) -> bool {
+        self.spilled_pending = false;
+        if self.spilled_hits == hits {
+            return false;
+        }
+        self.spilled_hits = hits;
+        self.rebuild_indices(entries, collections);
+        true
     }
 
     fn listing<'a>(&self, entries: &'a [ClipEntry]) -> Listing<'a> {
@@ -322,6 +375,8 @@ struct Ui {
     naming: Option<Naming>,
     /// Cached search index.
     search: Option<SearchCache>,
+    /// Background full-text scan for spilled `TextFile` clipboard entries.
+    spilled_search: Option<(SpilledSearchKey, Task<()>)>,
     /// Pending "drop previews after close" timer (dropping it cancels).
     drop_after_close: Option<Task<()>>,
     /// Views to re-render when a thumbnail lands.
@@ -431,6 +486,7 @@ impl Ui {
         self.rows.clear();
         self.rows.shrink_to_fit();
         self.search = None;
+        self.spilled_search = None;
         self.page = 0;
         self.picker = None;
         self.selected = None;
@@ -626,6 +682,83 @@ fn decode_thumbs(ui: &Shared, pending: Vec<(u64, PathBuf)>, scale: f32, cx: &mut
     }).detach();
 }
 
+/// Scans spilled `TextFile` bodies off the UI thread when a panel search query
+/// misses their inline 2 KiB previews, then folds matches into `SearchCache`.
+fn schedule_spilled_search(ui: &Shared, entries: &Arc<Vec<ClipEntry>>, query: &str, cx: &mut App) {
+    if query.trim().is_empty() {
+        ui.borrow_mut().spilled_search = None;
+        return;
+    }
+    let key = {
+        let mut u = ui.borrow_mut();
+        let Some(cache) = u.search.as_ref() else {
+            u.spilled_search = None;
+            return;
+        };
+        if !cache.spilled_pending {
+            return;
+        }
+        let key = cache.key();
+        if u.spilled_search.as_ref().is_some_and(|(active, _)| *active == key) {
+            return;
+        }
+        key
+    };
+
+    let collections = hub(cx).read(cx).clipboard.collections.clone();
+    let candidates: Vec<ClipEntry> = entries
+        .iter()
+        .filter(|entry| key.filter.admits(entry) && matches!(entry.content, ClipContent::TextFile { .. }) && !entry.matches_in_memory(&key.query, &collections))
+        .cloned()
+        .collect();
+    if candidates.is_empty() {
+        let mut u = ui.borrow_mut();
+        if let Some(cache) = u.search.as_mut()
+            && cache.matches_spilled_key(entries, &key)
+        {
+            cache.spilled_pending = false;
+        }
+        return;
+    }
+
+    let entries_weak = Arc::downgrade(entries);
+    let weak_ui = Rc::downgrade(ui);
+    let bg_query = key.query.clone();
+    let bg_key = key.clone();
+    let task = cx.spawn(async move |cx| {
+        let hits = cx
+            .background_executor()
+            .spawn(async move {
+                candidates
+                    .into_iter()
+                    .filter(|entry| entry.matches(&bg_query, &collections))
+                    .map(|entry| entry.id)
+                    .collect::<Vec<_>>()
+            })
+            .await;
+
+        let Some(ui) = weak_ui.upgrade() else { return };
+        cx.update(|cx| {
+            let Some(entries_arc) = entries_weak.upgrade() else { return };
+            let collections = hub(cx).read(cx).clipboard.collections.clone();
+            let views = {
+                let mut u = ui.borrow_mut();
+                if !u.search.as_ref().is_some_and(|c| c.matches_spilled_key(&entries_arc, &bg_key)) {
+                    return;
+                }
+                u.spilled_search = None;
+                let changed = u.search.as_mut().is_some_and(|c| c.apply_spilled_hits(&entries_arc, &collections, hits));
+                if !changed {
+                    return;
+                }
+                u.views.clone()
+            };
+            views.notify(cx);
+        });
+    });
+    ui.borrow_mut().spilled_search = Some((key, task));
+}
+
 /// Follows the panel's open state: cancels a pending drop when it opens,
 /// schedules dropping every preview once it has closed (after the close
 /// animation, so it never flashes placeholders).
@@ -635,6 +768,7 @@ fn follow_panel(ui: &Shared, open: bool, cx: &mut App) {
         u.drop_after_close = None;
         return;
     }
+    u.spilled_search = None;
     if (u.thumbs.is_empty() && u.rows.is_empty() && u.search.is_none() && u.page == 0) || u.drop_after_close.is_some() {
         return;
     }
@@ -984,6 +1118,7 @@ impl View {
         if self.p.progress() > 0.0 {
             let pending = sync_cache(ui, &entries, lay.shown(), look.preview_lines, |image| cx.drop_image(image, Some(window)));
             decode_thumbs(ui, pending, window.scale_factor(), cx);
+            schedule_spilled_search(ui, &entries, &query, cx);
         }
         let cx: &App = cx;
         let mono = crate::fonts::fonts(cx).mono;
@@ -1771,5 +1906,50 @@ mod tests {
         assert_eq!(ids(listing(&list, &cols, Filter::All, "rust", 4)), (vec![], vec![2]));
         assert_eq!(ids(listing(&list, &cols, Filter::All, "hel", 4)), (vec![3], vec![]));
         assert_ne!(signature(&list, &cols), signature(&list[1..], &cols));
+    }
+
+    #[test]
+    fn search_cache_defers_spilled_text_io_and_applies_background_hits() {
+        let dir = tempfile::tempdir().unwrap();
+        let spilled_path = dir.path().join("00000000000000aa.txt");
+        let full_body = format!("{} deepneedle", "preview head ".repeat(200));
+        std::fs::write(&spilled_path, &full_body).unwrap();
+
+        let spilled = ClipEntry {
+            id: 0xAA,
+            content: ClipContent::TextFile {
+                path: spilled_path,
+                preview: "preview head".into(),
+                bytes: full_body.len(),
+                chars: full_body.len(),
+                lines: 1,
+            },
+            copied_at: 0,
+            pinned: false,
+            app_id: String::new(),
+            class: mandara_services::clipboard::ClipClass::Text,
+            collections: Vec::new(),
+        };
+        let entries = Arc::new(vec![spilled, entry(2, "inline only")]);
+        let mut cache = SearchCache::default();
+
+        // Render-thread resolve checks only in-memory preview and flags spilled_pending.
+        cache.resolve(&entries, &[], Filter::All, "deepneedle", 4);
+        assert!(cache.spilled_pending);
+        assert!(cache.main.is_empty());
+
+        // Background worker evaluates full file and updates cache via apply_spilled_hits.
+        let hits: Vec<u64> = entries.iter().filter(|e| e.matches("deepneedle", &[])).map(|e| e.id).collect();
+        assert_eq!(hits, [0xAA]);
+        assert!(cache.apply_spilled_hits(&entries, &[], hits));
+        assert!(!cache.spilled_pending);
+        assert_eq!(cache.main, [0]);
+
+        // Same key reuses cached spilled hit; query change clears it.
+        cache.resolve(&entries, &[], Filter::All, "deepneedle", 4);
+        assert_eq!(cache.main, [0]);
+        cache.resolve(&entries, &[], Filter::All, "inline", 4);
+        assert_eq!(cache.main, [1]);
+        assert!(cache.spilled_hits.is_empty());
     }
 }

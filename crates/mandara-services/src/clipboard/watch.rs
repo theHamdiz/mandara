@@ -104,7 +104,7 @@ fn read_limit_for_mime(mime: &str, policy: &ClipboardPolicy) -> usize {
     if mime.starts_with("image/") {
         READ_CEILING.min(policy.max_image)
     } else if mime == URI_LIST || mime == GNOME_FILES {
-        READ_CEILING.min(policy.max_text.max(MIB))
+        files_read_limit(policy)
     } else {
         READ_CEILING.min(policy.max_text)
     }

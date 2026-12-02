@@ -25,9 +25,9 @@ Fix zero panel close-delay freezes, Esc closing the snipping tool, Arabic font s
 - **Arabic font selection applies across GPUI, lock screen, and Flatpaks.**
   Changing the Arabic font (such as `Alexandria`) updates GPUI font fallbacks
   and live windows immediately, prefers the configured Arabic font over generic
-  system fonts covering Arabic glyphs, applies strong `lang=ar` fontconfig
+  system fonts covering Arabic glyphs, applies Arabic-script fontconfig
   rules without overriding scripture fonts (`Amiri`, `Amiri Quran`,
-  `Scheherazade New`), and syncs fontconfig rules for Flatpak apps.
+  `Scheherazade New`) or Latin monospace faces, and syncs fontconfig rules for Flatpak apps.
 - **Stash edge-triggering, single-shelf reliability, and memory.** Stash now
   triggers only while holding or dragging rather than on bare pointer motion or
   during overview mode, keeps a single shelf window across restores and menu

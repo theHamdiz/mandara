@@ -71,6 +71,10 @@ const IMAGE_MAX_ALLOC: u64 = 256 * 1024 * 1024;
 const THUMB_JPEG_QUALITY: u8 = 85;
 /// Texts up to this byte length stay inline; longer copies are backed by `texts/`.
 const INLINE_TEXT_BYTES: usize = 2048;
+/// Read chunk size when streaming spilled clipboard texts for search matches.
+const STREAM_SEARCH_CHUNK: usize = 64 * 1024;
+/// Maximum overlap kept across chunks during case-insensitive streaming search.
+const STREAM_OVERLAP_CAP: usize = 4 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -210,8 +214,33 @@ impl ClipEntry {
     }
 
     /// Whether every word of `query` is found (case-insensitively) in the
-    /// entry: its text, file paths, kind and language / host / notation,
-    /// the app it came from or the names of its collections.
+    /// entry's in-memory metadata (inline text / spilled preview, file paths,
+    /// kind and language / host / notation, app id, or collection names)
+    /// without reading spilled `texts/` files from disk.
+    pub fn matches_in_memory(&self, query: &str, collections: &[ClipCollection]) -> bool {
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        if words.is_empty() {
+            return true;
+        }
+        let keywords = self.class.keywords();
+        let names: Vec<&str> = collections.iter().filter(|c| self.collections.contains(&c.id)).map(|c| c.name.as_str()).collect();
+        let paths: Vec<String> = self.file_paths().iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        words.iter().all(|w| self.word_matches_in_memory(w, &keywords, &names, &paths))
+    }
+
+    fn word_matches_in_memory(&self, word: &str, keywords: &str, names: &[&str], paths: &[String]) -> bool {
+        let content = match &self.content {
+            ClipContent::Text { text } | ClipContent::TextFile { preview: text, .. } => contains_ci(text, word),
+            ClipContent::Image { mime, .. } => contains_ci(mime, word),
+            ClipContent::Files { .. } => paths.iter().any(|p| contains_ci(p, word)),
+        };
+        content || contains_ci(keywords, word) || contains_ci(&self.app_id, word) || names.iter().any(|n| contains_ci(n, word))
+    }
+
+    /// Whether every word of `query` is found (case-insensitively) in the
+    /// entry: its full text (streaming spilled `texts/` files on demand),
+    /// file paths, kind and language / host / notation, the app it came from
+    /// or the names of its collections.
     pub fn matches(&self, query: &str, collections: &[ClipCollection]) -> bool {
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         if words.is_empty() {
@@ -220,14 +249,18 @@ impl ClipEntry {
         let keywords = self.class.keywords();
         let names: Vec<&str> = collections.iter().filter(|c| self.collections.contains(&c.id)).map(|c| c.name.as_str()).collect();
         let paths: Vec<String> = self.file_paths().iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        words.iter().all(|w| {
-            let content = match &self.content {
-                ClipContent::Text { text } | ClipContent::TextFile { preview: text, .. } => contains_ci(text, w),
-                ClipContent::Image { mime, .. } => contains_ci(mime, w),
-                ClipContent::Files { .. } => paths.iter().any(|p| contains_ci(p, w)),
-            };
-            content || contains_ci(&keywords, w) || contains_ci(&self.app_id, w) || names.iter().any(|n| contains_ci(n, w))
-        })
+        let unmatched: Vec<&str> = words
+            .iter()
+            .filter(|w| !self.word_matches_in_memory(w, &keywords, &names, &paths))
+            .map(String::as_str)
+            .collect();
+        if unmatched.is_empty() {
+            return true;
+        }
+        match &self.content {
+            ClipContent::TextFile { path, .. } => file_contains_all_ci(path, &unmatched),
+            _ => false,
+        }
     }
 }
 
@@ -246,6 +279,93 @@ fn contains_ci(hay: &str, needle: &str) -> bool {
         return h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n));
     }
     hay.to_lowercase().contains(needle)
+}
+
+fn scan_needles(text: &str, needles: &[&str], found: &mut [bool], remaining: &mut usize) -> bool {
+    for (idx, word) in needles.iter().enumerate() {
+        if !found[idx] && contains_ci(text, word) {
+            found[idx] = true;
+            *remaining -= 1;
+            if *remaining == 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn retain_tail(buf: &mut Vec<u8>, valid_end: usize, overlap: usize) {
+    let mut start = valid_end.saturating_sub(overlap);
+    while start > 0 && (buf[start] & 0xC0) == 0x80 {
+        start -= 1;
+    }
+    if start > 0 {
+        buf.copy_within(start.., 0);
+        buf.truncate(buf.len() - start);
+    }
+}
+
+/// Searches a spilled UTF-8 file in bounded overlapping chunks with early exit,
+/// never loading the entire file into memory.
+fn file_contains_all_ci(path: &Path, needles: &[&str]) -> bool {
+    if needles.is_empty() {
+        return true;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let max_needle = needles.iter().map(|w| w.len()).max().unwrap_or(0);
+    let chunk_cap = STREAM_SEARCH_CHUNK.max(max_needle.saturating_mul(2));
+    let overlap = max_needle.saturating_mul(2).saturating_add(4).min(STREAM_OVERLAP_CAP.max(max_needle.saturating_add(4)));
+    let mut buf = Vec::with_capacity(overlap + chunk_cap);
+    let mut tmp = vec![0u8; chunk_cap];
+    let mut found = vec![false; needles.len()];
+    let mut remaining = needles.len();
+
+    loop {
+        let read_bytes = match file.read(&mut tmp) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return false,
+        };
+        buf.extend_from_slice(&tmp[..read_bytes]);
+        while !buf.is_empty() {
+            match std::str::from_utf8(&buf) {
+                Ok(text) => {
+                    if scan_needles(text, needles, &mut found, &mut remaining) {
+                        return true;
+                    }
+                    if read_bytes == 0 {
+                        return false;
+                    }
+                    let valid_len = text.len();
+                    retain_tail(&mut buf, valid_len, overlap);
+                    break;
+                }
+                Err(err) => {
+                    let valid = err.valid_up_to();
+                    if valid > 0
+                        && let Ok(text) = std::str::from_utf8(&buf[..valid])
+                        && scan_needles(text, needles, &mut found, &mut remaining)
+                    {
+                        return true;
+                    }
+                    if let Some(bad_len) = err.error_len() {
+                        buf.drain(..valid + bad_len);
+                        continue;
+                    }
+                    if read_bytes == 0 {
+                        return false;
+                    }
+                    retain_tail(&mut buf, valid, overlap);
+                    break;
+                }
+            }
+        }
+        if read_bytes == 0 {
+            return false;
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -358,8 +478,10 @@ fn inline_preview(text: &str) -> (String, usize, usize) {
 
 fn store_large_text(dir: &Path, text: &str) -> ClipContent {
     let texts_dir = dir.join("texts");
-    let path = texts_dir.join(format!("{:016x}.txt", hash(text.as_bytes())));
-    let saved = crate::private_fs::create_dir(&texts_dir).is_ok() && (path.exists() || crate::private_fs::write(&path, text.as_bytes()).is_ok());
+    let file_name = format!("{:016x}.txt", hash(text.as_bytes()));
+    let path = texts_dir.join(&file_name);
+    let already_complete = path.is_file() && std::fs::metadata(&path).is_ok_and(|meta| meta.len() == text.len() as u64);
+    let saved = already_complete || crate::private_fs::write_atomic(&texts_dir, &file_name, text.as_bytes()).is_ok();
     if saved {
         let (preview, chars, lines) = inline_preview(text);
         ClipContent::TextFile { path, preview, bytes: text.len(), chars, lines }
@@ -498,6 +620,11 @@ fn capture(types: &[&str], policy: &ClipboardPolicy, app_id: &str, read: impl Fn
     capture_in(&store_dir(), types, policy, app_id, read)
 }
 
+/// Maximum bytes read from a file-list selection before rejecting it.
+pub(super) fn files_read_limit(policy: &ClipboardPolicy) -> usize {
+    READ_CEILING.min(policy.max_text.max(MIB))
+}
+
 fn capture_in(dir: &Path, types: &[&str], policy: &ClipboardPolicy, app_id: &str, mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Option<ClipEntry> {
     if !policy.enabled || policy.excludes(app_id) {
         return None;
@@ -514,8 +641,16 @@ fn capture_in(dir: &Path, types: &[&str], policy: &ClipboardPolicy, app_id: &str
     }
     let mut content = None;
     if kind == "files" {
-        // A URI list of web links (browsers offer one) is just text.
-        content = pick_mime(kind, types).and_then(&mut read).and_then(|b| read_uris(&b)).map(|uris| ClipContent::Files { uris });
+        let limit = files_read_limit(policy);
+        if let Some(mime) = pick_mime(kind, types)
+            && let Some(bytes) = read(mime)
+        {
+            if bytes.len() > limit {
+                return None;
+            }
+            // A URI list of web links (browsers offer one) is just text.
+            content = read_uris(&bytes).map(|uris| ClipContent::Files { uris });
+        }
         if content.is_none() {
             kind = "text";
         }
@@ -554,10 +689,11 @@ fn capture_in(dir: &Path, types: &[&str], policy: &ClipboardPolicy, app_id: &str
                 }
                 let ext = mime.trim_start_matches("image/").split(';').next().unwrap_or("img");
                 let images_dir = dir.join("images");
-                crate::private_fs::create_dir(&images_dir).ok()?;
-                let path = images_dir.join(format!("{:016x}.{ext}", hash(&bytes)));
-                if !path.exists() {
-                    crate::private_fs::write(&path, &bytes).ok()?;
+                let file_name = format!("{:016x}.{ext}", hash(&bytes));
+                let path = images_dir.join(&file_name);
+                let already_complete = path.is_file() && std::fs::metadata(&path).is_ok_and(|meta| meta.len() == bytes.len() as u64);
+                if !already_complete {
+                    crate::private_fs::write_atomic(&images_dir, &file_name, &bytes).ok()?;
                 }
                 let _ = ensure_disk_thumb_in(&dir.join("thumbs"), &path, Some(&bytes));
                 let class = kind::classify_image(&bytes, app_id);
@@ -567,11 +703,19 @@ fn capture_in(dir: &Path, types: &[&str], policy: &ClipboardPolicy, app_id: &str
     }
 }
 
+/// Parses the 16-hex-digit content hash stem from a stored text file path so
+/// spilled and inline text representations always share one dedup id.
+fn content_hash_from_path(path: &Path) -> Option<u64> {
+    let stem = path.file_stem()?.to_str()?;
+    (stem.len() == 16).then(|| u64::from_str_radix(stem, 16).ok()).flatten()
+}
+
 /// A new entry, keyed by its content.
 fn entry(content: ClipContent, class: ClipClass, app_id: &str) -> ClipEntry {
     let id = match &content {
         ClipContent::Text { text } => hash(text.as_bytes()),
-        ClipContent::TextFile { path, .. } | ClipContent::Image { path, .. } => hash(path.to_string_lossy().as_bytes()),
+        ClipContent::TextFile { path, .. } => content_hash_from_path(path).unwrap_or_else(|| hash(path.to_string_lossy().as_bytes())),
+        ClipContent::Image { path, .. } => hash(path.to_string_lossy().as_bytes()),
         ClipContent::Files { uris } => hash(uris.join("\n").as_bytes()),
     };
     ClipEntry { id, content, copied_at: chrono::Local::now().timestamp(), pinned: false, app_id: app_id.to_string(), class, collections: Vec::new() }
@@ -946,39 +1090,49 @@ pub fn spawn_clipboard_service() -> ClipboardService {
     spawn_clipboard_service_with(&ClipboardConfig::default())
 }
 
+/// Prepares the persisted store before starting the watcher so startup
+/// sweeping cannot delete files captured for queued live events.
+fn prepare_startup_store(dir: &Path, persist: bool, clear_on_start: bool, policy: &ClipboardPolicy) -> (Vec<ClipEntry>, Vec<ClipCollection>) {
+    let mut entries = if persist { load(dir) } else { Vec::new() };
+    let collections = load_collections(dir);
+    reconcile(&mut entries, &collections);
+    if clear_on_start {
+        entries.retain(ClipEntry::kept);
+    }
+    enforce_limits(&mut entries, policy);
+    if persist {
+        save(dir, &entries);
+    } else {
+        let _ = std::fs::remove_file(dir.join(HISTORY_FILE));
+    }
+    sweep_store(dir, &entries);
+    (entries, collections)
+}
+
 /// Starts the clipboard history under `config` (later changes arrive as
 /// [`ClipboardCommand::Configure`]).
 pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardService {
     let (tx, updates) = async_channel::bounded(UPDATE_QUEUE);
     let (commands, rx) = async_channel::bounded::<Envelope<ClipboardCommand>>(COMMAND_QUEUE);
-    let (events_tx, events) = async_channel::bounded::<watch::Event>(EVENT_QUEUE);
+    let (events_tx, mut events) = async_channel::bounded::<watch::Event>(EVENT_QUEUE);
     let start_policy = ClipboardPolicy::from(config);
     let clear_on_start = config.clear_on_start;
     let shared = Arc::new(Mutex::new(Shared { policy: start_policy.clone(), focused_app: String::new() }));
-    let stop_watch = watch::start(events_tx, shared.clone());
     crate::runtime::spawn("clipboard", async move {
-        let _stop_watch = stop_watch;
         use futures::FutureExt as _;
         let mut policy = start_policy;
         let mut available = false;
-        let persist = policy.persist;
-        let (mut entries, mut collections) = crate::runtime::unblock(move || (if persist { load(&store_dir()) } else { Vec::new() }, load_collections(&store_dir()))).await;
-        reconcile(&mut entries, &collections);
-        if clear_on_start {
-            entries.retain(ClipEntry::kept);
-        }
-        enforce_limits(&mut entries, &policy);
+        let (entries, mut collections) = {
+            let policy_for_load = policy.clone();
+            crate::runtime::unblock(move || prepare_startup_store(&store_dir(), policy_for_load.persist, clear_on_start, &policy_for_load)).await
+        };
         let mut entries = Arc::new(entries);
-        {
-            let (snapshot, persist) = (entries.clone(), policy.persist);
-            crate::runtime::unblock(move || {
-                if persist { save(&store_dir(), &snapshot) } else { forget_disk() }
-                sweep_images(&snapshot);
-            })
-            .await;
+        if tx.send(ClipboardState { available, entries: entries.clone(), collections: collections.clone() }).await.is_err() || rx.is_closed() {
+            return;
         }
-        let _ = tx.send(ClipboardState { available, entries: entries.clone(), collections: collections.clone() }).await;
-        let mut events = events;
+        // Start watching only after the startup load & orphan sweep finish so
+        // freshly captured spilled files cannot be swept before intake.
+        let mut stop_watch = Some(watch::start(events_tx, shared.clone()));
         // Keeps a never-firing replacement channel open once the watcher ends.
         let mut _parked: Option<async_channel::Sender<watch::Event>> = None;
         let mut prune = std::pin::pin!(crate::runtime::sleep(PRUNE_EVERY).fuse());
@@ -990,6 +1144,7 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
             futures::select! {
                 cmd = rx.recv().fuse() => {
                     let Ok(Envelope { command, reply: r }) = cmd else {
+                        drop(stop_watch.take());
                         if dirty {
                             persist_history(&entries, policy.persist).await;
                         }
@@ -1108,6 +1263,7 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                 dirty = true;
                 save_timer.set(crate::runtime::sleep(SAVE_DEBOUNCE).fuse());
                 if tx.send(ClipboardState { available, entries: entries.clone(), collections: collections.clone() }).await.is_err() {
+                    drop(stop_watch.take());
                     persist_history(&entries, policy.persist).await;
                     if !policy.persist {
                         crate::runtime::unblock(move || {
@@ -1378,7 +1534,8 @@ mod tests {
     fn large_text_spills_to_disk_and_sweeps_cleanly() {
         let dir = tempfile::tempdir().unwrap();
         let policy = ClipboardPolicy::default();
-        let big = format!("fn big() {{\n{}\n}}\n", "    let x = 1;\n".repeat(400));
+        let tail_marker = "NeedleBeyondPreview";
+        let big = format!("fn big() {{\n{}\n    // {tail_marker}\n}}\n", "    let x = 1;\n".repeat(400));
         assert!(big.len() > INLINE_TEXT_BYTES);
         let entry = capture_in(dir.path(), &["text/plain"], &policy, "zed", |_| Some(big.clone().into_bytes())).unwrap();
         let ClipContent::TextFile { path, preview, bytes, chars, lines } = &entry.content else {
@@ -1391,6 +1548,15 @@ mod tests {
         assert_eq!(*lines, big.lines().count());
         assert_eq!(std::fs::read_to_string(path).unwrap(), big);
         assert!(entry.matches("big", &[]));
+        assert!(!entry.matches_in_memory("needlebeyondpreview", &[]), "tail marker is past preview");
+        assert!(entry.matches("zed needlebeyondpreview", &[]), "combined app + spilled tail matches");
+
+        // Heals a truncated partial file from an interrupted prior write.
+        std::fs::write(path, b"truncated").unwrap();
+        let healed = capture_in(dir.path(), &["text/plain"], &policy, "zed", |_| Some(big.clone().into_bytes())).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), big);
+        assert_eq!(healed.id, entry.id);
+
         // Legacy oversized inline text also spills on load, and sweeping drops orphans.
         let mut legacy = vec![ClipEntry { id: 9, content: ClipContent::Text { text: big.clone() }, copied_at: 0, pinned: false, app_id: String::new(), class: ClipClass::Text, collections: Vec::new() }];
         save(dir.path(), &legacy);
@@ -1398,6 +1564,83 @@ mod tests {
         assert!(matches!(legacy[0].content, ClipContent::TextFile { .. }));
         sweep_store(dir.path(), &[]);
         assert!(!path.exists(), "orphan spilled text removed");
+    }
+
+    #[test]
+    fn large_text_streaming_search_crosses_chunk_and_utf8_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy { max_text: 256 * KIB, ..ClipboardPolicy::default() };
+        // Place a multi-byte UTF-8 needle right across the 64 KiB read boundary.
+        let mut big = "a".repeat(STREAM_SEARCH_CHUNK - 3);
+        big.push_str("Straße");
+        big.push_str(&"b".repeat(4096));
+        big.push_str("FinalNeedle");
+        let entry = capture_in(dir.path(), &["text/plain"], &policy, "zed", |_| Some(big.clone().into_bytes())).unwrap();
+        assert!(entry.matches("straße", &[]));
+        assert!(entry.matches("zed straße finalneedle", &[]));
+        assert!(!entry.matches("straße missingword", &[]));
+    }
+
+    #[test]
+    fn large_text_dedup_id_matches_inline_hash_and_preserves_pins() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy::default();
+        let big = "line\n".repeat(600);
+        assert!(big.len() > INLINE_TEXT_BYTES);
+        let inline_id = entry(ClipContent::Text { text: big.clone() }, ClipClass::Text, "zed").id;
+        let mut first = capture_in(dir.path(), &["text/plain"], &policy, "zed", |_| Some(big.clone().into_bytes())).unwrap();
+        assert_eq!(first.id, inline_id);
+        first.pinned = true;
+        first.collections.push(7);
+
+        let mut list = Vec::new();
+        push(&mut list, first, &policy);
+        let second = capture_in(dir.path(), &["text/plain"], &policy, "firefox", |_| Some(big.clone().into_bytes())).unwrap();
+        assert_eq!(second.id, inline_id);
+        push(&mut list, second, &policy);
+        assert_eq!(list.len(), 1);
+        assert!(list[0].pinned);
+        assert_eq!(list[0].collections, [7]);
+    }
+
+    #[test]
+    fn oversized_files_selection_is_rejected_without_truncation_or_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy::default();
+        let limit = files_read_limit(&policy);
+        let mut oversized = b"file:///tmp/a\n".repeat((limit / 14) + 2);
+        oversized.truncate(limit + 1);
+        let res = capture_in(dir.path(), &["text/uri-list", "text/plain"], &policy, "nautilus", |mime| {
+            if mime == URI_LIST {
+                Some(oversized.clone())
+            } else {
+                Some(b"/tmp/a".to_vec())
+            }
+        });
+        assert!(res.is_none(), "oversized file-list read must be rejected instead of truncated or treated as text");
+    }
+
+    #[test]
+    fn startup_store_prep_sweeps_orphans_before_new_captures() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy::default();
+        let kept_text = "keep ".repeat(600);
+        let kept = capture_in(dir.path(), &["text/plain"], &policy, "zed", |_| Some(kept_text.clone().into_bytes())).unwrap();
+        let ClipContent::TextFile { path: kept_path, .. } = &kept.content else { panic!("expected TextFile") };
+        save(dir.path(), std::slice::from_ref(&kept));
+        let orphan_path = dir.path().join("texts/0000000000000001.txt");
+        std::fs::write(&orphan_path, b"orphan").unwrap();
+
+        let (entries, _) = prepare_startup_store(dir.path(), true, false, &policy);
+        assert_eq!(entries.len(), 1);
+        assert!(kept_path.is_file());
+        assert!(!orphan_path.exists());
+
+        // A live selection captured only after startup preparation is untouched by startup sweep.
+        let fresh_text = "fresh ".repeat(600);
+        let fresh = capture_in(dir.path(), &["text/plain"], &policy, "zed", |_| Some(fresh_text.clone().into_bytes())).unwrap();
+        let ClipContent::TextFile { path: fresh_path, .. } = &fresh.content else { panic!("expected TextFile") };
+        assert!(fresh_path.is_file());
     }
 
     #[test]
