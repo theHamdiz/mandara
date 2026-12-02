@@ -497,16 +497,27 @@ pub fn register(r: &mut PluginRegistry) {
             let (tx, rx) = async_channel::bounded(1);
             let _ = std::thread::Builder::new().name("mandara-fonts-sync-cmd".into()).spawn(move || {
                 // Same ordered worker as automatic sync — never races the ownership record.
-                let result = crate::font_sync::reconcile_wait(cfg.clone()).map(|report| {
-                    let env = mandara_services::font_sync::ApplyEnv::current();
-                    json!({
-                        "enabled": cfg.typography.sync.enabled,
-                        "active": mandara_services::font_sync::active(&env),
-                        "changed": report.changed,
-                        "kept": report.kept,
+                let result = crate::font_sync::reconcile_wait(cfg.clone())
+                    .map(|report| {
+                        let env = mandara_services::font_sync::ApplyEnv::current();
+                        json!({
+                            "enabled": cfg.typography.sync.enabled,
+                            "active": mandara_services::font_sync::active(&env),
+                            "changed": report.changed,
+                            "kept": report.kept,
+                        })
+                        .to_string()
                     })
-                    .to_string()
-                });
+                    .map_err(|err| {
+                        let env = mandara_services::font_sync::ApplyEnv::current();
+                        match mandara_services::font_sync::fontconfig_access(&env) {
+                            mandara_services::font_sync::FontconfigAccess::OwnedByRoot { path } => format!(
+                                "{err} ({} is owned by root; open Studio → Typography to authorize or run `pkexec mandara fonts-admin ...`)",
+                                path.display()
+                            ),
+                            _ => err,
+                        }
+                    });
                 let _ = tx.send_blocking(result);
             });
             Ok(mandara_plugins::Output::Pending(rx))

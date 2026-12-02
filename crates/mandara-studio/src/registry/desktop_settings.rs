@@ -106,7 +106,7 @@ const LOCK_DESIGN: &[(&str, &str)] = &mandara_config::auth_design::CHOICES;
 /// Steps for lock-screen customization sliders.
 const LOCK_CLOCK_SCALE_STEP: f64 = 0.05;
 const LOCK_VIGNETTE_STEP: f64 = 0.05;
-const LOCK_SHAPE_HOLD_STEP_MS: f64 = 50.0;
+pub(crate) const LOCK_SHAPE_HOLD_STEP_MS: f64 = 50.0;
 const LOCK_FIELD_W_STEP_PX: f64 = 10.0;
 const CORNER: &[(&str, &str)] = &[
     ("none", tk("Nothing")),

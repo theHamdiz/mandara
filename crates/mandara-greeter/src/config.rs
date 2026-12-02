@@ -383,8 +383,11 @@ pub enum PasswordMask {
     Dots,
     /// A different small soft shape per character (circle, square,
     /// triangle, clover…), never derived from the character itself.
-    #[default]
     Shapes,
+    /// Each character pops in as a varied shape, pauses briefly, then
+    /// smoothly morphs into a dot.
+    #[default]
+    ShapesToDots,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -393,6 +396,9 @@ pub struct PasswordConfig {
     pub style: FieldStyle,
     pub submit: SubmitButton,
     pub mask: PasswordMask,
+    /// How long each typed character holds its initial shape before morphing
+    /// into a dot when `mask = "shapes-to-dots"`, ms.
+    pub shape_hold_ms: u32,
     /// The focused field gets an accent-coloured border.
     pub accent_border: bool,
     /// Text size inside the field.
@@ -410,12 +416,21 @@ pub struct PasswordConfig {
     pub glow: bool,
 }
 
+impl PasswordConfig {
+    /// Clamped shape hold duration before morphing into a dot.
+    pub fn shape_hold(&self) -> std::time::Duration {
+        let (lo, hi) = mandara_config::desktop::defaults::LOCK_SHAPE_HOLD_RANGE;
+        std::time::Duration::from_millis(u64::from(self.shape_hold_ms.clamp(lo, hi)))
+    }
+}
+
 impl Default for PasswordConfig {
     fn default() -> Self {
         Self {
             style: FieldStyle::Glass,
             submit: SubmitButton::Inside,
-            mask: PasswordMask::Shapes,
+            mask: PasswordMask::ShapesToDots,
+            shape_hold_ms: mandara_config::desktop::defaults::LOCK_SHAPE_HOLD_MS,
             accent_border: false,
             text_size: 15.0,
             width: L::FIELD_W,
@@ -956,7 +971,7 @@ impl GreeterConfig {
                 self.user.switcher = UserSwitcher::Chips;
                 self.password.style = FieldStyle::Filled;
                 self.password.submit = SubmitButton::Beside;
-                self.password.mask = PasswordMask::Shapes;
+                self.password.mask = PasswordMask::ShapesToDots;
                 self.password.height = 56.0;
                 self.password.text_size = 16.0;
                 self.password.glow = false;
@@ -1904,5 +1919,24 @@ mod tests {
         assert!(std::fs::read_to_string(&path).unwrap().starts_with("# Mandara Login draft"));
         let left: Vec<String> = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert!(left.iter().all(|n| !n.ends_with(".tmp")), "no temporary file is left: {left:?}");
+    }
+
+    #[test]
+    fn password_mask_defaults_to_shapes_to_dots_and_clamps_hold_time() {
+        let def = GreeterConfig::default();
+        assert_eq!(def.password.mask, PasswordMask::ShapesToDots);
+        assert_eq!(def.password.shape_hold_ms, mandara_config::desktop::defaults::LOCK_SHAPE_HOLD_MS);
+
+        let parsed = GreeterConfig::parse("[password]\nmask = \"shapes-to-dots\"\nshape_hold_ms = 2000\n").unwrap();
+        assert_eq!(parsed.password.mask, PasswordMask::ShapesToDots);
+        assert_eq!(
+            parsed.password.shape_hold(),
+            std::time::Duration::from_millis(u64::from(mandara_config::desktop::defaults::LOCK_SHAPE_HOLD_RANGE.1))
+        );
+
+        // Older configs without `mask` or `shape_hold_ms` inherit the new default.
+        let legacy = GreeterConfig::parse("[password]\nheight = 52.0\n").unwrap();
+        assert_eq!(legacy.password.mask, PasswordMask::ShapesToDots);
+        assert_eq!(legacy.password.shape_hold_ms, mandara_config::desktop::defaults::LOCK_SHAPE_HOLD_MS);
     }
 }

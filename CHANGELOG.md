@@ -17,15 +17,16 @@ Customize the lock screen with morphing password symbols, bring Steam games and 
   spectrum, and automatically follows the active playback sink even when a
   game sends sound directly to another output device.
 - **Morphing password symbols and lock-screen customization.** Typed password
-  characters now default to popping in as distinct shapes before morphing
-  smoothly into dots (`lock.password_symbols = "shapes-to-dots"`, configurable
-  hold time via `lock.password_shape_ms`), alongside `shapes` and `dots`.
-  Studio → Login & Lock Screens → Lock also adds `lock.clock_scale`,
-  `lock.clock_color` (`surface`, `accent`, `gradient`, `dim`),
-  `lock.vignette`, `lock.field_style` (`glass`, `solid`, `outlined`,
+  characters on both the lock screen and the login screen (`mandara-greeter`)
+  now default to popping in as distinct shapes before morphing smoothly into dots
+  (`lock.password_symbols = "shapes-to-dots"` and `[password].mask = "shapes-to-dots"`,
+  with configurable hold time via `lock.password_shape_ms` / `[password].shape_hold_ms`),
+  alongside `shapes` and `dots`. Studio → Login & Lock Screens → Lock also adds
+  `lock.clock_scale`, `lock.clock_color` (`surface`, `accent`, `gradient`,
+  `dim`), `lock.vignette`, `lock.field_style` (`glass`, `solid`, `outlined`,
   `underline`), `lock.field_width`, `lock.avatar_shape` (`circle`, `squircle`,
-  `rounded-square`, `scalloped`), custom `lock.greeting` (supporting
-  `{user}`), and custom `lock.prompt_text`.
+  `rounded-square`, `scalloped`), custom `lock.greeting` (supporting `{user}`),
+  and custom `lock.prompt_text`.
 
 ### Fixed
 
@@ -47,6 +48,11 @@ Customize the lock screen with morphing password symbols, bring Steam games and 
   system fonts covering Arabic glyphs, applies Arabic-script fontconfig
   rules without overriding scripture fonts (`Amiri`, `Amiri Quran`,
   `Scheherazade New`) or Latin monospace faces, and syncs fontconfig rules for Flatpak apps.
+  Font sync now works reliably whether `~/.config/fontconfig` is owned by the
+  user or by `root`: failed writes never leave phantom ownership entries or
+  block GTK/Qt/KDE syncing, and Studio → Typography offers one-click elevated
+  setup/removal (`mandara fonts-admin`) when `root` owns the fontconfig folder
+  while keeping `fonts.conf` untouched.
 - **Stash edge-triggering, single-shelf reliability, and memory.** Stash now
   triggers only while holding or dragging rather than on bare pointer motion or
   during overview mode, keeps a single shelf window across restores and menu

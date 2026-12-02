@@ -27,6 +27,27 @@ struct Job {
 static QUEUE: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
 /// True while the worker owns the loop.
 static WORKER: AtomicBool = AtomicBool::new(false);
+/// Deduplicates repeated identical silent warnings (e.g. root-owned `~/.config/fontconfig`).
+static LAST_SILENT_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
+fn dedup_silent_error(last: &mut Option<String>, err: &str) -> bool {
+    if last.as_deref() == Some(err) {
+        return false;
+    }
+    *last = Some(err.to_string());
+    true
+}
+
+fn should_log_silent_error(err: &str) -> bool {
+    let Ok(mut last) = LAST_SILENT_ERROR.lock() else { return true };
+    dedup_silent_error(&mut last, err)
+}
+
+fn clear_silent_error() {
+    if let Ok(mut last) = LAST_SILENT_ERROR.lock() {
+        *last = None;
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Key {
@@ -80,16 +101,33 @@ fn worker_loop() {
             break;
         };
         for job in coalesce(jobs) {
-            let result = font_sync::reconcile(&job.cfg, &ApplyEnv::current(), &FontGsettingsCommand);
+            let env = ApplyEnv::current();
+            let result = font_sync::reconcile(&job.cfg, &env, &FontGsettingsCommand);
             match job.reply {
                 Some(tx) => {
+                    if result.is_ok() {
+                        clear_silent_error();
+                    }
                     let _ = tx.send(result);
                 }
-                None => {
-                    if let Err(err) = result {
-                        tracing::warn!(error = %err, "system font sync");
+                None => match result {
+                    Ok(_) => clear_silent_error(),
+                    Err(err) => {
+                        if should_log_silent_error(&err) {
+                            match font_sync::fontconfig_access(&env) {
+                                font_sync::FontconfigAccess::OwnedByRoot { path } => {
+                                    tracing::warn!(
+                                        error = %err,
+                                        root_path = %path.display(),
+                                        "system font sync: {} is owned by root; open Studio -> Typography to apply fontconfig with permission",
+                                        path.display()
+                                    );
+                                }
+                                _ => tracing::warn!(error = %err, "system font sync"),
+                            }
+                        }
                     }
-                }
+                },
             }
         }
     }
@@ -195,5 +233,15 @@ mod tests {
         assert!(out[0].reply.is_none());
         assert!(out[1].reply.is_some());
         assert!(out[2].reply.is_none());
+    }
+
+    #[test]
+    fn silent_error_dedup_suppresses_repeats_and_resets_after_clear() {
+        let mut last = None;
+        assert!(dedup_silent_error(&mut last, "permission denied"));
+        assert!(!dedup_silent_error(&mut last, "permission denied"));
+        assert!(dedup_silent_error(&mut last, "different error"));
+        last = None;
+        assert!(dedup_silent_error(&mut last, "permission denied"));
     }
 }

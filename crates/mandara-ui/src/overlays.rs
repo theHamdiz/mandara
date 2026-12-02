@@ -1894,13 +1894,19 @@ impl LauncherView {
         self.clipboard_spilled_task = Some(cx.spawn(async move |this, cx| {
             let matched = bg.await;
             let _ = this.update(cx, |this, cx| {
-                if this.closing || this.released || this.clipboard_spilled_seq != seq {
-                    return;
+                if complete_spilled_clipboard_lookup(
+                    this.closing,
+                    this.released,
+                    this.clipboard_spilled_seq,
+                    seq,
+                    cache_key,
+                    matched,
+                    &mut this.clipboard_spilled_inflight,
+                    &mut this.clipboard_spilled_task,
+                    &mut this.ctx.spilled_clipboard,
+                ) {
+                    this.refilter_preserving_selection(cx);
                 }
-                this.clipboard_spilled_inflight = None;
-                this.clipboard_spilled_task = None;
-                this.ctx.spilled_clipboard = Some((cache_key, matched));
-                this.refilter_preserving_selection(cx);
             });
         }));
     }
@@ -2963,6 +2969,33 @@ pub fn init_overlays(cx: &mut App) {
     .detach();
 }
 
+/// Applies a finished spilled-clipboard background lookup result. Checks `seq`
+/// first so a stale task never clears a newer lookup, clears `inflight`/`task`
+/// for the matching task even while closing/released (preventing wedged reopens),
+/// and updates `cache` only when the launcher is still active.
+fn complete_spilled_clipboard_lookup<T>(
+    closing: bool,
+    released: bool,
+    current_seq: u64,
+    task_seq: u64,
+    cache_key: String,
+    matched: std::collections::HashSet<u64>,
+    inflight: &mut Option<String>,
+    task: &mut Option<T>,
+    cache: &mut Option<(String, std::collections::HashSet<u64>)>,
+) -> bool {
+    if current_seq != task_seq {
+        return false;
+    }
+    *inflight = None;
+    *task = None;
+    if closing || released {
+        return false;
+    }
+    *cache = Some((cache_key, matched));
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3521,5 +3554,33 @@ mod tests {
         ctx.spilled_clipboard = Some((clipboard_cache_key("secret_tail_marker_xyz", &ctx.clipboard.entries), matched));
         let resolved = ctx.provider_hits("clipboard", "secret_tail_marker_xyz", 10);
         assert_eq!(resolved.iter().map(|h| h.key.as_str()).collect::<Vec<_>>(), vec!["42"]);
+    }
+
+    #[test]
+    fn spilled_clipboard_completion_clears_inflight_when_closing_and_guards_stale_seq() {
+        let mut inflight = Some("key-2".to_string());
+        let mut task = Some(());
+        let mut cache = None;
+
+        // Stale completion (`seq 1` while `current_seq == 2`) leaves newer inflight task untouched.
+        assert!(!complete_spilled_clipboard_lookup(false, false, 2, 1, "key-1".into(), [1].into_iter().collect(), &mut inflight, &mut task, &mut cache));
+        assert_eq!(inflight.as_deref(), Some("key-2"));
+        assert!(task.is_some());
+        assert!(cache.is_none());
+
+        // Matching completion while `closing == true` clears `inflight`/`task` so reopen never wedges,
+        // without caching or requesting a refilter while closing.
+        assert!(!complete_spilled_clipboard_lookup(true, false, 2, 2, "key-2".into(), [2].into_iter().collect(), &mut inflight, &mut task, &mut cache));
+        assert!(inflight.is_none());
+        assert!(task.is_none());
+        assert!(cache.is_none());
+
+        // Active completion clears inflight/task and writes cache.
+        inflight = Some("key-3".to_string());
+        task = Some(());
+        assert!(complete_spilled_clipboard_lookup(false, false, 3, 3, "key-3".into(), [3].into_iter().collect(), &mut inflight, &mut task, &mut cache));
+        assert!(inflight.is_none());
+        assert!(task.is_none());
+        assert_eq!(cache.as_ref().map(|(k, s)| (k.as_str(), s.contains(&3))), Some(("key-3", true)));
     }
 }

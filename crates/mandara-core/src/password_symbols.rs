@@ -387,6 +387,21 @@ fn morph_rings() -> &'static [[(f32, f32); MORPH_VERTS]; Symbol::COUNT] {
     RINGS.get_or_init(|| Symbol::ALL.map(|s| resample_ring(s.outline())))
 }
 
+/// Total dwell + morph settle window after typing in `ShapesToDots` mode.
+pub fn morph_window(hold: Duration) -> Duration {
+    POP.max(hold + MORPH)
+}
+
+/// Interpolates the unit-box (`0..=1`) contour points for `shape` `t`
+/// (`0.0..=1.0`) of the way toward `target`.
+pub fn morph_points(shape: Symbol, target: Symbol, t: f32) -> impl Iterator<Item = (f32, f32)> + 'static {
+    let t = t.clamp(0.0, 1.0);
+    let rings = morph_rings();
+    let src = &rings[shape.index()];
+    let dst = &rings[target.index()];
+    src.iter().zip(dst.iter()).map(move |(&(sx, sy), &(dx, dy))| (sx + (dx - sx) * t, sy + (dy - sy) * t))
+}
+
 /// Builds a `tiny_skia` unit-box path morphed `t` (`0.0..=1.0`) of the way
 /// from `shape` into [`Symbol::Circle`].
 pub fn morph_skia_path(shape: Symbol, t: f32) -> Option<tiny_skia::Path> {
@@ -397,10 +412,7 @@ pub fn morph_skia_path(shape: Symbol, t: f32) -> Option<tiny_skia::Path> {
     if t >= 1.0 {
         return Symbol::Circle.skia_path().cloned();
     }
-    let rings = morph_rings();
-    let src = &rings[shape.index()];
-    let dst = &rings[Symbol::Circle.index()];
-    crate::shape::to_skia(src.iter().zip(dst.iter()).map(|(&(sx, sy), &(dx, dy))| (sx + (dx - sx) * t, sy + (dy - sy) * t)))
+    crate::shape::to_skia(morph_points(shape, Symbol::Circle, t))
 }
 
 /// Scale and opacity of a deleted symbol `age` after its deletion, or

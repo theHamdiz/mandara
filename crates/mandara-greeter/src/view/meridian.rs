@@ -13,7 +13,7 @@
 //!   session and the keyboard layout at the start, power and the date at
 //!   the end. Right-to-left languages mirror it.
 
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Transformation, canvas, div, prelude::FluentBuilder as _, px, svg};
+use gpui::{AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder as _, px};
 use mandara_core::password_symbols::{self as symbols, Symbol};
 use mandara_core::{ToGpui, oklab_gradient};
 use mandara_theme::Color;
@@ -418,10 +418,18 @@ impl GreeterView {
                 run = run.child(div().text_size(px(text_px)).line_height(px(text_px)).text_color(ink.opacity(0.94)).child(self.password.clone()));
             } else {
                 let fits = (((f.vw * GOLDEN - (END_MARGIN + NAME_ROOM) * k) / slot).floor() as usize).max(8);
+                let box_size = if cfg.password.mask == PasswordMask::Dots { dot } else { (text_px * symbols::SIZE_EM).round().max(dot) };
                 for ix in n.saturating_sub(fits)..n {
-                    let shape = if cfg.password.mask == PasswordMask::Dots { Symbol::Circle } else { symbols::symbol_at(self.mask_seed, ix) };
-                    let (scale, opacity) = self.dots.get(born + ix).map_or((1.0, 1.0), |at| symbols::appear(f.now.saturating_duration_since(*at), animate));
-                    run = run.child(div().w(px(slot)).h(px(dot)).flex().justify_center().child(svg().path(shape.asset_path()).size(px(dot)).flex_none().text_color(ink.opacity(0.9 * opacity)).with_transformation(Transformation::scale(gpui::size(scale, scale)))));
+                    let born_at = self.dots.get(born + ix).copied();
+                    run = run.child(
+                        div()
+                            .w(px(slot))
+                            .h(px(dot))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(self.masked_symbol_el(ix, born_at, box_size, dot, Symbol::Circle, ink.opacity(0.9), animate, f.now)),
+                    );
                 }
             }
             if busy {

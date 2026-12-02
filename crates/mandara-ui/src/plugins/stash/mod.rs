@@ -94,6 +94,14 @@ pub struct ShelfUi {
     pub scale: f32,
 }
 
+/// Monotonically increasing session id assigned on each [`start`], distinguishing
+/// rapid stop/start cycles from stale background loads, saves, restores, and cache scans.
+static NEXT_SESSION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_session_id() -> u64 {
+    NEXT_SESSION_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Stash's runtime: the stored state, each shelf's window and view state,
 /// tile pictures and the save in flight.
 #[derive(Default)]
@@ -101,6 +109,8 @@ pub struct Stash {
     pub(crate) state: StashState,
     loaded: bool,
     running: bool,
+    /// Active lifecycle session (`0` when stopped).
+    session_id: u64,
     pub(crate) ui: HashMap<u64, ShelfUi>,
     windows: HashMap<u64, WindowHandle<shelf::ShelfWindow>>,
     pub(crate) thumbs: thumbs::Thumbs,
@@ -108,6 +118,10 @@ pub struct Stash {
     pub(crate) icons: HashMap<u64, Option<PathBuf>>,
     saving: bool,
     dirty: bool,
+    /// `(session_id, save_seq)` of the `save_soon` job currently in flight.
+    active_save: Option<(u64, u64)>,
+    /// Monotonic token per `enforce_cache` scan within the current session.
+    last_scan_seq: u64,
     /// The open shelves alone are over the cache limit (bytes held).
     pub(crate) over_limit: Option<u64>,
     /// An outbound drag of these items is under way (shelf, items).
@@ -164,6 +178,10 @@ fn reduce_motion() -> bool {
 
 // ── Lifecycle ────────────────────────────────────────────────────────────
 
+fn can_apply_loaded_state(s: &Stash, session_id: u64) -> bool {
+    s.running && s.session_id == session_id
+}
+
 /// Starts Stash (plugin switched on): loads the saved shelves off the UI
 /// thread and opens their windows; sets the shake level.
 pub fn start(cx: &mut App) {
@@ -172,8 +190,11 @@ pub fn start(cx: &mut App) {
         apply_settings(cx);
         return;
     }
+    let session_id = next_session_id();
     let prev_stop = e.update(cx, |s, _| {
         s.running = true;
+        s.session_id = session_id;
+        s.loaded = false;
         s.pending_stop.take()
     });
     apply_settings(cx);
@@ -184,7 +205,7 @@ pub fn start(cx: &mut App) {
         let state = cx.background_executor().spawn(async move { store::load() }).await;
         cx.update(|cx| {
             let e = entity(cx);
-            if !e.read(cx).running {
+            if !can_apply_loaded_state(e.read(cx), session_id) {
                 return;
             }
             e.update(cx, |s, cx| {
@@ -324,6 +345,31 @@ fn change<R>(cx: &mut App, f: impl FnOnce(&mut Stash, &mut Context<Stash>) -> R)
 /// Delay before retrying a failed background stash state save.
 const SAVE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// Applies a completed `save_soon` result only if `s` is still in the same
+/// running session and save token; returns `(should_continue_saving, need_retry, trimmed_dirs)`.
+fn finish_save_completion(
+    s: &mut Stash,
+    session_id: u64,
+    seq: u64,
+    res: Result<(), (anyhow::Error, Vec<(PathBuf, Vec<PathBuf>, bool)>)>,
+) -> (bool, bool, Vec<u64>) {
+    if !s.running || s.session_id != session_id || s.active_save != Some((session_id, seq)) {
+        return (false, false, Vec::new());
+    }
+    s.saving = false;
+    s.active_save = None;
+    s.in_flight_cleanups.clear();
+    if let Err((err, cleanups)) = res {
+        tracing::warn!("stash: saving: {err:#}");
+        s.pending_cleanups.splice(0..0, cleanups);
+        s.dirty = true;
+        (true, true, Vec::new())
+    } else {
+        let trimmed = s.state.trim_closed_preserving(&protected_shelf_ids(s));
+        (true, false, trimmed)
+    }
+}
+
 /// Writes the state off the UI thread; changes during a write are written
 /// right after it (one write in flight).
 fn save_soon(cx: &mut App) {
@@ -336,10 +382,12 @@ fn save_soon(cx: &mut App) {
         s.dirty = false;
         let cleanups = std::mem::take(&mut s.pending_cleanups);
         s.in_flight_cleanups = cleanups.clone();
+        let session_id = s.session_id;
         let seq = store::next_save_seq();
-        Some((seq, s.state.clone(), cleanups))
+        s.active_save = Some((session_id, seq));
+        Some((session_id, seq, s.state.clone(), cleanups))
     });
-    let Some((seq, state, cleanups)) = payload else { return };
+    let Some((session_id, seq, state, cleanups)) = payload else { return };
     let task = cx.background_executor().spawn(async move {
         let json = match serde_json::to_string(&state) {
             Ok(json) => json,
@@ -352,25 +400,37 @@ fn save_soon(cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let res = task.await;
-        let retry = cx.update(|cx| {
-            let Some(e) = entity_ref(cx) else { return false };
-            let (running, need_retry) = e.update(cx, |s, _| {
-                s.saving = false;
-                s.in_flight_cleanups.clear();
-                if let Err((err, cleanups)) = res {
-                    tracing::warn!("stash: saving: {err:#}");
-                    s.pending_cleanups.splice(0..0, cleanups);
-                    s.dirty = true;
-                    (s.running, s.running)
-                } else {
-                    (s.running, false)
-                }
+        let (retry, trimmed, live_items) = cx.update(|cx| {
+            let Some(e) = entity_ref(cx) else { return (false, Vec::new(), None) };
+            let (running, need_retry, trimmed) = e.update(cx, |s, _| finish_save_completion(s, session_id, seq, res));
+            let live_items = (!trimmed.is_empty()).then(|| {
+                e.read(cx)
+                    .state
+                    .shelves
+                    .iter()
+                    .chain(e.read(cx).state.closed.iter().map(|c| &c.shelf))
+                    .flat_map(|sh| sh.items.iter().map(|i| i.id))
+                    .collect::<std::collections::HashSet<u64>>()
             });
+            if !trimmed.is_empty() {
+                e.update(cx, |s, cx| {
+                    s.dirty = true;
+                    cx.notify();
+                });
+            }
             if running && !need_retry {
                 save_soon(cx);
             }
-            need_retry
+            (need_retry, trimmed, live_items)
         });
+        if let Some(live) = live_items {
+            cx.background_executor()
+                .spawn(async move {
+                    trimmed.iter().for_each(|id| store::remove_shelf_dir(*id));
+                    store::purge_stale_thumbs(&live, store::THUMBS_CACHE_MAX_BYTES);
+                })
+                .detach();
+        }
         if retry {
             cx.background_executor().timer(SAVE_RETRY_DELAY).await;
             cx.update(save_soon);
@@ -1065,6 +1125,20 @@ fn protected_shelf_ids(s: &Stash) -> Vec<u64> {
     ids
 }
 
+fn is_current_cache_scan(s: &Stash, session_id: u64, scan_seq: u64) -> bool {
+    s.running && s.loaded && s.session_id == session_id && s.last_scan_seq == scan_seq
+}
+
+/// Applies `over_limit` only when `session_id` and `scan_seq` match the active
+/// loaded session's latest scan, returning whether `over_limit` changed.
+fn apply_cache_scan_over_limit(s: &mut Stash, session_id: u64, scan_seq: u64, over: Option<u64>) -> bool {
+    if !is_current_cache_scan(s, session_id, scan_seq) || s.over_limit == over {
+        return false;
+    }
+    s.over_limit = over;
+    true
+}
+
 /// Applies the cache limit off the UI thread in two phases: first scan sizes
 /// and candidate evictions without deleting anything, then re-check current
 /// protected/open state on the UI thread before removing confirmed folders
@@ -1072,14 +1146,20 @@ fn protected_shelf_ids(s: &Stash) -> Vec<u64> {
 fn enforce_cache(cx: &mut App) {
     let Some(e) = entity_ref(cx) else { return };
     let limit = settings(cx).max_cache_bytes();
-    let (open, closed, protected): (Vec<u64>, Vec<(u64, u64)>, Vec<u64>) = {
-        let s = e.read(cx);
-        (
+    let started: Option<(u64, u64, Vec<u64>, Vec<(u64, u64)>, Vec<u64>)> = e.update(cx, |s, _| {
+        if !s.running || !s.loaded || s.session_id == 0 {
+            return None;
+        }
+        s.last_scan_seq = s.last_scan_seq.wrapping_add(1);
+        Some((
+            s.session_id,
+            s.last_scan_seq,
             s.state.shelves.iter().map(|sh| sh.id).collect(),
             s.state.closed.iter().map(|c| (c.shelf.id, c.closed)).collect(),
             protected_shelf_ids(s),
-        )
-    };
+        ))
+    });
+    let Some((session_id, scan_seq, open, closed, protected)) = started else { return };
     let scan_task = cx.background_executor().spawn(async move {
         store::plan_eviction_scan(&open, &closed, &protected, limit)
     });
@@ -1087,11 +1167,11 @@ fn enforce_cache(cx: &mut App) {
         let (plan, open_bytes, orphan_ids) = scan_task.await;
         let deletions = cx.update(|cx| {
             let e = entity_ref(cx)?;
-            if !e.read(cx).running {
-                return None;
-            }
             let (confirmed_evict, confirmed_orphans) = {
                 let s = e.read(cx);
+                if !is_current_cache_scan(s, session_id, scan_seq) {
+                    return None;
+                }
                 let protected_now = protected_shelf_ids(s);
                 let open_now: std::collections::HashSet<u64> = s.state.shelves.iter().map(|sh| sh.id).collect();
                 let closed_now: std::collections::HashSet<u64> = s.state.closed.iter().map(|c| c.shelf.id).collect();
@@ -1113,8 +1193,7 @@ fn enforce_cache(cx: &mut App) {
             }
             let live_items: std::collections::HashSet<u64> = e.update(cx, |s, cx| {
                 let over = plan.over_with_open.then_some(open_bytes);
-                if s.over_limit != over {
-                    s.over_limit = over;
+                if apply_cache_scan_over_limit(s, session_id, scan_seq, over) {
                     cx.notify();
                 }
                 s.state
@@ -1417,6 +1496,7 @@ pub fn register(r: &mut PluginRegistry) {
                 if was_minimized {
                     resolve_icons(None, cx);
                 }
+                let session_id = entity_ref(cx).map_or(0, |e| e.read(cx).session_id);
                 let from_dir = store::shelf_dir(closed_id);
                 let to_dir = store::shelf_dir(primary);
                 let from_dir_for_bg = from_dir.clone();
@@ -1424,7 +1504,10 @@ pub fn register(r: &mut PluginRegistry) {
                 cx.spawn(async move |cx| {
                     let reloc = task.await;
                     cx.update(|cx| {
-                        let running_and_loaded = entity_ref(cx).is_some_and(|e| e.read(cx).running && e.read(cx).loaded);
+                        let running_and_loaded = entity_ref(cx).is_some_and(|e| {
+                            let s = e.read(cx);
+                            s.running && s.loaded && s.session_id == session_id
+                        });
                         if !running_and_loaded {
                             let destinations = reloc.staged_destinations;
                             if !destinations.is_empty() {
@@ -1434,22 +1517,40 @@ pub fn register(r: &mut PluginRegistry) {
                             }
                             return;
                         }
-                        let outcome = change(cx, |s, _| {
+                        let (outcome, trimmed, live_items) = change(cx, |s, _| {
                             s.restoring_closed.retain(|cid| *cid != closed_id);
                             let out = apply_staged_restore(&mut s.state, closed_id, primary, &from_dir, reloc);
                             if let RestoreOutcome::Merged { cleanup: Some(cleanup), .. } = &out {
                                 s.pending_cleanups.push(cleanup.clone());
                             }
-                            out
-                        });
+                            let trimmed = s.state.trim_closed_preserving(&protected_shelf_ids(s));
+                            let live = (!trimmed.is_empty()).then(|| {
+                                s.state
+                                    .shelves
+                                    .iter()
+                                    .chain(s.state.closed.iter().map(|c| &c.shelf))
+                                    .flat_map(|sh| sh.items.iter().map(|i| i.id))
+                                    .collect::<std::collections::HashSet<u64>>()
+                            });
+                            (out, trimmed, live)
+                        })
+                        .unwrap_or((RestoreOutcome::Cancelled { staged_destinations: Vec::new() }, Vec::new(), None));
+                        if let Some(live) = live_items {
+                            cx.background_executor()
+                                .spawn(async move {
+                                    trimmed.iter().for_each(|id| store::remove_shelf_dir(*id));
+                                    store::purge_stale_thumbs(&live, store::THUMBS_CACHE_MAX_BYTES);
+                                })
+                                .detach();
+                        }
                         match outcome {
-                            Some(RestoreOutcome::Merged { added_ids, .. }) => {
+                            RestoreOutcome::Merged { added_ids, .. } => {
                                 if !added_ids.is_empty() {
                                     resolve_icons(Some(added_ids), cx);
                                 }
                                 enforce_cache(cx);
                             }
-                            Some(RestoreOutcome::Cancelled { staged_destinations }) if !staged_destinations.is_empty() => {
+                            RestoreOutcome::Cancelled { staged_destinations } if !staged_destinations.is_empty() => {
                                 cx.background_executor()
                                     .spawn(async move { store::rollback_staged_destinations(&staged_destinations) })
                                     .detach();

@@ -118,15 +118,15 @@ changes; an empty collection starts no painter or weather service.
   at once with Esc. A lock screen that keeps crashing is replaced by a bare
   one with the default look; if even that fails the session stays locked and
   `mandara msg lock` from a TTY starts a new one.
-- **Password symbols**: on both screens each typed character appears as
-  one of ten small soft shapes after Material 3's expressive shape set
-  (circle, rounded square, triangle, diamond, pentagon, arch, semicircle,
-  oval, scalloped cookie and four-leaf clover). On the lock screen the
-  default (`lock.password_symbols = "shapes-to-dots"`) pops each character
-  in as a random shape, holds it briefly (`lock.password_shape_ms`), and
-  morphs it smoothly into a dot; you can also keep permanent shapes
-  (`"shapes"`) or plain dots (`"dots"`) in Studio → Login & Lock Screens → Lock →
-  **Password symbols** (or on the login screen via **Hide typing as**).
+- **Password symbols**: on both screens each typed character defaults to
+  popping in as one of ten small soft shapes after Material 3's expressive
+  shape set (circle, rounded square, triangle, diamond, pentagon, arch,
+  semicircle, oval, scalloped cookie and four-leaf clover), holding briefly,
+  and morphing smoothly into a dot (`lock.password_symbols = "shapes-to-dots"`
+  and greeter `[password].mask = "shapes-to-dots"`, with configurable hold
+  times `lock.password_shape_ms` / `[password].shape_hold_ms`); you can also
+  keep permanent shapes (`"shapes"`) or plain dots (`"dots"`) in Studio →
+  Login & Lock Screens → Login → **Hide typing as** and Lock → **Password symbols**.
   A shape depends only on the character's position and a random seed renewed
   with each attempt, never on the character, and neighbours never match.
   Symbols start at the field's start edge (the right edge in right-to-left

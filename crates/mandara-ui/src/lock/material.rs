@@ -78,6 +78,8 @@ const LABEL_SIZE: f32 = 11.5;
 const SUPPORT_H: f32 = 24.0;
 const SUPPORT_SIZE: f32 = 12.5;
 const FOOT_MARGIN: f32 = 28.0;
+/// Minimum vertical clearance kept between the info chips, the card, and the footer.
+const CARD_CLEARANCE: f32 = 12.0;
 /// The tinted hours' lightness on dark themes (a light tone of the
 /// accent) and its ceiling on light themes.
 const TINT_LIGHTNESS: (f32, f32) = (0.84, 0.45);
@@ -121,6 +123,35 @@ pub(super) fn card_span(height: f32, avatar: bool) -> (f32, f32) {
     let centre = height / 2.0 + CARD_CENTER * u;
     let h = card_height(avatar) * u;
     (centre - h / 2.0, centre + h / 2.0)
+}
+
+/// Effective logical clock font size for Material You: keeps the requested
+/// `clock_scale` whenever the clock, chips, card, and footer all fit, and caps
+/// only when a large clock would push the card into the footer.
+pub(super) fn fitted_clock_size(height: f32, clock_scale: f32, stacked: bool, has_chips: bool, avatar: bool) -> f32 {
+    let u = L::scale(height);
+    let requested = CLOCK_SIZE * clock_scale * u;
+    let gap = CARD_CLEARANCE * u;
+    let max_card_bottom = height - (FOOT_MARGIN + CHIP_H) * u - gap;
+    let max_chips_bottom = max_card_bottom - card_height(avatar) * u - gap;
+    let chips_extra = if has_chips { (8.0 + CHIP_H) * u } else { 0.0 };
+    let max_clock_bottom = max_chips_bottom - chips_extra;
+    let line_factor = if stacked { CLOCK_LINE + 1.25 } else { 1.25 };
+    let max_size = ((max_clock_bottom - CLOCK_TOP * u) / line_factor).max(CLOCK_SIZE * 0.5 * u);
+    requested.min(max_size)
+}
+
+/// Card `(top, bottom)` in logical px, preserving [`card_span`] when chips fit
+/// above it and nudging the card down (still clear of the footer) when a large
+/// clock + info chip occupies `chips_bottom_logical`.
+pub(super) fn placed_card_span(height: f32, avatar: bool, chips_bottom_logical: f32) -> (f32, f32) {
+    let (default_top, default_bottom) = card_span(height, avatar);
+    let h = default_bottom - default_top;
+    let u = L::scale(height);
+    let gap = CARD_CLEARANCE * u;
+    let max_top = (height - (FOOT_MARGIN + CHIP_H) * u - gap - h).max(0.0);
+    let top = default_top.max(chips_bottom_logical + gap).min(max_top);
+    (top, top + h)
 }
 
 /// A rectangle whose top corners are rounded by `r` (Material's filled
@@ -173,7 +204,11 @@ impl LockScreen {
         }
         let (time, ampm) = self.time_strings();
         let display = self.fonts.display.clone();
-        let size = CLOCK_SIZE * self.look.cfg.clock_scale() * unit;
+        let avatar = self.look.cfg.show_avatar;
+        let has_chips = self.look.snapshot.weather.is_some() || self.look.snapshot.media.is_some() || self.look.snapshot.notifications > 0;
+        let stacked = time.contains(':') && !self.look.custom_time;
+        let logical_size = fitted_clock_size(info.height as f32, self.look.cfg.clock_scale(), stacked, has_chips, avatar);
+        let size = logical_size * s;
         let clock = Font { family: &display, size, weight: clock_weight(if self.look.reduced_motion { 1.0 } else { presence }), tabular: true, tracking: -0.01 };
         let top = CLOCK_TOP * unit + lift;
         let mut bottom = top;
@@ -204,12 +239,13 @@ impl LockScreen {
         }
 
         // The tonal card.
-        let avatar = self.look.cfg.show_avatar;
         let width_scale = self.look.cfg.field_width() / mandara_config::desktop::defaults::LOCK_FIELD_W_PX;
         let card_w = (CARD_W * width_scale * unit).min(fw - 2.0 * FOOT_MARGIN * s).max(200.0 * s);
+        let chips_bottom_logical = (bottom - lift) / s + if has_chips { (8.0 + CHIP_H) * L::scale(info.height as f32) } else { 0.0 };
+        let (card_top_logical, _) = placed_card_span(info.height as f32, avatar, chips_bottom_logical);
         let card_h = card_height(avatar) * unit;
         let card_x = cx - card_w / 2.0;
-        let card_y = card_span(info.height as f32, avatar).0 * s + lift * 0.6;
+        let card_y = card_top_logical * s + lift * 0.6;
         let card = paint::rounded_rect(card_x, card_y, card_w, card_h, CARD_RADIUS * unit);
         paint::soft_shadow(pm, card_x, card_y, card_w, card_h, CARD_RADIUS * unit, 12.0 * s, 0.22 * alpha);
         paint::fill(pm, &card, &paint::solid(p.surface_container, CARD_ALPHA * alpha));
@@ -465,9 +501,33 @@ mod tests {
             let u = L::scale(height);
             let clock_bottom = (CLOCK_TOP + CLOCK_SIZE * (CLOCK_LINE + 1.25) + 8.0 + CHIP_H) * u;
             for avatar in [true, false] {
-                let (top, bottom) = card_span(height, avatar);
+                let (default_top, _) = card_span(height, avatar);
+                let (top, bottom) = placed_card_span(height, avatar, clock_bottom);
+                assert_eq!(top, default_top, "{height}: default scale keeps exact card_span");
                 assert!(top > clock_bottom, "{height}: card top {top} under the clock {clock_bottom}");
                 assert!(bottom < height - (FOOT_MARGIN + CHIP_H) * u, "{height}: card bottom {bottom} above the footer");
+            }
+        }
+    }
+
+    #[test]
+    fn card_clears_info_chips_and_footer_at_max_clock_scale() {
+        for height in [600.0, 720.0, 900.0, 1080.0, 1440.0, 2160.0] {
+            let u = L::scale(height);
+            for avatar in [true, false] {
+                for has_chips in [true, false] {
+                    let clock_size = fitted_clock_size(height, 1.5, true, has_chips, avatar);
+                    let chips_bottom = CLOCK_TOP * u + clock_size * (CLOCK_LINE + 1.25) + if has_chips { (8.0 + CHIP_H) * u } else { 0.0 };
+                    let (top, bottom) = placed_card_span(height, avatar, chips_bottom);
+                    assert!(
+                        top >= chips_bottom + CARD_CLEARANCE * u - 0.01,
+                        "{height} avatar={avatar} chips={has_chips}: card top {top} overlaps chips_bottom {chips_bottom}"
+                    );
+                    assert!(
+                        bottom < height - (FOOT_MARGIN + CHIP_H) * u,
+                        "{height} avatar={avatar} chips={has_chips}: card bottom {bottom} overlaps footer"
+                    );
+                }
             }
         }
     }

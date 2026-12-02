@@ -75,6 +75,9 @@ const TAG_RECORD: u32 = 5;
 /// Pause before reconnecting after a killed/transient capture stream error while
 /// subscribers remain active.
 const RECONNECT_RETRY: Duration = Duration::from_millis(500);
+/// Longest backoff between failed routing re-check probes while keeping the
+/// active capture running.
+const PROBE_RETRY_MAX: Duration = Duration::from_secs(5);
 
 struct Shared {
     bands: Mutex<[f32; BANDS]>,
@@ -155,19 +158,38 @@ struct MonitorCandidate {
     running: bool,
     muted: bool,
     virtual_sink: bool,
+    link_group: Option<String>,
+}
+
+fn active_monitor_indices(sinks: &[MonitorCandidate], streams: &[crate::audio::StreamPlayback]) -> Vec<u32> {
+    let facts: Vec<crate::audio::heard::SinkFacts> = sinks
+        .iter()
+        .map(|s| crate::audio::heard::SinkFacts {
+            index: s.index,
+            name: s.name.clone(),
+            virtual_sink: s.virtual_sink,
+            running: s.running,
+            link_group: s.link_group.clone(),
+            ..Default::default()
+        })
+        .collect();
+    let sink_muted: Vec<(u32, bool)> = sinks.iter().map(|s| (s.index, s.muted)).collect();
+    crate::audio::active_playback_sinks(streams, &facts, &sink_muted)
 }
 
 fn pick_monitor_source(default_sink: Option<&str>, sinks: &[MonitorCandidate], active_sink_indices: &[u32]) -> Option<String> {
     let default_name = default_sink.filter(|s| !s.is_empty());
     let default_cand = default_name.and_then(|name| sinks.iter().find(|s| s.name == name));
-    let default_has_audio = default_cand.is_some_and(|d| !d.muted && (active_sink_indices.contains(&d.index) || d.running));
+    let default_has_audio = default_cand.is_some_and(|d| !d.muted && (active_sink_indices.contains(&d.index) || (active_sink_indices.is_empty() && d.running)));
     if !default_has_audio {
         // When a game or app plays directly to a headset/USB sink while another
         // idle sink is set as default, monitor the active output instead.
         if let Some(active) = sinks.iter().find(|s| !s.virtual_sink && !s.muted && active_sink_indices.contains(&s.index)) {
             return Some(format!("{}.monitor", active.name));
         }
-        if let Some(running) = sinks.iter().find(|s| !s.virtual_sink && !s.muted && s.running) {
+        if active_sink_indices.is_empty()
+            && let Some(running) = sinks.iter().find(|s| !s.virtual_sink && !s.muted && s.running)
+        {
             return Some(format!("{}.monitor", running.name));
         }
     }
@@ -192,6 +214,7 @@ fn resolve_monitor_source(sock: &mut BufReader<UnixStream>, version: u16) -> Res
                             running: facts.running,
                             muted: s.muted,
                             virtual_sink: facts.virtual_sink,
+                            link_group: facts.link_group,
                         }
                     })
                     .collect::<Vec<_>>()
@@ -199,19 +222,75 @@ fn resolve_monitor_source(sock: &mut BufReader<UnixStream>, version: u16) -> Res
             .unwrap_or_default(),
         Err(_) => Vec::new(),
     };
-    let active_indices = match protocol::write_command_message(sock.get_mut(), TAG_SINK_INPUT_LIST, &Command::GetSinkInputInfoList, version) {
+    let streams = match protocol::write_command_message(sock.get_mut(), TAG_SINK_INPUT_LIST, &Command::GetSinkInputInfoList, version) {
         Ok(()) => protocol::read_reply_message::<protocol::SinkInputInfoList>(sock, version)
             .ok()
             .map(|(_, list)| {
                 list.into_iter()
-                    .filter(|st| !st.corked && !st.muted)
-                    .map(|st| st.sink_index)
+                    .map(|st| crate::audio::StreamPlayback::new(st.sink_index, st.corked, st.muted, crate::audio::heard::raw_prop(&st.props, "node.link-group")))
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default(),
         Err(_) => Vec::new(),
     };
+    let active_indices = active_monitor_indices(&sinks, &streams);
     pick_monitor_source(default_sink.as_deref(), &sinks, &active_indices).ok_or_else(|| "no default output".to_string())
+}
+
+/// Tracks pending routing re-checks after `notify_sink_change()` so failed
+/// probes retry with bounded backoff until resolution succeeds.
+struct RoutingProbe {
+    epoch: u64,
+    seen_epoch: u64,
+    backoff: crate::runtime::Backoff,
+    next_attempt: Instant,
+}
+
+impl RoutingProbe {
+    fn new(epoch: u64) -> Self {
+        Self {
+            epoch,
+            seen_epoch: epoch,
+            backoff: crate::runtime::Backoff::new(RECONNECT_RETRY, PROBE_RETRY_MAX),
+            next_attempt: Instant::now(),
+        }
+    }
+
+    fn due(&mut self, now_epoch: u64, now: Instant) -> bool {
+        if now_epoch == self.epoch {
+            return false;
+        }
+        if now_epoch != self.seen_epoch {
+            self.seen_epoch = now_epoch;
+            self.backoff.reset();
+            self.next_attempt = now;
+            return true;
+        }
+        now >= self.next_attempt
+    }
+
+    fn mark_resolved(&mut self, resolved_epoch: u64, now: Instant) {
+        self.epoch = resolved_epoch;
+        self.seen_epoch = resolved_epoch;
+        self.backoff.reset();
+        self.next_attempt = now;
+    }
+
+    fn mark_failed(&mut self, now: Instant) {
+        self.next_attempt = now + self.backoff.next_delay();
+    }
+}
+
+fn probe_monitor_source() -> Result<String, String> {
+    let path = pulseaudio::socket_path_from_env().ok_or_else(|| "no sound server".to_string())?;
+    let stream = UnixStream::connect(path).map_err(err)?;
+    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
+    let mut probe = BufReader::new(stream);
+    let probe_auth = protocol::AuthParams { version: protocol::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie: crate::audio::pulse_cookie() };
+    protocol::write_command_message(probe.get_mut(), TAG_AUTH, &Command::Auth(probe_auth), protocol::MAX_VERSION).map_err(err)?;
+    let (_, pr) = protocol::read_reply_message::<protocol::AuthReply>(&mut probe, protocol::MAX_VERSION).map_err(err)?;
+    let pv = protocol::MAX_VERSION.min(pr.version);
+    resolve_monitor_source(&mut probe, pv)
 }
 
 fn capture(s: &Shared) -> Result<(), String> {
@@ -275,7 +354,7 @@ fn capture_once(
     protocol::write_command_message(sock.get_mut(), TAG_CLIENT_NAME, &Command::SetClientName(props), version).map_err(err)?;
     protocol::read_reply_message::<protocol::SetClientNameReply>(&mut sock, version).map_err(|e| format!("client name: {e}"))?;
 
-    let mut epoch = SINK_EPOCH.load(Ordering::Relaxed);
+    let mut routing = RoutingProbe::new(SINK_EPOCH.load(Ordering::Relaxed));
     let monitor_name = resolve_monitor_source(&mut sock, version)?;
     let monitor = CString::new(monitor_name.clone()).map_err(err)?;
 
@@ -311,22 +390,16 @@ fn capture_once(
 
     while s.subscribers.load(Ordering::SeqCst) > 0 {
         let now_epoch = SINK_EPOCH.load(Ordering::Relaxed);
-        if now_epoch != epoch {
-            epoch = now_epoch;
-            if let Some(probe_stream) = pulseaudio::socket_path_from_env().and_then(|p| UnixStream::connect(p).ok()) {
-                let _ = probe_stream.set_read_timeout(Some(READ_TIMEOUT));
-                let mut probe = BufReader::new(probe_stream);
-                let probe_auth = protocol::AuthParams { version: protocol::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie: crate::audio::pulse_cookie() };
-                if protocol::write_command_message(probe.get_mut(), TAG_AUTH, &Command::Auth(probe_auth), protocol::MAX_VERSION).is_ok()
-                    && let Ok((_, pr)) = protocol::read_reply_message::<protocol::AuthReply>(&mut probe, protocol::MAX_VERSION)
-                {
-                    let pv = protocol::MAX_VERSION.min(pr.version);
-                    if let Ok(next) = resolve_monitor_source(&mut probe, pv)
-                        && next != monitor_name
-                    {
+        let now = Instant::now();
+        if routing.due(now_epoch, now) {
+            match probe_monitor_source() {
+                Ok(next) => {
+                    routing.mark_resolved(now_epoch, now);
+                    if next != monitor_name {
                         return Ok(Reconnect::SwitchMonitor);
                     }
                 }
+                Err(_) => routing.mark_failed(now),
             }
         }
         let desc = match protocol::read_descriptor(&mut sock) {
@@ -475,8 +548,8 @@ mod tests {
 
     #[test]
     fn monitor_selection_follows_active_game_sink_when_default_is_idle() {
-        let speakers = MonitorCandidate { index: 1, name: "speakers".into(), running: false, muted: false, virtual_sink: false };
-        let headset = MonitorCandidate { index: 2, name: "headset".into(), running: true, muted: false, virtual_sink: false };
+        let speakers = MonitorCandidate { index: 1, name: "speakers".into(), running: false, muted: false, virtual_sink: false, link_group: None };
+        let headset = MonitorCandidate { index: 2, name: "headset".into(), running: true, muted: false, virtual_sink: false, link_group: None };
         let sinks = [speakers.clone(), headset];
 
         // When default is idle and a headset has an active game stream, follow the headset monitor.
@@ -485,5 +558,47 @@ mod tests {
         assert_eq!(pick_monitor_source(Some("speakers"), &sinks, &[1, 2]).as_deref(), Some("speakers.monitor"));
         // When nothing is active anywhere, fall back to default.
         assert_eq!(pick_monitor_source(Some("speakers"), &[speakers], &[]).as_deref(), Some("speakers.monitor"));
+    }
+
+    #[test]
+    fn monitor_selection_ignores_idle_loopback_streams() {
+        let phys_a = MonitorCandidate { index: 1, name: "speakers".into(), running: true, muted: false, virtual_sink: false, link_group: None };
+        let phys_b = MonitorCandidate { index: 2, name: "headset".into(), running: true, muted: false, virtual_sink: false, link_group: None };
+        let phys_c = MonitorCandidate { index: 3, name: "hdmi".into(), running: false, muted: false, virtual_sink: false, link_group: None };
+        let ee_virtual = MonitorCandidate { index: 4, name: "easyeffects".into(), running: false, muted: false, virtual_sink: true, link_group: Some("ee_group".into()) };
+        let sinks = [phys_a, phys_b, phys_c, ee_virtual];
+
+        let streams = [
+            // Idle effects pass-through loopback on physical sink A.
+            crate::audio::StreamPlayback::new(1, false, false, Some("ee_group".into())),
+            // Actual game/app stream playing on physical sink B.
+            crate::audio::StreamPlayback::new(2, false, false, None),
+        ];
+        let active = active_monitor_indices(&sinks, &streams);
+        assert_eq!(active, vec![2]);
+        // Even when A is the default sink (with a running loopback), select B.monitor.
+        assert_eq!(pick_monitor_source(Some("speakers"), &sinks, &active).as_deref(), Some("headset.monitor"));
+        // Even when C is idle default and A appears before B in list order, select B.monitor.
+        assert_eq!(pick_monitor_source(Some("hdmi"), &sinks, &active).as_deref(), Some("headset.monitor"));
+    }
+
+    #[test]
+    fn routing_probe_retries_failures_with_backoff_until_resolved() {
+        let t0 = Instant::now();
+        let mut probe = RoutingProbe::new(0);
+        assert!(!probe.due(0, t0));
+        // Epoch bumps to 1 -> due immediately.
+        assert!(probe.due(1, t0));
+        // Probe fails -> remains pending and enforces bounded backoff.
+        probe.mark_failed(t0);
+        assert!(!probe.due(1, t0 + Duration::from_millis(100)));
+        assert!(probe.due(1, t0 + RECONNECT_RETRY));
+        // A newer epoch bump preempts backoff immediately.
+        probe.mark_failed(t0 + RECONNECT_RETRY);
+        assert!(!probe.due(1, t0 + RECONNECT_RETRY + Duration::from_millis(10)));
+        assert!(probe.due(2, t0 + RECONNECT_RETRY + Duration::from_millis(10)));
+        // Successful probe consumes epoch 2 even when monitor did not change.
+        probe.mark_resolved(2, t0 + RECONNECT_RETRY + Duration::from_millis(10));
+        assert!(!probe.due(2, t0 + Duration::from_secs(10)));
     }
 }

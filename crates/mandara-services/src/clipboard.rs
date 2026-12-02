@@ -284,7 +284,15 @@ impl ClipEntry {
 
     fn word_matches_in_memory(&self, word: &str, keywords: &str, names: &[&str], paths: &[String]) -> bool {
         let content = match &self.content {
-            ClipContent::Text { text } | ClipContent::TextFile { preview: text, .. } => contains_ci(text, word),
+            ClipContent::Text { text } => contains_ci(text, word),
+            ClipContent::TextFile { preview, bytes, .. } => {
+                let hay = if preview.len() < *bytes && !word.is_ascii() {
+                    &preview[..safe_lowercase_end(preview, STREAM_SIGMA_HOLDBACK)]
+                } else {
+                    preview.as_str()
+                };
+                contains_ci(hay, word)
+            }
             ClipContent::Image { mime, .. } => contains_ci(mime, word),
             ClipContent::Files { .. } => paths.iter().any(|p| contains_ci(p, word)),
         };
@@ -1922,6 +1930,55 @@ mod tests {
         // Once unpinned and absent from entries, sweep cleans them.
         sweep_store_with_pending(dir.path(), &[], &[]);
         assert!(!text_path.exists() && !img_path.exists() && !thumb_path.exists());
+    }
+
+    #[test]
+    fn text_file_preview_boundary_defers_trailing_greek_sigma_to_full_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy { max_text: 256 * KIB, ..ClipboardPolicy::default() };
+
+        // 1) "ΟΣ" fills the exact `INLINE_TEXT_BYTES` preview while "Α" follows in the spilled file:
+        //    neither `matches_in_memory` nor full-file `matches` may fabricate final sigma 'ς'.
+        let mut mid_word = "a".repeat(INLINE_TEXT_BYTES - 4);
+        mid_word.push_str("ΟΣΑ");
+        let e1 = capture_in(dir.path(), &["text/plain"], &policy, "", |_| Some(mid_word.clone().into_bytes())).unwrap();
+        assert!(matches!(e1.content, ClipContent::TextFile { .. }));
+        assert!(!e1.matches_in_memory("ος", &[]));
+        assert!(!e1.matches("ος", &[]));
+        assert!(e1.matches("οσα", &[]));
+
+        // 2) "ΟΣ " split at the preview cut: `matches_in_memory` defers trailing 'Σ' to the file scan,
+        //    and full-file `matches` finds "ος".
+        let mut word_end = "a".repeat(INLINE_TEXT_BYTES - 4);
+        word_end.push_str("ΟΣ ");
+        let e2 = capture_in(dir.path(), &["text/plain"], &policy, "", |_| Some(word_end.clone().into_bytes())).unwrap();
+        assert!(matches!(e2.content, ClipContent::TextFile { .. }));
+        assert!(!e2.matches_in_memory("ος", &[]));
+        assert!(e2.matches("ος", &[]));
+
+        // 3) True EOF inside the preview (`preview.len() >= bytes`) keeps in-memory final-sigma match.
+        let mut eof_path = dir.path().join("texts");
+        std::fs::create_dir_all(&eof_path).unwrap();
+        eof_path.push("eof_sigma.txt");
+        let eof_text = "β ΟΣ".to_string();
+        std::fs::write(&eof_path, eof_text.as_bytes()).unwrap();
+        let e3 = ClipEntry {
+            id: 99,
+            copied_at: 0,
+            class: ClipClass::Text,
+            pinned: false,
+            collections: Vec::new(),
+            app_id: String::new(),
+            content: ClipContent::TextFile {
+                path: eof_path,
+                preview: eof_text.clone(),
+                bytes: eof_text.len(),
+                chars: eof_text.chars().count(),
+                lines: 1,
+            },
+        };
+        assert!(e3.matches_in_memory("ος", &[]));
+        assert!(e3.matches("ος", &[]));
     }
 
     #[test]

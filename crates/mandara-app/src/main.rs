@@ -75,6 +75,14 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Private: the root side of System font sync (`fontconfig`), started
+    /// through pkexec with the root-owned admin helper when `~/.config/fontconfig`
+    /// is owned by `root`.
+    #[command(hide = true)]
+    FontsAdmin {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Start the shell directly, without the restart supervisor.
     Run,
     /// Run a shell command, e.g. `mandara msg audio volume set 40`.
@@ -259,6 +267,9 @@ fn run() -> Result<()> {
         }
         Some(Cmd::BootAdmin { args }) => {
             std::process::exit(mandara_services::boot::helper::main(&args))
+        }
+        Some(Cmd::FontsAdmin { args }) => {
+            std::process::exit(mandara_services::font_sync::admin::main(&args))
         }
         Some(Cmd::Setup { autostart, compositor, check, fix_conflicts, restore, fix }) => setup_cli::setup(setup_cli::Options { autostart, compositor, check, fix_conflicts, restore, fix }),
         Some(Cmd::Msg { json, args }) => {
@@ -907,6 +918,18 @@ mod tests {
         for words in [vec!["apply", "/home/u/.cache/mandara/boot/requests/ab.json"], vec!["restore", "latest"], vec!["--evil"]] {
             let argv = ["mandara", "boot-admin"].into_iter().chain(words.iter().copied());
             let Some(Cmd::BootAdmin { args }) = Cli::try_parse_from(argv).unwrap().command else { panic!("not boot-admin") };
+            assert_eq!(args, words);
+        }
+    }
+
+    #[test]
+    fn fonts_admin_passes_its_words_through() {
+        for words in [
+            vec!["apply", "--ui", "Inter", "--display", "Alexandria", "--mono", "JetBrains Mono"],
+            vec!["restore", "--config-dir", "/home/u/.config"],
+        ] {
+            let argv = ["mandara", "fonts-admin"].into_iter().chain(words.iter().copied());
+            let Some(Cmd::FontsAdmin { args }) = Cli::try_parse_from(argv).unwrap().command else { panic!("not fonts-admin") };
             assert_eq!(args, words);
         }
     }

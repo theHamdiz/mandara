@@ -1835,12 +1835,14 @@ Couldn't read the clock: {error}
 Couldn't read the crash log
 Couldn't read the keyring
 Couldn't read which codecs your graphics card encodes, so all of them are offered
+Couldn't remove Mandara's fontconfig drop-in at {path} ({reason}).
 Couldn't save: {error}
 Couldn't start KeePassXC: {error}
 Couldn't uninstall {app}: {error}
 Couldn't uninstall: {error}
 Couldn't unmute the microphone: {error}
 Couldn't verify the community store policy. Try again later.
+Couldn't write Mandara's fontconfig drop-in at {path} ({reason}).
 Couldn't write {path}: {error}
 Count mistakes
 Count the days since
@@ -2217,7 +2219,9 @@ Don Quixote II.10
 Done
 Done today
 Done, but {compositor} still reports the problem.
+Done. Fontconfig aliases are in place.
 Done. Keyrings are no longer unlocked at login.
+Done. Mandara's fontconfig drop-in was removed.
 Done. Your keyrings unlock the next time you log in with your password.
 Dot
 Dot matrix
@@ -2886,6 +2890,10 @@ Follows which window has focus
 Follows your desktop
 Font
 Fontconfig
+Fontconfig drop-in is owned by root
+Fontconfig drop-in isn't writable
+Fontconfig folder is owned by root
+Fontconfig folder isn't writable
 Fonts and text sizes everywhere
 For Liquid glass
 For developers
@@ -3138,6 +3146,7 @@ Grain colour
 Grain contrast
 Grain size
 Grain strength
+Grant & apply
 Graphics
 Graphics acceleration
 Graphics devices
@@ -6414,6 +6423,7 @@ Remove an app from the dock
 Remove an article from your saved ones
 Remove an autostart entry Mandara added
 Remove an icon theme Mandara installed (never one from a package or your own folders)
+Remove drop-in
 Remove duplicates ({n})
 Remove every finished task
 Remove every item from shelves (they stay open)
@@ -10592,6 +10602,8 @@ your default
 {path} is a custom autostart entry; Mandara left it unchanged
 {path} is a development build; rebuild it from source (or pass --force-dev)
 {path} is made by Nix (Home Manager or NixOS) and is read-only: add this line to its Nix configuration, rebuild, and run `mandara setup` again: {line}
+{path} is owned by root, so automatic font sync cannot write its drop-in there. Approve once to install Mandara's aliases in ~/.config/fontconfig/conf.d without touching your fonts.conf.
+{path} is owned by root, so automatic sync cannot remove Mandara's drop-in there. Approve once to remove it cleanly.
 {path} isn't a file
 {path} isn't a file (folders are never shared)
 {path} isn't a folder

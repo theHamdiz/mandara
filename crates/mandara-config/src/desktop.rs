@@ -383,7 +383,7 @@ pub use crate::auth_design::AuthDesign as LockDesign;
 #[serde(rename_all = "kebab-case")]
 pub enum PasswordSymbols {
     /// Each character pops in as a random expressive shape and smoothly morphs
-    /// into a dot after a short pause (Caelestia style).
+    /// into a dot after a short pause.
     #[default]
     ShapesToDots,
     /// A different small soft shape per character (never derived from the

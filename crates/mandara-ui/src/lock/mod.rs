@@ -935,10 +935,10 @@ impl LockApp for LockScreen {
         }
         let animate = self.animate_symbols();
         let symbol_window = match self.look.cfg.password_symbols {
-            mandara_config::desktop::PasswordSymbols::ShapesToDots => self.look.password_shape_hold() + symbols::MORPH,
+            mandara_config::desktop::PasswordSymbols::ShapesToDots => symbols::morph_window(self.look.password_shape_hold()),
             _ => symbols::POP,
         };
-        let popping = animate && (self.typed.last().is_some_and(|t| now.duration_since(*t) < symbol_window.max(symbols::POP)) || self.fades.active(now, animate));
+        let popping = animate && (self.typed.last().is_some_and(|t| now.duration_since(*t) < symbol_window) || self.fades.active(now, animate));
         self.animating = moving || popping || self.phase == Phase::Checking;
         if !self.animating {
             self.clock.idle();
@@ -1162,10 +1162,7 @@ impl LockScreen {
                 }
                 (mandara_config::desktop::PasswordSymbols::ShapesToDots, Phase::Idle, Some(at)) => {
                     let age = now.saturating_duration_since(*at);
-                    let (appear_scale, appear_alpha) = symbols::appear(age, animate);
-                    let (morph_t, morph_scale, morph_alpha) = symbols::morph_state(age, hold, animate);
-                    let scale = appear_scale * morph_scale;
-                    let opacity = appear_alpha * morph_alpha;
+                    let (morph_t, scale, opacity) = symbols::morph_state(age, hold, animate);
                     if morph_t >= 1.0 - f32::EPSILON {
                         if let Some(path) = Symbol::Circle.skia_path() {
                             draw_path(pm, x, path, dot_d, scale, opacity, slot);
@@ -1240,7 +1237,7 @@ impl LockScreen {
         // Avatar with accent rim and glow.
         let show_avatar = self.look.cfg.show_avatar && self.look.cfg.design != mandara_config::desktop::LockDesign::Meridian;
         let card_top = fh / 2.0 + (L::CARD_CENTER - L::card_height(show_avatar) / 2.0) * unit + lift * 0.6;
-        let custom = design::layout(self.look.cfg.design, fw, fh, unit, self.rtl, show_avatar);
+        let custom = design::layout_for(self.look.cfg.design, fw, fh, s, unit, self.rtl, show_avatar, self.look.cfg.field_width());
         let tokens = self.look.cfg.design.tokens();
         let card_top = custom.map_or(card_top, |layout| layout.top + lift * 0.6);
         let r = tokens.map_or(L::AVATAR, |tokens| tokens.avatar) / 2.0 * unit;
@@ -1278,8 +1275,10 @@ impl LockScreen {
         self.text.draw_centered(pm, &heading, &name_font, custom.map_or(cx, |layout| layout.name_x), name_y, p.on_surface, alpha);
 
         // The password field.
-        let width_scale = self.look.cfg.field_width() / mandara_config::desktop::defaults::LOCK_FIELD_W_PX;
-        let pw = custom.map_or(self.look.cfg.field_width() * unit, |layout| layout.field_width * width_scale).min(fw - 48.0 * s).max(160.0 * s);
+        let pw = custom.map_or_else(
+            || (self.look.cfg.field_width() * unit).min(fw - 48.0 * s).max(160.0 * s),
+            |layout| layout.field_width,
+        );
         let ph = tokens.map_or(L::FIELD_H, |tokens| tokens.field_height) * unit;
         let px = cx - pw / 2.0 + self.shake.value() * s;
         let py = fh / 2.0 + (L::FIELD_CENTER - L::FIELD_H / 2.0) * unit + lift * 0.6;

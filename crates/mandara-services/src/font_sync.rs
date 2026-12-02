@@ -17,11 +17,43 @@ use crate::icons::apply::{ini_get, ini_set};
 const RECORD_FILE: &str = "font-sync.json";
 /// Drop-in under `~/.config/fontconfig/conf.d/`.
 const FONTCONFIG_REL: &str = "fontconfig/conf.d/50-mandara-fonts.conf";
+/// Marker comment written inside Mandara's managed fontconfig drop-in.
+const FONTCONFIG_MARKER: &str = "<!-- Mandara: Studio → Typography → System fonts. -->";
 /// Target prefix in `font-sync.json` for Flatpak per-app fontconfig drop-ins.
 const FLATPAK_PREFIX: &str = "flatpak:";
 /// Point size used for GTK / Qt / KDE desktop fonts (shell scale is separate).
 const POINT_SIZE: u32 = 11;
 const GSETTINGS_SCHEMA: &str = "org.gnome.desktop.interface";
+/// POSIX sticky bit (`S_ISVTX`).
+const STICKY_BIT: u32 = 0o1000;
+/// Owner uid of `root`.
+const ROOT_UID: u32 = 0;
+
+/// Writability status of `~/.config/fontconfig/conf.d/50-mandara-fonts.conf`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FontconfigAccess {
+    /// Current account can create, overwrite, and remove the drop-in directly.
+    Writable,
+    /// An existing directory or sticky-protected file is owned by `root`.
+    OwnedByRoot { path: PathBuf },
+    /// Blocked without `root` ownership (e.g. an externally managed symlink,
+    /// a regular file where a directory belongs, or user read-only mode).
+    NotWritable { path: PathBuf, reason: String },
+}
+
+/// What elevated action Studio/CLI needs for a blocked fontconfig drop-in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FontconfigNeed {
+    Apply,
+    Restore,
+}
+
+/// Actionable diagnosis when `fontconfig` cannot be updated unprivileged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FontconfigNotice {
+    pub access: FontconfigAccess,
+    pub need: FontconfigNeed,
+}
 
 /// Which desktop targets to write.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -416,15 +448,13 @@ fn apply_ini(env: &ApplyEnv, record: &mut Record, report: &mut Report, w: IniWri
     let text = current.clone().unwrap_or_default();
     let previous = ini_get(&text, w.section, w.key);
     let target = ini_target(w.file, w.key);
-    remember(record, &target, w.group, previous.clone(), current.is_none());
-    // Own the key before mutating so a write error still restores correctly.
-    checkpoint(env, record)?;
     if previous.as_deref() != Some(w.value.as_str()) {
         write(&path, &ini_set(&text, w.section, w.key, Some(&w.value)))?;
         if !report.changed.iter().any(|c| c == w.file) {
             report.changed.push(w.file.into());
         }
     }
+    remember(record, &target, w.group, previous, current.is_none());
     mark_written(env, record, &target, &w.value)
 }
 
@@ -474,14 +504,27 @@ fn fontconfig_target_path(env: &ApplyEnv, target: &str) -> Option<PathBuf> {
     env.flatpak_apps.as_ref().map(|root| root.join(app).join("config").join(FONTCONFIG_REL))
 }
 
+const FONTCONFIG_DROPIN_MODE: u32 = 0o644;
+
 fn apply_fontconfig_at(env: &ApplyEnv, record: &mut Record, report: &mut Report, target: &str, path: &Path, body: &str) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt as _;
+
     let current = std::fs::read_to_string(path).ok();
-    remember(record, target, "fontconfig", current.clone(), current.is_none());
-    checkpoint(env, record)?;
     if current.as_deref() != Some(body) {
         write(path, body)?;
+        if current.is_none() {
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(FONTCONFIG_DROPIN_MODE));
+        }
         report.changed.push(target.into());
     }
+    // Only record ownership after confirming the file on disk holds `body`, so a
+    // failed write (e.g. PermissionDenied on root-owned ~/.config/fontconfig)
+    // never leaves a phantom entry in `font-sync.json`. When `fonts-admin` wrote
+    // Mandara's marker before `font-sync.json` saw it, adopt it as Mandara-created.
+    let adopted_mandara = current.as_deref() == Some(body) && body.contains(FONTCONFIG_MARKER);
+    let created = current.is_none() || adopted_mandara;
+    let previous = if adopted_mandara { None } else { current };
+    remember(record, target, "fontconfig", previous, created);
     mark_written(env, record, target, body)
 }
 
@@ -497,12 +540,36 @@ fn apply_fontconfig(env: &ApplyEnv, record: &mut Record, report: &mut Report, fa
     }
 }
 
+/// Removes phantom `created: true, written: None` entries left by prior failed
+/// writes whose target file does not exist on disk.
+fn cleanup_phantom_entries(env: &ApplyEnv, record: &mut Record) -> bool {
+    let before_len = record.before.len();
+    record.before.retain(|entry| {
+        if !(entry.created && entry.written.is_none()) {
+            return true;
+        }
+        if let Some(path) = fontconfig_target_path(env, &entry.target) {
+            return path.exists();
+        }
+        if let Some((rel, _, _)) = ini_meta(&entry.target) {
+            return env.config.join(rel).exists();
+        }
+        true
+    });
+    let changed = record.before.len() != before_len;
+    if record.before.is_empty() {
+        record.families = None;
+    }
+    changed
+}
+
 /// Writes the enabled targets; keeps the first record of what was there.
 pub fn apply(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &dyn FontGsettings) -> Result<Report, String> {
     if !targets.any() {
         return restore_groups(env, gsettings, None);
     }
     let mut record = load(&env.record)?.unwrap_or_default();
+    let _ = cleanup_phantom_entries(env, &mut record);
     let mut report = Report::default();
     // So a mid-apply restore knows which values Mandara meant to own.
     record.families = Some(families.clone());
@@ -612,9 +679,15 @@ fn persist_record(env: &ApplyEnv, record: &Record) -> Result<(), String> {
 
 fn restore_groups(env: &ApplyEnv, gsettings: &dyn FontGsettings, only: Option<&[String]>) -> Result<Report, String> {
     let mut record = load(&env.record)?.unwrap_or_default();
+    let cleaned = cleanup_phantom_entries(env, &mut record);
     if record.before.is_empty() {
-        let _ = std::fs::remove_file(&env.record);
+        if cleaned || env.record.exists() {
+            let _ = std::fs::remove_file(&env.record);
+        }
         return Ok(Report::default());
+    }
+    if cleaned {
+        let _ = persist_record(env, &record);
     }
     match restore_groups_inner(env, gsettings, &mut record, only) {
         Ok(report) => {
@@ -634,6 +707,7 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
     let applied = record.families.clone();
     let mut pending = std::mem::take(&mut record.before);
     let mut keep = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
     let idx = 0;
     while idx < pending.len() {
         let before = &pending[idx];
@@ -654,9 +728,8 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                 }
                 Err(err) => {
                     keep.push(pending.remove(idx));
-                    keep.extend(pending.drain(idx..));
-                    record.before = keep;
-                    return Err(err);
+                    errors.push(err);
+                    continue;
                 }
             };
             let mandara = before.written.clone().or_else(|| {
@@ -675,9 +748,7 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                     }
                     Some(_) => {
                         keep.push(pending.remove(idx));
-                        keep.extend(pending.drain(idx..));
-                        record.before = keep;
-                        return Err(format!("gsettings set {GSETTINGS_SCHEMA} {key} failed during restore"));
+                        errors.push(format!("gsettings set {GSETTINGS_SCHEMA} {key} failed during restore"));
                     }
                     None => {
                         report.changed.push(target);
@@ -699,9 +770,8 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                 }
                 Err(e) => {
                     keep.push(pending.remove(idx));
-                    keep.extend(pending.drain(idx..));
-                    record.before = keep;
-                    return Err(format!("{}: {e}", path.display()));
+                    errors.push(format!("{}: {e}", path.display()));
+                    continue;
                 }
             };
             let ours = before.written.clone().or_else(|| applied.as_ref().map(fontconfig_body));
@@ -726,9 +796,8 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                 Ok(())
             })() {
                 keep.push(pending.remove(idx));
-                keep.extend(pending.drain(idx..));
-                record.before = keep;
-                return Err(err);
+                errors.push(err);
+                continue;
             }
             report.changed.push(before.target.clone());
             pending.remove(idx);
@@ -737,9 +806,8 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
         if before.target == FONTCONFIG_REL || before.target.starts_with(FLATPAK_PREFIX) {
             let target = before.target.clone();
             keep.push(pending.remove(idx));
-            keep.extend(pending.drain(idx..));
-            record.before = keep;
-            return Err(format!("Cannot resolve fontconfig restore target: {target}"));
+            errors.push(format!("Cannot resolve fontconfig restore target: {target}"));
+            continue;
         }
         let Some((rel, section, key)) = ini_meta(&before.target) else {
             keep.push(pending.remove(idx));
@@ -754,9 +822,8 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
             }
             Err(e) => {
                 keep.push(pending.remove(idx));
-                keep.extend(pending.drain(idx..));
-                record.before = keep;
-                return Err(format!("{}: {e}", path.display()));
+                errors.push(format!("{}: {e}", path.display()));
+                continue;
             }
         };
         let now = ini_get(&text, section, key);
@@ -780,9 +847,8 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
             Ok(())
         })() {
             keep.push(pending.remove(idx));
-            keep.extend(pending.drain(idx..));
-            record.before = keep;
-            return Err(err);
+            errors.push(err);
+            continue;
         }
         if !report.changed.iter().any(|c| c == rel) {
             report.changed.push(rel.into());
@@ -793,7 +859,11 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
     if record.before.is_empty() {
         record.families = None;
     }
-    Ok(report)
+    if errors.is_empty() {
+        Ok(report)
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 fn ini_meta(target: &str) -> Option<(&str, &'static str, &str)> {
@@ -838,8 +908,402 @@ pub fn reconcile(cfg: &mandara_config::ShellConfig, env: &ApplyEnv, gsettings: &
 pub fn active(env: &ApplyEnv) -> bool {
     // An unreadable record may still own writes: report them as active.
     match load(&env.record) {
-        Ok(record) => record.is_some_and(|r| !r.before.is_empty()),
+        Ok(Some(mut record)) => {
+            let _ = cleanup_phantom_entries(env, &mut record);
+            !record.before.is_empty()
+        }
+        Ok(None) => false,
         Err(_) => true,
+    }
+}
+
+/// Checks whether the current user can create, overwrite, and remove
+/// `~/.config/fontconfig/conf.d/50-mandara-fonts.conf` without elevation.
+pub fn fontconfig_access(env: &ApplyEnv) -> FontconfigAccess {
+    // SAFETY: `geteuid` is a stateless POSIX query with no preconditions.
+    let euid = unsafe { libc::geteuid() };
+    fontconfig_access_with(&env.config, euid, |dir| dir_is_writable(dir, euid))
+}
+
+fn dir_is_writable(dir: &Path, euid: u32) -> bool {
+    if euid == ROOT_UID {
+        return true;
+    }
+    let Ok(c_path) = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()) else {
+        return false;
+    };
+    // SAFETY: `c_path` is NUL-terminated; `faccessat` checks real/effective permissions without mutating disk.
+    unsafe { libc::faccessat(libc::AT_FDCWD, c_path.as_ptr(), libc::W_OK | libc::X_OK, libc::AT_EACCESS) == 0 }
+}
+
+fn classify_blocked_owner(path: &Path, uid: u32, is_symlink: bool, reason: &str) -> FontconfigAccess {
+    if !is_symlink && uid == ROOT_UID {
+        FontconfigAccess::OwnedByRoot { path: path.to_path_buf() }
+    } else {
+        FontconfigAccess::NotWritable { path: path.to_path_buf(), reason: reason.into() }
+    }
+}
+
+fn fontconfig_access_with(config_dir: &Path, euid: u32, is_dir_writable: impl Fn(&Path) -> bool) -> FontconfigAccess {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let fc_dir = config_dir.join("fontconfig");
+    let conf_d = fc_dir.join("conf.d");
+    let dropin = conf_d.join("50-mandara-fonts.conf");
+
+    for (path, must_be_dir) in [(config_dir, true), (fc_dir.as_path(), true), (conf_d.as_path(), true), (dropin.as_path(), false)] {
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            if meta.file_type().is_symlink() {
+                return FontconfigAccess::NotWritable { path: path.to_path_buf(), reason: "managed via symlink".into() };
+            }
+            if must_be_dir && !meta.is_dir() {
+                return FontconfigAccess::NotWritable { path: path.to_path_buf(), reason: "not a directory".into() };
+            }
+        }
+    }
+
+    if let Ok(dir_meta) = std::fs::symlink_metadata(&conf_d) {
+        if !is_dir_writable(&conf_d) {
+            return classify_blocked_owner(&conf_d, dir_meta.uid(), false, "permission denied");
+        }
+        if dir_meta.mode() & STICKY_BIT != 0
+            && let Ok(file_meta) = std::fs::symlink_metadata(&dropin)
+            && file_meta.uid() != euid
+            && euid != ROOT_UID
+        {
+            return classify_blocked_owner(&dropin, file_meta.uid(), file_meta.file_type().is_symlink(), "permission denied");
+        }
+        return FontconfigAccess::Writable;
+    }
+
+    for dir in [fc_dir.as_path(), config_dir] {
+        if let Ok(dir_meta) = std::fs::symlink_metadata(dir) {
+            if !is_dir_writable(dir) {
+                return classify_blocked_owner(dir, dir_meta.uid(), false, "permission denied");
+            }
+            return FontconfigAccess::Writable;
+        }
+    }
+
+    for ancestor in config_dir.ancestors().skip(1) {
+        if let Ok(meta) = std::fs::symlink_metadata(ancestor) {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return FontconfigAccess::NotWritable { path: ancestor.to_path_buf(), reason: "not a writable directory".into() };
+            }
+            if !is_dir_writable(ancestor) {
+                return classify_blocked_owner(ancestor, meta.uid(), false, "permission denied");
+            }
+            return FontconfigAccess::Writable;
+        }
+    }
+
+    FontconfigAccess::NotWritable { path: config_dir.to_path_buf(), reason: "missing parent directory".into() }
+}
+
+/// Diagnoses whether `fontconfig` needs manual/elevated intervention under `cfg`.
+pub fn fontconfig_action_needed(cfg: &mandara_config::ShellConfig, env: &ApplyEnv) -> Option<FontconfigNotice> {
+    let access = fontconfig_access(env);
+    if access == FontconfigAccess::Writable {
+        return None;
+    }
+    let sync = &cfg.typography.sync;
+    let wants_fc = sync.enabled && (sync.fontconfig || sync.browsers);
+    let path = env.config.join(FONTCONFIG_REL);
+    let on_disk = std::fs::read_to_string(&path).ok();
+
+    if wants_fc {
+        let desired = fontconfig_body(&Families::from_typography(&cfg.typography));
+        if on_disk.as_deref() == Some(desired.as_str()) {
+            return None;
+        }
+        return Some(FontconfigNotice { access, need: FontconfigNeed::Apply });
+    }
+
+    let managed_on_disk = on_disk.as_deref().is_some_and(|text| text.contains(FONTCONFIG_MARKER))
+        || load(&env.record).ok().flatten().is_some_and(|rec| {
+            rec.before.iter().any(|b| b.target == FONTCONFIG_REL && on_disk.as_ref().is_some_and(|disk| b.written.as_deref() == Some(disk.as_str())))
+        });
+    managed_on_disk.then_some(FontconfigNotice { access, need: FontconfigNeed::Restore })
+}
+
+/// Root-side administrator helper (`mandara fonts-admin …`) for writing or
+/// removing `~/.config/fontconfig/conf.d/50-mandara-fonts.conf` when
+/// `~/.config/fontconfig` (or `conf.d`) is owned by `root`, without touching
+/// the user's `fonts.conf`.
+pub mod admin {
+    use super::*;
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+
+    pub const EXIT_OK: i32 = 0;
+    pub const EXIT_FAILED: i32 = 1;
+    pub const EXIT_USAGE: i32 = 2;
+    pub const EXIT_NOT_ROOT: i32 = 3;
+
+    const MAX_FAMILY_LEN: usize = 256;
+    const NSS_PASSWD_BUF: usize = 16 * 1024;
+    const DIR_MODE: u32 = 0o755;
+    const FILE_MODE: u32 = 0o644;
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum Action {
+        Apply { families: Families, config_dir: Option<PathBuf> },
+        Restore { config_dir: Option<PathBuf> },
+    }
+
+    impl Action {
+        pub const USAGE: &str = "usage: mandara fonts-admin apply --ui <UI> --display <DISPLAY> --arabic <ARABIC> --mono <MONO> [--config-dir <DIR>] | restore [--config-dir <DIR>]";
+
+        pub fn parse(args: &[String]) -> Result<Self, String> {
+            let Some((sub, rest)) = args.split_first() else {
+                return Err(Self::USAGE.into());
+            };
+            match sub.as_str() {
+                "apply" => {
+                    let (mut ui, mut display, mut arabic, mut mono, mut config_dir) = (None, None, Some(String::new()), None, None);
+                    let mut i = 0;
+                    while i < rest.len() {
+                        let flag = rest[i].as_str();
+                        let val = rest.get(i + 1).ok_or_else(|| Self::USAGE.to_string())?;
+                        match flag {
+                            "--ui" => ui = Some(validate_family(val, false)?),
+                            "--display" => display = Some(validate_family(val, false)?),
+                            "--arabic" => arabic = Some(validate_family(val, true)?),
+                            "--mono" => mono = Some(validate_family(val, false)?),
+                            "--config-dir" => config_dir = Some(validate_config_arg(val)?),
+                            _ => return Err(Self::USAGE.into()),
+                        }
+                        i += 2;
+                    }
+                    Ok(Self::Apply {
+                        families: Families {
+                            ui: ui.ok_or_else(|| Self::USAGE.to_string())?,
+                            display: display.ok_or_else(|| Self::USAGE.to_string())?,
+                            arabic: arabic.unwrap_or_default(),
+                            mono: mono.ok_or_else(|| Self::USAGE.to_string())?,
+                        },
+                        config_dir,
+                    })
+                }
+                "restore" => {
+                    let config_dir = match rest {
+                        [] => None,
+                        [flag, val] if flag == "--config-dir" => Some(validate_config_arg(val)?),
+                        _ => return Err(Self::USAGE.into()),
+                    };
+                    Ok(Self::Restore { config_dir })
+                }
+                _ => Err(Self::USAGE.into()),
+            }
+        }
+    }
+
+    fn validate_family(value: &str, allow_empty: bool) -> Result<String, String> {
+        let trimmed = value.trim();
+        if !allow_empty && trimmed.is_empty() {
+            return Err("font family cannot be empty".into());
+        }
+        if trimmed.len() > MAX_FAMILY_LEN || trimmed.chars().any(char::is_control) {
+            return Err("invalid font family name".into());
+        }
+        Ok(trimmed.to_string())
+    }
+
+    fn validate_config_arg(raw: &str) -> Result<PathBuf, String> {
+        let p = PathBuf::from(raw);
+        if !p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err(format!("config-dir must be a clean absolute path: {raw}"));
+        }
+        Ok(p)
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct Invoker {
+        pub uid: u32,
+        pub gid: u32,
+        pub home: PathBuf,
+    }
+
+    fn resolve_invoker() -> Result<Invoker, String> {
+        let uid: u32 = ["PKEXEC_UID", "SUDO_UID"]
+            .iter()
+            .find_map(|var| std::env::var(var).ok()?.parse().ok())
+            .ok_or_else(|| "cannot determine invoking user (PKEXEC_UID/SUDO_UID missing)".to_string())?;
+        if uid == ROOT_UID {
+            return Err("refusing to modify root's fontconfig".into());
+        }
+        passwd_by_uid(uid)
+    }
+
+    fn passwd_by_uid(uid: u32) -> Result<Invoker, String> {
+        let mut buf = vec![0u8; NSS_PASSWD_BUF];
+        let mut pw = std::mem::MaybeUninit::<libc::passwd>::uninit();
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: `buf` and `pw` are valid and live across `getpwuid_r`; `result` is checked before deref.
+        let rc = unsafe { libc::getpwuid_r(uid, pw.as_mut_ptr(), buf.as_mut_ptr().cast::<libc::c_char>(), buf.len(), &mut result) };
+        if rc != 0 || result.is_null() {
+            return Err(format!("passwd lookup failed for uid {uid}"));
+        }
+        // SAFETY: `result` is non-null and points to initialized `pw` referencing `buf`.
+        let entry = unsafe { &*result };
+        if entry.pw_dir.is_null() {
+            return Err(format!("uid {uid} has no home directory"));
+        }
+        // SAFETY: `pw_dir` is a NUL-terminated C string inside `buf`.
+        let home_cstr = unsafe { std::ffi::CStr::from_ptr(entry.pw_dir) };
+        let home = PathBuf::from(home_cstr.to_string_lossy().into_owned());
+        Ok(Invoker { uid: entry.pw_uid, gid: entry.pw_gid, home })
+    }
+
+    fn resolve_config_dir(invoker: &Invoker, requested: Option<&Path>) -> Result<PathBuf, String> {
+        let canon_home = std::fs::canonicalize(&invoker.home).map_err(|e| format!("{}: {e}", invoker.home.display()))?;
+        let target = match requested {
+            Some(p) => p.to_path_buf(),
+            None => canon_home.join(".config"),
+        };
+        if !target.is_absolute() || target.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err(format!("invalid config directory: {}", target.display()));
+        }
+        let existing = target.ancestors().find(|a| a.exists()).ok_or_else(|| format!("missing ancestor for {}", target.display()))?;
+        let canon_existing = std::fs::canonicalize(existing).map_err(|e| format!("{}: {e}", existing.display()))?;
+        if !canon_existing.starts_with(&canon_home) {
+            return Err(format!("{} is outside {}'s home directory", target.display(), invoker.uid));
+        }
+        Ok(target)
+    }
+
+    fn check_component(path: &Path, invoker_uid: u32, must_be_dir: bool) -> Result<Option<std::fs::Metadata>, String> {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(format!("refusing to follow symlink {}", path.display()));
+                }
+                if must_be_dir && !meta.is_dir() {
+                    return Err(format!("{} exists and is not a directory", path.display()));
+                }
+                if !must_be_dir && !meta.is_file() {
+                    return Err(format!("{} exists and is not a regular file", path.display()));
+                }
+                if meta.uid() != invoker_uid && meta.uid() != ROOT_UID {
+                    return Err(format!("{} belongs to unexpected uid {}", path.display(), meta.uid()));
+                }
+                Ok(Some(meta))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
+    fn ensure_dir_owned(path: &Path, invoker: &Invoker) -> Result<(), String> {
+        if check_component(path, invoker.uid, true)?.is_some() {
+            return Ok(());
+        }
+        match std::fs::DirBuilder::new().mode(DIR_MODE).create(path) {
+            Ok(()) => {
+                if let Err(e) = std::os::unix::fs::chown(path, Some(invoker.uid), Some(invoker.gid)) {
+                    let _ = std::fs::remove_dir(path);
+                    return Err(format!("chown {}: {e}", path.display()));
+                }
+                Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let _ = check_component(path, invoker.uid, true)?;
+                Ok(())
+            }
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
+    pub fn apply_for_invoker(invoker: &Invoker, config_dir: Option<&Path>, families: &Families) -> Result<(), String> {
+        let cfg_dir = resolve_config_dir(invoker, config_dir)?;
+        let fc_dir = cfg_dir.join("fontconfig");
+        let conf_d = fc_dir.join("conf.d");
+        let dropin = conf_d.join("50-mandara-fonts.conf");
+
+        ensure_dir_owned(&cfg_dir, invoker)?;
+        ensure_dir_owned(&fc_dir, invoker)?;
+        ensure_dir_owned(&conf_d, invoker)?;
+        let _ = check_component(&dropin, invoker.uid, false)?;
+
+        let conf_d_owner = std::fs::symlink_metadata(&conf_d).map_err(|e| format!("{}: {e}", conf_d.display()))?.uid();
+        let body = fontconfig_body(families);
+        let tmp = conf_d.join(format!(".50-mandara-fonts.{}.tmp", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(FILE_MODE)
+            .open(&tmp)
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        let res = (|| -> Result<(), String> {
+            file.write_all(body.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            file.set_permissions(std::fs::Permissions::from_mode(FILE_MODE)).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            file.sync_all().map_err(|e| format!("{}: {e}", tmp.display()))?;
+            drop(file);
+            if conf_d_owner == invoker.uid {
+                std::os::unix::fs::chown(&tmp, Some(invoker.uid), Some(invoker.gid)).map_err(|e| format!("chown {}: {e}", tmp.display()))?;
+            }
+            std::fs::rename(&tmp, &dropin).map_err(|e| format!("{}: {e}", dropin.display()))?;
+            Ok(())
+        })();
+        if res.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        res
+    }
+
+    pub fn restore_for_invoker(invoker: &Invoker, config_dir: Option<&Path>) -> Result<(), String> {
+        let cfg_dir = resolve_config_dir(invoker, config_dir)?;
+        let fc_dir = cfg_dir.join("fontconfig");
+        let conf_d = fc_dir.join("conf.d");
+        let dropin = conf_d.join("50-mandara-fonts.conf");
+
+        let _ = check_component(&cfg_dir, invoker.uid, true)?;
+        let _ = check_component(&fc_dir, invoker.uid, true)?;
+        let _ = check_component(&conf_d, invoker.uid, true)?;
+        let Some(_) = check_component(&dropin, invoker.uid, false)? else {
+            return Ok(());
+        };
+        let content = std::fs::read_to_string(&dropin).map_err(|e| format!("{}: {e}", dropin.display()))?;
+        if !content.contains(FONTCONFIG_MARKER) {
+            return Err(format!("{} was not written by Mandara; leaving it untouched", dropin.display()));
+        }
+        std::fs::remove_file(&dropin).map_err(|e| format!("{}: {e}", dropin.display()))?;
+        let _ = std::fs::remove_dir(&conf_d);
+        Ok(())
+    }
+
+    pub fn main(args: &[String]) -> i32 {
+        let action = match Action::parse(args) {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("{e}");
+                return EXIT_USAGE;
+            }
+        };
+        // SAFETY: `geteuid` is a stateless POSIX query with no preconditions.
+        if unsafe { libc::geteuid() } != ROOT_UID {
+            eprintln!("fonts-admin must run as root");
+            return EXIT_NOT_ROOT;
+        }
+        let invoker = match resolve_invoker() {
+            Ok(i) => i,
+            Err(e) => {
+                eprintln!("{e}");
+                return EXIT_FAILED;
+            }
+        };
+        let res = match action {
+            Action::Apply { families, config_dir } => apply_for_invoker(&invoker, config_dir.as_deref(), &families),
+            Action::Restore { config_dir } => restore_for_invoker(&invoker, config_dir.as_deref()),
+        };
+        match res {
+            Ok(()) => EXIT_OK,
+            Err(e) => {
+                eprintln!("{e}");
+                EXIT_FAILED
+            }
+        }
     }
 }
 
@@ -1133,14 +1597,17 @@ mod tests {
             fmt4.extend_from_slice(&start.to_be_bytes());
         }
         fmt4.extend_from_slice(&0xFFFFu16.to_be_bytes());
-        for &(start, _) in ranges {
-            let delta = (1i32 - i32::from(start)) as i16;
+        let mut next_gid = 1u32;
+        for &(start, end) in ranges {
+            let delta = (next_gid as i32 - i32::from(start)) as i16;
             fmt4.extend_from_slice(&delta.to_be_bytes());
+            next_gid += (u32::from(end) - u32::from(start)) + 1;
         }
         fmt4.extend_from_slice(&1i16.to_be_bytes());
         for _ in 0..seg_count {
             fmt4.extend_from_slice(&0u16.to_be_bytes());
         }
+        let num_glyphs = u16::try_from(next_gid).expect("minimal TTF glyph count fits u16");
 
         let mut cmap = Vec::new();
         cmap.extend_from_slice(&0u16.to_be_bytes()); // version
@@ -1168,24 +1635,24 @@ mod tests {
         hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
         hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
         hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
-        hhea[34..36].copy_from_slice(&2u16.to_be_bytes()); // numberOfHMetrics
+        hhea[34..36].copy_from_slice(&num_glyphs.to_be_bytes()); // numberOfHMetrics
         tables.push((*b"hhea", hhea));
 
-        // hmtx (2 glyphs * 4 bytes)
-        let mut hmtx = Vec::new();
-        hmtx.extend_from_slice(&500u16.to_be_bytes());
-        hmtx.extend_from_slice(&0i16.to_be_bytes());
-        hmtx.extend_from_slice(&500u16.to_be_bytes());
-        hmtx.extend_from_slice(&0i16.to_be_bytes());
+        // hmtx (`num_glyphs` * 4 bytes)
+        let mut hmtx = Vec::with_capacity(usize::from(num_glyphs) * 4);
+        for _ in 0..num_glyphs {
+            hmtx.extend_from_slice(&500u16.to_be_bytes());
+            hmtx.extend_from_slice(&0i16.to_be_bytes());
+        }
         tables.push((*b"hmtx", hmtx));
 
-        // loca (short format: 3 u16 entries = 6 bytes)
-        tables.push((*b"loca", vec![0u8; 6]));
+        // loca (short format: `num_glyphs + 1` zero u16 offsets for empty glyphs)
+        tables.push((*b"loca", vec![0u8; (usize::from(num_glyphs) + 1) * 2]));
 
-        // maxp (6 bytes v0.5 or 32 bytes v1.0)
+        // maxp (32 bytes v1.0)
         let mut maxp = vec![0u8; 32];
         maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
-        maxp[4..6].copy_from_slice(&2u16.to_be_bytes()); // numGlyphs
+        maxp[4..6].copy_from_slice(&num_glyphs.to_be_bytes()); // numGlyphs
         tables.push((*b"maxp", maxp));
 
         // name (NameID 1, 2, 4, 6 in UTF-16BE)
@@ -1271,10 +1738,32 @@ mod tests {
 
         // Simulate DejaVu Sans (covers both Latin and Arabic), TestMono (Latin),
         // TestArabic (Arabic), and Amiri (explicit Arabic calligraphy).
-        std::fs::write(fonts_dir.join("DejaVuSans.ttf"), build_minimal_ttf("DejaVu Sans", &[(0x0020, 0x007E), (0x0600, 0x06FF)], false)).unwrap();
-        std::fs::write(fonts_dir.join("TestMono.ttf"), build_minimal_ttf("TestMono", &[(0x0020, 0x007E)], true)).unwrap();
-        std::fs::write(fonts_dir.join("TestArabic.ttf"), build_minimal_ttf("TestArabic", &[(0x0600, 0x06FF)], false)).unwrap();
-        std::fs::write(fonts_dir.join("Amiri.ttf"), build_minimal_ttf("Amiri", &[(0x0600, 0x06FF)], false)).unwrap();
+        let dejavu = fonts_dir.join("DejaVuSans.ttf");
+        let mono = fonts_dir.join("TestMono.ttf");
+        let arabic = fonts_dir.join("TestArabic.ttf");
+        let amiri = fonts_dir.join("Amiri.ttf");
+        std::fs::write(&dejavu, build_minimal_ttf("DejaVu Sans", &[(0x0020, 0x007E), (0x0600, 0x06FF)], false)).unwrap();
+        std::fs::write(&mono, build_minimal_ttf("TestMono", &[(0x0020, 0x007E)], true)).unwrap();
+        std::fs::write(&arabic, build_minimal_ttf("TestArabic", &[(0x0600, 0x06FF)], false)).unwrap();
+        std::fs::write(&amiri, build_minimal_ttf("Amiri", &[(0x0600, 0x06FF)], false)).unwrap();
+
+        if let Ok(q) = std::process::Command::new("fc-query").arg("--version").output()
+            && q.status.success()
+        {
+            let has_codepoint = |path: &Path, cp: u32| -> bool {
+                let out = std::process::Command::new("fc-query").args(["--format=%{charset}", &path.display().to_string()]).output().expect("fc-query runs");
+                assert!(out.status.success(), "fc-query failed for {}", path.display());
+                let charset = String::from_utf8_lossy(&out.stdout);
+                charset.split_whitespace().any(|tok| match tok.split_once('-') {
+                    Some((lo, hi)) => u32::from_str_radix(lo, 16).ok().zip(u32::from_str_radix(hi, 16).ok()).is_some_and(|(a, b)| (a..=b).contains(&cp)),
+                    None => u32::from_str_radix(tok, 16).ok() == Some(cp),
+                })
+            };
+            assert!(has_codepoint(&dejavu, 0x0041) && has_codepoint(&dejavu, 0x0627), "DejaVu Sans fixture must cover both Latin and Arabic");
+            assert!(has_codepoint(&mono, 0x0041) && !has_codepoint(&mono, 0x0627));
+            assert!(has_codepoint(&arabic, 0x0627) && !has_codepoint(&arabic, 0x0041));
+            assert!(has_codepoint(&amiri, 0x0627));
+        }
 
         let f = Families {
             ui: "DejaVu Sans".into(),
@@ -1393,5 +1882,230 @@ mod tests {
         assert!(rec.before.iter().any(|b| b.target == "flatpak:app.example.App"), "unresolved flatpak kept");
         assert!(rec.before.iter().all(|b| b.target == "flatpak:app.example.App" || b.group == "gtk"), "resolved fontconfig entry removed: {:?}", rec.before);
         assert!(rec.families.is_some(), "ownership families kept for retry");
+    }
+
+    #[test]
+    fn failed_fontconfig_write_does_not_leave_phantom_record_and_stale_phantoms_self_heal() {
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        std::fs::create_dir_all(&env.config).unwrap();
+        // Regular file blocks fontconfig directory creation without affecting GTK.
+        std::fs::write(env.config.join("fontconfig"), b"blocker").unwrap();
+        let gs = FakeGs::default();
+        let targets = Targets { fontconfig: true, gtk: true, qt: false, kde: false, browsers: false };
+        assert!(apply(&families(), targets, &env, &gs).is_err());
+
+        let rec = load(&env.record).unwrap().expect("gtk entries persisted");
+        assert!(
+            !rec.before.iter().any(|b| b.target == FONTCONFIG_REL),
+            "failed fontconfig write must not leave a phantom entry: {:?}",
+            rec.before
+        );
+        assert!(rec.before.iter().any(|b| b.group == "gtk"));
+
+        // Seed an old-style phantom record (created=true, written=None, file absent on disk):
+        // active() reports false and restore() deletes the stale record file cleanly.
+        let phantom_env = ApplyEnv::under(&root.path().join("phantom"));
+        std::fs::create_dir_all(&phantom_env.config).unwrap();
+        save_record(
+            &phantom_env,
+            &Record {
+                families: Some(families()),
+                before: vec![Before {
+                    target: FONTCONFIG_REL.into(),
+                    group: "fontconfig".into(),
+                    value: None,
+                    created: true,
+                    written: None,
+                }],
+            },
+        )
+        .unwrap();
+        assert!(!active(&phantom_env), "stale phantom entry must not report active");
+        restore(&phantom_env, &gs).unwrap();
+        assert!(!phantom_env.record.exists(), "stale phantom record file removed on restore");
+    }
+
+    #[test]
+    fn non_root_read_only_dropin_and_writable_check_work_unprivileged() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let dropin = env.config.join(FONTCONFIG_REL);
+        std::fs::create_dir_all(dropin.parent().unwrap()).unwrap();
+        std::fs::write(&dropin, "<fontconfig/>").unwrap();
+        std::fs::set_permissions(&dropin, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+        assert_eq!(fontconfig_access(&env), FontconfigAccess::Writable);
+        let gs = FakeGs::default();
+        let targets = Targets { fontconfig: true, ..Targets::default() };
+        apply(&families(), targets, &env, &gs).unwrap();
+        let written = std::fs::read_to_string(&dropin).unwrap();
+        assert!(written.contains(FONTCONFIG_MARKER));
+
+        restore(&env, &gs).unwrap();
+        assert_eq!(std::fs::read_to_string(&dropin).unwrap(), "<fontconfig/>");
+    }
+
+    #[test]
+    fn fontconfig_access_and_action_needed_cover_root_owned_and_non_root_cases() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let fc_dir = env.config.join("fontconfig");
+        let conf_d = fc_dir.join("conf.d");
+        std::fs::create_dir_all(&fc_dir).unwrap();
+
+        // Simulate `fontconfig` owned by root (uid=0) while unprivileged user is euid=1000,
+        // and `conf.d` not yet present: access reports the blocking directory.
+        assert_eq!(
+            fontconfig_access_with(&env.config, 1000, |_| true),
+            FontconfigAccess::Writable
+        );
+        assert!(matches!(
+            fontconfig_access_with(&env.config, 1000, |p| p != fc_dir),
+            FontconfigAccess::NotWritable { path, .. } if path == fc_dir
+        ));
+        assert_eq!(
+            classify_blocked_owner(&fc_dir, 0, false, "permission denied"),
+            FontconfigAccess::OwnedByRoot { path: fc_dir.clone() }
+        );
+        assert_eq!(
+            classify_blocked_owner(&fc_dir, 1000, false, "permission denied"),
+            FontconfigAccess::NotWritable { path: fc_dir.clone(), reason: "permission denied".into() }
+        );
+
+        // Even if `fontconfig` itself isn't writable, a user-writable `conf.d` is Writable.
+        std::fs::create_dir_all(&conf_d).unwrap();
+        assert_eq!(
+            fontconfig_access_with(&env.config, 1000, |p| p == conf_d),
+            FontconfigAccess::Writable
+        );
+
+        // Real unprivileged non-writable `conf.d` (0o555 owned by current user): classified as NotWritable
+        // and drives `fontconfig_action_needed` for both Apply and Restore, except when disk already matches.
+        let dropin = conf_d.join("50-mandara-fonts.conf");
+        std::fs::write(&dropin, fontconfig_body(&families())).unwrap();
+        std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let mut cfg = mandara_config::ShellConfig::default();
+        cfg.typography.ui_font = families().ui;
+        cfg.typography.display_font = families().display;
+        cfg.typography.arabic_font = families().arabic;
+        cfg.typography.mono_font = families().mono;
+        cfg.typography.sync.enabled = true;
+        cfg.typography.sync.fontconfig = true;
+
+        // If `euid != 0`, `conf.d` at 0o555 cannot be written -> Restore needed when sync is off;
+        // Apply NOT needed when on-disk already matches desired body!
+        let euid = unsafe { libc::geteuid() };
+        if euid != 0 {
+            assert_eq!(fontconfig_action_needed(&cfg, &env), None, "matching drop-in needs no elevation");
+
+            cfg.typography.ui_font = "Cairo".into();
+            let notice = fontconfig_action_needed(&cfg, &env).expect("mismatched unwritable drop-in needs action");
+            assert_eq!(notice.need, FontconfigNeed::Apply);
+
+            cfg.typography.sync.enabled = false;
+            let notice = fontconfig_action_needed(&cfg, &env).expect("Mandara drop-in in unwritable dir needs restore");
+            assert_eq!(notice.need, FontconfigNeed::Restore);
+        }
+
+        // Restore permissions so tempdir cleanup succeeds, then verify symlink protection.
+        std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let outside = root.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let link_env = ApplyEnv::under(&root.path().join("symlinked"));
+        std::fs::create_dir_all(&link_env.config).unwrap();
+        symlink(&outside, link_env.config.join("fontconfig")).unwrap();
+        assert!(matches!(fontconfig_access(&link_env), FontconfigAccess::NotWritable { .. }));
+    }
+
+    #[test]
+    fn fonts_admin_parses_validates_applies_and_restores_safely() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
+
+        assert!(admin::Action::parse(&[]).is_err());
+        assert!(admin::Action::parse(&["apply".into(), "--ui".into(), "Inter".into()]).is_err());
+        assert!(admin::Action::parse(&["apply".into(), "--ui".into(), "".into(), "--display".into(), "Inter".into(), "--mono".into(), "JetBrains Mono".into()]).is_err());
+        assert!(admin::Action::parse(&["restore".into(), "--config-dir".into(), "../etc".into()]).is_err());
+
+        let args = [
+            "apply",
+            "--ui",
+            "Inter",
+            "--display",
+            "Alexandria",
+            "--arabic",
+            "Alexandria",
+            "--mono",
+            "CaskaydiaCove Nerd Font Mono",
+            "--config-dir",
+            "/home/u/.config",
+        ]
+        .map(String::from);
+        let parsed = admin::Action::parse(&args).unwrap();
+        assert_eq!(
+            parsed,
+            admin::Action::Apply {
+                families: families(),
+                config_dir: Some(PathBuf::from("/home/u/.config")),
+            }
+        );
+
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let cfg_dir = home.join(".config");
+        let fc_dir = cfg_dir.join("fontconfig");
+        std::fs::create_dir_all(&fc_dir).unwrap();
+        let custom_fonts = fc_dir.join("fonts.conf");
+        std::fs::write(&custom_fonts, "<fontconfig><!-- user custom --></fontconfig>").unwrap();
+
+        let invoker = admin::Invoker {
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+            home: home.clone(),
+        };
+
+        // 1) Admin apply creates `conf.d` and `50-mandara-fonts.conf` with 0644 without touching `fonts.conf`.
+        admin::apply_for_invoker(&invoker, Some(&cfg_dir), &families()).unwrap();
+        let dropin = fc_dir.join("conf.d/50-mandara-fonts.conf");
+        assert!(dropin.is_file());
+        assert_eq!(std::fs::metadata(&dropin).unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(std::fs::read_to_string(&custom_fonts).unwrap(), "<fontconfig><!-- user custom --></fontconfig>");
+
+        // Unprivileged reconcile adopts the Mandara-marked drop-in without overwriting and tracks it cleanly.
+        let env = ApplyEnv { config: cfg_dir.clone(), record: home.join("font-sync.json"), flatpak_apps: None };
+        let gs = FakeGs::default();
+        let targets = Targets { fontconfig: true, ..Targets::default() };
+        let report = apply(&families(), targets, &env, &gs).unwrap();
+        assert!(report.changed.is_empty(), "already written by admin helper");
+        assert!(active(&env));
+
+        // 2) Outside home config dir is rejected.
+        let outside = root.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        assert!(admin::apply_for_invoker(&invoker, Some(&outside), &families()).is_err());
+
+        // 3) Symlinked `conf.d` is rejected.
+        let sym_home = root.path().join("sym_home");
+        std::fs::create_dir_all(sym_home.join(".config/fontconfig")).unwrap();
+        symlink(&outside, sym_home.join(".config/fontconfig/conf.d")).unwrap();
+        let sym_invoker = admin::Invoker { uid: invoker.uid, gid: invoker.gid, home: sym_home.clone() };
+        assert!(admin::apply_for_invoker(&sym_invoker, Some(&sym_home.join(".config")), &families()).is_err());
+
+        // 4) Non-Mandara `50-mandara-fonts.conf` is never removed by `restore_for_invoker`.
+        std::fs::write(&dropin, "<fontconfig><!-- hand written --></fontconfig>").unwrap();
+        assert!(admin::restore_for_invoker(&invoker, Some(&cfg_dir)).is_err());
+        assert!(dropin.exists());
+
+        // 5) Mandara-marked drop-in restores cleanly and removes empty `conf.d`.
+        admin::apply_for_invoker(&invoker, Some(&cfg_dir), &families()).unwrap();
+        admin::restore_for_invoker(&invoker, Some(&cfg_dir)).unwrap();
+        assert!(!dropin.exists());
+        assert!(!fc_dir.join("conf.d").exists());
+        assert_eq!(std::fs::metadata(&fc_dir).unwrap().uid(), invoker.uid);
     }
 }

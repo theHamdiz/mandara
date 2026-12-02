@@ -165,3 +165,94 @@ fn close_preserving_and_protected_ids_keep_restoring_and_inflight_shelves() {
     rt.in_flight_cleanups.push((PathBuf::from("/tmp/stash/33"), Vec::new(), true));
     assert_eq!(protected_shelf_ids(&rt), vec![11, 22, 33]);
 }
+
+#[test]
+fn close_preserving_keeps_newly_closed_shelf_when_all_older_closed_shelves_are_protected() {
+    let mut s = StashState::default();
+    let mut older_ids = Vec::new();
+    for i in 0..model::CLOSED_KEEP {
+        let id = s.take_id();
+        let item = s.take_id();
+        let mut sh = Shelf::new(id, i as u64, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
+        sh.items.push(Item {
+            id: item,
+            added: i as u64,
+            kind: ItemKind::Url { url: format!("https://e.org/old/{i}"), title: None, icon: None },
+        });
+        s.shelves.push(sh);
+        s.close_preserving(id, false, i as u64 + 1, &older_ids).unwrap();
+        older_ids.push(id);
+    }
+    assert_eq!(s.closed.len(), model::CLOSED_KEEP);
+
+    // Every older closed shelf is protected: closing a 13th shelf must keep the newly
+    // closed shelf (`newest`) via temporary overflow rather than evicting it.
+    let newest = s.take_id();
+    let item = s.take_id();
+    let mut sh = Shelf::new(newest, 99, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
+    sh.items.push(Item { id: item, added: 99, kind: ItemKind::Url { url: "https://e.org/newest".into(), title: None, icon: None } });
+    s.shelves.push(sh);
+    let (_, gone) = s.close_preserving(newest, false, 100, &older_ids).unwrap();
+    assert!(gone.is_empty());
+    assert_eq!(s.closed.len(), model::CLOSED_KEEP + 1);
+    assert!(s.closed.iter().any(|c| c.shelf.id == newest), "newly closed shelf must survive");
+
+    // Once reservations clear (`older_ids[0]` unprotected), `trim_closed_preserving` trims back to CLOSED_KEEP.
+    let trimmed = s.trim_closed_preserving(&older_ids[1..]);
+    assert_eq!(trimmed, vec![older_ids[0]]);
+    assert_eq!(s.closed.len(), model::CLOSED_KEEP);
+    assert!(s.closed.iter().any(|c| c.shelf.id == newest));
+}
+
+#[test]
+fn stash_session_save_and_scan_guards_reject_stale_completions() {
+    // 1) Stale load completion from session 1 is rejected after stop/restart to session 2.
+    let mut rt = Stash { running: true, session_id: 2, ..Default::default() };
+    assert!(!can_apply_loaded_state(&rt, 1));
+    assert!(can_apply_loaded_state(&rt, 2));
+    rt.running = false;
+    assert!(!can_apply_loaded_state(&rt, 2));
+
+    // 2) Stale save error/success from previous session or save token never clobbers newer save state.
+    let cleanup_old = vec![(PathBuf::from("/tmp/stash/9"), Vec::new(), true)];
+    let cleanup_new = vec![(PathBuf::from("/tmp/stash/10"), Vec::new(), true)];
+    let mut rt = Stash {
+        running: true,
+        session_id: 10,
+        saving: true,
+        active_save: Some((10, 42)),
+        in_flight_cleanups: cleanup_new.clone(),
+        ..Default::default()
+    };
+
+    let (cont, retry, trimmed) = finish_save_completion(&mut rt, 9, 41, Err((anyhow::anyhow!("stale stop"), cleanup_old)));
+    assert!((cont, retry) == (false, false) && trimmed.is_empty());
+    assert!(rt.saving);
+    assert_eq!(rt.in_flight_cleanups, cleanup_new);
+    assert!(!rt.dirty);
+    assert!(rt.pending_cleanups.is_empty());
+
+    let (cont, retry, _) = finish_save_completion(&mut rt, 10, 42, Err((anyhow::anyhow!("io"), cleanup_new.clone())));
+    assert!((cont, retry) == (true, true));
+    assert!(!rt.saving && rt.dirty && rt.active_save.is_none());
+    assert_eq!(rt.pending_cleanups, cleanup_new);
+
+    // 3) Cache scans require running + loaded + matching session + latest scan_seq.
+    let mut rt = Stash {
+        running: true,
+        session_id: 3,
+        loaded: false,
+        last_scan_seq: 5,
+        ..Default::default()
+    };
+    assert!(!is_current_cache_scan(&rt, 3, 5), "unloaded session must reject cache eviction");
+
+    rt.loaded = true;
+    assert!(!is_current_cache_scan(&rt, 2, 5), "stale session rejected");
+    assert!(!apply_cache_scan_over_limit(&mut rt, 3, 4, None), "older scan cannot clobber newer scan");
+    assert!(apply_cache_scan_over_limit(&mut rt, 3, 5, Some(1234)));
+    assert_eq!(rt.over_limit, Some(1234));
+    // Older below-limit scan completing after newer scan leaves `over_limit` intact.
+    assert!(!apply_cache_scan_over_limit(&mut rt, 3, 4, None));
+    assert_eq!(rt.over_limit, Some(1234));
+}

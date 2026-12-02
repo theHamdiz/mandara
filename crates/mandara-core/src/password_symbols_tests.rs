@@ -248,10 +248,15 @@ fn shape_to_dot_morph_holds_morphs_smoothly_and_snaps_under_reduced_motion() {
 
     // Zero-twist resampled rings stay well-formed across morph progress.
     for s in Symbol::NON_CIRCLE {
+        let mid_pts: Vec<_> = morph_points(s, Symbol::Circle, 0.5).collect();
+        assert_eq!(mid_pts.len(), MORPH_VERTS);
+        assert!(mid_pts.iter().all(|&(x, y)| x.is_finite() && y.is_finite() && (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)));
         let mid_path = morph_skia_path(s, 0.5).expect("morphed path");
         let b = mid_path.bounds();
         assert!(b.width() > 0.5 && b.height() > 0.5, "{s:?}: {b:?}");
         let end_path = morph_skia_path(s, 1.0).expect("circle end");
         assert!(end_path.bounds().width() > 0.9);
     }
+    assert_eq!(morph_window(Duration::ZERO), POP);
+    assert_eq!(morph_window(hold), hold + MORPH);
 }
