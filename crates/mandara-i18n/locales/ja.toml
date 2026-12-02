@@ -11426,3 +11426,7 @@
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} 待機中"
 "Awaiting PR" = "PR 待ち"
+"Escape key" = "Escape キー"
+"Keep toolbar" = "ツールバーを残す"
+"Leave snipping and keep the toolbar" = "切り取りを抜けてツールバーを残す"
+"What pressing Esc during snipping does" = "切り取り中に Esc を押したときの動作"

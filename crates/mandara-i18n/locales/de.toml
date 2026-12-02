@@ -11423,3 +11423,7 @@
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} wartet"
 "Awaiting PR" = "Wartet auf PR"
+"Escape key" = "Escape-Taste"
+"Keep toolbar" = "Leiste behalten"
+"Leave snipping and keep the toolbar" = "Ausschneiden verlassen, Leiste behalten"
+"What pressing Esc during snipping does" = "Was Esc beim Ausschneiden bewirkt"

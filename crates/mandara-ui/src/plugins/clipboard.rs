@@ -69,7 +69,10 @@ const CONFIRM_WINDOW: Duration = Duration::from_secs(3);
 /// Longest side of a decoded preview, in physical pixels.
 const MAX_THUMB_PX: f32 = 256.0;
 /// Upper bound on decoded preview bytes held at once (LRU beyond it).
-const THUMB_BUDGET_BYTES: usize = 1024 * 1024;
+const THUMB_BUDGET_BYTES: usize = 768 * 1024;
+/// Decoder safety limits for legacy un-cached images.
+const DECODE_MAX_DIM: u32 = 16_000;
+const DECODE_MAX_ALLOC: u64 = 256 * 1024 * 1024;
 /// Completed previews waiting for the UI; decoding pauses at this capacity.
 const DECODE_RESULTS_QUEUED: usize = 1;
 /// Previews are dropped this long after the panel closes (after its close
@@ -317,9 +320,8 @@ struct Ui {
     /// The entry whose collection picker is open.
     picker: Option<u64>,
     naming: Option<Naming>,
+    /// Cached search index.
     search: Option<SearchCache>,
-    /// Newest entry the bar chip has pre-decoded for.
-    newest: Option<u64>,
     /// Pending "drop previews after close" timer (dropping it cancels).
     drop_after_close: Option<Task<()>>,
     /// Views to re-render when a thumbnail lands.
@@ -525,11 +527,20 @@ fn thumb_px(scale: f32) -> (u32, u32) {
     ((w * k).round().max(1.0) as u32, (h * k).round().max(1.0) as u32)
 }
 
-/// Decodes `path` cropped to fill `w × h` physical pixels, as BGRA.
+/// Decodes `path` cropped to fill `w × h` physical pixels, as BGRA, from
+/// the pre-scaled disk thumbnail whenever available so full screenshots
+/// aren't re-decoded when reopening the panel.
 fn decode_thumb(path: PathBuf, w: u32, h: u32) -> Option<Arc<RenderImage>> {
+    let source = mandara_services::clipboard::ensure_disk_thumb(&path).unwrap_or(path);
     // The retained header precedes transient decoder storage on this worker.
     let rendered = super::render_image::PreparedImage::new();
-    let picture = image::open(&path).ok()?;
+    let mut reader = image::ImageReader::open(&source).ok()?.with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(DECODE_MAX_DIM);
+    limits.max_image_height = Some(DECODE_MAX_DIM);
+    limits.max_alloc = Some(DECODE_MAX_ALLOC);
+    reader.limits(limits);
+    let picture = reader.decode().ok()?;
     let rgba = picture.resize_to_fill(w, h, image::imageops::FilterType::Triangle).into_rgba8();
     drop(picture);
     Some(rendered.finish(rgba))
@@ -624,7 +635,7 @@ fn follow_panel(ui: &Shared, open: bool, cx: &mut App) {
         u.drop_after_close = None;
         return;
     }
-    if u.thumbs.is_empty() && u.rows.is_empty() && u.page == 0 || u.drop_after_close.is_some() {
+    if (u.thumbs.is_empty() && u.rows.is_empty() && u.search.is_none() && u.page == 0) || u.drop_after_close.is_some() {
         return;
     }
     let weak = Rc::downgrade(ui);
@@ -950,19 +961,6 @@ fn layout<'a>(ui: &Shared, entries: &'a Arc<Vec<ClipEntry>>, collections: &[Clip
     Layout { listing, pages, page }
 }
 
-/// Derives the rows on screen and starts decoding their thumbnails.
-fn refresh(ui: &Shared, look: &Look, query: &str, window: &mut Window, cx: &mut App) {
-    let entries = hub(cx).read(cx).clipboard.entries.clone();
-    let listing = {
-        let state = &hub(cx).read(cx).clipboard;
-        layout(ui, &entries, &state.collections, look, query)
-    };
-    let pending = sync_cache(ui, &entries, listing.shown(), look.preview_lines, |image| cx.drop_image(image, Some(window)));
-    if !pending.is_empty() {
-        decode_thumbs(ui, pending, window.scale_factor(), cx);
-    }
-}
-
 impl View {
     fn render(&self, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
         let ui = &self.ui;
@@ -1243,25 +1241,10 @@ fn entry_arg(a: &mandara_plugins::Args, i: usize) -> Result<u64, String> {
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Clipboard"), tk("Clipboard history sorted by kind, with collections"), Some(Zone::Right)), |window, cx, panel_cx| {
         let ui = Shared::default();
-        let bar_ui = ui.clone();
-        let bar = domain_view(Domains::CLIPBOARD,
+        let bar = domain_view(
+            Domains::CLIPBOARD,
             None,
-            move |palette, window, cx| {
-                // Warm the first page's previews when something new is
-                // copied, so the panel usually opens with them decoded.
-                let newest = hub(cx).read(cx).clipboard.entries.first().map(|e| e.id);
-                let warm = {
-                    let mut u = bar_ui.borrow_mut();
-                    let changed = u.newest != newest;
-                    u.newest = newest;
-                    changed && u.page == 0 && u.filter == Filter::All
-                };
-                if warm {
-                    let look = Look::of(&crate::state::config(cx).read(cx).get().clipboard);
-                    refresh(&bar_ui, &look, "", window, cx);
-                }
-                div().flex().items_center().child(icon("clipboard", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface)).into_any_element()
-            },
+            move |palette, _, _| div().flex().items_center().child(icon("clipboard", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface)).into_any_element(),
             window,
             cx,
         );

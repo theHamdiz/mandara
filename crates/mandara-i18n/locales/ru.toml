@@ -11424,3 +11424,7 @@
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} ожидание"
 "Awaiting PR" = "Ожидает PR"
+"Escape key" = "Клавиша Escape"
+"Keep toolbar" = "Оставить панель"
+"Leave snipping and keep the toolbar" = "Выйти из выделения, оставить панель"
+"What pressing Esc during snipping does" = "Действие при нажатии Esc во время выделения"

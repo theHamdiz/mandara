@@ -84,6 +84,28 @@ struct Slot {
     hovered: bool,
 }
 
+/// Minimum initial wait when `panels.leave_delay_ms == 0` so the spawned
+/// leave task always yields out of `on_hover` before touching `ShellView`.
+const LEAVE_ZERO_YIELD: Duration = Duration::from_millis(1);
+/// Minimum pause between re-checks while the pointer stays inside its
+/// container (prevents a busy loop when `leave_delay` is zero).
+const LEAVE_POLL_FLOOR: Duration = Duration::from_millis(50);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeaveState {
+    StillInside,
+    Left,
+    Abort,
+}
+
+fn leave_initial_wait(delay: Duration) -> Duration {
+    delay.max(LEAVE_ZERO_YIELD)
+}
+
+fn leave_recheck_wait(delay: Duration) -> Duration {
+    delay.max(LEAVE_POLL_FLOOR)
+}
+
 pub struct ShellView {
     config: Entity<ConfigStore>,
     shell: Entity<ShellState>,
@@ -150,8 +172,10 @@ pub struct ShellView {
     landed: Option<(String, String)>,
     sidebar: SpringValue<f32>,
     leave_task: Option<Task<()>>,
-    /// Where the sidebar was drawn this frame, if it was.
+    /// Where the sidebar and its floating edge gap were drawn this frame,
+    /// if they were.
     sidebar_bounds: Option<Bounds<Pixels>>,
+    sidebar_gap_bounds: Option<Bounds<Pixels>>,
     /// Where the open panel's corner tab and the bridge from its chip were
     /// drawn this frame, if they were: part of the panel for leaving it.
     panel_tab_rect: Option<crate::dismiss::Rect>,
@@ -555,6 +579,7 @@ impl ShellView {
             sidebar: SpringValue::new(0.0, SIDEBAR_SPRING),
             leave_task: None,
             sidebar_bounds: None,
+            sidebar_gap_bounds: None,
             panel_tab_rect: None,
             panel_bridge_rect: None,
             edge_task: None,
@@ -1213,12 +1238,21 @@ impl ShellView {
         // sidebar closes (`panels.leave_delay_ms`).
         let delay = crate::state::config(cx).read(cx).snapshot().panels.leave_delay();
         self.leave_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let mut wait = leave_initial_wait(delay);
             loop {
-                cx.background_executor().timer(delay).await;
-                match this.update_in(cx, |this, window, _| this.pointer_on_panel(window)) {
-                    Ok(true) => continue,
-                    Ok(false) => break,
-                    Err(_) => return,
+                cx.background_executor().timer(wait).await;
+                match this.update_in(cx, |this, window, _| {
+                    if !this.panel_visible || this.panel_committed {
+                        LeaveState::Abort
+                    } else if this.pointer_on_panel(window) {
+                        LeaveState::StillInside
+                    } else {
+                        LeaveState::Left
+                    }
+                }) {
+                    Ok(LeaveState::StillInside) => wait = leave_recheck_wait(delay),
+                    Ok(LeaveState::Left) => break,
+                    Ok(LeaveState::Abort) | Err(_) => return,
                 }
             }
             let _ = this.update(cx, |this, cx| {
@@ -1242,12 +1276,21 @@ impl ShellView {
     fn schedule_sidebar_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let delay = crate::state::config(cx).read(cx).snapshot().panels.leave_delay();
         self.leave_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let mut wait = leave_initial_wait(delay);
             loop {
-                cx.background_executor().timer(delay).await;
-                match this.update_in(cx, |this, window, _| this.pointer_on_sidebar(window)) {
-                    Ok(true) => continue,
-                    Ok(false) => break,
-                    Err(_) => return,
+                cx.background_executor().timer(wait).await;
+                match this.update_in(cx, |this, window, cx| {
+                    if this.shell.read(cx).sidebar_open || crate::state::config(cx).read(cx).get().sidebar.pinned() {
+                        LeaveState::Abort
+                    } else if this.pointer_on_sidebar(window) {
+                        LeaveState::StillInside
+                    } else {
+                        LeaveState::Left
+                    }
+                }) {
+                    Ok(LeaveState::StillInside) => wait = leave_recheck_wait(delay),
+                    Ok(LeaveState::Left) => break,
+                    Ok(LeaveState::Abort) | Err(_) => return,
                 }
             }
             let _ = this.update(cx, |this, cx| {
@@ -1258,7 +1301,11 @@ impl ShellView {
     }
 
     fn pointer_on_sidebar(&self, window: &Window) -> bool {
-        window.is_window_hovered() && self.sidebar_bounds.is_some_and(|b| b.contains(&window.mouse_position()))
+        if !window.is_window_hovered() {
+            return false;
+        }
+        let pos = window.mouse_position();
+        self.sidebar_bounds.is_some_and(|b| b.contains(&pos)) || self.sidebar_gap_bounds.is_some_and(|b| b.contains(&pos))
     }
 
     /// Whether the pointer is on the open panel, its corner tab or the
@@ -1613,6 +1660,7 @@ impl Render for ShellView {
         });
 
         self.sidebar_bounds = None;
+        self.sidebar_gap_bounds = None;
         self.panel_tab_rect = None;
         let mut root = div()
             .id("mandara-shell")
@@ -2617,6 +2665,7 @@ impl Render for ShellView {
         if sidebar_p > HIDDEN_EPSILON && side_inset > 0.0 && !bar_on_sidebar_edge {
             let gap_x = if sidebar_right { (sidebar_x + sidebar_w).max(0.0) } else { 0.0 };
             let gap_w = if sidebar_right { (self.surface.0 - gap_x).max(0.0) } else { sidebar_x.max(0.0) };
+            self.sidebar_gap_bounds = Some(Bounds::new(point(px(gap_x), px(side_top)), size(px(gap_w), px(side_h))));
             root = root.child(
                 div()
                     .id("sidebar-edge-gap")
@@ -3097,5 +3146,14 @@ mod tests {
         let (s, custom) = spring_for(PANEL_SPRING, &o);
         assert!(custom);
         assert_eq!((s.stiffness, s.damping), (500.0, 30.0));
+    }
+
+    #[test]
+    fn zero_leave_delay_never_busy_loops() {
+        assert!(!leave_initial_wait(Duration::ZERO).is_zero(), "zero leave_delay still yields once out of on_hover");
+        assert!(leave_recheck_wait(Duration::ZERO) >= LEAVE_POLL_FLOOR, "zero leave_delay rechecks at a bounded cadence");
+        let slow = Duration::from_millis(250);
+        assert_eq!(leave_initial_wait(slow), slow);
+        assert_eq!(leave_recheck_wait(slow), slow);
     }
 }

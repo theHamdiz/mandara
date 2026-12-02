@@ -2483,6 +2483,7 @@ Epistles I.2
 Erase
 Esc
 Esc cancels and releases the agent
+Escape key
 Essays I.39
 Essays in Idleness 98
 Essentials
@@ -3861,6 +3862,7 @@ Keep these display settings? Reverting in {seconds} s
 Keep this shortcut value on one line without a comment.
 Keep ticked tasks
 Keep ties of kinship
+Keep toolbar
 Keep up to {count} communities
 Keep windows clear of the dock
 Keep your tongue
@@ -3973,6 +3975,7 @@ Leave a faint copy of the lines over the wallpaper afterwards
 Leave empty for the toplist, e.g. "nature 4k"
 Leave empty to follow the desktop's icon theme
 Leave it
+Leave snipping and keep the toolbar
 Leave snipping and keep the toolbar · Esc
 Leave the edge free
 Leave undone whatever you hesitate to do.
@@ -9316,6 +9319,7 @@ What keeps from it
 What one unit of your currency buys (fetched twice a day once you switch it on)
 What opens when you right-click the bar between and around its items
 What plays: station, title, format, buffer, volume
+What pressing Esc during snipping does
 What scripts can show
 What the Overview hot corner and compositor overview toggle open. Workspace modes need MangoWM 0.19+
 What the Sketch transition draws its lines in

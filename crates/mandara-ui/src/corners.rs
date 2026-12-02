@@ -358,6 +358,7 @@ pub fn run(action: CornerAction, command: &str, cx: &mut App) {
         CornerAction::Notifications => shell.update(cx, |s, cx| s.toggle_panel(crate::plugins::notifications::ID, cx)),
         CornerAction::Lock => request_lock(crate::lock::lock_now),
         CornerAction::Overview => {
+            mandara_core::shake::reset_all();
             let Some(backend) = crate::hub::hub(cx).read(cx).compositor.clone() else { return };
             let mango_style = crate::state::config(cx).read(cx).snapshot().compositor.mango_overview.style;
             if let Some((cmd, args)) = overview_dispatch(backend.kind(), mango_style) {

@@ -2162,7 +2162,13 @@ impl LauncherView {
         cx.spawn(async move |this, cx| {
             let made = cx.background_executor().spawn({
                 let src = src.clone();
-                async move { crate::wallpaper::thumbnail(&src).ok() }
+                async move {
+                    if mandara_services::clipboard::is_stored_image(&src) {
+                        mandara_services::clipboard::ensure_disk_thumb(&src)
+                    } else {
+                        crate::wallpaper::thumbnail(&src).ok()
+                    }
+                }
             });
             let made = made.await;
             let _ = this.update(cx, |this, cx| {

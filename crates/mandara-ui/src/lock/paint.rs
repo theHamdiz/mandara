@@ -236,6 +236,9 @@ pub struct TextPainter {
     /// Families for characters the requested family lacks (Arabic in Inter),
     /// best first; see [`crate::fonts::fallback_chain`].
     fallbacks: Vec<String>,
+    /// Last `(language, arabic)` applied to [`Self::fallbacks`] so repeat calls
+    /// are O(1) without rescanning `fontdb`.
+    arabic_key: Option<(mandara_i18n::Lang, String)>,
 }
 
 /// The `wght` variation axis.
@@ -257,8 +260,10 @@ impl TextPainter {
             fonts.db().faces().filter_map(|face| face.families.first().map(|(name, _)| name.clone())).collect();
         installed.sort_unstable();
         installed.dedup();
-        let fallbacks = crate::fonts::language_chain(mandara_i18n::language(), &mandara_config::TypographyConfig::default().arabic_font, &installed);
-        Self { fonts, glyphs: SwashCache::new(), shaped: HashMap::new(), fallbacks }
+        let lang = mandara_i18n::language();
+        let arabic = mandara_config::TypographyConfig::default().arabic_font;
+        let fallbacks = crate::fonts::language_chain(lang, &arabic, &installed);
+        Self { fonts, glyphs: SwashCache::new(), shaped: HashMap::new(), fallbacks, arabic_key: Some((lang, arabic)) }
     }
 
     /// Frees the cached glyph bitmaps (the shaped text stays). For painters
@@ -271,11 +276,16 @@ impl TextPainter {
     /// Puts `arabic` (the configured Arabic family) first in the Arabic part
     /// of the fallback chain, for the current interface language.
     pub fn set_arabic_font(&mut self, arabic: &str) {
+        let lang = mandara_i18n::language();
+        if self.arabic_key.as_ref().is_some_and(|(l, a)| *l == lang && a == arabic) {
+            return;
+        }
         let mut installed: Vec<String> =
             self.fonts.db().faces().filter_map(|face| face.families.first().map(|(name, _)| name.clone())).collect();
         installed.sort_unstable();
         installed.dedup();
-        let fallbacks = crate::fonts::language_chain(mandara_i18n::language(), arabic, &installed);
+        let fallbacks = crate::fonts::language_chain(lang, arabic, &installed);
+        self.arabic_key = Some((lang, arabic.to_string()));
         if fallbacks != self.fallbacks {
             self.fallbacks = fallbacks;
             self.shaped.clear();
@@ -324,16 +334,24 @@ impl TextPainter {
     /// ASCII spaces and punctuation join a neighbouring fallback run:
     /// cosmic-text resolves a punctuation-only span's direction on its own,
     /// which would move the ":" of Arabic "مجدول: التبديل" to the line's end.
-    fn script_runs(&mut self, text: &str, primary: Option<cosmic_text::fontdb::ID>) -> Vec<(std::ops::Range<usize>, Option<usize>)> {
+    fn script_runs(&mut self, text: &str, primary: Option<cosmic_text::fontdb::ID>, primary_family: &str) -> Vec<(std::ops::Range<usize>, Option<usize>)> {
         let chain: Vec<Option<cosmic_text::fontdb::ID>> =
             self.fallbacks.clone().iter().map(|family| self.face(family, Weight::NORMAL.0)).collect();
+        let prefer_arabic_fallback = !is_arabic_family(primary_family) && !self.fallbacks.iter().any(|f| f.eq_ignore_ascii_case(primary_family));
         let neutral = |ch: char| ch.is_ascii() && !ch.is_ascii_alphanumeric();
         // Per char: `Err(())` for neutrals (resolved below), else its slot.
         let mut slots: Vec<(usize, char, Result<Option<usize>, ()>)> = Vec::with_capacity(text.len());
         let mut current: Option<usize> = None;
         for (start, ch) in text.char_indices() {
+            let arabic_fallback = if prefer_arabic_fallback && is_arabic_char(ch) {
+                (0..chain.len()).find(|i| chain[*i].is_some_and(|id| self.covers(id, ch)))
+            } else {
+                None
+            };
             let slot = if neutral(ch) {
                 Err(())
+            } else if arabic_fallback.is_some() {
+                Ok(arabic_fallback)
             } else if ch.is_ascii() || primary.is_some_and(|id| self.covers(id, ch)) {
                 Ok(None)
             } else if current.and_then(|i| chain[i]).is_some_and(|id| self.covers(id, ch)) {
@@ -405,7 +423,7 @@ impl TextPainter {
     /// each script run in the first family of the chain that covers it.
     fn shape_buffer(&mut self, text: &str, font: &Font<'_>, width: Option<f32>, line_height: f32, alignment: Option<cosmic_text::Align>) -> Buffer {
         let primary = self.face(font.family, font.weight);
-        let runs = self.script_runs(text, primary);
+        let runs = self.script_runs(text, primary, font.family);
         // Only the fallback families this text reaches: asking a family for
         // its weight loads its faces (all five Arabic families' files for an
         // English clock otherwise).
@@ -517,6 +535,28 @@ fn composite_glyph(data: &mut [u8], (pw, ph): (i32, i32), (x, y, w, h): (i32, i3
             d[3] = (alpha * 255.0 + d[3] as f32 * inv).round().min(255.0) as u8;
         }
     }
+}
+
+/// Whether `ch` belongs to an Arabic script block.
+fn is_arabic_char(ch: char) -> bool {
+    matches!(ch as u32, 0x0600..=0x06FF | 0x0750..=0x077F | 0x0870..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    haystack.as_bytes().windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+fn is_arabic_family(name: &str) -> bool {
+    [
+        "arabic", "naskh", "kufi", "nastaliq", "alexandria", "cairo", "amiri", "scheherazade", "lateef", "harmattan", "tajawal", "almarai", "vazirmatn", "reem", "messiri", "changa", "readex",
+        "mada", "markazi", "geeza", "tahoma", "mirza", "lalezar",
+    ]
+    .iter()
+    .any(|kw| contains_ascii_ignore_case(name, kw))
 }
 
 /// Unicode blocks of scripts whose letters join (Arabic and its
@@ -658,6 +698,24 @@ mod tests {
             } else {
                 assert!(before_max < waw_x && waw_x < after_min, "{text}: expected {before} | و | {after}");
             }
+        }
+    }
+
+    #[test]
+    fn non_arabic_primary_routes_arabic_through_configured_arabic_fallback() {
+        let mut painter = TextPainter::new();
+        let Some(first) = painter.fallbacks.first().cloned() else { return };
+        let arabic_face = painter.face(&first, Weight::NORMAL.0);
+        let text = "Hi العربية";
+        // Even if `primary` happens to carry Arabic glyphs, a non-Arabic
+        // primary family still routes the Arabic span to the configured fallback.
+        let runs = painter.script_runs(text, arabic_face, "JetBrains Mono");
+        let ar_start = text.find('ا').expect("alef");
+        assert!(runs.iter().any(|(range, slot)| range.contains(&ar_start) && *slot == Some(0)), "{runs:?}");
+        if painter.fallbacks.len() >= 2 {
+            let second = painter.fallbacks[1].clone();
+            painter.set_arabic_font(&second);
+            assert_eq!(painter.fallbacks.first().map(String::as_str), Some(second.as_str()));
         }
     }
 }

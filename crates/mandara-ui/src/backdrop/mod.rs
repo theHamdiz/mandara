@@ -1806,7 +1806,7 @@ impl Renderer {
         if scene.widgets.items.is_empty() {
             return;
         }
-        let text = self.text.get_or_insert_with(TextPainter::new);
+        let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
         let clock = chrono::Local::now();
         for out in &mut self.outs {
             let Some(geom) = out.geom else { continue };
@@ -2046,9 +2046,9 @@ struct BakeCx<'a> {
 fn text_painter<'a>(text: &'a mut Option<TextPainter>, arabic_font: &mut Option<String>, scene: &Scene) -> &'a mut TextPainter {
     let text = text.get_or_insert_with(TextPainter::new);
     // Arabic text the requested family lacks falls back to the user's
-    // Arabic font first.
+    // Arabic font first (cached inside TextPainter by `(lang, arabic)`).
+    text.set_arabic_font(&scene.fonts.arabic);
     if arabic_font.as_deref() != Some(scene.fonts.arabic.as_str()) {
-        text.set_arabic_font(&scene.fonts.arabic);
         *arabic_font = Some(scene.fonts.arabic.clone());
     }
     text

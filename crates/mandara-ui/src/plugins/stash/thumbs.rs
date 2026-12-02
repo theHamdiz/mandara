@@ -12,13 +12,14 @@ use gpui::RenderImage;
 use super::super::decode_queue::Queue;
 use super::super::render_image::PreparedImage;
 
-/// Decoded pictures kept, bytes (≈ 40 tiles at 2×).
-pub const BUDGET_BYTES: usize = 6 * 1024 * 1024;
+/// Decoded pictures kept, bytes (bounded small to keep shelf overhead minimal).
+pub const BUDGET_BYTES: usize = 2 * 1024 * 1024;
 /// Largest side a picture may have before it is decoded.
 const MAX_DIM: u32 = 16_000;
 /// The most one decode may allocate.
-const MAX_ALLOC: u64 = 512 * 1024 * 1024;
+const MAX_ALLOC: u64 = 256 * 1024 * 1024;
 const RGBA: usize = 4;
+const THUMB_JPEG_QUALITY: u8 = 88;
 
 /// What a thumbnail is: an item's picture at an edge (physical px), or a
 /// fitted preview of `(w, h)` for quick look.
@@ -160,24 +161,100 @@ impl Thumbs {
 }
 
 /// Decodes `path` at `key`'s size: a cover crop for tiles, a fit for quick
-/// look. The retained image header is allocated before the decoder's
-/// buffers, and the full-size image is dropped before the pixels are
-/// swizzled.
+/// look. Reuses a pre-scaled thumbnail in `.thumbs/` so reopening a shelf
+/// never re-decodes full-resolution images; on a miss, writes one off the UI
+/// thread, drops the original immediately and asks glibc to trim.
 pub fn decode(path: &Path, key: Key) -> Option<Arc<RenderImage>> {
-    let prepared = PreparedImage::new();
+    decode_in(path, key, Some(&super::store::thumbs_root()))
+}
+
+fn cache_name(path: &Path, key: Key) -> Option<String> {
+    use std::hash::{Hash as _, Hasher as _};
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    meta.len().hash(&mut h);
+    modified.hash(&mut h);
+    key.w.hash(&mut h);
+    key.h.hash(&mut h);
+    key.cover.hash(&mut h);
+    Some(format!("{}_{:016x}.thumb", key.item, h.finish()))
+}
+
+fn save_thumb_file(dir: &Path, name: &str, rgba: &image::RgbaImage) {
+    use image::ImageEncoder as _;
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    if std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).is_err() {
+        return;
+    }
+    let has_alpha = rgba.pixels().any(|p| p[3] < 255);
+    let mut encoded = Vec::new();
+    let ok = if has_alpha {
+        image::codecs::png::PngEncoder::new(&mut encoded)
+            .write_image(rgba.as_raw(), rgba.width(), rgba.height(), image::ExtendedColorType::Rgba8)
+            .is_ok()
+    } else {
+        let mut rgb = Vec::with_capacity((rgba.width() * rgba.height() * 3) as usize);
+        for p in rgba.pixels() {
+            rgb.extend_from_slice(&[p[0], p[1], p[2]]);
+        }
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, THUMB_JPEG_QUALITY)
+            .encode(&rgb, rgba.width(), rgba.height(), image::ExtendedColorType::Rgb8)
+            .is_ok()
+    };
+    if !ok {
+        return;
+    }
+    let tmp = dir.join(format!(".{name}.tmp"));
+    let dst = dir.join(name);
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)
+        && f.write_all(&encoded).is_ok()
+        && f.flush().is_ok()
+    {
+        let _ = std::fs::rename(&tmp, &dst);
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+fn decode_bounded(path: &Path) -> Option<image::DynamicImage> {
     let mut reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_DIM);
     limits.max_image_height = Some(MAX_DIM);
     limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
-    let picture = reader.decode().ok()?;
+    reader.decode().ok()
+}
+
+pub(crate) fn decode_in(path: &Path, key: Key, thumb_dir: Option<&Path>) -> Option<Arc<RenderImage>> {
+    let prepared = PreparedImage::new();
+    let thumb_name = thumb_dir.and_then(|_| cache_name(path, key));
+    if let (Some(dir), Some(name)) = (thumb_dir, thumb_name.as_deref()) {
+        let cached = dir.join(name);
+        if cached.is_file()
+            && let Some(pic) = decode_bounded(&cached)
+        {
+            return Some(prepared.finish(pic.into_rgba8()));
+        }
+    }
+    let picture = decode_bounded(path)?;
     let rgba = if key.cover {
         picture.resize_to_fill(key.w.max(1), key.h.max(1), image::imageops::FilterType::Triangle).into_rgba8()
     } else {
         picture.resize(key.w.max(1), key.h.max(1), image::imageops::FilterType::Triangle).into_rgba8()
     };
     drop(picture);
+    if let (Some(dir), Some(name)) = (thumb_dir, thumb_name.as_deref()) {
+        save_thumb_file(dir, name, &rgba);
+    }
+    mandara_services::memory::request_trim();
     Some(prepared.finish(rgba))
 }
 
@@ -217,12 +294,19 @@ mod tests {
     #[test]
     fn decodes_at_the_size_asked() {
         let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("thumbs");
         let path = dir.path().join("big.png");
         image::RgbaImage::from_pixel(640, 320, image::Rgba([10, 20, 30, 255])).save(&path).unwrap();
-        let cover = decode(&path, Key { item: 1, w: 96, h: 96, cover: true }).unwrap();
+        let key = Key { item: 1, w: 96, h: 96, cover: true };
+        let cover = decode_in(&path, key, Some(&cache)).unwrap();
         assert_eq!((cover.size(0).width.0, cover.size(0).height.0), (96, 96));
-        let fit = decode(&path, Key { item: 1, w: 200, h: 200, cover: false }).unwrap();
+        let cached: Vec<_> = std::fs::read_dir(&cache).unwrap().flatten().collect();
+        assert_eq!(cached.len(), 1, "pre-scaled thumbnail was written to disk");
+        // Subsequent decode hits the tiny cached thumbnail without touching the full image bytes.
+        let again = decode_in(&path, key, Some(&cache)).unwrap();
+        assert_eq!((again.size(0).width.0, again.size(0).height.0), (96, 96));
+        let fit = decode_in(&path, Key { item: 1, w: 200, h: 200, cover: false }, Some(&cache)).unwrap();
         assert_eq!((fit.size(0).width.0, fit.size(0).height.0), (200, 100));
-        assert!(decode(&dir.path().join("missing.png"), Key { item: 1, w: 9, h: 9, cover: true }).is_none());
+        assert!(decode_in(&dir.path().join("missing.png"), key, Some(&cache)).is_none());
     }
 }

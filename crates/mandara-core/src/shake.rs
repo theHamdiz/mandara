@@ -8,16 +8,38 @@
 //! reverse a stroke, a pause longer than `window` starts over, and after a
 //! shake the detector rests for `cooldown` so one gesture fires once.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 /// The process-wide shake level ([`ShakeSensitivity::to_u8`]); `Off` until
 /// the shell sets it (Stash on, shaking not switched off).
 static LEVEL: AtomicU8 = AtomicU8::new(0);
+/// Monotonic reset counter bumped whenever a desktop/overview transition
+/// must clear any in-progress shake stroke on every surface.
+static RESET_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// Sets the shake level every surface detects with.
 pub fn set_level(level: ShakeSensitivity) {
     LEVEL.store(level.to_u8(), Ordering::Relaxed);
+}
+
+/// Clears any in-progress shake stroke across every surface (for example
+/// when toggling a compositor overview / bird's-eye view).
+pub fn reset_all() {
+    RESET_EPOCH.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Monotonic counter incremented by [`reset_all`].
+pub fn reset_epoch() -> u64 {
+    RESET_EPOCH.load(Ordering::Relaxed)
+}
+
+/// Whether pointer motion is allowed to drive the shake detector: strictly
+/// prohibited unless a mouse button is held or an active drag session is in
+/// flight. Bare cursor movement (such as hovering during a desktop overview)
+/// must never trigger Stash.
+pub const fn can_feed_pointer(button_held: bool, drag_active: bool) -> bool {
+    button_held || drag_active
 }
 
 /// The thresholds in force, or `None` while shaking is off.
@@ -373,5 +395,16 @@ mod tests {
             assert_eq!(ShakeSensitivity::from_u8(s.to_u8()), s);
             assert_eq!(ShakeSensitivity::parse(s.id()), Some(s));
         }
+    }
+
+    #[test]
+    fn pointer_guard_blocks_bare_cursor_motion_and_reset_all_bumps_epoch() {
+        assert!(!can_feed_pointer(false, false));
+        assert!(can_feed_pointer(true, false));
+        assert!(can_feed_pointer(false, true));
+        assert!(can_feed_pointer(true, true));
+        let before = reset_epoch();
+        reset_all();
+        assert!(reset_epoch() > before);
     }
 }

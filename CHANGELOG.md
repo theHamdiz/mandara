@@ -6,6 +6,42 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Fix zero panel close-delay freezes, Esc closing the snipping tool, Arabic font syncing, Stash reliability, and Clipboard memory usage.
+
+### Fixed
+
+- **Zero panel close delay no longer freezes the shell.** Setting
+  `panels.leave_delay_ms = 0` in Studio → Bars → Drop-down panels no longer
+  spins the UI thread when the pointer leaves the sidebar or a panel; it yields
+  cleanly until the pointer settles outside, and Wayland pointer-leave events
+  clear element hover state before firing mouse-exit callbacks. (#274)
+- **Esc closes the snipping tool immediately.** Pressing `Esc` (or
+  right-clicking) while snipping now closes the screenshot tool by default
+  instead of leaving the compact idle toolbar behind, which required a click
+  first on Hyprland before `Esc` would close it. The **Pause** button on the
+  snipping toolbar still switches to the idle toolbar, and Studio → Plugins →
+  Screenshot → *Escape key* (`escape = "toolbar"`) brings back the previous
+  behavior. (#275)
+- **Arabic font selection applies across GPUI, lock screen, and Flatpaks.**
+  Changing the Arabic font (such as `Alexandria`) updates GPUI font fallbacks
+  and live windows immediately, prefers the configured Arabic font over generic
+  system fonts covering Arabic glyphs, applies strong `lang=ar` fontconfig
+  rules without overriding scripture fonts (`Amiri`, `Amiri Quran`,
+  `Scheherazade New`), and syncs fontconfig rules for Flatpak apps.
+- **Stash edge-triggering, single-shelf reliability, and memory.** Stash now
+  triggers only while holding or dragging rather than on bare pointer motion or
+  during overview mode, keeps a single shelf window across restores and menu
+  actions, serializes shelf state off the UI thread, caches decoded thumbnails
+  on disk, and releases transient caches when minimized or closed.
+
+### Improved
+
+- **Lower Clipboard memory usage.** Large copied text entries spill to disk
+  rather than staying resident, clipboard thumbnails are pre-scaled once on
+  disk and shared with the Launcher instead of warmed eagerly by the bar, pipe
+  reads are bounded by the configured MIME size limits, and freed allocations
+  are returned promptly after trimming or closing.
+
 ## 0.45.0 — 2026-12-01
 
 Connect and disconnect your VPNs right from the bar's Network panel.

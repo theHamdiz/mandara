@@ -196,10 +196,10 @@ pub fn stop(cx: &mut App) {
         return;
     }
     mandara_core::shake::set_level(mandara_core::shake::ShakeSensitivity::Off);
-    let (windows, json) = e.update(cx, |s, _| {
-        let json = s.loaded.then(|| serde_json::to_string(&s.state).ok()).flatten();
+    let (windows, state) = e.update(cx, |s, _| {
+        let state = s.loaded.then(|| s.state.clone());
         let windows: Vec<_> = s.windows.drain().map(|(_, w)| w).collect();
-        (windows, json)
+        (windows, state)
     });
     cx.defer(move |cx| {
         for w in windows {
@@ -217,15 +217,22 @@ pub fn stop(cx: &mut App) {
     for image in images {
         cx.drop_image(image, None);
     }
-    if let Some(json) = json {
+    if let Some(state) = state {
         cx.background_executor()
             .spawn(async move {
-                if let Err(e) = store::save(&json) {
-                    tracing::warn!("stash: saving: {e:#}");
+                match serde_json::to_string(&state) {
+                    Ok(json) => {
+                        if let Err(e) = store::save(&json) {
+                            tracing::warn!("stash: saving: {e:#}");
+                        }
+                    }
+                    Err(e) => tracing::warn!("stash: serializing: {e:#}"),
                 }
                 mandara_services::memory::request_trim();
             })
             .detach();
+    } else {
+        mandara_services::memory::request_trim();
     }
 }
 
@@ -297,16 +304,19 @@ fn change<R>(cx: &mut App, f: impl FnOnce(&mut Stash, &mut Context<Stash>) -> R)
 /// right after it (one write in flight).
 fn save_soon(cx: &mut App) {
     let Some(e) = entity_ref(cx) else { return };
-    let json = e.update(cx, |s, _| {
+    let state = e.update(cx, |s, _| {
         if s.saving || !s.dirty {
             return None;
         }
         s.saving = true;
         s.dirty = false;
-        serde_json::to_string(&s.state).ok()
+        Some(s.state.clone())
     });
-    let Some(json) = json else { return };
-    let task = cx.background_executor().spawn(async move { store::save(&json) });
+    let Some(state) = state else { return };
+    let task = cx.background_executor().spawn(async move {
+        let json = serde_json::to_string(&state)?;
+        store::save(&json)
+    });
     cx.spawn(async move |cx| {
         if let Err(err) = task.await {
             tracing::warn!("stash: saving: {err:#}");
@@ -321,18 +331,24 @@ fn save_soon(cx: &mut App) {
     .detach();
 }
 
-/// Opens windows for shown shelves and closes the others'.
+/// Opens a window for the single active shown shelf and closes any extras.
 fn reconcile(cx: &mut App) {
     let Some(e) = entity_ref(cx) else { return };
-    let (open, close): (Vec<u64>, Vec<WindowHandle<shelf::ShelfWindow>>) = e.update(cx, |s, _| {
+    let (open, close): (Option<u64>, Vec<WindowHandle<shelf::ShelfWindow>>) = e.update(cx, |s, _| {
+        let primary_open = s.state.shelves.iter().rev().find(|sh| !sh.minimized).map(|sh| sh.id);
+        for sh in &mut s.state.shelves {
+            if Some(sh.id) != primary_open {
+                sh.minimized = true;
+            }
+        }
         let alive: Vec<u64> = s.windows.keys().copied().collect();
         let mut close = Vec::new();
         for id in alive {
-            if !s.state.shelf(id).is_some_and(|sh| !sh.minimized) {
+            if Some(id) != primary_open {
                 close.extend(s.windows.remove(&id));
             }
         }
-        let open = s.state.shelves.iter().filter(|sh| !sh.minimized && !s.windows.contains_key(&sh.id)).map(|sh| sh.id).collect();
+        let open = primary_open.filter(|id| !s.windows.contains_key(id));
         (open, close)
     });
     // Deferred: a shelf's own button (minimize, close) closes its window.
@@ -343,12 +359,12 @@ fn reconcile(cx: &mut App) {
             }
         });
     }
-    for id in open {
-        if let Some(handle) = shelf::open(id, cx) {
-            e.update(cx, |s, _| {
-                s.windows.insert(id, handle);
-            });
-        }
+    if let Some(id) = open
+        && let Some(handle) = shelf::open(id, cx)
+    {
+        e.update(cx, |s, _| {
+            s.windows.insert(id, handle);
+        });
     }
 }
 
@@ -364,8 +380,9 @@ fn reopen(id: u64, cx: &mut App) {
     reconcile(cx);
 }
 
-/// Creates a shelf centred on `at` (output-local) of `output` (the focused
-/// one when `None`), or in the middle.
+/// Opens the single shelf centred on `at` (output-local) of `output` (the
+/// focused one when `None`), or in the middle. When a shelf already exists,
+/// it is un-minimized and moved there instead of spawning a second window.
 pub fn new_shelf(output: Option<String>, at: Option<(f32, f32)>, origin: Origin, cx: &mut App) -> Option<u64> {
     let s = settings(cx);
     let output = output.or_else(|| crate::outputs::focused_monitor(cx)).or_else(|| outputs(cx).first().map(|o| o.name.clone()));
@@ -377,12 +394,36 @@ pub fn new_shelf(output: Option<String>, at: Option<(f32, f32)>, origin: Origin,
         (_, None) => ((ow - w) / 2.0, (oh - h) / 2.0),
     };
     let view = s.default_view;
-    change(cx, move |st, _| {
+    let out_for_move = output.clone();
+    let result = change(cx, move |st, _| {
+        if let Some(existing_id) = st.state.latest() {
+            let moved_output = st.state.shelf(existing_id).is_some_and(|sh| out_for_move != sh.output);
+            if let Some(sh) = st.state.shelf_mut(existing_id) {
+                sh.minimized = false;
+                sh.output = out_for_move;
+                (sh.x, sh.y, sh.w, sh.h) = (x, y, w, h);
+            }
+            let ui = st.ui.entry(existing_id).or_default();
+            ui.opened = Some(Instant::now());
+            ui.origin = Some(origin);
+            ui.menu = None;
+            ui.shelf_menu = false;
+            ui.retract = None;
+            let handle = (!moved_output).then(|| st.windows.get(&existing_id).cloned()).flatten();
+            return (existing_id, moved_output, handle);
+        }
         let id = st.state.take_id();
         st.state.shelves.push(Shelf::new(id, now_secs(), output, (x, y), (w, h), view));
         st.ui.insert(id, ShelfUi { opened: Some(Instant::now()), origin: Some(origin), ..ShelfUi::default() });
-        id
-    })
+        (id, false, None)
+    })?;
+    let (id, moved_output, handle) = result;
+    if moved_output {
+        reopen(id, cx);
+    } else if let Some(handle) = handle {
+        let _ = handle.update(cx, |win, window, cx| win.relocate((x, y, w, h), window, cx));
+    }
+    Some(id)
 }
 
 /// Space kept between a shelf and the screen edge it springs from or snaps to.
@@ -567,7 +608,7 @@ fn note(shelf: u64, text: String, cx: &mut App) {
     }
 }
 
-/// Removes items (their stash files too).
+/// Removes items (their stash files and cached thumbnails too).
 pub fn remove_items(shelf: u64, ids: &[u64], cx: &mut App) {
     let ids = ids.to_vec();
     let mut images = Vec::new();
@@ -595,9 +636,17 @@ pub fn remove_items(shelf: u64, ids: &[u64], cx: &mut App) {
     for image in images {
         cx.drop_image(image, None);
     }
-    if !blobs.is_empty() {
+    if !blobs.is_empty() || !ids.is_empty() {
         let dir = store::shelf_dir(shelf);
-        cx.background_executor().spawn(async move { blobs.iter().for_each(|b| store::remove_blob(&dir, b)) }).detach();
+        cx.background_executor()
+            .spawn(async move {
+                blobs.iter().for_each(|b| store::remove_blob(&dir, b));
+                ids.iter().for_each(|id| store::remove_item_thumbs(*id));
+                mandara_services::memory::request_trim();
+            })
+            .detach();
+    } else {
+        mandara_services::memory::request_trim();
     }
 }
 
@@ -620,19 +669,34 @@ pub fn clear(shelf: u64, centres: Vec<(f32, f32)>, cx: &mut App) {
 pub fn close(shelf: u64, empty: bool, cx: &mut App) {
     release_icons(shelf, cx);
     let mut images = Vec::new();
-    let gone = change(cx, |s, _| {
+    let (gone, gone_items, live_items): (Vec<u64>, Vec<u64>, Option<std::collections::HashSet<u64>>) = change(cx, |s, _| {
         s.thumbs.release_shelf(shelf, |i| images.push(i));
         s.ui.remove(&shelf);
-        s.state.close(shelf, empty, now_secs()).map(|(_, gone)| gone).unwrap_or_default()
+        let gone_ids = if empty { s.state.shelf(shelf).map(|sh| sh.items.iter().map(|i| i.id).collect()).unwrap_or_default() } else { Vec::new() };
+        let gone = s.state.close(shelf, empty, now_secs()).map(|(_, gone)| gone).unwrap_or_default();
+        s.icons.retain(|id, _| s.state.shelves.iter().any(|sh| sh.items.iter().any(|i| i.id == *id)));
+        s.icons.shrink_to_fit();
+        let live_items = (!gone.is_empty()).then(|| s.state.shelves.iter().chain(s.state.closed.iter().map(|c| &c.shelf)).flat_map(|sh| sh.items.iter().map(|i| i.id)).collect());
+        (gone, gone_ids, live_items)
     })
     .unwrap_or_default();
     for image in images {
         cx.drop_image(image, None);
     }
-    if !gone.is_empty() {
-        cx.background_executor().spawn(async move { gone.iter().for_each(|id| store::remove_shelf_dir(*id)) }).detach();
+    if !gone.is_empty() || !gone_items.is_empty() {
+        cx.background_executor()
+            .spawn(async move {
+                gone.iter().for_each(|id| store::remove_shelf_dir(*id));
+                gone_items.iter().for_each(|id| store::remove_item_thumbs(*id));
+                if let Some(live) = live_items {
+                    store::purge_stale_thumbs(&live, store::THUMBS_CACHE_MAX_BYTES);
+                }
+                mandara_services::memory::request_trim();
+            })
+            .detach();
+    } else {
+        mandara_services::memory::request_trim();
     }
-    mandara_services::memory::request_trim();
 }
 
 /// The rasterized file-type icons and SVG pictures a shelf drew go (GPUI's
@@ -666,15 +730,21 @@ fn release_icons(shelf: u64, cx: &mut App) {
 pub fn minimize(shelf: u64, cx: &mut App) {
     release_icons(shelf, cx);
     let mut images = Vec::new();
-    let freed = change(cx, |s, _| {
+    let _freed = change(cx, |s, _| {
         if let Some(sh) = s.state.shelf_mut(shelf) {
             sh.minimized = true;
         }
         if let Some(ui) = s.ui.get_mut(&shelf) {
             ui.menu = None;
             ui.shelf_menu = false;
+            ui.selected.clear();
+            ui.selected.shrink_to_fit();
             ui.landing.clear();
             ui.landing.shrink_to_fit();
+        }
+        if s.state.shelves.iter().all(|sh| sh.minimized) {
+            s.icons.clear();
+            s.icons.shrink_to_fit();
         }
         s.thumbs.release_shelf(shelf, |i| images.push(i))
     })
@@ -682,9 +752,7 @@ pub fn minimize(shelf: u64, cx: &mut App) {
     for image in images {
         cx.drop_image(image, None);
     }
-    if freed {
-        mandara_services::memory::request_trim();
-    }
+    mandara_services::memory::request_trim();
 }
 
 /// Shows a minimized shelf again.
@@ -887,6 +955,7 @@ pub(crate) fn kick_thumbs(cx: &mut App) {
             }
             drop(rx);
             task.await;
+            mandara_services::memory::request_trim();
             let Some(e) = weak.upgrade() else { break };
             batch = cx.update(|cx| e.update(cx, |s, _| s.thumbs.queue.finish()));
         }
@@ -899,11 +968,21 @@ pub(crate) fn kick_thumbs(cx: &mut App) {
 fn enforce_cache(cx: &mut App) {
     let Some(e) = entity_ref(cx) else { return };
     let limit = settings(cx).max_cache_bytes();
-    let (open, closed): (Vec<u64>, Vec<(u64, u64)>) = {
+    let (open, closed, open_items, closed_items): (Vec<u64>, Vec<(u64, u64)>, Vec<u64>, Vec<(u64, Vec<u64>)>) = {
         let s = e.read(cx);
-        (s.state.shelves.iter().map(|sh| sh.id).collect(), s.state.closed.iter().map(|c| (c.shelf.id, c.closed)).collect())
+        let open_items = s.state.shelves.iter().flat_map(|sh| sh.items.iter().map(|i| i.id)).collect();
+        let closed_items = s.state.closed.iter().map(|c| (c.shelf.id, c.shelf.items.iter().map(|i| i.id).collect())).collect();
+        (s.state.shelves.iter().map(|sh| sh.id).collect(), s.state.closed.iter().map(|c| (c.shelf.id, c.closed)).collect(), open_items, closed_items)
     };
-    let task = cx.background_executor().spawn(async move { store::enforce_limit(&open, &closed, limit) });
+    let task = cx.background_executor().spawn(async move {
+        let (plan, open_bytes) = store::enforce_limit(&open, &closed, limit);
+        let live_items: std::collections::HashSet<u64> = open_items
+            .into_iter()
+            .chain(closed_items.into_iter().filter(|(id, _)| !plan.evict.contains(id)).flat_map(|(_, ids)| ids))
+            .collect();
+        store::purge_stale_thumbs(&live_items, store::THUMBS_CACHE_MAX_BYTES);
+        (plan, open_bytes)
+    });
     cx.spawn(async move |cx| {
         let (plan, open_bytes) = task.await;
         cx.update(|cx| {
@@ -1097,9 +1176,7 @@ pub fn register(r: &mut PluginRegistry) {
             panel: None,
             sidebar: None,
             on_click: Some(Rc::new(|_, cx| bar_click(cx))),
-            on_secondary_click: Some(Rc::new(|_, cx| {
-                new_shelf(None, None, Origin::Asked, cx);
-            })),
+            on_secondary_click: Some(Rc::new(|_, cx| bar_click(cx))),
         }
     });
     let cmd = |path: &'static str, about: &'static str, f: fn(&mandara_plugins::Args, &mut App) -> Result<serde_json::Value, String>| CommandSpec::new(path, about, f);
@@ -1175,16 +1252,56 @@ pub fn register(r: &mut PluginRegistry) {
                 Some(s) => Some(s.trim_start_matches('#').parse::<u64>().map_err(|e| e.to_string())?),
                 None => None,
             };
-            let back = change(cx, |s, _| {
+            let existing = entity_ref(cx).and_then(|e| e.read(cx).state.latest());
+            let (back, merge) = change(cx, |s, _| {
+                if let Some(primary) = existing {
+                    let at = match id {
+                        Some(cid) => s.state.closed.iter().position(|c| c.shelf.id == cid),
+                        None => s.state.closed.len().checked_sub(1),
+                    };
+                    let Some(at) = at else { return (None, None) };
+                    let mut closed = s.state.closed.remove(at).shelf;
+                    if let Some(sh) = s.state.shelf_mut(primary) {
+                        sh.minimized = false;
+                    }
+                    s.ui.entry(primary).or_default().opened = Some(Instant::now());
+                    let closed_id = closed.id;
+                    let items = std::mem::take(&mut closed.items);
+                    return (Some(primary), Some((closed_id, primary, items)));
+                }
                 let back = s.state.restore(id);
                 if let Some(b) = back {
                     s.ui.insert(b, ShelfUi { opened: Some(Instant::now()), ..ShelfUi::default() });
                 }
-                back
+                (back, None)
             })
-            .flatten()
-            .ok_or_else(|| t("No closed shelf to restore").to_string())?;
-            resolve_icons(None, cx);
+            .unwrap_or((None, None));
+            let back = back.ok_or_else(|| t("No closed shelf to restore").to_string())?;
+            if let Some((closed_id, primary, mut items)) = merge {
+                let task = cx.background_executor().spawn(async move {
+                    let from_dir = store::shelf_dir(closed_id);
+                    let to_dir = store::shelf_dir(primary);
+                    store::move_item_blobs(&from_dir, &to_dir, &mut items);
+                    store::remove_shelf_dir(closed_id);
+                    items
+                });
+                cx.spawn(async move |cx| {
+                    let items = task.await;
+                    cx.update(|cx| {
+                        let ids: Vec<u64> = items.iter().map(|i| i.id).collect();
+                        change(cx, |s, _| {
+                            if let Some(sh) = s.state.shelf_mut(primary) {
+                                sh.items.extend(items);
+                            }
+                        });
+                        resolve_icons(Some(ids), cx);
+                        enforce_cache(cx);
+                    });
+                })
+                .detach();
+            } else {
+                resolve_icons(None, cx);
+            }
             Ok(json!({"shelf": back}))
         })
         .arg(ArgSpec::optional("shelf", ArgKind::String, tk("a closed shelf's id (see `stash list`)")))

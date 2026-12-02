@@ -233,6 +233,7 @@ fn build_screen(demo: bool, deadline: Option<Instant>, minimal: bool) -> LockScr
         Fonts {
             display: mandara_config::TypographyConfig::or(&typography.lock_clock_font, &typography.display_font).to_string(),
             ui: mandara_config::TypographyConfig::or(&typography.lock_font, &typography.ui_font).to_string(),
+            arabic: typography.arabic_font.clone(),
         },
         cfg.general.clock_24h,
         user,
@@ -428,6 +429,7 @@ fn initials(name: &str) -> String {
 pub struct Fonts {
     pub display: String,
     pub ui: String,
+    pub arabic: String,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -532,6 +534,8 @@ impl LockScreen {
         let mut reveal = SpringValue::new(0.0, REVEAL);
         reveal.set_target(1.0);
         let mut flash = SpringValue::new(0.0, SpringConfig::critical(90.0));
+        let mut text = TextPainter::new();
+        text.set_arabic_font(&fonts.arabic);
         flash.set_target(0.0);
         Self {
             demo,
@@ -544,7 +548,7 @@ impl LockScreen {
             look: look::LockLook::default(),
             widgets: Default::default(),
             backgrounds: HashMap::new(),
-            text: TextPainter::new(),
+            text,
             auth,
             password: Zeroizing::new(String::with_capacity(MAX_PASSWORD)),
             typed: Vec::new(),
@@ -1644,7 +1648,7 @@ mod tests {
         let mut s = LockScreen::new(
             demo,
             mandara_theme::engine::default_palette(true),
-            Fonts { display: "Inter".into(), ui: "Inter".into() },
+            Fonts { display: "Inter".into(), ui: "Inter".into(), arabic: "Alexandria".into() },
             true,
             user,
             AuthWorker::new(make),

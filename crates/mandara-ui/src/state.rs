@@ -594,12 +594,13 @@ fn init_language_with_font(cx: &mut App, arabic: fn(&ShellConfig) -> &str) {
     langpacks::install_hooks();
     let store = config(cx);
     let mut last = store.read(cx).get().general.locale;
+    let mut last_arabic = arabic(store.read(cx).get()).to_string();
     let mut last_settings = store.read(cx).get().plugins.settings.clone();
     let mut in_use = langpacks::plugin_languages(store.read(cx).get());
     mandara_i18n::set_language(last.lang());
     // The font fallback chain follows the language (Urdu's Nastaliq, the
     // CJK / Bengali / Devanagari / Telugu faces).
-    crate::fonts::sync_fallbacks(arabic(store.read(cx).get()), cx);
+    crate::fonts::sync_fallbacks(&last_arabic, cx);
     let packs = langpacks::subscribe();
     cx.spawn(async move |cx| {
         while packs.recv().await.is_ok() {
@@ -610,6 +611,7 @@ fn init_language_with_font(cx: &mut App, arabic: fn(&ShellConfig) -> &str) {
     cx.observe(&store, move |store, cx| {
         let current = store.read(cx).get();
         let locale = current.general.locale;
+        let current_arabic = arabic(current);
         // Plugin languages only depend on plugin settings; skip the scan (and
         // its allocation/sort) on unrelated slider steps.
         if current.plugins.settings != last_settings {
@@ -620,11 +622,15 @@ fn init_language_with_font(cx: &mut App, arabic: fn(&ShellConfig) -> &str) {
             }
             in_use = now;
         }
-        if locale != last {
-            last = locale;
-            mandara_i18n::set_language(locale.lang());
-            langpacks::selected(locale.lang());
-            crate::fonts::sync_fallbacks(arabic(store.read(cx).get()), cx);
+        if locale != last || current_arabic != last_arabic {
+            if locale != last {
+                last = locale;
+                mandara_i18n::set_language(locale.lang());
+                langpacks::selected(locale.lang());
+            }
+            last_arabic.clear();
+            last_arabic.push_str(current_arabic);
+            crate::fonts::sync_fallbacks(&last_arabic, cx);
             cx.refresh_windows();
         }
     })

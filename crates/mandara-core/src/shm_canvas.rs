@@ -633,6 +633,7 @@ struct State {
     drag_over: Option<u32>,
     drag_offer: Option<wl_data_offer::WlDataOffer>,
     shake: crate::shake::ShakeDetector,
+    shake_epoch: u64,
 }
 
 impl State {
@@ -711,6 +712,7 @@ impl Host {
             drag_over: None,
             drag_offer: None,
             shake: crate::shake::ShakeDetector::new(),
+            shake_epoch: crate::shake::reset_epoch(),
         };
         globals.contents().with_list(|list| {
             for g in list.iter().filter(|g| g.interface == "wl_output") {
@@ -1660,7 +1662,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                     (p.1, p.2) = (surface_x, surface_y);
                 }
                 if let Some((output, _, _)) = state.pointer {
-                    state.feed_shake(output, surface_x, surface_y);
+                    if crate::shake::can_feed_pointer(state.held.is_some(), state.drag_over.is_some()) {
+                        state.feed_shake(output, surface_x, surface_y);
+                    } else {
+                        state.shake.reset();
+                    }
                 }
                 if let Some((output, button)) = state.held
                     && !state.drag.is_some_and(|d| d.released)
@@ -1686,6 +1692,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                     let (x, y) = state.pointer.map_or((0.0, 0.0), |p| (p.1, p.2));
                     state.drag = Some(Drag { output, x, y, button, released: true });
                 }
+                state.shake.reset();
             }
             wl_pointer::Event::Axis { axis: WEnum::Value(wl_pointer::Axis::VerticalScroll), value, .. } => {
                 state.scroll += value;
@@ -1746,10 +1753,20 @@ impl State {
     /// is set); a shake queues a [`SHAKE`] press there.
     fn feed_shake(&mut self, output: u32, x: f64, y: f64) {
         let Some(tuning) = crate::shake::current_tuning() else { return };
-        if self.shake.feed(x as f32, y as f32, Instant::now(), &tuning) && self.presses.len() < MAX_PRESSES {
+        if feed_shake_sample(&mut self.shake, &mut self.shake_epoch, crate::shake::reset_epoch(), x as f32, y as f32, Instant::now(), &tuning) && self.presses.len() < MAX_PRESSES {
             self.presses.push(Press { output, x, y, button: SHAKE });
         }
     }
+}
+
+/// Syncs `epoch` against `global_epoch`, then feeds one sample when `tuning`
+/// permits; resetting across surfaces drops any stale half-stroke immediately.
+fn feed_shake_sample(detector: &mut crate::shake::ShakeDetector, epoch: &mut u64, global_epoch: u64, x: f32, y: f32, now: Instant, tuning: &crate::shake::ShakeTuning) -> bool {
+    if *epoch != global_epoch {
+        *epoch = global_epoch;
+        detector.reset();
+    }
+    detector.feed(x, y, now, tuning)
 }
 
 impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
@@ -2050,5 +2067,36 @@ mod tests {
         let mut dst = [0u8; 8];
         swizzle_into(&[1, 2, 3, 4, 5, 6, 7, 8], &mut dst);
         assert_eq!(dst, [3, 2, 1, 4, 7, 6, 5, 8]);
+    }
+
+    #[test]
+    fn shake_requires_hold_or_drag_and_resets_across_epochs() {
+        let tuning = crate::shake::ShakeSensitivity::Normal.tuning().unwrap();
+        let mut detector = crate::shake::ShakeDetector::new();
+        let mut epoch = 0u64;
+        let t0 = Instant::now();
+        // Bare motion is blocked before reaching the detector; only held/dragged motion may feed.
+        assert!(!crate::shake::can_feed_pointer(false, false));
+        assert!(crate::shake::can_feed_pointer(true, false));
+        assert!(crate::shake::can_feed_pointer(false, true));
+        let mut k = 0u64;
+        let mut fired = false;
+        for w in [100.0f32, 220.0, 100.0].windows(2) {
+            for i in 0..8 {
+                let x = w[0] + (w[1] - w[0]) * i as f32 / 8.0;
+                fired |= feed_shake_sample(&mut detector, &mut epoch, 0, x, 300.0, t0 + Duration::from_millis(k * 8), &tuning);
+                k += 1;
+            }
+        }
+        assert!(!fired);
+        // Bumping the reset epoch mid-shake clears the accumulated strokes so the remaining strokes alone do not fire.
+        for w in [220.0f32, 100.0, 220.0].windows(2) {
+            for i in 0..8 {
+                let x = w[0] + (w[1] - w[0]) * i as f32 / 8.0;
+                fired |= feed_shake_sample(&mut detector, &mut epoch, 1, x, 300.0, t0 + Duration::from_millis(k * 8), &tuning);
+                k += 1;
+            }
+        }
+        assert!(!fired);
     }
 }

@@ -11084,3 +11084,7 @@
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} प्रतीक्षेत"
 "Awaiting PR" = "PR ची वाट पाहत आहे"
+"Escape key" = "Escape की"
+"Keep toolbar" = "टूलबार ठेवा"
+"Leave snipping and keep the toolbar" = "स्निपिंग सोडा आणि टूलबार ठेवा"
+"What pressing Esc during snipping does" = "स्निपिंगदरम्यान Esc दाबल्यास काय करावे"

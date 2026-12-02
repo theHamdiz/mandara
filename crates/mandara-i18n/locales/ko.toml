@@ -11182,3 +11182,7 @@
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} 대기 중"
 "Awaiting PR" = "PR 대기 중"
+"Escape key" = "Esc 키"
+"Keep toolbar" = "도구 모음 유지"
+"Leave snipping and keep the toolbar" = "자르기를 끝내고 도구 모음 유지"
+"What pressing Esc during snipping does" = "자르기 중에 Esc를 누를 때의 동작"

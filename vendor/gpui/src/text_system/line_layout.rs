@@ -462,6 +462,8 @@ pub(crate) struct LineLayoutCache {
     font_generation: Arc<AtomicUsize>,
     /// Records the generation represented by both frame caches.
     cached_font_generation: AtomicUsize,
+    /// Mandara patch: records the fallback generation represented by both frame caches.
+    cached_fallback_generation: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -491,11 +493,13 @@ impl LineLayoutCache {
         font_generation: Arc<AtomicUsize>,
     ) -> Self {
         let cached_font_generation = font_generation.load(Ordering::Acquire);
+        let cached_fallback_generation = platform_text_system.font_fallbacks_generation();
         Self {
             state: RefCell::default(),
             platform_text_system,
             font_generation,
             cached_font_generation: AtomicUsize::new(cached_font_generation),
+            cached_fallback_generation: AtomicUsize::new(cached_fallback_generation),
         }
     }
 
@@ -696,19 +700,27 @@ impl LineLayoutCache {
 
     fn clear_if_font_generation_changed(&self) -> usize {
         let font_generation = self.font_generation.load(Ordering::Acquire);
-        if self.cached_font_generation.load(Ordering::Acquire) == font_generation {
-            return font_generation;
+        let fallback_generation = self.platform_text_system.font_fallbacks_generation();
+        let combined = font_generation.wrapping_add(fallback_generation);
+        if self.cached_font_generation.load(Ordering::Acquire) == font_generation
+            && self.cached_fallback_generation.load(Ordering::Acquire) == fallback_generation
+        {
+            return combined;
         }
 
         let mut state = self.state.borrow_mut();
-        if self.cached_font_generation.load(Ordering::Acquire) == font_generation {
-            return font_generation;
+        if self.cached_font_generation.load(Ordering::Acquire) == font_generation
+            && self.cached_fallback_generation.load(Ordering::Acquire) == fallback_generation
+        {
+            return combined;
         }
 
         *state = LineLayoutCacheState::default();
         self.cached_font_generation
             .store(font_generation, Ordering::Release);
-        font_generation
+        self.cached_fallback_generation
+            .store(fallback_generation, Ordering::Release);
+        combined
     }
 }
 

@@ -11428,3 +11428,7 @@
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} في الانتظار"
 "Awaiting PR" = "بانتظار PR"
+"Escape key" = "مفتاح Escape"
+"Keep toolbar" = "إبقاء شريط الأدوات"
+"Leave snipping and keep the toolbar" = "اخرج من القص وأبقِ شريط الأدوات"
+"What pressing Esc during snipping does" = "ما يفعله الضغط على Esc أثناء القص"

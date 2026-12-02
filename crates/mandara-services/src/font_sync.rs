@@ -17,6 +17,8 @@ use crate::icons::apply::{ini_get, ini_set};
 const RECORD_FILE: &str = "font-sync.json";
 /// Drop-in under `~/.config/fontconfig/conf.d/`.
 const FONTCONFIG_REL: &str = "fontconfig/conf.d/50-mandara-fonts.conf";
+/// Target prefix in `font-sync.json` for Flatpak per-app fontconfig drop-ins.
+const FLATPAK_PREFIX: &str = "flatpak:";
 /// Point size used for GTK / Qt / KDE desktop fonts (shell scale is separate).
 const POINT_SIZE: u32 = 11;
 const GSETTINGS_SCHEMA: &str = "org.gnome.desktop.interface";
@@ -42,17 +44,23 @@ impl Targets {
     }
 }
 
+fn default_arabic() -> String {
+    mandara_config::TypographyConfig::default().arabic_font
+}
+
 /// Families Mandara pushes to the desktop.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Families {
     pub ui: String,
     pub display: String,
+    #[serde(default = "default_arabic")]
+    pub arabic: String,
     pub mono: String,
 }
 
 impl Families {
     pub fn from_typography(t: &mandara_config::TypographyConfig) -> Self {
-        Self { ui: t.ui_font.clone(), display: t.display_font.clone(), mono: t.mono_font.clone() }
+        Self { ui: t.ui_font.clone(), display: t.display_font.clone(), arabic: t.arabic_font.clone(), mono: t.mono_font.clone() }
     }
 
     fn gtk_ui(&self) -> String {
@@ -126,6 +134,8 @@ pub struct Record {
 pub struct ApplyEnv {
     pub config: PathBuf,
     pub record: PathBuf,
+    /// Optional `~/.var/app` root so Flatpak apps inherit Mandara's fontconfig drop-in.
+    pub flatpak_apps: Option<PathBuf>,
 }
 
 impl ApplyEnv {
@@ -133,11 +143,12 @@ impl ApplyEnv {
         Self {
             config: dirs::config_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".config")),
             record: mandara_config::paths::generated_dir().join(RECORD_FILE),
+            flatpak_apps: dirs::home_dir().map(|h| h.join(".var/app")),
         }
     }
 
     pub fn under(root: &Path) -> Self {
-        Self { config: root.join("config"), record: root.join(RECORD_FILE) }
+        Self { config: root.join("config"), record: root.join(RECORD_FILE), flatpak_apps: None }
     }
 }
 
@@ -226,30 +237,81 @@ fn save_record(env: &ApplyEnv, record: &Record) -> Result<(), String> {
 }
 
 fn fontconfig_body(f: &Families) -> String {
-    format!(
+    use std::fmt::Write as _;
+
+    let ui = xml_escape(&f.ui);
+    let display = xml_escape(&f.display);
+    let mono = xml_escape(&f.mono);
+    let arabic_trimmed = f.arabic.trim();
+    let arabic = xml_escape(arabic_trimmed);
+    let arabic_slot = if arabic.is_empty() { String::new() } else { format!("<family>{arabic}</family>") };
+
+    let mut out = format!(
         concat!(
             "<?xml version=\"1.0\"?>\n",
             "<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n",
             "<!-- Mandara: Studio → Typography → System fonts. -->\n",
             "<fontconfig>\n",
-            "  <alias>\n",
+            "  <alias binding=\"strong\">\n",
             "    <family>sans-serif</family>\n",
-            "    <prefer><family>{ui}</family></prefer>\n",
+            "    <prefer><family>{ui}</family>{arabic_slot}</prefer>\n",
             "  </alias>\n",
-            "  <alias>\n",
+            "  <alias binding=\"strong\">\n",
             "    <family>serif</family>\n",
-            "    <prefer><family>{display}</family></prefer>\n",
+            "    <prefer><family>{display}</family>{arabic_slot}</prefer>\n",
             "  </alias>\n",
-            "  <alias>\n",
+            "  <alias binding=\"strong\">\n",
             "    <family>monospace</family>\n",
-            "    <prefer><family>{mono}</family></prefer>\n",
+            "    <prefer><family>{mono}</family>{arabic_slot}</prefer>\n",
             "  </alias>\n",
-            "</fontconfig>\n"
+            "  <alias binding=\"strong\">\n",
+            "    <family>system-ui</family>\n",
+            "    <prefer><family>{ui}</family>{arabic_slot}</prefer>\n",
+            "  </alias>\n",
         ),
-        ui = xml_escape(&f.ui),
-        display = xml_escape(&f.display),
-        mono = xml_escape(&f.mono),
-    )
+        ui = ui,
+        display = display,
+        mono = mono,
+        arabic_slot = arabic_slot,
+    );
+
+    if !arabic_trimmed.is_empty() {
+        // Explicit Arabic-script queries (`lang=ar`) enforce the configured Arabic
+        // font unless an explicit scripture/calligraphy font was requested.
+        let _ = writeln!(
+            out,
+            concat!(
+                "  <match target=\"pattern\">\n",
+                "    <test name=\"lang\" compare=\"contains\"><string>ar</string></test>\n",
+                "    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>{arabic}</string></test>\n",
+                "    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>Amiri</string></test>\n",
+                "    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>Amiri Quran</string></test>\n",
+                "    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>Scheherazade New</string></test>\n",
+                "    <edit name=\"family\" mode=\"prepend\" binding=\"strong\"><string>{arabic}</string></edit>\n",
+                "  </match>"
+            ),
+            arabic = arabic,
+        );
+
+        // Append the Arabic fallback strongly to UI/display/common desktop faces
+        // so mixed-script text under `en_US` locales uses the configured Arabic face.
+        let mut seen: Vec<&str> = Vec::new();
+        for fam in [f.ui.as_str(), f.display.as_str(), f.mono.as_str(), "Adwaita Sans", "Cantarell", "DejaVu Sans", "Noto Sans"] {
+            let trimmed = fam.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(arabic_trimmed) || seen.iter().any(|s| s.eq_ignore_ascii_case(trimmed)) {
+                continue;
+            }
+            seen.push(trimmed);
+            let esc = xml_escape(trimmed);
+            let _ = writeln!(
+                out,
+                "  <match target=\"pattern\">\n    <test name=\"family\" compare=\"eq\"><string>{esc}</string></test>\n    <edit name=\"family\" mode=\"append\" binding=\"strong\"><string>{arabic}</string></edit>\n  </match>",
+            );
+        }
+    }
+
+    out.push_str("</fontconfig>\n");
+    out
 }
 
 fn xml_escape(s: &str) -> String {
@@ -351,17 +413,56 @@ fn apply_gsettings(env: &ApplyEnv, gs: &dyn FontGsettings, record: &mut Record, 
     mark_written(env, record, &target, value)
 }
 
-fn apply_fontconfig(env: &ApplyEnv, record: &mut Record, report: &mut Report, families: &Families) -> Result<(), String> {
-    let path = env.config.join(FONTCONFIG_REL);
-    let body = fontconfig_body(families);
-    let current = std::fs::read_to_string(&path).ok();
-    remember(record, FONTCONFIG_REL, "fontconfig", current.clone(), current.is_none());
-    checkpoint(env, record)?;
-    if current.as_deref() != Some(body.as_str()) {
-        write(&path, &body)?;
-        report.changed.push(FONTCONFIG_REL.into());
+fn flatpak_fontconfig_targets(env: &ApplyEnv) -> Vec<(String, PathBuf)> {
+    let Some(root) = env.flatpak_apps.as_ref() else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut out: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_dir() || !path.join("config").is_dir() {
+                return None;
+            }
+            let app = entry.file_name().into_string().ok()?;
+            if app.is_empty() || app.starts_with('.') {
+                return None;
+            }
+            Some((format!("{FLATPAK_PREFIX}{app}"), path.join("config").join(FONTCONFIG_REL)))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+fn fontconfig_target_path(env: &ApplyEnv, target: &str) -> Option<PathBuf> {
+    if target == FONTCONFIG_REL {
+        return Some(env.config.join(FONTCONFIG_REL));
     }
-    mark_written(env, record, FONTCONFIG_REL, &body)
+    let app = target.strip_prefix(FLATPAK_PREFIX)?;
+    env.flatpak_apps.as_ref().map(|root| root.join(app).join("config").join(FONTCONFIG_REL))
+}
+
+fn apply_fontconfig_at(env: &ApplyEnv, record: &mut Record, report: &mut Report, target: &str, path: &Path, body: &str) -> Result<(), String> {
+    let current = std::fs::read_to_string(path).ok();
+    remember(record, target, "fontconfig", current.clone(), current.is_none());
+    checkpoint(env, record)?;
+    if current.as_deref() != Some(body) {
+        write(path, body)?;
+        report.changed.push(target.into());
+    }
+    mark_written(env, record, target, body)
+}
+
+fn apply_fontconfig(env: &ApplyEnv, record: &mut Record, report: &mut Report, families: &Families, errors: &mut Vec<String>) {
+    let body = fontconfig_body(families);
+    if let Err(err) = apply_fontconfig_at(env, record, report, FONTCONFIG_REL, &env.config.join(FONTCONFIG_REL), &body) {
+        errors.push(err);
+    }
+    for (target, path) in flatpak_fontconfig_targets(env) {
+        if let Err(err) = apply_fontconfig_at(env, record, report, &target, &path, &body) {
+            errors.push(err);
+        }
+    }
 }
 
 /// Writes the enabled targets; keeps the first record of what was there.
@@ -394,25 +495,30 @@ pub fn apply(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &
         checkpoint(env, &record)?;
     }
 
+    let mut errors: Vec<String> = Vec::new();
     if targets.wants_fontconfig() {
-        apply_fontconfig(env, &mut record, &mut report, families)?;
+        apply_fontconfig(env, &mut record, &mut report, families, &mut errors);
     }
     if targets.gtk {
-        apply_ini(
-            env,
-            &mut record,
-            &mut report,
-            IniWrite { file: "gtk-3.0/settings.ini", section: "Settings", key: "gtk-font-name", group: "gtk", only_existing: false, value: families.gtk_ui() },
-        )?;
-        apply_ini(
-            env,
-            &mut record,
-            &mut report,
-            IniWrite { file: "gtk-4.0/settings.ini", section: "Settings", key: "gtk-font-name", group: "gtk", only_existing: false, value: families.gtk_ui() },
-        )?;
-        apply_gsettings(env, gsettings, &mut record, &mut report, "font-name", &families.gtk_ui())?;
-        apply_gsettings(env, gsettings, &mut record, &mut report, "document-font-name", &families.gtk_document())?;
-        apply_gsettings(env, gsettings, &mut record, &mut report, "monospace-font-name", &families.gtk_mono())?;
+        for (file, value) in [("gtk-3.0/settings.ini", families.gtk_ui()), ("gtk-4.0/settings.ini", families.gtk_ui())] {
+            if let Err(err) = apply_ini(
+                env,
+                &mut record,
+                &mut report,
+                IniWrite { file, section: "Settings", key: "gtk-font-name", group: "gtk", only_existing: false, value },
+            ) {
+                errors.push(err);
+            }
+        }
+        for (key, value) in [
+            ("font-name", families.gtk_ui()),
+            ("document-font-name", families.gtk_document()),
+            ("monospace-font-name", families.gtk_mono()),
+        ] {
+            if let Err(err) = apply_gsettings(env, gsettings, &mut record, &mut report, key, &value) {
+                errors.push(err);
+            }
+        }
     }
     if targets.qt {
         let general = families.qt_font(&families.ui);
@@ -423,24 +529,32 @@ pub fn apply(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &
             ("qt6ct/qt6ct.conf", "general", general.as_str()),
             ("qt6ct/qt6ct.conf", "fixed", fixed.as_str()),
         ] {
-            apply_ini(
+            if let Err(err) = apply_ini(
                 env,
                 &mut record,
                 &mut report,
                 IniWrite { file, section: "Fonts", key, group: "qt", only_existing: true, value: value.into() },
-            )?;
+            ) {
+                errors.push(err);
+            }
         }
     }
     if targets.kde {
         let ui = families.kde_font(&families.ui);
         let mono = families.kde_font(&families.mono);
         for (key, value) in [("font", ui.as_str()), ("menuFont", ui.as_str()), ("toolBarFont", ui.as_str()), ("smallestReadableFont", ui.as_str()), ("fixed", mono.as_str())] {
-            apply_ini(env, &mut record, &mut report, IniWrite { file: "kdeglobals", section: "General", key, group: "kde", only_existing: false, value: value.into() })?;
+            if let Err(err) = apply_ini(env, &mut record, &mut report, IniWrite { file: "kdeglobals", section: "General", key, group: "kde", only_existing: false, value: value.into() }) {
+                errors.push(err);
+            }
         }
     }
 
     checkpoint(env, &record)?;
-    Ok(report)
+    if errors.is_empty() {
+        Ok(report)
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 /// Restores every recorded write (master switch off).
@@ -536,8 +650,7 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
             }
             continue;
         }
-        if before.target == FONTCONFIG_REL {
-            let path = env.config.join(FONTCONFIG_REL);
+        if let Some(path) = fontconfig_target_path(env, &before.target) {
             let now = match std::fs::read_to_string(&path) {
                 Ok(text) => text,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -578,6 +691,10 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                 return Err(err);
             }
             report.changed.push(before.target.clone());
+            pending.remove(idx);
+            continue;
+        }
+        if before.target == FONTCONFIG_REL || before.target.starts_with(FLATPAK_PREFIX) {
             pending.remove(idx);
             continue;
         }
@@ -712,7 +829,7 @@ mod tests {
     }
 
     fn families() -> Families {
-        Families { ui: "Inter".into(), display: "Alexandria".into(), mono: "CaskaydiaCove Nerd Font Mono".into() }
+        Families { ui: "Inter".into(), display: "Alexandria".into(), arabic: "Alexandria".into(), mono: "CaskaydiaCove Nerd Font Mono".into() }
     }
 
     #[test]
@@ -907,5 +1024,44 @@ mod tests {
         let record = load(&env.record).unwrap().expect("record");
         let fc = record.before.iter().find(|b| b.target == FONTCONFIG_REL).unwrap();
         assert_eq!(fc.written.as_deref(), Some(fontconfig_body(&moved).as_str()));
+    }
+
+    #[test]
+    fn fontconfig_includes_arabic_rules_and_flatpak_round_trip() {
+        let root = tempfile::tempdir().unwrap();
+        let flatpak = root.path().join("var-app");
+        std::fs::create_dir_all(flatpak.join("app.rufin.rufin/config")).unwrap();
+        let mut env = ApplyEnv::under(root.path());
+        env.flatpak_apps = Some(flatpak.clone());
+        let gs = FakeGs::default();
+        let f = families();
+        let body = fontconfig_body(&f);
+        assert!(body.contains("<string>ar</string>"));
+        assert!(body.contains("<string>Alexandria</string>"));
+        assert!(body.contains("<string>Adwaita Sans</string>"));
+        assert!(body.contains("<string>Inter</string>"));
+
+        let targets = Targets { fontconfig: true, gtk: false, qt: false, kde: false, browsers: false };
+        let report = apply(&f, targets, &env, &gs).unwrap();
+        let fp_conf = flatpak.join("app.rufin.rufin/config").join(FONTCONFIG_REL);
+        assert!(fp_conf.exists(), "flatpak app receives fontconfig drop-in");
+        assert!(report.changed.iter().any(|c| c == "flatpak:app.rufin.rufin"));
+
+        restore(&env, &gs).unwrap();
+        assert!(!fp_conf.exists(), "flatpak fontconfig drop-in cleanly removed on restore");
+    }
+
+    #[test]
+    fn fontconfig_write_error_does_not_skip_later_targets() {
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        // Block `env.config/fontconfig` by placing a regular file where its directory goes.
+        std::fs::create_dir_all(&env.config).unwrap();
+        std::fs::write(env.config.join("fontconfig"), b"not a directory").unwrap();
+        let gs = FakeGs::default();
+        let targets = Targets { fontconfig: true, gtk: true, qt: false, kde: false, browsers: false };
+        assert!(apply(&families(), targets, &env, &gs).is_err(), "failed fontconfig target is still reported");
+        assert!(env.config.join("gtk-3.0/settings.ini").exists(), "GTK still updated despite fontconfig failure");
+        assert!(env.config.join("gtk-4.0/settings.ini").exists(), "GTK4 still updated despite fontconfig failure");
     }
 }

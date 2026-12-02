@@ -183,6 +183,7 @@ fn decoration_image(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> O
             return Some(i.clone());
         }
         let text = painter.get_or_insert_with(TextPainter::new);
+        text.set_arabic_font(&t.arabic_font);
         let rgba = mandara_ui::backdrop::widgets::thumbnail(&w, size, &fonts, lp.primary, text)?;
         text.release_glyphs();
         let image = mandara_ui::backdrop::widgets::render_image(rgba);

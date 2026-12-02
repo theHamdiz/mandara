@@ -251,6 +251,7 @@ fn scene(cfg: &Widgets, spec: &PaintSpec) -> WidgetScene {
 
 /// Paint public widgets into a bounded offscreen canvas without interactive actions.
 fn paint(spec: &PaintSpec, size: (u32, u32), text: &mut TextPainter) -> Option<Pixmap> {
+    text.set_arabic_font(&spec.fonts.arabic);
     let mut canvas = Pixmap::new(size.0, size.1)?;
     let mut cfg = spec.cfg.clone();
     cfg.normalize();

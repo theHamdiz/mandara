@@ -3,8 +3,9 @@
 //! pick a window, or take the whole screen, then copy, save or copy the
 //! text in it (OCR). Each action shows its progress and a ✓ on its button.
 //!
-//! Esc (or the pause button) leaves snipping without closing the tool: the
-//! frozen frame goes away and a compact toolbar stays, so a panel can be
+//! Esc (or right-click) closes the tool by default; `[plugins.settings.screenshot]`
+//! `escape = "toolbar"` or the pause button leaves snipping without closing the tool:
+//! the frozen frame goes away and a compact toolbar stays, so a panel can be
 //! opened first and captured with "Capture now" or "Capture in N s"
 //! (`session` runs the stages, `flow` holds their rules, `dock` draws the
 //! compact surfaces).
@@ -26,7 +27,7 @@ use gpui::{
 };
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_services::screencopy::Capture;
-use mandara_config::workflow::{ScreenshotSettings, ToolbarPosition};
+use mandara_config::workflow::{ScreenshotEscape, ScreenshotSettings, ToolbarPosition};
 use mandara_services::screenshot::{Annotation, AnnotationKind, annotate, arrow_barbs, deliver_with, describe};
 
 use mandara_i18n::{t, tf};
@@ -268,6 +269,11 @@ impl SnipView {
             }
             Preselect::None => None,
         };
+        cx.observe(&crate::state::config(cx), |this: &mut Self, config, cx| {
+            this.shot = ScreenshotSettings::from_plugins(&config.read(cx).get().plugins);
+            cx.notify();
+        })
+        .detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         Self {
@@ -574,11 +580,20 @@ impl SnipView {
         .detach();
     }
 
-    /// Esc / right-click / the pause button: leave snipping, keep the
-    /// tool as the idle toolbar (the session fades this overlay out).
+    fn escape_input(&self) -> Input {
+        match self.shot.escape {
+            ScreenshotEscape::Close => Input::Escape,
+            ScreenshotEscape::Toolbar => Input::Pause,
+        }
+    }
+
+    /// Esc / right-click / the pause button: close or leave snipping for the
+    /// idle toolbar according to `input` (the session fades this overlay out).
     fn pause(&mut self, input: Input, cx: &mut Context<Self>) {
         tracing::debug!(target: "mandara::snip", ?input, "pause");
         if !self.closing {
+            self.closing = true;
+            cx.notify();
             session::pause(self.mode, input, cx);
         }
     }
@@ -760,7 +775,7 @@ impl Render for SnipView {
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| match e.keystroke.key.as_str() {
                 // Fading out (paused, counting down, done): keys are no longer ours.
                 _ if this.closing => {}
-                "escape" => this.pause(Input::Escape, cx),
+                "escape" => this.pause(this.escape_input(), cx),
                 "enter" | "space" => this.confirm(cx),
                 "c" if e.keystroke.modifiers.control => this.act(Action::Copy, cx),
                 "s" if e.keystroke.modifiers.control => this.act(Action::Save, cx),
@@ -782,7 +797,7 @@ impl Render for SnipView {
             }))
             // Moves, the release and touch drags: `drag_listeners`.
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| this.press(pos(e.position), false, cx)))
-            .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.pause(Input::Escape, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.pause(this.escape_input(), cx)))
             .child(img(ImageSource::Render(self.frozen.clone())).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Fill))
             .child(drag_listeners(cx.entity()));
         for (x, y, w, h) in bands {
@@ -1059,9 +1074,18 @@ impl Render for SnipView {
             .child(dock::separator(&palette, ts))
             .child(dock::icon_button("snip-delay", "timer", dock::delay_hint(self.shot.countdown_secs()), &palette, ts).keep_inside().on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.delay(cx))))
             .child(
-                dock::icon_button("snip-pause", "pause", t("Leave snipping and keep the toolbar · Esc"), &palette, ts)
-                    .keep_inside()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pause(Input::Pause, cx))),
+                dock::icon_button(
+                    "snip-pause",
+                    "pause",
+                    match self.shot.escape {
+                        ScreenshotEscape::Close => t("Leave snipping and keep the toolbar"),
+                        ScreenshotEscape::Toolbar => t("Leave snipping and keep the toolbar · Esc"),
+                    },
+                    &palette,
+                    ts,
+                )
+                .keep_inside()
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pause(Input::Pause, cx))),
             )
             .child(
                 dock::icon_button("snip-move", dock::move_glyph(self.shot.toolbar_position), dock::move_hint(self.shot.toolbar_position), &palette, ts)
@@ -1069,9 +1093,18 @@ impl Render for SnipView {
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.flip_toolbar(cx))),
             )
             .child(
-                dock::icon_button("snip-close", "close", t("Close the screenshot tool"), &palette, ts)
-                    .keep_inside()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
+                dock::icon_button(
+                    "snip-close",
+                    "close",
+                    match self.shot.escape {
+                        ScreenshotEscape::Close => t("Close the screenshot tool · Esc"),
+                        ScreenshotEscape::Toolbar => t("Close the screenshot tool"),
+                    },
+                    &palette,
+                    ts,
+                )
+                .keep_inside()
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
             );
         // Enter does what the plugin settings say (copy only when saving
         // to disk is off).

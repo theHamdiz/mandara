@@ -2836,8 +2836,12 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     state.cursor_hidden_window = None;
 
                     drop(state);
-                    focused_window.handle_input(input);
+                    // Mandara patch: mark the window unhovered before sending
+                    // MouseExited so listeners checking `is_window_hovered()`
+                    // see that the pointer actually left the surface (symmetric
+                    // with Enter, and fixes zero-delay leave loops).
                     focused_window.set_hovered(false);
+                    focused_window.handle_input(input);
                 }
             }
             wl_pointer::Event::Motion {

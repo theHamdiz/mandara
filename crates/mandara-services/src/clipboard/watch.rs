@@ -85,13 +85,29 @@ fn run(events: &async_channel::Sender<Event>, shared: Arc<Mutex<Shared>>, contro
             ClipboardEvent::Changed { mime_types, mut offer, .. } => {
                 let types: Vec<&str> = mime_types.iter().map(String::as_str).collect();
                 let (policy, app) = shared.lock().map(|s| (s.policy.clone(), s.focused_app.clone())).unwrap_or_default();
-                if let Some(entry) = capture(&types, &policy, &app, |mime| read(offer.receive(mime).ok()?, READ_TIMEOUT, READ_CEILING))
-                    && events.send_blocking(Event::Entry(entry)).is_err() { break; }
+                if let Some(entry) = capture(&types, &policy, &app, |mime| {
+                    let limit = read_limit_for_mime(mime, &policy);
+                    read(offer.receive(mime).ok()?, READ_TIMEOUT, limit)
+                }) && events.send_blocking(Event::Entry(entry)).is_err()
+                {
+                    break;
+                }
             }
             ClipboardEvent::Cleared { .. } => if events.send_blocking(Event::Cleared).is_err() { break; },
         }
     }
     Ok(())
+}
+
+/// Bounds pipe reads by the offered MIME type instead of always reading up to `READ_CEILING`.
+fn read_limit_for_mime(mime: &str, policy: &ClipboardPolicy) -> usize {
+    if mime.starts_with("image/") {
+        READ_CEILING.min(policy.max_image)
+    } else if mime == URI_LIST || mime == GNOME_FILES {
+        READ_CEILING.min(policy.max_text.max(MIB))
+    } else {
+        READ_CEILING.min(policy.max_text)
+    }
 }
 
 /// A clipboard owner may never close its pipe. Bound both time and memory;
@@ -133,6 +149,14 @@ mod tests {
     const TEST_WAIT: Duration = Duration::from_millis(20);
     /// Time for the isolated compositor to transfer a fixture selection.
     const FIXTURE_WAIT: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn reads_are_bounded_per_mime_type() {
+        let policy = ClipboardPolicy { max_text: 4096, max_image: 2 * MIB, ..Default::default() };
+        assert_eq!(read_limit_for_mime("text/plain", &policy), 4096);
+        assert_eq!(read_limit_for_mime("image/png", &policy), 2 * MIB);
+        assert_eq!(read_limit_for_mime(URI_LIST, &policy), MIB);
+    }
 
     #[test]
     fn reads_finish_at_eof_and_keep_only_one_byte_past_the_limit() {

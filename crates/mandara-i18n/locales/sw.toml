@@ -11083,3 +11083,7 @@
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} inasubiri"
 "Awaiting PR" = "Inasubiri PR"
+"Escape key" = "Kitufe cha Escape"
+"Keep toolbar" = "Weka upau wa zana"
+"Leave snipping and keep the toolbar" = "Ondoka kukata na uweke upau wa zana"
+"What pressing Esc during snipping does" = "Kinachotokea ukibonyeza Esc wakati wa kukata"

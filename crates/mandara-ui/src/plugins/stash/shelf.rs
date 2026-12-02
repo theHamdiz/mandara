@@ -313,6 +313,15 @@ impl ShelfWindow {
         self.live = Some((x, y, w, h));
     }
 
+    pub(super) fn relocate(&mut self, card: (f32, f32, f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+        self.moving = None;
+        self.resizing = None;
+        self.settle = None;
+        self.place(card, window);
+        self.live = None;
+        cx.notify();
+    }
+
     fn on_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let (px_, py_) = (f32::from(e.position.x), f32::from(e.position.y));
         if let Some(mut press) = self.moving {
@@ -1425,10 +1434,6 @@ fn shelf_menu_el(shelf: u64, move_out: bool, count: usize, p: &MandaraPalette) -
                 super::clear(shelf, centres, cx);
             }))
         })
-        .child(menu_row(("stash-s-new", n), "plus", t("New shelf").into(), p, move |cx| {
-            ui(shelf, cx, |u| u.shelf_menu = false);
-            super::new_shelf(None, None, Origin::Asked, cx);
-        }))
         .child(menu_row(("stash-s-settings", n), "sliders", t("Stash settings").into(), p, move |cx| {
             ui(shelf, cx, |u| u.shelf_menu = false);
             crate::state::open_studio_at(Some(format!("plugins/{}/settings", super::ID)), cx);

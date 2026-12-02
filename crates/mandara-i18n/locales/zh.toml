@@ -11420,3 +11420,7 @@
 "Brightness of the light row when nothing is running, from 0 to 1" = "没有运行任务时灯行的亮度，范围 0 到 1"
 "{n} waiting" = "{n} 等待中"
 "Awaiting PR" = "等待 PR"
+"Escape key" = "Escape 键"
+"Keep toolbar" = "保留工具栏"
+"Leave snipping and keep the toolbar" = "退出截图模式并保留工具栏"
+"What pressing Esc during snipping does" = "截图时按下 Esc 的行为"

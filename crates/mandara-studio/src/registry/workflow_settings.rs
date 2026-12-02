@@ -110,6 +110,7 @@ const APPS_ORDERS: &[(&str, &str)] = &[("name", tk("A–Z")), ("most-used", tk("
 const STYLES: &[(&str, &str)] = &[("carousel", tk("Live previews")), ("compact", tk("Icons only"))];
 const CLICKS: &[(&str, &str)] = &[("copy", tk("Copy (right-click pastes)")), ("paste", tk("Paste (right-click copies)"))];
 const FORMATS: &[(&str, &str)] = &[("png", "PNG"), ("jpeg", "JPEG"), ("webp", tk("WebP (lossless)"))];
+const SCREENSHOT_ESCAPE: &[(&str, &str)] = &[("close", tk("Close")), ("toolbar", tk("Keep toolbar"))];
 
 /// Declare workflow controls and their bounded configuration paths for Studio.
 pub fn entries() -> Vec<Setting> {
@@ -305,6 +306,7 @@ pub fn entries() -> Vec<Setting> {
         shot("/plugins/settings/screenshot/show_hints", tk("Keyboard hints"), tk("The hint strip under the toolbar"), Toggle, Value::from(true)),
         shot("/plugins/settings/screenshot/toolbar_position", tk("Toolbar position"), tk("Screen edge the capture toolbar sits on"), Choice(const { &[("top", tk("Top")), ("bottom", tk("Bottom"))] }), Value::from("top")),
         shot("/plugins/settings/screenshot/toolbar_scale", tk("Toolbar size"), tk("Size of the capture toolbar and its hints"), slider(0.75, 1.5, 0.05, "×"), Value::from(1)),
+        shot("/plugins/settings/screenshot/escape", tk("Escape key"), tk("What pressing Esc during snipping does"), Choice(SCREENSHOT_ESCAPE), Value::from("close")),
         shot("/plugins/settings/screenshot/pipe_command", tk("Send to"), tk("Pipe each capture (PNG on stdin) to a command, e.g. satty -f -"), Text { placeholder: "satty -f -" }, Value::from("")),
         shot("/plugins/settings/screenshot/sound", tk("Shutter sound"), tk("Uses your sound theme (Studio → Audio & media → Sounds)"), Toggle, Value::from(true)),
         shot("/plugins/settings/screenshot/notify", tk("Notify"), tk("A notification after window and screen captures"), Toggle, Value::from(true)),
@@ -349,6 +351,7 @@ mod tests {
         assert_eq!(ids(&TooltipStyle::ALL), shown(super::TOOLTIP_STYLES));
         assert_eq!(ids(&GrainStyle::ALL), shown(super::super::GRAIN_STYLES));
         assert_eq!(ids(&GrainTint::ALL), shown(super::super::GRAIN_TINTS));
+        assert_eq!(ids(&mandara_config::workflow::ScreenshotEscape::ALL), shown(super::SCREENSHOT_ESCAPE));
         // The taskbar's choices parse into its settings.
         for (key, choices) in [("material", super::TASKBAR_MATERIALS), ("indicator", super::TASKBAR_INDICATORS), ("focus_style", super::TASKBAR_FOCUS), ("labels", super::TASKBAR_LABELS), ("grain", super::super::GRAIN_STYLES)] {
             for (id, _) in choices {

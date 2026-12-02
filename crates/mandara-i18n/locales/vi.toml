@@ -11083,3 +11083,7 @@
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} đang chờ"
 "Awaiting PR" = "Đang chờ PR"
+"Escape key" = "Phím Escape"
+"Keep toolbar" = "Giữ thanh công cụ"
+"Leave snipping and keep the toolbar" = "Thoát khoanh vùng và giữ thanh công cụ"
+"What pressing Esc during snipping does" = "Hành động khi nhấn Esc lúc đang khoanh vùng"

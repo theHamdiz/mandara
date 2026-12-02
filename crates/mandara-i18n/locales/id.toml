@@ -11183,3 +11183,7 @@
 "Brightness of the light row when nothing is running, from 0 to 1" = "Brightness of the light row when nothing is running, from 0 to 1"
 "{n} waiting" = "{n} menunggu"
 "Awaiting PR" = "Menunggu PR"
+"Escape key" = "Tombol Escape"
+"Keep toolbar" = "Pertahankan bilah alat"
+"Leave snipping and keep the toolbar" = "Tinggalkan pemotongan dan pertahankan bilah alat"
+"What pressing Esc during snipping does" = "Apa yang dilakukan saat menekan Esc selama pemotongan"
