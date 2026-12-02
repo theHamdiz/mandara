@@ -276,10 +276,10 @@ controls, including when empty.
 over that app's own surfaces, and Mandara never reads your input devices,
 so:
 
-- **Shake** the pointer quickly from side to side (with or without
-  something dragged) over the desktop, the bar, the dock, a panel, the
-  sidebar or a shelf: a shelf opens under it. Shaking over another app's
-  window does nothing. Sensitivity (or off) is in the plugin's settings.
+- **Shake** the pointer quickly from side to side while dragging or holding a
+  mouse button over the desktop, the bar, the dock, a panel, the sidebar or a
+  shelf: a shelf opens under it. Bare pointer motion or shaking over another
+  app's window does nothing. Sensitivity (or off) is in the plugin's settings.
 - **Edge catchers** (off by default) are thin strips along the screen edges
   you choose: a drag that reaches one springs a shelf open there, and the
   drop lands in it (if the drag goes elsewhere, the empty shelf goes
@@ -290,9 +290,9 @@ so:
   something that wants an edge with a catcher asks which one keeps it.
   Catchers leave a gap at hot corners and between displays, and step aside
   for fullscreen windows.
-- **The bar item** (click: show or hide your shelves; right-click: a new
-  shelf; drop on it: into the newest shelf), the tray, a keybind (Studio →
-  Keyboard shortcuts → *New shelf*), and `mandara msg stash new`.
+- **The bar item** (click or right-click: show or hide the shelf; drop on it:
+  into the shelf), the tray, a keybind (Studio → Keyboard shortcuts → *New
+  shelf*), and `mandara msg stash new`.
 
 This works the same on every supported compositor, as it uses only layer
 surfaces and the standard drag and drop.
