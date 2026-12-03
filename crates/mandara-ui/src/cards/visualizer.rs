@@ -354,7 +354,7 @@ impl Render for VisualizerView {
         let widget = cfg.desktop.widgets.get(&self.widget).cloned();
         let card = widget.as_ref().and_then(dc::as_card).cloned().unwrap_or_default();
         let now = Instant::now();
-        let playing = MediaPresence::of(cx).playing;
+        let playing = MediaPresence::of(cx).audio_playing();
         if self.kind == Kind::Framed {
             let bars = dc::options::<dc::FramedBarsOptions>(&card).bars() as usize;
             if self.peaks.len() != bars {

@@ -390,6 +390,11 @@ impl PlatformTextSystem for CosmicTextSystem {
     ) -> TextRenderingMode {
         TextRenderingMode::Subpixel
     }
+
+    // Mandara patch 6: report fallback-chain changes so GPUI drops cached line layouts.
+    fn font_fallbacks_generation(&self) -> usize {
+        DEFAULT_FALLBACKS_GENERATION.load(Ordering::Acquire) as usize
+    }
 }
 
 impl CosmicTextSystemState {
@@ -1054,12 +1059,22 @@ impl CosmicTextSystemState {
             } else {
                 let loaded_fonts = &self.loaded_fonts;
                 let covers = |id: FontId, ch: char| charmap_covers(loaded_fonts, id, ch);
+                // Mandara patch 6: non-Arabic primaries (such as Nerd Font monospace
+                // fonts that embed bare Arabic presentation glyphs) route Arabic
+                // runs to the configured Arabic fallback chain unless the primary is
+                // already an Arabic face or part of the chain.
+                let prefer_arabic_fallback = !is_arabic_family(&properties.primary_family_name)
+                    && !properties
+                        .fallback_chain
+                        .iter()
+                        .any(|(_, f)| f.eq_ignore_ascii_case(&properties.primary_family_name));
                 compute_run_spans(
                     text,
                     offs,
                     run.len,
                     run.font_id,
                     &properties.fallback_chain,
+                    prefer_arabic_fallback,
                     &covers,
                 )
             };
@@ -1415,6 +1430,54 @@ struct RunSpan {
     font_id: FontId,
 }
 
+fn is_arabic_codepoint(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x0600..=0x06FF | 0x0750..=0x077F | 0x0870..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF
+    )
+}
+
+fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    haystack
+        .as_bytes()
+        .windows(n.len())
+        .any(|w| w.eq_ignore_ascii_case(n))
+}
+
+fn is_arabic_family(name: &str) -> bool {
+    [
+        "arabic",
+        "naskh",
+        "kufi",
+        "nastaliq",
+        "alexandria",
+        "cairo",
+        "amiri",
+        "scheherazade",
+        "lateef",
+        "harmattan",
+        "tajawal",
+        "almarai",
+        "vazirmatn",
+        "reem",
+        "messiri",
+        "changa",
+        "readex",
+        "mada",
+        "markazi",
+        "geeza",
+        "tahoma",
+        "mirza",
+        "lalezar",
+    ]
+    .iter()
+    .any(|kw| contains_ascii_ignore_case(name, kw))
+}
+
 /// walks `text[run_offset..run_offset + run_len]` and groups codepoints into
 /// spans. inheriting codepoints stay in the current span so shaping clusters
 /// like emoji zwj sequences and combining marks are not torn apart.
@@ -1424,6 +1487,7 @@ fn compute_run_spans(
     run_len: usize,
     primary: FontId,
     fallback_chain: &[(FontId, SharedString)],
+    prefer_arabic_fallback: bool,
     covers: &impl Fn(FontId, char) -> bool,
 ) -> SmallVec<[RunSpan; 4]> {
     let mut spans = SmallVec::new();
@@ -1447,7 +1511,14 @@ fn compute_run_spans(
     for (grapheme_idx, grapheme) in run_text.grapheme_indices(true) {
         let abs = run_offset + grapheme_idx;
         let ch = grapheme.chars().next().unwrap_or('\0');
-        let next_slot = pick_covering_slot(ch, span_slot, primary, fallback_chain, covers);
+        let next_slot = pick_covering_slot(
+            ch,
+            span_slot,
+            primary,
+            fallback_chain,
+            prefer_arabic_fallback,
+            covers,
+        );
         if next_slot == span_slot {
             continue;
         }
@@ -1535,10 +1606,19 @@ fn pick_covering_slot(
     current: Option<usize>,
     primary: FontId,
     fallback_chain: &[(FontId, SharedString)],
+    prefer_arabic_fallback: bool,
     covers: &impl Fn(FontId, char) -> bool,
 ) -> Option<usize> {
     if (ch as u32) <= 0x7F {
         return None;
+    }
+    if prefer_arabic_fallback
+        && is_arabic_codepoint(ch)
+        && let Some(slot) = fallback_chain
+            .iter()
+            .position(|(fb_id, _)| covers(*fb_id, ch))
+    {
+        return Some(slot);
     }
     if covers(primary, ch) {
         return None;
@@ -2184,7 +2264,7 @@ mod tests {
         let fb = chain(&[1, 2]);
         let covers = |id: FontId, _: char| id == fid(0) || id == fid(1);
         assert_eq!(
-            pick_covering_slot('a', Some(0), primary, &fb, &covers),
+            pick_covering_slot('a', Some(0), primary, &fb, false, &covers),
             None
         );
     }
@@ -2194,7 +2274,10 @@ mod tests {
         let primary = fid(0);
         let fb = chain(&[1]);
         let covers = |_: FontId, _: char| true;
-        assert_eq!(pick_covering_slot('a', None, primary, &fb, &covers), None);
+        assert_eq!(
+            pick_covering_slot('a', None, primary, &fb, false, &covers),
+            None
+        );
     }
 
     #[test]
@@ -2204,7 +2287,7 @@ mod tests {
         // only fallback 2 at index 1 covers.
         let covers = |id: FontId, _: char| id == fid(2);
         assert_eq!(
-            pick_covering_slot('字', None, primary, &fb, &covers),
+            pick_covering_slot('字', None, primary, &fb, false, &covers),
             Some(1)
         );
     }
@@ -2217,7 +2300,7 @@ mod tests {
         // nothing covers. return `None` so the `cosmic-text` built in script
         // fallback can take over during shaping.
         assert_eq!(
-            pick_covering_slot('\u{1F600}', Some(1), primary, &fb, &covers),
+            pick_covering_slot('\u{1F600}', Some(1), primary, &fb, false, &covers),
             None
         );
     }
@@ -2227,7 +2310,10 @@ mod tests {
         let primary = fid(0);
         let fb: SmallVec<[(FontId, SharedString); 4]> = SmallVec::new();
         let covers = |_: FontId, _: char| false;
-        assert_eq!(pick_covering_slot('a', None, primary, &fb, &covers), None);
+        assert_eq!(
+            pick_covering_slot('a', None, primary, &fb, false, &covers),
+            None
+        );
     }
 
     #[test]
@@ -2245,7 +2331,7 @@ mod tests {
         let fb: SmallVec<[(FontId, SharedString); 4]> = SmallVec::new();
         let covers = |_: FontId, _: char| false;
         let text = "hello";
-        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers);
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, false, &covers);
         assert_eq!(spans.as_slice(), &[span(0, text.len(), None, primary)]);
     }
 
@@ -2262,7 +2348,7 @@ mod tests {
             }
         };
         let text = "a字b";
-        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers);
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, false, &covers);
         // '字' is 3 bytes so split is at 1 then 4.
         assert_eq!(
             spans.as_slice(),
@@ -2289,7 +2375,7 @@ mod tests {
         let text = "xx字y";
         let run_offset = 2;
         let run_len = text.len() - run_offset;
-        let spans = compute_run_spans(text, run_offset, run_len, primary, &fb, &covers);
+        let spans = compute_run_spans(text, run_offset, run_len, primary, &fb, false, &covers);
         assert_eq!(
             spans.as_slice(),
             &[span(2, 5, Some(0), fid(1)), span(5, 6, None, primary)]
@@ -2312,7 +2398,7 @@ mod tests {
         };
         // \u{0905} devanagari short a + \u{0902} candrabindu mark.
         let text = "\u{0905}\u{0902}";
-        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers);
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, false, &covers);
         assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
     }
 
@@ -2324,7 +2410,7 @@ mod tests {
         let covers = |id: FontId, ch: char| id == fid(1) && ch != '\u{200D}';
         // family zwj sequence woman zwj girl.
         let text = "\u{1F469}\u{200D}\u{1F467}";
-        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers);
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, false, &covers);
         assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
     }
 
@@ -2340,7 +2426,7 @@ mod tests {
             }
         };
         let text = "字字字";
-        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers);
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, false, &covers);
         assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
     }
 
@@ -2349,7 +2435,29 @@ mod tests {
         let primary = fid(0);
         let fb = chain(&[1]);
         let covers = |_: FontId, _: char| true;
-        let spans = compute_run_spans("anything", 3, 0, primary, &fb, &covers);
+        let spans = compute_run_spans("anything", 3, 0, primary, &fb, false, &covers);
         assert!(spans.is_empty());
+    }
+
+    #[test]
+    fn arabic_prefers_fallback_over_non_arabic_primary_covering_arabic() {
+        let primary = fid(0);
+        let fb = chain(&[1]);
+        let covers = |_: FontId, _: char| true;
+        assert_eq!(
+            pick_covering_slot('م', None, primary, &fb, true, &covers),
+            Some(0),
+            "non-Arabic font that embeds Arabic still delegates to configured Arabic fallback"
+        );
+        assert_eq!(
+            pick_covering_slot('م', None, primary, &fb, false, &covers),
+            None,
+            "explicit Arabic primary keeps its own glyphs"
+        );
+        assert_eq!(
+            pick_covering_slot('A', None, primary, &fb, true, &covers),
+            None,
+            "Latin stays on primary"
+        );
     }
 }

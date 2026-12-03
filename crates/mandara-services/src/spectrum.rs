@@ -10,13 +10,23 @@
 use std::ffi::CString;
 use std::io::{BufReader, Read};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use pulseaudio::protocol::{self, Command};
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
+
+/// Bumped when audio sinks or playback activity changes so an open capture
+/// switches monitors (e.g. speakers → headphones or game routed off-default).
+static SINK_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Tells an active [`Spectrum`] capture thread to re-check which monitor source
+/// is carrying live playback audio.
+pub(crate) fn notify_sink_change() {
+    SINK_EPOCH.fetch_add(1, Ordering::Relaxed);
+}
 
 /// Number of bands delivered.
 pub const BANDS: usize = 32;
@@ -59,7 +69,15 @@ const HANN_COHERENT_GAIN: f32 = 0.5;
 const TAG_AUTH: u32 = 0;
 const TAG_CLIENT_NAME: u32 = 1;
 const TAG_SERVER_INFO: u32 = 2;
-const TAG_RECORD: u32 = 3;
+const TAG_SINK_LIST: u32 = 3;
+const TAG_SINK_INPUT_LIST: u32 = 4;
+const TAG_RECORD: u32 = 5;
+/// Pause before reconnecting after a killed/transient capture stream error while
+/// subscribers remain active.
+const RECONNECT_RETRY: Duration = Duration::from_millis(500);
+/// Longest backoff between failed routing re-check probes while keeping the
+/// active capture running.
+const PROBE_RETRY_MAX: Duration = Duration::from_secs(5);
 
 struct Shared {
     bands: Mutex<[f32; BANDS]>,
@@ -132,7 +150,193 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// Candidate output sink considered when picking a `.monitor` source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MonitorCandidate {
+    index: u32,
+    name: String,
+    running: bool,
+    muted: bool,
+    virtual_sink: bool,
+    link_group: Option<String>,
+}
+
+fn active_monitor_indices(sinks: &[MonitorCandidate], streams: &[crate::audio::StreamPlayback]) -> Vec<u32> {
+    let facts: Vec<crate::audio::heard::SinkFacts> = sinks
+        .iter()
+        .map(|s| crate::audio::heard::SinkFacts {
+            index: s.index,
+            name: s.name.clone(),
+            virtual_sink: s.virtual_sink,
+            running: s.running,
+            link_group: s.link_group.clone(),
+            ..Default::default()
+        })
+        .collect();
+    let sink_muted: Vec<(u32, bool)> = sinks.iter().map(|s| (s.index, s.muted)).collect();
+    crate::audio::active_playback_sinks(streams, &facts, &sink_muted)
+}
+
+fn pick_monitor_source(default_sink: Option<&str>, sinks: &[MonitorCandidate], active_sink_indices: &[u32]) -> Option<String> {
+    let default_name = default_sink.filter(|s| !s.is_empty());
+    let default_cand = default_name.and_then(|name| sinks.iter().find(|s| s.name == name));
+    let default_has_audio = default_cand.is_some_and(|d| !d.muted && (active_sink_indices.contains(&d.index) || (active_sink_indices.is_empty() && d.running)));
+    if !default_has_audio {
+        // When a game or app plays directly to a headset/USB sink while another
+        // idle sink is set as default, monitor an active physical output first,
+        // then an active virtual monitor (e.g. an effects sink on a non-default
+        // device), before falling back to an idle default monitor.
+        if let Some(active) = sinks.iter().find(|s| !s.virtual_sink && !s.muted && active_sink_indices.contains(&s.index)) {
+            return Some(format!("{}.monitor", active.name));
+        }
+        if let Some(active_virtual) = sinks.iter().find(|s| s.virtual_sink && !s.muted && active_sink_indices.contains(&s.index)) {
+            return Some(format!("{}.monitor", active_virtual.name));
+        }
+        if active_sink_indices.is_empty()
+            && let Some(running) = sinks.iter().find(|s| !s.virtual_sink && !s.muted && s.running)
+        {
+            return Some(format!("{}.monitor", running.name));
+        }
+    }
+    default_name.map(|name| format!("{name}.monitor"))
+}
+
+fn resolve_monitor_source(sock: &mut BufReader<UnixStream>, version: u16) -> Result<String, String> {
+    protocol::write_command_message(sock.get_mut(), TAG_SERVER_INFO, &Command::GetServerInfo, version).map_err(err)?;
+    let (_, info) = protocol::read_reply_message::<protocol::ServerInfo>(sock, version).map_err(|e| format!("server info: {e}"))?;
+    let default_sink = info.default_sink_name.map(|s| s.to_string_lossy().into_owned());
+
+    protocol::write_command_message(sock.get_mut(), TAG_SINK_LIST, &Command::GetSinkInfoList, version).map_err(err)?;
+    let (_, sink_list) = protocol::read_reply_message::<protocol::SinkInfoList>(sock, version).map_err(|e| format!("sink list: {e}"))?;
+    let sinks: Vec<MonitorCandidate> = sink_list
+        .into_iter()
+        .map(|s| {
+            let facts = crate::audio::heard::SinkFacts::of(&s);
+            MonitorCandidate {
+                index: s.index,
+                name: facts.name,
+                running: facts.running,
+                muted: s.muted,
+                virtual_sink: facts.virtual_sink,
+                link_group: facts.link_group,
+            }
+        })
+        .collect();
+
+    protocol::write_command_message(sock.get_mut(), TAG_SINK_INPUT_LIST, &Command::GetSinkInputInfoList, version).map_err(err)?;
+    let (_, input_list) = protocol::read_reply_message::<protocol::SinkInputInfoList>(sock, version).map_err(|e| format!("sink input list: {e}"))?;
+    let streams: Vec<crate::audio::StreamPlayback> = input_list
+        .into_iter()
+        .map(|st| crate::audio::StreamPlayback::new(st.sink_index, st.corked, st.muted, crate::audio::heard::raw_prop(&st.props, "node.link-group")))
+        .collect();
+
+    let active_indices = active_monitor_indices(&sinks, &streams);
+    pick_monitor_source(default_sink.as_deref(), &sinks, &active_indices).ok_or_else(|| "no default output".to_string())
+}
+
+/// Tracks pending routing re-checks after `notify_sink_change()` so failed
+/// probes retry with bounded backoff until resolution succeeds.
+struct RoutingProbe {
+    epoch: u64,
+    seen_epoch: u64,
+    backoff: crate::runtime::Backoff,
+    next_attempt: Instant,
+}
+
+impl RoutingProbe {
+    fn new(epoch: u64) -> Self {
+        Self {
+            epoch,
+            seen_epoch: epoch,
+            backoff: crate::runtime::Backoff::new(RECONNECT_RETRY, PROBE_RETRY_MAX),
+            next_attempt: Instant::now(),
+        }
+    }
+
+    fn due(&mut self, now_epoch: u64, now: Instant) -> bool {
+        if now_epoch == self.epoch {
+            return false;
+        }
+        if now_epoch != self.seen_epoch {
+            self.seen_epoch = now_epoch;
+            self.backoff.reset();
+            self.next_attempt = now;
+            return true;
+        }
+        now >= self.next_attempt
+    }
+
+    fn mark_resolved(&mut self, resolved_epoch: u64, now: Instant) {
+        self.epoch = resolved_epoch;
+        self.seen_epoch = resolved_epoch;
+        self.backoff.reset();
+        self.next_attempt = now;
+    }
+
+    fn mark_failed(&mut self, now: Instant) {
+        self.next_attempt = now + self.backoff.next_delay();
+    }
+}
+
+fn probe_monitor_source() -> Result<String, String> {
+    let path = pulseaudio::socket_path_from_env().ok_or_else(|| "no sound server".to_string())?;
+    let stream = UnixStream::connect(path).map_err(err)?;
+    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
+    let mut probe = BufReader::new(stream);
+    let probe_auth = protocol::AuthParams { version: protocol::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie: crate::audio::pulse_cookie() };
+    protocol::write_command_message(probe.get_mut(), TAG_AUTH, &Command::Auth(probe_auth), protocol::MAX_VERSION).map_err(err)?;
+    let (_, pr) = protocol::read_reply_message::<protocol::AuthReply>(&mut probe, protocol::MAX_VERSION).map_err(err)?;
+    let pv = protocol::MAX_VERSION.min(pr.version);
+    resolve_monitor_source(&mut probe, pv)
+}
+
 fn capture(s: &Shared) -> Result<(), String> {
+    // Everything the analysis loop touches is allocated once and reused across
+    // any monitor switches (e.g. speaker → headset).
+    let fft = FftPlanner::<f32>::new().plan_fft_forward(FFT);
+    let window = hann_window();
+    let mut ring: Vec<f32> = vec![0.0; FFT];
+    let mut buf: Vec<u8> = Vec::new();
+    let mut spectrum = vec![Complex::new(0.0f32, 0.0); FFT];
+    let mut fft_scratch = vec![Complex::new(0.0f32, 0.0); fft.get_inplace_scratch_len()];
+    let mut smooth = [0.0f32; BANDS];
+
+    while s.subscribers.load(Ordering::SeqCst) > 0 {
+        let res = capture_once(s, &fft, &window, &mut ring, &mut buf, &mut spectrum, &mut fft_scratch, &mut smooth);
+        match res {
+            Ok(Reconnect::Done) => return Ok(()),
+            Ok(Reconnect::SwitchMonitor) => continue,
+            Err(e) => {
+                tracing::debug!("spectrum capture reconnecting: {e}");
+                *s.bands.lock().unwrap_or_else(|e| e.into_inner()) = [0.0; BANDS];
+                smooth.fill(0.0);
+                ring.fill(0.0);
+                if s.subscribers.load(Ordering::SeqCst) == 0 {
+                    return Err(e);
+                }
+                std::thread::sleep(RECONNECT_RETRY);
+            }
+        }
+    }
+    Ok(())
+}
+
+enum Reconnect {
+    Done,
+    SwitchMonitor,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture_once(
+    s: &Shared,
+    fft: &Arc<dyn rustfft::Fft<f32>>,
+    window: &[f32],
+    ring: &mut [f32],
+    buf: &mut Vec<u8>,
+    spectrum: &mut [Complex<f32>],
+    fft_scratch: &mut [Complex<f32>],
+    smooth: &mut [f32; BANDS],
+) -> Result<Reconnect, String> {
     let path = pulseaudio::socket_path_from_env().ok_or("no sound server")?;
     let stream = UnixStream::connect(path).map_err(err)?;
     stream.set_read_timeout(Some(READ_TIMEOUT)).map_err(err)?;
@@ -147,11 +351,8 @@ fn capture(s: &Shared) -> Result<(), String> {
     protocol::write_command_message(sock.get_mut(), TAG_CLIENT_NAME, &Command::SetClientName(props), version).map_err(err)?;
     protocol::read_reply_message::<protocol::SetClientNameReply>(&mut sock, version).map_err(|e| format!("client name: {e}"))?;
 
-    // The default sink's monitor = what's playing.
-    protocol::write_command_message(sock.get_mut(), TAG_SERVER_INFO, &Command::GetServerInfo, version).map_err(err)?;
-    let (_, info) = protocol::read_reply_message::<protocol::ServerInfo>(&mut sock, version).map_err(|e| format!("server info: {e}"))?;
-    let sink = info.default_sink_name.ok_or("no default output")?;
-    let monitor_name = format!("{}.monitor", sink.to_string_lossy());
+    let mut routing = RoutingProbe::new(SINK_EPOCH.load(Ordering::Relaxed));
+    let monitor_name = resolve_monitor_source(&mut sock, version)?;
     let monitor = CString::new(monitor_name.clone()).map_err(err)?;
 
     let mut stream_props = protocol::Props::new();
@@ -178,29 +379,33 @@ fn capture(s: &Shared) -> Result<(), String> {
         return Err(format!("unexpected sample format {:?}", rec.sample_spec.format));
     }
 
-    // Everything the loop touches is allocated here, once: the planner's
-    // FFT, its scratch, the sample window and the capture buffers.
-    let fft = FftPlanner::<f32>::new().plan_fft_forward(FFT);
-    let window = hann_window();
     let edges = band_edges(rec.sample_spec.sample_rate as f32);
-    let mut ring: Vec<f32> = vec![0.0; FFT];
-    let mut buf: Vec<u8> = Vec::new();
-    let mut spectrum = vec![Complex::new(0.0f32, 0.0); FFT];
-    let mut fft_scratch = vec![Complex::new(0.0f32, 0.0); fft.get_inplace_scratch_len()];
-    let mut smooth = [0.0f32; BANDS];
     // Automatic gain: quiet content (speech, low volume) still fills the
     // range; the ceiling follows peaks up fast and relaxes slowly.
     let mut ceiling = GAIN_FLOOR;
     let mut last_fft = Instant::now();
 
     while s.subscribers.load(Ordering::SeqCst) > 0 {
+        let now_epoch = SINK_EPOCH.load(Ordering::Relaxed);
+        let now = Instant::now();
+        if routing.due(now_epoch, now) {
+            match probe_monitor_source() {
+                Ok(next) => {
+                    routing.mark_resolved(now_epoch, now);
+                    if next != monitor_name {
+                        return Ok(Reconnect::SwitchMonitor);
+                    }
+                }
+                Err(_) => routing.mark_failed(now),
+            }
+        }
         let desc = match protocol::read_descriptor(&mut sock) {
             Ok(d) => d,
             Err(e) if is_timeout(&e) => continue,
             Err(e) => return Err(err(e)),
         };
         if desc.channel == u32::MAX {
-            // Server command (e.g. stream moved/killed): read and ignore.
+            // Server command (e.g. stream moved/killed): read and handle.
             let (_, msg) = protocol::Command::read_tag_prefixed(&mut sock, version).map_err(err)?;
             if matches!(msg, Command::RecordStreamKilled(_)) {
                 return Err("stream killed".into());
@@ -208,8 +413,8 @@ fn capture(s: &Shared) -> Result<(), String> {
             continue;
         }
         buf.resize(desc.length as usize, 0);
-        sock.read_exact(&mut buf).map_err(err)?;
-        push_samples(&mut ring, &buf);
+        sock.read_exact(buf).map_err(err)?;
+        push_samples(ring, buf);
         if last_fft.elapsed() < ANALYSIS_EVERY {
             continue;
         }
@@ -218,23 +423,23 @@ fn capture(s: &Shared) -> Result<(), String> {
         if peak > AUDIBLE_PEAK {
             *s.last_sound.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         }
-        for ((c, x), w) in spectrum.iter_mut().zip(&ring).zip(&window) {
+        for ((c, x), w) in spectrum.iter_mut().zip(ring.iter()).zip(window) {
             *c = Complex::new(x * w, 0.0);
         }
-        fft.process_with_scratch(&mut spectrum, &mut fft_scratch);
-        let mut levels = fold(&spectrum, &edges);
+        fft.process_with_scratch(spectrum, fft_scratch);
+        let mut levels = fold(spectrum, &edges);
         let loudest = levels.iter().copied().fold(0.0f32, f32::max);
         ceiling = if loudest > ceiling { loudest } else { (ceiling * GAIN_DECAY).max(GAIN_FLOOR) };
         for l in &mut levels {
             *l = (*l / ceiling).clamp(0.0, 1.0);
         }
-        for (s, l) in smooth.iter_mut().zip(levels) {
+        for (st, l) in smooth.iter_mut().zip(levels) {
             // Fast attack, slow release.
-            *s += (l - *s) * if l > *s { ATTACK } else { RELEASE };
+            *st += (l - *st) * if l > *st { ATTACK } else { RELEASE };
         }
-        *s.bands.lock().unwrap_or_else(|e| e.into_inner()) = smooth;
+        *s.bands.lock().unwrap_or_else(|e| e.into_inner()) = *smooth;
     }
-    Ok(())
+    Ok(Reconnect::Done)
 }
 
 /// The Hann window over one FFT frame.
@@ -336,5 +541,105 @@ mod tests {
         assert_eq!(e.len(), BANDS);
         assert!(e.windows(2).all(|w| w[0].0 <= w[1].0));
         assert!(e.iter().all(|(lo, hi)| lo < hi && *hi <= FFT / 2));
+    }
+
+    #[test]
+    fn monitor_selection_follows_active_game_sink_when_default_is_idle() {
+        let speakers = MonitorCandidate { index: 1, name: "speakers".into(), running: false, muted: false, virtual_sink: false, link_group: None };
+        let headset = MonitorCandidate { index: 2, name: "headset".into(), running: true, muted: false, virtual_sink: false, link_group: None };
+        let sinks = [speakers.clone(), headset];
+
+        // When default is idle and a headset has an active game stream, follow the headset monitor.
+        assert_eq!(pick_monitor_source(Some("speakers"), &sinks, &[2]).as_deref(), Some("headset.monitor"));
+        // When default itself is active, stick with default.
+        assert_eq!(pick_monitor_source(Some("speakers"), &sinks, &[1, 2]).as_deref(), Some("speakers.monitor"));
+        // When nothing is active anywhere, fall back to default.
+        assert_eq!(pick_monitor_source(Some("speakers"), &[speakers], &[]).as_deref(), Some("speakers.monitor"));
+    }
+
+    #[test]
+    fn monitor_selection_ignores_idle_loopback_streams() {
+        let phys_a = MonitorCandidate { index: 1, name: "speakers".into(), running: true, muted: false, virtual_sink: false, link_group: None };
+        let phys_b = MonitorCandidate { index: 2, name: "headset".into(), running: true, muted: false, virtual_sink: false, link_group: None };
+        let phys_c = MonitorCandidate { index: 3, name: "hdmi".into(), running: false, muted: false, virtual_sink: false, link_group: None };
+        let ee_virtual = MonitorCandidate { index: 4, name: "easyeffects".into(), running: false, muted: false, virtual_sink: true, link_group: Some("ee_group".into()) };
+        let sinks = [phys_a, phys_b, phys_c, ee_virtual];
+
+        let streams = [
+            // Idle effects pass-through loopback on physical sink A.
+            crate::audio::StreamPlayback::new(1, false, false, Some("ee_group".into())),
+            // Actual game/app stream playing on physical sink B.
+            crate::audio::StreamPlayback::new(2, false, false, None),
+        ];
+        let active = active_monitor_indices(&sinks, &streams);
+        assert_eq!(active, vec![2]);
+        // Even when A is the default sink (with a running loopback), select B.monitor.
+        assert_eq!(pick_monitor_source(Some("speakers"), &sinks, &active).as_deref(), Some("headset.monitor"));
+        // Even when C is idle default and A appears before B in list order, select B.monitor.
+        assert_eq!(pick_monitor_source(Some("hdmi"), &sinks, &active).as_deref(), Some("headset.monitor"));
+    }
+
+    #[test]
+    fn routing_probe_retries_failures_with_backoff_until_resolved() {
+        let t0 = Instant::now();
+        let mut probe = RoutingProbe::new(0);
+        assert!(!probe.due(0, t0));
+        // Epoch bumps to 1 -> due immediately.
+        assert!(probe.due(1, t0));
+        // Probe fails -> remains pending and enforces bounded backoff.
+        probe.mark_failed(t0);
+        assert!(!probe.due(1, t0 + Duration::from_millis(100)));
+        assert!(probe.due(1, t0 + RECONNECT_RETRY));
+        // A newer epoch bump preempts backoff immediately.
+        probe.mark_failed(t0 + RECONNECT_RETRY);
+        assert!(!probe.due(1, t0 + RECONNECT_RETRY + Duration::from_millis(10)));
+        assert!(probe.due(2, t0 + RECONNECT_RETRY + Duration::from_millis(10)));
+        // Successful probe consumes epoch 2 even when monitor did not change.
+        probe.mark_resolved(2, t0 + RECONNECT_RETRY + Duration::from_millis(10));
+        assert!(!probe.due(2, t0 + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn monitor_selection_falls_back_to_active_virtual_sink_when_physical_sinks_idle() {
+        let idle_default = MonitorCandidate { index: 1, name: "speakers".into(), running: false, muted: false, virtual_sink: false, link_group: None };
+        let headset_phys = MonitorCandidate { index: 2, name: "headset".into(), running: true, muted: false, virtual_sink: false, link_group: None };
+        let ee_virtual = MonitorCandidate { index: 4, name: "easyeffects".into(), running: true, muted: false, virtual_sink: true, link_group: Some("ee_group".into()) };
+        let sinks = [idle_default, headset_phys, ee_virtual];
+
+        let streams = [
+            // App plays into virtual effects sink (`index: 4`), whose loopback feeds physical sink `2`.
+            crate::audio::StreamPlayback::new(4, false, false, None),
+            crate::audio::StreamPlayback::new(2, false, false, Some("ee_group".into())),
+        ];
+        let active = active_monitor_indices(&sinks, &streams);
+        assert_eq!(active, vec![4]);
+        assert_eq!(pick_monitor_source(Some("speakers"), &sinks, &active).as_deref(), Some("easyeffects.monitor"));
+    }
+
+    #[test]
+    fn resolve_monitor_source_propagates_list_query_failures() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let mut client_reader = BufReader::new(client);
+        let server_thread = std::thread::spawn(move || {
+            let mut srv_reader = BufReader::new(server);
+            let _ = protocol::read_command_message(&mut srv_reader, protocol::MAX_VERSION).unwrap();
+            let info = protocol::ServerInfo {
+                server_name: None,
+                server_version: None,
+                user_name: None,
+                host_name: None,
+                sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::Float32Le, channels: 2, sample_rate: 48_000 },
+                default_sink_name: Some(std::ffi::CString::new("speakers").unwrap()),
+                default_source_name: None,
+                cookie: 0,
+                channel_map: Default::default(),
+            };
+            protocol::write_reply_message(srv_reader.get_mut(), TAG_SERVER_INFO, &info, protocol::MAX_VERSION).unwrap();
+            // Receive TAG_SINK_LIST then drop connection before replying so list query fails.
+            let _ = protocol::read_command_message(&mut srv_reader, protocol::MAX_VERSION);
+        });
+        let err = resolve_monitor_source(&mut client_reader, protocol::MAX_VERSION).unwrap_err();
+        assert!(err.contains("sink list"), "expected list query error, got: {err}");
+        server_thread.join().unwrap();
     }
 }

@@ -234,8 +234,8 @@ fn line_count(text: &str) -> usize {
 }
 
 /// "Rust · 12 lines", or "· 1 line" for one.
-fn lines_meta(kind: &str, text: &str) -> SharedString {
-    match line_count(text) {
+fn lines_meta_count(kind: &str, count: usize) -> SharedString {
+    match count.max(1) {
         1 => tf("{kind} · 1 line", &[("kind", &kind)]).into(),
         n => tf("{kind} · {lines} lines", &[("kind", &kind), ("lines", &n)]).into(),
     }
@@ -269,54 +269,60 @@ impl RowText {
                 row.file_icon = if paths.len() > 1 { "folder" } else { file_icon(&first) };
             }
             (ClipContent::Text { text }, class) => {
-                let chars = text.chars().count();
-                let kind_meta = |kind: &str| -> SharedString { tf("{kind} · {chars} chars", &[("kind", &kind), ("chars", &chars)]).into() };
-                match class {
-                    ClipClass::Color { notation, rgba } => {
-                        row.title = text.trim().trim_end_matches(';').trim().to_string().into();
-                        let hex = format!("#{:02x}{:02x}{:02x}", rgba[0], rgba[1], rgba[2]);
-                        let shown = if notation == "hex" { format!("rgb({} {} {})", rgba[0], rgba[1], rgba[2]) } else { hex };
-                        row.meta = format!("{} · {shown}", notation.to_uppercase()).into();
-                    }
-                    ClipClass::Link { host } => {
-                        row.title = host.clone().into();
-                        let rest = text.trim().split_once("://").map_or(text.trim(), |(_, r)| r);
-                        row.meta = rest.to_string().into();
-                    }
-                    ClipClass::Files { .. } => {
-                        let paths: Vec<PathBuf> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(mandara_services::clipboard::kind::uri_path).collect();
-                        let first = paths.first().cloned().unwrap_or_default();
-                        row.title = first.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
-                        row.meta = first.parent().map(tilde).unwrap_or_default().into();
-                        row.file_icon = file_icon(&first);
-                    }
-                    ClipClass::Code { lang } => {
-                        row.title = e.preview(PREVIEW_CHARS).into();
-                        row.meta = lines_meta(&lang_name(lang), text);
-                        row.lines = tinted(text, lang, preview_lines);
-                    }
-                    ClipClass::Css => {
-                        row.title = e.preview(PREVIEW_CHARS).into();
-                        row.meta = lines_meta("CSS", text);
-                        row.lines = tinted(text, "css", preview_lines);
-                    }
-                    ClipClass::Markdown => {
-                        row.title = markdown::title_line(text).unwrap_or_else(|| e.preview(PREVIEW_CHARS)).into();
-                        row.meta = kind_meta(t("Markdown"));
-                        if preview_lines > 0 {
-                            let source: String = text.lines().take(preview_lines * MD_SOURCE_LINES_PER_ROW).collect::<Vec<_>>().join("\n");
-                            let cut = (0..=source.len().min(MD_SOURCE_BYTES)).rev().find(|i| source.is_char_boundary(*i)).unwrap_or(0);
-                            row.doc = Some(Rc::new(compact(markdown::parse(&source[..cut]), preview_lines)));
-                        }
-                    }
-                    _ => {
-                        row.title = e.preview(PREVIEW_CHARS).into();
-                        row.meta = kind_meta(t("Text"));
-                    }
-                }
+                Self::fill_text(&mut row, e, text, text.chars().count(), line_count(text), class, preview_lines);
+            }
+            (ClipContent::TextFile { preview, chars, lines, .. }, class) => {
+                Self::fill_text(&mut row, e, preview, *chars, *lines, class, preview_lines);
             }
         }
         row
+    }
+
+    fn fill_text(row: &mut Self, e: &ClipEntry, text: &str, chars: usize, lines: usize, class: &ClipClass, preview_lines: usize) {
+        let kind_meta = |kind: &str| -> SharedString { tf("{kind} · {chars} chars", &[("kind", &kind), ("chars", &chars)]).into() };
+        match class {
+            ClipClass::Color { notation, rgba } => {
+                row.title = text.trim().trim_end_matches(';').trim().to_string().into();
+                let hex = format!("#{:02x}{:02x}{:02x}", rgba[0], rgba[1], rgba[2]);
+                let shown = if notation == "hex" { format!("rgb({} {} {})", rgba[0], rgba[1], rgba[2]) } else { hex };
+                row.meta = format!("{} · {shown}", notation.to_uppercase()).into();
+            }
+            ClipClass::Link { host } => {
+                row.title = host.clone().into();
+                let rest = text.trim().split_once("://").map_or(text.trim(), |(_, r)| r);
+                row.meta = rest.to_string().into();
+            }
+            ClipClass::Files { .. } => {
+                let paths: Vec<PathBuf> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(mandara_services::clipboard::kind::uri_path).collect();
+                let first = paths.first().cloned().unwrap_or_default();
+                row.title = first.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
+                row.meta = first.parent().map(tilde).unwrap_or_default().into();
+                row.file_icon = file_icon(&first);
+            }
+            ClipClass::Code { lang } => {
+                row.title = e.preview(PREVIEW_CHARS).into();
+                row.meta = lines_meta_count(&lang_name(lang), lines);
+                row.lines = tinted(text, lang, preview_lines);
+            }
+            ClipClass::Css => {
+                row.title = e.preview(PREVIEW_CHARS).into();
+                row.meta = lines_meta_count("CSS", lines);
+                row.lines = tinted(text, "css", preview_lines);
+            }
+            ClipClass::Markdown => {
+                row.title = markdown::title_line(text).unwrap_or_else(|| e.preview(PREVIEW_CHARS)).into();
+                row.meta = kind_meta(t("Markdown"));
+                if preview_lines > 0 {
+                    let source: String = text.lines().take(preview_lines * MD_SOURCE_LINES_PER_ROW).collect::<Vec<_>>().join("\n");
+                    let cut = (0..=source.len().min(MD_SOURCE_BYTES)).rev().find(|i| source.is_char_boundary(*i)).unwrap_or(0);
+                    row.doc = Some(Rc::new(compact(markdown::parse(&source[..cut]), preview_lines)));
+                }
+            }
+            _ => {
+                row.title = e.preview(PREVIEW_CHARS).into();
+                row.meta = kind_meta(t("Text"));
+            }
+        }
     }
 }
 
@@ -410,7 +416,7 @@ fn tinted(text: &str, lang: &str, n: usize) -> Vec<Line> {
 
 /// Whether the entry draws a multi-line preview at `preview_lines`.
 fn previews(e: &ClipEntry, preview_lines: usize) -> bool {
-    preview_lines > 0 && matches!(e.content, ClipContent::Text { .. }) && matches!(e.class.kind(), Kind::Code | Kind::Css | Kind::Markdown)
+    preview_lines > 0 && matches!(e.content, ClipContent::Text { .. } | ClipContent::TextFile { .. }) && matches!(e.class.kind(), Kind::Code | Kind::Css | Kind::Markdown)
 }
 
 /// A row's height (without an open collection picker).
@@ -422,7 +428,7 @@ pub fn row_h(e: &ClipEntry, preview_lines: usize) -> f32 {
         return TEXT_H;
     }
     let shown = match &e.content {
-        ClipContent::Text { text } => shown_lines(text, preview_lines),
+        ClipContent::Text { text } | ClipContent::TextFile { preview: text, .. } => shown_lines(text, preview_lines),
         _ => preview_lines,
     };
     let body = if e.class.kind() == Kind::Markdown { md_box_h(preview_lines) } else { CODE_LINE_PX * shown as f32 };
@@ -759,6 +765,24 @@ mod tests {
         assert_eq!(items[1].blocks.len(), 1, "nested lists are dropped");
         assert_eq!(doc.blocks.len(), 2);
         assert_eq!(compact(markdown::parse("```rust\nfn a() {}\nfn b() {}\n```\n\n> quote\n\nend"), 8).blocks.len(), 3);
+        let spilled = ClipEntry {
+            id: 99,
+            content: ClipContent::TextFile {
+                path: PathBuf::from("/tmp/spilled.txt"),
+                preview: "fn big() {\n    let x = 1;\n}".into(),
+                bytes: 4096,
+                chars: 4096,
+                lines: 420,
+            },
+            copied_at: 0,
+            pinned: false,
+            app_id: String::new(),
+            class: ClipClass::Code { lang: "rust".into() },
+            collections: Vec::new(),
+        };
+        let r = RowText::of(&spilled, 2);
+        assert!(r.meta.contains("420"), "spilled code row reports true line count: {}", r.meta);
+        assert!(row_h(&spilled, 2) > TEXT_H);
     }
 
     #[test]

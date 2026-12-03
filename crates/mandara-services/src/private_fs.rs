@@ -3,7 +3,10 @@
 
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Creates `dir` (and missing parents) as `0700` and tightens `dir` itself
 /// if an older version created it with the umask's default.
@@ -21,13 +24,33 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.write_all(bytes)
 }
 
-/// Writes `dir/name` atomically (a `0600` temp file, then rename) inside a
-/// `0700` `dir`. The rename also replaces a file an older version left
-/// world-readable.
+fn create_unique_tmp(dir: &Path, name: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let pid = std::process::id();
+    for _ in 0..128 {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".{name}.{pid}.{seq}.tmp"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "exhausted unique temporary names"))
+}
+
+/// Writes `dir/name` atomically (a unique `0600` temp file, then rename) inside
+/// a `0700` `dir`. The rename also replaces a file an older version left
+/// world-readable, and concurrent writers to the same target never clobber
+/// each other's temporary files.
 pub fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     create_dir(dir)?;
-    let tmp = dir.join(format!("{name}.tmp"));
-    write(&tmp, bytes)?;
+    let (tmp, mut file) = create_unique_tmp(dir, name)?;
+    let wrote = file.write_all(bytes).and_then(|()| file.flush());
+    drop(file);
+    if let Err(err) = wrote {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
     std::fs::rename(&tmp, dir.join(name)).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
@@ -55,5 +78,25 @@ mod tests {
         let nested = root.path().join("a/b");
         create_dir(&nested).unwrap();
         assert_eq!(mode(&nested), 0o700);
+    }
+
+    #[test]
+    fn concurrent_writers_do_not_clobber_or_leak_temp_files() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("thumbs");
+        let payloads: Vec<Vec<u8>> = (0..16).map(|i| vec![b'A' + i as u8; 8192]).collect();
+        std::thread::scope(|s| {
+            for payload in &payloads {
+                s.spawn(|| {
+                    for _ in 0..8 {
+                        write_atomic(&dir, "shared.jpg", payload).unwrap();
+                    }
+                });
+            }
+        });
+        let final_bytes = std::fs::read(dir.join("shared.jpg")).unwrap();
+        assert!(payloads.contains(&final_bytes), "final file must match one complete payload");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).collect();
+        assert_eq!(leftovers.len(), 1, "only target file should remain after concurrent atomic writes");
     }
 }

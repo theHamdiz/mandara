@@ -611,7 +611,8 @@ switcher = "faces"               # faces | chips (the other people)
 [password]
 style = "glass"                  # glass | solid | inset | outline | underline | filled | terminal | recessed
 submit = "inside"                # inside | beside | hidden (Enter signs in) | pill (a full-width pill under the field)
-mask = "dots"                    # dots | shapes (a varied shape per character)
+mask = "shapes-to-dots"          # shapes-to-dots | shapes | dots
+shape_hold_ms = 500              # pause before morphing into a dot (150–1500 ms)
 accent_border = false            # accent border while focused
 text_size = 15.0
 width = 340.0

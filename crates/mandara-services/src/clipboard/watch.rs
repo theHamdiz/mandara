@@ -23,13 +23,33 @@ struct StopState {
 }
 
 /// Dropping the service wakes its watcher even when the clipboard is idle.
-pub(super) struct Stop(Arc<Mutex<StopState>>);
+/// Call [`Stop::finish_blocking`] on shutdown when disk cleanup needs to be
+/// sure the watcher thread is no longer writing to the clipboard store.
+pub(super) struct Stop {
+    state: Arc<Mutex<StopState>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Stop {
+    fn signal(&mut self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.stopped = true;
+        if let Some(handle) = state.handle.take() {
+            handle.cancel();
+        }
+    }
+
+    pub(super) fn finish_blocking(mut self) {
+        self.signal();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 
 impl Drop for Stop {
     fn drop(&mut self) {
-        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        state.stopped = true;
-        if let Some(handle) = state.handle.take() { handle.cancel(); }
+        self.signal();
     }
 }
 
@@ -37,7 +57,7 @@ pub(super) fn start(events: async_channel::Sender<Event>, shared: Arc<Mutex<Shar
     let state = Arc::new(Mutex::new(StopState::default()));
     let control = state.clone();
     let failed = events.clone();
-    if let Err(e) = std::thread::Builder::new().name("mandara-clipboard-watch".into()).spawn(move || {
+    let thread = match std::thread::Builder::new().name("mandara-clipboard-watch".into()).spawn(move || {
         let mut backoff = crate::runtime::Backoff::new(RESTART_MIN, RESTART_MAX);
         loop {
             let started = std::time::Instant::now();
@@ -65,10 +85,14 @@ pub(super) fn start(events: async_channel::Sender<Event>, shared: Arc<Mutex<Shar
             }
         }
     }) {
-        let _ = failed.try_send(Event::Ready(false));
-        tracing::warn!("starting clipboard watcher: {e}");
-    }
-    Stop(state)
+        Ok(thread) => Some(thread),
+        Err(e) => {
+            let _ = failed.try_send(Event::Ready(false));
+            tracing::warn!("starting clipboard watcher: {e}");
+            None
+        }
+    };
+    Stop { state, thread }
 }
 
 fn run(events: &async_channel::Sender<Event>, shared: Arc<Mutex<Shared>>, control: Arc<Mutex<StopState>>) -> Result<(), String> {
@@ -85,13 +109,35 @@ fn run(events: &async_channel::Sender<Event>, shared: Arc<Mutex<Shared>>, contro
             ClipboardEvent::Changed { mime_types, mut offer, .. } => {
                 let types: Vec<&str> = mime_types.iter().map(String::as_str).collect();
                 let (policy, app) = shared.lock().map(|s| (s.policy.clone(), s.focused_app.clone())).unwrap_or_default();
-                if let Some(entry) = capture(&types, &policy, &app, |mime| read(offer.receive(mime).ok()?, READ_TIMEOUT, READ_CEILING))
-                    && events.send_blocking(Event::Entry(entry)).is_err() { break; }
+                let mut pin = BlobPin::new(shared.clone());
+                if let Some(entry) = capture_with_pin(&store_dir(), &types, &policy, &app, Some(&mut pin), |mime| {
+                    let limit = read_limit_for_mime(mime, &policy);
+                    read(offer.receive(mime).ok()?, READ_TIMEOUT, limit)
+                }) {
+                    let has_blob = matches!(entry.content, crate::clipboard::ClipContent::Image { .. } | crate::clipboard::ClipContent::TextFile { .. });
+                    if events.send_blocking(Event::Entry(entry)).is_err() {
+                        break;
+                    }
+                    if has_blob {
+                        pin.release_into_queue();
+                    }
+                }
             }
             ClipboardEvent::Cleared { .. } => if events.send_blocking(Event::Cleared).is_err() { break; },
         }
     }
     Ok(())
+}
+
+/// Bounds pipe reads by the offered MIME type instead of always reading up to `READ_CEILING`.
+fn read_limit_for_mime(mime: &str, policy: &ClipboardPolicy) -> usize {
+    if mime.starts_with("image/") {
+        READ_CEILING.min(policy.max_image)
+    } else if mime == URI_LIST || mime == GNOME_FILES {
+        files_read_limit(policy)
+    } else {
+        READ_CEILING.min(policy.max_text)
+    }
 }
 
 /// A clipboard owner may never close its pipe. Bound both time and memory;
@@ -133,6 +179,14 @@ mod tests {
     const TEST_WAIT: Duration = Duration::from_millis(20);
     /// Time for the isolated compositor to transfer a fixture selection.
     const FIXTURE_WAIT: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn reads_are_bounded_per_mime_type() {
+        let policy = ClipboardPolicy { max_text: 4096, max_image: 2 * MIB, ..Default::default() };
+        assert_eq!(read_limit_for_mime("text/plain", &policy), 4096);
+        assert_eq!(read_limit_for_mime("image/png", &policy), 2 * MIB);
+        assert_eq!(read_limit_for_mime(URI_LIST, &policy), MIB);
+    }
 
     #[test]
     fn reads_finish_at_eof_and_keep_only_one_byte_past_the_limit() {

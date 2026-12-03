@@ -233,6 +233,10 @@ pub struct StudioView {
     /// Stash's edge catchers: the edge being resolved, and a change waiting
     /// for you to choose which feature keeps an edge.
     stash_edges: stash_edges::EdgesUi,
+    /// Typography → Fontconfig elevation prompt/feedback state.
+    font_sync_busy: bool,
+    font_sync_message: Option<(bool, String)>,
+    fontconfig_diag: Option<typography_page::FontconfigDiagState>,
 }
 
 impl StudioView {
@@ -299,7 +303,7 @@ impl StudioView {
         });
         Self { agent_page: None, motion_preview: None, section: Section::Home, bars_tab: Default::default(), recorder_row: recorder_row::RecorderRow::default(), search, query: String::new(), fields: HashMap::new(), error: None, perf, icon_search, icon_query: String::new(), icon_path, font_selects: HashMap::new(), wallpaper_seeds: None, wallpaper_thumb: None, seeds_loading: None, themes: None,
             app_templates: Default::default(),
-            icon_matches: None, launcher_data: Default::default(), sidebar_tabs: Default::default(), designer: Default::default(), rail: false, stack_rows: false, page: grid::PageMetrics::for_width(crate::DEFAULT_W_PX), list_fields: HashMap::new(), capturing: None, shortcuts_tab: Default::default(), auth_tab: Default::default(), native_shortcuts: Default::default(), focus: cx.focus_handle(), maint: Default::default(), depth_model: Default::default(), updates: Default::default(), about_links: Default::default(), lock_designs: None, credentials: Default::default(), feeds: Default::default(), modal: Default::default(), plugins_tab: Default::default(), store: Default::default(), market: Default::default(), local: Default::default(), content_scroll: Default::default(), nav_focus: cx.focus_handle(), nav_scroll: Default::default(), ui: cx.try_global::<crate::ui_state::UiState>().cloned().unwrap_or_default(), fold_keys: Vec::new(), lang_fills: Default::default(), lang_wake: None, component_preview: component_designs::PREVIEW_VALUE, components: Default::default(), themes_tab: Default::default(), studio_looks: Default::default(), desktop_tab: Default::default(), stash_edges: Default::default() }
+            icon_matches: None, launcher_data: Default::default(), sidebar_tabs: Default::default(), designer: Default::default(), rail: false, stack_rows: false, page: grid::PageMetrics::for_width(crate::DEFAULT_W_PX), list_fields: HashMap::new(), capturing: None, shortcuts_tab: Default::default(), auth_tab: Default::default(), native_shortcuts: Default::default(), focus: cx.focus_handle(), maint: Default::default(), depth_model: Default::default(), updates: Default::default(), about_links: Default::default(), lock_designs: None, credentials: Default::default(), feeds: Default::default(), modal: Default::default(), plugins_tab: Default::default(), store: Default::default(), market: Default::default(), local: Default::default(), content_scroll: Default::default(), nav_focus: cx.focus_handle(), nav_scroll: Default::default(), ui: cx.try_global::<crate::ui_state::UiState>().cloned().unwrap_or_default(), fold_keys: Vec::new(), lang_fills: Default::default(), lang_wake: None, component_preview: component_designs::PREVIEW_VALUE, components: Default::default(), themes_tab: Default::default(), studio_looks: Default::default(), desktop_tab: Default::default(), stash_edges: Default::default(), font_sync_busy: false, font_sync_message: None, fontconfig_diag: None }
     }
 
     /// Navigates to a section. Entering a page drops what it cached from
@@ -334,6 +338,12 @@ impl StudioView {
             self.lock_designs = None;
             // The Components previews' text fields go with the page.
             self.components = Default::default();
+            if !self.font_sync_busy {
+                self.font_sync_message = None;
+                self.fontconfig_diag = None;
+            } else if let Some(diag) = &mut self.fontconfig_diag {
+                diag.reset_cache();
+            }
             if self.section == Section::About {
                 self.about_links = Default::default();
                 self.updates.changelog = None;

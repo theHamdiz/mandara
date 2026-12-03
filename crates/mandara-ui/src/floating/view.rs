@@ -280,6 +280,17 @@ impl FloatingView {
         self.card(id).map(|c| c.spec.size.get())
     }
 
+    /// Positions `(plugin, origin)` of active (non-leaving) floating cards.
+    pub(crate) fn active_origins(&self) -> Vec<(String, (f32, f32))> {
+        self.cards.iter().filter(|c| c.leaving.is_none()).map(|c| (c.id.clone(), c.origin)).collect()
+    }
+
+    /// Pending dock handoffs `(plugin, pinned)` whose card has not yet been
+    /// delivered to [`super::docked`].
+    pub(crate) fn pending_dock_handoffs(&self) -> Vec<(String, bool)> {
+        pending_dock_handoffs_from(self.cards.iter().map(|c| (c.id.as_str(), c.leaving)))
+    }
+
     /// `panel floating`'s entry for `id`.
     pub fn card_json(&self, id: &str) -> Option<Value> {
         let c = self.card(id).filter(|c| c.leaving.is_none())?;
@@ -751,5 +762,35 @@ impl Render for FloatingView {
             self.mask.register(bounds_of(r));
         }
         root.children(cards).child(self.mask.commit())
+    }
+}
+
+fn pending_dock_handoffs_from<'a>(cards: impl IntoIterator<Item = (&'a str, Option<Leaving>)>) -> Vec<(String, bool)> {
+    cards
+        .into_iter()
+        .filter_map(|(id, leaving)| match leaving {
+            Some(Leaving::Dock { pinned, .. }) => Some((id.to_string(), pinned)),
+            None | Some(Leaving::Close | Leaving::Handed(_)) => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_dock_handoffs_ignores_active_closing_and_already_handed_cards() {
+        let cards = [
+            ("active", None),
+            ("closing", Some(Leaving::Close)),
+            ("dock-temp", Some(Leaving::Dock { pinned: false, snap: true })),
+            ("dock-pinned", Some(Leaving::Dock { pinned: true, snap: false })),
+            ("handed", Some(Leaving::Handed(HANDOFF_FRAMES))),
+        ];
+        assert_eq!(
+            pending_dock_handoffs_from(cards),
+            vec![("dock-temp".into(), false), ("dock-pinned".into(), true)]
+        );
     }
 }

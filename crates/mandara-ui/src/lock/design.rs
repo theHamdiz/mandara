@@ -32,9 +32,43 @@ pub(super) struct Layout {
     pub top: f32,
     pub name_x: f32,
     pub field_y: f32,
+    pub card_width: f32,
     pub field_width: f32,
 }
 
+/// Outer margin around the password field (and its right-edge minimum padding).
+const FIELD_MARGIN_MIN: f32 = 48.0;
+const FIELD_WIDTH_MIN: f32 = 160.0;
+
+/// Computes consistent `(card_width, field_width)` in physical pixels for preset
+/// designs so the scaled password field never overflows its backing card.
+pub(super) fn card_and_field_width(
+    design: LockDesign,
+    w: f32,
+    s: f32,
+    unit: f32,
+    cfg_field_width: f32,
+) -> Option<(f32, f32)> {
+    let tokens = design.tokens()?;
+    let base_field = ((tokens.card_width - PANEL_PAD * 2.0) * unit)
+        .min(w - PANEL_PAD * unit * 2.0)
+        .max(unit);
+    let width_scale = cfg_field_width / mandara_config::desktop::defaults::LOCK_FIELD_W_PX;
+    let desired_field = (base_field * width_scale)
+        .min(w - FIELD_MARGIN_MIN * s)
+        .max(FIELD_WIDTH_MIN * s);
+    let card_w = (tokens.card_width * unit)
+        .max(desired_field + PANEL_PAD * 2.0 * unit)
+        .min(w - PANEL_PAD * unit);
+    let field_w = if design == LockDesign::Meridian {
+        desired_field.min(w / 2.0)
+    } else {
+        desired_field.min((card_w - PANEL_PAD * 2.0 * unit).max(unit))
+    };
+    Some((card_w, field_w))
+}
+
+#[cfg(test)]
 pub(super) fn layout(
     design: LockDesign,
     w: f32,
@@ -43,10 +77,24 @@ pub(super) fn layout(
     rtl: bool,
     avatar: bool,
 ) -> Option<Layout> {
+    layout_for(design, w, h, 1.0, unit, rtl, avatar, mandara_config::desktop::defaults::LOCK_FIELD_W_PX)
+}
+
+pub(super) fn layout_for(
+    design: LockDesign,
+    w: f32,
+    h: f32,
+    s: f32,
+    unit: f32,
+    rtl: bool,
+    avatar: bool,
+    cfg_field_width: f32,
+) -> Option<Layout> {
     let tokens = design.tokens()?;
+    let (card_width, field_width) = card_and_field_width(design, w, s, unit, cfg_field_width)?;
     let wide = w >= h * SPLIT_ASPECT;
     let side = if rtl { -1.0 } else { 1.0 };
-    let half = tokens.card_width * unit / 2.0;
+    let half = card_width / 2.0;
     let offset = (w / 2.0 - INSET * unit - half).max(0.0);
     let cx = w / 2.0
         + match design {
@@ -56,12 +104,8 @@ pub(super) fn layout(
         };
     let avatar_size = if avatar { tokens.avatar } else { 0.0 };
     let top = h / 2.0 - avatar_size * unit / 2.0;
-    let field_width = ((tokens.card_width - PANEL_PAD * 2.0) * unit)
-        .min(w - PANEL_PAD * unit * 2.0)
-        .max(unit);
     if design == LockDesign::Meridian {
         let baseline = h * HORIZON;
-        let field_width = field_width.min(w / 2.0);
         Some(Layout {
             cx: if wide {
                 w / 2.0 + offset * side
@@ -75,6 +119,7 @@ pub(super) fn layout(
             },
             top: baseline - (if wide { tokens.name } else { tokens.name * 2.0 }) * unit,
             field_y: baseline - tokens.field_height * unit,
+            card_width,
             field_width,
         })
     } else {
@@ -83,6 +128,7 @@ pub(super) fn layout(
             top,
             name_x: cx,
             field_y: h / 2.0 + (INSET - tokens.avatar + avatar_size) * unit,
+            card_width,
             field_width,
         })
     }
@@ -102,7 +148,8 @@ impl LockScreen {
         let (w, h) = (pm.width() as f32, pm.height() as f32);
         let unit = L::screen_scale(info.width as f32, info.height as f32) * info.scale;
         let avatar = self.look.cfg.show_avatar && design != LockDesign::Meridian;
-        let layout = layout(design, w, h, unit, self.rtl, avatar).expect("preset layout");
+        let layout = layout_for(design, w, h, info.scale, unit, self.rtl, avatar, self.look.cfg.field_width()).expect("preset layout");
+        let clock_size = tokens.clock * self.look.cfg.clock_scale() * unit;
         let wide = w >= h * SPLIT_ASPECT;
         let clock_x = if wide && matches!(design, LockDesign::Ghostline | LockDesign::ChromeHalo) {
             w - layout.cx
@@ -110,15 +157,16 @@ impl LockScreen {
             w / 2.0
         };
         let clock_y = if design == LockDesign::ChromeHalo && !wide {
-            tokens.clock * unit * HALO_RATIO / 2.0
+            clock_size * HALO_RATIO / 2.0
         } else if wide && matches!(design, LockDesign::Ghostline | LockDesign::ChromeHalo) {
-            h / 2.0 - tokens.clock * unit / 2.0
+            h / 2.0 - clock_size / 2.0
         } else {
             L::CLOCK_TOP * unit
         };
+        let display = self.fonts.display.clone();
         let font = Font {
-            family: &self.fonts.display,
-            size: tokens.clock * unit,
+            family: &display,
+            size: clock_size,
             weight: tokens.clock_weight,
             tabular: true,
             tracking: -0.01,
@@ -157,7 +205,7 @@ impl LockScreen {
                     );
                     y += GRID * unit;
                 }
-                let ruler_x = clock_x + tokens.clock * unit;
+                let ruler_x = clock_x + clock_size;
                 for tick in 0..=24 {
                     let y = clock_y + tick as f32 * clock_height / 24.0;
                     let width = if tick % 6 == 0 {
@@ -173,7 +221,7 @@ impl LockScreen {
                 }
             }
             LockDesign::ChromeHalo => {
-                let radius = tokens.clock * unit * HALO_RATIO / 2.0;
+                let radius = clock_size * HALO_RATIO / 2.0;
                 let cy = clock_y + line_h / 2.0;
                 let ring = paint::circle(clock_x, cy, radius);
                 let rim = paint::linear(
@@ -201,34 +249,10 @@ impl LockScreen {
         }
         if design != LockDesign::Meridian {
             if stacked && let Some((hours, minutes)) = time.split_once(':') {
-                self.text.draw_centered(
-                    pm,
-                    hours,
-                    &font,
-                    clock_x,
-                    clock_y + lift,
-                    p.on_surface,
-                    alpha,
-                );
-                self.text.draw_centered(
-                    pm,
-                    minutes,
-                    &font,
-                    clock_x,
-                    clock_y + line_h + lift,
-                    p.primary,
-                    alpha,
-                );
+                self.draw_clock_text(pm, hours, &font, clock_x, clock_y + lift, p.on_surface, alpha, false);
+                self.draw_clock_text(pm, minutes, &font, clock_x, clock_y + line_h + lift, p.primary, alpha, true);
             } else {
-                self.text.draw_centered(
-                    pm,
-                    &time,
-                    &font,
-                    clock_x,
-                    clock_y + lift,
-                    p.on_surface,
-                    alpha,
-                );
+                self.draw_clock_text(pm, &time, &font, clock_x, clock_y + lift, p.on_surface, alpha, false);
             }
             self.draw_date(
                 pm,
@@ -245,7 +269,7 @@ impl LockScreen {
                 unit,
             );
             if info.focused {
-                let pw = tokens.card_width * unit;
+                let pw = layout.card_width;
                 let top = layout.top - PANEL_PAD * unit + lift * 0.6;
                 let ph = (PANEL_HEIGHT - if avatar { 0.0 } else { tokens.avatar }) * unit;
                 let rect = paint::rounded_rect(
@@ -275,18 +299,10 @@ impl LockScreen {
             }
         } else {
             let vast = Font {
-                size: tokens.clock * unit * HALO_RATIO,
+                size: clock_size * HALO_RATIO,
                 ..font
             };
-            self.text.draw_centered(
-                pm,
-                &time,
-                &vast,
-                w / 2.0,
-                h * HORIZON,
-                p.on_surface,
-                alpha * 0.075,
-            );
+            self.draw_clock_text(pm, &time, &vast, w / 2.0, h * HORIZON, p.on_surface, alpha * 0.075, false);
             self.draw_date(pm, w / 2.0, PANEL_PAD * unit, alpha, unit);
             self.draw_info(
                 pm,
@@ -345,6 +361,32 @@ mod tests {
                         assert!(left.field_y > left.top);
                     }
                     assert!(left.field_y + design.tokens().unwrap().field_height * unit < h);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn card_always_contains_scaled_password_field_across_card_presets() {
+        for design in [
+            LockDesign::MidnightCard,
+            LockDesign::Ghostline,
+            LockDesign::ChromeHalo,
+        ] {
+            for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0), (640.0, 480.0)] {
+                let unit = L::screen_scale(w, h);
+                for field_w in [
+                    mandara_config::desktop::defaults::LOCK_FIELD_W_RANGE.0,
+                    mandara_config::desktop::defaults::LOCK_FIELD_W_PX,
+                    520.0,
+                    mandara_config::desktop::defaults::LOCK_FIELD_W_RANGE.1,
+                ] {
+                    let (card_w, eff_field_w) = card_and_field_width(design, w, 1.0, unit, field_w).unwrap();
+                    assert!(
+                        eff_field_w + PANEL_PAD * 2.0 * unit <= card_w + 0.01,
+                        "{design:?} at {w}x{h} field_w={field_w}: field {eff_field_w} + padding exceeds card {card_w}"
+                    );
+                    assert!(card_w <= w - PANEL_PAD * unit + 0.01);
                 }
             }
         }

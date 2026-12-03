@@ -389,9 +389,11 @@ pub fn init_on(layer: CanvasLayer, fallback: impl FnOnce(&mut App) + 'static, cx
     cx.observe(&masks, |_, cx| refresh(cx)).detach();
     if let Some(hub) = cx.try_global::<crate::hub::GlobalHub>().map(|g| g.0.clone()) {
         // Only the sources a scene reads rebuild it: windows (visibility,
-        // playback), media, weather and notifications (widgets). Volume,
-        // network, clipboard and keyboard changes leave it as it was.
+        // playback), audio (Steam/browser playback), media, weather and
+        // notifications (widgets). Network, clipboard and keyboard changes
+        // leave it as it was.
         let sources = crate::hub::Domains::MEDIA
+            .union(crate::hub::Domains::AUDIO)
             .union(crate::hub::Domains::WEATHER)
             .union(crate::hub::Domains::NOTIFICATIONS)
             .union(crate::hub::Domains::NAVIGATION)
@@ -603,7 +605,7 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
     }
     let date = (w.enabled && w.desktop_clock && w.show_date).then(|| desktop::date_line(&cfg, w.show_weather, cx));
     let video_play = video_outputs(&cfg, outputs, dark, cx);
-    let ring = if w.enabled && w.desktop_clock && w.audio_ring && crate::wallpaper::music_playing(cx) {
+    let ring = if w.enabled && w.desktop_clock && w.audio_ring && crate::wallpaper::audio_playing(cx) {
         outputs.iter().filter(|o| crate::wallpaper::desktop_visible(o, cx)).cloned().collect()
     } else {
         Vec::new()
@@ -694,6 +696,7 @@ pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String]
     ws.set_visibility(outputs, screens_off, crate::lock::is_locked(), |output| crate::wallpaper::desktop_visible(output, cx));
     if ws.any_visualizer() || ws.items.iter().any(|w| matches!(w.kind, WidgetKind::Pet(_))) {
         ws.music = crate::wallpaper::music_playing(cx);
+        ws.audio = crate::wallpaper::audio_playing(cx);
     }
     ws
 }
@@ -1806,7 +1809,7 @@ impl Renderer {
         if scene.widgets.items.is_empty() {
             return;
         }
-        let text = self.text.get_or_insert_with(TextPainter::new);
+        let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
         let clock = chrono::Local::now();
         for out in &mut self.outs {
             let Some(geom) = out.geom else { continue };
@@ -2046,9 +2049,9 @@ struct BakeCx<'a> {
 fn text_painter<'a>(text: &'a mut Option<TextPainter>, arabic_font: &mut Option<String>, scene: &Scene) -> &'a mut TextPainter {
     let text = text.get_or_insert_with(TextPainter::new);
     // Arabic text the requested family lacks falls back to the user's
-    // Arabic font first.
+    // Arabic font first (cached inside TextPainter by `(lang, arabic)`).
+    text.set_arabic_font(&scene.fonts.arabic);
     if arabic_font.as_deref() != Some(scene.fonts.arabic.as_str()) {
-        text.set_arabic_font(&scene.fonts.arabic);
         *arabic_font = Some(scene.fonts.arabic.clone());
     }
     text

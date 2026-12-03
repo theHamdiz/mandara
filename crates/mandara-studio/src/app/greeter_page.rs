@@ -889,10 +889,16 @@ impl GreeterPage {
                 self.toggle(p, "card-sess", tl("Session picker inside the card"), card.session_inside, |c, v| c.card.session_inside = v, cx),
             ]);
         }
-        let password = vec![
+        let mut password = vec![
             self.choice(p, "pw-style", tl("Style"), pw.style, vec![(tl("Glass"), FieldStyle::Glass), (tl("Solid"), FieldStyle::Solid), (tl("Inset"), FieldStyle::Inset), (tl("Outline"), FieldStyle::Outline), (tl("Underline"), FieldStyle::Underline), (tl("Filled"), FieldStyle::Filled), (tl("Terminal"), FieldStyle::Terminal), (tl("Recessed"), FieldStyle::Recessed)], |c, v| c.password.style = v, cx),
             self.choice(p, "pw-submit", tl("Sign-in button"), pw.submit, vec![(tl("In the field"), SubmitButton::Inside), (tl("Beside it"), SubmitButton::Beside), (tl("None (Enter)"), SubmitButton::Hidden), (tl("A pill below"), SubmitButton::Pill)], |c, v| c.password.submit = v, cx),
-            self.choice(p, "pw-mask", tl("Hide typing as"), pw.mask, vec![(tl("Shapes"), PasswordMask::Shapes), (tl("Dots"), PasswordMask::Dots)], |c, v| c.password.mask = v, cx),
+            self.choice(p, "pw-mask", tl("Hide typing as"), pw.mask, vec![(tl("Shapes → Dots"), PasswordMask::ShapesToDots), (tl("Shapes"), PasswordMask::Shapes), (tl("Dots"), PasswordMask::Dots)], |c, v| c.password.mask = v, cx),
+        ];
+        if pw.mask == PasswordMask::ShapesToDots {
+            let (lo, hi) = mandara_config::desktop::defaults::LOCK_SHAPE_HOLD_RANGE;
+            password.push(self.slider(p, "pw-shape-ms", tl("Shape hold time"), pw.shape_hold_ms as f32, lo as f32, hi as f32, crate::registry::desktop_settings::LOCK_SHAPE_HOLD_STEP_MS as f32, " ms", |c, v| c.password.shape_hold_ms = v.round() as u32, cx));
+        }
+        password.extend([
             self.toggle(p, "pw-accent", tl("Accent border while focused"), pw.accent_border, |c, v| c.password.accent_border = v, cx),
             self.slider(p, "pw-w", tl("Width"), pw.width, 180.0, 560.0, 1.0, " px", |c, v| c.password.width = v, cx),
             self.slider(p, "pw-h", tl("Height"), pw.height, 30.0, 72.0, 1.0, " px", |c, v| c.password.height = v, cx),
@@ -902,7 +908,7 @@ impl GreeterPage {
             self.toggle(p, "pw-reveal", tl("Show / hide button"), pw.reveal_toggle, |c, v| c.password.reveal_toggle = v, cx),
             self.toggle(p, "pw-ripple", tl("Keystroke ripples"), pw.keystroke_ripple, |c, v| c.password.keystroke_ripple = v, cx),
             self.toggle(p, "pw-glow", tl("Glow while typing"), pw.glow, |c, v| c.password.glow = v, cx),
-        ];
+        ]);
         vec![Self::card(p, tl("Card"), card_rows), Self::card(p, tl("User"), user), Self::card(p, tl("Password field"), password)]
     }
 

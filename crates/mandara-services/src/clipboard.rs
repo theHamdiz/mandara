@@ -64,10 +64,29 @@ const UPDATE_QUEUE: usize = 8;
 const COMMAND_QUEUE: usize = 32;
 const EVENT_QUEUE: usize = 16;
 
+/// Longest side of a pre-scaled clipboard thumbnail saved on disk.
+pub const THUMB_MAX_PX: u32 = 256;
+const IMAGE_MAX_DIM: u32 = 16_000;
+const IMAGE_MAX_ALLOC: u64 = 256 * 1024 * 1024;
+const THUMB_JPEG_QUALITY: u8 = 85;
+/// Texts up to this byte length stay inline; longer copies are backed by `texts/`.
+const INLINE_TEXT_BYTES: usize = 2048;
+/// Read chunk size when streaming spilled clipboard texts for search matches.
+const STREAM_SEARCH_CHUNK: usize = 64 * 1024;
+/// Extra bytes held alongside the query overlap for trailing context-sensitive case characters.
+const STREAM_SIGMA_HOLDBACK: usize = 32;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum ClipContent {
     Text { text: String },
+    TextFile {
+        path: PathBuf,
+        preview: String,
+        bytes: usize,
+        chars: usize,
+        lines: usize,
+    },
     Image { path: PathBuf, mime: String },
     /// Files copied in a file manager (`text/uri-list`): `file://` URIs.
     Files { uris: Vec<String> },
@@ -159,18 +178,72 @@ impl ClipboardPolicy {
     }
 }
 
-/// Policy plus the focused app, shared with the selection watcher thread.
+/// Policy plus the focused app and active spilled-blob pins, shared with the
+/// selection watcher thread so background sweeps never remove live captures.
 #[derive(Default)]
 struct Shared {
     policy: ClipboardPolicy,
     focused_app: String,
+    pending_blobs: Vec<PathBuf>,
+}
+
+/// Guards spilled blob paths while the watcher thread writes them and until
+/// the entry is handed off to the event channel (at which point the actor
+/// unpins them after committing the entry into history).
+struct BlobPin {
+    shared: Arc<Mutex<Shared>>,
+    paths: Vec<PathBuf>,
+}
+
+impl BlobPin {
+    fn new(shared: Arc<Mutex<Shared>>) -> Self {
+        Self { shared, paths: Vec::new() }
+    }
+
+    fn pin(&mut self, path: &Path) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.pending_blobs.push(path.to_path_buf());
+        }
+        self.paths.push(path.to_path_buf());
+    }
+
+    fn unpin(&mut self, path: &Path) {
+        if let Some(pos) = self.paths.iter().position(|p| p == path) {
+            self.paths.swap_remove(pos);
+        }
+        if let Ok(mut s) = self.shared.lock()
+            && let Some(pos) = s.pending_blobs.iter().position(|p| p == path)
+        {
+            s.pending_blobs.swap_remove(pos);
+        }
+    }
+
+    /// Leaves pinned paths in `Shared::pending_blobs` after `Event::Entry` is
+    /// queued so the actor removes them once `entries` contains the entry.
+    fn release_into_queue(mut self) {
+        self.paths.clear();
+    }
+}
+
+impl Drop for BlobPin {
+    fn drop(&mut self) {
+        if !self.paths.is_empty()
+            && let Ok(mut s) = self.shared.lock()
+        {
+            for path in &self.paths {
+                if let Some(pos) = s.pending_blobs.iter().position(|p| p == path) {
+                    s.pending_blobs.swap_remove(pos);
+                }
+            }
+        }
+    }
 }
 
 impl ClipEntry {
     pub fn preview(&self, max: usize) -> String {
         let clip = |flat: String| if flat.chars().count() > max { format!("{}…", flat.chars().take(max).collect::<String>()) } else { flat };
         match &self.content {
-            ClipContent::Text { text } => {
+            ClipContent::Text { text } | ClipContent::TextFile { preview: text, .. } => {
                 // Fold whitespace over a bounded head only: a huge copy's
                 // title never needs more than `max` characters.
                 let head: String = text.chars().take(max.saturating_mul(PREVIEW_HEAD_FACTOR).max(max + 1)).collect();
@@ -195,8 +268,40 @@ impl ClipEntry {
     }
 
     /// Whether every word of `query` is found (case-insensitively) in the
-    /// entry: its text, file paths, kind and language / host / notation,
-    /// the app it came from or the names of its collections.
+    /// entry's in-memory metadata (inline text / spilled preview, file paths,
+    /// kind and language / host / notation, app id, or collection names)
+    /// without reading spilled `texts/` files from disk.
+    pub fn matches_in_memory(&self, query: &str, collections: &[ClipCollection]) -> bool {
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        if words.is_empty() {
+            return true;
+        }
+        let keywords = self.class.keywords();
+        let names: Vec<&str> = collections.iter().filter(|c| self.collections.contains(&c.id)).map(|c| c.name.as_str()).collect();
+        let paths: Vec<String> = self.file_paths().iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        words.iter().all(|w| self.word_matches_in_memory(w, &keywords, &names, &paths))
+    }
+
+    fn word_matches_in_memory(&self, word: &str, keywords: &str, names: &[&str], paths: &[String]) -> bool {
+        let content = match &self.content {
+            ClipContent::Text { text } => contains_ci(text, word),
+            ClipContent::TextFile { preview, bytes, .. } => {
+                if preview.len() < *bytes && !word.is_ascii() {
+                    contains_ci_preview_prefix(preview, word)
+                } else {
+                    contains_ci(preview, word)
+                }
+            }
+            ClipContent::Image { mime, .. } => contains_ci(mime, word),
+            ClipContent::Files { .. } => paths.iter().any(|p| contains_ci(p, word)),
+        };
+        content || contains_ci(keywords, word) || contains_ci(&self.app_id, word) || names.iter().any(|n| contains_ci(n, word))
+    }
+
+    /// Whether every word of `query` is found (case-insensitively) in the
+    /// entry: its full text (streaming spilled `texts/` files on demand),
+    /// file paths, kind and language / host / notation, the app it came from
+    /// or the names of its collections.
     pub fn matches(&self, query: &str, collections: &[ClipCollection]) -> bool {
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         if words.is_empty() {
@@ -205,20 +310,43 @@ impl ClipEntry {
         let keywords = self.class.keywords();
         let names: Vec<&str> = collections.iter().filter(|c| self.collections.contains(&c.id)).map(|c| c.name.as_str()).collect();
         let paths: Vec<String> = self.file_paths().iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        words.iter().all(|w| {
-            let content = match &self.content {
-                ClipContent::Text { text } => contains_ci(text, w),
-                ClipContent::Image { mime, .. } => contains_ci(mime, w),
-                ClipContent::Files { .. } => paths.iter().any(|p| contains_ci(p, w)),
-            };
-            content || contains_ci(&keywords, w) || contains_ci(&self.app_id, w) || names.iter().any(|n| contains_ci(n, w))
-        })
+        let unmatched: Vec<&str> = words
+            .iter()
+            .filter(|w| !self.word_matches_in_memory(w, &keywords, &names, &paths))
+            .map(String::as_str)
+            .collect();
+        if unmatched.is_empty() {
+            return true;
+        }
+        match &self.content {
+            ClipContent::TextFile { path, .. } => file_contains_all_ci(path, &unmatched),
+            _ => false,
+        }
     }
 }
 
 /// How many characters of a text's head the one-line preview folds, per
 /// character shown (whitespace runs collapse, so a little more is read).
 const PREVIEW_HEAD_FACTOR: usize = 4;
+
+/// Case-insensitive substring check against a truncated UTF-8 preview for a
+/// non-ASCII lowercase `needle`: preserves trailing `Σ`/ignorable context during
+/// `to_lowercase()`, then restricts searchable output to `safe_lowercase_end` so
+/// neither `"ΟΣ"` nor `"ΟΣΣ"` at a truncation cut triggers false sigma matches.
+fn contains_ci_preview_prefix(preview: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let safe_end = safe_lowercase_end(preview, STREAM_SIGMA_HOLDBACK);
+    if safe_end == preview.len() {
+        return contains_ci(preview, needle);
+    }
+    let lower_full = preview.to_lowercase();
+    let tail_lower_bytes: usize = preview[safe_end..].chars().map(|ch| ch.to_lowercase().map(char::len_utf8).sum::<usize>()).sum();
+    let keep_end = lower_full.len().saturating_sub(tail_lower_bytes);
+    let prefix = if lower_full.is_char_boundary(keep_end) { &lower_full[..keep_end] } else { "" };
+    prefix.contains(needle)
+}
 
 /// Case-insensitive substring test; `needle` is already lower-case. ASCII
 /// needles compare in place, without lower-casing the haystack.
@@ -231,6 +359,132 @@ fn contains_ci(hay: &str, needle: &str) -> bool {
         return h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n));
     }
     hay.to_lowercase().contains(needle)
+}
+
+fn scan_needles(text: &str, needles: &[&str], found: &mut [bool], remaining: &mut usize) -> bool {
+    for (idx, word) in needles.iter().enumerate() {
+        if !found[idx] && contains_ci(text, word) {
+            found[idx] = true;
+            *remaining -= 1;
+            if *remaining == 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Trailing punctuation/format characters that may appear between a Greek
+/// capital sigma (`Σ`) and a following cased letter across a read boundary.
+fn is_case_ignorable_candidate(ch: char) -> bool {
+    matches!(ch, '\'' | '\u{2019}' | '.' | ':' | '\u{00AD}') || (!ch.is_ascii() && !ch.is_alphanumeric())
+}
+
+/// Returns the safe scan prefix of a non-EOF chunk so a trailing Greek `Σ`
+/// (optionally followed by case-ignorable marks) is not lowercased as final `ς`
+/// before checking what follows in the next chunk.
+fn safe_lowercase_end(text: &str, overlap: usize) -> usize {
+    let mut trimmed = text;
+    while let Some((idx, ch)) = trimmed.char_indices().next_back() {
+        if ch == '\u{03A3}' {
+            return idx;
+        }
+        if is_case_ignorable_candidate(ch) && text.len().saturating_sub(idx) <= overlap {
+            trimmed = &trimmed[..idx];
+        } else {
+            break;
+        }
+    }
+    text.len()
+}
+
+fn retain_tail(buf: &mut Vec<u8>, scan_end: usize, overlap: usize) {
+    let mut start = scan_end.saturating_sub(overlap);
+    while start > 0 && (buf[start] & 0xC0) == 0x80 {
+        start -= 1;
+    }
+    if start > 0 {
+        buf.copy_within(start.., 0);
+        buf.truncate(buf.len() - start);
+    }
+}
+
+/// Searches a spilled UTF-8 file in bounded overlapping chunks with early exit,
+/// never loading the entire file into memory.
+fn file_contains_all_ci(path: &Path, needles: &[&str]) -> bool {
+    if needles.is_empty() {
+        return true;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let max_needle_bytes = needles.iter().map(|w| w.len()).max().unwrap_or(0);
+    // A single lowercased query character can match up to 4 source UTF-8 bytes
+    // (e.g. `K` U+212A = 3 bytes -> `k` = 1 byte), so bound overlap by source capacity.
+    let max_source_bytes = needles.iter().map(|w| w.chars().count().saturating_mul(4)).max().unwrap_or(0).max(max_needle_bytes);
+    let overlap = max_source_bytes.saturating_add(STREAM_SIGMA_HOLDBACK);
+    let chunk_cap = STREAM_SEARCH_CHUNK.max(overlap.saturating_mul(2));
+    let mut buf = Vec::with_capacity(overlap + chunk_cap);
+    let mut tmp = vec![0u8; chunk_cap];
+    let mut found = vec![false; needles.len()];
+    let mut remaining = needles.len();
+
+    loop {
+        let read_bytes = match file.read(&mut tmp) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return false,
+        };
+        buf.extend_from_slice(&tmp[..read_bytes]);
+        while !buf.is_empty() {
+            match std::str::from_utf8(&buf) {
+                Ok(text) => {
+                    let scan_end = if read_bytes == 0 { text.len() } else { safe_lowercase_end(text, overlap) };
+                    if scan_end > 0 && scan_needles(&text[..scan_end], needles, &mut found, &mut remaining) {
+                        return true;
+                    }
+                    if read_bytes == 0 {
+                        return false;
+                    }
+                    retain_tail(&mut buf, scan_end, overlap);
+                    break;
+                }
+                Err(err) => {
+                    let valid = err.valid_up_to();
+                    let error_len = err.error_len();
+                    if valid > 0
+                        && let Ok(text) = std::str::from_utf8(&buf[..valid])
+                    {
+                        let scan_end = if read_bytes == 0 || error_len.is_some() { valid } else { safe_lowercase_end(text, overlap) };
+                        if scan_end > 0 && scan_needles(&text[..scan_end], needles, &mut found, &mut remaining) {
+                            return true;
+                        }
+                        if let Some(bad_len) = error_len {
+                            buf.drain(..valid + bad_len);
+                            continue;
+                        }
+                        if read_bytes == 0 {
+                            return false;
+                        }
+                        retain_tail(&mut buf, scan_end, overlap);
+                        break;
+                    }
+                    if let Some(bad_len) = error_len {
+                        buf.drain(..valid + bad_len);
+                        continue;
+                    }
+                    if read_bytes == 0 {
+                        return false;
+                    }
+                    retain_tail(&mut buf, valid, overlap);
+                    break;
+                }
+            }
+        }
+        if read_bytes == 0 {
+            return false;
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -267,6 +521,102 @@ pub type ClipboardService = ServiceHandle<ClipboardState, ClipboardCommand>;
 
 fn store_dir() -> PathBuf {
     mandara_config::paths::cache_dir().join("clipboard")
+}
+
+/// Whether `path` is a cached clipboard image managed under `clipboard/images/`.
+pub fn is_stored_image(path: &Path) -> bool {
+    path.starts_with(store_dir().join("images"))
+}
+
+fn thumb_file_names(image_path: &Path) -> Option<(String, String)> {
+    let base = image_path.file_name()?.to_string_lossy();
+    Some((format!("{base}.jpg"), format!("{base}.png")))
+}
+
+/// Ensures a pre-scaled (`<= THUMB_MAX_PX`) thumbnail exists on disk for
+/// `image_path` and returns its path, keeping giant images out of memory.
+pub fn ensure_disk_thumb(image_path: &Path) -> Option<PathBuf> {
+    ensure_disk_thumb_in(&store_dir().join("thumbs"), image_path, None)
+}
+
+fn decode_bounded_reader<R: std::io::BufRead + std::io::Seek>(reader: image::ImageReader<R>) -> Option<image::DynamicImage> {
+    let mut reader = reader.with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(IMAGE_MAX_DIM);
+    limits.max_image_height = Some(IMAGE_MAX_DIM);
+    limits.max_alloc = Some(IMAGE_MAX_ALLOC);
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
+fn ensure_disk_thumb_in(thumbs_dir: &Path, image_path: &Path, preloaded: Option<&[u8]>) -> Option<PathBuf> {
+    use image::ImageEncoder as _;
+    let (jpg_name, png_name) = thumb_file_names(image_path)?;
+    for existing in [&jpg_name, &png_name] {
+        let p = thumbs_dir.join(existing);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let pic = match preloaded {
+        Some(bytes) => decode_bounded_reader(image::ImageReader::new(std::io::Cursor::new(bytes)))?,
+        None => decode_bounded_reader(image::ImageReader::open(image_path).ok()?)?,
+    };
+    let scaled = pic.resize(THUMB_MAX_PX, THUMB_MAX_PX, image::imageops::FilterType::Triangle).into_rgba8();
+    drop(pic);
+    let has_alpha = scaled.pixels().any(|p| p[3] < 255);
+    let name = if has_alpha { &png_name } else { &jpg_name };
+    let mut encoded = Vec::new();
+    let ok = if has_alpha {
+        image::codecs::png::PngEncoder::new(&mut encoded)
+            .write_image(scaled.as_raw(), scaled.width(), scaled.height(), image::ExtendedColorType::Rgba8)
+            .is_ok()
+    } else {
+        let mut rgb = Vec::with_capacity((scaled.width() * scaled.height() * 3) as usize);
+        for p in scaled.pixels() {
+            rgb.extend_from_slice(&[p[0], p[1], p[2]]);
+        }
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, THUMB_JPEG_QUALITY)
+            .encode(&rgb, scaled.width(), scaled.height(), image::ExtendedColorType::Rgb8)
+            .is_ok()
+    };
+    drop(scaled);
+    if ok && crate::private_fs::write_atomic(thumbs_dir, name, &encoded).is_ok() {
+        drop(encoded);
+        crate::memory::request_trim();
+        return Some(thumbs_dir.join(name));
+    }
+    crate::memory::request_trim();
+    None
+}
+
+fn inline_preview(text: &str) -> (String, usize, usize) {
+    let cut = (0..=text.len().min(INLINE_TEXT_BYTES)).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+    (text[..cut].to_string(), text.chars().count(), text.lines().count().max(1))
+}
+
+fn store_large_text(dir: &Path, text: &str) -> ClipContent {
+    store_large_text_pinned(dir, text, None)
+}
+
+fn store_large_text_pinned(dir: &Path, text: &str, mut pin: Option<&mut BlobPin>) -> ClipContent {
+    let texts_dir = dir.join("texts");
+    let file_name = format!("{:016x}.txt", hash(text.as_bytes()));
+    let path = texts_dir.join(&file_name);
+    if let Some(pin) = pin.as_deref_mut() {
+        pin.pin(&path);
+    }
+    let already_complete = path.is_file() && std::fs::metadata(&path).is_ok_and(|meta| meta.len() == text.len() as u64);
+    let saved = already_complete || crate::private_fs::write_atomic(&texts_dir, &file_name, text.as_bytes()).is_ok();
+    if saved {
+        let (preview, chars, lines) = inline_preview(text);
+        ClipContent::TextFile { path, preview, bytes: text.len(), chars, lines }
+    } else {
+        if let Some(pin) = pin {
+            pin.unpin(&path);
+        }
+        ClipContent::Text { text: text.to_string() }
+    }
 }
 
 fn hash(bytes: &[u8]) -> u64 {
@@ -314,15 +664,30 @@ const COLLECTIONS_FILE: &str = "collections.json";
 
 /// The saved history in `dir`, every entry (re)classified: entries from
 /// before classification get their kind, and text follows the current rules.
+/// Oversized inline texts from older versions migrate onto `dir/texts/`.
 fn load(dir: &Path) -> Vec<ClipEntry> {
     let mut entries: Vec<ClipEntry> = std::fs::read_to_string(dir.join(HISTORY_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut migrated = false;
     for e in &mut entries {
+        if let ClipContent::Text { text } = &e.content
+            && text.len() > INLINE_TEXT_BYTES
+        {
+            e.class = kind::classify_text(text);
+            e.content = store_large_text(dir, text);
+            migrated = true;
+            continue;
+        }
         e.class = match &e.content {
             ClipContent::Text { text } => kind::classify_text(text),
+            ClipContent::TextFile { preview, .. } if matches!(e.class, ClipClass::Text) => kind::classify_text(preview),
+            ClipContent::TextFile { .. } => continue,
             ClipContent::Files { uris } => ClipClass::Files { count: uris.len() },
             ClipContent::Image { .. } if matches!(e.class, ClipClass::Image { .. }) => continue,
             ClipContent::Image { path, .. } => kind::classify_image_file(path, &e.app_id),
         };
+    }
+    if migrated {
+        let _ = save(dir, &entries);
     }
     entries
 }
@@ -332,10 +697,16 @@ fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) {
     let _ = crate::private_fs::write_atomic(dir, name, bytes);
 }
 
-fn save(dir: &Path, entries: &[ClipEntry]) {
-    if let Ok(json) = serde_json::to_vec(entries) {
-        write_atomic(dir, HISTORY_FILE, &json);
+#[must_use]
+fn save(dir: &Path, entries: &[ClipEntry]) -> bool {
+    let Ok(json) = serde_json::to_vec(entries) else {
+        return false;
+    };
+    if let Err(err) = crate::private_fs::write_atomic(dir, HISTORY_FILE, &json) {
+        tracing::warn!("clipboard: saving {}: {err}", dir.join(HISTORY_FILE).display());
+        return false;
     }
+    true
 }
 
 /// Collections are small and the user's own organization: saved even when
@@ -377,10 +748,22 @@ fn read_uris(bytes: &[u8]) -> Option<Vec<String>> {
     kind::file_uris(text)
 }
 
-/// Builds an entry from the offered types under `policy`, reading the
-/// chosen type with `read` (which returns the raw bytes) and classifying
-/// what it got.
-fn capture(types: &[&str], policy: &ClipboardPolicy, app_id: &str, mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Option<ClipEntry> {
+/// Maximum bytes read from a file-list selection before rejecting it.
+pub(super) fn files_read_limit(policy: &ClipboardPolicy) -> usize {
+    READ_CEILING.min(policy.max_text.max(MIB))
+}
+
+#[cfg(test)]
+fn capture(types: &[&str], policy: &ClipboardPolicy, app_id: &str, read: impl FnMut(&str) -> Option<Vec<u8>>) -> Option<ClipEntry> {
+    capture_in(&store_dir(), types, policy, app_id, read)
+}
+
+#[cfg(test)]
+fn capture_in(dir: &Path, types: &[&str], policy: &ClipboardPolicy, app_id: &str, read: impl FnMut(&str) -> Option<Vec<u8>>) -> Option<ClipEntry> {
+    capture_with_pin(dir, types, policy, app_id, None, read)
+}
+
+fn capture_with_pin(dir: &Path, types: &[&str], policy: &ClipboardPolicy, app_id: &str, pin: Option<&mut BlobPin>, mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Option<ClipEntry> {
     if !policy.enabled || policy.excludes(app_id) {
         return None;
     }
@@ -396,14 +779,30 @@ fn capture(types: &[&str], policy: &ClipboardPolicy, app_id: &str, mut read: imp
     }
     let mut content = None;
     if kind == "files" {
-        // A URI list of web links (browsers offer one) is just text.
-        content = pick_mime(kind, types).and_then(&mut read).and_then(|b| read_uris(&b)).map(|uris| ClipContent::Files { uris });
+        let limit = files_read_limit(policy);
+        if let Some(mime) = pick_mime(kind, types)
+            && let Some(bytes) = read(mime)
+        {
+            if bytes.len() > limit {
+                return None;
+            }
+            // A URI list of web links (browsers offer one) is just text.
+            content = read_uris(&bytes).map(|uris| ClipContent::Files { uris });
+        }
         if content.is_none() {
             kind = "text";
         }
     }
-    let content = match content {
-        Some(c) => c,
+    match content {
+        Some(c) => {
+            let class = match &c {
+                ClipContent::Files { uris } => ClipClass::Files { count: uris.len() },
+                ClipContent::Text { text } => kind::classify_text(text),
+                ClipContent::TextFile { preview, .. } => kind::classify_text(preview),
+                ClipContent::Image { path, .. } => kind::classify_image_file(path, app_id),
+            };
+            Some(entry(c, class, app_id))
+        }
         None => {
             let mime = pick_mime(kind, types)?;
             let bytes = read(mime)?;
@@ -415,35 +814,48 @@ fn capture(types: &[&str], policy: &ClipboardPolicy, app_id: &str, mut read: imp
                 if text.trim().is_empty() {
                     return None;
                 }
-                ClipContent::Text { text }
+                let class = kind::classify_text(&text);
+                let content = if text.len() > INLINE_TEXT_BYTES {
+                    store_large_text_pinned(dir, &text, pin)
+                } else {
+                    ClipContent::Text { text }
+                };
+                Some(entry(content, class, app_id))
             } else {
                 if bytes.is_empty() || bytes.len() > policy.max_image {
                     return None;
                 }
                 let ext = mime.trim_start_matches("image/").split(';').next().unwrap_or("img");
-                let dir = store_dir().join("images");
-                crate::private_fs::create_dir(&dir).ok()?;
-                let path = dir.join(format!("{:016x}.{ext}", hash(&bytes)));
-                if !path.exists() {
-                    crate::private_fs::write(&path, &bytes).ok()?;
+                let images_dir = dir.join("images");
+                let file_name = format!("{:016x}.{ext}", hash(&bytes));
+                let path = images_dir.join(&file_name);
+                if let Some(pin) = pin {
+                    pin.pin(&path);
                 }
+                let already_complete = path.is_file() && std::fs::metadata(&path).is_ok_and(|meta| meta.len() == bytes.len() as u64);
+                if !already_complete {
+                    crate::private_fs::write_atomic(&images_dir, &file_name, &bytes).ok()?;
+                }
+                let _ = ensure_disk_thumb_in(&dir.join("thumbs"), &path, Some(&bytes));
                 let class = kind::classify_image(&bytes, app_id);
-                return Some(entry(ClipContent::Image { path, mime: mime.to_string() }, class, app_id));
+                Some(entry(ClipContent::Image { path, mime: mime.to_string() }, class, app_id))
             }
         }
-    };
-    let class = match &content {
-        ClipContent::Text { text } => kind::classify_text(text),
-        ClipContent::Files { uris } => ClipClass::Files { count: uris.len() },
-        ClipContent::Image { path, .. } => kind::classify_image_file(path, app_id),
-    };
-    Some(entry(content, class, app_id))
+    }
+}
+
+/// Parses the 16-hex-digit content hash stem from a stored text file path so
+/// spilled and inline text representations always share one dedup id.
+fn content_hash_from_path(path: &Path) -> Option<u64> {
+    let stem = path.file_stem()?.to_str()?;
+    (stem.len() == 16).then(|| u64::from_str_radix(stem, 16).ok()).flatten()
 }
 
 /// A new entry, keyed by its content.
 fn entry(content: ClipContent, class: ClipClass, app_id: &str) -> ClipEntry {
     let id = match &content {
         ClipContent::Text { text } => hash(text.as_bytes()),
+        ClipContent::TextFile { path, .. } => content_hash_from_path(path).unwrap_or_else(|| hash(path.to_string_lossy().as_bytes())),
         ClipContent::Image { path, .. } => hash(path.to_string_lossy().as_bytes()),
         ClipContent::Files { uris } => hash(uris.join("\n").as_bytes()),
     };
@@ -560,19 +972,73 @@ fn edit_collections(command: &ClipboardCommand, collections: &mut Vec<ClipCollec
     }
 }
 
-/// Removes image files no entry refers to any more.
-fn sweep_images(entries: &[ClipEntry]) {
-    let Ok(dir) = std::fs::read_dir(store_dir().join("images")) else { return };
-    let keep: std::collections::HashSet<PathBuf> = entries
-        .iter()
-        .filter_map(|e| match &e.content {
-            ClipContent::Image { path, .. } => Some(path.clone()),
-            ClipContent::Text { .. } | ClipContent::Files { .. } => None,
-        })
-        .collect();
-    for f in dir.flatten() {
-        if !keep.contains(&f.path()) {
-            let _ = std::fs::remove_file(f.path());
+/// Removes image, pre-scaled thumbnail and spilled text files no entry refers to any more.
+fn sweep_store(dir: &Path, entries: &[ClipEntry]) {
+    sweep_store_with_pending(dir, entries, &[]);
+}
+
+fn sweep_store_with_pending(dir: &Path, entries: &[ClipEntry], pending: &[PathBuf]) {
+    let mut keep_images = std::collections::HashSet::new();
+    let mut keep_thumbs = std::collections::HashSet::new();
+    let mut keep_texts = std::collections::HashSet::new();
+    let mut keep_image_tmps = Vec::new();
+    let mut keep_thumb_tmps = Vec::new();
+    let mut keep_text_tmps = Vec::new();
+    let tmp_prefix = |name: &str| format!(".{name}.");
+    for e in entries {
+        match &e.content {
+            ClipContent::Image { path, .. } => {
+                keep_images.insert(path.clone());
+                if let Some((jpg, png)) = thumb_file_names(path) {
+                    keep_thumbs.insert(jpg);
+                    keep_thumbs.insert(png);
+                }
+            }
+            ClipContent::TextFile { path, .. } => {
+                keep_texts.insert(path.clone());
+            }
+            ClipContent::Text { .. } | ClipContent::Files { .. } => {}
+        }
+    }
+    for path in pending {
+        keep_images.insert(path.clone());
+        keep_texts.insert(path.clone());
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            let prefix = tmp_prefix(name);
+            keep_image_tmps.push(prefix.clone());
+            keep_text_tmps.push(prefix);
+        }
+        if let Some((jpg, png)) = thumb_file_names(path) {
+            keep_thumb_tmps.push(tmp_prefix(&jpg));
+            keep_thumb_tmps.push(tmp_prefix(&png));
+            keep_thumbs.insert(jpg);
+            keep_thumbs.insert(png);
+        }
+    }
+    let is_pending_tmp = |name: &str, prefixes: &[String]| name.ends_with(".tmp") && prefixes.iter().any(|p| name.starts_with(p.as_str()));
+    if let Ok(entries) = std::fs::read_dir(dir.join("images")) {
+        for f in entries.flatten() {
+            let name = f.file_name();
+            if !keep_images.contains(&f.path()) && !is_pending_tmp(&name.to_string_lossy(), &keep_image_tmps) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(dir.join("thumbs")) {
+        for f in entries.flatten() {
+            let name = f.file_name();
+            let s = name.to_string_lossy();
+            if !keep_thumbs.contains(&*s) && !is_pending_tmp(&s, &keep_thumb_tmps) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(dir.join("texts")) {
+        for f in entries.flatten() {
+            let name = f.file_name();
+            if !keep_texts.contains(&f.path()) && !is_pending_tmp(&name.to_string_lossy(), &keep_text_tmps) {
+                let _ = std::fs::remove_file(f.path());
+            }
         }
     }
 }
@@ -611,6 +1077,7 @@ pub fn serve_all(sources: Vec<(Vec<u8>, Option<String>)>) -> Result<(), String> 
                     if let Err(err) = prepared.serve() {
                         tracing::warn!("clipboard serve failed: {err}");
                     }
+                    crate::memory::request_trim();
                 }
                 Err(err) => {
                     let _ = tx.send(Err(tf("Could not set the clipboard: {error}", &[("error", &err)])));
@@ -624,6 +1091,7 @@ pub fn serve_all(sources: Vec<(Vec<u8>, Option<String>)>) -> Result<(), String> 
 fn restore(entry: &ClipEntry, paste: bool) -> Result<String, String> {
     match &entry.content {
         ClipContent::Text { text } => serve(text.clone().into_bytes(), None)?,
+        ClipContent::TextFile { path, .. } => serve(std::fs::read(path).map_err(|e| e.to_string())?, None)?,
         ClipContent::Image { path, mime } => serve(std::fs::read(path).map_err(|e| e.to_string())?, Some(mime.clone()))?,
         ClipContent::Files { uris } => {
             let paths = entry.file_paths().iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n");
@@ -786,39 +1254,68 @@ pub fn spawn_clipboard_service() -> ClipboardService {
     spawn_clipboard_service_with(&ClipboardConfig::default())
 }
 
+/// Prepares the persisted store before starting the watcher so startup
+/// sweeping cannot delete files captured for queued live events.
+fn prepare_startup_store(dir: &Path, persist: bool, clear_on_start: bool, policy: &ClipboardPolicy) -> (Vec<ClipEntry>, Vec<ClipCollection>) {
+    let mut entries = if persist { load(dir) } else { Vec::new() };
+    let collections = load_collections(dir);
+    reconcile(&mut entries, &collections);
+    if clear_on_start {
+        entries.retain(ClipEntry::kept);
+    }
+    enforce_limits(&mut entries, policy);
+    let ok = if persist { save(dir, &entries) } else { forget_disk_in(dir) };
+    if ok {
+        sweep_store(dir, &entries);
+    }
+    (entries, collections)
+}
+
+async fn stop_watcher_and_persist(stop_watch: Option<watch::Stop>, events: &async_channel::Receiver<watch::Event>, entries: &Arc<Vec<ClipEntry>>, shared: &Arc<Mutex<Shared>>, persist: bool, dirty: bool) {
+    if let Some(stop) = stop_watch {
+        events.close();
+        crate::runtime::unblock(move || stop.finish_blocking()).await;
+    }
+    if let Ok(mut s) = shared.lock() {
+        s.pending_blobs.clear();
+    }
+    if dirty {
+        let _ = persist_history(entries, shared, persist).await;
+    }
+    if !persist {
+        crate::runtime::unblock(move || {
+            if forget_disk() {
+                sweep_store(&store_dir(), &[]);
+            }
+        })
+        .await;
+    }
+}
+
 /// Starts the clipboard history under `config` (later changes arrive as
 /// [`ClipboardCommand::Configure`]).
 pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardService {
     let (tx, updates) = async_channel::bounded(UPDATE_QUEUE);
     let (commands, rx) = async_channel::bounded::<Envelope<ClipboardCommand>>(COMMAND_QUEUE);
-    let (events_tx, events) = async_channel::bounded::<watch::Event>(EVENT_QUEUE);
+    let (events_tx, mut events) = async_channel::bounded::<watch::Event>(EVENT_QUEUE);
     let start_policy = ClipboardPolicy::from(config);
     let clear_on_start = config.clear_on_start;
-    let shared = Arc::new(Mutex::new(Shared { policy: start_policy.clone(), focused_app: String::new() }));
-    let stop_watch = watch::start(events_tx, shared.clone());
+    let shared = Arc::new(Mutex::new(Shared { policy: start_policy.clone(), focused_app: String::new(), pending_blobs: Vec::new() }));
     crate::runtime::spawn("clipboard", async move {
-        let _stop_watch = stop_watch;
         use futures::FutureExt as _;
         let mut policy = start_policy;
         let mut available = false;
-        let persist = policy.persist;
-        let (mut entries, mut collections) = crate::runtime::unblock(move || (if persist { load(&store_dir()) } else { Vec::new() }, load_collections(&store_dir()))).await;
-        reconcile(&mut entries, &collections);
-        if clear_on_start {
-            entries.retain(ClipEntry::kept);
-        }
-        enforce_limits(&mut entries, &policy);
+        let (entries, mut collections) = {
+            let policy_for_load = policy.clone();
+            crate::runtime::unblock(move || prepare_startup_store(&store_dir(), policy_for_load.persist, clear_on_start, &policy_for_load)).await
+        };
         let mut entries = Arc::new(entries);
-        {
-            let (snapshot, persist) = (entries.clone(), policy.persist);
-            crate::runtime::unblock(move || {
-                if persist { save(&store_dir(), &snapshot) } else { forget_disk() }
-                sweep_images(&snapshot);
-            })
-            .await;
+        if tx.send(ClipboardState { available, entries: entries.clone(), collections: collections.clone() }).await.is_err() || rx.is_closed() {
+            return;
         }
-        let _ = tx.send(ClipboardState { available, entries: entries.clone(), collections: collections.clone() }).await;
-        let mut events = events;
+        // Start watching only after the startup load & orphan sweep finish so
+        // freshly captured spilled files cannot be swept before intake.
+        let mut stop_watch = Some(watch::start(events_tx, shared.clone()));
         // Keeps a never-firing replacement channel open once the watcher ends.
         let mut _parked: Option<async_channel::Sender<watch::Event>> = None;
         let mut prune = std::pin::pin!(crate::runtime::sleep(PRUNE_EVERY).fuse());
@@ -830,9 +1327,7 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
             futures::select! {
                 cmd = rx.recv().fuse() => {
                     let Ok(Envelope { command, reply: r }) = cmd else {
-                        if dirty {
-                            persist_history(&entries, policy.persist).await;
-                        }
+                        stop_watcher_and_persist(stop_watch.take(), &events, &entries, &shared, policy.persist, dirty).await;
                         return;
                     };
                     let result = match command {
@@ -888,7 +1383,7 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                             // Turning persistence off deletes the saved history now,
                             // not after the save debounce settles.
                             if opted_out {
-                                persist_history(&entries, false).await;
+                                let _ = persist_history(&entries, &shared, false).await;
                             }
                             Ok("configured".into())
                         }
@@ -903,7 +1398,17 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                 }
                 ev = events.recv().fuse() => match ev {
                     Ok(watch::Event::Entry(entry)) => {
+                        let blob_path = match &entry.content {
+                            ClipContent::Image { path, .. } | ClipContent::TextFile { path, .. } => Some(path.clone()),
+                            _ => None,
+                        };
                         push(Arc::make_mut(&mut entries), entry, &policy);
+                        if let Some(path) = blob_path
+                            && let Ok(mut s) = shared.lock()
+                            && let Some(pos) = s.pending_blobs.iter().position(|p| *p == path)
+                        {
+                            s.pending_blobs.swap_remove(pos);
+                        }
                         changed = true;
                     }
                     Ok(watch::Event::Ready(ok)) => {
@@ -928,8 +1433,9 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                 },
                 _ = save_timer.as_mut() => {
                     save_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
-                    if std::mem::take(&mut dirty) {
-                        persist_history(&entries, policy.persist).await;
+                    if std::mem::take(&mut dirty) && !persist_history(&entries, &shared, policy.persist).await {
+                        dirty = true;
+                        save_timer.set(crate::runtime::sleep(SAVE_DEBOUNCE).fuse());
                     }
                 }
                 _ = prune.as_mut() => {
@@ -941,7 +1447,7 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                 dirty = true;
                 save_timer.set(crate::runtime::sleep(SAVE_DEBOUNCE).fuse());
                 if tx.send(ClipboardState { available, entries: entries.clone(), collections: collections.clone() }).await.is_err() {
-                    persist_history(&entries, policy.persist).await;
+                    stop_watcher_and_persist(stop_watch.take(), &events, &entries, &shared, policy.persist, true).await;
                     return;
                 }
             }
@@ -950,19 +1456,39 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
     ServiceHandle::new(updates, commands)
 }
 
-/// Writes the history (or forgets it) and drops image files no entry uses.
-async fn persist_history(entries: &Arc<Vec<ClipEntry>>, persist: bool) {
+/// Writes the history (or forgets it) and drops image and text files no entry
+/// refers to any more. Returns `false` if saving or removing the history file failed.
+#[must_use]
+async fn persist_history(entries: &Arc<Vec<ClipEntry>>, shared: &Arc<Mutex<Shared>>, persist: bool) -> bool {
     let snapshot = entries.clone();
+    let shared = shared.clone();
     crate::runtime::unblock(move || {
-        if persist { save(&store_dir(), &snapshot) } else { forget_disk() }
-        sweep_images(&snapshot);
+        let ok = if persist { save(&store_dir(), &snapshot) } else { forget_disk() };
+        if ok {
+            let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+            sweep_store_with_pending(&store_dir(), &snapshot, &guard.pending_blobs);
+        }
+        ok
     })
-    .await;
+    .await
 }
 
 /// Deletes the saved history file (history kept in memory only).
-fn forget_disk() {
-    let _ = std::fs::remove_file(store_dir().join(HISTORY_FILE));
+#[must_use]
+fn forget_disk() -> bool {
+    forget_disk_in(&store_dir())
+}
+
+#[must_use]
+fn forget_disk_in(dir: &Path) -> bool {
+    match std::fs::remove_file(dir.join(HISTORY_FILE)) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            tracing::warn!("clipboard: forgetting {}: {e}", dir.join(HISTORY_FILE).display());
+            false
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1132,7 +1658,7 @@ mod tests {
         edit_collections(&ClipboardCommand::Collect { id: colour, collection: 1, add: true }, &mut cols, &mut entries).unwrap();
         edit_collections(&ClipboardCommand::Collect { id: link, collection: 2, add: true }, &mut cols, &mut entries).unwrap();
         edit_collections(&ClipboardCommand::Collect { id: link, collection: 3, add: true }, &mut cols, &mut entries).unwrap();
-        save(&dir, &entries);
+        assert!(save(&dir, &entries));
         save_collections(&dir, &cols);
         // A restart: the same collections and memberships, classes intact.
         let (mut loaded, loaded_cols) = (load(&dir), load_collections(&dir));
@@ -1198,5 +1724,296 @@ mod tests {
         let e = capture(&["text/plain"], &p, "zed", |_| Some(b"hi".to_vec())).unwrap();
         assert_eq!((e.app_id.as_str(), e.preview(5).as_str()), ("zed", "hi"));
         assert!(capture(&["text/plain"], &p, "zed", |_| Some(vec![b'x'; 2048])).is_none(), "over the text limit");
+    }
+
+    #[test]
+    fn large_text_spills_to_disk_and_sweeps_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy::default();
+        let tail_marker = "NeedleBeyondPreview";
+        let big = format!("fn big() {{\n{}\n    // {tail_marker}\n}}\n", "    let x = 1;\n".repeat(400));
+        assert!(big.len() > INLINE_TEXT_BYTES);
+        let entry = capture_in(dir.path(), &["text/plain"], &policy, "zed", |_| Some(big.clone().into_bytes())).unwrap();
+        let ClipContent::TextFile { path, preview, bytes, chars, lines } = &entry.content else {
+            panic!("expected TextFile, got {:?}", entry.content);
+        };
+        assert!(path.starts_with(dir.path().join("texts")));
+        assert!(preview.len() <= INLINE_TEXT_BYTES);
+        assert_eq!(*bytes, big.len());
+        assert_eq!(*chars, big.chars().count());
+        assert_eq!(*lines, big.lines().count());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), big);
+        assert!(entry.matches("big", &[]));
+        assert!(!entry.matches_in_memory("needlebeyondpreview", &[]), "tail marker is past preview");
+        assert!(entry.matches("zed needlebeyondpreview", &[]), "combined app + spilled tail matches");
+
+        // Heals a truncated partial file from an interrupted prior write.
+        std::fs::write(path, b"truncated").unwrap();
+        let healed = capture_in(dir.path(), &["text/plain"], &policy, "zed", |_| Some(big.clone().into_bytes())).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), big);
+        assert_eq!(healed.id, entry.id);
+
+        // Legacy oversized inline text also spills on load, and sweeping drops orphans.
+        let mut legacy = vec![ClipEntry { id: 9, content: ClipContent::Text { text: big.clone() }, copied_at: 0, pinned: false, app_id: String::new(), class: ClipClass::Text, collections: Vec::new() }];
+        assert!(save(dir.path(), &legacy));
+        legacy = load(dir.path());
+        assert!(matches!(legacy[0].content, ClipContent::TextFile { .. }));
+        sweep_store(dir.path(), &[]);
+        assert!(!path.exists(), "orphan spilled text removed");
+    }
+
+    #[test]
+    fn large_text_streaming_search_crosses_chunk_and_utf8_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy { max_text: 256 * KIB, ..ClipboardPolicy::default() };
+        // Place a multi-byte UTF-8 needle right across the 64 KiB read boundary.
+        let mut big = "a".repeat(STREAM_SEARCH_CHUNK - 3);
+        big.push_str("Straße");
+        big.push_str(&"b".repeat(4096));
+        big.push_str("FinalNeedle");
+        let entry = capture_in(dir.path(), &["text/plain"], &policy, "zed", |_| Some(big.clone().into_bytes())).unwrap();
+        assert!(entry.matches("straße", &[]));
+        assert!(entry.matches("zed straße finalneedle", &[]));
+        assert!(!entry.matches("straße missingword", &[]));
+    }
+
+    #[test]
+    fn large_text_dedup_id_matches_inline_hash_and_preserves_pins() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy::default();
+        let big = "line\n".repeat(600);
+        assert!(big.len() > INLINE_TEXT_BYTES);
+        let inline_id = entry(ClipContent::Text { text: big.clone() }, ClipClass::Text, "zed").id;
+        let mut first = capture_in(dir.path(), &["text/plain"], &policy, "zed", |_| Some(big.clone().into_bytes())).unwrap();
+        assert_eq!(first.id, inline_id);
+        first.pinned = true;
+        first.collections.push(7);
+
+        let mut list = Vec::new();
+        push(&mut list, first, &policy);
+        let second = capture_in(dir.path(), &["text/plain"], &policy, "firefox", |_| Some(big.clone().into_bytes())).unwrap();
+        assert_eq!(second.id, inline_id);
+        push(&mut list, second, &policy);
+        assert_eq!(list.len(), 1);
+        assert!(list[0].pinned);
+        assert_eq!(list[0].collections, [7]);
+    }
+
+    #[test]
+    fn oversized_files_selection_is_rejected_without_truncation_or_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy::default();
+        let limit = files_read_limit(&policy);
+        let mut oversized = b"file:///tmp/a\n".repeat((limit / 14) + 2);
+        oversized.truncate(limit + 1);
+        let res = capture_in(dir.path(), &["text/uri-list", "text/plain"], &policy, "nautilus", |mime| {
+            if mime == URI_LIST {
+                Some(oversized.clone())
+            } else {
+                Some(b"/tmp/a".to_vec())
+            }
+        });
+        assert!(res.is_none(), "oversized file-list read must be rejected instead of truncated or treated as text");
+    }
+
+    #[test]
+    fn startup_store_prep_sweeps_orphans_before_new_captures() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy::default();
+        let kept_text = "keep ".repeat(600);
+        let kept = capture_in(dir.path(), &["text/plain"], &policy, "zed", |_| Some(kept_text.clone().into_bytes())).unwrap();
+        let ClipContent::TextFile { path: kept_path, .. } = &kept.content else { panic!("expected TextFile") };
+        assert!(save(dir.path(), std::slice::from_ref(&kept)));
+        let orphan_path = dir.path().join("texts/0000000000000001.txt");
+        std::fs::write(&orphan_path, b"orphan").unwrap();
+
+        let (entries, _) = prepare_startup_store(dir.path(), true, false, &policy);
+        assert_eq!(entries.len(), 1);
+        assert!(kept_path.is_file());
+        assert!(!orphan_path.exists());
+
+        // A live selection captured only after startup preparation is untouched by startup sweep.
+        let fresh_text = "fresh ".repeat(600);
+        let fresh = capture_in(dir.path(), &["text/plain"], &policy, "zed", |_| Some(fresh_text.clone().into_bytes())).unwrap();
+        let ClipContent::TextFile { path: fresh_path, .. } = &fresh.content else { panic!("expected TextFile") };
+        assert!(fresh_path.is_file());
+    }
+
+    #[test]
+    fn captured_images_write_prescaled_disk_thumbnail_and_sweep_cleans_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(640, 320, image::Rgba([20, 40, 60, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let entry = capture_in(dir.path(), &["image/png"], &ClipboardPolicy::default(), "", |_| Some(png.clone())).unwrap();
+        let ClipContent::Image { path, .. } = &entry.content else { panic!("expected Image") };
+        let thumb = ensure_disk_thumb_in(&dir.path().join("thumbs"), path, None).unwrap();
+        assert!(thumb.is_file());
+        let dim = image::image_dimensions(&thumb).unwrap();
+        assert_eq!(dim, (THUMB_MAX_PX, THUMB_MAX_PX / 2));
+        sweep_store(dir.path(), std::slice::from_ref(&entry));
+        assert!(path.is_file() && thumb.is_file());
+        sweep_store(dir.path(), &[]);
+        assert!(!path.exists() && !thumb.exists());
+    }
+
+    #[test]
+    fn large_text_streaming_search_handles_unicode_expansion_and_greek_sigma() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy { max_text: 256 * KIB, ..ClipboardPolicy::default() };
+
+        // 1) Long multi-byte-to-ASCII folding ("K" = 3 bytes -> "k" = 1 byte) across chunk boundary.
+        let kelvins = "K".repeat(2000);
+        let pad_len = STREAM_SEARCH_CHUNK - 10;
+        let mut expanded = "a".repeat(pad_len);
+        expanded.push_str(&kelvins);
+        expanded.push('é');
+        let e1 = capture_in(dir.path(), &["text/plain"], &policy, "", |_| Some(expanded.clone().into_bytes())).unwrap();
+        let needle_kelvin = format!("{}é", "k".repeat(2000));
+        assert!(e1.matches(&needle_kelvin, &[]), "overlap must cover multi-byte source expansion past 4 KiB");
+
+        // 2) Greek "ΟΣΑ" split immediately after 'Σ' across chunk boundary must NOT lowercase to "ος".
+        let mut split_sigma = "a".repeat(STREAM_SEARCH_CHUNK - 4);
+        split_sigma.push_str("ΟΣΑ");
+        let e2 = capture_in(dir.path(), &["text/plain"], &policy, "", |_| Some(split_sigma.clone().into_bytes())).unwrap();
+        assert!(!e2.matches("ος", &[]), "split before 'Α' must not synthesize final sigma 'ς'");
+        assert!(e2.matches("οσα", &[]));
+
+        // 3) True EOF immediately after "ΟΣ" DOES lowercase to "ος".
+        let mut eof_sigma = "a".repeat(STREAM_SEARCH_CHUNK - 4);
+        eof_sigma.push_str("ΟΣ");
+        let e3 = capture_in(dir.path(), &["text/plain"], &policy, "", |_| Some(eof_sigma.clone().into_bytes())).unwrap();
+        assert!(e3.matches("ος", &[]), "true EOF after 'ΟΣ' should match final sigma 'ος'");
+    }
+
+    #[test]
+    fn failed_save_skips_sweep_and_pending_blobs_protect_in_flight_captures() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy::default();
+
+        // Failing `save` (history.json blocked by a directory) skips `sweep_store` in `prepare_startup_store`.
+        let orphan = dir.path().join("texts/0000000000000099.txt");
+        std::fs::create_dir_all(orphan.parent().unwrap()).unwrap();
+        std::fs::write(&orphan, b"orphan").unwrap();
+        std::fs::create_dir_all(dir.path().join(HISTORY_FILE)).unwrap();
+        let _ = prepare_startup_store(dir.path(), true, false, &policy);
+        assert!(orphan.exists(), "sweep must not run when history save fails");
+        std::fs::remove_dir_all(dir.path().join(HISTORY_FILE)).unwrap();
+
+        // In-flight captures pinned in `Shared::pending_blobs` survive concurrent sweeps.
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let mut pin = BlobPin::new(shared.clone());
+        let big = "in-flight ".repeat(400);
+        let text_entry = capture_with_pin(dir.path(), &["text/plain"], &policy, "", Some(&mut pin), |_| Some(big.clone().into_bytes())).unwrap();
+        pin.release_into_queue();
+
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(320, 320, image::Rgba([10, 20, 30, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let mut img_pin = BlobPin::new(shared.clone());
+        let img_entry = capture_with_pin(dir.path(), &["image/png"], &policy, "", Some(&mut img_pin), |_| Some(png.clone())).unwrap();
+        img_pin.release_into_queue();
+
+        let pending = shared.lock().unwrap().pending_blobs.clone();
+        assert_eq!(pending.len(), 2);
+        sweep_store_with_pending(dir.path(), &[], &pending);
+        let ClipContent::TextFile { path: text_path, .. } = &text_entry.content else { panic!("expected TextFile") };
+        let ClipContent::Image { path: img_path, .. } = &img_entry.content else { panic!("expected Image") };
+        let thumb_path = ensure_disk_thumb_in(&dir.path().join("thumbs"), img_path, None).unwrap();
+        assert!(text_path.is_file() && img_path.is_file() && thumb_path.is_file());
+
+        // In-flight `.tmp` staging files belonging to pinned captures survive concurrent sweeps,
+        // while orphaned `.tmp` files from unrelated/crashed writes are removed.
+        let pending_img_tmp = dir.path().join("images").join(format!(".{}.123.0.tmp", img_path.file_name().unwrap().to_string_lossy()));
+        let (jpg_thumb, _) = thumb_file_names(img_path).unwrap();
+        let pending_thumb_tmp = dir.path().join("thumbs").join(format!(".{jpg_thumb}.123.1.tmp"));
+        let pending_text_tmp = dir.path().join("texts").join(format!(".{}.123.2.tmp", text_path.file_name().unwrap().to_string_lossy()));
+        let orphan_img_tmp = dir.path().join("images/.stale.png.999.0.tmp");
+        let orphan_thumb_tmp = dir.path().join("thumbs/.stale.png.jpg.999.1.tmp");
+        let orphan_text_tmp = dir.path().join("texts/.stale.txt.999.2.tmp");
+        for p in [&pending_img_tmp, &pending_thumb_tmp, &pending_text_tmp, &orphan_img_tmp, &orphan_thumb_tmp, &orphan_text_tmp] {
+            std::fs::write(p, b"tmp").unwrap();
+        }
+        sweep_store_with_pending(dir.path(), &[], &pending);
+        assert!(pending_img_tmp.is_file() && pending_thumb_tmp.is_file() && pending_text_tmp.is_file());
+        assert!(!orphan_img_tmp.exists() && !orphan_thumb_tmp.exists() && !orphan_text_tmp.exists());
+
+        // When `store_large_text_pinned` falls back to inline `Text` on write failure, it unpins the failed path.
+        let blocked = tempfile::tempdir().unwrap();
+        std::fs::write(blocked.path().join("texts"), b"not a dir").unwrap();
+        let mut fail_pin = BlobPin::new(shared.clone());
+        let fallback = store_large_text_pinned(blocked.path(), &big, Some(&mut fail_pin));
+        assert!(matches!(fallback, ClipContent::Text { .. }));
+        assert_eq!(shared.lock().unwrap().pending_blobs.len(), 2, "failed spill write must not leak pending pin");
+        drop(fail_pin);
+
+        // Once unpinned and absent from entries, sweep cleans them.
+        sweep_store_with_pending(dir.path(), &[], &[]);
+        assert!(!text_path.exists() && !img_path.exists() && !thumb_path.exists());
+    }
+
+    #[test]
+    fn text_file_preview_boundary_defers_trailing_greek_sigma_to_full_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy { max_text: 256 * KIB, ..ClipboardPolicy::default() };
+
+        // 1) "ΟΣ" fills the exact `INLINE_TEXT_BYTES` preview while "Α" follows in the spilled file:
+        //    neither `matches_in_memory` nor full-file `matches` may fabricate final sigma 'ς'.
+        let mut mid_word = "a".repeat(INLINE_TEXT_BYTES - 4);
+        mid_word.push_str("ΟΣΑ");
+        let e1 = capture_in(dir.path(), &["text/plain"], &policy, "", |_| Some(mid_word.clone().into_bytes())).unwrap();
+        assert!(matches!(e1.content, ClipContent::TextFile { .. }));
+        assert!(!e1.matches_in_memory("ος", &[]));
+        assert!(!e1.matches("ος", &[]));
+        assert!(e1.matches("οσα", &[]));
+
+        // 2) "ΟΣ " split at the preview cut: `matches_in_memory` defers trailing 'Σ' to the file scan,
+        //    and full-file `matches` finds "ος".
+        let mut word_end = "a".repeat(INLINE_TEXT_BYTES - 4);
+        word_end.push_str("ΟΣ ");
+        let e2 = capture_in(dir.path(), &["text/plain"], &policy, "", |_| Some(word_end.clone().into_bytes())).unwrap();
+        assert!(matches!(e2.content, ClipContent::TextFile { .. }));
+        assert!(!e2.matches_in_memory("ος", &[]));
+        assert!(e2.matches("ος", &[]));
+
+        // 2b) Truncated "ΟΣΣΑ" (preview sees "ΟΣΣ"): contextual lowercasing keeps the preceding 'Σ'
+        //     non-final (`σ`), so searching for "ος" matches neither in-memory nor full-file.
+        let mut repeated_sigma = "a".repeat(INLINE_TEXT_BYTES - 6);
+        repeated_sigma.push_str("ΟΣΣΑ");
+        let e2b = capture_in(dir.path(), &["text/plain"], &policy, "", |_| Some(repeated_sigma.clone().into_bytes())).unwrap();
+        assert!(matches!(e2b.content, ClipContent::TextFile { .. }));
+        assert!(!e2b.matches_in_memory("ος", &[]));
+        assert!(!e2b.matches("ος", &[]));
+        assert!(e2b.matches("οσσα", &[]));
+
+        // 3) True EOF inside the preview (`preview.len() >= bytes`) keeps in-memory final-sigma match.
+        let mut eof_path = dir.path().join("texts");
+        std::fs::create_dir_all(&eof_path).unwrap();
+        eof_path.push("eof_sigma.txt");
+        let eof_text = "β ΟΣ".to_string();
+        std::fs::write(&eof_path, eof_text.as_bytes()).unwrap();
+        let e3 = ClipEntry {
+            id: 99,
+            copied_at: 0,
+            class: ClipClass::Text,
+            pinned: false,
+            collections: Vec::new(),
+            app_id: String::new(),
+            content: ClipContent::TextFile {
+                path: eof_path,
+                preview: eof_text.clone(),
+                bytes: eof_text.len(),
+                chars: eof_text.chars().count(),
+                lines: 1,
+            },
+        };
+        assert!(e3.matches_in_memory("ος", &[]));
+        assert!(e3.matches("ος", &[]));
+    }
+
+    #[test]
+    fn watch_stop_finish_blocking_joins_thread() {
+        let (tx, rx) = async_channel::bounded(EVENT_QUEUE);
+        let stop = watch::start(tx, Arc::default());
+        rx.close();
+        stop.finish_blocking();
     }
 }

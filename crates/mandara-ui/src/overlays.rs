@@ -587,6 +587,9 @@ struct SearchCtx {
     catalog: Arc<Catalog>,
     /// Desktop actions of the apps (empty when they aren't listed).
     app_actions: Vec<Hit>,
+    /// Live per-query resolved ids for spilled clipboard `TextFile` entries
+    /// (resolved off the UI thread so `refilter` never touches disk).
+    spilled_clipboard: Option<(String, std::collections::HashSet<u64>)>,
     /// Third-party plugin results for the current query, asked before the
     /// search ([`SearchCtx::ask_plugins`]); `plugin_routed` when the query
     /// was addressed to a plugin provider's prefix.
@@ -710,11 +713,45 @@ impl SearchCtx {
         match id {
             "emoji" => launcher_ext::emoji_hits(q, limit),
             "windows" => launcher_ext::window_hits(q, &self.windows, limit, |id| self.catalog.window_names.get(id).cloned().unwrap_or_else(|| crate::plugins::window::friendly_id(id))),
-            "clipboard" => launcher_ext::clipboard_hits(q, &self.clipboard.entries, &self.clipboard.collections, limit),
+            "clipboard" => {
+                let key = clipboard_cache_key(q, &self.clipboard.entries, &self.clipboard.collections);
+                let resolved = self.spilled_clipboard.as_ref().filter(|(k, _)| k == &key).map(|(_, ids)| ids);
+                launcher_ext::clipboard_hits_nonblocking(q, &self.clipboard.entries, &self.clipboard.collections, resolved, limit).0
+            }
             "wallpapers" => launcher_ext::wallpaper_hits(q, &self.wallpapers, limit),
             "files" => launcher_ext::file_hits(q, &self.recent_files, limit),
             _ => Vec::new(),
         }
+    }
+}
+
+fn clipboard_cache_key(subq: &str, entries: &[mandara_services::ClipEntry], collections: &[mandara_services::clipboard::ClipCollection]) -> String {
+    use std::hash::{Hash as _, Hasher as _};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    entries.len().hash(&mut hasher);
+    for entry in entries {
+        entry.id.hash(&mut hasher);
+        entry.collections.hash(&mut hasher);
+    }
+    collections.len().hash(&mut hasher);
+    for col in collections {
+        col.id.hash(&mut hasher);
+        col.name.hash(&mut hasher);
+    }
+    format!("{subq}\0{:016x}", hasher.finish())
+}
+
+fn clipboard_subquery<'a>(query: &'a str, ctx: &SearchCtx) -> Option<(&'a str, usize)> {
+    let q = query.trim();
+    if ctx.plugin_routed || q.starts_with(['=', '/', '!']) {
+        return None;
+    }
+    match launcher_ext::route(q, &ctx.providers) {
+        Some(("clipboard", rest)) => Some((rest, launcher_ext::PROVIDER_LIMIT)),
+        Some(_) => None,
+        None if !q.is_empty() && launcher_ext::globals(&ctx.providers).any(|id| id == "clipboard") => Some((q, launcher_ext::global_limit())),
+        None => None,
     }
 }
 
@@ -1341,12 +1378,44 @@ fn with_results(
     let wallpapers = wallpapers_key.map(|key| Wallpapers::refresh(cx, key, launcher_data::read_wallpapers));
     let recents = use_recents.then(|| launcher_ext::RecentFiles::refresh(cx, (), launcher_ext::read_recent_files));
     let usage = (config(cx).read(cx).get().launcher.usage.sort && ctx.uses(&query, "usage")).then(launcher_ext::usage_ready);
-    let requests = [
+    let spilled_clip = clipboard_subquery(&query, &ctx).and_then(|(subq, limit)| {
+        let (_, candidates) = launcher_ext::clipboard_hits_nonblocking(subq, &ctx.clipboard.entries, &ctx.clipboard.collections, None, limit);
+        if candidates.is_empty() {
+            return None;
+        }
+        let cache_key = clipboard_cache_key(subq, &ctx.clipboard.entries, &ctx.clipboard.collections);
+        let search_q = subq.to_string();
+        let collections = ctx.clipboard.collections.clone();
+        let task = cx.background_executor().spawn(async move {
+            candidates
+                .into_iter()
+                .filter(|entry| entry.matches(&search_q, &collections))
+                .map(|entry| entry.id)
+                .collect::<std::collections::HashSet<u64>>()
+        });
+        Some((cache_key, task))
+    });
+    let mut requests = [
         usage,
         apps.as_ref().map(|request| request.ready()),
         wallpapers.as_ref().map(|request| request.ready()),
         recents.as_ref().map(|request| request.ready()),
     ].into_iter().flatten().collect::<Vec<_>>();
+    let (spilled_key, spilled_task) = match spilled_clip {
+        Some((key, task)) => (Some(key), Some(task)),
+        None => (None, None),
+    };
+    let (clip_done_tx, clip_done_rx) = async_channel::bounded::<()>(1);
+    let spilled_task = spilled_task.map(|task| {
+        cx.background_executor().spawn(async move {
+            let matched = task.await;
+            let _ = clip_done_tx.try_send(());
+            matched
+        })
+    });
+    if spilled_task.is_some() {
+        requests.push(clip_done_rx);
+    }
     if requests.is_empty() {
         return finish(&query, search_with(&query, &[], &index, &ctx), cx).map(Into::into);
     }
@@ -1357,6 +1426,10 @@ fn with_results(
         if !wait_for_catalogs(requests, timer).await {
             let _ = reply.try_send(Err(timed_out()));
         } else if !reply.is_closed() {
+            let spilled_matched = match spilled_task {
+                Some(task) => Some(task.await),
+                None => None,
+            };
             let output = cx.update(|cx| {
                 let cancelled = || t("Cancelled").to_string();
                 if let Some(request) = apps {
@@ -1367,6 +1440,9 @@ fn with_results(
                 }
                 if let Some(request) = recents {
                     ctx.recent_files = request.value().ok_or_else(cancelled)?;
+                }
+                if let (Some(key), Some(matched)) = (spilled_key, spilled_matched) {
+                    ctx.spilled_clipboard = Some((key, matched));
                 }
                 ctx.usage = launcher_ext::usage_snapshot(config(cx).read(cx).get());
                 finish(&query, search_with(&query, &ctx.catalog.apps, &index, &ctx), cx)
@@ -1450,6 +1526,10 @@ pub struct LauncherView {
     /// Provider data (windows, clipboard, wallpapers, files, usage).
     ctx: SearchCtx,
     results: Vec<Item>,
+    /// Spilled clipboard `TextFile` search task state (keeps disk reads off UI thread).
+    clipboard_spilled_seq: u64,
+    clipboard_spilled_inflight: Option<String>,
+    clipboard_spilled_task: Option<gpui::Task<()>>,
     /// The launcher's rectangle last frame `(x, y, w, h)`, for pointer tests.
     rect: (f32, f32, f32, f32),
     selected: usize,
@@ -1564,11 +1644,15 @@ impl LauncherView {
         first_frame::guard("launcher", window, cx, |this| this.first.drawn(), |this, cx| this.close(cx));
         cx.observe(&shell, |this: &mut Self, shell, cx| {
             // Reopening while the close animation runs revives the surface.
+            let was_closing = this.closing;
             this.closing = !shell.read(cx).launcher_open;
             if this.closing { this.agent = None; }
             if !this.closing {
                 this.entered = false;
                 this.leave_task = None;
+                if was_closing {
+                    this.refilter_preserving_selection(cx);
+                }
             }
             cx.notify();
         })
@@ -1679,6 +1763,9 @@ impl LauncherView {
             wallpapers_key: config(cx).read(cx).get().wallpaper.directory.clone(),
             index: build_index(cx),
             ctx: search,
+            clipboard_spilled_seq: 0,
+            clipboard_spilled_inflight: None,
+            clipboard_spilled_task: None,
             results: Vec::new(),
             rect: (0.0, 0.0, 0.0, 0.0),
             selected: 0,
@@ -1785,6 +1872,62 @@ impl LauncherView {
         cx.notify();
     }
 
+    /// Schedules background matching for spilled clipboard `TextFile` entries
+    /// whose in-memory metadata didn't already match, so `refilter` never reads
+    /// disk files on the UI thread.
+    fn schedule_spilled_clipboard(&mut self, query: &str, cx: &mut Context<Self>) {
+        let Some((subq, limit)) = clipboard_subquery(query, &self.ctx) else {
+            self.clipboard_spilled_task = None;
+            self.clipboard_spilled_inflight = None;
+            self.ctx.spilled_clipboard = None;
+            return;
+        };
+        let cache_key = clipboard_cache_key(subq, &self.ctx.clipboard.entries, &self.ctx.clipboard.collections);
+        if self.ctx.spilled_clipboard.as_ref().is_some_and(|(k, _)| k == &cache_key) {
+            return;
+        }
+        if self.clipboard_spilled_task.is_some() && self.clipboard_spilled_inflight.as_deref() == Some(cache_key.as_str()) {
+            return;
+        }
+        let (_, candidates) = launcher_ext::clipboard_hits_nonblocking(subq, &self.ctx.clipboard.entries, &self.ctx.clipboard.collections, None, limit);
+        if candidates.is_empty() {
+            self.clipboard_spilled_task = None;
+            self.clipboard_spilled_inflight = None;
+            self.ctx.spilled_clipboard = Some((cache_key, Default::default()));
+            return;
+        }
+        self.clipboard_spilled_seq = self.clipboard_spilled_seq.wrapping_add(1);
+        let seq = self.clipboard_spilled_seq;
+        self.clipboard_spilled_inflight = Some(cache_key.clone());
+        let search_q = subq.to_string();
+        let collections = self.ctx.clipboard.collections.clone();
+        let bg = cx.background_executor().spawn(async move {
+            candidates
+                .into_iter()
+                .filter(|entry| entry.matches(&search_q, &collections))
+                .map(|entry| entry.id)
+                .collect::<std::collections::HashSet<u64>>()
+        });
+        self.clipboard_spilled_task = Some(cx.spawn(async move |this, cx| {
+            let matched = bg.await;
+            let _ = this.update(cx, |this, cx| {
+                if complete_spilled_clipboard_lookup(
+                    this.closing,
+                    this.released,
+                    this.clipboard_spilled_seq,
+                    seq,
+                    cache_key,
+                    matched,
+                    &mut this.clipboard_spilled_inflight,
+                    &mut this.clipboard_spilled_task,
+                    &mut this.ctx.spilled_clipboard,
+                ) {
+                    this.refilter_preserving_selection(cx);
+                }
+            });
+        }));
+    }
+
     /// Refresh the active provider, keeping bang queries outside ordinary search.
     fn refilter(&mut self, cx: &mut Context<Self>) {
         if self.agent_refilter(cx) { return; }
@@ -1793,6 +1936,7 @@ impl LauncherView {
         let before: std::collections::HashMap<String, usize> = if was_grid { self.results.iter().enumerate().map(|(i, it)| (usage_key(it), i)).collect() } else { Default::default() };
         let query = self.effective_query();
         self.ctx.ask_plugins(&query, cx);
+        self.schedule_spilled_clipboard(&query, cx);
         let mut results = search_with(&query, &self.ctx.catalog.apps, &self.index, &self.ctx);
         if self.mode == Some(BeaconMode::Apps) {
             results.retain(|i| matches!(i, Item::App(_)));
@@ -1886,6 +2030,9 @@ impl LauncherView {
         if std::mem::replace(&mut self.released, true) {
             return;
         }
+        self.clipboard_spilled_task = None;
+        self.clipboard_spilled_inflight = None;
+        self.ctx.spilled_clipboard = None;
         AppCatalog::release_view(cx);
         Wallpapers::release_view(cx);
         launcher_ext::RecentFiles::release_view(cx);
@@ -1905,6 +2052,9 @@ impl LauncherView {
         if std::mem::replace(&mut self.released, true) {
             return;
         }
+        self.clipboard_spilled_task = None;
+        self.clipboard_spilled_inflight = None;
+        self.ctx.spilled_clipboard = None;
         AppCatalog::release_view(cx);
         Wallpapers::release_view(cx);
         launcher_ext::RecentFiles::release_view(cx);
@@ -2162,7 +2312,13 @@ impl LauncherView {
         cx.spawn(async move |this, cx| {
             let made = cx.background_executor().spawn({
                 let src = src.clone();
-                async move { crate::wallpaper::thumbnail(&src).ok() }
+                async move {
+                    if mandara_services::clipboard::is_stored_image(&src) {
+                        mandara_services::clipboard::ensure_disk_thumb(&src)
+                    } else {
+                        crate::wallpaper::thumbnail(&src).ok()
+                    }
+                }
             });
             let made = made.await;
             let _ = this.update(cx, |this, cx| {
@@ -2830,6 +2986,33 @@ pub fn init_overlays(cx: &mut App) {
     .detach();
 }
 
+/// Applies a finished spilled-clipboard background lookup result. Checks `seq`
+/// first so a stale task never clears a newer lookup, clears `inflight`/`task`
+/// for the matching task even while closing/released (preventing wedged reopens),
+/// and updates `cache` only when the launcher is still active.
+fn complete_spilled_clipboard_lookup<T>(
+    closing: bool,
+    released: bool,
+    current_seq: u64,
+    task_seq: u64,
+    cache_key: String,
+    matched: std::collections::HashSet<u64>,
+    inflight: &mut Option<String>,
+    task: &mut Option<T>,
+    cache: &mut Option<(String, std::collections::HashSet<u64>)>,
+) -> bool {
+    if current_seq != task_seq {
+        return false;
+    }
+    *inflight = None;
+    *task = None;
+    if closing || released {
+        return false;
+    }
+    *cache = Some((cache_key, matched));
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3348,5 +3531,87 @@ mod tests {
         // Top launchers never meet a bottom dock.
         cfg.launcher.look.position = LauncherPosition::TopCenter;
         assert_eq!(for_config(&cfg, SCREEN, 400.0, true, None).join, Join::Flares);
+    }
+
+    #[test]
+    fn launcher_clipboard_provider_skips_spilled_disk_reads_until_resolved() {
+        use mandara_services::clipboard::{ClipClass, ClipContent, ClipEntry};
+        let dir = tempfile::tempdir().unwrap();
+        let spilled_path = dir.path().join("spilled.txt");
+        std::fs::write(&spilled_path, "first few words ... secret_tail_marker_xyz").unwrap();
+
+        let spilled = ClipEntry {
+            id: 42,
+            copied_at: 10,
+            pinned: false,
+            app_id: String::new(),
+            class: ClipClass::default(),
+            collections: Vec::new(),
+            content: ClipContent::TextFile {
+                path: spilled_path,
+                preview: "first few words".into(),
+                bytes: 42,
+                chars: 42,
+                lines: 1,
+            },
+        };
+        let mut ctx = SearchCtx { providers: mandara_config::LauncherConfig::default().providers, ..SearchCtx::default() };
+        ctx.clipboard.entries = std::sync::Arc::new(vec![spilled]);
+
+        // Before background resolution, `provider_hits` never reads disk for tail markers,
+        // while `clipboard_hits_nonblocking` hands back the spilled candidate for background search.
+        let initial = ctx.provider_hits("clipboard", "secret_tail_marker_xyz", 10);
+        assert!(initial.is_empty(), "UI filter pass must not block reading spilled TextFile");
+        let (_, pending) = launcher_ext::clipboard_hits_nonblocking("secret_tail_marker_xyz", &ctx.clipboard.entries, &ctx.clipboard.collections, None, 10);
+        assert_eq!(pending.iter().map(|e| e.id).collect::<Vec<_>>(), vec![42]);
+
+        // After background resolution records matching id 42, `provider_hits` surfaces it immediately.
+        let mut matched = std::collections::HashSet::new();
+        matched.insert(42);
+        ctx.spilled_clipboard = Some((clipboard_cache_key("secret_tail_marker_xyz", &ctx.clipboard.entries, &ctx.clipboard.collections), matched));
+        let resolved = ctx.provider_hits("clipboard", "secret_tail_marker_xyz", 10);
+        assert_eq!(resolved.iter().map(|h| h.key.as_str()).collect::<Vec<_>>(), vec!["42"]);
+
+        // Renaming a collection or mutating membership changes `clipboard_cache_key`
+        // so stale spilled matches cannot linger across collection edits.
+        let before_rename = clipboard_cache_key("work", &ctx.clipboard.entries, &ctx.clipboard.collections);
+        ctx.clipboard.collections = vec![mandara_services::clipboard::ClipCollection { id: 7, name: "Work".into(), created: 0 }];
+        let after_add = clipboard_cache_key("work", &ctx.clipboard.entries, &ctx.clipboard.collections);
+        assert_ne!(before_rename, after_add);
+        ctx.clipboard.collections = vec![mandara_services::clipboard::ClipCollection { id: 7, name: "Archive".into(), created: 0 }];
+        let after_rename = clipboard_cache_key("work", &ctx.clipboard.entries, &ctx.clipboard.collections);
+        assert_ne!(after_add, after_rename);
+        let mut moved = (*ctx.clipboard.entries).clone();
+        moved[0].collections.push(7);
+        ctx.clipboard.entries = std::sync::Arc::new(moved);
+        assert_ne!(after_rename, clipboard_cache_key("work", &ctx.clipboard.entries, &ctx.clipboard.collections));
+    }
+
+    #[test]
+    fn spilled_clipboard_completion_clears_inflight_when_closing_and_guards_stale_seq() {
+        let mut inflight = Some("key-2".to_string());
+        let mut task = Some(());
+        let mut cache = None;
+
+        // Stale completion (`seq 1` while `current_seq == 2`) leaves newer inflight task untouched.
+        assert!(!complete_spilled_clipboard_lookup(false, false, 2, 1, "key-1".into(), [1].into_iter().collect(), &mut inflight, &mut task, &mut cache));
+        assert_eq!(inflight.as_deref(), Some("key-2"));
+        assert!(task.is_some());
+        assert!(cache.is_none());
+
+        // Matching completion while `closing == true` clears `inflight`/`task` so reopen never wedges,
+        // without caching or requesting a refilter while closing.
+        assert!(!complete_spilled_clipboard_lookup(true, false, 2, 2, "key-2".into(), [2].into_iter().collect(), &mut inflight, &mut task, &mut cache));
+        assert!(inflight.is_none());
+        assert!(task.is_none());
+        assert!(cache.is_none());
+
+        // Active completion clears inflight/task and writes cache.
+        inflight = Some("key-3".to_string());
+        task = Some(());
+        assert!(complete_spilled_clipboard_lookup(false, false, 3, 3, "key-3".into(), [3].into_iter().collect(), &mut inflight, &mut task, &mut cache));
+        assert!(inflight.is_none());
+        assert!(task.is_none());
+        assert_eq!(cache.as_ref().map(|(k, s)| (k.as_str(), s.contains(&3))), Some(("key-3", true)));
     }
 }

@@ -4,8 +4,8 @@
 //!
 //! ```text
 //!            Capture              Captured
-//!  Closed ───────────▶ Capturing ─────────▶ Snipping
-//!    ▲  ╲ Delay(n)        ▲  ▲                │ Esc / pause
+//!  Closed ───────────▶ Capturing ─────────▶ Snipping ── Esc ──▶ Closed
+//!    ▲  ╲ Delay(n)        ▲  ▲                │ pause
 //!    │   ╲                │  │ Capture now    ▼
 //!    │    ▶ Countdown ────┘  └─────────────  Idle ── Esc / close ──▶ Closed
 //!    │        │  ▲ Delay(n) (toolbar or snipping toolbar)
@@ -74,7 +74,8 @@ impl Stage {
             (Capturing, Input::Captured) => Snipping,
             (Countdown { left, .. }, Input::Tick) if left <= 1 => Capturing,
             (Countdown { left, resume }, Input::Tick) => Countdown { left: left - 1, resume },
-            (Snipping, Input::Escape | Input::Pause) => Idle,
+            (Snipping, Input::Pause) => Idle,
+            (Snipping, Input::Escape) => Closed,
             (Idle, Input::Escape) => Closed,
             (Countdown { resume: Resume::Idle, .. }, Input::Escape) => Idle,
             (Countdown { resume: Resume::Close, .. }, Input::Escape) => Closed,
@@ -101,14 +102,14 @@ mod tests {
     fn snipping_pauses_to_idle_then_captures_again() {
         let s = run(Stage::Closed, &[Input::Capture, Input::Captured]);
         assert_eq!(s, Stage::Snipping);
-        assert_eq!(s.next(Input::Escape), Stage::Idle, "Esc leaves snipping without closing");
-        assert_eq!(s.next(Input::Pause), Stage::Idle, "so does the pause button");
-        assert_eq!(run(s, &[Input::Escape, Input::Capture, Input::Captured]), Stage::Snipping, "Capture now re-enters snipping");
+        assert_eq!(s.next(Input::Escape), Stage::Closed, "Esc closes snipping directly");
+        assert_eq!(s.next(Input::Pause), Stage::Idle, "the pause button keeps the idle toolbar");
+        assert_eq!(run(s, &[Input::Pause, Input::Capture, Input::Captured]), Stage::Snipping, "Capture now re-enters snipping");
     }
 
     #[test]
     fn countdown_from_idle_ticks_into_snipping() {
-        let idle = run(Stage::Closed, &[Input::Capture, Input::Captured, Input::Escape]);
+        let idle = run(Stage::Closed, &[Input::Capture, Input::Captured, Input::Pause]);
         let s = idle.next(Input::Delay(3));
         assert_eq!(s, Stage::Countdown { left: 3, resume: Resume::Idle });
         let s = run(s, &[Input::Tick, Input::Tick]);
@@ -129,7 +130,8 @@ mod tests {
     fn esc_in_each_stage() {
         assert_eq!(Stage::Closed.next(Input::Escape), Stage::Closed);
         assert_eq!(Stage::Capturing.next(Input::Escape), Stage::Capturing, "no surface takes keys while capturing");
-        assert_eq!(Stage::Snipping.next(Input::Escape), Stage::Idle);
+        assert_eq!(Stage::Snipping.next(Input::Escape), Stage::Closed);
+        assert_eq!(Stage::Snipping.next(Input::Pause), Stage::Idle);
         assert_eq!(Stage::Idle.next(Input::Escape), Stage::Closed, "Esc on the idle toolbar closes the tool");
         assert_eq!(Stage::Countdown { left: 2, resume: Resume::Idle }.next(Input::Escape), Stage::Idle);
         assert_eq!(Stage::Countdown { left: 2, resume: Resume::Close }.next(Input::Escape), Stage::Closed);

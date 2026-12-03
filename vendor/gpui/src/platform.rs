@@ -1563,6 +1563,12 @@ pub trait PlatformTextSystem: Send + Sync {
     fn glyph_dilation_for_color(&self, _color: Hsla) -> u8 {
         0
     }
+    /// Monotonic generation bumped when platform font fallbacks change so line
+    /// layout caches invalidate stale shaped runs.
+    // Mandara patch: invalidate cached line layouts when default fallbacks change.
+    fn font_fallbacks_generation(&self) -> usize {
+        0
+    }
 }
 
 #[expect(missing_docs)]

@@ -63,12 +63,19 @@ const IGNORE_ZONES: f32 = -1.0;
 struct Shells(Vec<(String, WeakEntity<ShellView>)>);
 impl Global for Shells {}
 
+struct FloatingWindow {
+    output: String,
+    display: Option<gpui::DisplayId>,
+    size: (i32, i32),
+    handle: WindowHandle<FloatingView>,
+}
+
 #[derive(Default)]
 struct Floating {
     /// `(plugin, output)` of every card floating now (not those leaving).
     live: Vec<(String, String)>,
     /// The floating surface of each output that has one.
-    windows: Vec<(String, WindowHandle<FloatingView>)>,
+    windows: Vec<FloatingWindow>,
     /// The keyboard bridge and the output it types into.
     bridge: Option<(String, AnyWindowHandle)>,
 }
@@ -93,7 +100,7 @@ pub(crate) fn shell_view(monitor: &str, cx: &App) -> Option<Entity<ShellView>> {
 /// Copy the visible panel through the same bounded path as its camera button.
 pub fn capture(id: &str, cx: &mut App) -> Result<async_channel::Receiver<Result<String, String>>, String> {
     if let Some(output) = floating_on(id, cx) {
-        let window = cx.try_global::<Floating>().and_then(|f| f.windows.iter().find(|(o, _)| *o == output).map(|(_, window)| *window));
+        let window = window(&output, cx);
         if let Some(window) = window {
             return window.update(cx, |view, _, cx| view.capture_panel(id, cx)).map_err(|error| error.to_string())?;
         }
@@ -122,24 +129,95 @@ pub fn live_ids(cx: &App) -> Vec<String> {
 }
 
 fn window(output: &str, cx: &App) -> Option<WindowHandle<FloatingView>> {
-    cx.try_global::<Floating>()?.windows.iter().find(|(o, _)| o == output).map(|(_, h)| *h)
+    cx.try_global::<Floating>()?.windows.iter().find(|w| w.output == output).map(|w| w.handle)
 }
 
-/// Forgets surfaces that went away with their output (unplugged) and the
-/// cards that floated on them. Never called while a floating surface is
-/// being updated (its handle would read as gone).
+fn window_gone(
+    alive: bool,
+    output: &str,
+    display: Option<gpui::DisplayId>,
+    size: (i32, i32),
+    outputs: Option<&[mandara_core::OutputGeometry]>,
+    current_display: impl FnOnce(&str) -> Option<gpui::DisplayId>,
+) -> bool {
+    if !alive {
+        return true;
+    }
+    let Some(outs) = outputs else {
+        return false;
+    };
+    let Some(geo) = outs.iter().find(|g| g.name == output && g.has_size()) else {
+        return true;
+    };
+    (geo.width, geo.height) != size || current_display(output) != display
+}
+
+/// Forgets surfaces that went away with their output (unplugged, replaced,
+/// or resized) and the cards that floated on them. Never called while a
+/// floating surface is being updated (its handle would read as gone).
 fn prune(cx: &mut App) {
     let Some(f) = cx.try_global::<Floating>() else { return };
-    let gone: Vec<String> = f.windows.iter().filter(|(_, h)| h.read(cx).is_err()).map(|(o, _)| o.clone()).collect();
+    let outs = cx.try_global::<crate::overlays::Outputs>().map(|o| o.0.clone());
+    let gone: Vec<String> = f
+        .windows
+        .iter()
+        .filter(|w| {
+            window_gone(
+                w.handle.read(cx).is_ok(),
+                &w.output,
+                w.display,
+                w.size,
+                outs.as_deref(),
+                |o| crate::outputs::display_for(o, cx),
+            )
+        })
+        .map(|w| w.output.clone())
+        .collect();
     if gone.is_empty() {
         return;
     }
+    let pending_docks: Vec<(String, String, bool)> = f
+        .windows
+        .iter()
+        .filter(|w| gone.contains(&w.output))
+        .flat_map(|w| {
+            w.handle
+                .read(cx)
+                .ok()
+                .map(|v| v.pending_dock_handoffs())
+                .unwrap_or_default()
+                .into_iter()
+                .map(move |(id, pinned)| (id, w.output.clone(), pinned))
+        })
+        .collect();
     let f = cx.default_global::<Floating>();
-    f.windows.retain(|(o, _)| !gone.contains(o));
+    let mut closing = Vec::new();
+    let mut kept = Vec::new();
+    for w in f.windows.drain(..) {
+        if gone.contains(&w.output) {
+            closing.push(w.handle);
+        } else {
+            kept.push(w);
+        }
+    }
+    f.windows = kept;
+    let before_live = f.live.len();
     f.live.retain(|(_, o)| !gone.contains(o));
+    let live_changed = f.live.len() != before_live;
     let bridge = if f.bridge.as_ref().is_some_and(|(o, _)| gone.contains(o)) { f.bridge.take() } else { None };
+    for h in closing {
+        let _ = h.update(cx, |_, window, _| window.remove_window());
+    }
     if let Some((_, h)) = bridge {
         let _ = h.update(cx, |_, window, _| window.remove_window());
+    }
+    for (id, output, pinned) in pending_docks {
+        docked(&id, &output, pinned, false, cx);
+    }
+    if live_changed {
+        for (_, v) in shell_views(cx) {
+            v.update(cx, |_, cx| cx.notify());
+        }
     }
 }
 
@@ -176,8 +254,9 @@ fn ensure_window(output: &str, cx: &mut App) -> Result<WindowHandle<FloatingView
     if let Some(h) = window(output, cx) {
         return Ok(h);
     }
-    let geo = crate::outputs::geometries(cx).into_iter().find(|g| g.name == output).ok_or_else(|| tf("No output named {output}", &[("output", &output)]))?;
+    let geo = crate::outputs::geometries(cx).into_iter().find(|g| g.name == output && g.has_size()).ok_or_else(|| tf("No output named {output}", &[("output", &output)]))?;
     let size = (geo.width as f32, geo.height as f32);
+    let display = crate::outputs::display_for(output, cx);
     let options = crate::plugins::dock::layer_options(
         SurfaceRole::Floating,
         Layer::Top,
@@ -186,11 +265,16 @@ fn ensure_window(output: &str, cx: &mut App) -> Result<WindowHandle<FloatingView
         Some(IGNORE_ZONES),
         // Never the keyboard: see the module docs and [`bridge`].
         KeyboardInteractivity::None,
-        crate::outputs::display_for(output, cx),
+        display,
     );
     let name = output.to_string();
     let handle = cx.open_window(options, move |_, cx| cx.new(|cx| FloatingView::new(name, size, cx))).map_err(|e| format!("{e:#}"))?;
-    cx.default_global::<Floating>().windows.push((output.to_string(), handle));
+    cx.default_global::<Floating>().windows.push(FloatingWindow {
+        output: output.to_string(),
+        display,
+        size: (geo.width, geo.height),
+        handle,
+    });
     Ok(handle)
 }
 
@@ -203,7 +287,7 @@ pub(crate) fn window_emptied(output: &str, cx: &mut App) {
     if cx.try_global::<Floating>().and_then(|f| f.bridge.as_ref()).is_some_and(|(o, _)| o == output) {
         set_keyboard(output, false, cx);
     }
-    cx.default_global::<Floating>().windows.retain(|(o, _)| o != output);
+    cx.default_global::<Floating>().windows.retain(|w| w.output != output);
     let _ = handle.update(cx, |_, window, _| window.remove_window());
 }
 
@@ -443,6 +527,58 @@ pub fn init(cx: &mut App) {
     })
     .detach();
     cx.defer(restore);
+    cx.observe_global::<crate::overlays::Outputs>(reconcile_outputs).detach();
+}
+
+/// Active floating cards `(plugin, output, origin)` whose surface is about to be
+/// closed because its output changed size or `DisplayId` while still present.
+fn surviving_panels_on_changed_outputs(
+    gone_outputs: &[String],
+    outs: Option<&[mandara_core::OutputGeometry]>,
+    live: &[(String, String)],
+    card_origins: &[(String, String, (f32, f32))],
+) -> Vec<(String, String, Option<(f32, f32)>)> {
+    live.iter()
+        .filter(|(_, output)| {
+            gone_outputs.contains(output) && outs.is_some_and(|list| list.iter().any(|g| g.name == *output && g.has_size()))
+        })
+        .map(|(plugin, output)| {
+            let origin = card_origins
+                .iter()
+                .find(|(p, o, _)| p == plugin && o == output)
+                .map(|(_, _, pos)| *pos);
+            (plugin.clone(), output.clone(), origin)
+        })
+        .collect()
+}
+
+fn reconcile_outputs(cx: &mut App) {
+    let reopen = {
+        let Some(f) = cx.try_global::<Floating>() else { return };
+        let outs = cx.try_global::<crate::overlays::Outputs>().map(|o| o.0.clone());
+        let mut gone_outputs = Vec::new();
+        let mut origins = Vec::new();
+        for w in &f.windows {
+            if window_gone(w.handle.read(cx).is_ok(), &w.output, w.display, w.size, outs.as_deref(), |o| crate::outputs::display_for(o, cx)) {
+                gone_outputs.push(w.output.clone());
+                if let Ok(view) = w.handle.read(cx) {
+                    for (plugin, pos) in view.active_origins() {
+                        origins.push((plugin, w.output.clone(), pos));
+                    }
+                }
+            }
+        }
+        surviving_panels_on_changed_outputs(&gone_outputs, outs.as_deref(), &f.live, &origins)
+    };
+    prune(cx);
+    restore(cx);
+    for (plugin, output, at) in reopen {
+        if !is_floating(&plugin, cx)
+            && let Err(err) = float(&plugin, Some(&output), at, cx)
+        {
+            tracing::info!("not reopening floating `{plugin}` after output change: {err}");
+        }
+    }
 }
 
 fn restore(cx: &mut App) {
@@ -450,11 +586,13 @@ fn restore(cx: &mut App) {
     if !cfg.panels.remember_floating {
         return;
     }
-    let names: Vec<String> = crate::outputs::geometries(cx).into_iter().map(|g| g.name).collect();
+    let names: Vec<String> = crate::outputs::geometries(cx).into_iter().filter(|g| g.has_size()).map(|g| g.name).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let back: Vec<(String, String)> = mandara_config::floating::to_restore(&cfg.panels.floating, &names).into_iter().map(|e| (e.plugin.clone(), e.output.clone())).collect();
     for (plugin, output) in back {
-        if let Err(err) = float(&plugin, Some(&output), None, cx) {
+        if !is_floating(&plugin, cx)
+            && let Err(err) = float(&plugin, Some(&output), None, cx)
+        {
             tracing::info!("not restoring the floating `{plugin}` panel: {err}");
         }
     }
@@ -467,4 +605,43 @@ fn rect_of(b: Bounds<Pixels>) -> crate::dismiss::Rect {
 /// `r` as GPUI bounds.
 fn bounds_of(r: crate::dismiss::Rect) -> Bounds<Pixels> {
     Bounds { origin: gpui::point(gpui::px(r.x), gpui::px(r.y)), size: gpui::size(gpui::px(r.w), gpui::px(r.h)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gone_check_catches_dead_unplugged_replaced_and_resized_outputs() {
+        let outs = [
+            mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1920, height: 1080 },
+            mandara_core::OutputGeometry { name: "HDMI-A-2".into(), x: 1920, y: 0, width: 2560, height: 1440 },
+        ];
+        let d1 = Some(gpui::DisplayId::new(1));
+        let d2 = Some(gpui::DisplayId::new(2));
+        assert!(!window_gone(true, "HDMI-A-1", d1, (1920, 1080), Some(&outs), |_| d1));
+        assert!(window_gone(false, "HDMI-A-1", d1, (1920, 1080), Some(&outs), |_| d1));
+        assert!(window_gone(true, "DP-3", d1, (1920, 1080), Some(&outs), |_| d1));
+        assert!(window_gone(true, "HDMI-A-1", d1, (1920, 1080), Some(&outs), |_| d2));
+        assert!(window_gone(true, "HDMI-A-1", d1, (2560, 1440), Some(&outs), |_| d1));
+        assert!(!window_gone(true, "HDMI-A-1", d1, (1920, 1080), None, |_| d1));
+    }
+
+    #[test]
+    fn surviving_panels_keep_live_session_across_resize_but_drop_on_unplug() {
+        let outs = [mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1280, height: 720 }];
+        let live = vec![
+            ("media".to_string(), "HDMI-A-1".to_string()),
+            ("calendar".to_string(), "HDMI-A-2".to_string()),
+        ];
+        let origins = vec![("media".to_string(), "HDMI-A-1".to_string(), (300.0, 200.0))];
+        let gone = vec!["HDMI-A-1".to_string(), "HDMI-A-2".to_string()];
+
+        let reopened = surviving_panels_on_changed_outputs(&gone, Some(&outs), &live, &origins);
+        assert_eq!(reopened, vec![("media".to_string(), "HDMI-A-1".to_string(), Some((300.0, 200.0)))]);
+
+        // Unsized output is treated as unplugged and does not reopen immediately.
+        let zero_outs = [mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 0, height: 720 }];
+        assert!(surviving_panels_on_changed_outputs(&gone, Some(&zero_outs), &live, &origins).is_empty());
+    }
 }

@@ -261,33 +261,66 @@ pub fn window_hits(query: &str, windows: &[mandara_services::toplevels::Toplevel
         .collect()
 }
 
+/// One clipboard launcher hit from an entry.
+fn clipboard_hit(e: &mandara_services::ClipEntry, _collections: &[mandara_services::clipboard::ClipCollection]) -> Hit {
+    use mandara_services::clipboard::ClipContent;
+    let kind = e.class.kind();
+    let (lead, label) = match &e.content {
+        ClipContent::Image { path, mime } => (Lead::Image(path.clone()), mandara_i18n::tf("Image ({mime})", &[("mime", mime)])),
+        _ => (Lead::Icon(if e.pinned { "pin" } else { crate::plugins::clipboard::clip_kind_icon(kind) }), e.preview(CLIPBOARD_LABEL_CHARS)),
+    };
+    let app = if e.app_id.is_empty() { String::new() } else { crate::plugins::window::app_name(&e.app_id) };
+    let kind_name = mandara_i18n::tr(crate::plugins::clipboard::clip_kind_label(kind));
+    Hit {
+        provider: "clipboard",
+        key: e.id.to_string(),
+        label,
+        detail: if app.is_empty() { kind_name.to_string() } else { format!("{kind_name} · {app}") },
+        lead,
+        badge: tk("Clipboard"),
+        keywords: String::new(),
+        action: HitAction::Command(vec!["clipboard".into(), "copy".into(), e.id.to_string()]),
+    }
+}
+
+/// Non-blocking clipboard hits using only in-memory fields plus any already-resolved
+/// spilled `TextFile` entry ids, also returning spilled entries that still need
+/// background text-file scanning when `spilled_matches` is `None`.
+pub fn clipboard_hits_nonblocking(
+    query: &str,
+    entries: &[mandara_services::ClipEntry],
+    collections: &[mandara_services::clipboard::ClipCollection],
+    spilled_matches: Option<&std::collections::HashSet<u64>>,
+    limit: usize,
+) -> (Vec<Hit>, Vec<mandara_services::ClipEntry>) {
+    use mandara_services::clipboard::ClipContent;
+    let need_spilled = !query.trim().is_empty();
+    let mut hits = Vec::new();
+    let mut candidates = Vec::new();
+    for e in entries {
+        if e.matches_in_memory(query, collections) {
+            if hits.len() < limit {
+                hits.push(clipboard_hit(e, collections));
+            }
+        } else if need_spilled && matches!(e.content, ClipContent::TextFile { .. }) {
+            match spilled_matches {
+                Some(matched) if matched.contains(&e.id) && hits.len() < limit => hits.push(clipboard_hit(e, collections)),
+                None => candidates.push(e.clone()),
+                _ => {}
+            }
+        }
+    }
+    (hits, candidates)
+}
+
 /// Clipboard entries matching every typed word (text, kind, language, host,
 /// app or collection name; "image", "code", "color" … find a kind).
 pub fn clipboard_hits(query: &str, entries: &[mandara_services::ClipEntry], collections: &[mandara_services::clipboard::ClipCollection], limit: usize) -> Vec<Hit> {
-    use mandara_services::clipboard::ClipContent;
     entries
         .iter()
         .filter(|e| e.matches(query, collections))
         .take(limit)
-        .map(|e| {
-            let kind = e.class.kind();
-            let (lead, label) = match &e.content {
-                ClipContent::Image { path, mime } => (Lead::Image(path.clone()), mandara_i18n::tf("Image ({mime})", &[("mime", mime)])),
-                _ => (Lead::Icon(if e.pinned { "pin" } else { crate::plugins::clipboard::clip_kind_icon(kind) }), e.preview(CLIPBOARD_LABEL_CHARS)),
-            };
-            let app = if e.app_id.is_empty() { String::new() } else { crate::plugins::window::app_name(&e.app_id) };
-            let kind_name = mandara_i18n::tr(crate::plugins::clipboard::clip_kind_label(kind));
-            Hit {
-                provider: "clipboard",
-                key: e.id.to_string(),
-                label,
-                detail: if app.is_empty() { kind_name.to_string() } else { format!("{kind_name} · {app}") },
-                lead,
-                badge: tk("Clipboard"),
-                keywords: String::new(),
-                action: HitAction::Command(vec!["clipboard".into(), "copy".into(), e.id.to_string()]),
-            }
-        })
+        .map(|e| clipboard_hit(e, collections))
         .collect()
 }
 

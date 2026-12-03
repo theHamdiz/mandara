@@ -243,7 +243,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 | Page | Settings |
 |---|---|
 | Login & Lock Screens → Login | the greeter's own designer (look, timings, backgrounds) |
-| Login & Lock Screens → Lock | **design** (`lock.design`: `mandara`, `midnight-card`, `material-you`, `ghostline`, `chrome-halo` or `meridian`), clock, background, blur, dim, what it shows, OLED care, **low-battery mark** (`lock.low_battery_percent`), **password symbols** (`lock.password_symbols`: shapes or dots) |
+| Login & Lock Screens → Lock | **design** (`lock.design`: `mandara`, `midnight-card`, `material-you`, `ghostline`, `chrome-halo` or `meridian`), clock (`lock.clock_style`, `lock.clock_scale`, `lock.clock_color`), background (`lock.background`, `lock.blur`, `lock.dim`, `lock.vignette`), password input (`lock.field_style`, `lock.field_width`, `lock.prompt_text`), **password symbols** (`lock.password_symbols`: `shapes-to-dots`, `shapes`, or `dots`; `lock.password_shape_ms` hold time), avatar & greeting (`lock.show_avatar`, `lock.avatar_shape`, `lock.greeting`), what it shows, OLED care, **low-battery mark** (`lock.low_battery_percent`) |
 | Privacy | indicators, ignored apps, camera poll (`privacy.*`) |
 | General → Security | polkit agent, keyring prompter, **password dialog width** (`general.auth_dialog_width`, 360–640 px, both the polkit and keyring-unlock dialogs) |
 
@@ -264,7 +264,7 @@ fixed:
 | Active window (`active-window`) | `show` (`app-and-title`, `app`, `title`), `max_width` (120–720 px) | app and title, 420 px |
 | Audio (`audio`) | `bar_level` (the volume beside the speaker icon) | on |
 | Power (`power`) | `bar_percent` (the charge beside the battery icon) | on |
-| Screenshot (`screenshot`) | `toolbar_position` (`top`, `bottom`; the toolbar's arrow button or M flips it live), `toolbar_scale` (0.75–1.5 ×, also its hint strip), `countdown` ("Capture in N s" and `--delay` without a number, 1–10 s) | top, 1 ×, 3 s |
+| Screenshot (`screenshot`) | `toolbar_position` (`top`, `bottom`; the toolbar's arrow button or M flips it live), `toolbar_scale` (0.75–1.5 ×, also its hint strip), `escape` (`close`: Esc closes snipping, or `toolbar`: keep the idle toolbar), `countdown` ("Capture in N s" and `--delay` without a number, 1–10 s) | top, 1 ×, close, 3 s |
 | Screen recorder (`screenshot`, `record_*`) | `record_backend` (`auto`, `gpu-screen-recorder`, `wf-recorder`, `builtin`), `record_source` (`screen`, `region`, `window`: what `record start` and shortcuts take), `record_monitor` (an output name; empty = the focused display), `record_resolution` (`native`, `1080p`, `1440p`, `4k`: a limit, never upscaled), `record_fps` (24, 30, 60, 90, 120), `record_codec` (`h264`, `hevc`, `av1`), `record_quality` (`low`, `medium`, `high`, `custom`), `record_bitrate` (custom quality, 1000–150000 kbit/s), `record_container` (`mp4`, `mkv`, `webm`), `record_width` (the built-in encoder's width limit, 640–3840 px), `record_audio` (`none`, `system`, `mic`, `both`), `record_audio_output` / `record_audio_input` (device names; empty = the default), `record_countdown` (0, 3, 5, 10 s), `record_directory`, `record_filename` (strftime), `record_open_folder` | auto, screen, focused, native, 30, H.264, high, 12000, MP4, 1600 px, none, default, 0 s, Videos/Recordings, `Recording_%Y-%m-%d_%H-%M-%S`, off |
 | Clipboard (`[clipboard]`) | `pinned_shown` (pinned rows above the history, 0–12), `preview_lines` (lines of code, CSS and Markdown per row, 0–8), `kind_chips` (filter chips by kind), `max_collected` (entries kept in collections) | 4, 3, on, 500 |
 | Services (`services`) | `list_refresh_s`, `failed_check_s` (plus default view, alert, journal lines) | 4 s, 60 s |
@@ -743,12 +743,14 @@ reserved edge, and right-to-left languages mirror the anchor.
 
 `[visualizers]` paces the three visualizers: `fps` (15–60, default 30 — a
 timer asks for the next frame, the display's refresh never drives them)
-and `silence_s` (1–60, default 5). They subscribe to the spectrum only
-while a player is *playing*; after `silence_s` of silence they drop the
-subscription and stop drawing (zero CPU); while the player still says it
-is playing a new track wakes them, and they listen again for 1 s every 30 s (a quiet intro); a
-quiet subscription is only checked four times a second, never drawn at
-the frame rate, and once playback stops their surface is destroyed after the same window.
+and `silence_s` (1–60, default 5). They subscribe to the spectrum while a
+player is *playing* or while any unmuted app or game sends audio to a live
+output sink; after `silence_s` of silence they drop the subscription and
+stop drawing (zero CPU); while playback remains active a new sound or track
+wakes them, and they listen again for 1 s every 30 s (a quiet intro or
+game menu); a quiet subscription is only checked four times a second, never
+drawn at the frame rate, and once playback stops their surface is destroyed
+after the same window.
 
 ```toml
 [[desktop.widgets.items]]

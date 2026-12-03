@@ -167,6 +167,17 @@ on every insert and on every replay of a cached view. `Primitive::Transition`
 now holds a `Box<TransitionSprite>`; the typed `Scene::transitions` list keeps
 the plain sprites, and a transition is a few seconds of a wallpaper change.
 
+## 15. Invalidate line layout cache when default fallbacks change (`platform.rs`, `text_system/line_layout.rs`)
+
+`LineLayoutCache::clear_if_font_generation_changed` previously tracked only
+`TextSystem::font_generation` (from `add_fonts`), so updating the platform's
+default font fallback chain (e.g., changing the configured Arabic font live in
+Mandara Studio) left stale shaped `LineLayout` entries cached across frames.
+`PlatformTextSystem::font_fallbacks_generation` defaults to `0`, is overridden
+by `gpui_wgpu::CosmicTextSystem` (`DEFAULT_FALLBACKS_GENERATION`), and is
+checked alongside `font_generation` so changing fallbacks immediately drops old
+cached line layouts.
+
 ## Tests
 
 `elements::div::tests::hover_without_an_id_updates_its_cached_view` (patch 2,

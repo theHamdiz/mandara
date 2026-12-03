@@ -127,20 +127,26 @@ The rest of what's built in.
 - **Synced lyrics** in the media panel from lrclib.net: karaoke glow in the
   album-art colors, Arabic lines right-to-left, cached offline. The panel
   keeps one size while lyrics load, are missing or fail, so its controls
-  never move under the pointer.
+  never move under the pointer. When non-MPRIS apps or Steam games play
+  unmuted audio without a media player, the panel also shows a **Live audio**
+  spectrum synced to the active output sink.
 - **Screenshot studio**: region, window, screen, or **All displays** in
   one image with monitor positions and different scales preserved. KWin
   uses its native ScreenShot2 service. Drag a corner or edge handle of a
   region to resize it, or inside it to move it (mouse or finger); a press
   outside starts a new one. Capture tools also offer arrows, boxes and
   circles; copy, save or clipboard-only; **copy text (OCR)**, offline and pure
-  Rust (PP-OCRv5); and **screen recording** (below). **Esc pauses
-  snipping without closing the tool**: the frozen frame goes away and a
-  compact toolbar stays, so you can open a bar panel first, then pick
-  **Capture now** or **Capture in 3 s** (a countdown that is never in the
-  frame; Esc cancels it). The toolbar moves between the top and bottom edge
-  with one click (or M), and `mandara msg screenshot region --delay 3` does
-  the same from a keybind.
+  Rust (PP-OCRv5); and **screen recording** (below). During snipping,
+  **Esc closes the tool** by default (or set `escape = "toolbar"` in
+  Studio → Plugins → Screenshot to pause to the compact toolbar instead).
+  Click **Pause** on the toolbar to leave snipping without closing the
+  tool: the frozen frame goes away and a compact toolbar stays (Esc closes
+  it too), so you can open a bar panel first, then pick **Capture now** or
+  **Capture in 3 s** (a countdown that is never in the frame; Esc cancels
+  the countdown back to the compact toolbar even when `escape = "close"`).
+  The toolbar moves between the top and bottom edge with one click (or M),
+  and `mandara msg screenshot region --delay 3` runs the same countdown
+  from a keybind (Esc cancels and closes it).
 - **Screen recorder**: the screenshot panel records the screen (the display
   with the focused window, or one you pick), an area or the focused window.
   It records with **GPU Screen Recorder** (encoded on the graphics card) or

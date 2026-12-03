@@ -233,19 +233,43 @@ impl StashState {
     /// Closes shelf `id`: it moves to the closed list (restorable), or with
     /// `empty` it is forgotten. Returns the closed shelf and the shelves
     /// that dropped off the end of the closed list (their folders can go).
+    #[cfg(test)]
     pub fn close(&mut self, id: u64, empty: bool, now: u64) -> Option<(Shelf, Vec<u64>)> {
+        self.close_preserving(id, empty, now, &[])
+    }
+
+    /// Like [`Self::close`], skipping any closed shelf id in `protected`
+    /// (such as a shelf mid-restore) when trimming the closed history, and
+    /// never evicting the newly closed shelf `id` itself even if all older
+    /// closed shelves are temporarily protected.
+    pub fn close_preserving(&mut self, id: u64, empty: bool, now: u64, protected: &[u64]) -> Option<(Shelf, Vec<u64>)> {
         let at = self.shelves.iter().position(|s| s.id == id)?;
         let shelf = self.shelves.remove(at);
         let mut gone = Vec::new();
         if empty || shelf.items.is_empty() {
             gone.push(shelf.id);
         } else {
+            let just_closed = shelf.id;
             self.closed.push(ClosedShelf { shelf: shelf.clone(), closed: now });
-            while self.closed.len() > CLOSED_KEEP {
-                gone.push(self.closed.remove(0).shelf.id);
-            }
+            gone = self.trim_closed_preserving_except(protected, Some(just_closed));
         }
         Some((shelf, gone))
+    }
+
+    /// Trims closed shelves back to [`CLOSED_KEEP`] once earlier reservations end.
+    pub fn trim_closed_preserving(&mut self, protected: &[u64]) -> Vec<u64> {
+        self.trim_closed_preserving_except(protected, None)
+    }
+
+    fn trim_closed_preserving_except(&mut self, protected: &[u64], keep_id: Option<u64>) -> Vec<u64> {
+        let mut gone = Vec::new();
+        while self.closed.len() > CLOSED_KEEP {
+            let Some(evict) = self.closed.iter().position(|c| keep_id != Some(c.shelf.id) && !protected.contains(&c.shelf.id)) else {
+                break;
+            };
+            gone.push(self.closed.remove(evict).shelf.id);
+        }
+        gone
     }
 
     /// Reopens closed shelf `id` (or the last one closed).

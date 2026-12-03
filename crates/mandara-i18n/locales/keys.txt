@@ -360,6 +360,7 @@ Accent
 Accent color
 Accent colour
 Accent folders
+Accent gradient
 Accent line
 Accent tint
 Accent vividness
@@ -712,6 +713,7 @@ Applies in the launcher (and the dock). Empty fields keep the app's own name or 
 Applies instantly
 Applies live on {compositor}; apps started from now on use it too.
 Applies now; reverts after {seconds} s unless you keep it
+Applies when password symbols morph from shapes into dots.
 Apply
 Apply Mandara fonts to the desktop
 Apply a Studio window design without changing the desktop Look
@@ -878,6 +880,7 @@ Available
 Available login screens
 Available models or workspaces on your configured AI server (JSON)
 Available to pair
+Avatar shape
 Awaiting PR
 Awake while media plays
 Away · the clock waits
@@ -1355,6 +1358,7 @@ Checking Tailscale…
 Checking data and metadata…
 Checking every surah and saving
 Checking for updates…
+Checking large saved text entries
 Checking packages
 Checking repository…
 Checking the files
@@ -1427,6 +1431,7 @@ Choose where to restore a copy
 Choose…
 Choosing Corniche tide, Lighthouse sweep, Felucca drift, Magnetic, Mercury or Raindrop also sets matching dock animations and wallpaper transition
 Choreography
+Chromatic glass pill, opaque surface card, crisp outline or minimal underline
 Chrome
 Chrome Halo
 Cicero
@@ -1507,8 +1512,10 @@ Clipboard in plain searches
 Clipboard only
 Clipboard prefix
 Clock
+Clock color
 Clock depth
 Clock formats, calendars, location and weather
+Clock size
 Clock style
 Clocks & time
 Clocks, weather, a system monitor, decorations and more on the wallpaper — behind its subject or in front. Each kind comes from a plugin; nothing runs until you add one.
@@ -1828,12 +1835,14 @@ Couldn't read the clock: {error}
 Couldn't read the crash log
 Couldn't read the keyring
 Couldn't read which codecs your graphics card encodes, so all of them are offered
+Couldn't remove Mandara's fontconfig drop-in at {path} ({reason}).
 Couldn't save: {error}
 Couldn't start KeePassXC: {error}
 Couldn't uninstall {app}: {error}
 Couldn't uninstall: {error}
 Couldn't unmute the microphone: {error}
 Couldn't verify the community store policy. Try again later.
+Couldn't write Mandara's fontconfig drop-in at {path} ({reason}).
 Couldn't write {path}: {error}
 Count mistakes
 Count the days since
@@ -1941,6 +1950,7 @@ Darken everything behind the launcher (a bar it hangs from stays bright)
 Darkens the background so text stays readable
 Darkens the desktop while a panel or the sidebar is open
 Darkens the picture at night beyond the backlight's lowest step (1 = unchanged)
+Darkens the screen corners to draw focus toward the center
 Darkness around the selection
 Dashed path
 Database password
@@ -2209,6 +2219,8 @@ Don Quixote II.10
 Done
 Done today
 Done, but {compositor} still reports the problem.
+Done. Fontconfig aliases are in place.
+Done. Fontconfig was restored to its previous state.
 Done. Keyrings are no longer unlocked at login.
 Done. Your keyrings unlock the next time you log in with your password.
 Dot
@@ -2338,7 +2350,7 @@ E-mail
 EARLIER
 EVIDENCE
 Each app runs in app-mandara-<app>.scope: tracked resources, survives shell restarts
-Each character you type appears as a different small shape, or as a plain dot
+Each character pops in as a random shape then morphs into a dot, stays a shape, or uses plain dots
 Each group of bar items sits on a soft capsule of its own
 Each new one replaces the current wallpaper
 Each note is a Markdown file, each topic a folder in here — point it at a synced folder or an Obsidian vault (empty: Mandara's data folder)
@@ -2483,6 +2495,7 @@ Epistles I.2
 Erase
 Esc
 Esc cancels and releases the agent
+Escape key
 Essays I.39
 Essays in Idleness 98
 Essentials
@@ -2560,6 +2573,7 @@ Example track
 Exceptions
 Exchange rates
 Existing absolute folder for restored copies
+Existing custom fontconfig preserved
 Exists
 Exit node
 Exited
@@ -2665,7 +2679,10 @@ Fetching {repo} failed
 Fetching…
 Fewer
 Fidelity
+Field placeholder
 Field scale
+Field style
+Field width
 File
 File access
 File count unavailable
@@ -2874,6 +2891,14 @@ Follows which window has focus
 Follows your desktop
 Font
 Fontconfig
+Fontconfig aliases are in place, though syncing other desktop targets failed: {error}
+Fontconfig aliases were updated, but font settings changed during authorization. Review the banner above to finish syncing.
+Fontconfig drop-in is owned by root
+Fontconfig drop-in isn't writable
+Fontconfig folder is owned by root
+Fontconfig folder isn't writable
+Fontconfig was restored to its previous state, but font settings changed during authorization. Review the banner above to finish syncing.
+Fontconfig was restored to its previous state, though restoring other desktop targets failed: {error}
 Fonts and text sizes everywhere
 For Liquid glass
 For developers
@@ -3093,6 +3118,7 @@ Give, and give again, in every good cause you can reach.
 Glass
 Glass menu
 Glass opacity
+Glass pill
 Glass pills
 Glass pills and island: their corners. Edge frame: the hover chips, and the frame's ends when it floats
 Glass rim
@@ -3200,6 +3226,7 @@ Header
 Header bar
 Header position
 Header size
+Heading above the password field; {user} inserts your name (empty uses your display name)
 Headline
 Headphones
 Heads up
@@ -3365,6 +3392,7 @@ How long a panel's result message (stopped, copied, failed…) stays up
 How long a slideshow change takes
 How long a wallpaper change takes
 How long an unpinned side bar waits after the pointer leaves before it slides away
+How long each typed letter stays a shape before morphing into a dot
 How long hover-opened panels, the launcher and the session menu wait after the pointer leaves
 How long popups stay
 How long the bar stays after the pointer leaves
@@ -3861,6 +3889,7 @@ Keep these display settings? Reverting in {seconds} s
 Keep this shortcut value on one line without a comment.
 Keep ticked tasks
 Keep ties of kinship
+Keep toolbar
 Keep up to {count} communities
 Keep windows clear of the dock
 Keep your tongue
@@ -3973,6 +4002,7 @@ Leave a faint copy of the lines over the wallpaper afterwards
 Leave empty for the toplist, e.g. "nature 4k"
 Leave empty to follow the desktop's icon theme
 Leave it
+Leave snipping and keep the toolbar
 Leave snipping and keep the toolbar · Esc
 Leave the edge free
 Leave undone whatever you hesitate to do.
@@ -4118,6 +4148,7 @@ Little feet of children, two tiny suffering jewels, how can people pass and not 
 Live
 Live CPU and memory of running containers (JSON)
 Live CPU, GPU, memory, temperatures, disk and network on the desktop, as a column or ring gauges
+Live audio
 Live preview
 Live previews
 Live state from the running shell
@@ -4514,6 +4545,7 @@ Mercury
 Mercy
 Merge
 Meridian
+Meridian draws a hairline underline instead of a box.
 Meridian has no profile picture.
 Mesh gradient
 Message to send
@@ -6627,6 +6659,7 @@ Round flat app icons with soft colors; no longer maintained
 Rounded
 Rounded app icons that blend a Big Sur look with Adwaita
 Rounded screen corners
+Rounded square
 Rounded squares with soft corners
 Rounded tile
 Rounded window corners
@@ -6785,8 +6818,10 @@ Scales every tile
 Scales popup text, icons and spacing
 Scales text in the bar, the launcher and the wallpaper picker
 Scales the chroma of every accent
+Scales the lock screen clock relative to its default size
 Scales the pill
 Scales the radii of cards and tiles
+Scalloped
 Scan QR from screen
 Scan the code with your phone's camera
 Scanning processes…
@@ -7078,12 +7113,14 @@ Shahnameh
 Shake to open a shelf
 Shape
 Shape and frame
+Shape hold time
 Shape size
 Shape when off
 Shape when on
 Shaped cover
 Shapes
 Shapes that morph as you press, waves and mixed corners
+Shapes → Dots
 Share a piece of text as a page with a copy button
 Share any file from a terminal:
 Share of the transition spent drawing the lines; the rest fills the image in
@@ -7270,6 +7307,7 @@ Signed in {n} h ago
 Signed in {n} min ago
 Silences every output (speakers, HDMI and virtual devices such as EasyEffects) and every app at once. Switching it off restores your own mutes. Also: middle-click the bar's sound icon, or `mandara msg audio mute-all toggle`.
 Silent in this theme
+Silhouette of your profile picture and its accent rim
 Silk flow
 Silk sheen
 Silk threads drifting along a flow field
@@ -7364,6 +7402,7 @@ Software cursor
 Software dimming
 Solid
 Solid color
+Solid pill
 Solid-state drive
 Solved in {time}
 Solved!
@@ -7842,6 +7881,7 @@ Text recognition
 Text recognition failed: {error}
 Text recognition models aren't installed yet ({models}) — download them in Studio → Maintenance
 Text scale
+Text shown inside the empty password field (empty uses the default prompt)
 Text size
 Text size of the note editor
 Text to send
@@ -8414,6 +8454,8 @@ Theme accent
 Theme crossfade
 Theme files and activation steps: docs/app-themes.md
 Theme follows these colors
+Theme text
+Theme text, accent tint, an OKLCH accent gradient or a muted tone
 Theme's own
 Theme, bar, motion, typography, wallpaper, sidebar and window look
 Theme: {name}
@@ -8493,6 +8535,7 @@ This configuration is read-only. Edit its source or create a writable user overr
 This container hasn't written anything to stdout or stderr
 This database uses a hardware key (YubiKey challenge-response), which Mandara can't pass to KeePassXC. Unlock it in KeePassXC's window.
 This design sets its own clock layout.
+This design uses its own avatar silhouette.
 This device
 This device is asking to pair. Check the name on your phone before accepting.
 This device, the exit node in use and every peer (JSON)
@@ -8883,6 +8926,7 @@ Under its button
 Under the dial
 Under the hood
 Under the top group
+Underline
 Undo
 Undo could not finish. The retained file is available at {path}.
 Undo the display change being tested right away
@@ -9168,6 +9212,7 @@ Visual window rule builder
 Visualizer
 Visualizer preview
 Visualizer style
+Visualizing sound from apps and games
 Vivid
 Voltage
 Voltaire
@@ -9316,6 +9361,7 @@ What keeps from it
 What one unit of your currency buys (fetched twice a day once you switch it on)
 What opens when you right-click the bar between and around its items
 What plays: station, title, format, buffer, volume
+What pressing Esc during snipping does
 What scripts can show
 What the Overview hot corner and compositor overview toggle open. Workspace modes need MangoWM 0.19+
 What the Sketch transition draws its lines in
@@ -9417,6 +9463,7 @@ Width of each cell in the bar's task light
 Width of each preview
 Width of the Beacon search bar (its mode buttons sit beside it)
 Width of the administrator-password and keyring-unlock dialogs
+Width of the password input field
 Width of the screen frame's border
 Width when attached
 Wiggle
@@ -10558,11 +10605,16 @@ your default
 {path} is a custom autostart entry; Mandara left it unchanged
 {path} is a development build; rebuild it from source (or pass --force-dev)
 {path} is made by Nix (Home Manager or NixOS) and is read-only: add this line to its Nix configuration, rebuild, and run `mandara setup` again: {line}
+{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again.
+{path} is owned by root and your config directory is outside your home folder, so Studio cannot restore fontconfig automatically. Adjust permissions there and sync again to finish restoring.
+{path} is owned by root, so automatic font sync cannot write its drop-in there. Approve once to install Mandara's aliases in ~/.config/fontconfig/conf.d without touching your fonts.conf.
+{path} is owned by root, so automatic sync cannot remove Mandara's drop-in there. Approve once to remove it cleanly.
 {path} isn't a file
 {path} isn't a file (folders are never shared)
 {path} isn't a folder
 {path} isn't writable; re-run `mandara install` to update it
 {path} wasn't made by the wallpaper generator
+{path} wasn't written by Mandara (or was edited manually), so Studio won't overwrite it automatically. Move or rename that file and sync again if you want Mandara to manage fontconfig.
 {path}: {error}
 {pct}% · {state}
 {pct}% · {state} · {profile}

@@ -35,6 +35,19 @@ pub mod defaults {
     pub const LOCK_LOW_BATTERY_PERCENT: u8 = 15;
     /// Bounds of `lock.low_battery_percent`.
     pub const LOCK_LOW_BATTERY_RANGE: (u8, u8) = (1, 50);
+    /// Dwell time before a typed shape morphs into a dot in `shapes-to-dots`
+    /// mode, ms, and its bounds.
+    pub const LOCK_SHAPE_HOLD_MS: u32 = 500;
+    pub const LOCK_SHAPE_HOLD_RANGE: (u32, u32) = (150, 1500);
+    /// Lock screen clock size multiplier and its bounds.
+    pub const LOCK_CLOCK_SCALE: f32 = 1.0;
+    pub const LOCK_CLOCK_SCALE_RANGE: (f32, f32) = (0.6, 1.5);
+    /// Lock screen password field width, logical px at 1080p scale, and bounds.
+    pub const LOCK_FIELD_W_PX: f32 = 340.0;
+    pub const LOCK_FIELD_W_RANGE: (f32, f32) = (240.0, 520.0);
+    /// Radial vignette strength on the lock screen background (0–1) and bounds.
+    pub const LOCK_VIGNETTE: f32 = 0.0;
+    pub const LOCK_VIGNETTE_RANGE: (f32, f32) = (0.0, 1.0);
     /// Hot corner dwell before it fires, ms.
     pub const HOT_CORNER_DELAY_MS: u64 = 120;
     /// Hot corner hit square, logical px.
@@ -369,12 +382,56 @@ pub use crate::auth_design::AuthDesign as LockDesign;
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PasswordSymbols {
+    /// Each character pops in as a random expressive shape and smoothly morphs
+    /// into a dot after a short pause.
+    #[default]
+    ShapesToDots,
     /// A different small soft shape per character (never derived from the
     /// character itself).
-    #[default]
     Shapes,
     /// Identical dots.
     Dots,
+}
+
+/// Colour treatment of the lock screen clock.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LockClockColor {
+    /// Primary foreground colour on the surface.
+    #[default]
+    Surface,
+    /// Active theme primary accent.
+    Accent,
+    /// Smooth OKLCH accent gradient across the clock numerals.
+    Gradient,
+    /// Muted foreground colour for a subtle look.
+    Dim,
+}
+
+/// Visual container style of the lock screen password field.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LockFieldStyle {
+    /// Frosted chromatic glass pill with specular rim.
+    #[default]
+    Glass,
+    /// Crisp opaque container fill.
+    Solid,
+    /// Translucent interior with a sharp border.
+    Outlined,
+    /// Minimalist hairline along the bottom edge.
+    Underline,
+}
+
+/// Frame silhouette for the user avatar on the lock screen.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LockAvatarShape {
+    #[default]
+    Circle,
+    Squircle,
+    RoundedSquare,
+    Scalloped,
 }
 
 /// The lock screen's look (`[lock]`).
@@ -389,12 +446,28 @@ pub struct LockConfig {
     pub look_version: u32,
     pub design: LockDesign,
     pub clock_style: LockClockStyle,
+    /// Clock size scale factor (0.6–1.5).
+    pub clock_scale: f32,
+    /// Clock colour treatment (`surface`, `accent`, `gradient`, `dim`).
+    pub clock_color: LockClockColor,
     pub background: LockBackground,
     pub image: Option<PathBuf>,
     /// Background blur radius, logical px (0 = sharp).
     pub blur: f32,
     /// Darkens the background, 0–1.
     pub dim: f32,
+    /// Radial darkening around the edges of the lock screen background (0–1).
+    pub vignette: f32,
+    /// Visual container style for the password field.
+    pub field_style: LockFieldStyle,
+    /// Password field width at reference 1080p scale, logical px.
+    pub field_width: f32,
+    /// Frame silhouette for the user avatar (when shown).
+    pub avatar_shape: LockAvatarShape,
+    /// Custom heading above the password field (supports `{user}`; empty shows username).
+    pub greeting: String,
+    /// Custom placeholder inside the empty password field (empty uses localized default).
+    pub prompt_text: String,
     pub show_avatar: bool,
     pub show_date: bool,
     /// Now-playing line with the track title.
@@ -411,12 +484,35 @@ pub struct LockConfig {
     pub low_battery_percent: u8,
     /// How typed password characters are hidden.
     pub password_symbols: PasswordSymbols,
+    /// How long each typed shape holds before morphing into a dot in
+    /// `shapes-to-dots` mode, ms.
+    pub password_shape_ms: u32,
 }
 
 impl LockConfig {
     /// [`LockConfig::low_battery_percent`], clamped.
     pub fn low_battery(&self) -> u8 {
         self.low_battery_percent.clamp(defaults::LOCK_LOW_BATTERY_RANGE.0, defaults::LOCK_LOW_BATTERY_RANGE.1)
+    }
+
+    /// [`LockConfig::password_shape_ms`], clamped.
+    pub fn password_shape_hold_ms(&self) -> u32 {
+        self.password_shape_ms.clamp(defaults::LOCK_SHAPE_HOLD_RANGE.0, defaults::LOCK_SHAPE_HOLD_RANGE.1)
+    }
+
+    /// [`LockConfig::clock_scale`], clamped.
+    pub fn clock_scale(&self) -> f32 {
+        self.clock_scale.clamp(defaults::LOCK_CLOCK_SCALE_RANGE.0, defaults::LOCK_CLOCK_SCALE_RANGE.1)
+    }
+
+    /// [`LockConfig::field_width`], clamped.
+    pub fn field_width(&self) -> f32 {
+        self.field_width.clamp(defaults::LOCK_FIELD_W_RANGE.0, defaults::LOCK_FIELD_W_RANGE.1)
+    }
+
+    /// [`LockConfig::vignette`], clamped.
+    pub fn vignette(&self) -> f32 {
+        self.vignette.clamp(defaults::LOCK_VIGNETTE_RANGE.0, defaults::LOCK_VIGNETTE_RANGE.1)
     }
 }
 
@@ -427,10 +523,18 @@ impl Default for LockConfig {
             look_version: crate::upgrade::LOCK_LOOK_VERSION,
             design: LockDesign::Mandara,
             clock_style: LockClockStyle::Classic,
+            clock_scale: defaults::LOCK_CLOCK_SCALE,
+            clock_color: LockClockColor::Surface,
             background: LockBackground::Wallpaper,
             image: None,
             blur: defaults::LOCK_BLUR_PX,
             dim: defaults::LOCK_DIM,
+            vignette: defaults::LOCK_VIGNETTE,
+            field_style: LockFieldStyle::Glass,
+            field_width: defaults::LOCK_FIELD_W_PX,
+            avatar_shape: LockAvatarShape::Circle,
+            greeting: String::new(),
+            prompt_text: String::new(),
             show_avatar: true,
             show_date: true,
             show_media: true,
@@ -439,7 +543,8 @@ impl Default for LockConfig {
             show_battery: true,
             blank_other_outputs: false,
             low_battery_percent: defaults::LOCK_LOW_BATTERY_PERCENT,
-            password_symbols: PasswordSymbols::Shapes,
+            password_symbols: PasswordSymbols::ShapesToDots,
+            password_shape_ms: defaults::LOCK_SHAPE_HOLD_MS,
         }
     }
 }

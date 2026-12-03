@@ -677,6 +677,19 @@ mod preview_clock_tests {
     }
 }
 
+/// Whether any typed password symbol or deletion fade still needs animation
+/// frames at `now`.
+fn dots_animating(mask: PasswordMask, hold: Duration, animate: bool, dots: &[Instant], fades: &Fades, now: Instant) -> bool {
+    if !animate {
+        return false;
+    }
+    let window = match mask {
+        PasswordMask::ShapesToDots => symbols::morph_window(hold),
+        PasswordMask::Shapes | PasswordMask::Dots => symbols::POP,
+    };
+    dots.iter().any(|at| now < *at + window) || fades.active(now, true)
+}
+
 impl GreeterView {
     /// The real (or demo) login screen.
     pub fn new_live(demo: bool, autoplay: bool, config: GreeterConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -1833,10 +1846,12 @@ impl GreeterView {
         let m = &self.config.motion;
         let entrance_s = ENTRANCE_LEAD_S + Element::ALL.len() as f32 * m.stagger_ms as f32 / MS_PER_S;
         let entering = self.entrance_at.is_some_and(|at| now.saturating_duration_since(at).as_secs_f32() < entrance_s);
+        let animate_dots = self.config.password.keystroke_ripple && !self.config.accessibility.reduced_motion;
         springs
             || self.palette_from.is_some()
             || self.roll.moving(now)
             || entering
+            || dots_animating(self.config.password.mask, self.config.password.shape_hold(), animate_dots, &self.dots, &self.fades, now)
             || self.sim_reset.is_some()
             || self.phase != Phase::Idle
             || self.toast.is_some()
@@ -2443,6 +2458,81 @@ impl GreeterView {
         pill.when(unfold > 0.6, |el| el.child(inner).children(trailing)).into_any_element()
     }
 
+    /// One masked password character (dot, random shape, or shape morphing
+    /// smoothly into a dot after `shape_hold`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn masked_symbol_el(
+        &self,
+        ix: usize,
+        born_at: Option<Instant>,
+        box_size: f32,
+        dot_size: f32,
+        dots_shape: Symbol,
+        ink: Hsla,
+        animate: bool,
+        now: Instant,
+    ) -> AnyElement {
+        let pc = &self.config.password;
+        let hold = pc.shape_hold();
+        let seed = self.mask_seed;
+        let sprite = |shape: Symbol, d: f32, scale: f32, opacity: f32| {
+            svg()
+                .path(shape.asset_path())
+                .size(px(d))
+                .flex_none()
+                .text_color(ink.opacity(opacity))
+                .with_transformation(Transformation::scale(gpui::size(scale, scale)))
+                .into_any_element()
+        };
+        match (pc.mask, born_at) {
+            (PasswordMask::Dots, Some(at)) => {
+                let (scale, opacity) = symbols::appear(now.saturating_duration_since(at), animate);
+                sprite(dots_shape, dot_size, scale, opacity)
+            }
+            (PasswordMask::Dots, None) => sprite(dots_shape, dot_size, 1.0, 1.0),
+            (PasswordMask::Shapes, Some(at)) => {
+                let (scale, opacity) = symbols::appear(now.saturating_duration_since(at), animate);
+                sprite(symbols::symbol_at(seed, ix), box_size, scale, opacity)
+            }
+            (PasswordMask::Shapes, None) => sprite(symbols::symbol_at(seed, ix), box_size, 1.0, 1.0),
+            (PasswordMask::ShapesToDots, Some(at)) => {
+                let age = now.saturating_duration_since(at);
+                let (morph_t, scale, opacity) = symbols::morph_state(age, hold, animate);
+                if morph_t <= 0.0 {
+                    sprite(symbols::distinct_symbol_at(seed, ix), box_size, scale, opacity)
+                } else if morph_t >= 1.0 - f32::EPSILON {
+                    sprite(Symbol::Circle, dot_size, scale, opacity)
+                } else {
+                    let shape = symbols::distinct_symbol_at(seed, ix);
+                    let d = (box_size + (dot_size - box_size) * morph_t) * scale;
+                    let color = ink.opacity(opacity);
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            let ox = f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - d) * 0.5;
+                            let oy = f32::from(bounds.origin.y) + (f32::from(bounds.size.height) - d) * 0.5;
+                            let mut builder = gpui::PathBuilder::fill();
+                            let mut pts = symbols::morph_points(shape, Symbol::Circle, morph_t);
+                            if let Some((x0, y0)) = pts.next() {
+                                builder.move_to(gpui::point(px(ox + x0 * d), px(oy + y0 * d)));
+                                for (x, y) in pts {
+                                    builder.line_to(gpui::point(px(ox + x * d), px(oy + y * d)));
+                                }
+                                builder.close();
+                                if let Ok(path) = builder.build() {
+                                    window.paint_path(path, color);
+                                }
+                            }
+                        },
+                    )
+                    .size(px(box_size))
+                    .into_any_element()
+                }
+            }
+            (PasswordMask::ShapesToDots, None) => sprite(Symbol::Circle, dot_size, 1.0, 1.0),
+        }
+    }
+
     /// The masked password: one symbol per character in fixed slots from
     /// the field's start edge (mirrored right-to-left), so earlier symbols
     /// never move; a full row scrolls one slot per character.
@@ -2457,7 +2547,6 @@ impl GreeterView {
         let box_h = snap(caret_h.max(row.size));
         let top = snap((box_h - row.size) / 2.0);
         let ink = f.white.opacity(0.95);
-        let dots = pc.mask == PasswordMask::Dots;
         let dot = snap(text_size * symbols::DOT_EM);
         let animate = pc.keystroke_ripple && !f.reduced;
         let mirrored = f.rtl;
@@ -2465,22 +2554,23 @@ impl GreeterView {
             let el = div().absolute().top(px(top)).size(px(row.size)).flex().items_center().justify_center();
             if mirrored { el.right(px(o)) } else { el.left(px(o)) }
         };
-        let glyph = |ix: usize, scale: f32, opacity: f32| {
-            let (shape, d) = if dots { (Symbol::Circle, dot) } else { (symbols::symbol_at(self.mask_seed, ix), row.size) };
-            svg().path(shape.asset_path()).size(px(d)).flex_none().text_color(ink.opacity(opacity)).with_transformation(Transformation::scale(gpui::size(scale, scale)))
-        };
         let mut el = div().relative().flex_none().w(px(room)).h(px(box_h)).overflow_hidden();
         // The newest `n` arrival times belong to these characters.
         let born = self.dots.len().saturating_sub(n);
         for ix in row.first_shown(n)..n {
             let Some(o) = row.offset(ix, n) else { continue };
-            let (scale, opacity) = self.dots.get(born + ix).map_or((1.0, 1.0), |at| symbols::appear(f.now.saturating_duration_since(*at), animate));
-            el = el.child(slot(o).child(glyph(ix, scale, opacity)));
+            let born_at = self.dots.get(born + ix).copied();
+            el = el.child(slot(o).child(self.masked_symbol_el(ix, born_at, row.size, dot, Symbol::Circle, ink, animate, f.now)));
         }
         if is_pw {
             for (ix, scale, opacity) in self.fades.live(f.now, animate) {
                 if let Some(o) = row.offset(ix, n) {
-                    el = el.child(slot(o).child(glyph(ix, scale, opacity)));
+                    let (shape, d) = match pc.mask {
+                        PasswordMask::Shapes => (symbols::symbol_at(self.mask_seed, ix), row.size),
+                        PasswordMask::Dots | PasswordMask::ShapesToDots => (Symbol::Circle, dot),
+                    };
+                    let glyph = svg().path(shape.asset_path()).size(px(d)).flex_none().text_color(ink.opacity(opacity)).with_transformation(Transformation::scale(gpui::size(scale, scale)));
+                    el = el.child(slot(o).child(glyph));
                 }
             }
         }
@@ -3660,5 +3750,18 @@ mod tests {
     fn blend_composites_over() {
         let out = gpui::Rgba::from(blend(gpui::black().opacity(1.0), gpui::white().opacity(0.5)));
         assert!((out.r - 0.5).abs() < 0.01 && (out.a - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn shapes_to_dots_keeps_frames_awake_until_morph_completes() {
+        let t0 = Instant::now();
+        let hold = Duration::from_millis(420);
+        let dots = [t0];
+        let fades = Fades::default();
+        assert!(dots_animating(PasswordMask::ShapesToDots, hold, true, &dots, &fades, t0 + hold));
+        assert!(dots_animating(PasswordMask::ShapesToDots, hold, true, &dots, &fades, t0 + hold + symbols::MORPH / 2));
+        assert!(!dots_animating(PasswordMask::ShapesToDots, hold, true, &dots, &fades, t0 + hold + symbols::MORPH));
+        assert!(!dots_animating(PasswordMask::ShapesToDots, hold, false, &dots, &fades, t0 + hold));
+        assert!(!dots_animating(PasswordMask::Shapes, hold, true, &dots, &fades, t0 + symbols::POP));
     }
 }

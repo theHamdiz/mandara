@@ -173,6 +173,25 @@ impl LockLook {
         self.cfg.clock_style == LockClockStyle::Compact
     }
 
+    /// Dwell before a typed character's shape morphs into a dot in
+    /// `shapes-to-dots` mode.
+    pub fn password_shape_hold(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(u64::from(self.cfg.password_shape_hold_ms()))
+    }
+
+    /// Heading above the password field: custom greeting (`{user}` expands
+    /// to `display_name`) or `display_name` when empty.
+    pub fn resolved_greeting(&self, display_name: &str) -> String {
+        let custom = self.cfg.greeting.trim();
+        if custom.is_empty() { display_name.to_string() } else { custom.replace("{user}", display_name) }
+    }
+
+    /// Custom placeholder in the empty password field (`None` uses default).
+    pub fn custom_prompt(&self) -> Option<&str> {
+        let prompt = self.cfg.prompt_text.trim();
+        (!prompt.is_empty()).then_some(prompt)
+    }
+
     /// The info line under the date: now playing · weather · notifications.
     pub fn info_line(&self) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
@@ -233,5 +252,19 @@ mod tests {
         std::fs::write(bat.join("status"), "Charging\n").unwrap();
         assert_eq!(battery_in(&dir), Some((81, true)));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn greeting_prompt_and_shape_hold_respect_defaults_and_custom_text() {
+        let mut look = LockLook::default();
+        assert_eq!(look.resolved_greeting("Hamdi"), "Hamdi");
+        assert_eq!(look.custom_prompt(), None);
+        assert_eq!(look.password_shape_hold(), std::time::Duration::from_millis(u64::from(mandara_config::desktop::defaults::LOCK_SHAPE_HOLD_MS)));
+        look.cfg.greeting = "Welcome back, {user}".into();
+        look.cfg.prompt_text = "  Unlock key  ".into();
+        look.cfg.password_shape_ms = 50; // clamped below range min
+        assert_eq!(look.resolved_greeting("Hamdi"), "Welcome back, Hamdi");
+        assert_eq!(look.custom_prompt(), Some("Unlock key"));
+        assert_eq!(look.password_shape_hold(), std::time::Duration::from_millis(u64::from(mandara_config::desktop::defaults::LOCK_SHAPE_HOLD_RANGE.0)));
     }
 }

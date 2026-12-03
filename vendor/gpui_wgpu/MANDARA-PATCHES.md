@@ -136,6 +136,13 @@ Arabic. Which face that is depends on the machine.
   shaped at. Rasterization, advances and metrics use the instance's coords.
 * `CosmicTextSystem::face_summary(font_id)` (family, drawn weight, GSUB
   feature tags) supports the regression tests in `mandara-ui/src/fonts.rs`.
+* `PlatformTextSystem::font_fallbacks_generation` returns
+  `DEFAULT_FALLBACKS_GENERATION` so `gpui::LineLayoutCache` drops stale
+  layouts when the configured fallback chain changes at runtime.
+* Non-Arabic primary faces that bundle fallback Arabic glyphs (such as
+  monospace Nerd Fonts) route Arabic script spans to the configured Arabic
+  fallback chain (`prefer_arabic_fallback`) unless the requested family is an
+  Arabic face or already part of the fallback chain.
 
 ## 7. Vulkan first, OpenGL only as a fallback (`wgpu_context.rs`, `wgpu_renderer.rs`)
 

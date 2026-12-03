@@ -97,19 +97,30 @@ pub enum Wake<C> {
 
 /// Waits for a command, a burst of signals (then `debounce` more so the
 /// whole burst is one re-read), or the `fallback` poll. A finished signal
-/// stream degrades to the fallback poll instead of spinning.
+/// stream degrades to the fallback poll instead of spinning, and commands
+/// or channel closure still interrupt the debounce or fallback delay.
 pub async fn next_wake<C, S: futures::Stream + Unpin>(signals: &mut S, commands: &async_channel::Receiver<Envelope<C>>, debounce: Duration, fallback: Duration) -> Wake<C> {
     use futures::{FutureExt as _, StreamExt as _};
-    futures::select! {
-        cmd = commands.recv().fuse() => match cmd {
-            Ok(c) => Wake::Command(c),
-            Err(_) => Wake::Closed,
+    enum Ready<C> {
+        Command(Result<Envelope<C>, async_channel::RecvError>),
+        Wait(Duration),
+    }
+    let ready = futures::select_biased! {
+        cmd = commands.recv().fuse() => Ready::Command(cmd),
+        sig = signals.next().fuse() => Ready::Wait(if sig.is_some() { debounce } else { fallback }),
+        _ = futures::FutureExt::fuse(async_io::Timer::after(fallback)) => Ready::Wait(Duration::ZERO),
+    };
+    match ready {
+        Ready::Command(Ok(c)) => Wake::Command(c),
+        Ready::Command(Err(_)) => Wake::Closed,
+        Ready::Wait(wait) if wait.is_zero() => Wake::Refresh,
+        Ready::Wait(wait) => futures::select_biased! {
+            cmd = commands.recv().fuse() => match cmd {
+                Ok(c) => Wake::Command(c),
+                Err(_) => Wake::Closed,
+            },
+            _ = futures::FutureExt::fuse(async_io::Timer::after(wait)) => Wake::Refresh,
         },
-        sig = signals.next().fuse() => {
-            async_io::Timer::after(if sig.is_some() { debounce } else { fallback }).await;
-            Wake::Refresh
-        },
-        _ = futures::FutureExt::fuse(async_io::Timer::after(fallback)) => Wake::Refresh,
     }
 }
 
@@ -220,5 +231,48 @@ mod tests {
         let Err(async_channel::TrySendError::Closed(closed)) = service.try_send(9) else { panic!("a closed queue must return its command") };
         assert_eq!(closed.command, 9);
         assert!(closed.reply.is_none());
+    }
+
+    #[test]
+    fn next_wake_closes_immediately_even_after_signal_stream_ends() {
+        const DEBOUNCE: Duration = Duration::from_secs(5);
+        const FALLBACK: Duration = Duration::from_secs(60);
+        const LIMIT: Duration = Duration::from_millis(200);
+        for _ in 0..20 {
+            let (sig_tx, sig_rx) = async_channel::bounded::<()>(1);
+            let mut sig_rx = std::pin::pin!(sig_rx);
+            let (cmd_tx, cmd_rx) = async_channel::bounded::<Envelope<u32>>(1);
+            drop(sig_tx);
+            drop(cmd_tx);
+            let wake = crate::runtime::block_on(crate::runtime::timeout(LIMIT, next_wake(&mut sig_rx, &cmd_rx, DEBOUNCE, FALLBACK)));
+            assert!(matches!(wake, Some(Wake::Closed)), "closed commands must wake before fallback");
+        }
+    }
+
+    #[test]
+    fn next_wake_delivers_commands_and_close_during_debounce_and_fallback() {
+        const LONG_WAIT: Duration = Duration::from_secs(30);
+        const LIMIT: Duration = Duration::from_secs(2);
+        const SETTLE: Duration = Duration::from_millis(25);
+
+        crate::runtime::block_on(async {
+            let (sig_tx, sig_rx) = async_channel::bounded::<()>(1);
+            let mut sig_rx = std::pin::pin!(sig_rx);
+            let (cmd_tx, cmd_rx) = async_channel::bounded::<Envelope<u32>>(1);
+            sig_tx.try_send(()).unwrap();
+            let send_cmd = async {
+                crate::runtime::sleep(SETTLE).await;
+                cmd_tx.send(Envelope { command: 42, reply: None }).await.unwrap();
+            };
+            let (wake, ()) = futures::future::join(crate::runtime::timeout(LIMIT, next_wake(&mut sig_rx, &cmd_rx, LONG_WAIT, LONG_WAIT)), send_cmd).await;
+            assert!(matches!(wake, Some(Wake::Command(Envelope { command: 42, .. }))), "command must interrupt debounce");
+            drop(sig_tx);
+            let close_cmds = async {
+                crate::runtime::sleep(SETTLE).await;
+                drop(cmd_tx);
+            };
+            let (wake, ()) = futures::future::join(crate::runtime::timeout(LIMIT, next_wake(&mut sig_rx, &cmd_rx, LONG_WAIT, LONG_WAIT)), close_cmds).await;
+            assert!(matches!(wake, Some(Wake::Closed)), "closing commands must interrupt fallback wait");
+        });
     }
 }

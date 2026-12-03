@@ -394,6 +394,7 @@ impl StudioView {
                 continue;
             }
             let text = s.painter.get_or_insert_with(TextPainter::new);
+            text.set_arabic_font(&fonts.arabic);
             match mandara_ui::backdrop::widgets::preview_layer(w, frame, &fonts, primary, text) {
                 Some((rgba, geom)) => {
                     let image = render_image(rgba);
@@ -522,6 +523,7 @@ impl StudioView {
         }
         let s = cx.global_mut::<PageState>();
         let text = s.painter.get_or_insert_with(TextPainter::new);
+        text.set_arabic_font(&fonts.arabic);
         let rgba = if let [widget] = widgets {
             mandara_ui::backdrop::widgets::gallery::thumbnail(widget, size, &fonts, p, text)?
         } else {

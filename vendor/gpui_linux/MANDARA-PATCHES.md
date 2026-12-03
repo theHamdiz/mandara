@@ -194,6 +194,16 @@ timer (`schedule_idle_release`, `idle_release_fired`) that frees them without
 drawing a frame and re-arms for whatever is left. The X11 window has no such
 timer and keeps the release-on-next-draw behaviour.
 
+## 9. Clear window hover before dispatching `MouseExited` (`wayland/client.rs`)
+
+`wl_pointer::Event::Enter` calls `set_hovered(true)` before `handle_input`,
+whereas `wl_pointer::Event::Leave` called `handle_input(MouseExited)` before
+`set_hovered(false)`. As a result, `on_hover(false)` handlers observing
+`window.is_window_hovered()` during `MouseExited` still saw `true` with the
+stale last pointer coordinates inside the surface. Calling
+`focused_window.set_hovered(false)` before `focused_window.handle_input(input)`
+makes `Leave` symmetric with `Enter`.
+
 ## Tests
 
 `linux::wayland::client::tests`: a data drag enters and drops without

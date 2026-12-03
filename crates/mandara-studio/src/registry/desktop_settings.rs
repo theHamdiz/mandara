@@ -2,7 +2,10 @@
 //! slideshow, interface style, date / time / calendar / location /
 //! weather, the lock screen's look, and hot / screen corners.
 
-use mandara_config::desktop::defaults::{SKETCH_DRAW_RANGE, SKETCH_LINE_RANGE, SLIDESHOW_INTERVAL_RANGE, SLIDESHOW_TRANSITION_RANGE, VIDEO_FPS_RANGE};
+use mandara_config::desktop::defaults::{
+    LOCK_CLOCK_SCALE_RANGE, LOCK_FIELD_W_RANGE, LOCK_SHAPE_HOLD_RANGE, LOCK_VIGNETTE_RANGE, SKETCH_DRAW_RANGE, SKETCH_LINE_RANGE, SLIDESHOW_INTERVAL_RANGE, SLIDESHOW_TRANSITION_RANGE,
+    VIDEO_FPS_RANGE,
+};
 use mandara_i18n::tk;
 
 use super::{Control, Section, Setting, s};
@@ -94,9 +97,17 @@ const VIDEO_PAUSE: &[(&str, &str)] = &[("covered", tk("When windows cover it")),
 const LOCATION_MODE: &[(&str, &str)] = &[("manual", tk("Manual")), ("geoclue", tk("Location service (GeoClue)")), ("ip", tk("IP address lookup"))];
 const WIND: &[(&str, &str)] = &[("auto", tk("Follow units")), ("meters-per-second", "m/s"), ("knots", tk("Knots"))];
 const LOCK_CLOCK: &[(&str, &str)] = &[("classic", tk("Classic")), ("stacked", tk("Stacked")), ("compact", tk("Compact"))];
+const LOCK_CLOCK_COLOR: &[(&str, &str)] = &[("surface", tk("Theme text")), ("accent", tk("Accent")), ("gradient", tk("Accent gradient")), ("dim", tk("Muted"))];
 const LOCK_BG: &[(&str, &str)] = &[("wallpaper", tk("Wallpaper")), ("image", tk("Image")), ("color", tk("Solid color"))];
-const LOCK_SYMBOLS: &[(&str, &str)] = &[("shapes", tk("Shapes")), ("dots", tk("Dots"))];
+const LOCK_SYMBOLS: &[(&str, &str)] = &[("shapes-to-dots", tk("Shapes → Dots")), ("shapes", tk("Shapes")), ("dots", tk("Dots"))];
+const LOCK_FIELD_STYLE: &[(&str, &str)] = &[("glass", tk("Glass pill")), ("solid", tk("Solid pill")), ("outlined", tk("Outlined")), ("underline", tk("Underline"))];
+const LOCK_AVATAR_SHAPE: &[(&str, &str)] = &[("circle", tk("Circle")), ("squircle", tk("Squircle")), ("rounded-square", tk("Rounded square")), ("scalloped", tk("Scalloped"))];
 const LOCK_DESIGN: &[(&str, &str)] = &mandara_config::auth_design::CHOICES;
+/// Steps for lock-screen customization sliders.
+const LOCK_CLOCK_SCALE_STEP: f64 = 0.05;
+const LOCK_VIGNETTE_STEP: f64 = 0.05;
+pub(crate) const LOCK_SHAPE_HOLD_STEP_MS: f64 = 50.0;
+const LOCK_FIELD_W_STEP_PX: f64 = 10.0;
 const CORNER: &[(&str, &str)] = &[
     ("none", tk("Nothing")),
     ("launcher", tk("Launcher")),
@@ -254,14 +265,23 @@ pub(super) fn entries() -> Vec<Setting> {
         // Lock screen
         s(LockScreen, tk("Design"), "/lock/design", tk("Design"), tk("The same six designs as the login screen, with an independent selection"), Choice(LOCK_DESIGN)),
         s(LockScreen, tk("Clock"), "/lock/clock_style", tk("Clock style"), tk("One light line, stacked hours over minutes, or a small clock"), Choice(LOCK_CLOCK)),
+        s(LockScreen, tk("Clock"), "/lock/clock_scale", tk("Clock size"), tk("Scales the lock screen clock relative to its default size"), slider(f64::from(LOCK_CLOCK_SCALE_RANGE.0), f64::from(LOCK_CLOCK_SCALE_RANGE.1), LOCK_CLOCK_SCALE_STEP, "×")),
+        s(LockScreen, tk("Clock"), "/lock/clock_color", tk("Clock color"), tk("Theme text, accent tint, an OKLCH accent gradient or a muted tone"), Choice(LOCK_CLOCK_COLOR)),
         s(LockScreen, tk("Clock"), "/lock/show_date", tk("Date"), tk("The date under the clock"), Toggle),
         s(LockScreen, tk("Background"), "/lock/background", tk("Background"), tk("Your wallpaper, an image of your choice or a solid color"), Choice(LOCK_BG)),
         s(LockScreen, tk("Background"), "/lock/image", tk("Image"), tk("Used with the Image background"), OptionalText { placeholder: "~/Pictures/lock.jpg" }),
         s(LockScreen, tk("Background"), "/lock/blur", tk("Blur"), tk("Softens the background"), slider(0.0, 64.0, 1.0, " px")),
         s(LockScreen, tk("Background"), "/lock/dim", tk("Dim"), tk("Darkens the background so text stays readable"), slider(0.0, 0.9, 0.05, "")),
+        s(LockScreen, tk("Background"), "/lock/vignette", tk("Vignette"), tk("Darkens the screen corners to draw focus toward the center"), slider(f64::from(LOCK_VIGNETTE_RANGE.0), f64::from(LOCK_VIGNETTE_RANGE.1), LOCK_VIGNETTE_STEP, "")),
         s(LockScreen, tk("Background"), "/lock/blank_other_outputs", tk("Blank other displays"), tk("Only the main display shows the lock screen; others stay black (OLED friendly)"), Toggle),
-        s(LockScreen, tk("Password"), "/lock/password_symbols", tk("Password symbols"), tk("Each character you type appears as a different small shape, or as a plain dot"), Choice(LOCK_SYMBOLS)),
+        s(LockScreen, tk("Password"), "/lock/password_symbols", tk("Password symbols"), tk("Each character pops in as a random shape then morphs into a dot, stays a shape, or uses plain dots"), Choice(LOCK_SYMBOLS)),
+        s(LockScreen, tk("Password"), "/lock/password_shape_ms", tk("Shape hold time"), tk("How long each typed letter stays a shape before morphing into a dot"), slider(f64::from(LOCK_SHAPE_HOLD_RANGE.0), f64::from(LOCK_SHAPE_HOLD_RANGE.1), LOCK_SHAPE_HOLD_STEP_MS, " ms")),
+        s(LockScreen, tk("Password"), "/lock/field_style", tk("Field style"), tk("Chromatic glass pill, opaque surface card, crisp outline or minimal underline"), Choice(LOCK_FIELD_STYLE)),
+        s(LockScreen, tk("Password"), "/lock/field_width", tk("Field width"), tk("Width of the password input field"), slider(f64::from(LOCK_FIELD_W_RANGE.0), f64::from(LOCK_FIELD_W_RANGE.1), LOCK_FIELD_W_STEP_PX, " px")),
+        s(LockScreen, tk("Password"), "/lock/prompt_text", tk("Field placeholder"), tk("Text shown inside the empty password field (empty uses the default prompt)"), Text { placeholder: tk("Enter password") }),
         s(LockScreen, tk("Show"), "/lock/show_avatar", tk("Profile picture"), tk("Your avatar above the password field"), Toggle),
+        s(LockScreen, tk("Show"), "/lock/avatar_shape", tk("Avatar shape"), tk("Silhouette of your profile picture and its accent rim"), Choice(LOCK_AVATAR_SHAPE)),
+        s(LockScreen, tk("Show"), "/lock/greeting", tk("Greeting"), tk("Heading above the password field; {user} inserts your name (empty uses your display name)"), Text { placeholder: "Welcome back, {user}" }),
         s(LockScreen, tk("Show"), "/lock/show_media", tk("Now playing"), tk("The track that is playing"), Toggle),
         s(LockScreen, tk("Show"), "/lock/show_notifications", tk("Notification count"), tk("How many notifications are waiting (never their content)"), Toggle),
         s(LockScreen, tk("Show"), "/lock/show_weather", tk("Weather"), tk("Current conditions under the date"), Toggle),

@@ -92,6 +92,9 @@ pub struct AudioState {
     pub input: Channel,
     /// Global mute ("Mute all sound", [`mute`]) is on.
     pub all_muted: bool,
+    /// At least one unmuted, uncorked audio playback stream is active on an unmuted output
+    /// (covers Steam games, browsers, and apps without MPRIS).
+    pub playback_active: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -218,12 +221,47 @@ fn text(c: &Option<CString>) -> String {
     c.as_ref().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+#[cfg(test)]
 fn read_state(p: &mut Pulse) -> Result<AudioState, String> {
-    let (sink, source) = p.heard_defaults()?;
+    read_snapshot(p).map(|(state, _)| state)
+}
+
+fn read_snapshot(p: &mut Pulse) -> Result<(AudioState, Vec<u32>), String> {
+    let (default_sink, source) = p.defaults()?;
+    let sinks = p.request::<protocol::SinkInfoList>(Command::GetSinkInfoList).ok();
+    let inputs = p.request::<protocol::SinkInputInfoList>(Command::GetSinkInputInfoList).ok();
+    let facts: Vec<heard::SinkFacts> = sinks.as_ref().map(|list| list.iter().map(heard::SinkFacts::of).collect()).unwrap_or_default();
+    let sink = match (default_sink, sinks.as_ref(), inputs.as_ref()) {
+        (Some(default), Some(_), Some(inputs)) => {
+            let name = default.to_string_lossy().into_owned();
+            if facts.iter().any(|s| s.name == name && s.volume_ignored) {
+                let streams: Vec<heard::StreamFacts> = inputs
+                    .iter()
+                    .map(|i| heard::StreamFacts { sink: i.sink_index, link_group: heard::raw_prop(&i.props, "node.link-group") })
+                    .collect();
+                let output = heard::easy_effects_output();
+                let chosen = heard::heard(&name, &facts, &streams, output.as_deref());
+                CString::new(chosen).ok().or(Some(default))
+            } else {
+                Some(default)
+            }
+        }
+        (default, _, _) => default,
+    };
     let mut state = AudioState { available: true, ..Default::default() };
     if let Some(name) = sink {
         let s = p.sink(name)?;
         state.output = Channel { volume: linear(&s.cvolume), muted: s.muted, name: text(&s.description), device: s.name.to_string_lossy().into_owned(), codec: heard::codec_label(&s.props) };
+    }
+    let mut active_sinks = Vec::new();
+    if let (Some(sinks), Some(inputs)) = (sinks.as_deref(), inputs.as_deref()) {
+        let sink_muted: Vec<(u32, bool)> = sinks.iter().map(|s| (s.index, s.muted)).collect();
+        let stream_checks: Vec<StreamPlayback> = inputs
+            .iter()
+            .map(|i| StreamPlayback::new(i.sink_index, i.corked, i.muted, heard::raw_prop(&i.props, "node.link-group")))
+            .collect();
+        active_sinks = active_playback_sinks(&stream_checks, &facts, &sink_muted);
+        state.playback_active = !active_sinks.is_empty();
     }
     // No microphone: the server names a placeholder default source that
     // doesn't resolve; the output is still there.
@@ -232,7 +270,69 @@ fn read_state(p: &mut Pulse) -> Result<AudioState, String> {
     {
         state.input = Channel { volume: linear(&s.cvolume), muted: s.muted, name: text(&s.description), device: s.name.to_string_lossy().into_owned(), codec: heard::codec_label(&s.props) };
     }
-    Ok(state)
+    Ok((state, active_sinks))
+}
+
+pub(crate) struct StreamPlayback {
+    pub(crate) sink_index: u32,
+    pub(crate) corked: bool,
+    pub(crate) muted: bool,
+    pub(crate) link_group: Option<String>,
+}
+
+impl StreamPlayback {
+    pub(crate) fn new(sink_index: u32, corked: bool, muted: bool, link_group: Option<String>) -> Self {
+        Self { sink_index, corked, muted, link_group }
+    }
+}
+
+/// Returns sorted, deduplicated sink indices carrying active non-loopback
+/// playback on unmuted sinks.
+pub(crate) fn active_playback_sinks(streams: &[StreamPlayback], sinks: &[heard::SinkFacts], sink_muted: &[(u32, bool)]) -> Vec<u32> {
+    let mut active: Vec<u32> = streams
+        .iter()
+        .filter(|st| {
+            if st.corked || st.muted {
+                return false;
+            }
+            // Ignore an effects processor's idle pass-through loopback stream feeding a physical sink.
+            let is_virtual_loopback = st.link_group.as_deref().is_some_and(|lg| {
+                sinks.iter().any(|sf| sf.virtual_sink && sf.link_group.as_deref() == Some(lg))
+            });
+            if is_virtual_loopback {
+                return false;
+            }
+            let target_muted = sink_muted.iter().find(|(id, _)| *id == st.sink_index).is_some_and(|(_, muted)| *muted);
+            !target_muted
+        })
+        .map(|st| st.sink_index)
+        .collect();
+    active.sort_unstable();
+    active.dedup();
+    active
+}
+
+#[cfg(test)]
+fn has_active_playback(streams: &[StreamPlayback], sinks: &[heard::SinkFacts], sink_muted: &[(u32, bool)]) -> bool {
+    !active_playback_sinks(streams, sinks, sink_muted).is_empty()
+}
+
+/// Pure routing key so stream moves across non-default sinks still notify
+/// spectrum capture even when `AudioState` itself stays identical.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CaptureRouting {
+    output_device: String,
+    playback_active: bool,
+    active_sinks: Vec<u32>,
+}
+
+fn capture_routing_changed(prev: &Option<CaptureRouting>, state: &AudioState, active_sinks: &[u32]) -> Option<CaptureRouting> {
+    let next = CaptureRouting {
+        output_device: state.output.device.clone(),
+        playback_active: state.playback_active,
+        active_sinks: active_sinks.to_vec(),
+    };
+    (prev.as_ref() != Some(&next)).then_some(next)
 }
 
 /// Switches global mute and starts its guard (it stops on its own).
@@ -636,7 +736,12 @@ pub fn spawn_audio_service() -> AudioService {
             let result = (|| -> Result<(), String> {
                 let mut p = Pulse::connect("Mandara Shell (events)")?;
                 p.sock.get_ref().set_read_timeout(None).map_err(|e| e.to_string())?;
-                p.ack(Command::Subscribe(protocol::SubscriptionMask::SINK | protocol::SubscriptionMask::SOURCE | protocol::SubscriptionMask::SERVER))?;
+                p.ack(Command::Subscribe(
+                    protocol::SubscriptionMask::SINK
+                        | protocol::SubscriptionMask::SOURCE
+                        | protocol::SubscriptionMask::SERVER
+                        | protocol::SubscriptionMask::SINK_INPUT,
+                ))?;
                 backoff.reset();
                 server_back.store(true, std::sync::atomic::Ordering::Release);
                 if poke_tx.force_send(()).is_err() {
@@ -670,6 +775,7 @@ pub fn spawn_audio_service() -> AudioService {
             }
         };
         let mut last: Option<AudioState> = None;
+        let mut last_routing: Option<CaptureRouting> = None;
         // While the sound server is absent, retries get further apart.
         let mut backoff = crate::runtime::Backoff::new(FALLBACK_POLL, RECONNECT_MAX * 5);
         let mut next_connect = std::time::Instant::now();
@@ -680,20 +786,23 @@ pub fn spawn_audio_service() -> AudioService {
                 next_connect = std::time::Instant::now();
             }
             let may_connect = std::time::Instant::now() >= next_connect;
-            let state = worker.run(move |conn| {
+            let (state, active_sinks) = worker.run(move |conn| {
                 if conn.is_none() && may_connect {
                     *conn = Pulse::connect("Mandara Shell").ok();
                 }
-                match conn.as_mut().map(read_state) {
-                    Some(Ok(s)) => AudioState { all_muted, ..s },
+                match conn.as_mut().map(read_snapshot) {
+                    Some(Ok((s, active_sinks))) => {
+                        let playback_active = s.playback_active && !all_muted;
+                        (AudioState { all_muted, playback_active, ..s }, active_sinks)
+                    }
                     Some(Err(_)) => {
                         *conn = None; // reconnect next round
-                        AudioState::default()
+                        (AudioState::default(), Vec::new())
                     }
                     #[cfg(target_os = "freebsd")]
-                    None => AudioState { all_muted, ..oss::state().unwrap_or_default() },
+                    None => (AudioState { all_muted, ..oss::state().unwrap_or_default() }, Vec::new()),
                     #[cfg(not(target_os = "freebsd"))]
-                    None => AudioState::default(),
+                    None => (AudioState::default(), Vec::new()),
                 }
             })
             .await
@@ -706,6 +815,10 @@ pub fn spawn_audio_service() -> AudioService {
                 } else {
                     next_connect = std::time::Instant::now() + backoff.next_delay();
                 }
+            }
+            if let Some(next_routing) = capture_routing_changed(&last_routing, &state, &active_sinks) {
+                crate::spectrum::notify_sink_change();
+                last_routing = Some(next_routing);
             }
             if last.as_ref() != Some(&state) {
                 if tx.send(state.clone()).await.is_err() {
@@ -790,5 +903,47 @@ mod tests {
             let state = read_state(&mut p).unwrap();
             assert!(state.available);
         }
+    }
+
+    #[test]
+    fn active_playback_covers_games_and_ignores_muted_corked_or_idle_effects() {
+        let sinks = [
+            heard::SinkFacts { index: 1, name: "speakers".into(), running: true, ..Default::default() },
+            heard::SinkFacts { index: 2, name: "easyeffects".into(), virtual_sink: true, link_group: Some("ee_group".into()), ..Default::default() },
+        ];
+        let unmuted = [(1, false), (2, false)];
+
+        // Uncorked unmuted game stream -> active playback even without MPRIS.
+        let game = [StreamPlayback::new(1, false, false, None)];
+        assert!(has_active_playback(&game, &sinks, &unmuted));
+
+        // Paused (corked) or stream-muted -> inactive.
+        assert!(!has_active_playback(&[StreamPlayback::new(1, true, false, None)], &sinks, &unmuted));
+        assert!(!has_active_playback(&[StreamPlayback::new(1, false, true, None)], &sinks, &unmuted));
+
+        // Target sink muted -> inactive.
+        assert!(!has_active_playback(&game, &sinks, &[(1, true), (2, false)]));
+
+        // Idle EasyEffects pass-through loopback alone -> inactive; real stream feeding it -> active.
+        let idle_ee = [StreamPlayback::new(1, false, false, Some("ee_group".into()))];
+        assert!(!has_active_playback(&idle_ee, &sinks, &unmuted));
+        let active_ee = [
+            StreamPlayback::new(1, false, false, Some("ee_group".into())),
+            StreamPlayback::new(2, false, false, None),
+        ];
+        assert!(has_active_playback(&active_ee, &sinks, &unmuted));
+    }
+
+    #[test]
+    fn routing_change_detects_stream_move_across_non_default_sinks() {
+        let mut state = AudioState { available: true, playback_active: true, ..Default::default() };
+        state.output.device = "speakers".into();
+
+        let initial = capture_routing_changed(&None, &state, &[2]).expect("initial routing triggers probe");
+        assert_eq!(capture_routing_changed(&Some(initial.clone()), &state, &[2]), None);
+        // Moving playback from sink 2 to sink 3 leaves `AudioState` identical,
+        // yet capture routing must still invalidate.
+        let moved = capture_routing_changed(&Some(initial), &state, &[3]).expect("sink move must notify spectrum");
+        assert_eq!(moved.active_sinks, vec![3]);
     }
 }

@@ -451,6 +451,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let Some((cmd, args)) = crate::corners::overview_dispatch(backend.kind(), mango_style) else {
                     return Err(format!("overview is unavailable through the {:?} backend", backend.kind()));
                 };
+                mandara_core::shake::reset_all();
                 backend.dispatch_raw(cmd, args).map_err(|e| format!("{e:#}"))?;
                 Ok(json!({ "dispatched": cmd, "args": args, "style": format!("{style:?}") }))
             },

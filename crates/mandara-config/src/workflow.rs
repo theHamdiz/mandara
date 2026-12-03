@@ -848,6 +848,21 @@ pub enum ToolbarPosition {
     Bottom,
 }
 
+/// What pressing Esc (or right-clicking) does while the snipping overlay is open.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScreenshotEscape {
+    /// Close the snipping tool immediately.
+    #[default]
+    Close,
+    /// Leave snipping and keep the compact idle toolbar on screen.
+    Toolbar,
+}
+
+impl ScreenshotEscape {
+    pub const ALL: [Self; 2] = [Self::Close, Self::Toolbar];
+}
+
 /// The screenshot plugin's settings, read from
 /// `[plugins.settings.screenshot]` (Studio → Plugins → Screenshot).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -892,6 +907,8 @@ pub struct ScreenshotSettings {
     pub toolbar_position: ToolbarPosition,
     /// Toolbar size, × its design size (0.75–1.5).
     pub toolbar_scale: f32,
+    /// What pressing Esc (or right-clicking) does while the snipping overlay is open.
+    pub escape: ScreenshotEscape,
     /// Pipe each capture (PNG on stdin) to this command, e.g. `satty -f -`.
     pub pipe_command: String,
     /// Shutter sound (Studio → Sounds controls the theme and volume).
@@ -922,6 +939,7 @@ impl Default for ScreenshotSettings {
             show_hints: true,
             toolbar_position: ToolbarPosition::Top,
             toolbar_scale: defaults::SCREENSHOT_TOOLBAR_SCALE,
+            escape: ScreenshotEscape::Close,
             pipe_command: String::new(),
             sound: true,
             notify: true,
@@ -1129,5 +1147,21 @@ mod tests {
         assert_eq!(s.quality, defaults::SCREENSHOT_QUALITY, "bad value falls back");
         assert_eq!(s.delay, 3);
         assert_eq!(ScreenshotSettings::from_plugins(&crate::PluginsConfig::default()), ScreenshotSettings::default());
+    }
+
+    #[test]
+    fn screenshot_escape_defaults_to_close_and_parses_toolbar() {
+        assert_eq!(ScreenshotSettings::default().escape, ScreenshotEscape::Close);
+        let cfg: ShellConfig = toml::from_str("[plugins.settings.screenshot]\nescape = \"toolbar\"\n").unwrap();
+        let shot = ScreenshotSettings::from_plugins(&cfg.plugins);
+        assert_eq!(shot.escape, ScreenshotEscape::Toolbar);
+        let round = toml::to_string(&cfg).unwrap();
+        assert_eq!(ScreenshotSettings::from_plugins(&toml::from_str::<ShellConfig>(&round).unwrap().plugins).escape, ScreenshotEscape::Toolbar);
+
+        let mut bad = crate::PluginsConfig::default();
+        bad.settings.insert("screenshot".into(), toml::from_str("escape = \"unknown\"\ncopy = false\n").unwrap());
+        let recovered = ScreenshotSettings::from_plugins(&bad);
+        assert_eq!(recovered.escape, ScreenshotEscape::Close, "unknown escape falls back to close");
+        assert!(!recovered.copy, "valid sibling settings still apply");
     }
 }

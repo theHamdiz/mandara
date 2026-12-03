@@ -37,6 +37,10 @@ pub const DOT_EM: f32 = 0.52;
 pub const ADVANCE_EM: f32 = 1.1;
 /// The pop of a new symbol plays for this long.
 pub const POP: Duration = Duration::from_millis(300);
+/// How long a shape morphs into a dot in Shapes-to-Dots mode.
+pub const MORPH: Duration = Duration::from_millis(220);
+/// Uniform closed-ring vertex count used when morphing a symbol into a dot.
+const MORPH_VERTS: usize = 64;
 /// A deleted symbol shrinks and fades for this long.
 pub const FADE: Duration = Duration::from_millis(140);
 /// The pop: snappy, with a small overshoot (about 10 %).
@@ -80,6 +84,20 @@ impl Symbol {
     /// into circles there, and star-like ones are avoided altogether.
     pub const ALL: [Symbol; Symbol::COUNT] = [
         Symbol::Circle,
+        Symbol::Square,
+        Symbol::Triangle,
+        Symbol::Diamond,
+        Symbol::Pentagon,
+        Symbol::Arch,
+        Symbol::Semicircle,
+        Symbol::Oval,
+        Symbol::Cookie6,
+        Symbol::Clover4,
+    ];
+
+    /// Non-circular shapes used when characters first pop in before morphing
+    /// into dots so every keystroke starts clearly distinct from a dot.
+    pub const NON_CIRCLE: [Symbol; Symbol::COUNT - 1] = [
         Symbol::Square,
         Symbol::Triangle,
         Symbol::Diamond,
@@ -211,6 +229,28 @@ pub fn symbol_at(seed: u64, ix: usize) -> Symbol {
     Symbol::ALL[order[ix % n] as usize]
 }
 
+fn distinct_cycle(seed: u64, c: usize) -> [u8; Symbol::NON_CIRCLE.len()] {
+    let mut order: [u8; Symbol::NON_CIRCLE.len()] = std::array::from_fn(|i| i as u8);
+    let mut x = mix(seed ^ (c as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93));
+    for i in (1..order.len()).rev() {
+        x = mix(x);
+        order.swap(i, (x % (i as u64 + 1)) as usize);
+    }
+    order
+}
+
+/// Like [`symbol_at`], over [`Symbol::NON_CIRCLE`] so every character starts
+/// as an expressive non-dot shape before morphing into [`Symbol::Circle`].
+pub fn distinct_symbol_at(seed: u64, ix: usize) -> Symbol {
+    let n = Symbol::NON_CIRCLE.len();
+    let c = ix / n;
+    let mut order = distinct_cycle(seed, c);
+    if c > 0 && order[0] == distinct_cycle(seed, c - 1)[n - 1] {
+        order.swap(0, 1);
+    }
+    Symbol::NON_CIRCLE[order[ix % n] as usize]
+}
+
 // ── Layout ──────────────────────────────────────────────────────────────
 
 /// The masked row of a password field: a fixed box per symbol at a fixed
@@ -274,6 +314,105 @@ pub fn appear(age: Duration, animate: bool) -> (f32, f32) {
     let t = age.as_secs_f32();
     let x = POP_SPRING.solve(1.0 - POP_FROM, 0.0, t).0;
     ((1.0 - x).max(0.0), (t / FADE_IN_S).min(1.0))
+}
+
+/// Shape-to-dot animation state `(morph_t, scale, opacity)` for a typed
+/// character `age` after entry with `hold` dwell before morphing.
+///
+/// `morph_t == 0.0` draws the expressive shape; `morph_t == 1.0` settles as a
+/// crisp dot (snapping immediately under reduced motion).
+pub fn morph_state(age: Duration, hold: Duration, animate: bool) -> (f32, f32, f32) {
+    if !animate {
+        return (1.0, 1.0, 1.0);
+    }
+    let (scale, opacity) = appear(age, true);
+    let morph_t = if age <= hold {
+        0.0
+    } else {
+        let k = ((age - hold).as_secs_f32() / MORPH.as_secs_f32()).clamp(0.0, 1.0);
+        k * k * (3.0 - 2.0 * k)
+    };
+    (morph_t, scale, opacity)
+}
+
+/// Resamples a normalized clockwise outline into [`MORPH_VERTS`] points
+/// aligned so vertex 0 sits at 12 o'clock (`-PI / 2`), avoiding rotational
+/// twist during [`morph_skia_path`].
+fn resample_ring(pts: &[(f32, f32)]) -> [(f32, f32); MORPH_VERTS] {
+    if pts.is_empty() {
+        return [(0.5, 0.5); MORPH_VERTS];
+    }
+    let n = pts.len();
+    let mut cum = Vec::with_capacity(n + 1);
+    cum.push(0.0f32);
+    let mut total = 0.0f32;
+    for i in 0..n {
+        total += dist(pts[i], pts[(i + 1) % n]);
+        cum.push(total);
+    }
+    if total <= 1e-6 {
+        return [pts[0]; MORPH_VERTS];
+    }
+    let mut ring = [(0.5f32, 0.5f32); MORPH_VERTS];
+    let mut seg = 0usize;
+    for (k, out) in ring.iter_mut().enumerate() {
+        let target = total * k as f32 / MORPH_VERTS as f32;
+        while seg + 1 < n && cum[seg + 1] < target {
+            seg += 1;
+        }
+        let seg_len = (cum[seg + 1] - cum[seg]).max(1e-6);
+        let frac = ((target - cum[seg]) / seg_len).clamp(0.0, 1.0);
+        let a = pts[seg];
+        let b = pts[(seg + 1) % n];
+        *out = (a.0 + (b.0 - a.0) * frac, a.1 + (b.1 - a.1) * frac);
+    }
+    let top_ix = ring
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| {
+            let score = |p: &(f32, f32)| {
+                let (dx, dy) = (p.0 - 0.5, p.1 - 0.5);
+                let len = (dx * dx + dy * dy).sqrt().max(1e-6);
+                -dy / len
+            };
+            score(a).total_cmp(&score(b))
+        })
+        .map_or(0, |(i, _)| i);
+    ring.rotate_left(top_ix);
+    ring
+}
+
+fn morph_rings() -> &'static [[(f32, f32); MORPH_VERTS]; Symbol::COUNT] {
+    static RINGS: OnceLock<[[(f32, f32); MORPH_VERTS]; Symbol::COUNT]> = OnceLock::new();
+    RINGS.get_or_init(|| Symbol::ALL.map(|s| resample_ring(s.outline())))
+}
+
+/// Total dwell + morph settle window after typing in `ShapesToDots` mode.
+pub fn morph_window(hold: Duration) -> Duration {
+    POP.max(hold + MORPH)
+}
+
+/// Interpolates the unit-box (`0..=1`) contour points for `shape` `t`
+/// (`0.0..=1.0`) of the way toward `target`.
+pub fn morph_points(shape: Symbol, target: Symbol, t: f32) -> impl Iterator<Item = (f32, f32)> + 'static {
+    let t = t.clamp(0.0, 1.0);
+    let rings = morph_rings();
+    let src = &rings[shape.index()];
+    let dst = &rings[target.index()];
+    src.iter().zip(dst.iter()).map(move |(&(sx, sy), &(dx, dy))| (sx + (dx - sx) * t, sy + (dy - sy) * t))
+}
+
+/// Builds a `tiny_skia` unit-box path morphed `t` (`0.0..=1.0`) of the way
+/// from `shape` into [`Symbol::Circle`].
+pub fn morph_skia_path(shape: Symbol, t: f32) -> Option<tiny_skia::Path> {
+    let t = t.clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return shape.skia_path().cloned();
+    }
+    if t >= 1.0 {
+        return Symbol::Circle.skia_path().cloned();
+    }
+    crate::shape::to_skia(morph_points(shape, Symbol::Circle, t))
 }
 
 /// Scale and opacity of a deleted symbol `age` after its deletion, or

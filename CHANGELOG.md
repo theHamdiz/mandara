@@ -6,6 +6,74 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Customize the lock screen with morphing password symbols, bring Steam games and non-MPRIS audio to every visualizer, and fix zero panel close-delay freezes, Esc closing the snipping tool, dock and desktop surfaces across monitor hotplug/DPMS, Arabic font syncing, Stash reliability, and Clipboard memory usage.
+
+### New
+
+- **Audio visualizers follow Steam games and non-MPRIS audio.** Any unmuted
+  audio stream playing on a live PipeWire / PulseAudio sink (including Steam
+  games and apps that do not expose MPRIS) now activates the desktop audio
+  visualizers, clock audio ring, and the Media panel's **Live audio**
+  spectrum, and automatically follows the active playback sink even when a
+  game sends sound directly to another output device.
+- **Morphing password symbols and lock-screen customization.** Typed password
+  characters on both the lock screen and the login screen (`mandara-greeter`)
+  now default to popping in as distinct shapes before morphing smoothly into dots
+  (`lock.password_symbols = "shapes-to-dots"` and `[password].mask = "shapes-to-dots"`,
+  with configurable hold time via `lock.password_shape_ms` / `[password].shape_hold_ms`),
+  alongside `shapes` and `dots`. Studio → Login & Lock Screens → Lock also adds
+  `lock.clock_scale`, `lock.clock_color` (`surface`, `accent`, `gradient`,
+  `dim`), `lock.vignette`, `lock.field_style` (`glass`, `solid`, `outlined`,
+  `underline`), `lock.field_width`, `lock.avatar_shape` (`circle`, `squircle`,
+  `rounded-square`, `scalloped`), custom `lock.greeting` (supporting `{user}`),
+  and custom `lock.prompt_text`.
+
+### Fixed
+
+- **Zero panel close delay no longer freezes the shell.** Setting
+  `panels.leave_delay_ms = 0` in Studio → Bars → Drop-down panels no longer
+  spins the UI thread when the pointer leaves the sidebar or a panel; it yields
+  cleanly until the pointer settles outside, and Wayland pointer-leave events
+  clear element hover state before firing mouse-exit callbacks. (#274)
+- **Esc closes the snipping tool immediately.** Pressing `Esc` (or
+  right-clicking) while snipping now closes the screenshot tool by default
+  instead of leaving the compact idle toolbar behind, which required a click
+  first on Hyprland before `Esc` would close it. The **Pause** button on the
+  snipping toolbar still switches to the idle toolbar, and Studio → Plugins →
+  Screenshot → *Escape key* (`escape = "toolbar"`) brings back the previous
+  behavior. (#275)
+- **Dock, desktop cards, floating panels, and Stash shelves recover across monitor power cycles and hotplug.**
+  The dock now tracks output changes once fresh Wayland geometry is published,
+  reopening missing or re-added monitors after DPMS sleep, suspend, monitor
+  hotplug, scale changes, and delayed multi-monitor startup, while updating
+  shifted monitor origins in place for smart auto-hide. Desktop widget cards,
+  remembered floating panels, and open Stash shelves follow the same output
+  updates and refresh cleanly when displays reconnect. (#277)
+- **Arabic font selection applies across GPUI, lock screen, and Flatpaks.**
+  Changing the Arabic font (such as `Alexandria`) updates GPUI font fallbacks
+  and live windows immediately, prefers the configured Arabic font over generic
+  system fonts covering Arabic glyphs, applies Arabic-script fontconfig
+  rules without overriding scripture fonts (`Amiri`, `Amiri Quran`,
+  `Scheherazade New`) or Latin monospace faces, and syncs fontconfig rules for Flatpak apps.
+  Font sync now works reliably whether `~/.config/fontconfig` is owned by the
+  user or by `root`: failed writes never leave phantom ownership entries or
+  block GTK/Qt/KDE syncing, and Studio → Typography offers one-click elevated
+  setup/removal (`mandara fonts-admin`) when `root` owns the fontconfig folder
+  while keeping `fonts.conf` untouched.
+- **Stash edge-triggering, single-shelf reliability, and memory.** Stash now
+  triggers only while holding or dragging rather than on bare pointer motion or
+  during overview mode, keeps a single shelf window across restores and menu
+  actions, serializes shelf state off the UI thread, caches decoded thumbnails
+  on disk, and releases transient caches when minimized or closed.
+
+### Improved
+
+- **Lower Clipboard memory usage.** Large copied text entries spill to disk
+  rather than staying resident, clipboard thumbnails are pre-scaled once on
+  disk and shared with the Launcher instead of warmed eagerly by the bar, pipe
+  reads are bounded by the configured MIME size limits, and freed allocations
+  are returned promptly after trimming or closing.
+
 ## 0.45.0 — 2026-12-01
 
 Connect and disconnect your VPNs right from the bar's Network panel.

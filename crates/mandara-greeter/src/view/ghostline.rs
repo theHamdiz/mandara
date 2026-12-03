@@ -19,7 +19,7 @@
 
 use std::time::Instant;
 
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Transformation, div, prelude::FluentBuilder as _, px, svg};
+use gpui::{AnyElement, ClickEvent, Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
 use mandara_core::password_symbols::{self as symbols, Symbol};
 use mandara_core::{ToGpui, oklab_gradient};
 use mandara_theme::{Color, MandaraPalette};
@@ -768,9 +768,9 @@ impl GreeterView {
                 if f.rtl { child.right(px(x)) } else { child.left(px(x)) }
             };
             el = if ix < n {
-                let shape = if pc.mask == PasswordMask::Dots { Symbol::Square } else { symbols::symbol_at(self.mask_seed, ix) };
-                let (scale, opacity) = self.dots.get(born + ix).map_or((1.0, 1.0), |at| symbols::appear(f.now.saturating_duration_since(*at), animate));
-                el.child(at(div().size(px(cell)).flex().items_center().justify_center(), cell).child(svg().path(shape.asset_path()).size(px(cell)).flex_none().text_color(ink.opacity(opacity)).with_transformation(Transformation::scale(gpui::size(scale, scale)))))
+                let born_at = self.dots.get(born + ix).copied();
+                let dot_size = if pc.mask == PasswordMask::Dots { cell } else { snap(cell * (symbols::DOT_EM / symbols::SIZE_EM), s).max(dot) };
+                el.child(at(div().size(px(cell)).flex().items_center().justify_center(), cell).child(self.masked_symbol_el(ix, born_at, cell, dot_size, Symbol::Square, ink, animate, f.now)))
             } else if ix == n && caret_on {
                 el.child(at(div().w(px(cell)).h(px(caret_h)).bg(accent), caret_h))
             } else {
