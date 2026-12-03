@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.46.0 — 2026-12-03
+
 Customize the lock screen with morphing password symbols, bring Steam games and non-MPRIS audio to every visualizer, and fix zero panel close-delay freezes, Esc closing the snipping tool, dock and desktop surfaces across monitor hotplug/DPMS, Arabic font syncing, Stash reliability, and Clipboard memory usage.
 
 ### New
