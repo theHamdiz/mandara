@@ -125,7 +125,23 @@ pub struct Families {
 
 impl Families {
     pub fn from_typography(t: &mandara_config::TypographyConfig) -> Self {
-        Self { ui: t.ui_font.clone(), display: t.display_font.clone(), arabic: t.arabic_font.clone(), mono: t.mono_font.clone() }
+        Self {
+            ui: t.ui_font.trim().to_string(),
+            display: t.display_font.trim().to_string(),
+            arabic: t.arabic_font.trim().to_string(),
+            mono: t.mono_font.trim().to_string(),
+        }
+    }
+
+    /// Trims leading/trailing whitespace on every family while keeping empty
+    /// `arabic` intact (meaning no Arabic fallback override).
+    pub fn normalized(&self) -> Self {
+        Self {
+            ui: self.ui.trim().to_string(),
+            display: self.display.trim().to_string(),
+            arabic: self.arabic.trim().to_string(),
+            mono: self.mono.trim().to_string(),
+        }
     }
 
     fn gtk_ui(&self) -> String {
@@ -463,9 +479,9 @@ const ARABIC_SCRIPT_RANGES: &[std::ops::RangeInclusive<u32>] = &[
 fn fontconfig_body(f: &Families) -> String {
     use std::fmt::Write as _;
 
-    let ui = xml_escape(&f.ui);
-    let display = xml_escape(&f.display);
-    let mono = xml_escape(&f.mono);
+    let ui = xml_escape(f.ui.trim());
+    let display = xml_escape(f.display.trim());
+    let mono = xml_escape(f.mono.trim());
     let arabic_trimmed = f.arabic.trim();
     let arabic = xml_escape(arabic_trimmed);
     let arabic_slot = if arabic.is_empty() { String::new() } else { format!("<family>{arabic}</family>") };
@@ -1143,6 +1159,8 @@ pub fn apply(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &
 
 /// Same as [`apply`], surfacing whether the host Fontconfig drop-in itself failed.
 pub fn apply_checked(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &dyn FontGsettings) -> Result<Report, SyncError> {
+    let normalized = families.normalized();
+    let families = &normalized;
     let _lock = RecordLock::exclusive(&env.record).map_err(SyncError::other)?;
     if !targets.any() {
         return restore_groups_locked(env, gsettings, None);
@@ -1236,7 +1254,18 @@ pub fn apply_checked(families: &Families, targets: Targets, env: &ApplyEnv, gset
         }
     }
 
-    checkpoint(env, &mut record).map_err(SyncError::other)?;
+    finalize_apply(report, errors, host_fontconfig_failed, checkpoint(env, &mut record))
+}
+
+fn finalize_apply(
+    report: Report,
+    mut errors: Vec<String>,
+    host_fontconfig_failed: bool,
+    checkpoint_res: Result<(), String>,
+) -> Result<Report, SyncError> {
+    if let Err(err) = checkpoint_res {
+        errors.push(err);
+    }
     if errors.is_empty() {
         Ok(report)
     } else {
@@ -2218,6 +2247,8 @@ pub mod admin {
     }
 
     pub fn apply_for_invoker(invoker: &Invoker, config_dir: Option<&Path>, families: &Families) -> Result<(), String> {
+        let normalized = families.normalized();
+        let families = &normalized;
         let (cfg_path, cfg_fd) = resolve_pinned_cfg_dir(invoker, config_dir, true)?
             .ok_or_else(|| "missing config directory".to_string())?;
         let (gen_path, gen_fd, gen_st) = ensure_pinned_generated_dir(&cfg_fd, &cfg_path, invoker)?;
@@ -3590,5 +3621,76 @@ mod tests {
         let restore_fc_err = reconcile_checked(&fc_only_cfg, &fc_rec_env, &FakeGs::default()).unwrap_err();
         assert!(restore_fc_err.host_fontconfig_failed, "host fontconfig restore failure must set host_fontconfig_failed: {restore_fc_err}");
         std::fs::set_permissions(&fc_rec_conf_d, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Final checkpoint failure after host Fontconfig write failure must preserve
+        // accumulated errors AND `host_fontconfig_failed = true`.
+        let err = finalize_apply(
+            Report::default(),
+            vec!["host fontconfig permission denied".into()],
+            true,
+            Err("record checkpoint failed".into()),
+        )
+        .unwrap_err();
+        assert!(err.host_fontconfig_failed);
+        assert!(err.message.contains("host fontconfig permission denied"));
+        assert!(err.message.contains("record checkpoint failed"));
+    }
+
+    #[test]
+    fn family_whitespace_normalization_matches_across_config_cli_and_admin() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let mut cfg = mandara_config::ShellConfig::default();
+        cfg.typography.ui_font = " Inter ".into();
+        cfg.typography.display_font = " Alexandria ".into();
+        cfg.typography.arabic_font = "   ".into();
+        cfg.typography.mono_font = " JetBrains Mono ".into();
+        cfg.typography.sync.enabled = true;
+        cfg.typography.sync.fontconfig = true;
+
+        let derived = Families::from_typography(&cfg.typography);
+        assert_eq!(derived.ui, "Inter");
+        assert_eq!(derived.display, "Alexandria");
+        assert_eq!(derived.arabic, "");
+        assert_eq!(derived.mono, "JetBrains Mono");
+
+        let parsed = admin::Action::parse(&[
+            "apply".into(),
+            "--ui".into(),
+            cfg.typography.ui_font.clone(),
+            "--display".into(),
+            cfg.typography.display_font.clone(),
+            "--arabic".into(),
+            cfg.typography.arabic_font.clone(),
+            "--mono".into(),
+            cfg.typography.mono_font.clone(),
+        ])
+        .unwrap();
+        let admin::Action::Apply { families: admin_families, .. } = parsed else { unreachable!() };
+        assert_eq!(admin_families, derived);
+
+        let untrimmed = Families {
+            ui: cfg.typography.ui_font.clone(),
+            display: cfg.typography.display_font.clone(),
+            arabic: cfg.typography.arabic_font.clone(),
+            mono: cfg.typography.mono_font.clone(),
+        };
+        assert_eq!(fontconfig_body(&untrimmed), fontconfig_body(&derived));
+        assert_eq!(fontconfig_body(&admin_families), fontconfig_body(&derived));
+
+        // Elevated apply followed by unprivileged diagnosis matches cleanly when Arabic is empty and UI had whitespace.
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home-trim");
+        std::fs::create_dir_all(&home).unwrap();
+        let cfg_dir = home.join(".config");
+        let env = ApplyEnv { config: cfg_dir.clone(), record: cfg_dir.join("mandara/generated").join(RECORD_FILE), flatpak_apps: None };
+        let invoker = admin::Invoker { uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() }, home };
+        admin::apply_for_invoker(&invoker, Some(&cfg_dir), &admin_families).unwrap();
+        if unsafe { libc::geteuid() } != 0 {
+            let conf_d = cfg_dir.join("fontconfig/conf.d");
+            std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o555)).unwrap();
+            assert_eq!(fontconfig_action_needed(&cfg, &env), None);
+            std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 }
