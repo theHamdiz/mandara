@@ -462,13 +462,88 @@ fn can_open_on_outputs(outputs_known: Option<&[mandara_core::OutputGeometry]>) -
     outputs_known.is_none_or(|outs| outs.iter().any(|o| o.has_size()))
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum ShelfOutputPlan {
+    Keep,
+    RefreshOutput { output: Option<String>, out: (f32, f32), rect: (f32, f32, f32, f32) },
+    Reopen,
+}
+
+fn plan_retained_shelf_output(
+    win_output: Option<&str>,
+    win_display: Option<gpui::DisplayId>,
+    win_out: (f32, f32),
+    shelf_rect: (f32, f32, f32, f32),
+    resolved_output: Option<String>,
+    resolved_display: Option<gpui::DisplayId>,
+    resolved_out: (f32, f32),
+) -> ShelfOutputPlan {
+    if resolved_output.as_deref() != win_output || resolved_display != win_display {
+        return ShelfOutputPlan::Reopen;
+    }
+    if (resolved_out.0 - win_out.0).abs() > 0.5 || (resolved_out.1 - win_out.1).abs() > 0.5 {
+        let rect = shelf::clamp_rect((shelf_rect.0, shelf_rect.1), (shelf_rect.2, shelf_rect.3), resolved_out);
+        return ShelfOutputPlan::RefreshOutput { output: resolved_output, out: resolved_out, rect };
+    }
+    ShelfOutputPlan::Keep
+}
+
 /// Opens a window for the single active shown shelf and closes any extras.
 fn reconcile(cx: &mut App) {
     let Some(e) = entity_ref(cx) else { return };
     let live_window_ids: Vec<gpui::WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
+    let all_outputs = outputs(cx);
     let allow_open = can_open_on_outputs(cx.try_global::<crate::overlays::Outputs>().map(|o| o.0.as_slice()));
+    let focused = crate::outputs::focused_monitor(cx);
+    let primary_out = crate::overlays::primary_output_size(cx);
+
+    let retained_snap: Option<(u64, WindowHandle<shelf::ShelfWindow>, Option<String>, Option<gpui::DisplayId>, (f32, f32))> = {
+        let s = e.read(cx);
+        s.state
+            .shelves
+            .iter()
+            .rev()
+            .find(|sh| !sh.minimized)
+            .and_then(|sh| {
+                let handle = s.windows.get(&sh.id).copied()?;
+                let win = handle.read(cx).ok()?;
+                Some((sh.id, handle, win.output_name().map(str::to_string), win.display_id(), win.output_size()))
+            })
+    };
+
+    let retained_plan = retained_snap.and_then(|(id, handle, win_output, win_display, win_out)| {
+        let sh_info = e.read(cx).state.shelf(id).map(|sh| (sh.output.clone(), (sh.x, sh.y, sh.w, sh.h)))?;
+        let resolved_output = sh_info
+            .0
+            .filter(|o| all_outputs.iter().any(|g| g.name == *o))
+            .or_else(|| focused.clone())
+            .or_else(|| all_outputs.first().map(|g| g.name.clone()));
+        let resolved_out = resolved_output
+            .as_deref()
+            .map_or(primary_out, |o| output_size(o, cx));
+        let resolved_display = resolved_output.as_deref().and_then(|o| crate::outputs::display_for(o, cx));
+        Some((
+            id,
+            handle,
+            plan_retained_shelf_output(
+                win_output.as_deref(),
+                win_display,
+                win_out,
+                sh_info.1,
+                resolved_output,
+                resolved_display,
+                resolved_out,
+            ),
+        ))
+    });
+
     let mut dropped_thumbs = Vec::new();
-    let (open, close): (Option<u64>, Vec<WindowHandle<shelf::ShelfWindow>>) = e.update(cx, |s, _| {
+    let mut dirty_save = false;
+    let (open, close, refresh): (
+        Option<u64>,
+        Vec<WindowHandle<shelf::ShelfWindow>>,
+        Option<(WindowHandle<shelf::ShelfWindow>, Option<String>, (f32, f32), (f32, f32, f32, f32))>,
+    ) = e.update(cx, |s, _| {
         s.windows.retain(|_, w| live_window_ids.contains(&w.window_id()));
         let primary_open = s.state.shelves.iter().rev().find(|sh| !sh.minimized).map(|sh| sh.id);
         for sh in &mut s.state.shelves {
@@ -484,11 +559,36 @@ fn reconcile(cx: &mut App) {
                 close.extend(s.windows.remove(&id));
             }
         }
+        let mut refresh = None;
+        if let Some((id, handle, plan)) = retained_plan
+            && Some(id) == primary_open
+            && s.windows.contains_key(&id)
+        {
+            match plan {
+                ShelfOutputPlan::Keep => {}
+                ShelfOutputPlan::Reopen => {
+                    close.extend(s.windows.remove(&id));
+                }
+                ShelfOutputPlan::RefreshOutput { output, out, rect } => {
+                    if let Some(sh) = s.state.shelf_mut(id)
+                        && (sh.x, sh.y, sh.w, sh.h) != rect
+                    {
+                        (sh.x, sh.y, sh.w, sh.h) = rect;
+                        s.dirty = true;
+                        dirty_save = true;
+                    }
+                    refresh = Some((handle, output, out, rect));
+                }
+            }
+        }
         let open = primary_open.filter(|id| allow_open && !s.windows.contains_key(id));
-        (open, close)
+        (open, close, refresh)
     });
     for image in dropped_thumbs {
         cx.drop_image(image, None);
+    }
+    if let Some((handle, output, out, rect)) = refresh {
+        let _ = handle.update(cx, |win, window, cx| win.refresh_output(output, out, rect, window, cx));
     }
     // Deferred: a shelf's own button (minimize, close) closes its window.
     if !close.is_empty() {
@@ -504,6 +604,9 @@ fn reconcile(cx: &mut App) {
         e.update(cx, |s, _| {
             s.windows.insert(id, handle);
         });
+    }
+    if dirty_save {
+        save_soon(cx);
     }
 }
 

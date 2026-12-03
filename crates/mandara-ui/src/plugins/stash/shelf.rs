@@ -159,6 +159,13 @@ fn options(origin: (f32, f32), surface: (f32, f32), display: Option<gpui::Displa
     }
 }
 
+pub(super) fn clamp_rect((x, y): (f32, f32), (w, h): (f32, f32), (ow, oh): (f32, f32)) -> (f32, f32, f32, f32) {
+    let w = w.min(ow - 2.0 * EDGE_INSET).max(cfg_stash::SHELF_MIN_W);
+    let h = h.min(oh - 2.0 * EDGE_INSET).max(cfg_stash::SHELF_MIN_H);
+    let (x, y) = cfg_stash::snap_shelf(x, y, w, h, ow, oh, 0.0, 0.0);
+    (x, y, w, h)
+}
+
 /// Opens shelf `id`'s window.
 pub fn open(id: u64, cx: &mut App) -> Option<WindowHandle<ShelfWindow>> {
     let e = entity_ref(cx)?;
@@ -170,15 +177,14 @@ pub fn open(id: u64, cx: &mut App) -> Option<WindowHandle<ShelfWindow>> {
     let output = output.filter(|o| all.iter().any(|g| g.name == *o)).or_else(|| crate::outputs::focused_monitor(cx)).or_else(|| all.first().map(|g| g.name.clone()));
     let out = output.as_deref().map_or_else(|| crate::overlays::primary_output_size(cx), |o| super::output_size(o, cx));
     // A shelf saved for a bigger output comes back on screen.
-    let (w, h) = (wh.0.min(out.0 - 2.0 * EDGE_INSET).max(cfg_stash::SHELF_MIN_W), wh.1.min(out.1 - 2.0 * EDGE_INSET).max(cfg_stash::SHELF_MIN_H));
-    let (x, y) = cfg_stash::snap_shelf(xy.0, xy.1, w, h, out.0, out.1, 0.0, 0.0);
+    let (x, y, w, h) = clamp_rect(xy, wh, out);
     let (origin, surface) = surface_rect((x, y), (w, h), out);
     let display = output.as_deref().and_then(|o| crate::outputs::display_for(o, cx));
     let name = output.clone();
     match cx.open_window(options(origin, surface, display), move |window, cx| {
         window.set_accepts_data_drops(true);
         window.set_input_region(Some(&[]));
-        cx.new(|cx| ShelfWindow::new(id, name, origin, out, cx))
+        cx.new(|cx| ShelfWindow::new(id, name, origin, out, display, cx))
     }) {
         Ok(h) => {
             tracing::info!("stash: shelf {id} shown on {}", output.as_deref().unwrap_or("?"));
@@ -263,6 +269,7 @@ impl Render for Ghost {
 pub struct ShelfWindow {
     id: u64,
     output: Option<String>,
+    display: Option<gpui::DisplayId>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     /// The surface's top-left on its output (as last requested).
@@ -288,10 +295,22 @@ impl Focusable for ShelfWindow {
 }
 
 impl ShelfWindow {
-    fn new(id: u64, output: Option<String>, origin: (f32, f32), out: (f32, f32), cx: &mut Context<Self>) -> Self {
+    fn new(id: u64, output: Option<String>, origin: (f32, f32), out: (f32, f32), display: Option<gpui::DisplayId>, cx: &mut Context<Self>) -> Self {
         let e = entity(cx);
         let observe = cx.observe(&e, |_, _, cx| cx.notify());
-        Self { id, output, focus: cx.focus_handle(), scroll: UniformListScrollHandle::new(), origin, out, moving: None, resizing: None, live: None, settle: None, input: None, drop_layout: Default::default(), hold: None, held: None, _observe: observe }
+        Self { id, output, display, focus: cx.focus_handle(), scroll: UniformListScrollHandle::new(), origin, out, moving: None, resizing: None, live: None, settle: None, input: None, drop_layout: Default::default(), hold: None, held: None, _observe: observe }
+    }
+
+    pub(super) fn output_name(&self) -> Option<&str> {
+        self.output.as_deref()
+    }
+
+    pub(super) fn display_id(&self) -> Option<gpui::DisplayId> {
+        self.display
+    }
+
+    pub(super) fn output_size(&self) -> (f32, f32) {
+        self.out
     }
 
     /// The card's place and size (output-local).
@@ -320,6 +339,19 @@ impl ShelfWindow {
         self.place(card, window);
         self.live = None;
         cx.notify();
+    }
+
+    pub(super) fn refresh_output(
+        &mut self,
+        output: Option<String>,
+        out: (f32, f32),
+        card: (f32, f32, f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.output = output;
+        self.out = out;
+        self.relocate(card, window, cx);
     }
 
     fn on_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {

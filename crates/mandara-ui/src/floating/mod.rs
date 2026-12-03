@@ -510,11 +510,58 @@ pub fn init(cx: &mut App) {
     })
     .detach();
     cx.defer(restore);
-    cx.observe_global::<crate::overlays::Outputs>(|cx| {
-        prune(cx);
-        restore(cx);
-    })
-    .detach();
+    cx.observe_global::<crate::overlays::Outputs>(reconcile_outputs).detach();
+}
+
+/// Active floating cards `(plugin, output, origin)` whose surface is about to be
+/// closed because its output changed size or `DisplayId` while still present.
+fn surviving_panels_on_changed_outputs(
+    gone_outputs: &[String],
+    outs: Option<&[mandara_core::OutputGeometry]>,
+    live: &[(String, String)],
+    card_origins: &[(String, String, (f32, f32))],
+) -> Vec<(String, String, Option<(f32, f32)>)> {
+    live.iter()
+        .filter(|(_, output)| {
+            gone_outputs.contains(output) && outs.is_some_and(|list| list.iter().any(|g| g.name == *output && g.has_size()))
+        })
+        .map(|(plugin, output)| {
+            let origin = card_origins
+                .iter()
+                .find(|(p, o, _)| p == plugin && o == output)
+                .map(|(_, _, pos)| *pos);
+            (plugin.clone(), output.clone(), origin)
+        })
+        .collect()
+}
+
+fn reconcile_outputs(cx: &mut App) {
+    let reopen = {
+        let Some(f) = cx.try_global::<Floating>() else { return };
+        let outs = cx.try_global::<crate::overlays::Outputs>().map(|o| o.0.clone());
+        let mut gone_outputs = Vec::new();
+        let mut origins = Vec::new();
+        for w in &f.windows {
+            if window_gone(w.handle.read(cx).is_ok(), &w.output, w.display, w.size, outs.as_deref(), |o| crate::outputs::display_for(o, cx)) {
+                gone_outputs.push(w.output.clone());
+                if let Ok(view) = w.handle.read(cx) {
+                    for (plugin, pos) in view.active_origins() {
+                        origins.push((plugin, w.output.clone(), pos));
+                    }
+                }
+            }
+        }
+        surviving_panels_on_changed_outputs(&gone_outputs, outs.as_deref(), &f.live, &origins)
+    };
+    prune(cx);
+    restore(cx);
+    for (plugin, output, at) in reopen {
+        if !is_floating(&plugin, cx)
+            && let Err(err) = float(&plugin, Some(&output), at, cx)
+        {
+            tracing::info!("not reopening floating `{plugin}` after output change: {err}");
+        }
+    }
 }
 
 fn restore(cx: &mut App) {
@@ -561,5 +608,23 @@ mod tests {
         assert!(window_gone(true, "HDMI-A-1", d1, (1920, 1080), Some(&outs), |_| d2));
         assert!(window_gone(true, "HDMI-A-1", d1, (2560, 1440), Some(&outs), |_| d1));
         assert!(!window_gone(true, "HDMI-A-1", d1, (1920, 1080), None, |_| d1));
+    }
+
+    #[test]
+    fn surviving_panels_keep_live_session_across_resize_but_drop_on_unplug() {
+        let outs = [mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1280, height: 720 }];
+        let live = vec![
+            ("media".to_string(), "HDMI-A-1".to_string()),
+            ("calendar".to_string(), "HDMI-A-2".to_string()),
+        ];
+        let origins = vec![("media".to_string(), "HDMI-A-1".to_string(), (300.0, 200.0))];
+        let gone = vec!["HDMI-A-1".to_string(), "HDMI-A-2".to_string()];
+
+        let reopened = surviving_panels_on_changed_outputs(&gone, Some(&outs), &live, &origins);
+        assert_eq!(reopened, vec![("media".to_string(), "HDMI-A-1".to_string(), Some((300.0, 200.0)))]);
+
+        // Unsized output is treated as unplugged and does not reopen immediately.
+        let zero_outs = [mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 0, height: 720 }];
+        assert!(surviving_panels_on_changed_outputs(&gone, Some(&zero_outs), &live, &origins).is_empty());
     }
 }

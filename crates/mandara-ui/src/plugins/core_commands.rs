@@ -510,7 +510,11 @@ pub fn register(r: &mut PluginRegistry) {
                     })
                     .map_err(|err| {
                         let env = mandara_services::font_sync::ApplyEnv::current();
-                        format_fonts_sync_error(&err, mandara_services::font_sync::fontconfig_action_needed(&cfg, &env))
+                        format_fonts_sync_error(
+                            &err,
+                            mandara_services::font_sync::fontconfig_action_needed(&cfg, &env),
+                            mandara_services::font_sync::config_dir_in_home(&env),
+                        )
                     });
                 let _ = tx.send_blocking(result);
             });
@@ -1089,20 +1093,24 @@ pub fn save_current_look(cfg: &mandara_config::ShellConfig, name: Option<&str>) 
     Ok(look)
 }
 
-pub(crate) fn format_fonts_sync_error(err: &str, notice: Option<mandara_services::font_sync::FontconfigNotice>) -> String {
+pub(crate) fn format_fonts_sync_error(err: &str, notice: Option<mandara_services::font_sync::FontconfigNotice>, in_home: bool) -> String {
+    use mandara_services::font_sync::{FontconfigAccess, FontconfigNeed, FontconfigNotice};
+
     match notice {
-        Some(mandara_services::font_sync::FontconfigNotice {
-            access: mandara_services::font_sync::FontconfigAccess::OwnedByRoot { path },
-            need: mandara_services::font_sync::FontconfigNeed::Apply,
-        }) => format!(
+        Some(FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path }, need: FontconfigNeed::Apply }) if in_home => format!(
             "{err} ({} is owned by root; open Studio → Typography to authorize applying fontconfig)",
             path.display()
         ),
-        Some(mandara_services::font_sync::FontconfigNotice {
-            access: mandara_services::font_sync::FontconfigAccess::OwnedByRoot { path },
-            need: mandara_services::font_sync::FontconfigNeed::Restore,
-        }) => format!(
+        Some(FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path }, need: FontconfigNeed::Restore }) if in_home => format!(
             "{err} ({} is owned by root; open Studio → Typography to authorize removing Mandara's fontconfig drop-in)",
+            path.display()
+        ),
+        Some(FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path }, need: FontconfigNeed::Apply }) => format!(
+            "{err} ({} is owned by root outside your home folder, so Studio cannot elevate; adjust permissions there and run `fonts sync` again)",
+            path.display()
+        ),
+        Some(FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path }, need: FontconfigNeed::Restore }) => format!(
+            "{err} ({} is owned by root outside your home folder, so Studio cannot elevate; restore or remove Mandara's fontconfig drop-in manually)",
             path.display()
         ),
         _ => err.to_string(),
@@ -1125,18 +1133,23 @@ mod model_job_tests {
     fn fonts_sync_error_hint_is_studio_only_and_gated_by_notice() {
         use mandara_services::font_sync::{FontconfigAccess, FontconfigNeed, FontconfigNotice};
 
-        assert_eq!(format_fonts_sync_error("gtk error", None), "gtk error");
-        let apply_msg = format_fonts_sync_error(
-            "fc error",
-            Some(FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path: "/tmp/fc".into() }, need: FontconfigNeed::Apply }),
-        );
+        assert_eq!(format_fonts_sync_error("gtk error", None, true), "gtk error");
+        let apply_notice = FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path: "/tmp/fc".into() }, need: FontconfigNeed::Apply };
+        let apply_msg = format_fonts_sync_error("fc error", Some(apply_notice.clone()), true);
         assert!(apply_msg.contains("Studio → Typography"));
         assert!(!apply_msg.contains("pkexec"));
-        let restore_msg = format_fonts_sync_error(
-            "fc error",
-            Some(FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path: "/tmp/fc".into() }, need: FontconfigNeed::Restore }),
-        );
-        assert!(restore_msg.contains("removing"));
+
+        let outside_apply = format_fonts_sync_error("fc error", Some(apply_notice), false);
+        assert!(outside_apply.contains("outside your home"));
+        assert!(!outside_apply.contains("open Studio → Typography"));
+
+        let restore_notice = FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path: "/tmp/fc".into() }, need: FontconfigNeed::Restore };
+        let restore_msg = format_fonts_sync_error("fc error", Some(restore_notice.clone()), true);
+        assert!(restore_msg.contains("removing") && restore_msg.contains("Studio → Typography"));
         assert!(!restore_msg.contains("pkexec"));
+
+        let outside_restore = format_fonts_sync_error("fc error", Some(restore_notice), false);
+        assert!(outside_restore.contains("outside your home"));
+        assert!(!outside_restore.contains("open Studio → Typography"));
     }
 }

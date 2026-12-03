@@ -280,6 +280,11 @@ impl FloatingView {
         self.card(id).map(|c| c.spec.size.get())
     }
 
+    /// Positions `(plugin, origin)` of active (non-leaving) floating cards.
+    pub(crate) fn active_origins(&self) -> Vec<(String, (f32, f32))> {
+        self.cards.iter().filter(|c| c.leaving.is_none()).map(|c| (c.id.clone(), c.origin)).collect()
+    }
+
     /// `panel floating`'s entry for `id`.
     pub fn card_json(&self, id: &str) -> Option<Value> {
         let c = self.card(id).filter(|c| c.leaving.is_none())?;

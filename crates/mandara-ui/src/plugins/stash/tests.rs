@@ -302,3 +302,35 @@ fn can_open_on_outputs_waits_for_sized_outputs() {
         height: 1080,
     }])));
 }
+
+#[test]
+fn retained_shelf_output_plan_refreshes_on_resize_and_reopens_on_output_swap() {
+    let d1 = Some(gpui::DisplayId::new(1));
+    let d2 = Some(gpui::DisplayId::new(2));
+
+    assert_eq!(
+        plan_retained_shelf_output(Some("DP-1"), d1, (1920.0, 1080.0), (1500.0, 700.0, 320.0, 380.0), Some("DP-1".into()), d1, (1920.0, 1080.0)),
+        ShelfOutputPlan::Keep
+    );
+
+    // Output shrank from 1920x1080 to 1280x720: refresh `out` and clamp shelf back inside output.
+    match plan_retained_shelf_output(Some("DP-1"), d1, (1920.0, 1080.0), (1500.0, 700.0, 320.0, 380.0), Some("DP-1".into()), d1, (1280.0, 720.0)) {
+        ShelfOutputPlan::RefreshOutput { output, out, rect } => {
+            assert_eq!(output.as_deref(), Some("DP-1"));
+            assert_eq!(out, (1280.0, 720.0));
+            assert!(rect.0 + rect.2 <= 1280.0);
+            assert!(rect.1 + rect.3 <= 720.0);
+        }
+        other => panic!("expected RefreshOutput, got {other:?}"),
+    }
+
+    // Replaced wl_output (different DisplayId) or fallback monitor triggers Reopen.
+    assert_eq!(
+        plan_retained_shelf_output(Some("DP-1"), d1, (1920.0, 1080.0), (100.0, 100.0, 320.0, 380.0), Some("DP-1".into()), d2, (1920.0, 1080.0)),
+        ShelfOutputPlan::Reopen
+    );
+    assert_eq!(
+        plan_retained_shelf_output(Some("DP-1"), d1, (1920.0, 1080.0), (100.0, 100.0, 320.0, 380.0), Some("HDMI-A-1".into()), d2, (1920.0, 1080.0)),
+        ShelfOutputPlan::Reopen
+    );
+}

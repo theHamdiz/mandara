@@ -2220,8 +2220,8 @@ Done
 Done today
 Done, but {compositor} still reports the problem.
 Done. Fontconfig aliases are in place.
+Done. Fontconfig was restored to its previous state.
 Done. Keyrings are no longer unlocked at login.
-Done. Mandara's fontconfig drop-in was removed.
 Done. Your keyrings unlock the next time you log in with your password.
 Dot
 Dot matrix
@@ -2891,10 +2891,13 @@ Follows your desktop
 Font
 Fontconfig
 Fontconfig aliases are in place, though syncing other desktop targets failed: {error}
+Fontconfig aliases were updated, but font settings changed during authorization. Review the banner above to finish syncing.
 Fontconfig drop-in is owned by root
 Fontconfig drop-in isn't writable
 Fontconfig folder is owned by root
 Fontconfig folder isn't writable
+Fontconfig was restored to its previous state, but font settings changed during authorization. Review the banner above to finish syncing.
+Fontconfig was restored to its previous state, though restoring other desktop targets failed: {error}
 Fonts and text sizes everywhere
 For Liquid glass
 For developers
@@ -4427,7 +4430,6 @@ Mandara's KeePassXC dialog is off (Studio → General → Keyrings & passwords)
 Mandara's admin helper isn't set up, so the update can't run as administrator.
 Mandara's balanced spring with a soft landing
 Mandara's drop-in
-Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}
 Mandara's launcher, dock and tray use it, and GTK, Qt and KDE apps follow (apps already open may need a restart).
 Mandara's launcher, dock and tray use it.
 Mandara's own look, as it has always been

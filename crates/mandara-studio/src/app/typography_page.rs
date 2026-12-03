@@ -154,19 +154,35 @@ fn format_admin_outcome(need: FontconfigNeed, res: Result<Result<(), String>, St
         Ok(Ok(())) => {
             let msg = match need {
                 FontconfigNeed::Apply => t("Done. Fontconfig aliases are in place."),
-                FontconfigNeed::Restore => t("Done. Mandara's fontconfig drop-in was removed."),
+                FontconfigNeed::Restore => t("Done. Fontconfig was restored to its previous state."),
             };
             (true, msg.to_string(), true)
         }
         Ok(Err(sync_err)) => {
             let msg = match need {
                 FontconfigNeed::Apply => tf("Fontconfig aliases are in place, though syncing other desktop targets failed: {error}", &[("error", &sync_err)]),
-                FontconfigNeed::Restore => tf("Mandara's fontconfig drop-in was removed, though restoring other desktop targets failed: {error}", &[("error", &sync_err)]),
+                FontconfigNeed::Restore => tf("Fontconfig was restored to its previous state, though restoring other desktop targets failed: {error}", &[("error", &sync_err)]),
             };
             (false, msg, true)
         }
         Err(err) => (false, err, false),
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AdminFollowupPlan {
+    ReconcileLive,
+    SettingsChanged,
+}
+
+fn admin_followup_plan(need: FontconfigNeed, submitted_families: &Families, live_cfg: &ShellConfig) -> AdminFollowupPlan {
+    let sync = &live_cfg.typography.sync;
+    let live_wants_fc = sync.enabled && (sync.fontconfig || sync.browsers);
+    let matches = match need {
+        FontconfigNeed::Apply => live_wants_fc && Families::from_typography(&live_cfg.typography) == *submitted_families,
+        FontconfigNeed::Restore => !live_wants_fc,
+    };
+    if matches { AdminFollowupPlan::ReconcileLive } else { AdminFollowupPlan::SettingsChanged }
 }
 
 impl StudioView {
@@ -370,6 +386,7 @@ impl StudioView {
         let env = ApplyEnv::current();
         let config_dir = env.config.as_os_str().to_owned();
         let families = Families::from_typography(&cfg.typography);
+        let submitted_families = families.clone();
         let args: Vec<OsString> = match need {
             FontconfigNeed::Apply => [
                 "fonts-admin".into(),
@@ -389,27 +406,58 @@ impl StudioView {
             .collect(),
             FontconfigNeed::Restore => ["fonts-admin".into(), "restore".into(), "--config-dir".into(), config_dir].into_iter().collect(),
         };
-        let cfg_clone = cfg.clone();
         let ipc = cx.try_global::<crate::perf::ShellIpc>().cloned();
-        let task = cx.background_executor().spawn(async move {
-            admin_run::as_root(args)?;
-            let follow_up = font_sync::reconcile(&cfg_clone, &env, &FontGsettingsCommand);
-            Ok::<Result<(), String>, String>(follow_up.map(|_| ()))
-        });
+        let admin_task = cx.background_executor().spawn(async move { admin_run::as_root(args) });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.font_sync_busy = false;
-                let (ok, msg, notify_shell) = format_admin_outcome(need, result);
-                if notify_shell {
-                    this.fontconfig_diag.get_or_insert_with(Default::default).reset_cache();
-                    if let Some(ipc) = ipc {
-                        ipc.fire(vec!["fonts".into(), "sync".into()]);
-                    }
+            let admin_res = admin_task.await;
+            if let Err(err) = admin_res {
+                let _ = this.update(cx, |this, cx| {
+                    this.font_sync_busy = false;
+                    let (ok, msg, _) = format_admin_outcome(need, Err(err));
+                    this.font_sync_message = Some((ok, msg));
+                    cx.notify();
+                });
+                return;
+            }
+            let plan = this
+                .update(cx, |_, cx| {
+                    let live_cfg = super::config(cx).read(cx).snapshot();
+                    (admin_followup_plan(need, &submitted_families, &live_cfg), live_cfg)
+                })
+                .ok();
+            let Some((plan, live_cfg)) = plan else { return };
+            match plan {
+                AdminFollowupPlan::SettingsChanged => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.font_sync_busy = false;
+                        this.fontconfig_diag.get_or_insert_with(Default::default).reset_cache();
+                        let msg = match need {
+                            FontconfigNeed::Apply => t("Fontconfig aliases were updated, but font settings changed during authorization. Review the banner above to finish syncing."),
+                            FontconfigNeed::Restore => t("Fontconfig was restored to its previous state, but font settings changed during authorization. Review the banner above to finish syncing."),
+                        };
+                        this.font_sync_message = Some((false, msg.to_string()));
+                        cx.notify();
+                    });
                 }
-                this.font_sync_message = Some((ok, msg));
-                cx.notify();
-            });
+                AdminFollowupPlan::ReconcileLive => {
+                    let followup = cx
+                        .background_executor()
+                        .spawn(async move { font_sync::reconcile(&live_cfg, &env, &FontGsettingsCommand).map(|_| ()) })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.font_sync_busy = false;
+                        let (ok, msg, notify_shell) = format_admin_outcome(need, Ok(followup));
+                        if notify_shell {
+                            this.fontconfig_diag.get_or_insert_with(Default::default).reset_cache();
+                            if let Some(ipc) = ipc {
+                                ipc.fire(vec!["fonts".into(), "sync".into()]);
+                            }
+                        }
+                        this.font_sync_message = Some((ok, msg));
+                        cx.notify();
+                    });
+                }
+            }
         })
         .detach();
         cx.notify();
@@ -460,5 +508,38 @@ mod tests {
 
         let (ok3, msg3, notify3) = format_admin_outcome(FontconfigNeed::Restore, Err("auth cancelled".into()));
         assert!(!ok3 && !notify3 && msg3.contains("auth cancelled"));
+
+        let (ok4, msg4, notify4) = format_admin_outcome(FontconfigNeed::Restore, Ok(Ok(())));
+        assert!(ok4 && notify4 && msg4.contains("previous state"));
+
+        let (ok5, msg5, notify5) = format_admin_outcome(FontconfigNeed::Restore, Ok(Err("gtk err".into())));
+        assert!(!ok5 && notify5 && msg5.contains("previous state") && msg5.contains("gtk err"));
+    }
+
+    #[test]
+    fn admin_followup_plan_detects_settings_changed_during_authorization() {
+        let mut cfg = ShellConfig::default();
+        cfg.typography.sync.enabled = true;
+        cfg.typography.sync.fontconfig = true;
+        let submitted = Families::from_typography(&cfg.typography);
+
+        assert_eq!(admin_followup_plan(FontconfigNeed::Apply, &submitted, &cfg), AdminFollowupPlan::ReconcileLive);
+
+        // Changing unrelated target still reconciles live config.
+        cfg.typography.sync.gtk = true;
+        assert_eq!(admin_followup_plan(FontconfigNeed::Apply, &submitted, &cfg), AdminFollowupPlan::ReconcileLive);
+
+        // Changing font families or disabling fontconfig during Apply invalidates follow-up.
+        let mut changed_family = cfg.clone();
+        changed_family.typography.ui_font = "Cairo".into();
+        assert_eq!(admin_followup_plan(FontconfigNeed::Apply, &submitted, &changed_family), AdminFollowupPlan::SettingsChanged);
+
+        cfg.typography.sync.enabled = false;
+        assert_eq!(admin_followup_plan(FontconfigNeed::Apply, &submitted, &cfg), AdminFollowupPlan::SettingsChanged);
+        assert_eq!(admin_followup_plan(FontconfigNeed::Restore, &submitted, &cfg), AdminFollowupPlan::ReconcileLive);
+
+        // Re-enabling fontconfig during Restore invalidates follow-up.
+        cfg.typography.sync.enabled = true;
+        assert_eq!(admin_followup_plan(FontconfigNeed::Restore, &submitted, &cfg), AdminFollowupPlan::SettingsChanged);
     }
 }

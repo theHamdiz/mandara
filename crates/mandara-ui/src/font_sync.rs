@@ -84,14 +84,16 @@ fn ensure_worker() -> Result<(), String> {
     }
 }
 
-fn format_silent_notice(err: &str, notice: Option<font_sync::FontconfigNotice>) -> Option<(std::path::PathBuf, &'static str, &str)> {
+fn format_silent_notice(notice: Option<&font_sync::FontconfigNotice>, in_home: bool) -> Option<(std::path::PathBuf, &'static str)> {
     match notice {
         Some(font_sync::FontconfigNotice { access: font_sync::FontconfigAccess::OwnedByRoot { path }, need }) => {
-            let msg = match need {
-                font_sync::FontconfigNeed::Apply => "open Studio -> Typography to apply fontconfig with permission",
-                font_sync::FontconfigNeed::Restore => "open Studio -> Typography to remove Mandara's fontconfig drop-in with permission",
+            let msg = match (need, in_home) {
+                (font_sync::FontconfigNeed::Apply, true) => "open Studio -> Typography to apply fontconfig with permission",
+                (font_sync::FontconfigNeed::Restore, true) => "open Studio -> Typography to remove Mandara's fontconfig drop-in with permission",
+                (font_sync::FontconfigNeed::Apply, false) => "config directory is outside your home folder, so Studio cannot elevate; adjust permissions there and sync again",
+                (font_sync::FontconfigNeed::Restore, false) => "config directory is outside your home folder, so Studio cannot elevate; remove or restore Mandara's drop-in manually",
             };
-            Some((path, msg, err))
+            Some((path.clone(), msg))
         }
         _ => None,
     }
@@ -128,8 +130,9 @@ fn worker_loop() {
                     Err(err) => {
                         if should_log_silent_error(&err) {
                             let notice = font_sync::fontconfig_action_needed(&job.cfg, &env);
-                            match format_silent_notice(&err, notice) {
-                                Some((path, hint, err)) => {
+                            let in_home = font_sync::config_dir_in_home(&env);
+                            match format_silent_notice(notice.as_ref(), in_home) {
+                                Some((path, hint)) => {
                                     tracing::warn!(
                                         error = %err,
                                         root_path = %path.display(),
@@ -264,19 +267,18 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let p = std::path::PathBuf::from("/tmp/fc");
-        assert!(format_silent_notice("gtk err", None).is_none());
-        let apply_hint = format_silent_notice(
-            "fc err",
-            Some(font_sync::FontconfigNotice { access: font_sync::FontconfigAccess::OwnedByRoot { path: p.clone() }, need: font_sync::FontconfigNeed::Apply }),
-        )
-        .unwrap();
-        assert!(apply_hint.1.contains("apply"));
-        let restore_hint = format_silent_notice(
-            "fc err",
-            Some(font_sync::FontconfigNotice { access: font_sync::FontconfigAccess::OwnedByRoot { path: p }, need: font_sync::FontconfigNeed::Restore }),
-        )
-        .unwrap();
-        assert!(restore_hint.1.contains("remove"));
+        assert!(format_silent_notice(None, true).is_none());
+        let apply_notice = font_sync::FontconfigNotice { access: font_sync::FontconfigAccess::OwnedByRoot { path: p.clone() }, need: font_sync::FontconfigNeed::Apply };
+        let apply_hint = format_silent_notice(Some(&apply_notice), true).unwrap();
+        assert!(apply_hint.1.contains("open Studio") && apply_hint.1.contains("apply"));
+        let outside_apply_hint = format_silent_notice(Some(&apply_notice), false).unwrap();
+        assert!(!outside_apply_hint.1.contains("open Studio") && outside_apply_hint.1.contains("outside your home"));
+
+        let restore_notice = font_sync::FontconfigNotice { access: font_sync::FontconfigAccess::OwnedByRoot { path: p }, need: font_sync::FontconfigNeed::Restore };
+        let restore_hint = format_silent_notice(Some(&restore_notice), true).unwrap();
+        assert!(restore_hint.1.contains("open Studio") && restore_hint.1.contains("remove"));
+        let outside_restore_hint = format_silent_notice(Some(&restore_notice), false).unwrap();
+        assert!(!outside_restore_hint.1.contains("open Studio") && outside_restore_hint.1.contains("outside your home"));
 
         // GTK-only failure keeps `fontconfig_action_needed == None` even when `conf.d` is read-only.
         let root = tempfile::tempdir().unwrap();
