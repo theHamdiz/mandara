@@ -305,8 +305,10 @@ fn load_vpns(vpns: &Rc<RefCell<Vpns>>, connected: &[String], window: &gpui::Wind
 }
 
 /// Connects a VPN that is off, or disconnects one that is on or connecting;
-/// connecting remembers it for `network vpn up`.
-fn switch_vpn(vpns: &Rc<RefCell<Vpns>>, vpn: &VpnInfo, window: &gpui::Window, cx: &mut App) {
+/// connecting remembers it for `network vpn up`. Runs from a click, so the
+/// panel's `view` is captured at render time: `Window::current_view` only
+/// answers while a view renders and panics in an event handler.
+fn switch_vpn(vpns: &Rc<RefCell<Vpns>>, vpn: &VpnInfo, view: gpui::EntityId, cx: &mut App) {
     let uuid = vpn.uuid.clone();
     {
         let mut v = vpns.borrow_mut();
@@ -320,7 +322,8 @@ fn switch_vpn(vpns: &Rc<RefCell<Vpns>>, vpn: &VpnInfo, window: &gpui::Window, cx
         let name = vpn.name.clone();
         update_config(cx, move |c| c.network.last_vpn = Some(name));
     }
-    let view = window.current_view();
+    // Show "Connecting…" on the row right away.
+    cx.notify(view);
     let vpns = vpns.clone();
     let id = uuid.clone();
     nm_work(cx, move |nm| nm_admin::vpn_set(nm, &id, up), move |result, cx| {
@@ -346,7 +349,7 @@ fn vpn_kind_label(kind: &str) -> &str {
     }
 }
 
-fn vpn_row(i: usize, vpn: &VpnInfo, vpns: &Rc<RefCell<Vpns>>, palette: &MandaraPalette) -> AnyElement {
+fn vpn_row(i: usize, vpn: &VpnInfo, vpns: &Rc<RefCell<Vpns>>, view: gpui::EntityId, palette: &MandaraPalette) -> AnyElement {
     let accent = readable(palette.primary, palette);
     let hover = wash(WASH_SOFT, palette);
     let (busy, error) = {
@@ -388,7 +391,7 @@ fn vpn_row(i: usize, vpn: &VpnInfo, vpns: &Rc<RefCell<Vpns>>, palette: &MandaraP
                 ),
         )
         .child(panel_fx::switch(on, palette))
-        .on_click(move |_, window, cx| switch_vpn(&vpns, &vpn, window, cx))
+        .on_click(move |_, _, cx| switch_vpn(&vpns, &vpn, view, cx))
         .into_any_element()
 }
 
@@ -590,7 +593,8 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             .child(div().h(px(GAP)))
             .child(reveal(&p, 1, hero(state, &mut rates.borrow_mut(), palette, shape.inner(PAD))));
         if vpn_rows > 0 {
-            let rows: Vec<AnyElement> = vpns.borrow().list.iter().take(vpn_rows).enumerate().map(|(i, v)| vpn_row(i, v, &vpns, palette)).collect();
+            let view = window.current_view();
+            let rows: Vec<AnyElement> = vpns.borrow().list.iter().take(vpn_rows).enumerate().map(|(i, v)| vpn_row(i, v, &vpns, view, palette)).collect();
             col = col.child(div().h(px(GAP))).child(reveal(
                 &p,
                 2,
