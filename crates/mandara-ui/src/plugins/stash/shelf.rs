@@ -178,6 +178,20 @@ pub fn open(id: u64, cx: &mut App) -> Option<WindowHandle<ShelfWindow>> {
     let out = output.as_deref().map_or_else(|| crate::overlays::primary_output_size(cx), |o| super::output_size(o, cx));
     // A shelf saved for a bigger output comes back on screen.
     let (x, y, w, h) = clamp_rect(xy, wh, out);
+    if (x, y, w, h) != (xy.0, xy.1, wh.0, wh.1) {
+        let changed = e.update(cx, |s, _| {
+            if let Some(sh) = s.state.shelf_mut(id) {
+                (sh.x, sh.y, sh.w, sh.h) = (x, y, w, h);
+                s.dirty = true;
+                true
+            } else {
+                false
+            }
+        });
+        if changed {
+            super::save_soon(cx);
+        }
+    }
     let (origin, surface) = surface_rect((x, y), (w, h), out);
     let display = output.as_deref().and_then(|o| crate::outputs::display_for(o, cx));
     let name = output.clone();

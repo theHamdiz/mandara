@@ -11471,4 +11471,6 @@
 "Fontconfig aliases were updated, but font settings changed during authorization. Review the banner above to finish syncing." = "Fontconfig 字体别名已更新，但授权期间字体设置已更改。请查看上方横幅以完成同步。"
 "Fontconfig was restored to its previous state, but font settings changed during authorization. Review the banner above to finish syncing." = "已将 fontconfig 恢复到之前的状态，但授权期间字体设置已更改。请查看上方横幅以完成同步。"
 "{path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again." = "{path} 归 root 所有，且你的配置目录位于主目录之外，因此 Studio 无法自动提权。请调整该处权限后再同步。"
-"{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring." = "{path} 归 root 所有，且你的配置目录位于主目录之外，因此 Studio 无法自动移除 Mandara 的配置文件。请手动删除以完成恢复。"
+"{path} is owned by root and your config directory is outside your home folder, so Studio cannot restore fontconfig automatically. Adjust permissions there and sync again to finish restoring." = "{path} 归 root 所有，且你的配置目录位于主目录之外，因此 Studio 无法自动恢复 fontconfig。请调整该处权限后重新同步以完成恢复。"
+"Existing custom fontconfig preserved" = "已保留现有的自定义 fontconfig 文件"
+"{path} wasn't written by Mandara (or was edited manually), so Studio won't overwrite it automatically. Move or rename that file and sync again if you want Mandara to manage fontconfig." = "{path} 并非由 Mandara 写入（或已被手动修改），因此 Studio 不会自动覆盖它。如果你想让 Mandara 管理 fontconfig，请移动或重命名该文件后再重新同步。"

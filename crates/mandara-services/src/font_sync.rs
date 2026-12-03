@@ -49,6 +49,29 @@ pub enum FontconfigAccess {
     /// Blocked without `root` ownership (e.g. an externally managed symlink,
     /// a regular file where a directory belongs, or user read-only mode).
     NotWritable { path: PathBuf, reason: String },
+    /// Blocked path also holds an untracked or externally edited custom file
+    /// that Mandara refuses to overwrite even with elevation.
+    PreservedCustom { path: PathBuf },
+}
+
+/// Failure from applying or restoring system font settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncError {
+    pub message: String,
+    /// Whether an operation on the host Fontconfig drop-in itself failed.
+    pub host_fontconfig_failed: bool,
+}
+
+impl std::fmt::Display for SyncError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl SyncError {
+    fn other(message: impl Into<String>) -> Self {
+        Self { message: message.into(), host_fontconfig_failed: false }
+    }
 }
 
 /// What elevated action Studio/CLI needs for a blocked fontconfig drop-in.
@@ -357,7 +380,7 @@ fn read_regular_text(path: &Path) -> Result<Option<String>, String> {
     }
     let file = match std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)
     {
         Ok(f) => f,
@@ -665,15 +688,36 @@ impl RecordJournal {
         Ok(Self { path, generation, file, bytes_written: 0, estimated_record_bytes })
     }
 
-    fn check_record_budget(&self, record: &Record, before: &Before) -> Result<usize, String> {
+    fn check_record_budget(&self, record: &Record, before: &Before, body_digest: &str) -> Result<usize, String> {
         const ENTRY_PRETTY_OVERHEAD: usize = 256;
-        let entry_bytes = serde_json::to_string_pretty(before)
+        let committed_before = Before {
+            written: Some(body_digest.into()),
+            pending_written: None,
+            ..before.clone()
+        };
+        let entry_bytes = serde_json::to_string_pretty(&committed_before)
             .map_err(|e| e.to_string())?
             .len()
             .saturating_add(ENTRY_PRETTY_OVERHEAD);
         let projected = self.estimated_record_bytes.saturating_add(entry_bytes);
         if u64::try_from(projected).unwrap_or(u64::MAX) > MAX_TEXT_FILE_BYTES {
-            let exact = serde_json::to_string_pretty(record).map_err(|e| e.to_string())?.len();
+            let projected_before: Vec<Before> = record
+                .before
+                .iter()
+                .map(|entry| {
+                    if entry.target == committed_before.target {
+                        committed_before.clone()
+                    } else {
+                        entry.clone()
+                    }
+                })
+                .collect();
+            let projected_record = Record {
+                tx_id: self.generation,
+                families: record.families.clone(),
+                before: projected_before,
+            };
+            let exact = serde_json::to_string_pretty(&projected_record).map_err(|e| e.to_string())?.len();
             if u64::try_from(exact).unwrap_or(u64::MAX) > MAX_TEXT_FILE_BYTES {
                 return Err(format!("{}: ownership record exceeds maximum size", self.path.display()));
             }
@@ -940,7 +984,7 @@ fn apply_fontconfig_at(
     {
         match journal.as_deref_mut() {
             Some(j) => {
-                let delta = match j.check_record_budget(record, &before) {
+                let delta = match j.check_record_budget(record, &before, body_digest) {
                     Ok(d) => d,
                     Err(err) => {
                         record.before.retain(|b| b.target != target);
@@ -955,6 +999,30 @@ fn apply_fontconfig_at(
                 journal_remembered = true;
             }
             None if needs_write => {
+                let committed_before = Before {
+                    written: Some(body_digest.into()),
+                    pending_written: None,
+                    ..before
+                };
+                let projected = Record {
+                    tx_id: record.tx_id.saturating_add(1),
+                    families: record.families.clone(),
+                    before: record
+                        .before
+                        .iter()
+                        .map(|entry| {
+                            if entry.target == target {
+                                committed_before.clone()
+                            } else {
+                                entry.clone()
+                            }
+                        })
+                        .collect(),
+                };
+                if let Err(err) = serialize_record_bounded(&env.record, &projected) {
+                    record.before.retain(|b| b.target != target);
+                    return Err(err);
+                }
                 if let Err(err) = checkpoint(env, record) {
                     record.before.retain(|b| b.target != target);
                     return Err(err);
@@ -1012,10 +1080,11 @@ fn apply_fontconfig_at(
     Ok(())
 }
 
-fn apply_fontconfig(env: &ApplyEnv, record: &mut Record, report: &mut Report, families: &Families, errors: &mut Vec<String>) {
+fn apply_fontconfig(env: &ApplyEnv, record: &mut Record, report: &mut Report, families: &Families, errors: &mut Vec<String>, host_fontconfig_failed: &mut bool) {
     let body = fontconfig_body(families);
     let body_digest = digest_tag(&body);
     if let Err(err) = apply_fontconfig_at(env, record, report, None, FONTCONFIG_REL, &env.config.join(FONTCONFIG_REL), &body, &body_digest) {
+        *host_fontconfig_failed = true;
         errors.push(err);
     }
     let flatpaks = flatpak_fontconfig_targets(env, errors);
@@ -1069,16 +1138,21 @@ fn cleanup_phantom_entries(env: &ApplyEnv, record: &mut Record) -> bool {
 
 /// Writes the enabled targets; keeps the first record of what was there.
 pub fn apply(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &dyn FontGsettings) -> Result<Report, String> {
-    let _lock = RecordLock::exclusive(&env.record)?;
+    apply_checked(families, targets, env, gsettings).map_err(|e| e.message)
+}
+
+/// Same as [`apply`], surfacing whether the host Fontconfig drop-in itself failed.
+pub fn apply_checked(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &dyn FontGsettings) -> Result<Report, SyncError> {
+    let _lock = RecordLock::exclusive(&env.record).map_err(SyncError::other)?;
     if !targets.any() {
         return restore_groups_locked(env, gsettings, None);
     }
-    let mut record = load_with_journal(&env.record)?.unwrap_or_default();
+    let mut record = load_with_journal(&env.record).map_err(SyncError::other)?.unwrap_or_default();
     let _ = cleanup_phantom_entries(env, &mut record);
     let mut report = Report::default();
     // So a mid-apply restore knows which values Mandara meant to own.
     record.families = Some(families.clone());
-    checkpoint(env, &mut record)?;
+    checkpoint(env, &mut record).map_err(SyncError::other)?;
 
     // Drop writes for groups the user turned off.
     let keep = |g: &str| match g {
@@ -1097,7 +1171,7 @@ pub fn apply(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &
                 // Selective restore may clear `families` when that group held the
                 // last entry — re-assert ownership metadata for the targets we keep.
                 record.families = Some(families.clone());
-                checkpoint(env, &mut record)?;
+                checkpoint(env, &mut record).map_err(SyncError::other)?;
             }
             Err(err) => {
                 record.families = Some(families.clone());
@@ -1108,8 +1182,9 @@ pub fn apply(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &
     }
 
     let mut errors: Vec<String> = Vec::new();
+    let mut host_fontconfig_failed = false;
     if targets.wants_fontconfig() {
-        apply_fontconfig(env, &mut record, &mut report, families, &mut errors);
+        apply_fontconfig(env, &mut record, &mut report, families, &mut errors, &mut host_fontconfig_failed);
     }
     if targets.gtk {
         for (file, value) in [("gtk-3.0/settings.ini", families.gtk_ui()), ("gtk-4.0/settings.ini", families.gtk_ui())] {
@@ -1161,17 +1236,22 @@ pub fn apply(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &
         }
     }
 
-    checkpoint(env, &mut record)?;
+    checkpoint(env, &mut record).map_err(SyncError::other)?;
     if errors.is_empty() {
         Ok(report)
     } else {
-        Err(errors.join("; "))
+        Err(SyncError { message: errors.join("; "), host_fontconfig_failed })
     }
 }
 
 /// Restores every recorded write (master switch off).
 pub fn restore(env: &ApplyEnv, gsettings: &dyn FontGsettings) -> Result<Report, String> {
-    let _lock = RecordLock::exclusive(&env.record)?;
+    restore_checked(env, gsettings).map_err(|e| e.message)
+}
+
+/// Same as [`restore`], surfacing whether the host Fontconfig drop-in itself failed.
+pub fn restore_checked(env: &ApplyEnv, gsettings: &dyn FontGsettings) -> Result<Report, SyncError> {
+    let _lock = RecordLock::exclusive(&env.record).map_err(SyncError::other)?;
     restore_groups_locked(env, gsettings, None)
 }
 
@@ -1186,8 +1266,8 @@ fn persist_record(env: &ApplyEnv, record: &mut Record) -> Result<(), String> {
     Ok(())
 }
 
-fn restore_groups_locked(env: &ApplyEnv, gsettings: &dyn FontGsettings, only: Option<&[String]>) -> Result<Report, String> {
-    let mut record = load_with_journal(&env.record)?.unwrap_or_default();
+fn restore_groups_locked(env: &ApplyEnv, gsettings: &dyn FontGsettings, only: Option<&[String]>) -> Result<Report, SyncError> {
+    let mut record = load_with_journal(&env.record).map_err(SyncError::other)?.unwrap_or_default();
     let cleaned = cleanup_phantom_entries(env, &mut record);
     if record.before.is_empty() {
         if cleaned || !is_definitely_missing(&env.record) {
@@ -1201,7 +1281,7 @@ fn restore_groups_locked(env: &ApplyEnv, gsettings: &dyn FontGsettings, only: Op
     }
     match restore_groups_inner(env, gsettings, &mut record, only) {
         Ok(report) => {
-            persist_record(env, &mut record)?;
+            persist_record(env, &mut record).map_err(SyncError::other)?;
             Ok(report)
         }
         Err(err) => {
@@ -1212,12 +1292,13 @@ fn restore_groups_locked(env: &ApplyEnv, gsettings: &dyn FontGsettings, only: Op
     }
 }
 
-fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &mut Record, only: Option<&[String]>) -> Result<Report, String> {
+fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &mut Record, only: Option<&[String]>) -> Result<Report, SyncError> {
     let mut report = Report::default();
     let applied = record.families.clone();
     let mut pending = std::mem::take(&mut record.before);
     let mut keep = Vec::new();
     let mut errors: Vec<String> = Vec::new();
+    let mut host_fontconfig_failed = false;
     let idx = 0;
     while idx < pending.len() {
         let before = &pending[idx];
@@ -1272,6 +1353,7 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
             continue;
         }
         if let Some(path) = fontconfig_target_path(env, &before.target) {
+            let is_host_fc = before.target == FONTCONFIG_REL;
             let now = match std::fs::read_to_string(&path) {
                 Ok(text) => text,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -1279,6 +1361,9 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                     continue;
                 }
                 Err(e) => {
+                    if is_host_fc {
+                        host_fontconfig_failed = true;
+                    }
                     keep.push(pending.remove(idx));
                     errors.push(format!("{}: {e}", path.display()));
                     continue;
@@ -1311,6 +1396,9 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                 }
                 Ok(())
             })() {
+                if is_host_fc {
+                    host_fontconfig_failed = true;
+                }
                 keep.push(pending.remove(idx));
                 errors.push(err);
                 continue;
@@ -1320,6 +1408,9 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
             continue;
         }
         if before.target == FONTCONFIG_REL || before.target.starts_with(FLATPAK_PREFIX) {
+            if before.target == FONTCONFIG_REL {
+                host_fontconfig_failed = true;
+            }
             let target = before.target.clone();
             keep.push(pending.remove(idx));
             errors.push(format!("Cannot resolve fontconfig restore target: {target}"));
@@ -1378,7 +1469,7 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
     if errors.is_empty() {
         Ok(report)
     } else {
-        Err(errors.join("; "))
+        Err(SyncError { message: errors.join("; "), host_fontconfig_failed })
     }
 }
 
@@ -1406,9 +1497,14 @@ fn expected_ini(file: &str, key: &str, f: &Families) -> Option<String> {
 
 /// Reconcile config → desktop: apply when enabled, restore when not.
 pub fn reconcile(cfg: &mandara_config::ShellConfig, env: &ApplyEnv, gsettings: &dyn FontGsettings) -> Result<Report, String> {
+    reconcile_checked(cfg, env, gsettings).map_err(|e| e.message)
+}
+
+/// Same as [`reconcile`], surfacing whether the host Fontconfig drop-in itself failed.
+pub fn reconcile_checked(cfg: &mandara_config::ShellConfig, env: &ApplyEnv, gsettings: &dyn FontGsettings) -> Result<Report, SyncError> {
     let sync = &cfg.typography.sync;
     if !sync.enabled {
-        return restore(env, gsettings);
+        return restore_checked(env, gsettings);
     }
     let targets = Targets {
         fontconfig: sync.fontconfig,
@@ -1417,7 +1513,7 @@ pub fn reconcile(cfg: &mandara_config::ShellConfig, env: &ApplyEnv, gsettings: &
         kde: sync.kde,
         browsers: sync.browsers,
     };
-    apply(&Families::from_typography(&cfg.typography), targets, env, gsettings)
+    apply_checked(&Families::from_typography(&cfg.typography), targets, env, gsettings)
 }
 
 /// Whether Mandara currently owns a system-font record.
@@ -1587,8 +1683,10 @@ pub fn fontconfig_action_needed(cfg: &mandara_config::ShellConfig, env: &ApplyEn
         if on_disk_text.as_deref() == Some(desired.as_str()) {
             return None;
         }
-        if recorded_fontconfig_ownership(rec.as_ref(), on_disk_text.as_deref()) == Some(false) {
-            return None;
+        let recorded_owner = recorded_fontconfig_ownership(rec.as_ref(), on_disk_text.as_deref());
+        let untracked_custom = recorded_owner.is_none() && on_disk_text.as_deref().is_some_and(|text| !text.contains(FONTCONFIG_MARKER));
+        if recorded_owner == Some(false) || untracked_custom {
+            return Some(FontconfigNotice { access: FontconfigAccess::PreservedCustom { path }, need: FontconfigNeed::Apply });
         }
         return Some(FontconfigNotice { access, need: FontconfigNeed::Apply });
     }
@@ -1920,7 +2018,7 @@ pub mod admin {
     /// Opens an existing regular file strictly relative to `parent_fd` (`O_NOFOLLOW`)
     /// and validates type/ownership; returns `Ok(None)` on `ENOENT`.
     fn read_file_pinned(parent_fd: &OwnedFd, name: &OsStr, label: &Path, invoker_uid: u32) -> Result<Option<String>, String> {
-        let fd = match fd_at::open_at(parent_fd, name, libc::O_RDONLY, 0) {
+        let fd = match fd_at::open_at(parent_fd, name, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
             Ok(fd) => fd,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(map_open_at_err(e, label, false)),
@@ -1993,7 +2091,7 @@ pub mod admin {
         let lock_name = OsStr::new("font-sync.json.lock");
         let lock_path = gen_path.join(lock_name);
         let fd = if create {
-            let fd = fd_at::open_at(gen_fd, lock_name, libc::O_RDWR | libc::O_CREAT, FILE_MODE)
+            let fd = fd_at::open_at(gen_fd, lock_name, libc::O_RDWR | libc::O_CREAT | libc::O_NONBLOCK, FILE_MODE)
                 .map_err(|e| map_open_at_err(e, &lock_path, false))?;
             let st = fd_at::fstat(&fd, &lock_path)?;
             if !fd_at::is_reg(&st) {
@@ -2007,10 +2105,10 @@ pub mod admin {
             }
             fd
         } else {
-            match fd_at::open_at(gen_fd, lock_name, libc::O_RDWR, 0) {
+            match fd_at::open_at(gen_fd, lock_name, libc::O_RDWR | libc::O_NONBLOCK, 0) {
                 Ok(fd) => fd,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                Err(_) => match fd_at::open_at(gen_fd, lock_name, libc::O_RDONLY, 0) {
+                Err(_) => match fd_at::open_at(gen_fd, lock_name, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
                     Ok(fd) => fd,
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                     Err(e) => return Err(map_open_at_err(e, &lock_path, false)),
@@ -2098,6 +2196,27 @@ pub mod admin {
         Ok(())
     }
 
+    pub(super) fn stage_fontconfig_before(pre_rec: &mut Record, existing: Option<&str>, new_digest: &str) {
+        if let Some(before) = pre_rec.before.iter_mut().find(|b| b.target == FONTCONFIG_REL) {
+            if let Some(pending) = before.pending_written.take()
+                && existing.is_some_and(|disk| matches_written_fontconfig(Some(pending.as_str()), disk, pre_rec.families.as_ref()))
+                && before.written.as_deref() != Some(pending.as_str())
+            {
+                before.written = Some(pending);
+            }
+            before.pending_written = Some(new_digest.to_string());
+        } else {
+            pre_rec.before.push(Before {
+                target: FONTCONFIG_REL.into(),
+                group: "fontconfig".into(),
+                value: None,
+                created: true,
+                written: existing.map(digest_tag),
+                pending_written: Some(new_digest.to_string()),
+            });
+        }
+    }
+
     pub fn apply_for_invoker(invoker: &Invoker, config_dir: Option<&Path>, families: &Families) -> Result<(), String> {
         let (cfg_path, cfg_fd) = resolve_pinned_cfg_dir(invoker, config_dir, true)?
             .ok_or_else(|| "missing config directory".to_string())?;
@@ -2132,10 +2251,9 @@ pub mod admin {
         let new_digest = digest_tag(&body);
         if existing.as_deref() == Some(body.as_str())
             && orig_rec.as_ref().is_some_and(|rec| {
-                rec.families.as_ref() == Some(families)
-                    && rec.before.iter().any(|b| {
-                        b.target == FONTCONFIG_REL && b.written.as_deref() == Some(new_digest.as_str()) && b.pending_written.is_none()
-                    })
+                rec.before.iter().any(|b| {
+                    b.target == FONTCONFIG_REL && b.written.as_deref() == Some(new_digest.as_str()) && b.pending_written.is_none()
+                })
             })
         {
             return Ok(());
@@ -2145,18 +2263,7 @@ pub mod admin {
         if pre_rec.families.is_none() {
             pre_rec.families = Some(families.clone());
         }
-        if let Some(before) = pre_rec.before.iter_mut().find(|b| b.target == FONTCONFIG_REL) {
-            before.pending_written = Some(new_digest.clone());
-        } else {
-            pre_rec.before.push(Before {
-                target: FONTCONFIG_REL.into(),
-                group: "fontconfig".into(),
-                value: None,
-                created: true,
-                written: existing.as_deref().map(digest_tag),
-                pending_written: Some(new_digest.clone()),
-            });
-        }
+        stage_fontconfig_before(&mut pre_rec, existing.as_deref(), &new_digest);
         write_pinned_record(&gen_fd, &gen_path, gen_st.st_uid, invoker, &mut pre_rec)?;
 
         if existing.as_deref() != Some(body.as_str())
@@ -2168,7 +2275,11 @@ pub mod admin {
             return Err(err);
         }
 
-        pre_rec.families = Some(families.clone());
+        // Preserve `families` whenever other targets still rely on it for fallback
+        // matching during restore; `FONTCONFIG_REL` carries its own `written` digest.
+        if pre_rec.families.is_none() || pre_rec.before.iter().all(|b| b.target == FONTCONFIG_REL) {
+            pre_rec.families = Some(families.clone());
+        }
         set_written_in_mem(&mut pre_rec, FONTCONFIG_REL, &new_digest);
         write_pinned_record(&gen_fd, &gen_path, gen_st.st_uid, invoker, &mut pre_rec)
     }
@@ -3269,5 +3380,215 @@ mod tests {
         std::fs::create_dir_all(sym_cfg.join("fontconfig/conf.d")).unwrap();
         symlink(root.path().join("legacy"), sym_cfg.join("fontconfig/conf.d/50-mandara-fonts.conf")).unwrap();
         assert!(read_regular_text(&sym_cfg.join("fontconfig/conf.d/50-mandara-fonts.conf")).is_err());
+
+        // 7) FIFO journal/record/dropin fails immediately without blocking.
+        let fifo_home = root.path().join("home-fifo");
+        let fifo_cfg = fifo_home.join(".config");
+        let fifo_gen = fifo_cfg.join("mandara/generated");
+        std::fs::create_dir_all(&fifo_gen).unwrap();
+        let fifo_journal = fifo_gen.join(format!("{RECORD_FILE}.journal"));
+        let fifo_c = std::ffi::CString::new(fifo_journal.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+        let fifo_invoker = admin::Invoker { uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() }, home: fifo_home };
+        let fifo_err = admin::apply_for_invoker(&fifo_invoker, Some(&fifo_cfg), &f).unwrap_err();
+        assert!(fifo_err.contains("not a regular file"), "{fifo_err}");
+    }
+
+    #[test]
+    fn aggregate_flatpak_budget_accounts_for_committed_written_digest() {
+        let root = tempfile::tempdir().unwrap();
+        let fp_root = root.path().join("fp-agg-apps");
+        // Four individually valid ~1.1 MiB custom drop-ins: 3 fit inside 4 MiB, 4th exceeds once committed digest is budgeted.
+        let payload = format!("<fontconfig><!-- {} --></fontconfig>", "x".repeat(1_150_000));
+        assert!(u64::try_from(payload.len()).unwrap() < MAX_TEXT_FILE_BYTES);
+        let apps = ["org.test.AppA", "org.test.AppB", "org.test.AppC", "org.test.AppD"];
+        for app in apps {
+            let dir = fp_root.join(app).join("config/fontconfig/conf.d");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("50-mandara-fonts.conf"), &payload).unwrap();
+        }
+        let mut env = ApplyEnv::under(&root.path().join("host"));
+        env.flatpak_apps = Some(fp_root.clone());
+        let gs = FakeGs::default();
+
+        let err = apply(&families(), Targets { fontconfig: true, ..Targets::default() }, &env, &gs).unwrap_err();
+        assert!(err.contains("maximum size"), "{err}");
+
+        // The overflowing 4th app's custom drop-in was NOT overwritten, and the compacted record fits within limit.
+        let rec_text = std::fs::read_to_string(&env.record).unwrap();
+        assert!(u64::try_from(rec_text.len()).unwrap() <= MAX_TEXT_FILE_BYTES);
+        let rec = load_with_journal(&env.record).unwrap().unwrap();
+        assert!(rec.before.iter().all(|b| b.written.is_some()));
+        let untouched = apps
+            .iter()
+            .filter(|app| std::fs::read_to_string(fp_root.join(app).join("config").join(FONTCONFIG_REL)).unwrap() == payload)
+            .count();
+        assert!(untouched >= 1, "at least the overflowing app drop-in must remain intact");
+    }
+
+    #[test]
+    fn untracked_custom_dropin_never_offers_elevation_while_absent_dropin_does() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let conf_d = env.config.join("fontconfig/conf.d");
+        std::fs::create_dir_all(&conf_d).unwrap();
+        let mut cfg = mandara_config::ShellConfig::default();
+        cfg.typography.sync.enabled = true;
+        cfg.typography.sync.fontconfig = true;
+
+        // Absent drop-in in unwritable directory: Apply banner is offered.
+        std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let absent_notice = fontconfig_action_needed(&cfg, &env).unwrap();
+        assert_eq!(absent_notice.need, FontconfigNeed::Apply);
+        assert!(matches!(absent_notice.access, FontconfigAccess::NotWritable { .. }));
+
+        // Untracked custom drop-in (no record, no FONTCONFIG_MARKER): PreservedCustom, not elevation.
+        std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(conf_d.join("50-mandara-fonts.conf"), "<fontconfig><!-- hand-written --></fontconfig>").unwrap();
+        std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let custom_notice = fontconfig_action_needed(&cfg, &env).unwrap();
+        assert_eq!(custom_notice.need, FontconfigNeed::Apply);
+        assert!(matches!(custom_notice.access, FontconfigAccess::PreservedCustom { .. }));
+        std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn admin_retry_promotes_staged_digest_and_preserves_other_target_families() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home-stage");
+        let cfg_dir = home.join(".config");
+        let gen_dir = cfg_dir.join("mandara/generated");
+        std::fs::create_dir_all(&gen_dir).unwrap();
+        let invoker = admin::Invoker { uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() }, home };
+        let env = ApplyEnv { config: cfg_dir.clone(), record: gen_dir.join(RECORD_FILE), flatpak_apps: None };
+
+        // 1) Interrupted elevated update `A -> B` where disk holds `B`, retrying for `C`:
+        // `stage_fontconfig_before` promotes `B` into `written` before staging `pending_written = C`.
+        let mut f_a = families();
+        f_a.ui = "Inter".into();
+        let mut f_b = families();
+        f_b.ui = "Cantarell".into();
+        let mut f_c = families();
+        f_c.ui = "Cairo".into();
+        let body_b = fontconfig_body(&f_b);
+        let dig_a = digest_tag(&fontconfig_body(&f_a));
+        let dig_b = digest_tag(&body_b);
+        let dig_c = digest_tag(&fontconfig_body(&f_c));
+        let mut rec_stage = Record {
+            tx_id: 1,
+            families: Some(f_a.clone()),
+            before: vec![Before {
+                target: FONTCONFIG_REL.into(),
+                group: "fontconfig".into(),
+                value: Some("<fontconfig><!-- custom --></fontconfig>".into()),
+                created: false,
+                written: Some(dig_a),
+                pending_written: Some(dig_b.clone()),
+            }],
+        };
+        admin::stage_fontconfig_before(&mut rec_stage, Some(&body_b), &dig_c);
+        assert_eq!(rec_stage.before[0].written.as_deref(), Some(dig_b.as_str()));
+        assert_eq!(rec_stage.before[0].pending_written.as_deref(), Some(dig_c.as_str()));
+        assert_eq!(rec_stage.before[0].value.as_deref(), Some("<fontconfig><!-- custom --></fontconfig>"));
+
+        // 2) Elevated apply does not clobber `record.families` needed by pending GTK target (`written: None`).
+        let gs = FakeGs::default();
+        gs.0.borrow_mut().insert("font-name".into(), "Adwaita Sans 11".into());
+        let dropin = cfg_dir.join(FONTCONFIG_REL);
+        std::fs::create_dir_all(dropin.parent().unwrap()).unwrap();
+        std::fs::write(&dropin, "<fontconfig><!-- custom --></fontconfig>").unwrap();
+        let rec_mixed = Record {
+            tx_id: 2,
+            families: Some(f_a.clone()),
+            before: vec![
+                Before {
+                    target: "gsettings:font-name".into(),
+                    group: "gtk".into(),
+                    value: Some("Adwaita Sans 11".into()),
+                    created: false,
+                    written: None,
+                    pending_written: None,
+                },
+                Before {
+                    target: FONTCONFIG_REL.into(),
+                    group: "fontconfig".into(),
+                    value: Some("<fontconfig><!-- custom --></fontconfig>".into()),
+                    created: false,
+                    written: Some(digest_tag(&fontconfig_body(&f_a))),
+                    pending_written: None,
+                },
+            ],
+        };
+        gs.0.borrow_mut().insert("font-name".into(), f_a.gtk_ui());
+        std::fs::write(&dropin, fontconfig_body(&f_a)).unwrap();
+        save_record(&env, &rec_mixed).unwrap();
+
+        admin::apply_for_invoker(&invoker, Some(&cfg_dir), &f_c).unwrap();
+        let rec_after = load_with_journal(&env.record).unwrap().unwrap();
+        assert_eq!(rec_after.families, Some(f_a.clone()), "GTK recovery families must remain intact");
+        assert_eq!(
+            rec_after.before.iter().find(|b| b.target == FONTCONFIG_REL).unwrap().written.as_deref(),
+            Some(dig_c.as_str())
+        );
+        restore(&env, &gs).unwrap();
+        assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Adwaita Sans 11"));
+        assert_eq!(std::fs::read_to_string(&dropin).unwrap(), "<fontconfig><!-- custom --></fontconfig>");
+    }
+
+    #[test]
+    fn reconcile_checked_flags_only_host_fontconfig_failures() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let conf_d = env.config.join("fontconfig/conf.d");
+        std::fs::create_dir_all(&conf_d).unwrap();
+        // Unrecorded Mandara drop-in in unwritable dir; GTK-only sync runs & fails in GTK dir.
+        std::fs::write(conf_d.join("50-mandara-fonts.conf"), fontconfig_body(&families())).unwrap();
+        std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let gtk3 = env.config.join("gtk-3.0");
+        std::fs::create_dir_all(&gtk3).unwrap();
+        std::fs::set_permissions(&gtk3, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let mut cfg = mandara_config::ShellConfig::default();
+        cfg.typography.sync.enabled = true;
+        cfg.typography.sync.fontconfig = false;
+        cfg.typography.sync.browsers = false;
+        cfg.typography.sync.gtk = true;
+
+        let gtk_err = reconcile_checked(&cfg, &env, &FakeGs::default()).unwrap_err();
+        assert!(!gtk_err.host_fontconfig_failed, "GTK-only failure must not trigger fontconfig hint: {gtk_err}");
+
+        // Now enable fontconfig with a different family so host fontconfig actually needs writing.
+        cfg.typography.sync.fontconfig = true;
+        cfg.typography.ui_font = "Cairo".into();
+        let fc_err = reconcile_checked(&cfg, &env, &FakeGs::default()).unwrap_err();
+        assert!(fc_err.host_fontconfig_failed, "host fontconfig write failure must set host_fontconfig_failed: {fc_err}");
+
+        std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&gtk3, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Restore failure on GTK only vs recorded host fontconfig.
+        let mut fc_rec_env = ApplyEnv::under(&root.path().join("restore-host-fc"));
+        fc_rec_env.flatpak_apps = None;
+        let mut fc_only_cfg = mandara_config::ShellConfig::default();
+        fc_only_cfg.typography.sync.enabled = true;
+        fc_only_cfg.typography.sync.fontconfig = true;
+        reconcile_checked(&fc_only_cfg, &fc_rec_env, &FakeGs::default()).unwrap();
+        let fc_rec_conf_d = fc_rec_env.config.join("fontconfig/conf.d");
+        std::fs::set_permissions(&fc_rec_conf_d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        fc_only_cfg.typography.sync.enabled = false;
+        let restore_fc_err = reconcile_checked(&fc_only_cfg, &fc_rec_env, &FakeGs::default()).unwrap_err();
+        assert!(restore_fc_err.host_fontconfig_failed, "host fontconfig restore failure must set host_fontconfig_failed: {restore_fc_err}");
+        std::fs::set_permissions(&fc_rec_conf_d, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }

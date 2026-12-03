@@ -20,7 +20,7 @@ const SETTLE: Duration = Duration::from_millis(SETTLE_MS);
 struct Job {
     cfg: mandara_config::ShellConfig,
     /// When set, the worker sends the reconcile result to this caller.
-    reply: Option<SyncSender<Result<Report, String>>>,
+    reply: Option<SyncSender<Result<Report, font_sync::SyncError>>>,
 }
 
 /// Ordered work for the single `mandara-font-sync` worker.
@@ -91,7 +91,7 @@ fn format_silent_notice(notice: Option<&font_sync::FontconfigNotice>, in_home: b
                 (font_sync::FontconfigNeed::Apply, true) => "open Studio -> Typography to apply fontconfig with permission",
                 (font_sync::FontconfigNeed::Restore, true) => "open Studio -> Typography to remove Mandara's fontconfig drop-in with permission",
                 (font_sync::FontconfigNeed::Apply, false) => "config directory is outside your home folder, so Studio cannot elevate; adjust permissions there and sync again",
-                (font_sync::FontconfigNeed::Restore, false) => "config directory is outside your home folder, so Studio cannot elevate; remove or restore Mandara's drop-in manually",
+                (font_sync::FontconfigNeed::Restore, false) => "config directory is outside your home folder, so Studio cannot elevate; adjust permissions there and sync again to finish restoring",
             };
             Some((path.clone(), msg))
         }
@@ -117,7 +117,7 @@ fn worker_loop() {
         };
         for job in coalesce(jobs) {
             let env = ApplyEnv::current();
-            let result = font_sync::reconcile(&job.cfg, &env, &FontGsettingsCommand);
+            let result = font_sync::reconcile_checked(&job.cfg, &env, &FontGsettingsCommand);
             match job.reply {
                 Some(tx) => {
                     if result.is_ok() {
@@ -128,19 +128,19 @@ fn worker_loop() {
                 None => match result {
                     Ok(_) => clear_silent_error(),
                     Err(err) => {
-                        if should_log_silent_error(&err) {
-                            let notice = font_sync::fontconfig_action_needed(&job.cfg, &env);
+                        if should_log_silent_error(&err.message) {
+                            let notice = err.host_fontconfig_failed.then(|| font_sync::fontconfig_action_needed(&job.cfg, &env)).flatten();
                             let in_home = font_sync::config_dir_in_home(&env);
                             match format_silent_notice(notice.as_ref(), in_home) {
                                 Some((path, hint)) => {
                                     tracing::warn!(
-                                        error = %err,
+                                        error = %err.message,
                                         root_path = %path.display(),
                                         "system font sync: {} is owned by root; {hint}",
                                         path.display(),
                                     );
                                 }
-                                None => tracing::warn!(error = %err, "system font sync"),
+                                None => tracing::warn!(error = %err.message, "system font sync"),
                             }
                         }
                     }
@@ -179,10 +179,15 @@ pub fn reconcile_now(cfg: &mandara_config::ShellConfig) {
 
 /// Same worker queue as [`reconcile_now`], but waits for this job's result.
 pub fn reconcile_wait(cfg: mandara_config::ShellConfig) -> Result<Report, String> {
+    reconcile_wait_checked(cfg).map_err(|e| e.message)
+}
+
+/// Same as [`reconcile_wait`], surfacing whether the host Fontconfig drop-in failed.
+pub fn reconcile_wait_checked(cfg: mandara_config::ShellConfig) -> Result<Report, font_sync::SyncError> {
     let (tx, rx) = mpsc::sync_channel(1);
     enqueue(Job { cfg, reply: Some(tx) });
-    ensure_worker()?;
-    rx.recv().unwrap_or_else(|_| Err("system font sync worker stopped".into()))
+    ensure_worker().map_err(|message| font_sync::SyncError { message, host_fontconfig_failed: false })?;
+    rx.recv().unwrap_or_else(|_| Err(font_sync::SyncError { message: "system font sync worker stopped".into(), host_fontconfig_failed: false }))
 }
 
 /// Observe the config store and reconcile after typography / sync changes settle.

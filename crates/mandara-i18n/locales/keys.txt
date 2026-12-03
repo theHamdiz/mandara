@@ -2573,6 +2573,7 @@ Example track
 Exceptions
 Exchange rates
 Existing absolute folder for restored copies
+Existing custom fontconfig preserved
 Exists
 Exit node
 Exited
@@ -10605,7 +10606,7 @@ your default
 {path} is a development build; rebuild it from source (or pass --force-dev)
 {path} is made by Nix (Home Manager or NixOS) and is read-only: add this line to its Nix configuration, rebuild, and run `mandara setup` again: {line}
 {path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again.
-{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring.
+{path} is owned by root and your config directory is outside your home folder, so Studio cannot restore fontconfig automatically. Adjust permissions there and sync again to finish restoring.
 {path} is owned by root, so automatic font sync cannot write its drop-in there. Approve once to install Mandara's aliases in ~/.config/fontconfig/conf.d without touching your fonts.conf.
 {path} is owned by root, so automatic sync cannot remove Mandara's drop-in there. Approve once to remove it cleanly.
 {path} isn't a file
@@ -10613,6 +10614,7 @@ your default
 {path} isn't a folder
 {path} isn't writable; re-run `mandara install` to update it
 {path} wasn't made by the wallpaper generator
+{path} wasn't written by Mandara (or was edited manually), so Studio won't overwrite it automatically. Move or rename that file and sync again if you want Mandara to manage fontconfig.
 {path}: {error}
 {pct}% · {state}
 {pct}% · {state} · {profile}

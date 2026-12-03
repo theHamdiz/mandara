@@ -324,13 +324,16 @@ fn retained_shelf_output_plan_refreshes_on_resize_and_reopens_on_output_swap() {
         other => panic!("expected RefreshOutput, got {other:?}"),
     }
 
-    // Replaced wl_output (different DisplayId) or fallback monitor triggers Reopen.
+    // Replaced wl_output (different DisplayId) or fallback monitor triggers Reopen with clamped rect.
     assert_eq!(
         plan_retained_shelf_output(Some("DP-1"), d1, (1920.0, 1080.0), (100.0, 100.0, 320.0, 380.0), Some("DP-1".into()), d2, (1920.0, 1080.0)),
-        ShelfOutputPlan::Reopen
+        ShelfOutputPlan::Reopen { rect: (100.0, 100.0, 320.0, 380.0) }
     );
-    assert_eq!(
-        plan_retained_shelf_output(Some("DP-1"), d1, (1920.0, 1080.0), (100.0, 100.0, 320.0, 380.0), Some("HDMI-A-1".into()), d2, (1920.0, 1080.0)),
-        ShelfOutputPlan::Reopen
-    );
+    match plan_retained_shelf_output(Some("DP-1"), d1, (1920.0, 1080.0), (1500.0, 700.0, 320.0, 380.0), Some("HDMI-A-1".into()), d2, (1280.0, 720.0)) {
+        ShelfOutputPlan::Reopen { rect } => {
+            assert!(rect.0 + rect.2 <= 1280.0, "reopened rect x+w must fit smaller output: {rect:?}");
+            assert!(rect.1 + rect.3 <= 720.0, "reopened rect y+h must fit smaller output: {rect:?}");
+        }
+        other => panic!("expected Reopen, got {other:?}"),
+    }
 }

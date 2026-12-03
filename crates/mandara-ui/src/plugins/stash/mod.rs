@@ -466,7 +466,7 @@ fn can_open_on_outputs(outputs_known: Option<&[mandara_core::OutputGeometry]>) -
 enum ShelfOutputPlan {
     Keep,
     RefreshOutput { output: Option<String>, out: (f32, f32), rect: (f32, f32, f32, f32) },
-    Reopen,
+    Reopen { rect: (f32, f32, f32, f32) },
 }
 
 fn plan_retained_shelf_output(
@@ -478,11 +478,11 @@ fn plan_retained_shelf_output(
     resolved_display: Option<gpui::DisplayId>,
     resolved_out: (f32, f32),
 ) -> ShelfOutputPlan {
+    let rect = shelf::clamp_rect((shelf_rect.0, shelf_rect.1), (shelf_rect.2, shelf_rect.3), resolved_out);
     if resolved_output.as_deref() != win_output || resolved_display != win_display {
-        return ShelfOutputPlan::Reopen;
+        return ShelfOutputPlan::Reopen { rect };
     }
     if (resolved_out.0 - win_out.0).abs() > 0.5 || (resolved_out.1 - win_out.1).abs() > 0.5 {
-        let rect = shelf::clamp_rect((shelf_rect.0, shelf_rect.1), (shelf_rect.2, shelf_rect.3), resolved_out);
         return ShelfOutputPlan::RefreshOutput { output: resolved_output, out: resolved_out, rect };
     }
     ShelfOutputPlan::Keep
@@ -566,7 +566,14 @@ fn reconcile(cx: &mut App) {
         {
             match plan {
                 ShelfOutputPlan::Keep => {}
-                ShelfOutputPlan::Reopen => {
+                ShelfOutputPlan::Reopen { rect } => {
+                    if let Some(sh) = s.state.shelf_mut(id)
+                        && (sh.x, sh.y, sh.w, sh.h) != rect
+                    {
+                        (sh.x, sh.y, sh.w, sh.h) = rect;
+                        s.dirty = true;
+                        dirty_save = true;
+                    }
                     close.extend(s.windows.remove(&id));
                 }
                 ShelfOutputPlan::RefreshOutput { output, out, rect } => {

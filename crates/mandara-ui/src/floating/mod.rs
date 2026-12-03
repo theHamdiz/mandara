@@ -176,6 +176,20 @@ fn prune(cx: &mut App) {
     if gone.is_empty() {
         return;
     }
+    let pending_docks: Vec<(String, String, bool)> = f
+        .windows
+        .iter()
+        .filter(|w| gone.contains(&w.output))
+        .flat_map(|w| {
+            w.handle
+                .read(cx)
+                .ok()
+                .map(|v| v.pending_dock_handoffs())
+                .unwrap_or_default()
+                .into_iter()
+                .map(move |(id, pinned)| (id, w.output.clone(), pinned))
+        })
+        .collect();
     let f = cx.default_global::<Floating>();
     let mut closing = Vec::new();
     let mut kept = Vec::new();
@@ -196,6 +210,9 @@ fn prune(cx: &mut App) {
     }
     if let Some((_, h)) = bridge {
         let _ = h.update(cx, |_, window, _| window.remove_window());
+    }
+    for (id, output, pinned) in pending_docks {
+        docked(&id, &output, pinned, false, cx);
     }
     if live_changed {
         for (_, v) in shell_views(cx) {

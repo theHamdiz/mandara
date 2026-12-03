@@ -127,7 +127,7 @@ fn fontconfig_notice_copy(notice: &FontconfigNotice, in_home: bool) -> Option<(S
         (FontconfigAccess::OwnedByRoot { path }, FontconfigNeed::Restore) => Some((
             t("Fontconfig drop-in is owned by root").to_string(),
             tf(
-                "{path} is owned by root and your config directory is outside your home folder, so Studio cannot remove Mandara's drop-in automatically. Remove it manually to finish restoring.",
+                "{path} is owned by root and your config directory is outside your home folder, so Studio cannot restore fontconfig automatically. Adjust permissions there and sync again to finish restoring.",
                 &[("path", &path.display().to_string())],
             ),
             "",
@@ -142,6 +142,15 @@ fn fontconfig_notice_copy(notice: &FontconfigNotice, in_home: bool) -> Option<(S
         (FontconfigAccess::NotWritable { path, reason }, FontconfigNeed::Restore) => Some((
             t("Fontconfig drop-in isn't writable").to_string(),
             tf("Couldn't remove Mandara's fontconfig drop-in at {path} ({reason}).", &[("path", &path.display().to_string()), ("reason", reason)]),
+            "",
+            false,
+        )),
+        (FontconfigAccess::PreservedCustom { path }, _) => Some((
+            t("Existing custom fontconfig preserved").to_string(),
+            tf(
+                "{path} wasn't written by Mandara (or was edited manually), so Studio won't overwrite it automatically. Move or rename that file and sync again if you want Mandara to manage fontconfig.",
+                &[("path", &path.display().to_string())],
+            ),
             "",
             false,
         )),
@@ -496,6 +505,16 @@ mod tests {
         let (_, detail_out, key_out, can_out) = fontconfig_notice_copy(&notice, false).unwrap();
         assert!(!can_out && key_out.is_empty());
         assert!(detail_out.contains("outside your home"));
+
+        let restore_out = FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path: "/opt/cfg/fontconfig".into() }, need: FontconfigNeed::Restore };
+        let (_, restore_detail, restore_key, restore_can) = fontconfig_notice_copy(&restore_out, false).unwrap();
+        assert!(!restore_can && restore_key.is_empty());
+        assert!(restore_detail.contains("Adjust permissions") && !restore_detail.contains("Remove it manually"));
+
+        let custom = FontconfigNotice { access: FontconfigAccess::PreservedCustom { path: "/home/u/.config/fontconfig/conf.d/50-mandara-fonts.conf".into() }, need: FontconfigNeed::Apply };
+        let (_, custom_detail, custom_key, custom_can) = fontconfig_notice_copy(&custom, true).unwrap();
+        assert!(!custom_can && custom_key.is_empty());
+        assert!(custom_detail.contains("Move or rename"));
     }
 
     #[test]
