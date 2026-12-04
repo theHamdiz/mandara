@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The VPN switches in the Network panel now work instead of restarting the shell.
+
+### Fixed
+
+- **VPN switches no longer crash the shell.** Flipping a VPN's switch in the
+  bar's Network panel restarted Mandara before the VPN was touched, so it
+  never connected. The switch now connects or disconnects the VPN and shows
+  *Connecting…* on its row straight away.
+
 ## 0.46.0 — 2026-12-03
 
 Customize the lock screen with morphing password symbols, bring Steam games and non-MPRIS audio to every visualizer, and fix zero panel close-delay freezes, Esc closing the snipping tool, dock and desktop surfaces across monitor hotplug/DPMS, Arabic font syncing, Stash reliability, and Clipboard memory usage.
