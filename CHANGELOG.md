@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.46.1 — 2026-12-04
+
 The VPN switches in the Network panel now work instead of restarting the shell.
 
 ### Fixed
