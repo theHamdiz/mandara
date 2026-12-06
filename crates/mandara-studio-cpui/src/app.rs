@@ -8,7 +8,7 @@ use mandara_theme::MandaraPalette;
 use serde_json::Value;
 
 use crate::config_model::ConfigModel;
-use crate::preview::{NoopPreview, Preview};
+use crate::preview::{Preview, PreviewBackend};
 use crate::theme_bridge;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -38,7 +38,7 @@ pub struct StudioApp {
     /// Bumped by the benchmark so every frame rebuilds real content.
     pub tick: u32,
     pub config: ConfigModel,
-    pub preview: NoopPreview,
+    pub preview: PreviewBackend,
 }
 
 impl Default for StudioApp {
@@ -48,7 +48,7 @@ impl Default for StudioApp {
             palette: mandara_theme::engine::default_palette(false),
             tick: 0,
             config: ConfigModel::default(),
-            preview: NoopPreview,
+            preview: PreviewBackend::default(),
         }
     }
 }
@@ -111,7 +111,11 @@ impl App for StudioApp {
                     for (pointer, value) in changes {
                         let text = value.to_string();
                         match self.config.set(pointer, value) {
-                            Ok(()) => self.preview.setting(pointer, &text),
+                            Ok(()) => {
+                                if let Err(error) = self.preview.setting(pointer, &text) {
+                                    drop(ui.toast(format!("preview: {error}")));
+                                }
+                            }
                             Err(error) => drop(ui.toast(format!("{pointer}: {error}"))),
                         }
                     }

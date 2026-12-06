@@ -1472,6 +1472,7 @@ dependencies = [
  "mandara-config",
  "mandara-theme",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
