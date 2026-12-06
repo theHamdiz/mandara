@@ -23,9 +23,13 @@ CPUI port of Mandara Studio — first vertical slice (Route 3).
   session by accident. A test exercises the wire format against a scratch
   `UnixListener`.
 - All state is owned by the app (CPUI is immediate mode); no GPUI entities.
+- `i18n` bridges Mandara's 21 catalogs through `mandara_i18n::t`, and `bidi`
+  ports the `row`/`ltr_row`/`*_start` vocabulary. In RTL (Ar/Fa/Ur) the nav is
+  declared last so it lays out on the right; numbers and paths get LRI isolates.
+  A language switcher on Home changes both Mandara's language and CPUI's.
 - Offscreen test renders a full 800×600 frame with no compositor or GPU.
 
-`cargo test --all-targets` passes (12 unit tests + 1 offscreen test); Clippy
+`cargo test --all-targets` passes (17 unit tests + 1 offscreen test); Clippy
 with `-D warnings` is clean.
 
 ## Measurement (step 7 of the plan)
@@ -48,8 +52,8 @@ GPUI Studio in the demo sandbox; never measure against a real session.
 
 ## Not ported yet
 
-The remaining 32 Studio pages, plugin store and grants, translations and RTL,
-and the Studio-specific tests from the current repo. Those come in later slices.
+The remaining 32 Studio pages, plugin store and grants, and the Studio-specific
+tests from the current repo. Those come in later slices.
 
 The crate is standalone (`[workspace]` in its manifest) until it is merged into
 the parent workspace beside `mandara-effects`.

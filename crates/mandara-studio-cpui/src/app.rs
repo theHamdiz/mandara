@@ -1,14 +1,17 @@
-//! The Studio shell: navigation and the first config-backed page.
+//! The Studio shell: navigation, translation, RTL layout and the config pages.
 //!
 //! State is owned by this struct (CPUI is immediate mode), not in GPUI entities.
-//! The settings registry, plugin store and translations come with later slices.
+//! The plugin store and the remaining pages come with later slices.
 
 use cpui::{App, Ui};
 use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
+use mandara_i18n::Lang;
 use mandara_theme::MandaraPalette;
 use serde_json::Value;
 
+use crate::bidi;
 use crate::config_model::ConfigModel;
+use crate::i18n::{self, tx};
 use crate::preview::{Preview, PreviewBackend};
 use crate::theme_bridge;
 
@@ -56,87 +59,126 @@ impl Default for StudioApp {
 
 impl App for StudioApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        let rtl = i18n::rtl();
+        let _ = ui.set_language(i18n::tag());
         let mut page = self.page;
-        ui.row().gap(12).children(|ui| {
-            ui.column().w(180).gap(4).children(|ui| {
-                ui.heading("Mandara Studio");
-                for item in Page::ALL {
-                    ui.sidebar_item(&mut page, item, item.label());
-                }
-            });
-            ui.column().p(16).gap(8).children(|ui| match page {
-                Page::Home => {
-                    ui.title("Your desktop, your way");
-                    ui.text("Shell settings and live previews will be restored here.");
-                    ui.text("This window runs on CPUI; the shell may still be GPUI during migration.");
-                    ui.text(format_args!("Frame {}", self.tick));
-                }
-                Page::Bar => {
-                    ui.title("Bar");
-                    ui.text("Settings below are read from the real ShellConfig by JSON pointer.");
-                    let mut changes: Vec<(&'static str, Value)> = Vec::new();
-                    ui.form().children(|ui| {
-                        ui.field("Height").children(|ui| {
-                            let mut height = self.config.number("/bar/height").unwrap_or(36.0) as f32;
-                            if ui.slider(&mut height, 24.0..=72.0).changed() {
-                                changes.push(("/bar/height", Value::from(f64::from(height))));
-                            }
-                        });
-                        ui.field("Edge gap").children(|ui| {
-                            let mut gap = self.config.number("/bar/edge_gap").unwrap_or(6.0) as f32;
-                            if ui.slider(&mut gap, 0.0..=24.0).changed() {
-                                changes.push(("/bar/edge_gap", Value::from(f64::from(gap))));
-                            }
-                        });
-                        ui.field("Corner radius").children(|ui| {
-                            let mut radius = self.config.number("/bar/corner_radius").unwrap_or(12.0) as f32;
-                            if ui.slider(&mut radius, 0.0..=24.0).changed() {
-                                changes.push(("/bar/corner_radius", Value::from(f64::from(radius))));
-                            }
-                        });
-                        ui.field("Opacity").children(|ui| {
-                            let mut opacity = self.config.number("/bar/opacity").unwrap_or(1.0) as f32;
-                            if ui.slider(&mut opacity, 0.0..=1.0).changed() {
-                                changes.push(("/bar/opacity", Value::from(f64::from(opacity))));
-                            }
-                        });
-                        let mut seconds = self.config.boolean("/bar/show_seconds").unwrap_or(false);
-                        if ui.switch(&mut seconds, "Show seconds").changed() {
-                            changes.push(("/bar/show_seconds", Value::Bool(seconds)));
-                        }
-                        let mut over = self.config.boolean("/bar/over_fullscreen").unwrap_or(false);
-                        if ui.switch(&mut over, "Keep bar above fullscreen").changed() {
-                            changes.push(("/bar/over_fullscreen", Value::Bool(over)));
-                        }
-                    });
-                    for (pointer, value) in changes {
-                        let text = value.to_string();
-                        match self.config.set(pointer, value) {
-                            Ok(()) => {
-                                if let Err(error) = self.preview.setting(pointer, &text) {
-                                    drop(ui.toast(format!("preview: {error}")));
-                                }
-                            }
-                            Err(error) => drop(ui.toast(format!("{pointer}: {error}"))),
-                        }
-                    }
-                }
-                Page::Themes => {
-                    ui.title("Themes");
-                    ui.text(format_args!("Palette: {}", self.palette.name));
-                    swatch(ui, "Primary", self.palette.primary);
-                    swatch(ui, "Surface", self.palette.surface_container);
-                    swatch(ui, "On surface", self.palette.on_surface);
-                    swatch(ui, "Accent", self.palette.primary_glow);
-                }
-                Page::Plugins => {
-                    ui.title("Plugins");
-                    ui.text("The plugin store and grants pages come with the registry port.");
-                }
-            });
+
+        ui.container(bidi::row_style(rtl).gap(crate::tokens::spacing::MD)).children(|ui| {
+            // In RTL the navigation is declared last, so it lays out on the right.
+            if rtl {
+                content(ui, &mut self.config, &mut self.preview, &self.palette, self.tick, page, rtl);
+                nav(ui, &mut page, rtl);
+            } else {
+                nav(ui, &mut page, rtl);
+                content(ui, &mut self.config, &mut self.preview, &self.palette, self.tick, page, rtl);
+            }
         });
         self.page = page;
     }
+}
+
+fn nav(ui: &mut Ui<'_>, page: &mut Page, rtl: bool) {
+    ui.column().w(180).gap(4).children(|ui| {
+        ui.heading(tx("Mandara Studio"));
+        for item in Page::ALL {
+            ui.sidebar_item(page, item, tx(item.label()));
+        }
+        ui.text(bidi::ltr_isolate("21 languages", rtl)).muted();
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn content(
+    ui: &mut Ui<'_>,
+    config: &mut ConfigModel,
+    preview: &mut PreviewBackend,
+    palette: &MandaraPalette,
+    tick: u32,
+    page: Page,
+    rtl: bool,
+) {
+    ui.column().p(crate::tokens::spacing::LG).gap(8).children(|ui| match page {
+        Page::Home => {
+            ui.title(tx("Your desktop, your way"));
+            ui.text(tx("Shell settings and live previews will be restored here."));
+            ui.text(tx("This window runs on CPUI; the shell may still be GPUI during migration."));
+            ui.text(bidi::ltr_isolate(&format!("Frame {tick}"), rtl));
+            let mut language = i18n::current();
+            let options = [
+                (Lang::En, "English"),
+                (Lang::Ar, "العربية"),
+                (Lang::Fa, "فارسی"),
+                (Lang::Ur, "اردو"),
+                (Lang::Zh, "中文"),
+            ];
+            if ui.select(&mut language, &options).changed() {
+                i18n::select(language);
+                let _ = ui.set_language(i18n::tag());
+            }
+        }
+        Page::Bar => {
+            ui.title(tx("Bar"));
+            ui.text(tx("Settings below are read from the real ShellConfig by JSON pointer."));
+            let mut changes: Vec<(&'static str, Value)> = Vec::new();
+            ui.form().children(|ui| {
+                ui.field(tx("Height")).children(|ui| {
+                    let mut height = config.number("/bar/height").unwrap_or(36.0) as f32;
+                    if ui.slider(&mut height, 24.0..=72.0).changed() {
+                        changes.push(("/bar/height", Value::from(f64::from(height))));
+                    }
+                });
+                ui.field(tx("Edge gap")).children(|ui| {
+                    let mut gap = config.number("/bar/edge_gap").unwrap_or(6.0) as f32;
+                    if ui.slider(&mut gap, 0.0..=24.0).changed() {
+                        changes.push(("/bar/edge_gap", Value::from(f64::from(gap))));
+                    }
+                });
+                ui.field(tx("Corner radius")).children(|ui| {
+                    let mut radius = config.number("/bar/corner_radius").unwrap_or(12.0) as f32;
+                    if ui.slider(&mut radius, 0.0..=24.0).changed() {
+                        changes.push(("/bar/corner_radius", Value::from(f64::from(radius))));
+                    }
+                });
+                ui.field(tx("Opacity")).children(|ui| {
+                    let mut opacity = config.number("/bar/opacity").unwrap_or(1.0) as f32;
+                    if ui.slider(&mut opacity, 0.0..=1.0).changed() {
+                        changes.push(("/bar/opacity", Value::from(f64::from(opacity))));
+                    }
+                });
+                let mut seconds = config.boolean("/bar/show_seconds").unwrap_or(false);
+                if ui.switch(&mut seconds, tx("Show seconds")).changed() {
+                    changes.push(("/bar/show_seconds", Value::Bool(seconds)));
+                }
+                let mut over = config.boolean("/bar/over_fullscreen").unwrap_or(false);
+                if ui.switch(&mut over, tx("Keep bar above fullscreen")).changed() {
+                    changes.push(("/bar/over_fullscreen", Value::Bool(over)));
+                }
+            });
+            for (pointer, value) in changes {
+                let text = value.to_string();
+                match config.set(pointer, value) {
+                    Ok(()) => {
+                        if let Err(error) = preview.setting(pointer, &text) {
+                            drop(ui.toast(format!("preview: {error}")));
+                        }
+                    }
+                    Err(error) => drop(ui.toast(format!("{pointer}: {error}"))),
+                }
+            }
+        }
+        Page::Themes => {
+            ui.title(tx("Themes"));
+            ui.text(bidi::ltr_isolate(&format!("Palette: {}", palette.name), rtl));
+            swatch(ui, tx("Primary"), palette.primary);
+            swatch(ui, tx("Surface"), palette.surface_container);
+            swatch(ui, tx("On surface"), palette.on_surface);
+            swatch(ui, tx("Accent"), palette.primary_glow);
+        }
+        Page::Plugins => {
+            ui.title(tx("Plugins"));
+            ui.text(tx("The plugin store and grants pages come with the registry port."));
+        }
+    });
 }
 
 fn swatch(ui: &mut Ui<'_>, label: &str, color: mandara_theme::Color) {

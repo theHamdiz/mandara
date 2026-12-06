@@ -5,7 +5,9 @@
 //! are [`preview::Preview`] and [`theme_bridge`].
 
 pub mod app;
+pub mod bidi;
 pub mod config_model;
+pub mod i18n;
 pub mod preview;
 pub mod theme_bridge;
 pub mod tokens;
