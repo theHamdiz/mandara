@@ -3,7 +3,8 @@
 //! State is owned by this struct (CPUI is immediate mode), not in GPUI entities.
 //! The settings registry, plugin store and translations come with later slices.
 
-use cpui::{App, Rect, Ui};
+use cpui::{App, Ui};
+use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
 use mandara_theme::MandaraPalette;
 use serde_json::Value;
 
@@ -141,7 +142,19 @@ impl App for StudioApp {
 fn swatch(ui: &mut Ui<'_>, label: &str, color: mandara_theme::Color) {
     ui.text(label);
     ui.canvas(220, 24).paint(|p| {
-        p.rounded(Rect::new(0.0, 0.0, 220.0, 24.0), 6.0, theme_bridge::color(color));
+        let mut paint = CpuiPaint(p);
+        let tint = Rgba::from_cpui(theme_bridge::color(color));
+        CpuEffects.glass(
+            &mut paint,
+            FxRect::new(0.0, 0.0, 220.0, 24.0),
+            Glass {
+                radius: crate::tokens::spacing::SM,
+                tint,
+                rim_width: 1.0,
+                rim: Rgba::hex(0xffffff).alpha(0.5),
+                shadow: Shadow::default(),
+            },
+        );
     });
 }
 
