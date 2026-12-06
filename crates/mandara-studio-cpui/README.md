@@ -13,7 +13,10 @@ CPUI port of Mandara Studio — first vertical slice (Route 3).
   by JSON pointer and written back through the same serialise → edit →
   deserialise path as `mandara msg config set`. Changes reach the `Preview`
   seam for live IPC.
-- A palette gallery drawn with CPUI `Ui::canvas`.
+- A palette gallery drawn with CPUI `Ui::canvas`, using `CpuEffects.glass`
+  through the backend-neutral `EffectsBackend` for the tint and specular rim.
+- `tokens.rs` carries Mandara's named spacing/text scale; `theme_bridge::themes_with`
+  applies the config's `typography.scale` and `bar.corner_radius` to CPUI's theme.
 - `IpcPreview`: opt-in via `MANDARA_STUDIO_IPC=1`, sends the exact shell wire
   format `{"args":["config","set",...]}` to `$XDG_RUNTIME_DIR/mandara.sock`.
   Without the env var Studio uses `NoopPreview`, so it never changes a real

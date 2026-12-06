@@ -5,7 +5,10 @@
 //! ratchet is ported with the rest of Studio.
 
 use cpui::{Color, Theme};
+use mandara_config::ShellConfig;
 use mandara_theme::{MandaraPalette, color::Color as MandaraColor, engine::default_palette};
+
+use crate::tokens::spacing;
 
 /// Converts one Mandara OKLCH colour to CPUI's sRGB components.
 pub fn color(color: MandaraColor) -> Color {
@@ -61,6 +64,15 @@ pub fn themes() -> (Theme, Theme) {
     (theme(&default_palette(false)), theme(&default_palette(true)))
 }
 
+/// Applies Mandara's text scale and bar corner radius to the token bridge.
+pub fn themes_with(config: &ShellConfig) -> (Theme, Theme) {
+    let scale = if config.typography.scale.is_finite() { config.typography.scale.clamp(0.7, 2.0) } else { crate::tokens::FALLBACK_SCALE };
+    let radius = config.bar.corner_radius.clamp(0.0, spacing::XXL);
+    let body = Theme::light().font_size * scale;
+    let apply = |tokens: Theme| tokens.with_font_size(body).with_radius(radius);
+    (apply(theme(&default_palette(false))), apply(theme(&default_palette(true))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,5 +94,15 @@ mod tests {
         assert!(!light.is_dark());
         assert!(dark.is_dark());
         assert_ne!(light.background, dark.background);
+    }
+
+    #[test]
+    fn config_tokens_drive_size_and_radius() {
+        let mut config = ShellConfig::default();
+        config.typography.scale = 1.5;
+        config.bar.corner_radius = spacing::LG;
+        let (light, _) = themes_with(&config);
+        assert_eq!(light.radius, spacing::LG);
+        assert!(light.font_size > Theme::light().font_size);
     }
 }

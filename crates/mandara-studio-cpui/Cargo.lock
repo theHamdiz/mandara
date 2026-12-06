@@ -1447,6 +1447,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mandara-effects"
+version = "0.1.0"
+dependencies = [
+ "cpui",
+]
+
+[[package]]
 name = "mandara-i18n"
 version = "0.41.0"
 dependencies = [
@@ -1470,6 +1477,7 @@ version = "0.1.0"
 dependencies = [
  "cpui",
  "mandara-config",
+ "mandara-effects",
  "mandara-theme",
  "serde_json",
  "tempfile",

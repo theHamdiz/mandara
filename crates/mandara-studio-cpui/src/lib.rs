@@ -8,5 +8,6 @@ pub mod app;
 pub mod config_model;
 pub mod preview;
 pub mod theme_bridge;
+pub mod tokens;
 
 pub use app::{Page, StudioApp};
