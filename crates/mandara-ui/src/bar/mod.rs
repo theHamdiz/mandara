@@ -1,16 +1,19 @@
 //! Bar geometry shared by the shell host.
 
-pub mod layout;
-pub mod items;
 pub mod autohide;
-pub mod gaps;
-pub mod side;
 pub mod badge;
+pub mod gaps;
+pub mod items;
+pub mod layout;
 pub(crate) mod scrim;
+pub mod side;
 
 use std::cell::Cell;
 
-use gpui::{AnyElement, App, Bounds, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Window};
+use gpui::{
+    AnyElement, App, Bounds, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
+    Pixels, Window,
+};
 
 thread_local! {
     /// The axis of the bar whose item or panel is being laid out right now
@@ -25,7 +28,14 @@ thread_local! {
 /// vertical tag strip, icons over values). Content wider than the side bar
 /// is hidden by the shell. Outside a bar item it follows the bar's edge.
 pub fn vertical(cx: &App) -> bool {
-    AXIS.with(Cell::get).unwrap_or_else(|| crate::state::config(cx).read(cx).get().bar.position.is_vertical())
+    AXIS.with(Cell::get).unwrap_or_else(|| {
+        crate::state::config(cx)
+            .read(cx)
+            .get()
+            .bar()
+            .position
+            .is_vertical()
+    })
 }
 
 /// Runs `f` with [`vertical`] answering `axis`.
@@ -46,7 +56,10 @@ pub struct Oriented {
 
 /// `child` drawn for a side bar (`vertical`) or a top / bottom one.
 pub fn oriented(vertical: bool, child: impl IntoElement) -> Oriented {
-    Oriented { vertical, child: child.into_any_element() }
+    Oriented {
+        vertical,
+        child: child.into_any_element(),
+    }
 }
 
 impl IntoElement for Oriented {
@@ -69,19 +82,45 @@ impl gpui::Element for Oriented {
         None
     }
 
-    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
         // Uncached views render here.
-        (with_axis(self.vertical, || self.child.request_layout(window, cx)), ())
+        (
+            with_axis(self.vertical, || self.child.request_layout(window, cx)),
+            (),
+        )
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         // Cached views re-render here.
         with_axis(self.vertical, || {
             self.child.prepaint(window, cx);
         });
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         with_axis(self.vertical, || self.child.paint(window, cx));
     }
 }
@@ -96,7 +135,11 @@ mod tests {
         with_axis(true, || {
             assert_eq!(AXIS.with(Cell::get), Some(true));
             with_axis(false, || assert_eq!(AXIS.with(Cell::get), Some(false)));
-            assert_eq!(AXIS.with(Cell::get), Some(true), "an inner item restores the outer axis");
+            assert_eq!(
+                AXIS.with(Cell::get),
+                Some(true),
+                "an inner item restores the outer axis"
+            );
         });
         assert_eq!(AXIS.with(Cell::get), None);
     }

@@ -76,7 +76,15 @@ fn settings(cx: &App) -> ScreenshotSettings {
 /// Starts the tool: capture now (`secs` 0) or after a countdown. A `job`
 /// replaces the overlay; `reply` hears when the overlay opens (or that the
 /// capture was cancelled).
-pub(crate) fn begin(mode: SnipMode, record: bool, preselect: Preselect, secs: u64, job: Option<Job>, reply: Option<Sender<Result<String, String>>>, cx: &mut App) {
+pub(crate) fn begin(
+    mode: SnipMode,
+    record: bool,
+    preselect: Preselect,
+    secs: u64,
+    job: Option<Job>,
+    reply: Option<Sender<Result<String, String>>>,
+    cx: &mut App,
+) {
     let stale = {
         let s = cx.default_global::<Session>();
         s.mode = mode;
@@ -98,7 +106,8 @@ pub(super) fn send(input: Input, cx: &mut App) {
 
 /// The mode the tool resumes with.
 pub(super) fn mode(cx: &App) -> SnipMode {
-    cx.try_global::<Session>().map_or(SnipMode::Region, |s| s.mode)
+    cx.try_global::<Session>()
+        .map_or(SnipMode::Region, |s| s.mode)
 }
 
 pub(super) fn set_mode(mode: SnipMode, cx: &mut App) {
@@ -124,7 +133,11 @@ pub(super) fn flip_position(cx: &mut App) -> ToolbarPosition {
     let next = settings(cx).flipped_position();
     let value = toml::Value::try_from(next).unwrap_or_else(|_| toml::Value::String("top".into()));
     crate::state::update_config(cx, |c| {
-        c.plugins.settings.entry(crate::plugins::screenshot::ID.to_string()).or_default().insert("toolbar_position".into(), value);
+        c.plugins
+            .settings
+            .entry(crate::plugins::screenshot::ID.to_string())
+            .or_default()
+            .insert("toolbar_position".into(), value);
     });
     cx.defer(|cx| {
         let old = {
@@ -143,7 +156,8 @@ pub(super) fn flip_position(cx: &mut App) -> ToolbarPosition {
 }
 
 fn current(generation: u64, stage: Stage, cx: &App) -> bool {
-    cx.try_global::<Session>().is_some_and(|s| s.generation == generation && s.stage == stage)
+    cx.try_global::<Session>()
+        .is_some_and(|s| s.generation == generation && s.stage == stage)
 }
 
 fn apply(input: Input, cx: &mut App) {
@@ -161,9 +175,21 @@ fn apply(input: Input, cx: &mut App) {
     s.stage = to;
     let generation = s.generation;
     // Surfaces the new stage doesn't show go away.
-    let snip = if to == Stage::Snipping { None } else { s.snip.take() };
-    let dock = if to == Stage::Idle { None } else { s.dock.take() };
-    let countdown = if matches!(to, Stage::Countdown { .. }) { None } else { s.countdown.take() };
+    let snip = if to == Stage::Snipping {
+        None
+    } else {
+        s.snip.take()
+    };
+    let dock = if to == Stage::Idle {
+        None
+    } else {
+        s.dock.take()
+    };
+    let countdown = if matches!(to, Stage::Countdown { .. }) {
+        None
+    } else {
+        s.countdown.take()
+    };
     // A pending command reply or job only lives until the tool settles.
     let reply = if matches!(to, Stage::Closed | Stage::Idle) {
         s.job = None;
@@ -178,7 +204,11 @@ fn apply(input: Input, cx: &mut App) {
             cx.notify();
         });
     }
-    for h in dock.map(|h| h.into()).into_iter().chain(countdown.map(|h| h.into())) {
+    for h in dock
+        .map(|h| h.into())
+        .into_iter()
+        .chain(countdown.map(|h| h.into()))
+    {
         let h: gpui::AnyWindowHandle = h;
         let _ = h.update(cx, |_, window, _| window.remove_window());
     }
@@ -221,7 +251,11 @@ fn tick(generation: u64, cx: &mut App) {
         loop {
             cx.background_executor().timer(TICK).await;
             let more = cx.update(|cx| {
-                let counting = |cx: &App| cx.try_global::<Session>().is_some_and(|s| s.generation == generation && matches!(s.stage, Stage::Countdown { .. }));
+                let counting = |cx: &App| {
+                    cx.try_global::<Session>().is_some_and(|s| {
+                        s.generation == generation && matches!(s.stage, Stage::Countdown { .. })
+                    })
+                };
                 if !counting(cx) {
                     return false;
                 }
@@ -266,10 +300,15 @@ fn capture(generation: u64, settle: Duration, cx: &mut App) {
             return;
         }
         let task = cx.background_executor().spawn(async move {
-            let captures = mandara_plugins::guard("screen capture", || mandara_services::screencopy::capture_all_with(cursor).map_err(|e| format!("{e:#}")))
-                .unwrap_or_else(|| Err(t("internal error while capturing (logged)").into()))?;
-            let mut capture = focus.take(captures).ok_or_else(|| t("no outputs to capture").to_string())?;
-            let frozen = crate::capture_pixels::freeze(&mut capture).ok_or_else(|| t("the compositor returned an unexpected frame size").to_string())?;
+            let captures = mandara_plugins::guard("screen capture", || {
+                mandara_services::screencopy::capture_all_with(cursor).map_err(|e| format!("{e:#}"))
+            })
+            .unwrap_or_else(|| Err(t("internal error while capturing (logged)").into()))?;
+            let mut capture = focus
+                .take(captures)
+                .ok_or_else(|| t("no outputs to capture").to_string())?;
+            let frozen = crate::capture_pixels::freeze(&mut capture)
+                .ok_or_else(|| t("the compositor returned an unexpected frame size").to_string())?;
             Ok::<_, String>((capture, frozen))
         });
         let captures = task.await;
@@ -283,7 +322,12 @@ fn capture(generation: u64, settle: Duration, cx: &mut App) {
             };
             let (capture, frozen) = match captures {
                 Ok(c) => c,
-                Err(err) => return fail(tf("could not capture the screen: {error}", &[("error", &err)]), cx),
+                Err(err) => {
+                    return fail(
+                        tf("could not capture the screen: {error}", &[("error", &err)]),
+                        cx,
+                    );
+                }
             };
             open_overlay(capture, frozen, cx);
         });
@@ -292,13 +336,23 @@ fn capture(generation: u64, settle: Duration, cx: &mut App) {
 }
 
 /// Bind frozen pixels to their source display and acknowledge the session only after the overlay opens.
-fn open_overlay(capture: mandara_services::screencopy::Capture, frozen: std::sync::Arc<gpui::RenderImage>, cx: &mut App) {
+fn open_overlay(
+    capture: mandara_services::screencopy::Capture,
+    frozen: std::sync::Arc<gpui::RenderImage>,
+    cx: &mut App,
+) {
     let (mode, record, preselect) = {
         let s = cx.default_global::<Session>();
-        (s.mode, s.record, std::mem::replace(&mut s.preselect, Preselect::None))
+        (
+            s.mode,
+            s.record,
+            std::mem::replace(&mut s.preselect, Preselect::None),
+        )
     };
     let spec = crate::capture_output::overlay(&capture, cx);
-    match cx.open_window(spec.window_options(), move |window, cx| cx.new(|cx| SnipView::new(capture, frozen, mode, record, preselect, window, cx))) {
+    match cx.open_window(spec.window_options(), move |window, cx| {
+        cx.new(|cx| SnipView::new(capture, frozen, mode, record, preselect, window, cx))
+    }) {
         Ok(handle) => {
             let reply = {
                 let s = cx.default_global::<Session>();
@@ -318,13 +372,22 @@ fn open_overlay(capture: mandara_services::screencopy::Capture, frozen: std::syn
 }
 
 /// The toolbar's anchor and the surface margin for a compact snip surface.
-fn edge_spec(bottom: bool, surface: gpui::Size<gpui::Pixels>, keyboard: KeyboardInteractivity) -> LayerSurfaceSpec {
-    let mut spec = LayerSurfaceSpec::overlay(SurfaceRole::Osd, surface, None).with_keyboard(keyboard);
+fn edge_spec(
+    bottom: bool,
+    surface: gpui::Size<gpui::Pixels>,
+    keyboard: KeyboardInteractivity,
+) -> LayerSurfaceSpec {
+    let mut spec =
+        LayerSurfaceSpec::overlay(SurfaceRole::Osd, surface, None).with_keyboard(keyboard);
     spec.anchor = if bottom { Anchor::BOTTOM } else { Anchor::TOP };
     // Below the bar (its exclusive zone), not over it.
     spec.exclusive_zone = Some(px(0.0));
     let gap = px(super::dock::geo::EDGE_GAP);
-    spec.margin = if bottom { (px(0.0), px(0.0), gap, px(0.0)) } else { (gap, px(0.0), px(0.0), px(0.0)) };
+    spec.margin = if bottom {
+        (px(0.0), px(0.0), gap, px(0.0))
+    } else {
+        (gap, px(0.0), px(0.0), px(0.0))
+    };
     spec
 }
 
@@ -335,7 +398,9 @@ fn open_dock(cx: &mut App) {
     // On demand: Esc and the shortcuts work once it is clicked, and
     // nothing is grabbed from the desktop.
     let spec = edge_spec(bottom, surface, KeyboardInteractivity::OnDemand);
-    match cx.open_window(spec.window_options(), move |window, cx| cx.new(|cx| DockView::new(shot, surface, window, cx))) {
+    match cx.open_window(spec.window_options(), move |window, cx| {
+        cx.new(|cx| DockView::new(shot, surface, window, cx))
+    }) {
         Ok(h) => cx.default_global::<Session>().dock = Some(h),
         Err(e) => {
             tracing::error!("snip toolbar: {e:#}");
@@ -348,15 +413,30 @@ fn open_countdown(left: u32, cx: &mut App) {
     let shot = settings(cx);
     // In the corner away from the bar (reading end), clear of the panels
     // being opened and of the app dock.
-    let top = crate::state::config(cx).read(cx).get().bar.position == mandara_config::BarPosition::Bottom;
-    let mut spec = edge_spec(!top, CountdownView::surface_size(&shot), KeyboardInteractivity::Exclusive);
-    let side = if crate::bidi::rtl() { Anchor::LEFT } else { Anchor::RIGHT };
+    let top = crate::state::config(cx).read(cx).get().bar().position
+        == mandara_config::BarPosition::Bottom;
+    let mut spec = edge_spec(
+        !top,
+        CountdownView::surface_size(&shot),
+        KeyboardInteractivity::Exclusive,
+    );
+    let side = if crate::bidi::rtl() {
+        Anchor::LEFT
+    } else {
+        Anchor::RIGHT
+    };
     spec.anchor |= side;
     let gap = px(super::dock::geo::EDGE_GAP);
-    spec.margin = if top { (gap, gap, px(0.0), gap) } else { (px(0.0), gap, gap, gap) };
+    spec.margin = if top {
+        (gap, gap, px(0.0), gap)
+    } else {
+        (px(0.0), gap, gap, gap)
+    };
     // Exclusive keyboard so Esc cancels; the pointer passes through to the
     // bar and its panels (empty input region).
-    match cx.open_window(spec.window_options(), move |window, cx| cx.new(|cx| CountdownView::new(left, shot, window, cx))) {
+    match cx.open_window(spec.window_options(), move |window, cx| {
+        cx.new(|cx| CountdownView::new(left, shot, window, cx))
+    }) {
         Ok(h) => cx.default_global::<Session>().countdown = Some(h),
         Err(e) => {
             // Count down without the pill rather than not at all.

@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### New
+
+- **As many bars as you need.** Studio → Bars now has a bar manager: add a
+  bar, name it, put it on any edge, give it its own style, size and widgets,
+  reorder it, duplicate it, or switch it off without deleting it. Bars on the
+  same edge stack; bars on different edges tile without overlapping. The
+  first bar is the primary one the launcher and `/bar` settings use, and
+  Looks keep changing only that bar. Existing configurations are moved over
+  automatically, and `/bar/…` keeps working as an alias for the primary.
+
 ## 0.46.1 — 2026-12-04
 
 The VPN switches in the Network panel now work instead of restarting the shell.

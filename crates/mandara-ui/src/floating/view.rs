@@ -23,8 +23,10 @@ use std::time::Instant;
 use crate::bidi::Bidi as _;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, FocusHandle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    Render, SharedString, Size, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, FocusHandle, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    Render, SharedString, Size, StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use mandara_config::{BarPosition, ShellConfig};
 use mandara_core::{FrameClock, InputMaskRegistry, SpringConfig, SpringValue, ToGpui};
@@ -146,14 +148,21 @@ pub struct FloatingView {
 }
 
 fn chrome(cfg: &ShellConfig) -> Chrome {
-    Chrome { pad: cfg.panels.padding_for(false), strip: STRIP_PX, margin: EDGE_MARGIN_PX }
+    Chrome {
+        pad: cfg.panels.padding_for(false),
+        strip: STRIP_PX,
+        margin: EDGE_MARGIN_PX,
+    }
 }
 
 /// `b` shrunk by `k` (a share of its size) about its centre.
 fn shrink(b: Bounds<Pixels>, k: f32) -> Bounds<Pixels> {
     let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
     let (dx, dy) = (w * k / 2.0, h * k / 2.0);
-    Bounds { origin: point(b.origin.x + px(dx), b.origin.y + px(dy)), size: gpui::size(px(w - 2.0 * dx), px(h - 2.0 * dy)) }
+    Bounds {
+        origin: point(b.origin.x + px(dx), b.origin.y + px(dy)),
+        size: gpui::size(px(w - 2.0 * dx), px(h - 2.0 * dy)),
+    }
 }
 
 fn bounds_at((x, y): (f32, f32), (w, h): (f32, f32)) -> Bounds<Pixels> {
@@ -168,7 +177,8 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 impl FloatingView {
     pub fn new(output: String, surface: (f32, f32), cx: &mut Context<Self>) -> Self {
         cx.observe(&config(cx), |_, _, cx| cx.notify()).detach();
-        cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()).detach();
+        cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify())
+            .detach();
         Self {
             output,
             surface,
@@ -185,43 +195,85 @@ impl FloatingView {
         self.cards.is_empty()
     }
 
-    pub(crate) fn capture_panel(&mut self, id: &str, cx: &mut Context<Self>) -> Result<async_channel::Receiver<Result<String, String>>, String> {
-        let card = self.cards.iter().find(|card| card.id == id && card.leaving.is_none()).ok_or_else(|| t("The panel is not visible").to_string())?;
-        let state = card.capture.as_ref().ok_or_else(|| t("The panel is not visible").to_string())?.state.clone();
+    pub(crate) fn capture_panel(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<async_channel::Receiver<Result<String, String>>, String> {
+        let card = self
+            .cards
+            .iter()
+            .find(|card| card.id == id && card.leaving.is_none())
+            .ok_or_else(|| t("The panel is not visible").to_string())?;
+        let state = card
+            .capture
+            .as_ref()
+            .ok_or_else(|| t("The panel is not visible").to_string())?
+            .state
+            .clone();
         crate::panel_capture::start(&state, card.bounds.value(), self.surface, cx)
     }
 
     /// Where cards may go: the output less the bar's band.
     fn area(&self, cfg: &ShellConfig) -> crate::dismiss::Rect {
-        let zone = crate::shell::ExclusionView::zone_for(cfg.bar.position, cfg, &self.output);
-        geom::usable_area(self.surface, cfg.bar.position, zone)
+        let zone = crate::shell::ExclusionView::zone_for(cfg.bar().position, cfg, &self.output);
+        geom::usable_area(self.surface, cfg.bar().position, zone)
     }
 
     fn card(&self, id: &str) -> Option<&Card> {
-        self.cards.iter().find(|c| c.id == id && !matches!(c.leaving, Some(Leaving::Handed(_))))
+        self.cards
+            .iter()
+            .find(|c| c.id == id && !matches!(c.leaving, Some(Leaving::Handed(_))))
     }
 
     fn card_mut(&mut self, id: &str) -> Option<&mut Card> {
-        self.cards.iter_mut().find(|c| c.id == id && c.leaving.is_none())
+        self.cards
+            .iter_mut()
+            .find(|c| c.id == id && c.leaving.is_none())
     }
 
     /// Builds `id`'s instance on this surface and floats its panel.
     /// Returns its resting top-left.
-    pub fn add_card(&mut self, id: &str, generation: u64, build: &BuildFn, place: Placement, window: &mut Window, cx: &mut Context<Self>) -> Result<(f32, f32), String> {
+    pub fn add_card(
+        &mut self,
+        id: &str,
+        generation: u64,
+        build: &BuildFn,
+        place: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(f32, f32), String> {
         // A card still leaving under this id is replaced at once.
         self.cards.retain(|c| c.id != id);
         let panel_cx = PanelCx::for_monitor(&self.output);
         let pcx = panel_cx.clone();
-        let instance = mandara_plugins::guard(&format!("plugin `{id}` floating panel"), || build(window, cx, pcx)).ok_or_else(|| tf("{plugin} failed to start", &[("plugin", &id)]))?;
-        let spec = instance.panel.ok_or_else(|| tf("{plugin} has no panel", &[("plugin", &id)]))?;
+        let instance = mandara_plugins::guard(&format!("plugin `{id}` floating panel"), || {
+            build(window, cx, pcx)
+        })
+        .ok_or_else(|| tf("{plugin} failed to start", &[("plugin", &id)]))?;
+        let spec = instance
+            .panel
+            .ok_or_else(|| tf("{plugin} has no panel", &[("plugin", &id)]))?;
         let cfg = config(cx).read(cx).snapshot();
         let (area, chrome) = (self.area(&cfg), chrome(&cfg));
         let want = spec.size.get();
-        let content = geom::content_size((f32::from(want.width), f32::from(want.height)), cfg.panels.width_scale(), area, chrome);
+        let content = geom::content_size(
+            (f32::from(want.width), f32::from(want.height)),
+            cfg.panels.width_scale(),
+            area,
+            chrome,
+        );
         let size = geom::card_size(content, chrome);
         let origin = match place.at {
             Some(at) => geom::clamp_origin(at, size, area, EDGE_MARGIN_PX),
-            None => geom::float_origin(place.anchor, size, cfg.bar.position, area, EDGE_MARGIN_PX, LIFT_PX),
+            None => geom::float_origin(
+                place.anchor,
+                size,
+                cfg.bar().position,
+                area,
+                EDGE_MARGIN_PX,
+                LIFT_PX,
+            ),
         };
         let target = bounds_at(origin, size);
         let (start, shown) = place.from.unwrap_or((shrink(target, APPEAR_SHRINK), false));
@@ -252,11 +304,19 @@ impl FloatingView {
     }
 
     /// Moves `id`'s card to `at` (clamped); returns where it went.
-    pub fn move_card(&mut self, id: &str, at: (f32, f32), cx: &mut Context<Self>) -> Option<(f32, f32)> {
+    pub fn move_card(
+        &mut self,
+        id: &str,
+        at: (f32, f32),
+        cx: &mut Context<Self>,
+    ) -> Option<(f32, f32)> {
         let cfg = config(cx).read(cx).snapshot();
         let area = self.area(&cfg);
         let card = self.card_mut(id)?;
-        let size = (f32::from(card.bounds.target().size.width), f32::from(card.bounds.target().size.height));
+        let size = (
+            f32::from(card.bounds.target().size.width),
+            f32::from(card.bounds.target().size.height),
+        );
         card.origin = geom::clamp_origin(at, size, area, EDGE_MARGIN_PX);
         card.bounds.set_target(bounds_at(card.origin, size));
         let origin = card.origin;
@@ -266,7 +326,13 @@ impl FloatingView {
 
     /// Brings `id`'s card to the front with a little pop.
     pub fn raise(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(i) = self.cards.iter().position(|c| c.id == id && c.leaving.is_none()) else { return };
+        let Some(i) = self
+            .cards
+            .iter()
+            .position(|c| c.id == id && c.leaving.is_none())
+        else {
+            return;
+        };
         let mut card = self.cards.remove(i);
         let target = card.bounds.target();
         card.bounds.snap_to(shrink(target, RAISE_SHRINK));
@@ -282,7 +348,11 @@ impl FloatingView {
 
     /// Positions `(plugin, origin)` of active (non-leaving) floating cards.
     pub(crate) fn active_origins(&self) -> Vec<(String, (f32, f32))> {
-        self.cards.iter().filter(|c| c.leaving.is_none()).map(|c| (c.id.clone(), c.origin)).collect()
+        self.cards
+            .iter()
+            .filter(|c| c.leaving.is_none())
+            .map(|c| (c.id.clone(), c.origin))
+            .collect()
     }
 
     /// Pending dock handoffs `(plugin, pinned)` whose card has not yet been
@@ -307,10 +377,22 @@ impl FloatingView {
 
     /// Springs `id`'s card to `target` in the bar (or fades it out without
     /// one), then hands over to the bar's panel.
-    pub fn begin_dock(&mut self, id: &str, target: Option<Bounds<Pixels>>, pinned: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn begin_dock(
+        &mut self,
+        id: &str,
+        target: Option<Bounds<Pixels>>,
+        pinned: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let typing_here = self.typing_in(id, window, cx);
-        let Some(card) = self.card_mut(id) else { return };
-        card.leaving = Some(Leaving::Dock { pinned, snap: target.is_some() });
+        let Some(card) = self.card_mut(id) else {
+            return;
+        };
+        card.leaving = Some(Leaving::Dock {
+            pinned,
+            snap: target.is_some(),
+        });
         card.capture = None;
         match target {
             Some(t) => {
@@ -332,7 +414,9 @@ impl FloatingView {
     /// Fades `id`'s card out where it is.
     pub fn begin_close(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let typing_here = self.typing_in(id, window, cx);
-        let Some(card) = self.card_mut(id) else { return };
+        let Some(card) = self.card_mut(id) else {
+            return;
+        };
         card.leaving = Some(Leaving::Close);
         card.capture = None;
         let shrunk = shrink(card.bounds.target(), APPEAR_SHRINK);
@@ -347,7 +431,11 @@ impl FloatingView {
 
     /// Whether the keyboard bridge is typing into `id`'s card.
     fn typing_in(&self, id: &str, window: &Window, cx: &App) -> bool {
-        self.keyboard && self.cards.iter().any(|c| c.id == id && c.focus.contains_focused(window, cx))
+        self.keyboard
+            && self
+                .cards
+                .iter()
+                .any(|c| c.id == id && c.focus.contains_focused(window, cx))
     }
 
     fn end_drag_of(&mut self, id: &str) {
@@ -362,7 +450,9 @@ impl FloatingView {
     /// something inside a card other than the card itself (a text field, a
     /// keyboard-driven list) is focused.
     pub fn sync_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wants = window.focused(cx).is_some_and(|f| f != self.root_focus && !self.cards.iter().any(|c| c.focus == f));
+        let wants = window
+            .focused(cx)
+            .is_some_and(|f| f != self.root_focus && !self.cards.iter().any(|c| c.focus == f));
         if wants != self.keyboard {
             self.keyboard = wants;
             let output = self.output.clone();
@@ -387,21 +477,34 @@ impl FloatingView {
     /// A press on `id`'s card: starts a drag when it landed on the chrome.
     fn start_drag(&mut self, id: &str, e: &MouseDownEvent, cx: &mut Context<Self>) {
         let cfg = config(cx).read(cx).snapshot();
-        let Some(card) = self.card(id).filter(|c| c.leaving.is_none()) else { return };
+        let Some(card) = self.card(id).filter(|c| c.leaving.is_none()) else {
+            return;
+        };
         let b = card.bounds.value();
         let press = (f32::from(e.position.x), f32::from(e.position.y));
         if !geom::on_chrome(rect_of(b), card.content, chrome(&cfg), press) {
             return;
         }
-        let grab = (press.0 - f32::from(b.origin.x), press.1 - f32::from(b.origin.y));
-        self.drag = Some(Drag { id: id.to_string(), grab, press, pointer: None, moved: false });
+        let grab = (
+            press.0 - f32::from(b.origin.x),
+            press.1 - f32::from(b.origin.y),
+        );
+        self.drag = Some(Drag {
+            id: id.to_string(),
+            grab,
+            press,
+            pointer: None,
+            moved: false,
+        });
         cx.notify();
     }
 
     /// Any pointer move while dragging (window-wide): remembered for the
     /// next frame, which moves the card.
     fn pointer_moved(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(drag) = self.drag.as_mut() else { return };
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
         if e.pressed_button != Some(MouseButton::Left) {
             self.end_drag(cx);
             return;
@@ -421,10 +524,16 @@ impl FloatingView {
     /// per frame, however many moves arrived).
     fn apply_drag(&mut self, cfg: &ShellConfig) {
         let area = self.area(cfg);
-        let Some(drag) = self.drag.as_mut() else { return };
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
         let Some(p) = drag.pointer.take() else { return };
         let grab = drag.grab;
-        let Some(card) = self.cards.iter_mut().find(|c| c.id == drag.id && c.leaving.is_none()) else {
+        let Some(card) = self
+            .cards
+            .iter_mut()
+            .find(|c| c.id == drag.id && c.leaving.is_none())
+        else {
             self.drag = None;
             return;
         };
@@ -433,7 +542,10 @@ impl FloatingView {
         card.origin = geom::clamp_origin((p.0 - grab.0, p.1 - grab.1), size, area, EDGE_MARGIN_PX);
         // The card follows the pointer exactly; only its size springs.
         let cur = card.bounds.value();
-        card.bounds.snap_to(Bounds { origin: point(px(card.origin.0), px(card.origin.1)), size: cur.size });
+        card.bounds.snap_to(Bounds {
+            origin: point(px(card.origin.0), px(card.origin.1)),
+            size: cur.size,
+        });
         card.bounds.set_target(bounds_at(card.origin, size));
     }
 
@@ -468,7 +580,11 @@ impl FloatingView {
             let registry = cx.global::<mandara_plugins::PluginRegistry>();
             self.cards
                 .iter()
-                .filter(|c| c.leaving.is_none() && (registry.get(&c.id).map(|f| f.generation) != Some(c.generation) || !registry.is_enabled(&c.id, &cfg.plugins)))
+                .filter(|c| {
+                    c.leaving.is_none()
+                        && (registry.get(&c.id).map(|f| f.generation) != Some(c.generation)
+                            || !registry.is_enabled(&c.id, &cfg.plugins))
+                })
                 .map(|c| c.id.clone())
                 .collect()
         };
@@ -483,7 +599,12 @@ impl FloatingView {
             card.bounds.set_config(spring);
             if card.leaving.is_none() {
                 let want = card.spec.size.get();
-                card.content = geom::content_size((f32::from(want.width), f32::from(want.height)), cfg.panels.width_scale(), area, chrome);
+                card.content = geom::content_size(
+                    (f32::from(want.width), f32::from(want.height)),
+                    cfg.panels.width_scale(),
+                    area,
+                    chrome,
+                );
                 let size = geom::card_size(card.content, chrome);
                 if dragged.as_deref() != Some(card.id.as_str()) {
                     card.origin = geom::clamp_origin(card.origin, size, area, EDGE_MARGIN_PX);
@@ -493,7 +614,13 @@ impl FloatingView {
                     card.bounds.set_target(target);
                 }
             }
-            card.hover.set_target(if card.hovered || dragged.as_deref() == Some(card.id.as_str()) { 1.0 } else { 0.0 });
+            card.hover.set_target(
+                if card.hovered || dragged.as_deref() == Some(card.id.as_str()) {
+                    1.0
+                } else {
+                    0.0
+                },
+            );
             animating |= crate::shell::step_spring(&mut card.bounds, custom, dt);
             animating |= card.appear.step(dt);
             animating |= card.hover.step(dt);
@@ -504,7 +631,10 @@ impl FloatingView {
                     card.leaving = Some(Leaving::Handed(HANDOFF_FRAMES));
                     animating = true;
                 }
-                Some(Leaving::Dock { pinned, snap: false }) if card.appear.value() <= HIDDEN_EPSILON && !card.appear.is_animating() => {
+                Some(Leaving::Dock {
+                    pinned,
+                    snap: false,
+                }) if card.appear.value() <= HIDDEN_EPSILON && !card.appear.is_animating() => {
                     handoffs.push((card.id.clone(), pinned, false));
                     card.leaving = Some(Leaving::Handed(0));
                 }
@@ -532,21 +662,33 @@ impl FloatingView {
     }
 
     /// Build the card chrome and controls around its cached plugin content.
-    fn card_element(&self, card: &Card, cfg: &ShellConfig, palette: &mandara_theme::MandaraPalette, panels_font: SharedString, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn card_element(
+        &self,
+        card: &Card,
+        cfg: &ShellConfig,
+        palette: &mandara_theme::MandaraPalette,
+        panels_font: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let b = card.bounds.value();
         let a = card.appear.value().clamp(0.0, 1.0);
         let reveal = card.hover.value().clamp(0.0, 1.0);
         let chrome = chrome(cfg);
-        let radius = crate::style::panel_radius(&cfg.bar);
+        let radius = crate::style::panel_radius(&cfg.bar());
         let fill = crate::shell::frame_color(palette);
-        let fill = fill.with_alpha(fill.alpha() * mandara_config::surfaces::ranges::OPACITY.clamp(cfg.panels.opacity, 1.0));
+        let fill = fill.with_alpha(
+            fill.alpha() * mandara_config::surfaces::ranges::OPACITY.clamp(cfg.panels.opacity, 1.0),
+        );
         let dragging = self.drag.as_ref().is_some_and(|d| d.id == card.id);
         let settled = a >= 1.0 && !card.bounds.is_animating() && card.leaving.is_none();
         let (cw, ch) = card.content;
         let id = card.id.clone();
-        let grab_ink = palette.on_surface.with_alpha(GRAB_ALPHA.0 + (GRAB_ALPHA.1 - GRAB_ALPHA.0) * reveal);
+        let grab_ink = palette
+            .on_surface
+            .with_alpha(GRAB_ALPHA.0 + (GRAB_ALPHA.1 - GRAB_ALPHA.0) * reveal);
         // Toward the bar: where docking sends it.
-        let dock_icon = match cfg.bar.position {
+        let dock_icon = match cfg.bar().position {
             BarPosition::Top => "arrow-up",
             BarPosition::Bottom => "arrow-down",
             BarPosition::Left => "chevron-left",
@@ -564,25 +706,59 @@ impl FloatingView {
             .opacity(reveal)
             // The buttons never start a drag.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when_some(card.capture.as_ref(), |row, capture| row.child(crate::panel_capture::button(&capture.state, b, self.surface, CONTROL_PX, fg, palette, window, cx)))
-            .child(crate::kit::icon_button(SharedString::from(format!("float-dock-{id}")), dock_icon, CONTROL_PX, fg, None, move |_, cx| {
-                let id = dock_id.clone();
-                cx.defer(move |cx| {
-                    if let Err(err) = super::dock(&id, false, cx) {
-                        tracing::warn!("docking `{id}`: {err}");
-                    }
-                });
-            }))
-            .child(crate::kit::icon_button(SharedString::from(format!("float-close-{id}")), "close", CONTROL_PX, fg, None, move |_, cx| {
-                let id = close_id.clone();
-                cx.defer(move |cx| {
-                    super::close(&id, cx);
-                });
-            }));
+            .when_some(card.capture.as_ref(), |row, capture| {
+                row.child(crate::panel_capture::button(
+                    &capture.state,
+                    b,
+                    self.surface,
+                    CONTROL_PX,
+                    fg,
+                    palette,
+                    window,
+                    cx,
+                ))
+            })
+            .child(crate::kit::icon_button(
+                SharedString::from(format!("float-dock-{id}")),
+                dock_icon,
+                CONTROL_PX,
+                fg,
+                None,
+                move |_, cx| {
+                    let id = dock_id.clone();
+                    cx.defer(move |cx| {
+                        if let Err(err) = super::dock(&id, false, cx) {
+                            tracing::warn!("docking `{id}`: {err}");
+                        }
+                    });
+                },
+            ))
+            .child(crate::kit::icon_button(
+                SharedString::from(format!("float-close-{id}")),
+                "close",
+                CONTROL_PX,
+                fg,
+                None,
+                move |_, cx| {
+                    let id = close_id.clone();
+                    cx.defer(move |cx| {
+                        super::close(&id, cx);
+                    });
+                },
+            ));
         let drag_id = id.clone();
         // The chrome's hand cursor: everywhere on the card under the
         // content (which sets its own).
-        let grip = div().absolute().top_0().left_0().size_full().cursor(if dragging { CursorStyle::ClosedHand } else { CursorStyle::OpenHand });
+        let grip = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .cursor(if dragging {
+                CursorStyle::ClosedHand
+            } else {
+                CursorStyle::OpenHand
+            });
         let strip = div()
             .absolute()
             .top_0()
@@ -610,7 +786,15 @@ impl FloatingView {
             .opacity(smoothstep(0.0, 1.0, a))
             // Typography → Panels & plugins font.
             .font_family(panels_font)
-            .child(if settled { card.spec.view.clone().cached(StyleRefinement::default().size_full()).into_any_element() } else { card.spec.view.clone().into_any_element() });
+            .child(if settled {
+                card.spec
+                    .view
+                    .clone()
+                    .cached(StyleRefinement::default().size_full())
+                    .into_any_element()
+            } else {
+                card.spec.view.clone().into_any_element()
+            });
         // The plugin sizes itself while it renders: lay the card out again
         // on the next frame when that changed (as docked panels do).
         let size_cell = card.spec.size.clone();
@@ -665,7 +849,12 @@ impl FloatingView {
             }))
             // Presses on the chrome drag (the dock / close buttons stop
             // theirs; presses on the content are the plugin's).
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| this.start_drag(&drag_id, e, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    this.start_drag(&drag_id, e, cx)
+                }),
+            )
             .child(grip)
             .child(content)
             .child(strip)
@@ -681,7 +870,9 @@ impl Render for FloatingView {
         let _frame = crate::plugins::diagnostics::frame(cx.entity_id().as_u64());
         let now = Instant::now();
         let cfg = config(cx).read(cx).snapshot();
-        let _motion = mandara_core::spring::MotionScope::new(mandara_config::motion::surface_speed(cfg.motion.surfaces.panels));
+        let _motion = mandara_core::spring::MotionScope::new(
+            mandara_config::motion::surface_speed(cfg.motion.surfaces.panels),
+        );
         let palette = mandara_core::frame_palette(window, cx);
         let f = fonts(cx);
         let viewport = window.viewport_size();
@@ -741,7 +932,14 @@ impl Render for FloatingView {
         // cards stops typing (and is used up, like a menu's outside click).
         let everything = self.drag.is_some() || self.keyboard;
         if everything {
-            let release = |_: MouseButton| cx.listener(|this: &mut Self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| this.release_keyboard(window, cx));
+            let release = |_: MouseButton| {
+                cx.listener(
+                    |this: &mut Self,
+                     _: &MouseDownEvent,
+                     window: &mut Window,
+                     cx: &mut Context<Self>| this.release_keyboard(window, cx),
+                )
+            };
             root = root.child(
                 div()
                     .id("floating-catcher")
@@ -754,10 +952,19 @@ impl Render for FloatingView {
                     .on_mouse_down(MouseButton::Middle, release(MouseButton::Middle)),
             );
         }
-        let cards: Vec<AnyElement> = self.cards.iter().map(|c| self.card_element(c, &cfg, &palette, f.panels.clone(), window, cx)).collect();
+        let cards: Vec<AnyElement> = self
+            .cards
+            .iter()
+            .map(|c| self.card_element(c, &cfg, &palette, f.panels.clone(), window, cx))
+            .collect();
         // The input region: the cards as drawn this frame, or everything.
-        let rects: Vec<crate::dismiss::Rect> = self.cards.iter().map(|c| rect_of(c.bounds.value())).collect();
-        let all = everything.then(|| crate::dismiss::Rect::new(0.0, 0.0, self.surface.0, self.surface.1));
+        let rects: Vec<crate::dismiss::Rect> = self
+            .cards
+            .iter()
+            .map(|c| rect_of(c.bounds.value()))
+            .collect();
+        let all =
+            everything.then(|| crate::dismiss::Rect::new(0.0, 0.0, self.surface.0, self.surface.1));
         for r in geom::input_region(&rects, all) {
             self.mask.register(bounds_of(r));
         }
@@ -765,7 +972,9 @@ impl Render for FloatingView {
     }
 }
 
-fn pending_dock_handoffs_from<'a>(cards: impl IntoIterator<Item = (&'a str, Option<Leaving>)>) -> Vec<(String, bool)> {
+fn pending_dock_handoffs_from<'a>(
+    cards: impl IntoIterator<Item = (&'a str, Option<Leaving>)>,
+) -> Vec<(String, bool)> {
     cards
         .into_iter()
         .filter_map(|(id, leaving)| match leaving {
@@ -784,8 +993,20 @@ mod tests {
         let cards = [
             ("active", None),
             ("closing", Some(Leaving::Close)),
-            ("dock-temp", Some(Leaving::Dock { pinned: false, snap: true })),
-            ("dock-pinned", Some(Leaving::Dock { pinned: true, snap: false })),
+            (
+                "dock-temp",
+                Some(Leaving::Dock {
+                    pinned: false,
+                    snap: true,
+                }),
+            ),
+            (
+                "dock-pinned",
+                Some(Leaving::Dock {
+                    pinned: true,
+                    snap: false,
+                }),
+            ),
             ("handed", Some(Leaving::Handed(HANDOFF_FRAMES))),
         ];
         assert_eq!(

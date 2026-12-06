@@ -49,12 +49,12 @@ mod tests {
         let path = dir.path().join("config.toml");
         let mut store = ConfigStore::open(&path).unwrap();
         let writer = Writer::default();
-        let initial = store.get().bar.height;
+        let initial = store.get().bar().height;
         for offset in 1..16 {
-            store.update(|config| config.bar.height = initial + offset as f32);
+            store.update(|config| config.bar_mut().height = initial + offset as f32);
             writer.submit(store.save_request().unwrap());
         }
-        store.update(|config| config.bar.height = initial + 16.0);
+        store.update(|config| config.bar_mut().height = initial + 16.0);
         let done = writer
             .submit(store.save_request().unwrap())
             .recv_blocking()
@@ -63,7 +63,7 @@ mod tests {
         store.finish_save(done).unwrap();
         assert!(!store.is_dirty());
         assert_eq!(
-            ConfigStore::open(path).unwrap().get().bar.height,
+            ConfigStore::open(path).unwrap().get().bar().height,
             initial + 16.0
         );
     }

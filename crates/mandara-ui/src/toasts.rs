@@ -22,14 +22,19 @@ use std::time::{Duration, Instant};
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use gpui::{
-    AnyElement, App, AppContext as _, BoxShadow, Context, DispatchPhase, Entity, Global, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Render, StatefulInteractiveElement as _, Styled, Task, Window, WindowHandle, canvas, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, BoxShadow, Context, DispatchPhase, Entity, Global,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Render, StatefulInteractiveElement as _, Styled, Task, Window, WindowHandle,
+    canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use mandara_config::alerts::{NotificationsConfig, ToastPosition};
 use mandara_config::outputs::SurfaceKind;
 use mandara_config::surfaces::ranges;
 use mandara_config::{BarPosition, ShellConfig};
-use mandara_core::{Edge, FrameClock, InputMaskRegistry, LayerSurfaceSpec, SpringConfig, SpringValue, SurfaceRole, ToGpui, edge_drawer_snapped, oklab_gradient};
+use mandara_core::{
+    Edge, FrameClock, InputMaskRegistry, LayerSurfaceSpec, SpringConfig, SpringValue, SurfaceRole,
+    ToGpui, edge_drawer_snapped, oklab_gradient,
+};
 use mandara_services::{Notification, NotificationCommand};
 use smallvec::SmallVec;
 
@@ -118,7 +123,9 @@ impl Global for BarSlides {}
 
 /// Records how far `output`'s bar has slid (`slid` px; 0 = fully out).
 pub fn publish_bar_slide(output: &str, slid: f32, cx: &mut App) {
-    let current = cx.try_global::<BarSlides>().and_then(|b| b.0.iter().find(|(o, _)| o == output).map(|(_, s)| *s));
+    let current = cx
+        .try_global::<BarSlides>()
+        .and_then(|b| b.0.iter().find(|(o, _)| o == output).map(|(_, s)| *s));
     if current == Some(slid) || (current.is_none() && slid == 0.0) {
         return;
     }
@@ -131,8 +138,12 @@ pub fn publish_bar_slide(output: &str, slid: f32, cx: &mut App) {
 
 /// How far the bar on `output` has slid (0 when unknown: fully out).
 fn bar_slid(output: Option<&str>, cx: &App) -> f32 {
-    let Some(slides) = cx.try_global::<BarSlides>() else { return 0.0 };
-    output.and_then(|o| slides.0.iter().find(|(name, _)| name == o)).map_or(0.0, |(_, s)| *s)
+    let Some(slides) = cx.try_global::<BarSlides>() else {
+        return 0.0;
+    };
+    output
+        .and_then(|o| slides.0.iter().find(|(name, _)| name == o))
+        .map_or(0.0, |(_, s)| *s)
 }
 
 /// The output popups show on.
@@ -153,22 +164,41 @@ struct PopupOutput {
 fn popup_output(cx: &App) -> Option<PopupOutput> {
     let outputs = &cx.try_global::<crate::overlays::Outputs>()?.0;
     let displays = &config(cx).read(cx).get().displays;
-    let o = crate::outputs::pick_output(outputs, focused_window_monitor(cx).as_deref(), displays, SurfaceKind::Notifications)?;
+    let o = crate::outputs::pick_output(
+        outputs,
+        focused_window_monitor(cx).as_deref(),
+        displays,
+        SurfaceKind::Notifications,
+    )?;
     let index = outputs.iter().position(|g| g.name == o.name).unwrap_or(0);
-    Some(PopupOutput { name: o.name.clone(), width: o.width as f32, height: o.height as f32, index })
+    Some(PopupOutput {
+        name: o.name.clone(),
+        width: o.width as f32,
+        height: o.height as f32,
+        index,
+    })
 }
 
 /// Whether a bottom dock shows on `output` (on every output it may show
 /// on while the popups' output is unknown).
 fn dock_holds_bottom(cfg: &ShellConfig, output: Option<&PopupOutput>) -> bool {
-    cfg.dock_bottom_clearance().is_some() && output.is_none_or(|o| cfg.dock_on_output(&o.name, o.index))
+    cfg.dock_bottom_clearance().is_some()
+        && output.is_none_or(|o| cfg.dock_on_output(&o.name, o.index))
 }
 
 /// The display a popup surface opens on: joined popups take their shape
 /// from one output's bar, so they open on that output; others go where
 /// the compositor (or the notifications' screen choice) puts them.
-fn surface_display<T>(joined: bool, on_popup_output: impl FnOnce() -> Option<T>, otherwise: impl FnOnce() -> Option<T>) -> Option<T> {
-    if joined { on_popup_output().or_else(otherwise) } else { otherwise() }
+fn surface_display<T>(
+    joined: bool,
+    on_popup_output: impl FnOnce() -> Option<T>,
+    otherwise: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if joined {
+        on_popup_output().or_else(otherwise)
+    } else {
+        otherwise()
+    }
 }
 
 /// The joined drawer on `output` with the bar slid `slid` px (`None`:
@@ -178,13 +208,26 @@ fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32) -> 
     if !ncfg.joined {
         return None;
     }
-    let scale = ncfg.scale.clamp(crate::plugins::notifications::TOAST_SCALE.0, crate::plugins::notifications::TOAST_SCALE.1);
+    let scale = ncfg.scale.clamp(
+        crate::plugins::notifications::TOAST_SCALE.0,
+        crate::plugins::notifications::TOAST_SCALE.1,
+    );
     let bar = crate::bar::layout::Metrics::of(cfg, crate::style::radius_scale());
     // A side bar's (or a pinned flush sidebar's) fillet where it meets the
     // popups' edge.
     let fillet = |right: bool| {
-        let side_bar = if cfg.side_bar_on(right) { cfg.side_bars.flare_radius() } else { 0.0 };
-        let sidebar = if crate::shell::sidebar_reserves_space(cfg, false) && cfg.sidebar_on_right() == right { bar.flare } else { 0.0 };
+        let side_bar = if cfg.side_bar_on(right) {
+            cfg.side_bars.flare_radius()
+        } else {
+            0.0
+        };
+        let sidebar = if crate::shell::sidebar_reserves_space(cfg, false)
+            && cfg.sidebar_on_right() == right
+        {
+            bar.flare
+        } else {
+            0.0
+        };
         side_bar.max(sidebar)
     };
     toast_drawer::solve(&toast_drawer::Inputs {
@@ -196,7 +239,11 @@ fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32) -> 
         min_margin: EDGE_GAP_PX,
         dock_bottom: dock_holds_bottom(cfg, output),
         // The narrowest card Studio offers (or a narrower one set by hand).
-        min_width: (ncfg.width.min(mandara_config::alerts::defaults::TOAST_MIN_WIDTH_PX) + DRAWER_PAD_PX * 2.0) * scale,
+        min_width: (ncfg
+            .width
+            .min(mandara_config::alerts::defaults::TOAST_MIN_WIDTH_PX)
+            + DRAWER_PAD_PX * 2.0)
+            * scale,
         side_fillets: (fillet(false), fillet(true)),
     })
 }
@@ -204,7 +251,11 @@ fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32) -> 
 /// The focused window's monitor: cheap enough for every hub update (the
 /// surface key is rebuilt on each one while toasts are up).
 fn focused_window_monitor(cx: &App) -> Option<String> {
-    crate::hub::hub(cx).read(cx).focused.as_ref().map(|c| c.monitor.clone())
+    crate::hub::hub(cx)
+        .read(cx)
+        .focused
+        .as_ref()
+        .map(|c| c.monitor.clone())
 }
 
 /// What the surface was opened with; a change reopens it.
@@ -227,7 +278,9 @@ struct SurfaceKey {
 /// How many cards of `card_h` (gap included) fit in a stack capped at
 /// `cap`, at least one and at most `max_visible`.
 fn cards_that_fit(max_visible: usize, card_h: f32, cap: f32) -> usize {
-    let fit = ((cap - EDGE_GAP_PX * 2.0) / card_h.max(1.0)).floor().max(1.0) as usize;
+    let fit = ((cap - EDGE_GAP_PX * 2.0) / card_h.max(1.0))
+        .floor()
+        .max(1.0) as usize;
     fit.min(max_visible.max(1))
 }
 
@@ -235,37 +288,76 @@ impl SurfaceKey {
     /// Size the visible stack against its own output, including joined-bar geometry.
     fn of(shell: &ShellConfig, output: Option<&PopupOutput>, cx: &App) -> Self {
         let cfg = &shell.notifications;
-        let scale = cfg.scale.clamp(crate::plugins::notifications::TOAST_SCALE.0, crate::plugins::notifications::TOAST_SCALE.1);
+        let scale = cfg.scale.clamp(
+            crate::plugins::notifications::TOAST_SCALE.0,
+            crate::plugins::notifications::TOAST_SCALE.1,
+        );
         let card_w = cfg.width * scale;
         let joined = joined_drawer(shell, output, 0.0);
         // Capped by the popups' own display, joined or not; the first
         // output only when it isn't known.
-        let first_h = || cx.try_global::<crate::overlays::Outputs>().and_then(|o| o.0.first().map(|g| g.height as f32)).unwrap_or(FALLBACK_OUTPUT_H);
+        let first_h = || {
+            cx.try_global::<crate::overlays::Outputs>()
+                .and_then(|o| o.0.first().map(|g| g.height as f32))
+                .unwrap_or(FALLBACK_OUTPUT_H)
+        };
         let output_h = output.map_or_else(first_h, |o| o.height);
         let card_h = TOAST_MAX_H_PX * scale + STACK_GAP_PX;
         let cards = cards_that_fit(cfg.max_visible, card_h, output_h * MAX_SURFACE_SHARE);
         let stack_h = cards as f32 * card_h + EDGE_GAP_PX * 2.0;
-        let display = surface_display(joined.is_some(), || output.and_then(|o| crate::outputs::display_for(&o.name, cx)), || crate::outputs::transient_display(SurfaceKind::Notifications, focused_window_monitor, cx),
+        let display = surface_display(
+            joined.is_some(),
+            || output.and_then(|o| crate::outputs::display_for(&o.name, cx)),
+            || {
+                crate::outputs::transient_display(
+                    SurfaceKind::Notifications,
+                    focused_window_monitor,
+                    cx,
+                )
+            },
         );
         let (w, h, pull) = match joined {
             Some(d) => {
                 // From the screen edge: over the bar's band (or the screen
                 // frame's strip) to the drawer's far end.
-                let edge = if cfg.position.is_bottom() { BarPosition::Bottom } else { BarPosition::Top };
+                let edge = if cfg.position.is_bottom() {
+                    BarPosition::Bottom
+                } else {
+                    BarPosition::Top
+                };
                 let monitor = output.map_or("", |o| o.name.as_str());
                 let pull = crate::shell::ExclusionView::zone_for(edge, shell, monitor);
                 let m = crate::bar::layout::Metrics::of(shell, crate::style::radius_scale());
                 let reach = pull.max(m.bar_far_edge() + m.screen_frame);
                 let w = toast_drawer::surface_width(&d, card_w + DRAWER_PAD_PX * scale * 2.0);
-                (w, (stack_h + reach).min(output_h * MAX_SURFACE_SHARE + reach), pull)
+                (
+                    w,
+                    (stack_h + reach).min(output_h * MAX_SURFACE_SHARE + reach),
+                    pull,
+                )
             }
-            None => (card_w + (EDGE_GAP_PX + SHADOW_ROOM_PX) * 2.0, stack_h.min(output_h * MAX_SURFACE_SHARE), 0.0),
+            None => (
+                card_w + (EDGE_GAP_PX + SHADOW_ROOM_PX) * 2.0,
+                stack_h.min(output_h * MAX_SURFACE_SHARE),
+                0.0,
+            ),
         };
-        Self { position: cfg.position, overlay: cfg.over_fullscreen, size: (w.round(), h.round()), display, pull: pull.round(), cards }
+        Self {
+            position: cfg.position,
+            overlay: cfg.over_fullscreen,
+            size: (w.round(), h.round()),
+            display,
+            pull: pull.round(),
+            cards,
+        }
     }
 
     fn spec(&self) -> LayerSurfaceSpec {
-        let vertical = if self.position.is_bottom() { Anchor::BOTTOM } else { Anchor::TOP };
+        let vertical = if self.position.is_bottom() {
+            Anchor::BOTTOM
+        } else {
+            Anchor::TOP
+        };
         let horizontal = match self.position.column() {
             -1 => Anchor::LEFT,
             1 => Anchor::RIGHT,
@@ -273,12 +365,20 @@ impl SurfaceKey {
         };
         LayerSurfaceSpec {
             role: SurfaceRole::Notifications,
-            layer: if self.overlay { Layer::Overlay } else { Layer::Top },
+            layer: if self.overlay {
+                Layer::Overlay
+            } else {
+                Layer::Top
+            },
             anchor: vertical | horizontal,
             size: gpui::size(px(self.size.0), px(self.size.1)),
             // Joined: reach back over the bar's band (the other edges keep
             // clear of whatever reserves them).
-            margin: if self.position.is_bottom() { (px(0.0), px(0.0), px(-self.pull), px(0.0)) } else { (px(-self.pull), px(0.0), px(0.0), px(0.0)) },
+            margin: if self.position.is_bottom() {
+                (px(0.0), px(0.0), px(-self.pull), px(0.0))
+            } else {
+                (px(-self.pull), px(0.0), px(0.0), px(0.0))
+            },
             // Stay clear of the bar's reserved band.
             exclusive_zone: Some(px(0.0)),
             keyboard: KeyboardInteractivity::None,
@@ -304,10 +404,21 @@ impl Global for GlobalToasts {}
 
 /// Opens / reopens / leaves the surface to match the popups and settings.
 fn sync(cx: &mut App) {
-    let Some(host) = cx.try_global::<GlobalToasts>().map(|g| g.0.clone()) else { return };
-    let any_popup = crate::hub::hub(cx).read(cx).notifications.items.iter().any(|n| n.popup);
+    let Some(host) = cx.try_global::<GlobalToasts>().map(|g| g.0.clone()) else {
+        return;
+    };
+    let any_popup = crate::hub::hub(cx)
+        .read(cx)
+        .notifications
+        .items
+        .iter()
+        .any(|n| n.popup);
     let cfg = config(cx).read(cx).snapshot();
-    let alive = host.read(cx).window.as_ref().is_some_and(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()));
+    let alive = host
+        .read(cx)
+        .window
+        .as_ref()
+        .is_some_and(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()));
     if !alive {
         host.update(cx, |t, _| {
             t.window = None;
@@ -342,7 +453,9 @@ fn sync(cx: &mut App) {
 /// or the sidebar (opened or hover-revealed) on its Notifications tab.
 pub(crate) fn list_on_screen(cx: &App) -> bool {
     let s = crate::state::shell(cx).read(cx);
-    let sidebar_tab = (s.sidebar_open || s.sidebar_hover) && config(cx).read(cx).get().sidebar.notifications_tab && crate::sidebar_tabs::notifications_selected(cx);
+    let sidebar_tab = (s.sidebar_open || s.sidebar_hover)
+        && config(cx).read(cx).get().sidebar.notifications_tab
+        && crate::sidebar_tabs::notifications_selected(cx);
     s.panel.as_deref() == Some(crate::plugins::notifications::ID) || sidebar_tab
 }
 
@@ -358,22 +471,46 @@ fn queue_list_visibility(last: &mut Option<bool>, open: bool, enqueue: impl FnOn
 /// popups hand over to it (and new ones go straight into it) while it is.
 pub fn sync_list(cx: &mut App) {
     let open = list_on_screen(cx);
-    let Some(host) = cx.try_global::<GlobalToasts>().map(|g| g.0.clone()) else { return };
-    if host.read(cx).list_requested == Some(open) { return; }
-    let Some(service) = crate::hub::hub(cx).read(cx).notification_service.clone() else { return };
-    host.update(cx, |host, _| queue_list_visibility(&mut host.list_requested, open, |open| service.try_send(NotificationCommand::ListOpen(open)).is_ok()));
+    let Some(host) = cx.try_global::<GlobalToasts>().map(|g| g.0.clone()) else {
+        return;
+    };
+    if host.read(cx).list_requested == Some(open) {
+        return;
+    }
+    let Some(service) = crate::hub::hub(cx).read(cx).notification_service.clone() else {
+        return;
+    };
+    host.update(cx, |host, _| {
+        queue_list_visibility(&mut host.list_requested, open, |open| {
+            service
+                .try_send(NotificationCommand::ListOpen(open))
+                .is_ok()
+        })
+    });
 }
 
 /// Installs the popup surface; it follows the hub and the config.
 pub fn init(cx: &mut App) {
-    let host = cx.new(|_| Toasts { window: None, key: None, list_requested: None, output: None });
+    let host = cx.new(|_| Toasts {
+        window: None,
+        key: None,
+        list_requested: None,
+        output: None,
+    });
     cx.set_global(GlobalToasts(host));
     let hub = crate::hub::hub(cx);
     let mut last: Vec<u32> = Vec::new();
     cx.observe(&hub, move |hub, cx| {
         // A service update also retries a visibility write if its queue was full.
         sync_list(cx);
-        let popups: Vec<u32> = hub.read(cx).notifications.items.iter().filter(|n| n.popup).map(|n| n.id).collect();
+        let popups: Vec<u32> = hub
+            .read(cx)
+            .notifications
+            .items
+            .iter()
+            .filter(|n| n.popup)
+            .map(|n| n.id)
+            .collect();
         if popups != last {
             last = popups;
             sync(cx);
@@ -421,7 +558,11 @@ struct Item {
 
 impl Item {
     fn new(n: Notification, now: Instant, reduce: bool) -> Self {
-        let spring = if crate::style::ink_bubbles() { BUBBLE_PRESENCE_SPRING } else { PRESENCE_SPRING };
+        let spring = if crate::style::ink_bubbles() {
+            BUBBLE_PRESENCE_SPRING
+        } else {
+            PRESENCE_SPRING
+        };
         let mut presence = SpringValue::new(0.0, spring);
         presence.set_instant(reduce);
         presence.set_target(1.0);
@@ -429,14 +570,30 @@ impl Item {
         slot.set_instant(reduce);
         let mut swipe = Swipe::default();
         swipe.motion.set_instant(reduce);
-        Item { n, first_shown: now, paused: Duration::ZERO, hovered_since: None, presence, slot, swipe, leaving: false, expired: None }
+        Item {
+            n,
+            first_shown: now,
+            paused: Duration::ZERO,
+            hovered_since: None,
+            presence,
+            slot,
+            swipe,
+            leaving: false,
+            expired: None,
+        }
     }
 
     /// Whether `n` is new content for this toast (a replacement), not just
     /// the same notification seen again (read / popup flags changing).
     fn is_update(&self, n: &Notification) -> bool {
         let old = &self.n;
-        old.timestamp != n.timestamp || old.summary != n.summary || old.body != n.body || old.icon != n.icon || old.progress != n.progress || old.repeats != n.repeats || old.display_ms != n.display_ms
+        old.timestamp != n.timestamp
+            || old.summary != n.summary
+            || old.body != n.body
+            || old.icon != n.icon
+            || old.progress != n.progress
+            || old.repeats != n.repeats
+            || old.display_ms != n.display_ms
     }
 
     /// Starts the countdown over.
@@ -464,16 +621,26 @@ impl Item {
     /// off (returns `Some(true)`: hide it), a shorter one springs back
     /// (`Some(false)`); a plain click returns `None` and stays a click.
     fn release(&mut self, width: f32) -> Option<bool> {
-        self.swipe.release(width * SWIPE_DISMISS_SHARE, width + SHADOW_ROOM_PX * 2.0)
+        self.swipe
+            .release(width * SWIPE_DISMISS_SHARE, width + SHADOW_ROOM_PX * 2.0)
     }
     /// Countdown progress `0..=1` at `now` (`None` for sticky toasts).
     fn elapsed_fraction(&self, now: Instant) -> Option<f32> {
         if self.n.display_ms == 0 {
             return None;
         }
-        let paused = self.paused + self.hovered_since.map_or(Duration::ZERO, |h| now.saturating_duration_since(h));
-        let elapsed = now.saturating_duration_since(self.first_shown).saturating_sub(paused);
-        Some((elapsed.as_secs_f32() / Duration::from_millis(u64::from(self.n.display_ms)).as_secs_f32()).clamp(0.0, 1.0))
+        let paused = self.paused
+            + self
+                .hovered_since
+                .map_or(Duration::ZERO, |h| now.saturating_duration_since(h));
+        let elapsed = now
+            .saturating_duration_since(self.first_shown)
+            .saturating_sub(paused);
+        Some(
+            (elapsed.as_secs_f32()
+                / Duration::from_millis(u64::from(self.n.display_ms)).as_secs_f32())
+            .clamp(0.0, 1.0),
+        )
     }
 
     fn due(&self, now: Instant) -> Option<Instant> {
@@ -485,7 +652,9 @@ impl Item {
         if self.n.display_ms == 0 || self.hovered_since.is_some() || self.leaving {
             return None;
         }
-        let elapsed = now.saturating_duration_since(self.first_shown).saturating_sub(self.paused);
+        let elapsed = now
+            .saturating_duration_since(self.first_shown)
+            .saturating_sub(self.paused);
         Some(now + Duration::from_millis(u64::from(self.n.display_ms)).saturating_sub(elapsed))
     }
 }
@@ -501,12 +670,20 @@ pub struct ToastView {
 
 impl ToastView {
     fn new(cx: &mut Context<Self>) -> Self {
-        cx.observe(&crate::hub::hub(cx), |_, _, cx| cx.notify()).detach();
+        cx.observe(&crate::hub::hub(cx), |_, _, cx| cx.notify())
+            .detach();
         cx.observe(&config(cx), |_, _, cx| cx.notify()).detach();
-        cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()).detach();
+        cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify())
+            .detach();
         // The bar sliding (auto-hide) moves a joined drawer with it.
         cx.observe_global::<BarSlides>(|_, cx| cx.notify()).detach();
-        Self { items: Vec::new(), heights: Rc::default(), clock: FrameClock::new(), mask: InputMaskRegistry::new(), timer: None }
+        Self {
+            items: Vec::new(),
+            heights: Rc::default(),
+            clock: FrameClock::new(),
+            mask: InputMaskRegistry::new(),
+            timer: None,
+        }
     }
 
     /// Merges the hub's popups into the on-screen list (newest first).
@@ -541,7 +718,8 @@ impl ToastView {
         }
         // Newest first, leaving ones keep their place.
         let order = |id: u32| popups.iter().position(|n| n.id == id).unwrap_or(usize::MAX);
-        self.items.sort_by_key(|i| if i.leaving { usize::MAX } else { order(i.n.id) });
+        self.items
+            .sort_by_key(|i| if i.leaving { usize::MAX } else { order(i.n.id) });
     }
 }
 
@@ -554,13 +732,26 @@ impl Render for ToastView {
     /// Reconcile notification lifetimes and animate the visible stack using the configured popup typography.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cfg = config(cx).read(cx).snapshot();
-        let _motion = mandara_core::spring::MotionScope::new(mandara_config::motion::surface_speed(cfg.motion.surfaces.notifications));
+        let _motion = mandara_core::spring::MotionScope::new(
+            mandara_config::motion::surface_speed(cfg.motion.surfaces.notifications),
+        );
         let ncfg = &cfg.notifications;
         let reduce = mandara_core::spring::motion_profile().reduce;
         let now = Instant::now();
         // As many as the surface was sized for (fewer on a short display).
-        let shown = cx.try_global::<GlobalToasts>().and_then(|g| g.0.read(cx).key.as_ref().map(|k| k.cards)).unwrap_or(ncfg.max_visible.max(1));
-        let popups: Vec<Notification> = crate::hub::hub(cx).read(cx).notifications.items.iter().filter(|n| n.popup).take(shown).cloned().collect();
+        let shown = cx
+            .try_global::<GlobalToasts>()
+            .and_then(|g| g.0.read(cx).key.as_ref().map(|k| k.cards))
+            .unwrap_or(ncfg.max_visible.max(1));
+        let popups: Vec<Notification> = crate::hub::hub(cx)
+            .read(cx)
+            .notifications
+            .items
+            .iter()
+            .filter(|n| n.popup)
+            .take(shown)
+            .cloned()
+            .collect();
         self.reconcile(&popups, reduce, now);
 
         // The pointer is gone without a hover-out (clicking a toast raises
@@ -588,13 +779,19 @@ impl Render for ToastView {
         let scale = style.scale;
         // Joined: the drawer on the popups' output, following the bar.
         let joined = if ncfg.joined {
-            let output = cx.try_global::<GlobalToasts>().and_then(|g| g.0.read(cx).output.clone());
+            let output = cx
+                .try_global::<GlobalToasts>()
+                .and_then(|g| g.0.read(cx).output.clone());
             let slid = bar_slid(output.as_ref().map(|o| o.name.as_str()), cx);
             joined_drawer(&cfg, output.as_ref(), slid)
         } else {
             None
         };
-        let pad = if joined.is_some() { DRAWER_PAD_PX * scale } else { 0.0 };
+        let pad = if joined.is_some() {
+            DRAWER_PAD_PX * scale
+        } else {
+            0.0
+        };
         // (A drawer narrower than the popups, on a small notch, narrows them.)
         let w = match &joined {
             Some(d) => ((ncfg.width * scale + pad * 2.0).min(d.max_width) - pad * 2.0).max(0.0),
@@ -604,10 +801,17 @@ impl Render for ToastView {
         let (sw, sh) = (f32::from(vp.width), f32::from(vp.height));
         // Until the compositor configures the requested size, draw nothing
         // (positions depend on it).
-        let expected = cx.try_global::<GlobalToasts>().and_then(|g| g.0.read(cx).key.as_ref().map(|k| k.size));
-        if expected.is_some_and(|(w, h)| (w - sw).abs() > SIZE_TOLERANCE_PX || (h - sh).abs() > SIZE_TOLERANCE_PX) {
+        let expected = cx
+            .try_global::<GlobalToasts>()
+            .and_then(|g| g.0.read(cx).key.as_ref().map(|k| k.size));
+        if expected.is_some_and(|(w, h)| {
+            (w - sw).abs() > SIZE_TOLERANCE_PX || (h - sh).abs() > SIZE_TOLERANCE_PX
+        }) {
             window.request_animation_frame();
-            return div().size_full().child(self.mask.commit()).into_any_element();
+            return div()
+                .size_full()
+                .child(self.mask.commit())
+                .into_any_element();
         }
         let heights = self.heights.borrow().clone();
         let mut offset = 0.0;
@@ -621,7 +825,11 @@ impl Render for ToastView {
                 } else {
                     item.slot.set_target(offset);
                 }
-                offset += heights.get(&item.n.id).copied().unwrap_or(TOAST_GUESS_H_PX * scale) + STACK_GAP_PX;
+                offset += heights
+                    .get(&item.n.id)
+                    .copied()
+                    .unwrap_or(TOAST_GUESS_H_PX * scale)
+                    + STACK_GAP_PX;
             }
         }
         let dt = self.clock.tick(now);
@@ -631,8 +839,10 @@ impl Render for ToastView {
             animating |= item.slot.step(dt);
             animating |= item.swipe.motion.step(dt);
         }
-        self.items.retain(|i| !(i.leaving && i.presence.value() <= GONE && !i.presence.is_animating()));
-        let any_timed = ncfg.progress_bar && self.items.iter().any(|i| !i.leaving && i.n.display_ms > 0);
+        self.items
+            .retain(|i| !(i.leaving && i.presence.value() <= GONE && !i.presence.is_animating()));
+        let any_timed =
+            ncfg.progress_bar && self.items.iter().any(|i| !i.leaving && i.n.display_ms > 0);
         if animating || any_timed {
             window.request_animation_frame();
         } else {
@@ -655,10 +865,22 @@ impl Render for ToastView {
         let fill = match &joined {
             // The bar's own material (tint, opacity), so the join is seamless.
             Some(_) => {
-                let tinted = if cfg.bar.tint > 0.0 { frame.mix(palette.primary, ranges::BAR_TINT.clamp(cfg.bar.tint, 0.0)) } else { frame };
-                tinted.with_alpha(frame.alpha() * ranges::OPACITY.clamp(cfg.bar.opacity, 1.0) * ncfg.opacity.clamp(0.0, 1.0)).hsla()
+                let tinted = if cfg.bar().tint > 0.0 {
+                    frame.mix(palette.primary, ranges::BAR_TINT.clamp(cfg.bar().tint, 0.0))
+                } else {
+                    frame
+                };
+                tinted
+                    .with_alpha(
+                        frame.alpha()
+                            * ranges::OPACITY.clamp(cfg.bar().opacity, 1.0)
+                            * ncfg.opacity.clamp(0.0, 1.0),
+                    )
+                    .hsla()
             }
-            None => frame.with_alpha(frame.alpha() * ncfg.opacity.clamp(0.0, 1.0)).hsla(),
+            None => frame
+                .with_alpha(frame.alpha() * ncfg.opacity.clamp(0.0, 1.0))
+                .hsla(),
         };
         let accent = readable(palette.primary, &palette);
         let bottom = ncfg.position.is_bottom();
@@ -671,7 +893,19 @@ impl Render for ToastView {
         // Joined: how far the drawer reaches from its line right now, and
         // where it starts.
         let drawer = joined.map(|d| {
-            let reach = toast_drawer::extent(self.items.iter().map(|i| (i.slot.value(), heights.get(&i.n.id).copied().unwrap_or(TOAST_GUESS_H_PX * scale), i.presence.value())), pad);
+            let reach = toast_drawer::extent(
+                self.items.iter().map(|i| {
+                    (
+                        i.slot.value(),
+                        heights
+                            .get(&i.n.id)
+                            .copied()
+                            .unwrap_or(TOAST_GUESS_H_PX * scale),
+                        i.presence.value(),
+                    )
+                }),
+                pad,
+            );
             let dw = w + pad * 2.0;
             let (x, y) = toast_drawer::body_origin(&d, column, bottom, (sw, sh), (dw, reach));
             (d, x, y, dw, reach)
@@ -685,10 +919,17 @@ impl Render for ToastView {
             let id = item.n.id;
             // Choreography: toasts arriving together cascade in (one that
             // already rests stays put: its cascade is 1).
-            let raw = if drawer.is_none() { choreo.cascade(item.presence.value(), index) } else { item.presence.value() };
+            let raw = if drawer.is_none() {
+                choreo.cascade(item.presence.value(), index)
+            } else {
+                item.presence.value()
+            };
             let p = raw.clamp(0.0, 1.0);
             let travel = (1.0 - p) * SLIDE_PX;
-            let h = heights.get(&id).copied().unwrap_or(TOAST_GUESS_H_PX * scale);
+            let h = heights
+                .get(&id)
+                .copied()
+                .unwrap_or(TOAST_GUESS_H_PX * scale);
             // The edge a free toast slides from.
             let natural = match column {
                 -1 => (-1.0, 0.0),
@@ -697,7 +938,14 @@ impl Render for ToastView {
             };
             let (left, top) = match drawer {
                 // Inside the drawer: they come out of the bar's edge.
-                Some((_, _, _, _, reach)) => (pad, if bottom { reach - pad - item.slot.value() - h + travel } else { pad + item.slot.value() - travel }),
+                Some((_, _, _, _, reach)) => (
+                    pad,
+                    if bottom {
+                        reach - pad - item.slot.value() - h + travel
+                    } else {
+                        pad + item.slot.value() - travel
+                    },
+                ),
                 None => {
                     // A choreography's entrance replaces the slide from the
                     // edge, landing on the spring's overshoot (a Drop
@@ -707,13 +955,20 @@ impl Render for ToastView {
                     } else {
                         choreo.entrance_offset(raw, natural, rtl, SLIDE_PX * TOAST_ENTRANCE_SCALE)
                     };
-                    let y = if bottom { sh - EDGE_GAP_PX - item.slot.value() - h } else { EDGE_GAP_PX + item.slot.value() };
+                    let y = if bottom {
+                        sh - EDGE_GAP_PX - item.slot.value() - h
+                    } else {
+                        EDGE_GAP_PX + item.slot.value()
+                    };
                     (x0 + dx, y + dy)
                 }
             };
             let measured = self.heights.clone();
             let entity = cx.entity().clone();
-            let progress = ncfg.progress_bar.then(|| item.elapsed_fraction(now)).flatten();
+            let progress = ncfg
+                .progress_bar
+                .then(|| item.elapsed_fraction(now))
+                .flatten();
             let card = notification_card_styled(&item.n, &palette, &style);
             let hover_view = this.clone();
             let press_view = this.clone();
@@ -726,10 +981,21 @@ impl Render for ToastView {
             // the corner is), near its top or, from the bottom, its foot.
             let bubble = crate::style::ink_bubbles() && drawer.is_none();
             let tail = bubble.then(|| {
-                let side = Tail { right: column != -1, bottom, scale };
+                let side = Tail {
+                    right: column != -1,
+                    bottom,
+                    scale,
+                };
                 let (tw, th) = side.size();
                 let (x, y) = side.origin(w, h);
-                div().absolute().left(px(x)).top(px(y)).w(px(tw)).h(px(th)).child(side.paint(&palette)).when(!item.leaving, |el| el.child(self.mask.region()))
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(tw))
+                    .h(px(th))
+                    .child(side.paint(&palette))
+                    .when(!item.leaving, |el| el.child(self.mask.region()))
             });
             toasts.push(
                 div()
@@ -743,7 +1009,9 @@ impl Render for ToastView {
                     .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
                         let x = f32::from(e.position.x);
                         let _ = press_view.update(cx, |v, cx| {
-                            if let Some(item) = v.items.iter_mut().find(|i| i.n.id == id && !i.leaving) {
+                            if let Some(item) =
+                                v.items.iter_mut().find(|i| i.n.id == id && !i.leaving)
+                            {
                                 item.swipe.press(x, f32::from(e.position.y));
                                 cx.notify();
                             }
@@ -800,22 +1068,41 @@ impl Render for ToastView {
                         // already counts as hovered for GPUI, so the real
                         // hover sends no event: the pointer moving over it
                         // starts the pause instead.
-                        .on_mouse_move(move |_: &MouseMoveEvent, window, cx| {
-                            if !window.is_window_hovered() {
-                                return;
-                            }
-                            let _ = move_view.update(cx, |v, cx| {
-                                if let Some(item) = v.items.iter_mut().find(|i| i.n.id == id && i.hovered_since.is_none()) {
-                                    item.hovered_since = Some(Instant::now());
-                                    cx.notify();
+                        .on_mouse_move(
+                            move |_: &MouseMoveEvent, window, cx| {
+                                if !window.is_window_hovered() {
+                                    return;
                                 }
-                            });
-                        })
+                                let _ = move_view.update(cx, |v, cx| {
+                                    if let Some(item) = v
+                                        .items
+                                        .iter_mut()
+                                        .find(|i| i.n.id == id && i.hovered_since.is_none())
+                                    {
+                                        item.hovered_since = Some(Instant::now());
+                                        cx.notify();
+                                    }
+                                });
+                            },
+                        )
                     })
                     // Choreography parallax: the content trails its card.
                     .child({
-                        let (dx, dy) = if drawer.is_none() { choreo.parallax_offset(raw, natural, rtl, TOAST_PARALLAX_PX) } else { (0.0, 0.0) };
-                        if dx == 0.0 && dy == 0.0 { card.into_any_element() } else { div().relative().left(px(dx)).top(px(dy)).child(card).into_any_element() }
+                        let (dx, dy) = if drawer.is_none() {
+                            choreo.parallax_offset(raw, natural, rtl, TOAST_PARALLAX_PX)
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        if dx == 0.0 && dy == 0.0 {
+                            card.into_any_element()
+                        } else {
+                            div()
+                                .relative()
+                                .left(px(dx))
+                                .top(px(dy))
+                                .child(card)
+                                .into_any_element()
+                        }
                     })
                     .children(tail)
                     .when_some(progress, |el, f| {
@@ -826,7 +1113,15 @@ impl Render for ToastView {
                                 .left(px(PROGRESS_INSET_PX * scale))
                                 .right(px(PROGRESS_INSET_PX * scale))
                                 .h(px(PROGRESS_H_PX))
-                                .child(div().h_full().w(gpui::relative(1.0 - f)).rounded_full().bg(oklab_gradient(ANGLE_RIGHT_DEG, accent.with_alpha(PROGRESS_ALPHA), partner(accent).with_alpha(PROGRESS_ALPHA)))),
+                                .child(
+                                    div().h_full().w(gpui::relative(1.0 - f)).rounded_full().bg(
+                                        oklab_gradient(
+                                            ANGLE_RIGHT_DEG,
+                                            accent.with_alpha(PROGRESS_ALPHA),
+                                            partner(accent).with_alpha(PROGRESS_ALPHA),
+                                        ),
+                                    ),
+                                ),
                         )
                     })
                     // Measure the laid-out height for the stack.
@@ -838,7 +1133,9 @@ impl Render for ToastView {
                                 if old.is_none_or(|o| (o - hh).abs() > MEASURE_EPSILON_PX) {
                                     measured.borrow_mut().insert(id, hh);
                                     let entity = entity.clone();
-                                    window.on_next_frame(move |_, cx| entity.update(cx, |_, cx| cx.notify()));
+                                    window.on_next_frame(move |_, cx| {
+                                        entity.update(cx, |_, cx| cx.notify())
+                                    });
                                 }
                             },
                             |_, _, _, _| {},
@@ -855,22 +1152,57 @@ impl Render for ToastView {
         root = match drawer {
             Some((d, x, y, dw, reach)) if reach > MIN_DRAWER_PX => {
                 // Overlap an opaque bar by a pixel: no seam.
-                let seam = if d.on_bar && cfg.bar.opacity >= OPAQUE_ALPHA && !cfg.bar.frame_floats() { 1.0 } else { 0.0 };
+                let seam =
+                    if d.on_bar && cfg.bar().opacity >= OPAQUE_ALPHA && !cfg.bar().frame_floats() {
+                        1.0
+                    } else {
+                        0.0
+                    };
                 let radius = crate::style::radius(TOAST_RADIUS_PX * scale) + pad;
-                let (edge, shape_y) = if bottom { (Edge::Bottom, y) } else { (Edge::Top, y - seam) };
-                let shape = edge_drawer_snapped(edge, x, shape_y, dw, reach + seam, radius, d.flare, fill, window.scale_factor());
+                let (edge, shape_y) = if bottom {
+                    (Edge::Bottom, y)
+                } else {
+                    (Edge::Top, y - seam)
+                };
+                let shape = edge_drawer_snapped(
+                    edge,
+                    x,
+                    shape_y,
+                    dw,
+                    reach + seam,
+                    radius,
+                    d.flare,
+                    fill,
+                    window.scale_factor(),
+                );
                 // The popups are clipped to the drawer, so they come out
                 // of the bar's edge and swipe out of the drawer's side.
-                let body = div().absolute().left(px(x)).top(px(y)).w(px(dw)).h(px(reach)).clip_rounded();
-                let body = if bottom { body.rounded_t(px(radius)) } else { body.rounded_b(px(radius)) };
-                root.child(shape).child(body.child(self.mask.region()).children(toasts))
+                let body = div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(dw))
+                    .h(px(reach))
+                    .clip_rounded();
+                let body = if bottom {
+                    body.rounded_t(px(radius))
+                } else {
+                    body.rounded_b(px(radius))
+                };
+                root.child(shape)
+                    .child(body.child(self.mask.region()).children(toasts))
             }
             Some(_) => root,
             None => root.children(toasts),
         };
         // The button is down on a toast: follow the pointer wherever it goes
         // (the surface keeps it until release) and settle the swipe then.
-        if let Some(id) = self.items.iter().find(|i| i.swipe.pressed()).map(|i| i.n.id) {
+        if let Some(id) = self
+            .items
+            .iter()
+            .find(|i| i.swipe.pressed())
+            .map(|i| i.n.id)
+        {
             let (follow, settle) = (this.clone(), this.clone());
             root = root.child(
                 canvas(
@@ -882,7 +1214,11 @@ impl Render for ToastView {
                             }
                             let x = f32::from(e.position.x);
                             let _ = follow.update(cx, |v, cx| {
-                                if v.items.iter_mut().find(|i| i.n.id == id).is_some_and(|i| i.drag_to(x, f32::from(e.position.y))) {
+                                if v.items
+                                    .iter_mut()
+                                    .find(|i| i.n.id == id)
+                                    .is_some_and(|i| i.drag_to(x, f32::from(e.position.y)))
+                                {
                                     cx.notify();
                                 }
                             });
@@ -902,7 +1238,10 @@ impl Render for ToastView {
                                         away
                                     });
                                     if outcome == Some(true) {
-                                        crate::plugins::notifications::send(cx, NotificationCommand::Expire(id));
+                                        crate::plugins::notifications::send(
+                                            cx,
+                                            NotificationCommand::Expire(id),
+                                        );
                                     }
                                     cx.notify();
                                     outcome.is_some()
@@ -919,7 +1258,9 @@ impl Render for ToastView {
                 .size_full(),
             );
         }
-        self.heights.borrow_mut().retain(|id, _| self.items.iter().any(|i| i.n.id == *id));
+        self.heights
+            .borrow_mut()
+            .retain(|id, _| self.items.iter().any(|i| i.n.id == *id));
 
         // Wake once for the next expiry (re-armed only when it changes).
         let next = self.items.iter().filter_map(|i| i.due(now)).min();
@@ -956,28 +1297,63 @@ impl Tail {
     /// The tail's box: its reach past the side (plus the overlap that
     /// hides the seam) by its base plus its lean.
     fn size(self) -> (f32, f32) {
-        ((TAIL_REACH_PX + TAIL_OVERLAP_PX) * self.scale, (TAIL_BASE_PX + TAIL_LEAN_PX) * self.scale)
+        (
+            (TAIL_REACH_PX + TAIL_OVERLAP_PX) * self.scale,
+            (TAIL_BASE_PX + TAIL_LEAN_PX) * self.scale,
+        )
     }
 
     /// The box's top-left corner relative to the toast.
     fn origin(self, w: f32, h: f32) -> (f32, f32) {
         let (tw, th) = self.size();
-        let x = if self.right { w - TAIL_OVERLAP_PX * self.scale } else { -(tw - TAIL_OVERLAP_PX * self.scale) };
-        let y = if self.bottom { h - TAIL_FROM_PX * self.scale - th } else { TAIL_FROM_PX * self.scale };
+        let x = if self.right {
+            w - TAIL_OVERLAP_PX * self.scale
+        } else {
+            -(tw - TAIL_OVERLAP_PX * self.scale)
+        };
+        let y = if self.bottom {
+            h - TAIL_FROM_PX * self.scale - th
+        } else {
+            TAIL_FROM_PX * self.scale
+        };
         (x, y.clamp(0.0, (h - th).max(0.0)))
     }
 
     /// The triangle in the box (base on the toast's side, tip out toward
     /// the corner), grown by `grow` px all round, moved by `shift`.
-    fn points(self, b: gpui::Bounds<gpui::Pixels>, grow: f32, shift: (f32, f32)) -> [gpui::Point<gpui::Pixels>; 3] {
-        let (x0, y0) = (f32::from(b.origin.x) + shift.0, f32::from(b.origin.y) + shift.1);
+    fn points(
+        self,
+        b: gpui::Bounds<gpui::Pixels>,
+        grow: f32,
+        shift: (f32, f32),
+    ) -> [gpui::Point<gpui::Pixels>; 3] {
+        let (x0, y0) = (
+            f32::from(b.origin.x) + shift.0,
+            f32::from(b.origin.y) + shift.1,
+        );
         let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
         let (base, lean) = (TAIL_BASE_PX * self.scale, TAIL_LEAN_PX * self.scale);
         // Base on the inner edge, inside the card by the overlap.
         let inner = if self.right { x0 } else { x0 + bw };
-        let tip_x = if self.right { x0 + bw + grow } else { x0 - grow };
-        let (base_a, base_b, tip_y) = if self.bottom { (y0 + bh - lean - base - grow, y0 + bh - lean + grow, y0 + bh + grow) } else { (y0 + lean - grow, y0 + lean + base + grow, y0 - grow) };
-        [gpui::point(px(inner), px(base_a)), gpui::point(px(tip_x), px(tip_y)), gpui::point(px(inner), px(base_b))]
+        let tip_x = if self.right {
+            x0 + bw + grow
+        } else {
+            x0 - grow
+        };
+        let (base_a, base_b, tip_y) = if self.bottom {
+            (
+                y0 + bh - lean - base - grow,
+                y0 + bh - lean + grow,
+                y0 + bh + grow,
+            )
+        } else {
+            (y0 + lean - grow, y0 + lean + base + grow, y0 - grow)
+        };
+        [
+            gpui::point(px(inner), px(base_a)),
+            gpui::point(px(tip_x), px(tip_y)),
+            gpui::point(px(inner), px(base_b)),
+        ]
     }
 
     /// Paints the tail: its hard shadow, its ink outline and its fill, the
@@ -986,31 +1362,39 @@ impl Tail {
     fn paint(self, palette: &mandara_theme::MandaraPalette) -> AnyElement {
         let outline = crate::style::ink_outline();
         let shadow = crate::style::ink_shadow();
-        let (ink, shade, fill) = (crate::plugins::panel_fx::ink(palette), crate::plugins::panel_fx::shadow_ink(palette), crate::plugins::panel_fx::glass_card_top(palette));
+        let (ink, shade, fill) = (
+            crate::plugins::panel_fx::ink(palette),
+            crate::plugins::panel_fx::shadow_ink(palette),
+            crate::plugins::panel_fx::glass_card_top(palette),
+        );
         let dir = if crate::bidi::rtl() { -1.0 } else { 1.0 };
         let tail = self;
-        canvas(|_, _, _| {}, move |b, _, window, _| {
-            let mut fill_path = |pts: [gpui::Point<gpui::Pixels>; 3], color: mandara_theme::Color| {
-                let mut p = gpui::PathBuilder::fill();
-                p.move_to(pts[0]);
-                p.line_to(pts[1]);
-                p.line_to(pts[2]);
-                p.close();
-                if let Ok(path) = p.build() {
-                    window.paint_path(path, color.hsla());
+        canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let mut fill_path =
+                    |pts: [gpui::Point<gpui::Pixels>; 3], color: mandara_theme::Color| {
+                        let mut p = gpui::PathBuilder::fill();
+                        p.move_to(pts[0]);
+                        p.line_to(pts[1]);
+                        p.line_to(pts[2]);
+                        p.close();
+                        if let Ok(path) = p.build() {
+                            window.paint_path(path, color.hsla());
+                        }
+                    };
+                // The shadow falls away from the start edge: only a tail on the
+                // far side casts one (a near-side tail's falls under its bubble).
+                if shadow > 0.0 && tail.right == (dir > 0.0) {
+                    fill_path(tail.points(b, outline, (shadow * dir, shadow)), shade);
                 }
-            };
-            // The shadow falls away from the start edge: only a tail on the
-            // far side casts one (a near-side tail's falls under its bubble).
-            if shadow > 0.0 && tail.right == (dir > 0.0) {
-                fill_path(tail.points(b, outline, (shadow * dir, shadow)), shade);
-            }
-            if outline > 0.0 {
-                fill_path(tail.points(b, outline, (0.0, 0.0)), ink);
-            }
-            // Its base lies inside the card, over the card's own outline.
-            fill_path(tail.points(b, 0.0, (0.0, 0.0)), fill);
-        })
+                if outline > 0.0 {
+                    fill_path(tail.points(b, outline, (0.0, 0.0)), ink);
+                }
+                // Its base lies inside the card, over the card's own outline.
+                fill_path(tail.points(b, 0.0, (0.0, 0.0)), fill);
+            },
+        )
         .size_full()
         .into_any_element()
     }
@@ -1027,36 +1411,74 @@ mod tests {
     /// the foot, inside the toast's height, and its tip points out.
     #[test]
     fn a_speech_bubble_tail_points_toward_the_notification_corner() {
-        let b = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds { origin: gpui::point(px(x), px(y)), size: gpui::size(px(w), px(h)) };
+        let b = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds {
+            origin: gpui::point(px(x), px(y)),
+            size: gpui::size(px(w), px(h)),
+        };
         for (right, bottom) in [(true, false), (true, true), (false, false), (false, true)] {
-            let t = Tail { right, bottom, scale: 1.0 };
+            let t = Tail {
+                right,
+                bottom,
+                scale: 1.0,
+            };
             let (tw, th) = t.size();
             let (x, y) = t.origin(360.0, 90.0);
-            assert!(y >= 0.0 && y + th <= 90.0, "{right} {bottom}: within the toast's height");
+            assert!(
+                y >= 0.0 && y + th <= 90.0,
+                "{right} {bottom}: within the toast's height"
+            );
             assert_eq!(x > 0.0, right, "on the side toward the corner");
             let [a, tip, c] = t.points(b(x, y, tw, th), 0.0, (0.0, 0.0));
-            if right { assert!(tip.x > a.x && tip.x > c.x) } else { assert!(tip.x < a.x && tip.x < c.x) }
-            if bottom { assert!(tip.y > a.y.max(c.y)) } else { assert!(tip.y < a.y.min(c.y)) }
+            if right {
+                assert!(tip.x > a.x && tip.x > c.x)
+            } else {
+                assert!(tip.x < a.x && tip.x < c.x)
+            }
+            if bottom {
+                assert!(tip.y > a.y.max(c.y))
+            } else {
+                assert!(tip.y < a.y.min(c.y))
+            }
         }
         // A short toast keeps its tail inside its height.
-        let t = Tail { right: true, bottom: false, scale: 1.0 };
+        let t = Tail {
+            right: true,
+            bottom: false,
+            scale: 1.0,
+        };
         assert_eq!(t.origin(360.0, 20.0).1, 0.0);
     }
 
     #[test]
     fn a_replacement_restarts_the_countdown_and_an_expired_toast_stops_asking() {
         let t0 = Instant::now();
-        let note = |body: &str| Notification { summary: "Volume".into(), body: body.into(), display_ms: 1000, ..Notification::default() };
+        let note = |body: &str| Notification {
+            summary: "Volume".into(),
+            body: body.into(),
+            display_ms: 1000,
+            ..Notification::default()
+        };
         let mut item = Item::new(note("40%"), t0, true);
-        assert!(!item.is_update(&note("40%")), "the same content again is no update");
+        assert!(
+            !item.is_update(&note("40%")),
+            "the same content again is no update"
+        );
         assert!(item.is_update(&note("50%")), "new content replaces");
         // Late in its life the toast expires; the replacement revives it.
         let late = t0 + Duration::from_millis(900);
         item.expired = Some(late);
-        assert_eq!(item.due(late), Some(late + EXPIRE_RESEND), "an expired toast only re-checks once");
+        assert_eq!(
+            item.due(late),
+            Some(late + EXPIRE_RESEND),
+            "an expired toast only re-checks once"
+        );
         item.restart(late);
         assert!(item.expired.is_none());
-        assert_eq!(item.due(late), Some(late + Duration::from_millis(1000)), "a full display time again");
+        assert_eq!(
+            item.due(late),
+            Some(late + Duration::from_millis(1000)),
+            "a full display time again"
+        );
     }
 
     #[test]
@@ -1068,7 +1490,9 @@ mod tests {
         queue_list_visibility(&mut requested, false, |open| sender.try_send(open).is_ok());
         assert!(receiver.try_recv().unwrap());
         assert!(!receiver.try_recv().unwrap());
-        queue_list_visibility(&mut requested, false, |_| panic!("the queued close must be deduplicated"));
+        queue_list_visibility(&mut requested, false, |_| {
+            panic!("the queued close must be deduplicated")
+        });
     }
 
     #[test]
@@ -1092,14 +1516,27 @@ mod tests {
         use gpui::Refineable as _;
 
         let fonts = crate::fonts::Fonts {
-            ui: "UI font".into(), display: "Display font".into(), arabic: "Arabic font".into(),
-            mono: "Mono font".into(), bar: "Bar font".into(), panels: "Popup font".into(),
-            studio: "Studio font".into(), widgets: "Widget font".into(),
-            scripture: "Scripture font".into(), hadith: "Hadith font".into(), emoji: None,
+            ui: "UI font".into(),
+            display: "Display font".into(),
+            arabic: "Arabic font".into(),
+            mono: "Mono font".into(),
+            bar: "Bar font".into(),
+            panels: "Popup font".into(),
+            studio: "Studio font".into(),
+            widgets: "Widget font".into(),
+            scripture: "Scripture font".into(),
+            hadith: "Hadith font".into(),
+            emoji: None,
         };
         let mut root = popup_root(fonts);
-        for weight in [gpui::FontWeight::NORMAL, gpui::FontWeight::MEDIUM, gpui::FontWeight::SEMIBOLD] {
-            let child = gpui::StyleRefinement::default().font_weight(weight).font_features(crate::fonts::tabular_nums());
+        for weight in [
+            gpui::FontWeight::NORMAL,
+            gpui::FontWeight::MEDIUM,
+            gpui::FontWeight::SEMIBOLD,
+        ] {
+            let child = gpui::StyleRefinement::default()
+                .font_weight(weight)
+                .font_features(crate::fonts::tabular_nums());
             let mut inherited = gpui::TextStyle::default();
             inherited.refine(&root.style().text);
             inherited.refine(&child.text);
@@ -1110,7 +1547,15 @@ mod tests {
     }
 
     fn item(display_ms: u32, shown: Instant) -> Item {
-        Item::new(Notification { id: 1, display_ms, ..Default::default() }, shown, true)
+        Item::new(
+            Notification {
+                id: 1,
+                display_ms,
+                ..Default::default()
+            },
+            shown,
+            true,
+        )
     }
 
     /// #24: clicking a toast raises its app, the pointer leaves without a
@@ -1123,7 +1568,11 @@ mod tests {
         let t2 = t0 + Duration::from_secs(2);
         i.resume(t2);
         assert!(i.hovered_since.is_none());
-        assert_eq!(i.due(t2), Some(t2 + Duration::from_secs(3)), "the second hovered doesn't count");
+        assert_eq!(
+            i.due(t2),
+            Some(t2 + Duration::from_secs(3)),
+            "the second hovered doesn't count"
+        );
     }
 
     #[test]
@@ -1156,7 +1605,10 @@ mod tests {
         assert!((i.elapsed_fraction(t1).unwrap() - 0.25).abs() < 1e-3);
         i.hovered_since = Some(t1);
         let t2 = t0 + Duration::from_secs(3);
-        assert!((i.elapsed_fraction(t2).unwrap() - 0.25).abs() < 1e-3, "paused while hovered");
+        assert!(
+            (i.elapsed_fraction(t2).unwrap() - 0.25).abs() < 1e-3,
+            "paused while hovered"
+        );
         assert!(i.due(t2).is_none());
         i.paused += t2 - t1;
         i.hovered_since = None;
@@ -1166,7 +1618,12 @@ mod tests {
     }
 
     fn output(name: &str, index: usize) -> PopupOutput {
-        PopupOutput { name: name.into(), width: 2560.0, height: 1440.0, index }
+        PopupOutput {
+            name: name.into(),
+            width: 2560.0,
+            height: 1440.0,
+            index,
+        }
     }
 
     #[test]
@@ -1176,10 +1633,19 @@ mod tests {
         let mut cfg = ShellConfig::default();
         cfg.plugins.enabled.push(DOCK_PLUGIN_ID.into());
         cfg.dock.position = DockPosition::Bottom;
-        cfg.displays.surfaces.dock = ScreenSet { show_on: ScreenChoice::Selected, outputs: vec!["DP-1".into()] };
+        cfg.displays.surfaces.dock = ScreenSet {
+            show_on: ScreenChoice::Selected,
+            outputs: vec!["DP-1".into()],
+        };
         assert!(dock_holds_bottom(&cfg, Some(&output("DP-1", 0))));
-        assert!(!dock_holds_bottom(&cfg, Some(&output("DP-2", 1))), "the dock is on the other display");
-        assert!(dock_holds_bottom(&cfg, None), "output unknown: assume the dock is there");
+        assert!(
+            !dock_holds_bottom(&cfg, Some(&output("DP-2", 1))),
+            "the dock is on the other display"
+        );
+        assert!(
+            dock_holds_bottom(&cfg, None),
+            "output unknown: assume the dock is there"
+        );
         cfg.dock.position = DockPosition::Left;
         assert!(!dock_holds_bottom(&cfg, Some(&output("DP-1", 0))));
         // Joined bottom popups on DP-2 hang from its free bottom edge.
@@ -1193,33 +1659,62 @@ mod tests {
     #[test]
     fn joined_popups_open_on_the_output_they_are_shaped_for() {
         assert_eq!(surface_display(true, || Some(2), || None), Some(2));
-        assert_eq!(surface_display(true, || None, || Some(1)), Some(1), "that output has no display yet");
-        assert_eq!(surface_display(false, || Some(2), || None::<u32>), None, "cards: the compositor's pick");
+        assert_eq!(
+            surface_display(true, || None, || Some(1)),
+            Some(1),
+            "that output has no display yet"
+        );
+        assert_eq!(
+            surface_display(false, || Some(2), || None::<u32>),
+            None,
+            "cards: the compositor's pick"
+        );
     }
 
     #[test]
     fn a_narrow_output_keeps_joined_popups_as_cards() {
         let mut cfg = ShellConfig::default();
         cfg.notifications.joined = true;
-        cfg.bar.layout = mandara_config::BarLayout::Notch;
-        let narrow = PopupOutput { width: 320.0, ..output("DP-1", 0) };
+        cfg.bar_mut().layout = mandara_config::BarLayout::Notch;
+        let narrow = PopupOutput {
+            width: 320.0,
+            ..output("DP-1", 0)
+        };
         assert!(joined_drawer(&cfg, Some(&narrow), 0.0).is_none());
         assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0).is_some());
     }
 
     #[test]
     fn surface_specs_follow_position() {
-        let key = SurfaceKey { position: ToastPosition::BottomLeft, overlay: true, size: (400.0, 600.0), display: None, pull: 0.0, cards: 3 };
+        let key = SurfaceKey {
+            position: ToastPosition::BottomLeft,
+            overlay: true,
+            size: (400.0, 600.0),
+            display: None,
+            pull: 0.0,
+            cards: 3,
+        };
         let spec = key.spec();
         assert_eq!(spec.anchor, Anchor::BOTTOM | Anchor::LEFT);
         assert_eq!(spec.layer, Layer::Overlay);
-        let centre = SurfaceKey { position: ToastPosition::TopCenter, overlay: false, ..key };
+        let centre = SurfaceKey {
+            position: ToastPosition::TopCenter,
+            overlay: false,
+            ..key
+        };
         assert_eq!(centre.spec().anchor, Anchor::TOP);
         assert_eq!(centre.spec().layer, Layer::Top);
         // Joined: the surface reaches back over the bar's band on its edge.
-        let joined = SurfaceKey { position: ToastPosition::TopRight, pull: 36.0, ..centre.clone() };
+        let joined = SurfaceKey {
+            position: ToastPosition::TopRight,
+            pull: 36.0,
+            ..centre.clone()
+        };
         assert_eq!(joined.spec().margin.0, px(-36.0));
-        let bottom = SurfaceKey { position: ToastPosition::BottomCenter, ..joined };
+        let bottom = SurfaceKey {
+            position: ToastPosition::BottomCenter,
+            ..joined
+        };
         assert_eq!(bottom.spec().margin.2, px(-36.0));
         assert_eq!(bottom.spec().margin.0, px(0.0));
     }

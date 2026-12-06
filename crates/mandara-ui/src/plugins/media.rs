@@ -20,14 +20,18 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, FontWeight, ImageSource, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Window, canvas,
-    div, img, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, size,
+    AnyElement, AnyWindowHandle, App, FontWeight, ImageSource, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement,
+    RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Window,
+    canvas, div, img, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, size,
 };
 use image::imageops::FilterType;
 use mandara_core::{ToGpui, oklab_gradient};
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_i18n::{t, tf, tk};
+use mandara_plugins::{
+    ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest,
+    PluginRegistry, Zone,
+};
 use mandara_services::{MediaCommand, MediaState, PlaybackStatus};
 use mandara_theme::{Color, MandaraPalette, MiniPalette, SeedColor};
 use serde_json::json;
@@ -38,15 +42,16 @@ use crate::hub::Domains;
 mod jobs;
 pub(crate) mod lyrics_view;
 mod scrub_state;
-use scrub_state::ScrubState;
-use lyrics_view::LyricsPane;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, Cached, PanelShape, SpectrumTap, alpha, glow, readable, redraw_in, wash,
+    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, Cached, PanelShape, SpectrumTap, alpha,
+    glow, readable, redraw_in, wash,
 };
 use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::icon;
 use crate::kit::{card, ellipsize, format_duration, reveal, text, tokens};
+use lyrics_view::LyricsPane;
+use scrub_state::ScrubState;
 
 pub const ID: &str = "media";
 
@@ -67,7 +72,16 @@ const VIZ_GAP: f32 = 8.0;
 const SCRUB_GAP: f32 = 4.0;
 /// The playing panel without lyrics: every row has a fixed height (the
 /// title clamps to [`TITLE_MAX_LINES`], the info row is the art box).
-const PLAYING_H: f32 = PAD * 2.0 + HEAD_H + HEAD_GAP + ART + INFO_GAP + VIZ_H + VIZ_GAP + SCRUB_H + SCRUB_GAP + TRANSPORT_H;
+const PLAYING_H: f32 = PAD * 2.0
+    + HEAD_H
+    + HEAD_GAP
+    + ART
+    + INFO_GAP
+    + VIZ_H
+    + VIZ_GAP
+    + SCRUB_H
+    + SCRUB_GAP
+    + TRANSPORT_H;
 const EMPTY_H: f32 = 216.0;
 /// Space above the lyrics pane.
 const LYRICS_GAP: f32 = 12.0;
@@ -246,7 +260,10 @@ struct Label {
 
 impl Label {
     fn new(s: &str) -> Self {
-        Self { text: SharedString::from(s.to_string()), arabic: is_arabic(s) }
+        Self {
+            text: SharedString::from(s.to_string()),
+            arabic: is_arabic(s),
+        }
     }
 }
 
@@ -271,7 +288,9 @@ impl Snap {
         // while the player is the same.
         let app_icon = match previous {
             Some(p) if p.state.identity == state.identity => p.app_icon.clone(),
-            _ => crate::apps::icon_for_app_id(&state.identity, false).filter(|r| !r.symbolic).map(|r| r.path),
+            _ => crate::apps::icon_for_app_id(&state.identity, false)
+                .filter(|r| !r.symbolic)
+                .map(|r| r.path),
         };
         Self {
             title: Label::new(&state.title),
@@ -358,14 +377,26 @@ impl ArtTheme {
         let mini = MiniPalette::from_seeds(seeds, palette);
         // The surface takes the art's dominant colour; accents its most
         // chromatic one (MiniPalette's lead) and a hue-distinct partner.
-        let dominant = seeds.iter().max_by(|x, y| x.proportion.total_cmp(&y.proportion)).map(|s| s.color).unwrap_or(palette.primary);
+        let dominant = seeds
+            .iter()
+            .max_by(|x, y| x.proportion.total_cmp(&y.proportion))
+            .map(|s| s.color)
+            .unwrap_or(palette.primary);
         let c = dominant.chroma();
-        let stop = |(l, share, cap): (f32, f32, f32)| dominant.with_lightness(l).with_chroma((c * share).min(cap));
-        let (bg_top, bg_bottom) = if palette.is_dark { (stop(BG_DARK_TOP), stop(BG_DARK_BOTTOM)) } else { (stop(BG_LIGHT_TOP), stop(BG_LIGHT_BOTTOM)) };
+        let stop = |(l, share, cap): (f32, f32, f32)| {
+            dominant.with_lightness(l).with_chroma((c * share).min(cap))
+        };
+        let (bg_top, bg_bottom) = if palette.is_dark {
+            (stop(BG_DARK_TOP), stop(BG_DARK_BOTTOM))
+        } else {
+            (stop(BG_LIGHT_TOP), stop(BG_LIGHT_BOTTOM))
+        };
         ArtTheme {
             a: readable(mini.gradient_start, palette),
             b: readable(mini.gradient_end, palette),
-            glow: mini.gradient_start.with_alpha(alpha(ART_GLOW_ALPHA, palette)),
+            glow: mini
+                .gradient_start
+                .with_alpha(alpha(ART_GLOW_ALPHA, palette)),
             bg_top,
             bg_bottom,
         }
@@ -422,12 +453,22 @@ struct ArtImages {
 fn decode_art(path: &Path, cover_px: u32, blur: bool) -> ArtImages {
     let cover_header = (cover_px > 0).then(PreparedImage::new);
     let backdrop_header = blur.then(PreparedImage::new);
-    let Ok(decoded) = mandara_theme::material::open_image(path) else { return ArtImages::default() };
-    let cover = (cover_px > 0).then(|| decoded.resize_to_fill(cover_px, cover_px, FilterType::Triangle).into_rgba8());
+    let Ok(decoded) = mandara_theme::material::open_image(path) else {
+        return ArtImages::default();
+    };
+    let cover = (cover_px > 0).then(|| {
+        decoded
+            .resize_to_fill(cover_px, cover_px, FilterType::Triangle)
+            .into_rgba8()
+    });
     let small = blur.then(|| decoded.thumbnail(BACKDROP_PX, BACKDROP_PX).into_rgba8());
     drop(decoded);
-    let cover = cover_header.zip(cover).map(|(header, pixels)| header.finish(pixels));
-    let backdrop = backdrop_header.zip(small).map(|(header, small)| header.finish(image::imageops::blur(&small, BACKDROP_BLUR_SIGMA)));
+    let cover = cover_header
+        .zip(cover)
+        .map(|(header, pixels)| header.finish(pixels));
+    let backdrop = backdrop_header
+        .zip(small)
+        .map(|(header, small)| header.finish(image::imageops::blur(&small, BACKDROP_BLUR_SIGMA)));
     ArtImages { cover, backdrop }
 }
 
@@ -455,7 +496,12 @@ struct IdleRelease {
 }
 
 impl IdleRelease {
-    fn touch(this: &Rc<Self>, window: &Window, cx: &mut App, release: impl FnOnce(&mut Window) + 'static) {
+    fn touch(
+        this: &Rc<Self>,
+        window: &Window,
+        cx: &mut App,
+        release: impl FnOnce(&mut Window) + 'static,
+    ) {
         this.last.set(Some(Instant::now()));
         this.window.set(Some(window.window_handle()));
         if this.armed.replace(true) {
@@ -497,7 +543,16 @@ struct Fx {
 impl Fx {
     fn new() -> Self {
         let now = Instant::now();
-        Self { from: None, to: None, since: now, jobs: jobs::Latest::default(), cover: None, backdrop: None, previous: None, backdrop_since: now }
+        Self {
+            from: None,
+            to: None,
+            since: now,
+            jobs: jobs::Latest::default(),
+            cover: None,
+            backdrop: None,
+            previous: None,
+            backdrop_since: now,
+        }
     }
 
     /// The displayed theme, easing toward `target`; `true` while animating.
@@ -518,7 +573,16 @@ impl Fx {
 
     /// Frees every decoded image (panel closed); the next open re-decodes.
     fn release(&mut self, window: &mut Window) {
-        drop_images(window, [self.cover.take(), self.backdrop.take(), self.previous.take()].into_iter().flatten());
+        drop_images(
+            window,
+            [
+                self.cover.take(),
+                self.backdrop.take(),
+                self.previous.take(),
+            ]
+            .into_iter()
+            .flatten(),
+        );
         self.jobs.clear();
         self.from = None;
         self.to = None;
@@ -538,7 +602,12 @@ struct Backdrop {
 /// Keeps the cover and blurred backdrop in step with `path`: new art is
 /// decoded once in the background (the old cover stays until it lands)
 /// and the backdrop crossfades.
-fn backdrop(fx: &Rc<RefCell<Fx>>, path: Option<&Path>, window: &mut Window, cx: &mut App) -> Backdrop {
+fn backdrop(
+    fx: &Rc<RefCell<Fx>>,
+    path: Option<&Path>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Backdrop {
     {
         let mut f = fx.borrow_mut();
         if request_art(&mut f.jobs, path, device_px(ART, window), true) && path.is_none() {
@@ -556,7 +625,14 @@ fn backdrop(fx: &Rc<RefCell<Fx>>, path: Option<&Path>, window: &mut Window, cx: 
     {
         let _ = window.drop_image(old);
     }
-    Backdrop { cover: f.cover.clone(), current: f.backdrop.clone(), current_t: t, previous: f.previous.clone(), previous_t: 1.0 - t, fading: t < 1.0 }
+    Backdrop {
+        cover: f.cover.clone(),
+        current: f.backdrop.clone(),
+        current_t: t,
+        previous: f.previous.clone(),
+        previous_t: 1.0 - t,
+        fading: t < 1.0,
+    }
 }
 
 /// The physical draw size belongs to the request, so a scale change reloads the cover.
@@ -567,14 +643,25 @@ struct ArtRequest {
     blur: bool,
 }
 
-fn request_art(jobs: &mut jobs::Latest<ArtRequest>, path: Option<&Path>, cover_px: u32, blur: bool) -> bool {
+fn request_art(
+    jobs: &mut jobs::Latest<ArtRequest>,
+    path: Option<&Path>,
+    cover_px: u32,
+    blur: bool,
+) -> bool {
     let unchanged = match (jobs.wanted(), path) {
         (Some(old), Some(path)) => old.path == path && old.cover_px == cover_px && old.blur == blur,
         (None, None) => true,
         _ => false,
     };
-    if unchanged { return false; }
-    jobs.request(path.map(|path| ArtRequest { path: path.to_path_buf(), cover_px, blur }));
+    if unchanged {
+        return false;
+    }
+    jobs.request(path.map(|path| ArtRequest {
+        path: path.to_path_buf(),
+        cover_px,
+        blur,
+    }));
     true
 }
 
@@ -584,10 +671,15 @@ trait ArtTarget {
 }
 
 impl ArtTarget for Fx {
-    fn jobs(&mut self) -> &mut jobs::Latest<ArtRequest> { &mut self.jobs }
+    fn jobs(&mut self) -> &mut jobs::Latest<ArtRequest> {
+        &mut self.jobs
+    }
 
     fn receive(&mut self, images: ArtImages, window: &mut Window) {
-        let gone = [self.previous.take(), std::mem::replace(&mut self.cover, images.cover)];
+        let gone = [
+            self.previous.take(),
+            std::mem::replace(&mut self.cover, images.cover),
+        ];
         drop_images(window, gone.into_iter().flatten());
         self.previous = self.backdrop.take();
         self.backdrop = images.backdrop;
@@ -596,11 +688,20 @@ impl ArtTarget for Fx {
 }
 
 /// A completed worker starts only the most recent request, without keeping its view alive.
-fn start_art<T: ArtTarget + 'static>(target: &Rc<RefCell<T>>, view: gpui::EntityId, window: &mut Window, cx: &mut App) {
-    let Some(job) = target.borrow_mut().jobs().start() else { return };
+fn start_art<T: ArtTarget + 'static>(
+    target: &Rc<RefCell<T>>,
+    view: gpui::EntityId,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(job) = target.borrow_mut().jobs().start() else {
+        return;
+    };
     let task = cx.background_executor().spawn(async move {
         let images = job.run(|request| decode_art(&request.path, request.cover_px, request.blur));
-        if images.is_none() { mandara_services::memory::request_trim(); }
+        if images.is_none() {
+            mandara_services::memory::request_trim();
+        }
         (job, images)
     });
     let handle = window.window_handle();
@@ -616,17 +717,21 @@ fn start_art<T: ArtTarget + 'static>(target: &Rc<RefCell<T>>, view: gpui::Entity
             drop(images.take());
             mandara_services::memory::request_trim();
         }
-        if handle.update(cx, |_, window, cx| {
-            if let Some(images) = images {
-                target.borrow_mut().receive(images, window);
-                cx.notify(view);
-            }
-            start_art(&target, view, window, cx);
-        }).is_err() {
+        if handle
+            .update(cx, |_, window, cx| {
+                if let Some(images) = images {
+                    target.borrow_mut().receive(images, window);
+                    cx.notify(view);
+                }
+                start_art(&target, view, window, cx);
+            })
+            .is_err()
+        {
             target.borrow_mut().jobs().clear();
             mandara_services::memory::request_trim();
         }
-    }).detach();
+    })
+    .detach();
 }
 
 /// A small decoded cover for the sidebar card (its own size and lifetime).
@@ -637,7 +742,9 @@ pub(crate) struct CoverSlot {
 }
 
 impl ArtTarget for CoverSlot {
-    fn jobs(&mut self) -> &mut jobs::Latest<ArtRequest> { &mut self.jobs }
+    fn jobs(&mut self) -> &mut jobs::Latest<ArtRequest> {
+        &mut self.jobs
+    }
 
     fn receive(&mut self, images: ArtImages, window: &mut Window) {
         drop_images(window, std::mem::replace(&mut self.image, images.cover));
@@ -645,7 +752,13 @@ impl ArtTarget for CoverSlot {
 }
 
 impl CoverSlot {
-    pub(crate) fn get(this: &Rc<RefCell<Self>>, path: Option<&Path>, side: f32, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+    pub(crate) fn get(
+        this: &Rc<RefCell<Self>>,
+        path: Option<&Path>,
+        side: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
         {
             let mut slot = this.borrow_mut();
             if request_art(&mut slot.jobs, path, device_px(side, window), false) && path.is_none() {
@@ -679,7 +792,12 @@ thread_local! {
 
 /// The sidebar closed: its cards' covers go now (their views are gone).
 fn release_card(cx: &mut App) {
-    let covers: Vec<Rc<RefCell<CoverSlot>>> = SIDE_COVERS.with(|c| std::mem::take(&mut *c.borrow_mut()).into_iter().filter_map(|w| w.upgrade()).collect());
+    let covers: Vec<Rc<RefCell<CoverSlot>>> = SIDE_COVERS.with(|c| {
+        std::mem::take(&mut *c.borrow_mut())
+            .into_iter()
+            .filter_map(|w| w.upgrade())
+            .collect()
+    });
     for cover in covers {
         cover.borrow_mut().release_everywhere(cx);
     }
@@ -689,16 +807,30 @@ fn release_card(cx: &mut App) {
 
 /// The cover in a fixed `side` slot; a themed placeholder until (or
 /// unless) a decoded cover is ready, so nothing moves when it lands.
-pub(crate) fn art(cover: Option<Arc<RenderImage>>, side: f32, radius: f32, m: &ArtTheme) -> AnyElement {
+pub(crate) fn art(
+    cover: Option<Arc<RenderImage>>,
+    side: f32,
+    radius: f32,
+    m: &ArtTheme,
+) -> AnyElement {
     match cover {
         // The image itself carries the radius: the slot has no clipping
         // container of its own.
-        Some(image) => img(ImageSource::Render(image)).size(px(side)).flex_none().rounded(px(radius)).object_fit(ObjectFit::Cover).into_any_element(),
+        Some(image) => img(ImageSource::Render(image))
+            .size(px(side))
+            .flex_none()
+            .rounded(px(radius))
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
         None => div()
             .size(px(side))
             .flex_none()
             .rounded(px(radius))
-            .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, m.a.with_alpha(ART_PLACEHOLDER_FILL.0), m.b.with_alpha(ART_PLACEHOLDER_FILL.1)))
+            .bg(oklab_gradient(
+                ANGLE_DIAGONAL_DEG,
+                m.a.with_alpha(ART_PLACEHOLDER_FILL.0),
+                m.b.with_alpha(ART_PLACEHOLDER_FILL.1),
+            ))
             .flex()
             .items_center()
             .justify_center()
@@ -712,15 +844,35 @@ fn level_glyph(bands: &[f32], color: Color) -> impl IntoElement {
     let n = bands.len();
     let level = |k: usize| -> f32 {
         let s = &bands[k * n / LEVEL_BANDS..(k + 1) * n / LEVEL_BANDS];
-        if s.is_empty() { 0.0 } else { s.iter().sum::<f32>() / s.len() as f32 }
+        if s.is_empty() {
+            0.0
+        } else {
+            s.iter().sum::<f32>() / s.len() as f32
+        }
     };
-    div().h(px(LEVEL_H_PX)).flex().items_end().gap(px(LEVEL_GAP_PX)).children((0..LEVEL_BANDS).map(move |k| {
-        let v = level(k).clamp(0.0, 1.0).sqrt();
-        div().w(px(LEVEL_BAR_W_PX)).h(px((LEVEL_H_PX * (LEVEL_FLOOR + (1.0 - LEVEL_FLOOR) * v)).max(LEVEL_MIN_PX))).rounded_full().bg(color.hsla())
-    }))
+    div()
+        .h(px(LEVEL_H_PX))
+        .flex()
+        .items_end()
+        .gap(px(LEVEL_GAP_PX))
+        .children((0..LEVEL_BANDS).map(move |k| {
+            let v = level(k).clamp(0.0, 1.0).sqrt();
+            div()
+                .w(px(LEVEL_BAR_W_PX))
+                .h(px(
+                    (LEVEL_H_PX * (LEVEL_FLOOR + (1.0 - LEVEL_FLOOR) * v)).max(LEVEL_MIN_PX)
+                ))
+                .rounded_full()
+                .bg(color.hsla())
+        }))
 }
 
-fn head(snap: &Snap, bands: Option<&[f32]>, m: &ArtTheme, palette: &MandaraPalette) -> impl IntoElement {
+fn head(
+    snap: &Snap,
+    bands: Option<&[f32]>,
+    m: &ArtTheme,
+    palette: &MandaraPalette,
+) -> impl IntoElement {
     let playing = snap.playing();
     let status = match snap.state.status {
         PlaybackStatus::Playing => t("Now playing"),
@@ -743,7 +895,10 @@ fn head(snap: &Snap, bands: Option<&[f32]>, m: &ArtTheme, palette: &MandaraPalet
                 .items_center()
                 .gap(px(PLAYER_GAP_PX))
                 .child(match &snap.app_icon {
-                    Some(path) => img(path.clone()).size(px(PLAYER_ICON_PX)).object_fit(ObjectFit::Contain).into_any_element(),
+                    Some(path) => img(path.clone())
+                        .size(px(PLAYER_ICON_PX))
+                        .object_fit(ObjectFit::Contain)
+                        .into_any_element(),
                     None => div()
                         .size(px(PLAYER_ICON_PX))
                         .rounded_full()
@@ -754,19 +909,47 @@ fn head(snap: &Snap, bands: Option<&[f32]>, m: &ArtTheme, palette: &MandaraPalet
                         .child(icon("music", PLAYER_GLYPH_PX, m.a))
                         .into_any_element(),
                 })
-                .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(snap.player.clone())),
+                .child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.on_surface_variant.hsla())
+                        .child(snap.player.clone()),
+                ),
         )
         .child(div().flex_1())
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::MEDIUM).text_color(if playing { m.a.hsla() } else { palette.on_surface_variant.hsla() }).child(status))
-        .when_some(bands.filter(|_| playing), |el, b| el.child(level_glyph(b, m.a)))
+        .child(
+            div()
+                .text_size(px(text::LABEL))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if playing {
+                    m.a.hsla()
+                } else {
+                    palette.on_surface_variant.hsla()
+                })
+                .child(status),
+        )
+        .when_some(bands.filter(|_| playing), |el, b| {
+            el.child(level_glyph(b, m.a))
+        })
 }
 
 fn script_text(label: &Label, arabic_font: &SharedString) -> gpui::Div {
     let el = div().min_w(px(0.0)).child(label.text.clone());
-    if label.arabic { el.font_family(arabic_font.clone()).truncate() } else { el }
+    if label.arabic {
+        el.font_family(arabic_font.clone()).truncate()
+    } else {
+        el
+    }
 }
 
-fn info(snap: &Snap, cover: Option<Arc<RenderImage>>, m: &ArtTheme, palette: &MandaraPalette, arabic: &SharedString) -> impl IntoElement {
+fn info(
+    snap: &Snap,
+    cover: Option<Arc<RenderImage>>,
+    m: &ArtTheme,
+    palette: &MandaraPalette,
+    arabic: &SharedString,
+) -> impl IntoElement {
     let rtl_title = snap.title.arabic;
     div()
         // As tall as the art box whatever the text: a long title, a missing
@@ -776,7 +959,12 @@ fn info(snap: &Snap, cover: Option<Arc<RenderImage>>, m: &ArtTheme, palette: &Ma
         .gap(px(INFO_ROW_GAP_PX))
         .items_center()
         // A tight glow that fades out well inside the panel padding.
-        .child(div().rounded(px(crate::style::radius(ART_RADIUS_PX))).shadow(vec![glow(m.glow, ART_GLOW.0, ART_GLOW.1, ART_GLOW.2)]).child(art(cover, ART, crate::style::radius(ART_RADIUS_PX), m)))
+        .child(
+            div()
+                .rounded(px(crate::style::radius(ART_RADIUS_PX)))
+                .shadow(vec![glow(m.glow, ART_GLOW.0, ART_GLOW.1, ART_GLOW.2)])
+                .child(art(cover, ART, crate::style::radius(ART_RADIUS_PX), m)),
+        )
         .child(
             div()
                 .flex_1()
@@ -787,12 +975,24 @@ fn info(snap: &Snap, cover: Option<Arc<RenderImage>>, m: &ArtTheme, palette: &Ma
                 .child(
                     script_text(&snap.title, arabic)
                         .text_size(px(TITLE_PX))
-                        .line_height(px(if rtl_title { TITLE_LINE_RTL_PX } else { TITLE_LINE_PX }))
+                        .line_height(px(if rtl_title {
+                            TITLE_LINE_RTL_PX
+                        } else {
+                            TITLE_LINE_PX
+                        }))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .when(!rtl_title, |el| el.line_clamp(TITLE_MAX_LINES).text_ellipsis()),
+                        .when(!rtl_title, |el| {
+                            el.line_clamp(TITLE_MAX_LINES).text_ellipsis()
+                        }),
                 )
                 .when(!snap.state.artist.is_empty(), |el| {
-                    el.child(script_text(&snap.artist, arabic).text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).text_color(m.a.hsla()).truncate())
+                    el.child(
+                        script_text(&snap.artist, arabic)
+                            .text_size(px(text::BODY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(m.a.hsla())
+                            .truncate(),
+                    )
                 })
                 .when(!snap.state.album.is_empty(), |el| {
                     el.child(
@@ -801,8 +1001,17 @@ fn info(snap: &Snap, cover: Option<Arc<RenderImage>>, m: &ArtTheme, palette: &Ma
                             .items_center()
                             .gap(px(ALBUM_GAP_PX))
                             .min_w(px(0.0))
-                            .child(icon("disk", ALBUM_ICON_PX, palette.on_surface_variant.with_alpha(ALBUM_ICON_ALPHA)))
-                            .child(script_text(&snap.album, arabic).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).truncate()),
+                            .child(icon(
+                                "disk",
+                                ALBUM_ICON_PX,
+                                palette.on_surface_variant.with_alpha(ALBUM_ICON_ALPHA),
+                            ))
+                            .child(
+                                script_text(&snap.album, arabic)
+                                    .text_size(px(text::BODY_S))
+                                    .text_color(palette.on_surface_variant.hsla())
+                                    .truncate(),
+                            ),
                     )
                 }),
         )
@@ -830,12 +1039,24 @@ fn scrubber(
     if state.is_live() {
         // No progress, no times: a live stream only says it's live.
         let row = if compact { KNOB_PX.0 } else { KNOB_PX.1 } + KNOB_HEADROOM_PX;
-        return div().w_full().h_full().min_h(px(row)).flex().items_center().justify_center().child(live_label(text::LABEL, palette)).into_any_element();
+        return div()
+            .w_full()
+            .h_full()
+            .min_h(px(row))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(live_label(text::LABEL, palette))
+            .into_any_element();
     }
     let now = Instant::now();
     let length = state.length;
     let seekable = state.can_seek && length.is_some();
-    let frac = drag.drag.get().filter(|_| seekable).unwrap_or_else(|| state.progress(now));
+    let frac = drag
+        .drag
+        .get()
+        .filter(|_| seekable)
+        .unwrap_or_else(|| state.progress(now));
     let shown_pos = match (drag.drag.get(), length) {
         (Some(t), Some(len)) if seekable => len.mul_f32(t),
         _ => state.position_now(now),
@@ -845,7 +1066,8 @@ fn scrubber(
         let drag = drag.clone();
         move |x: gpui::Pixels| drag.fraction(x)
     };
-    let (pick_down, pick_move, pick_up, pick_out) = (pick.clone(), pick.clone(), pick.clone(), pick);
+    let (pick_down, pick_move, pick_up, pick_out) =
+        (pick.clone(), pick.clone(), pick.clone(), pick);
     let (d_down, d_move, d_up, d_out) = (drag.clone(), drag.clone(), drag.clone(), drag);
     let commit = move |t: f32, cx: &mut App| {
         if let (Some(len), true) = (length, seekable) {
@@ -855,14 +1077,21 @@ fn scrubber(
     let pick_size = |(small, big): (f32, f32)| if compact { small } else { big };
     let track_h = pick_size(TRACK_H_PX);
     let knob = pick_size(KNOB_PX);
-    let knob_color = if palette.is_dark { Color::oklch(KNOB_DARK.0, KNOB_DARK.1, m.a.hue()) } else { Color::oklch(KNOB_LIGHT_L, 0.0, 0.0) };
+    let knob_color = if palette.is_dark {
+        Color::oklch(KNOB_DARK.0, KNOB_DARK.1, m.a.hue())
+    } else {
+        Color::oklch(KNOB_LIGHT_L, 0.0, 0.0)
+    };
     let (elapsed, remaining) = {
         let mut l = labels.borrow_mut();
         let elapsed = l.elapsed.get(shown_pos.as_secs(), |s| format_duration(*s));
-        let remaining = l.remaining.get(length.map(|len| len.saturating_sub(shown_pos).as_secs()), |r| match r {
-            Some(r) => format!("-{}", format_duration(*r)),
-            None => UNKNOWN_TIME.into(),
-        });
+        let remaining = l.remaining.get(
+            length.map(|len| len.saturating_sub(shown_pos).as_secs()),
+            |r| match r {
+                Some(r) => format!("-{}", format_duration(*r)),
+                None => UNKNOWN_TIME.into(),
+            },
+        );
         (elapsed, remaining)
     };
     div()
@@ -883,7 +1112,14 @@ fn scrubber(
                         .h(px(track_h))
                         .rounded_full()
                         .bg(wash(SCRUB_TRACK_WASH, palette).hsla())
-                        .child(div().h_full().w(gpui::relative(frac)).min_w(px(track_h)).rounded_full().bg(oklab_gradient(ANGLE_RIGHT_DEG, m.a, m.b))),
+                        .child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(frac))
+                                .min_w(px(track_h))
+                                .rounded_full()
+                                .bg(oklab_gradient(ANGLE_RIGHT_DEG, m.a, m.b)),
+                        ),
                 )
                 .when(length.is_some(), |el| {
                     el.child(
@@ -896,11 +1132,22 @@ fn scrubber(
                             .bg(knob_color.hsla())
                             .shadow(vec![
                                 glow(m.b.with_alpha(KNOB_GLOW.0), KNOB_GLOW.1, 0.0, 0.0),
-                                glow(Color::oklch(0.0, 0.0, 0.0).with_alpha(KNOB_SHADOW.0), KNOB_SHADOW.1, 0.0, KNOB_SHADOW.2),
+                                glow(
+                                    Color::oklch(0.0, 0.0, 0.0).with_alpha(KNOB_SHADOW.0),
+                                    KNOB_SHADOW.1,
+                                    0.0,
+                                    KNOB_SHADOW.2,
+                                ),
                             ]),
                     )
                 })
-                .child(canvas(move |b, _, _| bounds.bounds.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+                .child(
+                    canvas(move |b, _, _| bounds.bounds.set(b), |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                )
                 .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, _| {
                     if seekable {
                         d_down.drag.set(Some(pick_down(e.position.x)));
@@ -948,29 +1195,57 @@ pub(crate) fn live_label(size: f32, palette: &MandaraPalette) -> AnyElement {
         .text_size(px(size))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.on_surface_variant.hsla())
-        .child(div().flex_none().size(px(dot)).rounded_full().bg(readable(palette.urgent_coral, palette).hsla()))
+        .child(
+            div().flex_none().size(px(dot)).rounded_full().bg(readable(
+                palette.urgent_coral,
+                palette,
+            )
+            .hsla()),
+        )
         .child(t("Live"))
         .into_any_element()
 }
 
-fn transport_button(id: &'static str, icon_name: &'static str, side: f32, enabled: bool, palette: &MandaraPalette, command: MediaCommand) -> impl IntoElement {
-    let fg = if enabled { palette.on_surface } else { palette.on_surface.with_alpha(DISABLED_ALPHA) };
+fn transport_button(
+    id: &'static str,
+    icon_name: &'static str,
+    side: f32,
+    enabled: bool,
+    palette: &MandaraPalette,
+    command: MediaCommand,
+) -> impl IntoElement {
+    let fg = if enabled {
+        palette.on_surface
+    } else {
+        palette.on_surface.with_alpha(DISABLED_ALPHA)
+    };
     use crate::components::buttons::{Ink, designed};
     let hover = palette.on_surface.with_alpha(BUTTON_HOVER_ALPHA);
     // Disabled it shows no hover (a clear one in the designed shapes).
-    let ink = Ink { bg: None, hover: if enabled { hover } else { hover.with_alpha(0.0) }, outline: None };
+    let ink = Ink {
+        bg: None,
+        hover: if enabled {
+            hover
+        } else {
+            hover.with_alpha(0.0)
+        },
+        outline: None,
+    };
     let el = div().id(id).size(px(side)).flex_none();
-    designed(el, id, side, true, ink, Some(palette), |el| el.rounded_full().when(enabled, |el| el.hover(move |s| s.bg(hover.hsla()))))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(enabled, |el| el.cursor_pointer())
-        .child(icon(icon_name, side * BUTTON_ICON_SCALE, fg))
-        .on_click(move |_, _, cx| {
-            if enabled {
-                send(cx, command.clone());
-            }
-        })
+    designed(el, id, side, true, ink, Some(palette), |el| {
+        el.rounded_full()
+            .when(enabled, |el| el.hover(move |s| s.bg(hover.hsla())))
+    })
+    .flex()
+    .items_center()
+    .justify_center()
+    .when(enabled, |el| el.cursor_pointer())
+    .child(icon(icon_name, side * BUTTON_ICON_SCALE, fg))
+    .on_click(move |_, _, cx| {
+        if enabled {
+            send(cx, command.clone());
+        }
+    })
 }
 
 /// Which transport row (their element ids must differ).
@@ -982,10 +1257,19 @@ pub(crate) enum Transport {
     Card,
 }
 
-pub(crate) fn transport(which: Transport, state: &MediaState, m: &ArtTheme, palette: &MandaraPalette, big: f32) -> impl IntoElement {
+pub(crate) fn transport(
+    which: Transport,
+    state: &MediaState,
+    m: &ArtTheme,
+    palette: &MandaraPalette,
+    big: f32,
+) -> impl IntoElement {
     let playing = state.status == PlaybackStatus::Playing;
     let mid = m.a.mix(m.b, 0.5);
-    let fg = mid.best_on(Color::oklch(INK_LIGHT.0, INK_LIGHT.1, 0.0), Color::oklch(INK_DARK.0, INK_DARK.1, mid.hue()));
+    let fg = mid.best_on(
+        Color::oklch(INK_LIGHT.0, INK_LIGHT.1, 0.0),
+        Color::oklch(INK_DARK.0, INK_DARK.1, mid.hue()),
+    );
     let (prev_id, play_id, next_id) = match which {
         Transport::Panel => ("media-prev", "media-play", "media-next"),
         Transport::Sidebar => ("media-prev-s", "media-play-s", "media-next-s"),
@@ -996,7 +1280,14 @@ pub(crate) fn transport(which: Transport, state: &MediaState, m: &ArtTheme, pale
         .items_center()
         .justify_center()
         .gap(px(big * TRANSPORT_GAP_SCALE))
-        .child(transport_button(prev_id, "previous", big * SIDE_BUTTON_SCALE, state.can_go_previous, palette, MediaCommand::Previous))
+        .child(transport_button(
+            prev_id,
+            "previous",
+            big * SIDE_BUTTON_SCALE,
+            state.can_go_previous,
+            palette,
+            MediaCommand::Previous,
+        ))
         .child(
             div()
                 .id(play_id)
@@ -1004,16 +1295,32 @@ pub(crate) fn transport(which: Transport, state: &MediaState, m: &ArtTheme, pale
                 .flex_none()
                 .rounded_full()
                 .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, m.a, m.b))
-                .shadow(vec![glow(m.glow, big * PLAY_GLOW_BLUR_SCALE, PLAY_GLOW_SPREAD_PX, big * PLAY_GLOW_DY_SCALE)])
+                .shadow(vec![glow(
+                    m.glow,
+                    big * PLAY_GLOW_BLUR_SCALE,
+                    PLAY_GLOW_SPREAD_PX,
+                    big * PLAY_GLOW_DY_SCALE,
+                )])
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
                 .hover(|s| s.opacity(PLAY_HOVER_OPACITY))
-                .child(icon(if playing { "pause" } else { "play" }, big * PLAY_ICON_SCALE, fg))
+                .child(icon(
+                    if playing { "pause" } else { "play" },
+                    big * PLAY_ICON_SCALE,
+                    fg,
+                ))
                 .on_click(|_, _, cx| send(cx, MediaCommand::PlayPause)),
         )
-        .child(transport_button(next_id, "next", big * SIDE_BUTTON_SCALE, state.can_go_next, palette, MediaCommand::Next))
+        .child(transport_button(
+            next_id,
+            "next",
+            big * SIDE_BUTTON_SCALE,
+            state.can_go_next,
+            palette,
+            MediaCommand::Next,
+        ))
 }
 
 fn empty(p: &PanelCx, palette: &MandaraPalette, idle_player: Option<&str>) -> AnyElement {
@@ -1024,10 +1331,21 @@ fn empty(p: &PanelCx, palette: &MandaraPalette, idle_player: Option<&str>) -> An
         .flex()
         .items_center()
         .justify_center()
-        .children(EMPTY_RING_D_PX.into_iter().zip(EMPTY_RING_ALPHA).map(move |(d, a)| {
-            let inset = (EMPTY_RINGS_PX - d) / 2.0;
-            div().absolute().left(px(inset)).top(px(inset)).size(px(d)).rounded_full().bg(accent.with_alpha(a).hsla())
-        }))
+        .children(
+            EMPTY_RING_D_PX
+                .into_iter()
+                .zip(EMPTY_RING_ALPHA)
+                .map(move |(d, a)| {
+                    let inset = (EMPTY_RINGS_PX - d) / 2.0;
+                    div()
+                        .absolute()
+                        .left(px(inset))
+                        .top(px(inset))
+                        .size(px(d))
+                        .rounded_full()
+                        .bg(accent.with_alpha(a).hsla())
+                }),
+        )
         .child(icon("music", EMPTY_ICON_PX, accent));
     div()
         .size_full()
@@ -1037,14 +1355,28 @@ fn empty(p: &PanelCx, palette: &MandaraPalette, idle_player: Option<&str>) -> An
         .justify_center()
         .gap(px(EMPTY_GAP_PX))
         .child(reveal(p, 0, rings))
-        .child(reveal(p, 1, div().mt(px(EMPTY_TITLE_GAP_PX)).text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).child(t("Nothing playing"))))
+        .child(reveal(
+            p,
+            1,
+            div()
+                .mt(px(EMPTY_TITLE_GAP_PX))
+                .text_size(px(text::TITLE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t("Nothing playing")),
+        ))
         .child(reveal(
             p,
             2,
-            div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(match idle_player {
-                Some(name) => tf("{name} is idle — start something to see it here", &[("name", &name)]),
-                None => t("Play music or video in any MPRIS player").to_string(),
-            }),
+            div()
+                .text_size(px(text::BODY_S))
+                .text_color(palette.on_surface_variant.hsla())
+                .child(match idle_player {
+                    Some(name) => tf(
+                        "{name} is idle — start something to see it here",
+                        &[("name", &name)],
+                    ),
+                    None => t("Play music or video in any MPRIS player").to_string(),
+                }),
         ))
         .into_any_element()
 }
@@ -1072,11 +1404,27 @@ fn active_audio(p: &PanelCx, palette: &MandaraPalette, bands: &[f32], cx: &App) 
                         .flex()
                         .flex_col()
                         .gap(px(EMPTY_GAP_PX))
-                        .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).child(t("Live audio")))
-                        .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(t("Visualizing sound from apps and games"))),
+                        .child(
+                            div()
+                                .text_size(px(text::TITLE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(t("Live audio")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(text::BODY_S))
+                                .text_color(palette.on_surface_variant.hsla())
+                                .child(t("Visualizing sound from apps and games")),
+                        ),
                 ),
         ))
-        .child(reveal(p, 1, super::visualizer::media_visualizer(bands, None, accent, accent_end, palette, VIZ_H, cx)))
+        .child(reveal(
+            p,
+            1,
+            super::visualizer::media_visualizer(
+                bands, None, accent, accent_end, palette, VIZ_H, cx,
+            ),
+        ))
         .into_any_element()
 }
 
@@ -1102,7 +1450,9 @@ enum PanelState {
 fn panel_height(state: PanelState, lyrics_rows: Option<u32>) -> f32 {
     match state {
         PanelState::Empty => EMPTY_H,
-        PanelState::Track => PLAYING_H + lyrics_rows.map_or(0.0, |rows| LYRICS_GAP + lyrics_view::pane_height(rows)),
+        PanelState::Track => {
+            PLAYING_H + lyrics_rows.map_or(0.0, |rows| LYRICS_GAP + lyrics_view::pane_height(rows))
+        }
     }
 }
 
@@ -1117,7 +1467,11 @@ struct TitleGap {
 impl TitleGap {
     /// The snapshot to draw (`None`: the empty state), and how long a held
     /// track stays up unless a title arrives first.
-    fn resolve(&mut self, live: Option<Rc<Snap>>, now: Instant) -> (Option<Rc<Snap>>, Option<Duration>) {
+    fn resolve(
+        &mut self,
+        live: Option<Rc<Snap>>,
+        now: Instant,
+    ) -> (Option<Rc<Snap>>, Option<Duration>) {
         match live {
             Some(snap) if !snap.state.title.is_empty() => {
                 self.last = Some(snap.clone());
@@ -1147,7 +1501,11 @@ fn set_size(cell: &Cell<gpui::Size<gpui::Pixels>>, height: f32) {
     }
 }
 
-fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, drag: Rc<ScrubState>) -> impl Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement {
+fn panel_view(
+    p: PanelCx,
+    size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>,
+    drag: Rc<ScrubState>,
+) -> impl Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement {
     let fx = Rc::new(RefCell::new(Fx::new()));
     let tap = Rc::new(RefCell::new(SpectrumTap::default()));
     let lyrics = LyricsPane::new();
@@ -1157,7 +1515,8 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, drag: R
     move |palette, window, cx| {
         let visible = p.progress() > 0.0;
         if visible {
-            let (fx, lyrics, labels, gap) = (fx.clone(), lyrics.clone(), labels.clone(), gap.clone());
+            let (fx, lyrics, labels, gap) =
+                (fx.clone(), lyrics.clone(), labels.clone(), gap.clone());
             IdleRelease::touch(&keeper, window, cx, move |window| {
                 fx.borrow_mut().release(window);
                 lyrics.borrow_mut().release();
@@ -1175,13 +1534,25 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, drag: R
             if audio_active {
                 let bands = SpectrumTap::bands(&tap, visible, cx);
                 if visible {
-                    redraw_in(if bands.is_some() { LIVE_FRAME } else { PLAYING_FRAME }, window, cx);
+                    redraw_in(
+                        if bands.is_some() {
+                            LIVE_FRAME
+                        } else {
+                            PLAYING_FRAME
+                        },
+                        window,
+                        cx,
+                    );
                 }
                 return active_audio(&p, palette, bands.as_ref().map_or(&[][..], |b| &b[..]), cx);
             }
             SpectrumTap::bands(&tap, false, cx);
             let idle = snapshot(cx);
-            return empty(&p, palette, idle.as_ref().map(|s| s.state.identity.as_str()));
+            return empty(
+                &p,
+                palette,
+                idle.as_ref().map(|s| s.state.identity.as_str()),
+            );
         };
         let state = &snap.state;
         let playing = snap.playing();
@@ -1189,7 +1560,11 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, drag: R
         // while the panel is open.
         let show_lyrics = lyrics_enabled(cx);
         let lyrics_rows = show_lyrics.then(|| {
-            let rows = crate::state::config(cx).read(cx).get().plugins.setting(ID, "lyrics_rows", f64::from(lyrics_view::DEFAULT_ROWS));
+            let rows = crate::state::config(cx).read(cx).get().plugins.setting(
+                ID,
+                "lyrics_rows",
+                f64::from(lyrics_view::DEFAULT_ROWS),
+            );
             rows.round().clamp(0.0, f64::from(lyrics_view::MAX_ROWS)) as u32
         });
         if let Some(rows) = lyrics_rows {
@@ -1200,14 +1575,24 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, drag: R
         let shape = PanelShape::of(cx);
         let (attached, bottom_bar) = {
             let cfg = crate::state::config(cx).read(cx).get();
-            (cfg.bar_layout().is_attached() && !crate::bar::vertical(cx), cfg.bar.position == mandara_config::BarPosition::Bottom)
+            (
+                cfg.bar_layout().is_attached() && !crate::bar::vertical(cx),
+                cfg.bar().position == mandara_config::BarPosition::Bottom,
+            )
         };
         let surface = crate::shell::frame_color(palette);
 
         let (m, theme_moving) = fx.borrow_mut().theme(ArtTheme::of(state, palette));
         let fonts = crate::fonts::fonts(cx);
         let (lyrics_el, lyrics_moving) = if show_lyrics {
-            let (el, moving) = lyrics.borrow_mut().element(state, (m.a, m.b), palette, &fonts.ui, &fonts.arabic, PANEL_W - PAD * 2.0);
+            let (el, moving) = lyrics.borrow_mut().element(
+                state,
+                (m.a, m.b),
+                palette,
+                &fonts.ui,
+                &fonts.arabic,
+                PANEL_W - PAD * 2.0,
+            );
             (Some(el), moving)
         } else {
             (None, false)
@@ -1215,7 +1600,12 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, drag: R
         let art = backdrop(&fx, state.art_path.as_deref(), window, cx);
         let bands = SpectrumTap::bands(&tap, visible && (playing || audio_active), cx);
         if visible {
-            let frame = if bands.is_some() || theme_moving || art.fading || lyrics_moving || drag.drag.get().is_some() {
+            let frame = if bands.is_some()
+                || theme_moving
+                || art.fading
+                || lyrics_moving
+                || drag.drag.get().is_some()
+            {
                 LIVE_FRAME
             } else if playing {
                 // Waiting for sound (or no capture): poll gently, tick time.
@@ -1228,13 +1618,27 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, drag: R
 
         let art_alpha = alpha(BACKDROP_ALPHA, palette) * p.progress();
         let backdrop_layer = |image: Arc<RenderImage>, a: f32| {
-            layer(shape).opacity(a).child(shape.clip(img(ImageSource::Render(image)).size_full().object_fit(ObjectFit::Cover)))
+            layer(shape).opacity(a).child(
+                shape.clip(
+                    img(ImageSource::Render(image))
+                        .size_full()
+                        .object_fit(ObjectFit::Cover),
+                ),
+            )
         };
         // Attached panels blend into the bar: fade the tint in from the
         // frame colour along the bar-side edge so there is no seam.
         let seam = attached.then(|| {
-            let angle = if bottom_bar { ANGLE_UP_DEG } else { ANGLE_DOWN_DEG };
-            layer(shape).bg(linear_gradient(angle, linear_color_stop(surface.hsla(), 0.0), linear_color_stop(surface.with_alpha(0.0).hsla(), SEAM_STOP)))
+            let angle = if bottom_bar {
+                ANGLE_UP_DEG
+            } else {
+                ANGLE_DOWN_DEG
+            };
+            layer(shape).bg(linear_gradient(
+                angle,
+                linear_color_stop(surface.hsla(), 0.0),
+                linear_color_stop(surface.with_alpha(0.0).hsla(), SEAM_STOP),
+            ))
         });
         let ring_art = art.cover.clone().map(ImageSource::Render);
         shape
@@ -1242,13 +1646,31 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, drag: R
             // 1 · art-tinted surface gradient
             .child(layer(shape).bg(oklab_gradient(ANGLE_DOWN_DEG, m.bg_top, m.bg_bottom)))
             // 2 · blurred artwork colour field (crossfading between tracks)
-            .when_some(art.previous.filter(|_| art.previous_t > 0.0), |el, image| el.child(backdrop_layer(image, art_alpha * art.previous_t)))
-            .when_some(art.current, |el, image| el.child(backdrop_layer(image, art_alpha * art.current_t)))
+            .when_some(
+                art.previous.filter(|_| art.previous_t > 0.0),
+                |el, image| el.child(backdrop_layer(image, art_alpha * art.previous_t)),
+            )
+            .when_some(art.current, |el, image| {
+                el.child(backdrop_layer(image, art_alpha * art.current_t))
+            })
             // 3 · settle the colour field toward the tint at the bottom
-            .child(layer(shape).bg(oklab_gradient(ANGLE_DOWN_DEG, m.bg_bottom.with_alpha(0.0), m.bg_bottom.with_alpha(SETTLE_ALPHA))))
+            .child(layer(shape).bg(oklab_gradient(
+                ANGLE_DOWN_DEG,
+                m.bg_bottom.with_alpha(0.0),
+                m.bg_bottom.with_alpha(SETTLE_ALPHA),
+            )))
             .when_some(seam, |el, s| el.child(s))
             // 4 · anti-banding grain
-            .child(shape.clip(img(ImageSource::Render(mandara_core::material::grain_image())).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Fill)))
+            .child(
+                shape.clip(
+                    img(ImageSource::Render(mandara_core::material::grain_image()))
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Fill),
+                ),
+            )
             .child(
                 div()
                     .size_full()
@@ -1256,167 +1678,327 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, drag: R
                     .p(px(PAD))
                     .flex()
                     .flex_col()
-                    .child(reveal(&p, 0, head(&snap, bands.as_ref().map(|b| &b[..]), &m, palette)))
+                    .child(reveal(
+                        &p,
+                        0,
+                        head(&snap, bands.as_ref().map(|b| &b[..]), &m, palette),
+                    ))
                     .child(div().h(px(HEAD_GAP)))
-                    .child(reveal(&p, 1, info(&snap, art.cover, &m, palette, &fonts.arabic)))
-                    .when_some(lyrics_el, |el, lyr| el.child(div().h(px(LYRICS_GAP))).child(reveal(&p, 2, lyr)))
+                    .child(reveal(
+                        &p,
+                        1,
+                        info(&snap, art.cover, &m, palette, &fonts.arabic),
+                    ))
+                    .when_some(lyrics_el, |el, lyr| {
+                        el.child(div().h(px(LYRICS_GAP))).child(reveal(&p, 2, lyr))
+                    })
                     .child(div().h(px(INFO_GAP)))
-                    .child(reveal(&p, 2, super::visualizer::media_visualizer(bands.as_ref().map_or(&[][..], |b| &b[..]), ring_art, m.a, m.b, palette, VIZ_H, cx)))
+                    .child(reveal(
+                        &p,
+                        2,
+                        super::visualizer::media_visualizer(
+                            bands.as_ref().map_or(&[][..], |b| &b[..]),
+                            ring_art,
+                            m.a,
+                            m.b,
+                            palette,
+                            VIZ_H,
+                            cx,
+                        ),
+                    ))
                     .child(div().h(px(VIZ_GAP)))
-                    .child(reveal(&p, 3, div().h(px(SCRUB_H)).child(scrubber("media-progress", state, &m, palette, drag.clone(), &labels, false))))
+                    .child(reveal(
+                        &p,
+                        3,
+                        div().h(px(SCRUB_H)).child(scrubber(
+                            "media-progress",
+                            state,
+                            &m,
+                            palette,
+                            drag.clone(),
+                            &labels,
+                            false,
+                        )),
+                    ))
                     .child(div().h(px(SCRUB_GAP)))
-                    .child(reveal(&p, 4, div().h(px(TRANSPORT_H)).flex().items_center().justify_center().child(transport(Transport::Panel, state, &m, palette, PLAY_PANEL_PX)))),
+                    .child(reveal(
+                        &p,
+                        4,
+                        div()
+                            .h(px(TRANSPORT_H))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(transport(
+                                Transport::Panel,
+                                state,
+                                &m,
+                                palette,
+                                PLAY_PANEL_PX,
+                            )),
+                    )),
             )
             .into_any_element()
     }
 }
 
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, tk("Media"), tk("MPRIS now playing and controls"), Some(Zone::Center)), |window, cx, panel_cx| {
-        let bar = domain_view(Domains::MEDIA,
-            None,
-            |palette, _, cx| {
-                let Some(snap) = playing_snapshot(cx) else { return div().into_any_element() };
-                let playing = snap.playing();
-                // `[plugins.settings.media]`: the track beside the icon, and
-                // whether a paused player keeps its bar item.
-                let (title, keep_paused) = {
-                    let settings = &crate::state::config(cx).read(cx).get().plugins;
-                    (settings.setting(ID, "bar_title", true), !settings.setting(ID, "hide_when_paused", false))
-                };
-                if !playing && !keep_paused {
-                    return div().into_any_element();
-                }
-                let m = ArtTheme::of(&snap.state, palette);
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(CHIP_GAP_PX))
-                    .child(icon(if playing { "music" } else { "pause" }, crate::style::bar_icon(CHIP_ICON_PX), if playing { m.a } else { palette.on_surface_variant }))
-                    .when(title, |el| el.child(div().max_w(px(CHIP_TITLE_MAX_W_PX)).truncate().text_color(palette.on_surface_variant.hsla()).child(snap.chip_title.clone())))
-                    .into_any_element()
-            },
-            window,
-            cx,
-        );
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PLAYING_H))));
-        let panel = domain_view(Domains::MEDIA.union(Domains::AUDIO), None, panel_view(panel_cx.clone(), size_cell.clone(), Rc::default()), window, cx);
-        let side_drag: Rc<ScrubState> = Rc::default();
-        let side_labels = Rc::new(RefCell::new(ScrubLabels::default()));
-        let side_cover = Rc::new(RefCell::new(CoverSlot::default()));
-        SIDE_COVERS.with(|c| {
-            let mut c = c.borrow_mut();
-            c.retain(|w| w.strong_count() > 0);
-            c.push(Rc::downgrade(&side_cover));
-        });
-        let side_keeper = Rc::new(IdleRelease::default());
-        let sidebar = domain_view(Domains::MEDIA,
-            None,
-            move |palette, window, cx| {
-                let Some(snap) = playing_snapshot(cx) else { return div().into_any_element() };
-                let state = &snap.state;
-                {
-                    let (cover, labels) = (side_cover.clone(), side_labels.clone());
-                    IdleRelease::touch(&side_keeper, window, cx, move |window| {
-                        cover.borrow_mut().release(window);
-                        *labels.borrow_mut() = ScrubLabels::default();
-                    });
-                }
-                // Only the scrubber and times move: tick while playing
-                // (a live stream shows neither).
-                if snap.playing() && !state.is_live() {
-                    redraw_in(SIDEBAR_TICK, window, cx);
-                }
-                let m = ArtTheme::of(state, palette);
-                let cover = CoverSlot::get(&side_cover, state.art_path.as_deref(), SIDE_ART_PX, window, cx);
-                let arabic = crate::fonts::fonts(cx).arabic;
-                card(palette)
-                    .bg(oklab_gradient(ANGLE_DOWN_DEG, palette.surface_container.mix(m.bg_top, SIDE_TINT.0), palette.surface_container.mix(m.bg_bottom, SIDE_TINT.1)))
-                    .flex()
-                    .flex_col()
-                    .gap(px(tokens::MD))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(tokens::MD))
-                            .items_center()
-                            .child(art(cover, SIDE_ART_PX, crate::style::radius(SIDE_ART_RADIUS_PX), &m))
-                            .child(
+    r.register(
+        PluginManifest::builtin(
+            ID,
+            tk("Media"),
+            tk("MPRIS now playing and controls"),
+            Some(Zone::Center),
+        ),
+        |window, cx, panel_cx| {
+            let bar = domain_view(
+                Domains::MEDIA,
+                None,
+                |palette, _, cx| {
+                    let Some(snap) = playing_snapshot(cx) else {
+                        return div().into_any_element();
+                    };
+                    let playing = snap.playing();
+                    // `[plugins.settings.media]`: the track beside the icon, and
+                    // whether a paused player keeps its bar item.
+                    let (title, keep_paused) = {
+                        let settings = &crate::state::config(cx).read(cx).get().plugins;
+                        (
+                            settings.setting(ID, "bar_title", true),
+                            !settings.setting(ID, "hide_when_paused", false),
+                        )
+                    };
+                    if !playing && !keep_paused {
+                        return div().into_any_element();
+                    }
+                    let m = ArtTheme::of(&snap.state, palette);
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(CHIP_GAP_PX))
+                        .child(icon(
+                            if playing { "music" } else { "pause" },
+                            crate::style::bar_icon(CHIP_ICON_PX),
+                            if playing {
+                                m.a
+                            } else {
+                                palette.on_surface_variant
+                            },
+                        ))
+                        .when(title, |el| {
+                            el.child(
                                 div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .flex()
-                                    .flex_col()
-                                    .child(script_text(&snap.title, &arabic).font_weight(FontWeight::SEMIBOLD).truncate())
-                                    .child(script_text(&snap.artist, &arabic).text_size(px(text::LABEL)).text_color(m.a.hsla()).truncate()),
-                            ),
-                    )
-                    .child(scrubber("media-progress-s", state, &m, palette, side_drag.clone(), &side_labels, true))
-                    .child(transport(Transport::Sidebar, state, &m, palette, PLAY_SIDEBAR_PX))
-                    .into_any_element()
-            },
-            window,
-            cx,
-        );
-        PluginInstance {
-            bar: Some(bar),
-            panel: Some(PanelSpec { view: panel, size: size_cell }),
-            sidebar: Some(sidebar),
-            on_click: None,
-            on_secondary_click: Some(Rc::new(|_, cx| send(cx, MediaCommand::PlayPause))),
-        }
-    });
+                                    .max_w(px(CHIP_TITLE_MAX_W_PX))
+                                    .truncate()
+                                    .text_color(palette.on_surface_variant.hsla())
+                                    .child(snap.chip_title.clone()),
+                            )
+                        })
+                        .into_any_element()
+                },
+                window,
+                cx,
+            );
+            let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PLAYING_H))));
+            let panel = domain_view(
+                Domains::MEDIA.union(Domains::AUDIO),
+                None,
+                panel_view(panel_cx.clone(), size_cell.clone(), Rc::default()),
+                window,
+                cx,
+            );
+            let side_drag: Rc<ScrubState> = Rc::default();
+            let side_labels = Rc::new(RefCell::new(ScrubLabels::default()));
+            let side_cover = Rc::new(RefCell::new(CoverSlot::default()));
+            SIDE_COVERS.with(|c| {
+                let mut c = c.borrow_mut();
+                c.retain(|w| w.strong_count() > 0);
+                c.push(Rc::downgrade(&side_cover));
+            });
+            let side_keeper = Rc::new(IdleRelease::default());
+            let sidebar = domain_view(
+                Domains::MEDIA,
+                None,
+                move |palette, window, cx| {
+                    let Some(snap) = playing_snapshot(cx) else {
+                        return div().into_any_element();
+                    };
+                    let state = &snap.state;
+                    {
+                        let (cover, labels) = (side_cover.clone(), side_labels.clone());
+                        IdleRelease::touch(&side_keeper, window, cx, move |window| {
+                            cover.borrow_mut().release(window);
+                            *labels.borrow_mut() = ScrubLabels::default();
+                        });
+                    }
+                    // Only the scrubber and times move: tick while playing
+                    // (a live stream shows neither).
+                    if snap.playing() && !state.is_live() {
+                        redraw_in(SIDEBAR_TICK, window, cx);
+                    }
+                    let m = ArtTheme::of(state, palette);
+                    let cover = CoverSlot::get(
+                        &side_cover,
+                        state.art_path.as_deref(),
+                        SIDE_ART_PX,
+                        window,
+                        cx,
+                    );
+                    let arabic = crate::fonts::fonts(cx).arabic;
+                    card(palette)
+                        .bg(oklab_gradient(
+                            ANGLE_DOWN_DEG,
+                            palette.surface_container.mix(m.bg_top, SIDE_TINT.0),
+                            palette.surface_container.mix(m.bg_bottom, SIDE_TINT.1),
+                        ))
+                        .flex()
+                        .flex_col()
+                        .gap(px(tokens::MD))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(tokens::MD))
+                                .items_center()
+                                .child(art(
+                                    cover,
+                                    SIDE_ART_PX,
+                                    crate::style::radius(SIDE_ART_RADIUS_PX),
+                                    &m,
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            script_text(&snap.title, &arabic)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .truncate(),
+                                        )
+                                        .child(
+                                            script_text(&snap.artist, &arabic)
+                                                .text_size(px(text::LABEL))
+                                                .text_color(m.a.hsla())
+                                                .truncate(),
+                                        ),
+                                ),
+                        )
+                        .child(scrubber(
+                            "media-progress-s",
+                            state,
+                            &m,
+                            palette,
+                            side_drag.clone(),
+                            &side_labels,
+                            true,
+                        ))
+                        .child(transport(
+                            Transport::Sidebar,
+                            state,
+                            &m,
+                            palette,
+                            PLAY_SIDEBAR_PX,
+                        ))
+                        .into_any_element()
+                },
+                window,
+                cx,
+            );
+            PluginInstance {
+                bar: Some(bar),
+                panel: Some(PanelSpec {
+                    view: panel,
+                    size: size_cell,
+                }),
+                sidebar: Some(sidebar),
+                on_click: None,
+                on_secondary_click: Some(Rc::new(|_, cx| send(cx, MediaCommand::PlayPause))),
+            }
+        },
+    );
     // The card's cover is decoded for it alone: freed when the sidebar closes.
     r.sidebar_card(ID, mandara_plugins::CardRelease::shared(release_card));
 
     for (path, summary, command) in [
-        ("media play-pause", tk("Toggle playback"), MediaCommand::PlayPause),
+        (
+            "media play-pause",
+            tk("Toggle playback"),
+            MediaCommand::PlayPause,
+        ),
         ("media next", tk("Next track"), MediaCommand::Next),
-        ("media previous", tk("Previous track"), MediaCommand::Previous),
+        (
+            "media previous",
+            tk("Previous track"),
+            MediaCommand::Previous,
+        ),
     ] {
-        r.command(ID, CommandSpec::new(path, summary, move |_, cx| {
-            send(cx, command.clone());
-            Ok(json!("ok"))
-        }));
+        r.command(
+            ID,
+            CommandSpec::new(path, summary, move |_, cx| {
+                send(cx, command.clone());
+                Ok(json!("ok"))
+            }),
+        );
     }
     r.command(
         ID,
-        CommandSpec::new("media seek", tk("Seek to a position in seconds"), |a, cx| {
-            let secs = a.number(0)?.max(0.0);
-            send(cx, MediaCommand::SeekTo(Duration::from_secs_f64(secs)));
-            Ok(json!({ "position": secs }))
-        })
-        .arg(ArgSpec::required("seconds", ArgKind::Number, tk("absolute position")))
+        CommandSpec::new(
+            "media seek",
+            tk("Seek to a position in seconds"),
+            |a, cx| {
+                let secs = a.number(0)?.max(0.0);
+                send(cx, MediaCommand::SeekTo(Duration::from_secs_f64(secs)));
+                Ok(json!({ "position": secs }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "seconds",
+            ArgKind::Number,
+            tk("absolute position"),
+        ))
         .example("media seek 90"),
     );
-    r.command(ID, CommandSpec::new("media status", tk("Now-playing information"), |_, cx| {
-        Ok(match hub(cx).read(cx).media.clone() {
-            None => json!(null),
-            Some(m) => json!({
-                "player": m.identity,
-                "status": format!("{:?}", m.status).to_lowercase(),
-                "title": m.title,
-                "artist": m.artist,
-                "album": m.album,
-                "position": m.position_now(Instant::now()).as_secs_f64(),
-                "length": m.length.map(|l| l.as_secs_f64()),
-                "art": m.art_path,
-                // The player's own volume (0–1) when it lets you change it.
-                "volume": m.volume,
-            }),
-        })
-    }));
     r.command(
         ID,
-        CommandSpec::new_output("media volume set", tk("Set the media player's own volume in percent (0-100)"), |a, cx| {
-            let percent = a.number(0)?.clamp(0.0, PLAYER_PERCENT);
-            let h = hub(cx).read(cx);
-            if h.media.as_ref().and_then(|m| m.volume).is_none() {
-                return Err(t("This player doesn't let you change its volume").into());
-            }
-            let service = h.media_service.clone().ok_or_else(|| t("Nothing playing").to_string())?;
-            Ok(Output::Pending(service.request(MediaCommand::SetVolume(percent / PLAYER_PERCENT))))
-        })
+        CommandSpec::new("media status", tk("Now-playing information"), |_, cx| {
+            Ok(match hub(cx).read(cx).media.clone() {
+                None => json!(null),
+                Some(m) => json!({
+                    "player": m.identity,
+                    "status": format!("{:?}", m.status).to_lowercase(),
+                    "title": m.title,
+                    "artist": m.artist,
+                    "album": m.album,
+                    "position": m.position_now(Instant::now()).as_secs_f64(),
+                    "length": m.length.map(|l| l.as_secs_f64()),
+                    "art": m.art_path,
+                    // The player's own volume (0–1) when it lets you change it.
+                    "volume": m.volume,
+                }),
+            })
+        }),
+    );
+    r.command(
+        ID,
+        CommandSpec::new_output(
+            "media volume set",
+            tk("Set the media player's own volume in percent (0-100)"),
+            |a, cx| {
+                let percent = a.number(0)?.clamp(0.0, PLAYER_PERCENT);
+                let h = hub(cx).read(cx);
+                if h.media.as_ref().and_then(|m| m.volume).is_none() {
+                    return Err(t("This player doesn't let you change its volume").into());
+                }
+                let service = h
+                    .media_service
+                    .clone()
+                    .ok_or_else(|| t("Nothing playing").to_string())?;
+                Ok(Output::Pending(service.request(MediaCommand::SetVolume(
+                    percent / PLAYER_PERCENT,
+                ))))
+            },
+        )
         .arg(ArgSpec::required("percent", ArgKind::Number, "0-100").range(0.0, PLAYER_PERCENT))
         .example("media volume set 40"),
     );
@@ -1432,7 +2014,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mandara-media-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("art.png");
-        image::RgbaImage::from_fn(200, 200, |x, _| image::Rgba([if x < 100 { 255 } else { 0 }, 0, 40, 255])).save(&path).unwrap();
+        image::RgbaImage::from_fn(200, 200, |x, _| {
+            image::Rgba([if x < 100 { 255 } else { 0 }, 0, 40, 255])
+        })
+        .save(&path)
+        .unwrap();
         let art = decode_art(&path, 64, true);
         let img = art.backdrop.expect("decodes");
         let bytes = img.as_bytes(0).unwrap();
@@ -1450,10 +2036,22 @@ mod tests {
     #[test]
     fn consumed_album_art_matches_the_previous_cover_and_blur_pixels() {
         let directory = tempfile::tempdir().unwrap();
-        let rgba = image::RgbaImage::from_fn(9, 5, |x, y| image::Rgba([(x * 23) as u8, (y * 47) as u8, 71, ((x + y) * 17) as u8]));
+        let rgba = image::RgbaImage::from_fn(9, 5, |x, y| {
+            image::Rgba([(x * 23) as u8, (y * 47) as u8, 71, ((x + y) * 17) as u8])
+        });
         let source = image::DynamicImage::ImageRgba8(rgba);
-        let variants = [source.clone(), image::DynamicImage::ImageRgb8(source.to_rgb8()), image::DynamicImage::ImageLuma8(source.to_luma8()), image::DynamicImage::ImageLumaA8(source.to_luma_alpha8())];
-        let bgra = |image: &image::RgbaImage| image.pixels().flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]]).collect::<Vec<_>>();
+        let variants = [
+            source.clone(),
+            image::DynamicImage::ImageRgb8(source.to_rgb8()),
+            image::DynamicImage::ImageLuma8(source.to_luma8()),
+            image::DynamicImage::ImageLumaA8(source.to_luma_alpha8()),
+        ];
+        let bgra = |image: &image::RgbaImage| {
+            image
+                .pixels()
+                .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
+                .collect::<Vec<_>>()
+        };
         for (index, variant) in variants.iter().enumerate() {
             let path = directory.path().join(format!("art-{index}.png"));
             variant.save(&path).unwrap();
@@ -1461,20 +2059,33 @@ mod tests {
             for (side, blur) in [(0, false), (4, false), (0, true), (4, true)] {
                 let actual = decode_art(&path, side, blur);
                 if side > 0 {
-                    let expected = decoded.resize_to_fill(side, side, FilterType::Triangle).to_rgba8();
+                    let expected = decoded
+                        .resize_to_fill(side, side, FilterType::Triangle)
+                        .to_rgba8();
                     assert_eq!(actual.cover.unwrap().as_bytes(0).unwrap(), bgra(&expected));
-                } else { assert!(actual.cover.is_none()); }
+                } else {
+                    assert!(actual.cover.is_none());
+                }
                 if blur {
                     let small = decoded.thumbnail(BACKDROP_PX, BACKDROP_PX).to_rgba8();
                     let expected = image::imageops::blur(&small, BACKDROP_BLUR_SIGMA);
-                    assert_eq!(actual.backdrop.unwrap().as_bytes(0).unwrap(), bgra(&expected));
-                } else { assert!(actual.backdrop.is_none()); }
+                    assert_eq!(
+                        actual.backdrop.unwrap().as_bytes(0).unwrap(),
+                        bgra(&expected)
+                    );
+                } else {
+                    assert!(actual.backdrop.is_none());
+                }
             }
         }
         let rgba = source.into_rgba8();
         let pointer = rgba.as_ptr();
         let rendered = PreparedImage::new().finish(rgba);
-        assert_eq!(rendered.as_bytes(0).unwrap().as_ptr(), pointer, "BGRA conversion keeps the owned allocation");
+        assert_eq!(
+            rendered.as_bytes(0).unwrap().as_ptr(),
+            pointer,
+            "BGRA conversion keeps the owned allocation"
+        );
     }
 
     #[test]
@@ -1503,19 +2114,36 @@ mod tests {
 
     #[test]
     fn art_theme_follows_the_artwork() {
-        let dark = mandara_theme::catalog::find(mandara_theme::DEFAULT_THEME).unwrap().palette(true);
+        let dark = mandara_theme::catalog::find(mandara_theme::DEFAULT_THEME)
+            .unwrap()
+            .palette(true);
         let seed = |hex: &str, proportion: f32| {
             let color = Color::hex(hex);
-            SeedColor { color, proportion, hue: color.hue(), chroma: color.chroma() * 300.0, tone: color.lightness() * 100.0 }
+            SeedColor {
+                color,
+                proportion,
+                hue: color.hue(),
+                chroma: color.chroma() * 300.0,
+                tone: color.lightness() * 100.0,
+            }
         };
         // A mostly red cover with a teal detail.
         let t = ArtTheme::from_seeds(&[seed("#c0392b", 0.7), seed("#1abc9c", 0.3)], &dark);
         let red = Color::hex("#c0392b").hue();
-        assert!(mandara_theme::color::shortest_hue_delta(t.bg_top.hue(), red).abs() < 20.0, "surface follows the dominant hue");
-        assert!(t.bg_top.lightness() < 0.35, "dark mode keeps a deep surface");
+        assert!(
+            mandara_theme::color::shortest_hue_delta(t.bg_top.hue(), red).abs() < 20.0,
+            "surface follows the dominant hue"
+        );
+        assert!(
+            t.bg_top.lightness() < 0.35,
+            "dark mode keeps a deep surface"
+        );
         // No art → the theme's own accent.
         let none = ArtTheme::from_seeds(&[], &dark);
-        assert!(mandara_theme::color::shortest_hue_delta(none.bg_top.hue(), dark.primary.hue()).abs() < 1.0);
+        assert!(
+            mandara_theme::color::shortest_hue_delta(none.bg_top.hue(), dark.primary.hue()).abs()
+                < 1.0
+        );
         // Crossfade endpoints.
         assert_eq!(t.lerp(none, 0.0), t);
         assert!(t.lerp(none, 1.0).bg_top.lightness() - none.bg_top.lightness() < 1e-4);
@@ -1523,9 +2151,14 @@ mod tests {
 
     #[test]
     fn theme_tween_eases_between_tracks() {
-        let p = mandara_theme::catalog::find(mandara_theme::DEFAULT_THEME).unwrap().palette(true);
+        let p = mandara_theme::catalog::find(mandara_theme::DEFAULT_THEME)
+            .unwrap()
+            .palette(true);
         let a = ArtTheme::from_seeds(&[], &p);
-        let b = ArtTheme { bg_top: Color::hex("#402020"), ..a };
+        let b = ArtTheme {
+            bg_top: Color::hex("#402020"),
+            ..a
+        };
         let mut fx = Fx::new();
         assert_eq!(fx.theme(a).0, a);
         let (shown, moving) = fx.theme(b);
@@ -1535,10 +2168,18 @@ mod tests {
 
     #[test]
     fn art_theme_is_cached_per_artwork_and_palette() {
-        let p = mandara_theme::catalog::find(mandara_theme::DEFAULT_THEME).unwrap().palette(true);
+        let p = mandara_theme::catalog::find(mandara_theme::DEFAULT_THEME)
+            .unwrap()
+            .palette(true);
         assert_eq!(ArtTheme::cached(&[], &p), ArtTheme::from_seeds(&[], &p));
-        let light = mandara_theme::catalog::find(mandara_theme::DEFAULT_THEME).unwrap().palette(false);
-        assert_eq!(ArtTheme::cached(&[], &light), ArtTheme::from_seeds(&[], &light), "a palette change recomputes");
+        let light = mandara_theme::catalog::find(mandara_theme::DEFAULT_THEME)
+            .unwrap()
+            .palette(false);
+        assert_eq!(
+            ArtTheme::cached(&[], &light),
+            ArtTheme::from_seeds(&[], &light),
+            "a palette change recomputes"
+        );
     }
 
     #[test]
@@ -1548,7 +2189,14 @@ mod tests {
         // The rows a playing panel stacks, all fixed: it can't be taller
         // than this sum, nor shorter.
         assert_eq!(panel_height(PanelState::Track, None), PLAYING_H);
-        assert!(TITLE_MAX_LINES as f32 * TITLE_LINE_PX + text::BODY + text::BODY_S + 2.0 * INFO_TEXT_GAP_PX < ART, "the info text fits the art box");
+        assert!(
+            TITLE_MAX_LINES as f32 * TITLE_LINE_PX
+                + text::BODY
+                + text::BODY_S
+                + 2.0 * INFO_TEXT_GAP_PX
+                < ART,
+            "the info text fits the art box"
+        );
     }
 
     fn snap(bus: &str, title: &str) -> Rc<Snap> {
@@ -1569,7 +2217,11 @@ mod tests {
     /// change: late metadata, art arriving, play / pause, a stop.
     #[test]
     fn panel_height_is_constant_across_track_states() {
-        for rows in [None, Some(lyrics_view::DEFAULT_ROWS), Some(lyrics_view::MAX_ROWS)] {
+        for rows in [
+            None,
+            Some(lyrics_view::DEFAULT_ROWS),
+            Some(lyrics_view::MAX_ROWS),
+        ] {
             let expected = panel_height(PanelState::Track, rows);
             let base = snap("org.mpris.MediaPlayer2.demo", "Short One");
             let mut states = vec![base.state.clone()];
@@ -1586,16 +2238,33 @@ mod tests {
             states.push(s.clone());
             s.title = "أبا هندٍ فلا تعجل علينا".into();
             states.push(s.clone());
-            for status in [PlaybackStatus::Playing, PlaybackStatus::Paused, PlaybackStatus::Stopped] {
+            for status in [
+                PlaybackStatus::Playing,
+                PlaybackStatus::Paused,
+                PlaybackStatus::Stopped,
+            ] {
                 s.status = status;
                 states.push(s.clone());
             }
             for st in &states {
-                let shown = if st.title.is_empty() { PanelState::Empty } else { PanelState::Track };
-                assert_eq!(panel_height(shown, rows), expected, "{:?} / {:?}", st.title, st.status);
+                let shown = if st.title.is_empty() {
+                    PanelState::Empty
+                } else {
+                    PanelState::Track
+                };
+                assert_eq!(
+                    panel_height(shown, rows),
+                    expected,
+                    "{:?} / {:?}",
+                    st.title,
+                    st.status
+                );
             }
         }
-        assert!(panel_height(PanelState::Track, Some(lyrics_view::DEFAULT_ROWS)) > panel_height(PanelState::Track, None));
+        assert!(
+            panel_height(PanelState::Track, Some(lyrics_view::DEFAULT_ROWS))
+                > panel_height(PanelState::Track, None)
+        );
     }
 
     #[test]
@@ -1603,21 +2272,41 @@ mod tests {
         let t0 = Instant::now();
         let mut gap = TitleGap::default();
         let a = snap("org.mpris.MediaPlayer2.demo", "Short One");
-        assert!(gap.resolve(Some(a.clone()), t0).0.is_some_and(|s| Rc::ptr_eq(&s, &a)));
+        assert!(
+            gap.resolve(Some(a.clone()), t0)
+                .0
+                .is_some_and(|s| Rc::ptr_eq(&s, &a))
+        );
         // The next track's metadata arrives without a title first.
         let untitled = snap("org.mpris.MediaPlayer2.demo", "");
         let (shown, left) = gap.resolve(Some(untitled.clone()), t0);
-        assert!(shown.is_some_and(|s| Rc::ptr_eq(&s, &a)), "the last track stays up");
+        assert!(
+            shown.is_some_and(|s| Rc::ptr_eq(&s, &a)),
+            "the last track stays up"
+        );
         assert_eq!(left, Some(TITLE_GAP_HOLD));
         let b = snap("org.mpris.MediaPlayer2.demo", "Montaza Garden Walk");
-        assert!(gap.resolve(Some(b.clone()), t0 + TITLE_GAP_HOLD / 2).0.is_some_and(|s| Rc::ptr_eq(&s, &b)));
+        assert!(
+            gap.resolve(Some(b.clone()), t0 + TITLE_GAP_HOLD / 2)
+                .0
+                .is_some_and(|s| Rc::ptr_eq(&s, &b))
+        );
         // A gap that lasts is a real stop.
         gap.resolve(Some(untitled.clone()), t0);
-        assert!(gap.resolve(Some(untitled.clone()), t0 + TITLE_GAP_HOLD).0.is_none(), "after the hold: empty state");
+        assert!(
+            gap.resolve(Some(untitled.clone()), t0 + TITLE_GAP_HOLD)
+                .0
+                .is_none(),
+            "after the hold: empty state"
+        );
         // Another player, or none at all, shows the empty state at once.
         let mut gap = TitleGap::default();
         gap.resolve(Some(a.clone()), t0);
-        assert!(gap.resolve(Some(snap("org.mpris.MediaPlayer2.other", "")), t0).0.is_none());
+        assert!(
+            gap.resolve(Some(snap("org.mpris.MediaPlayer2.other", "")), t0)
+                .0
+                .is_none()
+        );
         let mut gap = TitleGap::default();
         gap.resolve(Some(a), t0);
         assert!(gap.resolve(None, t0).0.is_none(), "the player quit");

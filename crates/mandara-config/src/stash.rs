@@ -67,7 +67,12 @@ pub enum ScreenEdge {
 }
 
 impl ScreenEdge {
-    pub const ALL: [ScreenEdge; 4] = [ScreenEdge::Top, ScreenEdge::Right, ScreenEdge::Bottom, ScreenEdge::Left];
+    pub const ALL: [ScreenEdge; 4] = [
+        ScreenEdge::Top,
+        ScreenEdge::Right,
+        ScreenEdge::Bottom,
+        ScreenEdge::Left,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -79,7 +84,9 @@ impl ScreenEdge {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|e| e.id().eq_ignore_ascii_case(s.trim()))
+        Self::ALL
+            .into_iter()
+            .find(|e| e.id().eq_ignore_ascii_case(s.trim()))
     }
 
     /// English label (`tk`-marked where shown).
@@ -154,7 +161,9 @@ impl ShelfView {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|v| v.id().eq_ignore_ascii_case(s.trim()))
+        Self::ALL
+            .into_iter()
+            .find(|v| v.id().eq_ignore_ascii_case(s.trim()))
     }
 }
 
@@ -213,7 +222,16 @@ pub struct StashSettings {
 
 impl Default for StashSettings {
     fn default() -> Self {
-        Self { shake: 2, edges: [false; 4], default_width: SHELF_DEFAULT_W, default_height: SHELF_DEFAULT_H, default_view: ShelfView::Grid, minimize_to: MinimizeTo::Bar, copy_images: false, max_cache_mib: CACHE_DEFAULT_MIB }
+        Self {
+            shake: 2,
+            edges: [false; 4],
+            default_width: SHELF_DEFAULT_W,
+            default_height: SHELF_DEFAULT_H,
+            default_view: ShelfView::Grid,
+            minimize_to: MinimizeTo::Bar,
+            copy_images: false,
+            max_cache_mib: CACHE_DEFAULT_MIB,
+        }
     }
 }
 
@@ -222,7 +240,14 @@ impl StashSettings {
         let p = &cfg.plugins;
         let id = STASH_PLUGIN_ID;
         let d = Self::default();
-        let shake = p.setting_str(id, "shake").and_then(|s| SHAKE_LEVELS.iter().position(|l| l.eq_ignore_ascii_case(s.trim()))).map_or(d.shake, |i| i as u8);
+        let shake = p
+            .setting_str(id, "shake")
+            .and_then(|s| {
+                SHAKE_LEVELS
+                    .iter()
+                    .position(|l| l.eq_ignore_ascii_case(s.trim()))
+            })
+            .map_or(d.shake, |i| i as u8);
         let mut edges = [false; 4];
         for e in ScreenEdge::ALL {
             edges[e.index()] = p.setting(id, e.setting_key(), false);
@@ -230,12 +255,26 @@ impl StashSettings {
         Self {
             shake,
             edges,
-            default_width: p.setting(id, "width", f64::from(d.default_width)).clamp(f64::from(SHELF_MIN_W), f64::from(SHELF_MAX_W)) as f32,
-            default_height: p.setting(id, "height", f64::from(d.default_height)).clamp(f64::from(SHELF_MIN_H), f64::from(SHELF_MAX_H)) as f32,
-            default_view: p.setting_str(id, "view").and_then(ShelfView::parse).unwrap_or(d.default_view),
-            minimize_to: p.setting_str(id, "minimize_to").and_then(MinimizeTo::parse).unwrap_or(d.minimize_to),
+            default_width: p
+                .setting(id, "width", f64::from(d.default_width))
+                .clamp(f64::from(SHELF_MIN_W), f64::from(SHELF_MAX_W))
+                as f32,
+            default_height: p
+                .setting(id, "height", f64::from(d.default_height))
+                .clamp(f64::from(SHELF_MIN_H), f64::from(SHELF_MAX_H))
+                as f32,
+            default_view: p
+                .setting_str(id, "view")
+                .and_then(ShelfView::parse)
+                .unwrap_or(d.default_view),
+            minimize_to: p
+                .setting_str(id, "minimize_to")
+                .and_then(MinimizeTo::parse)
+                .unwrap_or(d.minimize_to),
             copy_images: p.setting(id, "copy_images", d.copy_images),
-            max_cache_mib: p.setting(id, "max_cache_mib", d.max_cache_mib).clamp(CACHE_MIN_MIB, CACHE_MAX_MIB),
+            max_cache_mib: p
+                .setting(id, "max_cache_mib", d.max_cache_mib)
+                .clamp(CACHE_MIN_MIB, CACHE_MAX_MIB),
         }
     }
 
@@ -251,14 +290,22 @@ impl StashSettings {
 /// Where minimized shelves go, read without copying the settings table
 /// (the bar item asks on every render).
 pub fn minimize_to(cfg: &ShellConfig) -> MinimizeTo {
-    cfg.plugins.setting_str(STASH_PLUGIN_ID, "minimize_to").and_then(MinimizeTo::parse).unwrap_or_default()
+    cfg.plugins
+        .setting_str(STASH_PLUGIN_ID, "minimize_to")
+        .and_then(MinimizeTo::parse)
+        .unwrap_or_default()
 }
 
 /// Which catchers are switched on, read without copying the settings table
 /// (the shell surface asks on every render).
 pub fn edge_flags(cfg: &ShellConfig) -> [bool; 4] {
     let table = cfg.plugins.settings.get(STASH_PLUGIN_ID);
-    ScreenEdge::ALL.map(|e| table.and_then(|t| t.get(e.setting_key())).and_then(toml::Value::as_bool).unwrap_or(false))
+    ScreenEdge::ALL.map(|e| {
+        table
+            .and_then(|t| t.get(e.setting_key()))
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false)
+    })
 }
 
 /// Whether the Stash plugin is switched on (it is opt-in).
@@ -282,7 +329,10 @@ impl EdgeContext {
     /// From a compositor name (`niri`, `kwin`, …); unknown names have no rules.
     pub fn for_compositor(name: &str) -> Self {
         let n = name.trim().to_ascii_lowercase();
-        Self { niri: n == "niri", kwin: n == "kwin" || n == "plasma" }
+        Self {
+            niri: n == "niri",
+            kwin: n == "kwin" || n == "plasma",
+        }
     }
 }
 
@@ -361,39 +411,128 @@ fn fix(label: &'static str, path: &'static str, value: FixValue) -> EdgeFix {
 pub fn edge_users(cfg: &ShellConfig, edge: ScreenEdge, cx: EdgeContext) -> Vec<EdgeUse> {
     use mandara_i18n::tk;
     let mut out = Vec::new();
-    let mut push = |feature, reason, setting, fixes: &[EdgeFix]| out.push(EdgeUse { edge, feature, reason, setting, fixes: fixes.to_vec() });
+    let mut push = |feature, reason, setting, fixes: &[EdgeFix]| {
+        out.push(EdgeUse {
+            edge,
+            feature,
+            reason,
+            setting,
+            fixes: fixes.to_vec(),
+        })
+    };
     // The bar (with its auto-hide reveal strip on the same edge).
-    if bar_edge(cfg.bar.position) == edge {
+    if bar_edge(cfg.bar().position) == edge {
         let away: &[EdgeFix] = match edge {
-            ScreenEdge::Top => &[fix(tk("Move the bar to the bottom"), "/bar/position", FixValue::Str("bottom"))],
-            _ => &[fix(tk("Move the bar to the top"), "/bar/position", FixValue::Str("top"))],
+            ScreenEdge::Top => &[fix(
+                tk("Move the bar to the bottom"),
+                "/bar/position",
+                FixValue::Str("bottom"),
+            )],
+            _ => &[fix(
+                tk("Move the bar to the top"),
+                "/bar/position",
+                FixValue::Str("top"),
+            )],
         };
-        push(EdgeFeature::Bar, tk("The bar runs along this edge"), "/bar/position", away);
+        push(
+            EdgeFeature::Bar,
+            tk("The bar runs along this edge"),
+            "/bar/position",
+            away,
+        );
     }
     // The sidebar's open-on-hover edge (not while a vertical bar holds it).
-    let sidebar_edge = if cfg.sidebar_on_right() { ScreenEdge::Right } else { ScreenEdge::Left };
-    if edge == sidebar_edge && cfg.sidebar_active() && cfg.sidebar.hover_reveal && bar_edge(cfg.bar.position) != edge {
-        let other: &'static str = if sidebar_edge == ScreenEdge::Right { "left" } else { "right" };
-        let move_label = if other == "left" { tk("Move the sidebar to the left") } else { tk("Move the sidebar to the right") };
-        push(EdgeFeature::SidebarHover, tk("The sidebar opens on hover here"), "/sidebar/hover_reveal", &[fix(tk("Turn that off"), "/sidebar/hover_reveal", FixValue::Bool(false)), fix(move_label, "/sidebar/side", FixValue::Str(other))]);
+    let sidebar_edge = if cfg.sidebar_on_right() {
+        ScreenEdge::Right
+    } else {
+        ScreenEdge::Left
+    };
+    if edge == sidebar_edge
+        && cfg.sidebar_active()
+        && cfg.sidebar.hover_reveal
+        && bar_edge(cfg.bar().position) != edge
+    {
+        let other: &'static str = if sidebar_edge == ScreenEdge::Right {
+            "left"
+        } else {
+            "right"
+        };
+        let move_label = if other == "left" {
+            tk("Move the sidebar to the left")
+        } else {
+            tk("Move the sidebar to the right")
+        };
+        push(
+            EdgeFeature::SidebarHover,
+            tk("The sidebar opens on hover here"),
+            "/sidebar/hover_reveal",
+            &[
+                fix(
+                    tk("Turn that off"),
+                    "/sidebar/hover_reveal",
+                    FixValue::Bool(false),
+                ),
+                fix(move_label, "/sidebar/side", FixValue::Str(other)),
+            ],
+        );
     }
     // The launcher's edge: the bottom, or the top while the bar is at the bottom.
-    let launcher_edge = if cfg.bar.position == BarPosition::Bottom { ScreenEdge::Top } else { ScreenEdge::Bottom };
+    let launcher_edge = if cfg.bar().position == BarPosition::Bottom {
+        ScreenEdge::Top
+    } else {
+        ScreenEdge::Bottom
+    };
     if edge == launcher_edge && cfg.launcher_hover_enabled() {
-        push(EdgeFeature::LauncherHover, tk("The launcher opens when the pointer rests here"), "/edges/launcher_bottom", &[fix(tk("Turn that off"), "/edges/launcher_bottom", FixValue::Bool(false))]);
+        push(
+            EdgeFeature::LauncherHover,
+            tk("The launcher opens when the pointer rests here"),
+            "/edges/launcher_bottom",
+            &[fix(
+                tk("Turn that off"),
+                "/edges/launcher_bottom",
+                FixValue::Bool(false),
+            )],
+        );
     }
     // The session dock's edge: opposite the sidebar (never on Niri).
-    let session_edge = if cfg.sidebar_on_right() { ScreenEdge::Left } else { ScreenEdge::Right };
-    let session_side_taken = bar_edge(cfg.bar.position) == session_edge || cfg.side_bar_on(session_edge == ScreenEdge::Right);
+    let session_edge = if cfg.sidebar_on_right() {
+        ScreenEdge::Left
+    } else {
+        ScreenEdge::Right
+    };
+    let session_side_taken = bar_edge(cfg.bar().position) == session_edge
+        || cfg.side_bar_on(session_edge == ScreenEdge::Right);
     if edge == session_edge && cfg.edges.session_right && !cx.niri && !session_side_taken {
-        push(EdgeFeature::SessionDockHover, tk("The power menu opens from this edge"), "/edges/session_right", &[fix(tk("Turn that off"), "/edges/session_right", FixValue::Bool(false))]);
+        push(
+            EdgeFeature::SessionDockHover,
+            tk("The power menu opens from this edge"),
+            "/edges/session_right",
+            &[fix(
+                tk("Turn that off"),
+                "/edges/session_right",
+                FixValue::Bool(false),
+            )],
+        );
     }
     // Side bars and rails (pinned columns or their reveal strips).
     for right in [false, true] {
-        let side = if right { ScreenEdge::Right } else { ScreenEdge::Left };
+        let side = if right {
+            ScreenEdge::Right
+        } else {
+            ScreenEdge::Left
+        };
         if edge == side && cfg.side_bar_on(right) {
-            let path = if right { "/side_bars/right/enabled" } else { "/side_bars/left/enabled" };
-            push(EdgeFeature::SideBar, tk("A side bar runs along this edge"), path, &[fix(tk("Turn that off"), path, FixValue::Bool(false))]);
+            let path = if right {
+                "/side_bars/right/enabled"
+            } else {
+                "/side_bars/left/enabled"
+            };
+            push(
+                EdgeFeature::SideBar,
+                tk("A side bar runs along this edge"),
+                path,
+                &[fix(tk("Turn that off"), path, FixValue::Bool(false))],
+            );
         }
     }
     // The app dock (its reveal strip while hidden).
@@ -401,10 +540,30 @@ pub fn edge_users(cfg: &ShellConfig, edge: ScreenEdge, cx: EdgeContext) -> Vec<E
         let dock = cfg.dock_sanitized();
         if dock_edge(dock.position) == edge {
             let moves: &[EdgeFix] = match edge {
-                ScreenEdge::Bottom => &[fix(tk("Move the dock to the left"), "/dock/position", FixValue::Str("left")), fix(tk("Move the dock to the right"), "/dock/position", FixValue::Str("right"))],
-                _ => &[fix(tk("Move the dock to the bottom"), "/dock/position", FixValue::Str("bottom"))],
+                ScreenEdge::Bottom => &[
+                    fix(
+                        tk("Move the dock to the left"),
+                        "/dock/position",
+                        FixValue::Str("left"),
+                    ),
+                    fix(
+                        tk("Move the dock to the right"),
+                        "/dock/position",
+                        FixValue::Str("right"),
+                    ),
+                ],
+                _ => &[fix(
+                    tk("Move the dock to the bottom"),
+                    "/dock/position",
+                    FixValue::Str("bottom"),
+                )],
             };
-            push(EdgeFeature::Dock, tk("The dock sits on this edge"), "/dock/position", moves);
+            push(
+                EdgeFeature::Dock,
+                tk("The dock sits on this edge"),
+                "/dock/position",
+                moves,
+            );
         }
     }
     out
@@ -431,10 +590,20 @@ fn corner_id<S: serde::Serializer>(corner: &ScreenCorner, s: S) -> Result<S::Ok,
 
 /// The corners in use (shell hot corners and the compositor's own).
 pub fn corner_users(cfg: &ShellConfig, cx: EdgeContext) -> Vec<CornerUse> {
-    let mut out: Vec<CornerUse> = ScreenCorner::ALL.into_iter().filter(|c| hot_corner_active(cfg, *c)).map(|c| CornerUse { corner: c, action: Some(cfg.hot_corners.corner(c).action) }).collect();
+    let mut out: Vec<CornerUse> = ScreenCorner::ALL
+        .into_iter()
+        .filter(|c| hot_corner_active(cfg, *c))
+        .map(|c| CornerUse {
+            corner: c,
+            action: Some(cfg.hot_corners.corner(c).action),
+        })
+        .collect();
     // The compositor's own top-left corner stays on unless Mandara's are.
     if (cx.niri || cx.kwin) && !cfg.hot_corners.any_active() {
-        out.push(CornerUse { corner: ScreenCorner::TopLeft, action: None });
+        out.push(CornerUse {
+            corner: ScreenCorner::TopLeft,
+            action: None,
+        });
     }
     out
 }
@@ -476,14 +645,22 @@ pub fn catcher_states(cfg: &ShellConfig, cx: EdgeContext) -> [CatcherState; 4] {
             return CatcherState::Off;
         }
         let by = edge_users(cfg, edge, cx);
-        if by.is_empty() { CatcherState::Active } else { CatcherState::Blocked { by } }
+        if by.is_empty() {
+            CatcherState::Active
+        } else {
+            CatcherState::Blocked { by }
+        }
     })
 }
 
 /// The reverse check: edges whose catcher was active in `before` and that
 /// `after` makes busy, with what now claims them. Studio asks which one
 /// keeps the edge instead of applying such a change silently.
-pub fn new_collisions(before: &ShellConfig, after: &ShellConfig, cx: EdgeContext) -> Vec<(ScreenEdge, Vec<EdgeUse>)> {
+pub fn new_collisions(
+    before: &ShellConfig,
+    after: &ShellConfig,
+    cx: EdgeContext,
+) -> Vec<(ScreenEdge, Vec<EdgeUse>)> {
     let was = catcher_states(before, cx);
     let settings = StashSettings::from_config(after);
     if !stash_enabled(after) {
@@ -526,9 +703,17 @@ impl Rect {
 
 /// Stretches of `output`'s `edge` (as `(start, end)` along the edge, in
 /// layout coordinates) that no other output in `layout` touches.
-pub fn outer_spans(output: Rect, layout: &[Rect], edge: ScreenEdge) -> smallvec::SmallVec<[(f32, f32); 2]> {
+pub fn outer_spans(
+    output: Rect,
+    layout: &[Rect],
+    edge: ScreenEdge,
+) -> smallvec::SmallVec<[(f32, f32); 2]> {
     const TOUCH: f32 = 0.5;
-    let (start, end) = if edge.is_horizontal() { (output.x, output.right()) } else { (output.y, output.bottom()) };
+    let (start, end) = if edge.is_horizontal() {
+        (output.x, output.right())
+    } else {
+        (output.y, output.bottom())
+    };
     let mut spans: smallvec::SmallVec<[(f32, f32); 2]> = smallvec::smallvec![(start, end)];
     for other in layout {
         if *other == output {
@@ -536,10 +721,18 @@ pub fn outer_spans(output: Rect, layout: &[Rect], edge: ScreenEdge) -> smallvec:
         }
         // The stretch of `other` that lies against this edge, if any.
         let covered = match edge {
-            ScreenEdge::Top if (other.bottom() - output.y).abs() <= TOUCH => Some((other.x, other.right())),
-            ScreenEdge::Bottom if (other.y - output.bottom()).abs() <= TOUCH => Some((other.x, other.right())),
-            ScreenEdge::Left if (other.right() - output.x).abs() <= TOUCH => Some((other.y, other.bottom())),
-            ScreenEdge::Right if (other.x - output.right()).abs() <= TOUCH => Some((other.y, other.bottom())),
+            ScreenEdge::Top if (other.bottom() - output.y).abs() <= TOUCH => {
+                Some((other.x, other.right()))
+            }
+            ScreenEdge::Bottom if (other.y - output.bottom()).abs() <= TOUCH => {
+                Some((other.x, other.right()))
+            }
+            ScreenEdge::Left if (other.right() - output.x).abs() <= TOUCH => {
+                Some((other.y, other.bottom()))
+            }
+            ScreenEdge::Right if (other.x - output.right()).abs() <= TOUCH => {
+                Some((other.y, other.bottom()))
+            }
             _ => None,
         };
         let Some((cs, ce)) = covered else { continue };
@@ -565,7 +758,12 @@ pub fn outer_spans(output: Rect, layout: &[Rect], edge: ScreenEdge) -> smallvec:
 /// active edge's outer stretches, minus `gap(start corner)` and `gap(end
 /// corner)` where a stretch reaches a corner, and dropped when shorter than
 /// [`CATCHER_MIN_LEN_PX`].
-pub fn catcher_rects(output: Rect, layout: &[Rect], active: [bool; 4], gap: impl Fn(ScreenCorner) -> f32) -> smallvec::SmallVec<[(ScreenEdge, Rect); 4]> {
+pub fn catcher_rects(
+    output: Rect,
+    layout: &[Rect],
+    active: [bool; 4],
+    gap: impl Fn(ScreenCorner) -> f32,
+) -> smallvec::SmallVec<[(ScreenEdge, Rect); 4]> {
     let t = CATCHER_THICKNESS_PX;
     let mut out = smallvec::SmallVec::new();
     for edge in ScreenEdge::ALL {
@@ -573,7 +771,11 @@ pub fn catcher_rects(output: Rect, layout: &[Rect], active: [bool; 4], gap: impl
             continue;
         }
         let [first, last] = edge.corners();
-        let (lo, hi) = if edge.is_horizontal() { (output.x, output.right()) } else { (output.y, output.bottom()) };
+        let (lo, hi) = if edge.is_horizontal() {
+            (output.x, output.right())
+        } else {
+            (output.y, output.bottom())
+        };
         for (s, e) in outer_spans(output, layout, edge) {
             let s = if s <= lo + 0.5 { s + gap(first) } else { s };
             let e = if e >= hi - 0.5 { e - gap(last) } else { e };
@@ -597,20 +799,43 @@ pub fn catcher_rects(output: Rect, layout: &[Rect], active: [bool; 4], gap: impl
 /// (output-local, along the edge), sized `w`×`h` in an output `out_w`×`out_h`:
 /// its top-left corner, flush with the edge plus `inset`, centred on the
 /// pointer and kept on screen.
-pub fn shelf_at_edge(edge: ScreenEdge, along: f32, out_w: f32, out_h: f32, w: f32, h: f32, inset: f32) -> (f32, f32) {
+pub fn shelf_at_edge(
+    edge: ScreenEdge,
+    along: f32,
+    out_w: f32,
+    out_h: f32,
+    w: f32,
+    h: f32,
+    inset: f32,
+) -> (f32, f32) {
     let clamp = |v: f32, max: f32| v.clamp(inset, (max - inset).max(inset));
     match edge {
         ScreenEdge::Top => (clamp(along - w / 2.0, out_w - w), inset),
-        ScreenEdge::Bottom => (clamp(along - w / 2.0, out_w - w), (out_h - h - inset).max(0.0)),
+        ScreenEdge::Bottom => (
+            clamp(along - w / 2.0, out_w - w),
+            (out_h - h - inset).max(0.0),
+        ),
         ScreenEdge::Left => (inset, clamp(along - h / 2.0, out_h - h)),
-        ScreenEdge::Right => ((out_w - w - inset).max(0.0), clamp(along - h / 2.0, out_h - h)),
+        ScreenEdge::Right => (
+            (out_w - w - inset).max(0.0),
+            clamp(along - h / 2.0, out_h - h),
+        ),
     }
 }
 
 /// A moved shelf settles flush against an edge when it lands within
 /// `snap` of it (its gentle edge snap), else stays where it was dropped,
 /// always fully on the output.
-pub fn snap_shelf(x: f32, y: f32, w: f32, h: f32, out_w: f32, out_h: f32, snap: f32, inset: f32) -> (f32, f32) {
+pub fn snap_shelf(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    out_w: f32,
+    out_h: f32,
+    snap: f32,
+    inset: f32,
+) -> (f32, f32) {
     let max_x = (out_w - w).max(0.0);
     let max_y = (out_h - h).max(0.0);
     let mut x = x.clamp(0.0, max_x);

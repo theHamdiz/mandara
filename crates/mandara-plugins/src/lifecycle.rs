@@ -17,37 +17,91 @@ use crate::plugin::Zone;
 /// notification server, OSDs, the lock screen and the Polkit agent are
 /// shell services, not plugins, so they never appear as switches at all.)
 pub const ESSENTIAL: &[(&str, &str)] = &[
-    ("launcher", tk("It opens apps and runs Mandara's commands, including the one that turns plugins back on")),
-    ("main-menu", tk("It holds Mandara Studio, the settings and the session actions")),
-    ("session", tk("It is the on-screen way to lock, log out, restart and shut down")),
-    ("wallpaper-depth", tk("It draws the wallpaper's subject over the desktop clock; switch the depth effect off in Studio → Wallpaper instead")),
+    (
+        "launcher",
+        tk(
+            "It opens apps and runs Mandara's commands, including the one that turns plugins back on",
+        ),
+    ),
+    (
+        "main-menu",
+        tk("It holds Mandara Studio, the settings and the session actions"),
+    ),
+    (
+        "session",
+        tk("It is the on-screen way to lock, log out, restart and shut down"),
+    ),
+    (
+        "wallpaper-depth",
+        tk(
+            "It draws the wallpaper's subject over the desktop clock; switch the depth effect off in Studio → Wallpaper instead",
+        ),
+    ),
 ];
 
 /// Built-in plugins FreeBSD can't run, each with the reason Studio shows
 /// in place of its switch. They stay off there whatever the config says.
 pub const FREEBSD_UNSUPPORTED: &[(&str, &str)] = &[
-    ("bluetooth", tk("FreeBSD has no BlueZ, the Bluetooth service Mandara uses")),
-    ("services", tk("FreeBSD has no systemd: its services are rc(8) scripts, which this plugin doesn't manage")),
-    ("crashes", tk("It lists crashes from systemd-coredump, which FreeBSD doesn't have; FreeBSD writes core files instead")),
-    ("ports", tk("It reads Linux's socket tables in /proc/net, which FreeBSD doesn't have; sockstat(1) lists FreeBSD's")),
-    ("app-installer", tk("It installs Linux apps (AppImages and portable Linux builds), which FreeBSD can't run without Linux emulation")),
+    (
+        "bluetooth",
+        tk("FreeBSD has no BlueZ, the Bluetooth service Mandara uses"),
+    ),
+    (
+        "services",
+        tk(
+            "FreeBSD has no systemd: its services are rc(8) scripts, which this plugin doesn't manage",
+        ),
+    ),
+    (
+        "crashes",
+        tk(
+            "It lists crashes from systemd-coredump, which FreeBSD doesn't have; FreeBSD writes core files instead",
+        ),
+    ),
+    (
+        "ports",
+        tk(
+            "It reads Linux's socket tables in /proc/net, which FreeBSD doesn't have; sockstat(1) lists FreeBSD's",
+        ),
+    ),
+    (
+        "app-installer",
+        tk(
+            "It installs Linux apps (AppImages and portable Linux builds), which FreeBSD can't run without Linux emulation",
+        ),
+    ),
 ];
 
 /// Why built-in `id` can't run on this system (English key; translate
 /// with `tr`), or `None` where it can.
 pub fn platform_reason(id: &str) -> Option<&'static str> {
-    if cfg!(target_os = "freebsd") { FREEBSD_UNSUPPORTED.iter().find(|(e, _)| *e == id).map(|(_, why)| *why) } else { None }
+    if cfg!(target_os = "freebsd") {
+        FREEBSD_UNSUPPORTED
+            .iter()
+            .find(|(e, _)| *e == id)
+            .map(|(_, why)| *why)
+    } else {
+        None
+    }
 }
 
 /// Why `id` can't be switched off, when it is [`ESSENTIAL`] (English key;
 /// translate with `tr`).
 pub fn essential_reason(id: &str) -> Option<&'static str> {
-    ESSENTIAL.iter().find(|(e, _)| *e == id).map(|(_, why)| *why)
+    ESSENTIAL
+        .iter()
+        .find(|(e, _)| *e == id)
+        .map(|(_, why)| *why)
 }
 
 /// The refusal shown for an essential plugin named `name`.
 pub fn essential_refusal(id: &str, name: &str) -> Option<String> {
-    essential_reason(id).map(|why| tf("{plugin} is part of Mandara's core and can't be turned off or removed: {reason}", &[("plugin", &name), ("reason", &tr(why))]))
+    essential_reason(id).map(|why| {
+        tf(
+            "{plugin} is part of Mandara's core and can't be turned off or removed: {reason}",
+            &[("plugin", &name), ("reason", &tr(why))],
+        )
+    })
 }
 
 /// Bar lane of a manifest's default zone.
@@ -67,9 +121,18 @@ fn push_unique(list: &mut Vec<String>, id: &str) {
 
 /// Switches `id` on or off. Turning on a removed built-in restores it (with
 /// its layout positions); essential plugins refuse to turn off.
-pub fn set_enabled(cfg: &mut ShellConfig, id: &str, name: &str, on: bool, zone: Option<Zone>) -> Result<(), String> {
+pub fn set_enabled(
+    cfg: &mut ShellConfig,
+    id: &str,
+    name: &str,
+    on: bool,
+    zone: Option<Zone>,
+) -> Result<(), String> {
     if on && let Some(why) = platform_reason(id) {
-        return Err(tf("{plugin} can't run on this system: {reason}", &[("plugin", &name), ("reason", &tr(why))]));
+        return Err(tf(
+            "{plugin} can't run on this system: {reason}",
+            &[("plugin", &name), ("reason", &tr(why))],
+        ));
     }
     if on {
         if cfg.plugins.is_removed(id) {
@@ -117,7 +180,11 @@ pub fn restore(cfg: &mut ShellConfig, id: &str, zone: Option<Zone>) {
     if !was_removed {
         return;
     }
-    let mut places = if remembered.is_empty() { ShellConfig::default_plugin_places(id) } else { remembered };
+    let mut places = if remembered.is_empty() {
+        ShellConfig::default_plugin_places(id)
+    } else {
+        remembered
+    };
     if places.is_empty()
         && let Some(zone) = zone
     {
@@ -133,13 +200,22 @@ mod tests {
     #[test]
     fn platform_locks_apply_only_where_they_belong() {
         for (id, _) in FREEBSD_UNSUPPORTED {
-            assert!(essential_reason(id).is_none(), "{id}: a core plugin can't be platform-locked");
+            assert!(
+                essential_reason(id).is_none(),
+                "{id}: a core plugin can't be platform-locked"
+            );
             assert_eq!(platform_reason(id).is_some(), cfg!(target_os = "freebsd"));
         }
         assert_eq!(platform_reason("clock"), None);
         let mut cfg = ShellConfig::default();
-        assert_eq!(set_enabled(&mut cfg, "bluetooth", "Bluetooth", true, None).is_err(), cfg!(target_os = "freebsd"));
-        assert!(set_enabled(&mut cfg, "bluetooth", "Bluetooth", false, None).is_ok(), "turning one off always works");
+        assert_eq!(
+            set_enabled(&mut cfg, "bluetooth", "Bluetooth", true, None).is_err(),
+            cfg!(target_os = "freebsd")
+        );
+        assert!(
+            set_enabled(&mut cfg, "bluetooth", "Bluetooth", false, None).is_ok(),
+            "turning one off always works"
+        );
     }
 
     #[test]
@@ -149,7 +225,10 @@ mod tests {
             assert!(set_enabled(&mut c, id, id, false, None).is_err(), "{id}");
             assert!(remove(&mut c, id, id).is_err(), "{id}");
         }
-        assert!(c.plugins.disabled.is_empty() && c.plugins.removed.is_empty(), "refusals change nothing");
+        assert!(
+            c.plugins.disabled.is_empty() && c.plugins.removed.is_empty(),
+            "refusals change nothing"
+        );
         let msg = essential_refusal("session", "Session").unwrap();
         assert!(msg.contains("Session"), "{msg}");
     }
@@ -161,20 +240,29 @@ mod tests {
         remove(&mut c, "weather", "Weather").unwrap();
         assert!(c.plugins.is_removed("weather"));
         assert!(c.plugins.disabled.iter().any(|x| x == "weather"));
-        assert!(c.plugin_places("weather").is_empty(), "no holes left in bar or sidebar");
+        assert!(
+            c.plugin_places("weather").is_empty(),
+            "no holes left in bar or sidebar"
+        );
         assert!(!c.plugins.removed_places["weather"].is_empty());
         // Removing again keeps the remembered positions.
         let remembered = c.plugins.removed_places["weather"].clone();
         remove(&mut c, "weather", "Weather").unwrap();
         assert_eq!(c.plugins.removed_places["weather"], remembered);
-        assert_eq!(c.plugins.removed.iter().filter(|x| *x == "weather").count(), 1);
+        assert_eq!(
+            c.plugins.removed.iter().filter(|x| *x == "weather").count(),
+            1
+        );
 
         restore(&mut c, "weather", Some(Zone::Right));
         assert!(!c.plugins.is_removed("weather"));
         assert!(!c.plugins.disabled.iter().any(|x| x == "weather"));
-        assert!(c.plugins.enabled.iter().any(|x| x == "weather"), "restore re-enables");
+        assert!(
+            c.plugins.enabled.iter().any(|x| x == "weather"),
+            "restore re-enables"
+        );
         assert!(c.plugins.removed_places.is_empty());
-        assert_eq!(c.bar.right, before.bar.right);
+        assert_eq!(c.bar().right, before.bar().right);
         assert_eq!(c.sidebar.tabs, before.sidebar.tabs);
     }
 
@@ -183,13 +271,16 @@ mod tests {
         let mut c = ShellConfig::default();
         c.plugins.removed.push("prayer-times".into());
         restore(&mut c, "prayer-times", Some(Zone::Right));
-        assert_eq!(c.bar.right.last().map(String::as_str), Some("prayer-times"));
+        assert_eq!(
+            c.bar().right.last().map(String::as_str),
+            Some("prayer-times")
+        );
         // A plugin the default layout shows goes back where defaults put it.
         let mut c = ShellConfig::default();
         c.take_plugin_places("clock");
         c.plugins.removed.push("clock".into());
         restore(&mut c, "clock", Some(Zone::Right));
-        assert_eq!(c.bar.center, ShellConfig::default().bar.center);
+        assert_eq!(c.bar().center, ShellConfig::default().bar().center);
     }
 
     #[test]
@@ -198,10 +289,10 @@ mod tests {
         remove(&mut c, "tray", "Tray").unwrap();
         set_enabled(&mut c, "tray", "Tray", true, Some(Zone::Right)).unwrap();
         assert!(!c.plugins.is_removed("tray"));
-        assert_eq!(c.bar.right, ShellConfig::default().bar.right);
+        assert_eq!(c.bar().right, ShellConfig::default().bar().right);
         // Off / on never moves a plugin in the layout.
         set_enabled(&mut c, "tray", "Tray", false, Some(Zone::Right)).unwrap();
-        assert_eq!(c.bar.right, ShellConfig::default().bar.right);
+        assert_eq!(c.bar().right, ShellConfig::default().bar().right);
         set_enabled(&mut c, "tray", "Tray", true, Some(Zone::Right)).unwrap();
         assert_eq!(c.plugins.enabled.iter().filter(|x| *x == "tray").count(), 1);
         assert!(!c.plugins.disabled.iter().any(|x| x == "tray"));

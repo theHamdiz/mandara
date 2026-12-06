@@ -36,9 +36,9 @@ impl Placement {
     pub fn new(cfg: &ShellConfig, generation: u64) -> Self {
         Self {
             zones: [
-                cfg.bar.left.clone(),
-                cfg.bar.center.clone(),
-                cfg.bar.right.clone(),
+                cfg.bar().left.clone(),
+                cfg.bar().center.clone(),
+                cfg.bar().right.clone(),
             ],
             sides: side_groups(cfg).map(<[String]>::to_vec),
             notifications_tab: cfg.sidebar.notifications_tab,
@@ -47,7 +47,7 @@ impl Placement {
             enabled: cfg.plugins.enabled.clone(),
             removed: cfg.plugins.removed.clone(),
             generation,
-            vertical: cfg.bar.position.is_vertical(),
+            vertical: cfg.bar().position.is_vertical(),
         }
     }
 
@@ -57,11 +57,11 @@ impl Placement {
     /// the retained slots using the current dimensions and appearance.
     pub fn matches(&self, cfg: &ShellConfig, generation: u64, tabs: &SidebarTabs) -> bool {
         self.generation == generation
-            && self.vertical == cfg.bar.position.is_vertical()
+            && self.vertical == cfg.bar().position.is_vertical()
             && self.notifications_tab == cfg.sidebar.notifications_tab
-            && self.zones[0] == cfg.bar.left
-            && self.zones[1] == cfg.bar.center
-            && self.zones[2] == cfg.bar.right
+            && self.zones[0] == cfg.bar().left
+            && self.zones[1] == cfg.bar().center
+            && self.zones[2] == cfg.bar().right
             && self
                 .sides
                 .iter()
@@ -91,11 +91,11 @@ mod tests {
         let key = Placement::new(&cfg, GENERATION);
         let edits: [fn(&mut ShellConfig); 6] = [
             |c| c.theme.mode = c.theme.mode.toggled(),
-            |c| c.bar.height += 1.0,
+            |c| c.bar_mut().height += 1.0,
             |c| c.sidebar.width += 1.0,
             |c| c.panels.width_scale += 0.1,
             |c| c.appearance.launcher_icon = "grid".into(),
-            |c| c.bar.position = BarPosition::Bottom,
+            |c| c.bar_mut().position = BarPosition::Bottom,
         ];
         for edit in edits {
             let mut changed = cfg.clone();
@@ -111,7 +111,7 @@ mod tests {
             BarLayout::Notch,
         ] {
             let mut changed = cfg.clone();
-            changed.bar.layout = layout;
+            changed.bar_mut().layout = layout;
             assert!(
                 matches(&key, &changed),
                 "{layout:?}: shape changes repaint the same plugin views"
@@ -126,7 +126,7 @@ mod tests {
         assert!(!key.matches(&cfg, GENERATION + 1, &SidebarTabs::new()));
         for position in [BarPosition::Left, BarPosition::Right] {
             let mut changed = cfg.clone();
-            changed.bar.position = position;
+            changed.bar_mut().position = position;
             assert!(!matches(&key, &changed));
         }
     }
@@ -140,9 +140,9 @@ mod tests {
         for surface in [(1920.0, 1080.0), (2560.0, 1440.0)] {
             let before = super::super::layout_key(widths, Metrics::of(&cfg, 1.0), surface);
             let edits: [fn(&mut ShellConfig); 3] = [
-                |c| c.bar.height += 1.0,
-                |c| c.bar.position = BarPosition::Bottom,
-                |c| c.bar.layout = BarLayout::Notch,
+                |c| c.bar_mut().height += 1.0,
+                |c| c.bar_mut().position = BarPosition::Bottom,
+                |c| c.bar_mut().layout = BarLayout::Notch,
             ];
             for edit in edits {
                 let mut changed = cfg.clone();
@@ -187,9 +187,9 @@ mod tests {
         let cfg = ShellConfig::default();
         let key = Placement::new(&cfg, GENERATION);
         let edits: [fn(&mut ShellConfig); 5] = [
-            |c| c.bar.left.push("notes".into()),
-            |c| c.bar.center.push("notes".into()),
-            |c| c.bar.right.push("notes".into()),
+            |c| c.bar_mut().left.push("notes".into()),
+            |c| c.bar_mut().center.push("notes".into()),
+            |c| c.bar_mut().right.push("notes".into()),
             |c| c.sidebar.tabs[0].cards.push("notes".into()),
             |c| c.sidebar.tabs[0].id.push_str("-new"),
         ];

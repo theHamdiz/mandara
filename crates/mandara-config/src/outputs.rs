@@ -113,7 +113,11 @@ impl Default for NightLightConfig {
 impl NightLightConfig {
     /// Whether focusing `app_id` pauses the night light (case-insensitive).
     pub fn excludes(&self, app_id: &str) -> bool {
-        !app_id.is_empty() && self.excluded_apps.iter().any(|a| a.eq_ignore_ascii_case(app_id))
+        !app_id.is_empty()
+            && self
+                .excluded_apps
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(app_id))
     }
 }
 
@@ -156,7 +160,10 @@ impl Transform {
     /// The `wl_output.transform` value (also MangoWM `rr` and Hyprland's
     /// `transform`).
     pub fn wl(self) -> u32 {
-        Self::ALL.iter().position(|t| *t == self).unwrap_or_default() as u32
+        Self::ALL
+            .iter()
+            .position(|t| *t == self)
+            .unwrap_or_default() as u32
     }
 
     pub fn from_wl(v: u32) -> Self {
@@ -178,7 +185,9 @@ impl Transform {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|t| t.name().eq_ignore_ascii_case(s.trim()))
+        Self::ALL
+            .into_iter()
+            .find(|t| t.name().eq_ignore_ascii_case(s.trim()))
     }
 
     /// Quarter turns swap width and height.
@@ -267,19 +276,30 @@ impl OutputConfig {
     }
 
     fn scale_clamped(&self) -> Option<f32> {
-        self.scale.filter(|s| *s > 0.0).map(|s| s.clamp(MIN_SCALE, MAX_SCALE))
+        self.scale
+            .filter(|s| *s > 0.0)
+            .map(|s| s.clamp(MIN_SCALE, MAX_SCALE))
     }
 
     /// Whether anything besides the identity is set (otherwise nothing is
     /// written for it).
     pub fn has_settings(&self) -> bool {
-        !self.enabled || self.mode_string().is_some() || self.scale_clamped().is_some() || self.transform.is_some() || (self.x.is_some() && self.y.is_some()) || self.vrr.is_some()
+        !self.enabled
+            || self.mode_string().is_some()
+            || self.scale_clamped().is_some()
+            || self.transform.is_some()
+            || (self.x.is_some() && self.y.is_some())
+            || self.vrr.is_some()
     }
 }
 
 /// See [`OutputConfig::identity`].
 pub fn identity(name: &str, make: &str, model: &str, serial: &str) -> String {
-    if serial.trim().is_empty() || make.trim().is_empty() { name.to_string() } else { format!("{} {} {}", make.trim(), model.trim(), serial.trim()) }
+    if serial.trim().is_empty() || make.trim().is_empty() {
+        name.to_string()
+    } else {
+        format!("{} {} {}", make.trim(), model.trim(), serial.trim())
+    }
 }
 
 /// Remember connected monitors without losing the settings of an unplugged
@@ -287,20 +307,31 @@ pub fn identity(name: &str, make: &str, model: &str, serial: &str) -> String {
 pub fn remember(saved: &mut Vec<OutputConfig>, current: impl IntoIterator<Item = OutputConfig>) {
     let current: Vec<_> = current.into_iter().collect();
     for mut output in current.iter().cloned() {
-        let stable = |output: &OutputConfig| !output.make.trim().is_empty() && !output.serial.trim().is_empty();
+        let stable = |output: &OutputConfig| {
+            !output.make.trim().is_empty() && !output.serial.trim().is_empty()
+        };
         let output_stable = stable(&output);
-        let (make, model, serial, name) = (&output.make, &output.model, &output.serial, &output.name);
+        let (make, model, serial, name) =
+            (&output.make, &output.model, &output.serial, &output.name);
         let same_monitor = |old: &OutputConfig| {
             if stable(old) && output_stable {
-                old.make.trim() == make.trim() && old.model.trim() == model.trim() && old.serial.trim() == serial.trim()
+                old.make.trim() == make.trim()
+                    && old.model.trim() == model.trim()
+                    && old.serial.trim() == serial.trim()
             } else {
                 !stable(old) && !output_stable && old.name == *name
             }
         };
         let unique = current.iter().filter(|other| same_monitor(other)).count() == 1
             && saved.iter().filter(|old| same_monitor(old)).count() <= 1;
-        let previous = saved.iter().find(|old| old.name == output.name && same_monitor(old))
-            .or_else(|| unique.then(|| saved.iter().find(|old| same_monitor(old))).flatten());
+        let previous = saved
+            .iter()
+            .find(|old| old.name == output.name && same_monitor(old))
+            .or_else(|| {
+                unique
+                    .then(|| saved.iter().find(|old| same_monitor(old)))
+                    .flatten()
+            });
         if let Some(previous) = previous {
             if !output.enabled {
                 output.width = output.width.or(previous.width);
@@ -335,8 +366,19 @@ mod persistence_tests {
 
     #[test]
     fn remembering_duplicate_edids_retains_both_connector_entries() {
-        let a = OutputConfig { name: "DP-1".into(), make: "Demo".into(), model: "Panel".into(), serial: "same".into(), scale: Some(1.25), ..Default::default() };
-        let b = OutputConfig { name: "DP-2".into(), scale: Some(2.0), ..a.clone() };
+        let a = OutputConfig {
+            name: "DP-1".into(),
+            make: "Demo".into(),
+            model: "Panel".into(),
+            serial: "same".into(),
+            scale: Some(1.25),
+            ..Default::default()
+        };
+        let b = OutputConfig {
+            name: "DP-2".into(),
+            scale: Some(2.0),
+            ..a.clone()
+        };
         let mut saved = vec![a.clone(), b.clone()];
         remember(&mut saved, [a.clone(), b.clone()]);
         assert_eq!(saved, [a, b]);
@@ -344,8 +386,18 @@ mod persistence_tests {
 
     #[test]
     fn anonymous_monitors_do_not_inherit_or_delete_saved_edid_preferences() {
-        let old = OutputConfig { name: "DP-1".into(), make: "Demo".into(), serial: "A".into(), scale: Some(1.5), ..Default::default() };
-        let anonymous = OutputConfig { name: "DP-1".into(), enabled: false, ..Default::default() };
+        let old = OutputConfig {
+            name: "DP-1".into(),
+            make: "Demo".into(),
+            serial: "A".into(),
+            scale: Some(1.5),
+            ..Default::default()
+        };
+        let anonymous = OutputConfig {
+            name: "DP-1".into(),
+            enabled: false,
+            ..Default::default()
+        };
         let mut saved = vec![old.clone()];
         remember(&mut saved, [anonymous.clone()]);
         assert_eq!(saved, [old.clone(), anonymous.clone()]);
@@ -355,12 +407,31 @@ mod persistence_tests {
 
     #[test]
     fn stable_monitors_do_not_inherit_or_delete_anonymous_preferences() {
-        let projector = OutputConfig { name: "DP-1".into(), scale: Some(2.0), ..Default::default() };
-        let monitor = OutputConfig { name: "DP-1".into(), make: "Demo".into(), serial: "A".into(), enabled: false, ..Default::default() };
-        let mut saved = vec![projector.clone()]; remember(&mut saved, [monitor.clone()]);
+        let projector = OutputConfig {
+            name: "DP-1".into(),
+            scale: Some(2.0),
+            ..Default::default()
+        };
+        let monitor = OutputConfig {
+            name: "DP-1".into(),
+            make: "Demo".into(),
+            serial: "A".into(),
+            enabled: false,
+            ..Default::default()
+        };
+        let mut saved = vec![projector.clone()];
+        remember(&mut saved, [monitor.clone()]);
         assert_eq!(saved, [projector.clone(), monitor.clone()]);
-        remember(&mut saved, [monitor.clone()]); assert_eq!(saved, [projector.clone(), monitor]);
-        remember(&mut saved, [OutputConfig { scale: None, enabled: false, ..projector }]);
+        remember(&mut saved, [monitor.clone()]);
+        assert_eq!(saved, [projector.clone(), monitor]);
+        remember(
+            &mut saved,
+            [OutputConfig {
+                scale: None,
+                enabled: false,
+                ..projector
+            }],
+        );
         assert_eq!(saved.last().unwrap().scale, Some(2.0));
         assert_eq!(current_connectors(&saved).count(), 1);
     }
@@ -368,22 +439,48 @@ mod persistence_tests {
     #[test]
     fn reused_connectors_keep_edid_preferences_and_inherit_the_matching_monitor() {
         let monitor = |serial: &str, name: &str, scale: f32| OutputConfig {
-            name: name.into(), make: "Demo".into(), model: "Display".into(), serial: serial.into(),
-            scale: Some(scale), ..Default::default()
+            name: name.into(),
+            make: "Demo".into(),
+            model: "Display".into(),
+            serial: serial.into(),
+            scale: Some(scale),
+            ..Default::default()
         };
         let a = monitor("A", "DP-1", 1.25);
         let b = monitor("B", "DP-2", 2.0);
         let mut saved = vec![b.clone(), a.clone()];
-        remember(&mut saved, [OutputConfig { name: "DP-2".into(), enabled: false, scale: None, ..a.clone() }]);
+        remember(
+            &mut saved,
+            [OutputConfig {
+                name: "DP-2".into(),
+                enabled: false,
+                scale: None,
+                ..a.clone()
+            }],
+        );
         assert_eq!(saved.len(), 2);
         assert_eq!(saved.last().unwrap().scale, a.scale);
         assert!(saved.contains(&b));
         remember(&mut saved, [monitor("C", "DP-1", 1.5)]);
         assert_eq!(saved.len(), 3);
-        remember(&mut saved, [OutputConfig { name: "DP-3".into(), enabled: false, scale: None, ..a }]);
+        remember(
+            &mut saved,
+            [OutputConfig {
+                name: "DP-3".into(),
+                enabled: false,
+                scale: None,
+                ..a
+            }],
+        );
         assert_eq!(saved.len(), 3);
         assert_eq!(saved.last().unwrap().scale, Some(1.25));
-        for target in [Target::Mango, Target::Niri, Target::Hyprland, Target::Umbriel, Target::Sway] {
+        for target in [
+            Target::Mango,
+            Target::Niri,
+            Target::Hyprland,
+            Target::Umbriel,
+            Target::Sway,
+        ] {
             let text = emit_outputs(target, &saved, false);
             assert_eq!(text.matches("DP-2").count(), 1, "{target:?}: {text}");
         }
@@ -395,11 +492,15 @@ mod persistence_tests {
         assert_eq!(old.id, "legacy:Desk");
         let mut renamed = old.clone();
         renamed.name = "Work".into();
-        let saved: DisplayProfile = serde_json::from_value(serde_json::to_value(&renamed).unwrap()).unwrap();
+        let saved: DisplayProfile =
+            serde_json::from_value(serde_json::to_value(&renamed).unwrap()).unwrap();
         assert_eq!(saved.id, old.id);
         let replacement = DisplayProfile::new("Desk".into(), Vec::new());
         assert_ne!(replacement.id, old.id);
-        assert_ne!(replacement.id, DisplayProfile::new("Desk".into(), Vec::new()).id);
+        assert_ne!(
+            replacement.id,
+            DisplayProfile::new("Desk".into(), Vec::new()).id
+        );
     }
 
     #[test]
@@ -500,8 +601,16 @@ impl<'de> Deserialize<'de> for DisplayProfile {
         let saved = Saved::deserialize(deserializer)?;
         // Old files have unique profile names. Persist the derived identity on
         // the next normal save, without changing the user's arrangement.
-        let id = if saved.id.is_empty() { format!("legacy:{}", saved.name) } else { saved.id };
-        Ok(Self { id, name: saved.name, outputs: saved.outputs })
+        let id = if saved.id.is_empty() {
+            format!("legacy:{}", saved.name)
+        } else {
+            saved.id
+        };
+        Ok(Self {
+            id,
+            name: saved.name,
+            outputs: saved.outputs,
+        })
     }
 }
 
@@ -509,9 +618,16 @@ impl DisplayProfile {
     pub fn new(name: String, outputs: Vec<OutputConfig>) -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
         let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
-        Self { id: format!("profile:{time:x}:{:x}:{sequence:x}", std::process::id()), name, outputs }
+        Self {
+            id: format!("profile:{time:x}:{:x}:{sequence:x}", std::process::id()),
+            name,
+            outputs,
+        }
     }
 
     /// The set of monitor identities this profile was saved with.
@@ -550,7 +666,11 @@ pub struct ExternalBrightness {
 
 impl Default for ExternalBrightness {
     fn default() -> Self {
-        Self { ddc: true, sync_all: false, min_percent: defaults::MIN_BRIGHTNESS_PERCENT }
+        Self {
+            ddc: true,
+            sync_all: false,
+            min_percent: defaults::MIN_BRIGHTNESS_PERCENT,
+        }
     }
 }
 
@@ -578,7 +698,14 @@ pub enum SurfaceKind {
 }
 
 impl SurfaceKind {
-    pub const ALL: [SurfaceKind; 6] = [SurfaceKind::Bar, SurfaceKind::Dock, SurfaceKind::Osd, SurfaceKind::Overlays, SurfaceKind::Notifications, SurfaceKind::Wallpaper];
+    pub const ALL: [SurfaceKind; 6] = [
+        SurfaceKind::Bar,
+        SurfaceKind::Dock,
+        SurfaceKind::Osd,
+        SurfaceKind::Overlays,
+        SurfaceKind::Notifications,
+        SurfaceKind::Wallpaper,
+    ];
 
     pub fn parse(s: &str) -> Option<Self> {
         match s {
@@ -628,6 +755,9 @@ pub struct ScreenSet {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SurfaceAssignment {
+    /// Legacy: the one bar's outputs before `[bars.<id>.displays]`. Read
+    /// once by [`ShellConfig::migrate_legacy`], then never written.
+    #[serde(skip_serializing)]
     pub bar: ScreenSet,
     pub osd: ScreenSet,
     pub notifications: ScreenSet,
@@ -686,7 +816,8 @@ impl DisplaysConfig {
     /// `revert_seconds` within the accepted range: `0` would revert a
     /// tested change before anyone could press Keep.
     pub fn revert_secs(&self) -> u32 {
-        self.revert_seconds.clamp(defaults::MIN_REVERT_SECONDS, defaults::MAX_REVERT_SECONDS)
+        self.revert_seconds
+            .clamp(defaults::MIN_REVERT_SECONDS, defaults::MAX_REVERT_SECONDS)
     }
 }
 
@@ -719,10 +850,20 @@ fn same_output(entry: &str, output: &str) -> bool {
 /// model serial`). A choice that would leave the surface nowhere (no
 /// primary, empty list) shows it everywhere.
 pub fn assignment(cfg: &DisplaysConfig, kind: SurfaceKind, output: &str) -> bool {
-    let set = cfg.surfaces.get(kind);
+    screen_set_matches(cfg, cfg.surfaces.get(kind), output)
+}
+
+/// Whether a surface with display set `set` belongs on `output`. A choice
+/// that would leave it nowhere (no primary, an empty list) shows it
+/// everywhere.
+pub fn screen_set_matches(cfg: &DisplaysConfig, set: &ScreenSet, output: &str) -> bool {
     match set.show_on {
         ScreenChoice::All => true,
-        ScreenChoice::Primary => cfg.primary.as_deref().filter(|p| !p.trim().is_empty()).is_none_or(|p| same_output(p, output)),
+        ScreenChoice::Primary => cfg
+            .primary
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())
+            .is_none_or(|p| same_output(p, output)),
         ScreenChoice::Selected => {
             set.outputs.is_empty() || set.outputs.iter().any(|o| same_output(o, output))
         }
@@ -767,7 +908,10 @@ fn regex_exact(s: &str) -> String {
 /// older EDID preferences in the saved list for its next connection.
 fn current_connectors(outputs: &[OutputConfig]) -> impl Iterator<Item = &OutputConfig> {
     outputs.iter().enumerate().filter_map(|(index, output)| {
-        (!outputs[index + 1..].iter().any(|newer| newer.name.trim() == output.name.trim())).then_some(output)
+        (!outputs[index + 1..]
+            .iter()
+            .any(|newer| newer.name.trim() == output.name.trim()))
+        .then_some(output)
     })
 }
 
@@ -781,7 +925,9 @@ pub fn mango_lines(outputs: &[OutputConfig]) -> String {
             props.push("disable:1".into());
         } else {
             // Mango requires a complete mode; partial modes leave its current mode in place.
-            if let (Some(w), Some(h), Some(r)) = (o.width, o.height, o.refresh_mhz.filter(|r| *r > 0)) {
+            if let (Some(w), Some(h), Some(r)) =
+                (o.width, o.height, o.refresh_mhz.filter(|r| *r > 0))
+            {
                 props.push(format!("width:{w}"));
                 props.push(format!("height:{h}"));
                 props.push(format!("refresh:{}", hz(r)));
@@ -860,7 +1006,10 @@ pub fn hyprland_conf_lines(outputs: &[OutputConfig]) -> String {
             (Some(x), Some(y)) => format!("{x}x{y}"),
             _ => "auto".into(),
         };
-        let scale = o.scale_clamped().map(|v| format!("{v:.2}")).unwrap_or_else(|| "auto".into());
+        let scale = o
+            .scale_clamped()
+            .map(|v| format!("{v:.2}"))
+            .unwrap_or_else(|| "auto".into());
         let mut line = format!("monitor = {name}, {mode}, {pos}, {scale}");
         if let Some(t) = o.transform {
             let _ = write!(line, ", transform, {}", t.wl());
@@ -886,7 +1035,10 @@ pub fn hyprland_lua_lines(outputs: &[OutputConfig]) -> String {
         if !o.enabled {
             fields.push("disabled = true".into());
         } else {
-            fields.push(format!("mode = {}", lua_str(&o.mode_string().unwrap_or_else(|| "preferred".into()))));
+            fields.push(format!(
+                "mode = {}",
+                lua_str(&o.mode_string().unwrap_or_else(|| "preferred".into()))
+            ));
             fields.push(format!(
                 "position = {}",
                 lua_str(&match (o.x, o.y) {
@@ -933,16 +1085,32 @@ pub fn umbriel_tables(outputs: &[OutputConfig]) -> String {
                 let _ = writeln!(body, "position = [{x}, {y}]");
             }
             if let Some(scale) = o.scale_clamped() {
-                let _ = writeln!(body, "scale = {:.2}", scale.clamp(MIN_SCALE, UMBRIEL_MAX_SCALE));
+                let _ = writeln!(
+                    body,
+                    "scale = {:.2}",
+                    scale.clamp(MIN_SCALE, UMBRIEL_MAX_SCALE)
+                );
             }
             if let Some(t) = o.transform {
-                let _ = writeln!(body, "transform = {}", crate::compositor::toml_str(t.name()));
+                let _ = writeln!(
+                    body,
+                    "transform = {}",
+                    crate::compositor::toml_str(t.name())
+                );
             }
             if let Some(v) = o.vrr {
-                let _ = writeln!(body, "vrr = {}", crate::compositor::toml_str(umbriel_vrr(v)));
+                let _ = writeln!(
+                    body,
+                    "vrr = {}",
+                    crate::compositor::toml_str(umbriel_vrr(v))
+                );
             }
         }
-        let _ = write!(s, "\n[output.{}]\n{body}", crate::compositor::toml_str(o.name.trim()));
+        let _ = write!(
+            s,
+            "\n[output.{}]\n{body}",
+            crate::compositor::toml_str(o.name.trim())
+        );
     }
     s
 }
@@ -974,7 +1142,11 @@ pub fn sway_lines(outputs: &[OutputConfig]) -> String {
             let _ = write!(line, " transform {}", t.name());
         }
         if let Some(v) = o.vrr {
-            let _ = write!(line, " adaptive_sync {}", if v == VrrMode::Off { "off" } else { "on" });
+            let _ = write!(
+                line,
+                " adaptive_sync {}",
+                if v == VrrMode::Off { "off" } else { "on" }
+            );
         }
         if line != format!("output {name}") {
             let _ = writeln!(s, "{line}");
@@ -1005,7 +1177,9 @@ pub fn emit_outputs(target: Target, outputs: &[OutputConfig], hyprland_lua: bool
     if body.trim().is_empty() {
         return String::new();
     }
-    format!("\n{comment} Displays (Studio → Displays)\n{body}{comment} End Displays (Studio → Displays)\n")
+    format!(
+        "\n{comment} Displays (Studio → Displays)\n{body}{comment} End Displays (Studio → Displays)\n"
+    )
 }
 
 /// Output names that the user's own compositor config (and the files it
@@ -1019,7 +1193,8 @@ pub fn user_output_rules(target: Target) -> BTreeSet<String> {
         if !visited.insert(file.clone()) || is_generated(&file) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&file) else { continue;
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
         };
         out.extend(parse_output_rules(target, &text));
         stack.extend(included_files(target, &file, &text));
@@ -1032,36 +1207,60 @@ pub fn parse_output_rules(target: Target, text: &str) -> Vec<String> {
     if target == Target::Umbriel {
         // `[output.NAME]` / `[output."NAME"]` tables (sub-tables such as
         // `[output.DP-1.layout.scrolling]` name the same output).
-        let Ok(doc) = text.parse::<toml::Table>() else { return Vec::new();
+        let Ok(doc) = text.parse::<toml::Table>() else {
+            return Vec::new();
         };
-        return doc.get("output").and_then(toml::Value::as_table).map(|t| t.keys().cloned().collect()).unwrap_or_default();
+        return doc
+            .get("output")
+            .and_then(toml::Value::as_table)
+            .map(|t| t.keys().cloned().collect())
+            .unwrap_or_default();
     }
     let mut out = Vec::new();
-    for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#') && !l.starts_with("//")) {
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#') && !l.starts_with("//"))
+    {
         let name = match target {
             Target::Mango => line
                 .strip_prefix("monitor_rule=")
                 .or_else(|| line.strip_prefix("monitorrule="))
                 .and_then(|rest| {
-                    rest.split(',').find_map(|p| p.trim().strip_prefix("name:")).or_else(|| rest.split(',').next())
+                    rest.split(',')
+                        .find_map(|p| p.trim().strip_prefix("name:"))
+                        .or_else(|| rest.split(',').next())
                 })
                 .map(|n| {
-                    n.trim_start_matches('^').trim_end_matches('$').replace('\\', "")
+                    n.trim_start_matches('^')
+                        .trim_end_matches('$')
+                        .replace('\\', "")
                 }),
-            Target::Hyprland => line.strip_prefix("monitor").and_then(|r| r.trim_start().strip_prefix('=')).and_then(|r| r.split(',').next()).map(|n| n.trim().to_string()),
-            Target::Niri => line.strip_prefix("output ").and_then(|r| r.trim().strip_prefix('"')).and_then(|r| r.split('"').next()).map(str::to_string),
+            Target::Hyprland => line
+                .strip_prefix("monitor")
+                .and_then(|r| r.trim_start().strip_prefix('='))
+                .and_then(|r| r.split(',').next())
+                .map(|n| n.trim().to_string()),
+            Target::Niri => line
+                .strip_prefix("output ")
+                .and_then(|r| r.trim().strip_prefix('"'))
+                .and_then(|r| r.split('"').next())
+                .map(str::to_string),
             // Read whole-file above.
             Target::Umbriel => None,
             Target::River | Target::KWin | Target::Aqueous | Target::Labwc | Target::Cosmic => None,
             // `output NAME …` / `output "NAME" …` (`*` means every output).
-            Target::Sway => line.strip_prefix("output").filter(|r| r.starts_with(char::is_whitespace)).and_then(|r| {
-                let r = r.trim_start();
-                let name = match r.strip_prefix('"') {
-                    Some(q) => q.split('"').next()?,
-                    None => r.split_whitespace().next()?,
-                };
-                (name != "*").then(|| name.to_string())
-            }),
+            Target::Sway => line
+                .strip_prefix("output")
+                .filter(|r| r.starts_with(char::is_whitespace))
+                .and_then(|r| {
+                    let r = r.trim_start();
+                    let name = match r.strip_prefix('"') {
+                        Some(q) => q.split('"').next()?,
+                        None => r.split_whitespace().next()?,
+                    };
+                    (name != "*").then(|| name.to_string())
+                }),
         };
         if let Some(n) = name.filter(|n| !n.is_empty()) {
             out.push(n);
@@ -1093,7 +1292,11 @@ mod tests {
     }
 
     fn laptop_off() -> OutputConfig {
-        OutputConfig { name: "eDP-1".into(), enabled: false, ..Default::default() }
+        OutputConfig {
+            name: "eDP-1".into(),
+            enabled: false,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -1103,26 +1306,45 @@ mod tests {
             assert_eq!(Transform::parse(t.name()), Some(t));
         }
         assert!(Transform::Rotate270.swaps_axes() && !Transform::Flipped180.swaps_axes());
-        let toml = toml::to_string(&OutputConfig { transform: Some(Transform::Flipped90), ..Default::default() }).unwrap();
+        let toml = toml::to_string(&OutputConfig {
+            transform: Some(Transform::Flipped90),
+            ..Default::default()
+        })
+        .unwrap();
         assert!(toml.contains("transform = \"flipped-90\""), "{toml}");
     }
 
     #[test]
     fn identity_prefers_edid_serial() {
         assert_eq!(dell().identity(), "Dell Inc. U2720Q ABC123");
-        assert_eq!(OutputConfig { name: "HDMI-A-1".into(), make: "Acme".into(), ..Default::default() }.identity(), "HDMI-A-1");
+        assert_eq!(
+            OutputConfig {
+                name: "HDMI-A-1".into(),
+                make: "Acme".into(),
+                ..Default::default()
+            }
+            .identity(),
+            "HDMI-A-1"
+        );
         assert_eq!(dell().mode_string().as_deref(), Some("3840x2160@59.997"));
     }
 
     #[test]
     fn profiles_match_exact_monitor_sets() {
         let p = DisplayProfile::new("Desk".into(), vec![dell(), laptop_off()]);
-        let both: BTreeSet<String> = ["Dell Inc. U2720Q ABC123".to_string(), "eDP-1".to_string()].into();
+        let both: BTreeSet<String> =
+            ["Dell Inc. U2720Q ABC123".to_string(), "eDP-1".to_string()].into();
         assert!(p.matches(&both));
         let laptop: BTreeSet<String> = ["eDP-1".to_string()].into();
         assert!(!p.matches(&laptop));
-        let cfg = DisplaysConfig { profiles: vec![p], ..Default::default() };
-        assert_eq!(cfg.matching_profile(&both).map(|p| p.name.as_str()), Some("Desk"));
+        let cfg = DisplaysConfig {
+            profiles: vec![p],
+            ..Default::default()
+        };
+        assert_eq!(
+            cfg.matching_profile(&both).map(|p| p.name.as_str()),
+            Some("Desk")
+        );
         assert!(cfg.matching_profile(&laptop).is_none());
     }
 
@@ -1131,15 +1353,28 @@ mod tests {
         let mut cfg = DisplaysConfig::default();
         assert!(assignment(&cfg, SurfaceKind::Bar, "HDMI-A-1"));
         cfg.surfaces.bar.show_on = ScreenChoice::Primary;
-        assert!(assignment(&cfg, SurfaceKind::Bar, "HDMI-A-1"), "no primary yet: everywhere");
+        assert!(
+            assignment(&cfg, SurfaceKind::Bar, "HDMI-A-1"),
+            "no primary yet: everywhere"
+        );
         cfg.primary = Some("eDP-1".into());
         assert!(!assignment(&cfg, SurfaceKind::Bar, "HDMI-A-1"));
         assert!(assignment(&cfg, SurfaceKind::Bar, "edp-1"));
         cfg.surfaces.osd.show_on = ScreenChoice::Selected;
-        assert!(assignment(&cfg, SurfaceKind::Osd, "DP-2"), "empty list: everywhere");
+        assert!(
+            assignment(&cfg, SurfaceKind::Osd, "DP-2"),
+            "empty list: everywhere"
+        );
         cfg.surfaces.osd.outputs = vec!["DP-2".into()];
-        assert!(assignment(&cfg, SurfaceKind::Osd, "DP-2") && !assignment(&cfg, SurfaceKind::Osd, "eDP-1"));
-        assert!(assignment_any(&cfg, SurfaceKind::Bar, &["HDMI-A-1", "eDP-1"]));
+        assert!(
+            assignment(&cfg, SurfaceKind::Osd, "DP-2")
+                && !assignment(&cfg, SurfaceKind::Osd, "eDP-1")
+        );
+        assert!(assignment_any(
+            &cfg,
+            SurfaceKind::Bar,
+            &["HDMI-A-1", "eDP-1"]
+        ));
         assert!(assignment(&cfg, SurfaceKind::Wallpaper, "anything"));
         for kind in SurfaceKind::ALL {
             assert_eq!(SurfaceKind::parse(kind.id()), Some(kind));
@@ -1148,19 +1383,41 @@ mod tests {
 
     #[test]
     fn overlays_follow_the_osd_until_set() {
-        let mut cfg = DisplaysConfig { primary: Some("DP-2".into()), ..Default::default() };
+        let mut cfg = DisplaysConfig {
+            primary: Some("DP-2".into()),
+            ..Default::default()
+        };
         cfg.surfaces.osd.show_on = ScreenChoice::Primary;
-        assert!(assignment(&cfg, SurfaceKind::Overlays, "DP-2") && !assignment(&cfg, SurfaceKind::Overlays, "DP-1"));
-        assert!(!toml::to_string(&cfg).unwrap().contains("overlays"), "an unset choice isn't written out");
+        assert!(
+            assignment(&cfg, SurfaceKind::Overlays, "DP-2")
+                && !assignment(&cfg, SurfaceKind::Overlays, "DP-1")
+        );
+        assert!(
+            !toml::to_string(&cfg).unwrap().contains("overlays"),
+            "an unset choice isn't written out"
+        );
         cfg.surfaces.get_mut(SurfaceKind::Overlays).show_on = ScreenChoice::All;
-        assert!(assignment(&cfg, SurfaceKind::Overlays, "DP-1") && !assignment(&cfg, SurfaceKind::Osd, "DP-1"));
+        assert!(
+            assignment(&cfg, SurfaceKind::Overlays, "DP-1")
+                && !assignment(&cfg, SurfaceKind::Osd, "DP-1")
+        );
         let back: DisplaysConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
-        assert_eq!(back.surfaces.get(SurfaceKind::Overlays).show_on, ScreenChoice::All);
+        assert_eq!(
+            back.surfaces.get(SurfaceKind::Overlays).show_on,
+            ScreenChoice::All
+        );
     }
 
     #[test]
     fn mango_monitor_rules() {
-        let text = mango_lines(&[dell(), laptop_off(), OutputConfig { name: "HDMI-A-2".into(), ..Default::default() }]);
+        let text = mango_lines(&[
+            dell(),
+            laptop_off(),
+            OutputConfig {
+                name: "HDMI-A-2".into(),
+                ..Default::default()
+            },
+        ]);
         assert!(text.contains("monitor_rule=name:^DP-1$,width:3840,height:2160,refresh:59.997,x:2560,y:0,scale:1.50,rr:1,vrr:1"), "{text}");
         assert!(text.contains("monitor_rule=name:^eDP-1$,disable:1"));
         assert!(!text.contains("HDMI-A-2"), "nothing set, nothing written");
@@ -1168,70 +1425,180 @@ mod tests {
 
     #[test]
     fn mango_partial_modes_keep_independent_scale_and_position_settings() {
-        let output = OutputConfig { name: "DP-1".into(), width: Some(2560), height: Some(1440), scale: Some(1.25), ..Default::default() };
+        let output = OutputConfig {
+            name: "DP-1".into(),
+            width: Some(2560),
+            height: Some(1440),
+            scale: Some(1.25),
+            ..Default::default()
+        };
         let text = mango_lines(&[output]);
-        assert!(!text.contains("width:") && !text.contains("height:") && !text.contains("refresh:"));
+        assert!(
+            !text.contains("width:") && !text.contains("height:") && !text.contains("refresh:")
+        );
         assert!(text.contains("scale:1.25"));
-        assert!(mango_lines(&[OutputConfig { name:"DP-1".into(),width:Some(2560),height:Some(1440),..Default::default() }]).is_empty());
+        assert!(
+            mango_lines(&[OutputConfig {
+                name: "DP-1".into(),
+                width: Some(2560),
+                height: Some(1440),
+                ..Default::default()
+            }])
+            .is_empty()
+        );
     }
 
     /// MangoWM's own checker accepts the monitor rules.
     #[test]
     fn mango_accepts_monitor_rules() {
-        if std::process::Command::new("mango").arg("-v").output().is_err() {
+        if std::process::Command::new("mango")
+            .arg("-v")
+            .output()
+            .is_err()
+        {
             return;
         }
-        let path = std::env::temp_dir().join(format!("mandara-mango-monitors-{}.conf", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "mandara-mango-monitors-{}.conf",
+            std::process::id()
+        ));
         std::fs::write(&path, mango_lines(&[dell(), laptop_off()])).unwrap();
-        let out = std::process::Command::new("mango").arg("-p").arg("-c").arg(&path).output().unwrap();
-        let report = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        let out = std::process::Command::new("mango")
+            .arg("-p")
+            .arg("-c")
+            .arg(&path)
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
         std::fs::remove_file(&path).ok();
-        assert!(!report.contains("ERROR"), "mango -p rejected the monitor rules:\n{report}");
+        assert!(
+            !report.contains("ERROR"),
+            "mango -p rejected the monitor rules:\n{report}"
+        );
     }
 
     #[test]
     fn niri_outputs_are_valid_kdl() {
-        let fs = OutputConfig { name: "HDMI-A-1".into(), vrr: Some(VrrMode::Fullscreen), ..Default::default() };
+        let fs = OutputConfig {
+            name: "HDMI-A-1".into(),
+            vrr: Some(VrrMode::Fullscreen),
+            ..Default::default()
+        };
         let text = niri_blocks(&[dell(), laptop_off(), fs]);
-        kdl::KdlDocument::parse_v1(&text).unwrap_or_else(|e| panic!("invalid KDL v1: {e:?}\n{text}"));
-        for needle in ["output \"DP-1\"", "mode \"3840x2160@59.997\"", "scale 1.50", "transform \"90\"", "position x=2560 y=0", "variable-refresh-rate\n", "output \"eDP-1\" {\n    off\n}", "on-demand=true"] {
+        kdl::KdlDocument::parse_v1(&text)
+            .unwrap_or_else(|e| panic!("invalid KDL v1: {e:?}\n{text}"));
+        for needle in [
+            "output \"DP-1\"",
+            "mode \"3840x2160@59.997\"",
+            "scale 1.50",
+            "transform \"90\"",
+            "position x=2560 y=0",
+            "variable-refresh-rate\n",
+            "output \"eDP-1\" {\n    off\n}",
+            "on-demand=true",
+        ] {
             assert!(text.contains(needle), "missing {needle:?}\n{text}");
         }
     }
 
     #[test]
     fn hyprland_monitor_lines() {
-        let text = hyprland_conf_lines(&[dell(), laptop_off(), OutputConfig { name: "HDMI-A-1".into(), scale: Some(2.0), ..Default::default() }]);
-        assert!(text.contains("monitor = DP-1, 3840x2160@59.997, 2560x0, 1.50, transform, 1, vrr, 1"), "{text}");
+        let text = hyprland_conf_lines(&[
+            dell(),
+            laptop_off(),
+            OutputConfig {
+                name: "HDMI-A-1".into(),
+                scale: Some(2.0),
+                ..Default::default()
+            },
+        ]);
+        assert!(
+            text.contains("monitor = DP-1, 3840x2160@59.997, 2560x0, 1.50, transform, 1, vrr, 1"),
+            "{text}"
+        );
         assert!(text.contains("monitor = eDP-1, disable"));
         assert!(text.contains("monitor = HDMI-A-1, preferred, auto, 2.00"));
         let lua = hyprland_lua_lines(&[dell()]);
-        assert!(lua.starts_with("pcall(hl.monitor, { output = \"DP-1\", mode = \"3840x2160@59.997\""), "{lua}");
+        assert!(
+            lua.starts_with("pcall(hl.monitor, { output = \"DP-1\", mode = \"3840x2160@59.997\""),
+            "{lua}"
+        );
         assert_eq!(emit_outputs(Target::Mango, &[], false), "");
         assert!(emit_outputs(Target::Niri, &[dell()], false).starts_with("\n// Displays"));
     }
 
     #[test]
     fn drop_ins_carry_saved_outputs() {
-        use crate::compositor::{CompositorConfig, ManagedConfig, OutputRule, emit_hyprland_conf, emit_mango, emit_niri};
-        let mut c = CompositorConfig { outputs: vec![dell()], ..Default::default() };
-        c.niri.outputs = vec![OutputRule { name: "DP-1".into(), scale: Some(2.0), ..Default::default() }, OutputRule { name: "HDMI-A-9".into(), scale: Some(2.0), ..Default::default() }];
-        let m = ManagedConfig { config: &c, borders: None, existing_chords: Default::default(), mandara_bin: "mandara".into(), version: None, user_autostarts: false };
+        use crate::compositor::{
+            CompositorConfig, ManagedConfig, OutputRule, emit_hyprland_conf, emit_mango, emit_niri,
+        };
+        let mut c = CompositorConfig {
+            outputs: vec![dell()],
+            ..Default::default()
+        };
+        c.niri.outputs = vec![
+            OutputRule {
+                name: "DP-1".into(),
+                scale: Some(2.0),
+                ..Default::default()
+            },
+            OutputRule {
+                name: "HDMI-A-9".into(),
+                scale: Some(2.0),
+                ..Default::default()
+            },
+        ];
+        let m = ManagedConfig {
+            config: &c,
+            borders: None,
+            existing_chords: Default::default(),
+            mandara_bin: "mandara".into(),
+            version: None,
+            user_autostarts: false,
+        };
         assert!(emit_mango(&m).text.contains("monitor_rule=name:^DP-1$"));
-        assert!(emit_hyprland_conf(&m).text.contains("monitor = DP-1, 3840x2160@59.997"));
+        assert!(
+            emit_hyprland_conf(&m)
+                .text
+                .contains("monitor = DP-1, 3840x2160@59.997")
+        );
         let niri = emit_niri(&m).text;
-        kdl::KdlDocument::parse_v1(&niri).unwrap_or_else(|e| panic!("invalid KDL v1: {e:?}\n{niri}"));
-        assert_eq!(niri.matches("output \"DP-1\"").count(), 1, "Displays supersedes the Niri-only entry:\n{niri}");
+        kdl::KdlDocument::parse_v1(&niri)
+            .unwrap_or_else(|e| panic!("invalid KDL v1: {e:?}\n{niri}"));
+        assert_eq!(
+            niri.matches("output \"DP-1\"").count(),
+            1,
+            "Displays supersedes the Niri-only entry:\n{niri}"
+        );
         assert!(niri.contains("output \"HDMI-A-9\""));
     }
 
     #[test]
     fn parses_users_own_output_rules() {
         let mango = "# x\nmonitor_rule=name:^HDMI-A-2$,width:3840,height:2160\nmonitorrule=eDP-1,0.55,1,tile\n";
-        assert_eq!(parse_output_rules(Target::Mango, mango), vec!["HDMI-A-2", "eDP-1"]);
-        assert_eq!(parse_output_rules(Target::Hyprland, "monitor = DP-1, preferred, auto, 1\nmonitor=,preferred,auto,1\n"), vec!["DP-1"]);
-        assert_eq!(parse_output_rules(Target::Niri, "output \"eDP-1\" {\n    scale 2\n}\n"), vec!["eDP-1"]);
-        assert_eq!(parse_output_rules(Target::Sway, "output * bg x.png fill\noutput eDP-1 scale 2\noutput \"Dell Inc. U2720Q\" disable\n# output DP-9 scale 1\noutputs x\n"), vec!["eDP-1", "Dell Inc. U2720Q"]);
+        assert_eq!(
+            parse_output_rules(Target::Mango, mango),
+            vec!["HDMI-A-2", "eDP-1"]
+        );
+        assert_eq!(
+            parse_output_rules(
+                Target::Hyprland,
+                "monitor = DP-1, preferred, auto, 1\nmonitor=,preferred,auto,1\n"
+            ),
+            vec!["DP-1"]
+        );
+        assert_eq!(
+            parse_output_rules(Target::Niri, "output \"eDP-1\" {\n    scale 2\n}\n"),
+            vec!["eDP-1"]
+        );
+        assert_eq!(
+            parse_output_rules(
+                Target::Sway,
+                "output * bg x.png fill\noutput eDP-1 scale 2\noutput \"Dell Inc. U2720Q\" disable\n# output DP-9 scale 1\noutputs x\n"
+            ),
+            vec!["eDP-1", "Dell Inc. U2720Q"]
+        );
     }
 
     #[test]
@@ -1239,17 +1606,32 @@ mod tests {
         let mut d = DisplaysConfig::default();
         assert_eq!(d.revert_secs(), defaults::REVERT_SECONDS);
         d.revert_seconds = 0;
-        assert_eq!(d.revert_secs(), defaults::MIN_REVERT_SECONDS, "0 would revert before Keep");
+        assert_eq!(
+            d.revert_secs(),
+            defaults::MIN_REVERT_SECONDS,
+            "0 would revert before Keep"
+        );
         d.revert_seconds = 3600;
         assert_eq!(d.revert_secs(), defaults::MAX_REVERT_SECONDS);
         d.brightness.min_percent = 150;
-        assert_eq!(d.brightness.floor_percent(), defaults::MAX_BRIGHTNESS_FLOOR_PERCENT);
+        assert_eq!(
+            d.brightness.floor_percent(),
+            defaults::MAX_BRIGHTNESS_FLOOR_PERCENT
+        );
         d.brightness.min_percent = 7;
         assert_eq!(d.brightness.floor_percent(), 7);
-        let loaded: DisplaysConfig = toml::from_str("revert_seconds = 0\n[brightness]\nmin_percent = 400\n").unwrap();
-        assert!(loaded.revert_secs() >= defaults::MIN_REVERT_SECONDS && loaded.brightness.floor_percent() <= defaults::MAX_BRIGHTNESS_FLOOR_PERCENT);
-        assert!(!loaded.soft_brightness.enabled, "software dimming is opt-in");
-        let enabled: DisplaysConfig = toml::from_str("[soft_brightness]\nenabled = true\n").unwrap();
+        let loaded: DisplaysConfig =
+            toml::from_str("revert_seconds = 0\n[brightness]\nmin_percent = 400\n").unwrap();
+        assert!(
+            loaded.revert_secs() >= defaults::MIN_REVERT_SECONDS
+                && loaded.brightness.floor_percent() <= defaults::MAX_BRIGHTNESS_FLOOR_PERCENT
+        );
+        assert!(
+            !loaded.soft_brightness.enabled,
+            "software dimming is opt-in"
+        );
+        let enabled: DisplaysConfig =
+            toml::from_str("[soft_brightness]\nenabled = true\n").unwrap();
         assert!(enabled.soft_brightness.enabled);
     }
 
@@ -1259,7 +1641,8 @@ mod tests {
         assert!(!n.enabled && n.night_temperature < n.day_temperature);
         n.excluded_apps.push("org.gimp.GIMP".into());
         assert!(n.excludes("org.gimp.gimp") && !n.excludes("") && !n.excludes("firefox"));
-        let cfg: NightLightConfig = toml::from_str("enabled = true\nschedule = \"fixed\"\n").unwrap();
+        let cfg: NightLightConfig =
+            toml::from_str("enabled = true\nschedule = \"fixed\"\n").unwrap();
         assert_eq!(cfg.schedule, NightSchedule::Fixed);
         assert_eq!(cfg.night_temperature, defaults::NIGHT_TEMPERATURE_K);
     }

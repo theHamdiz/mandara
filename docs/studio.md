@@ -86,7 +86,10 @@ Open any page directly: `mandara studio displays`,
 `mandara studio plugins --plugin weather --settings`.
 
 **Bars** combines the former Bar and Sidebars & hover pages. Its tabs are
-Bar, Sidebars, Drop-down panels, and Edges & corners. A *side bar* is a
+Bar, Sidebars, Drop-down panels, and Edges & corners. **Bar** opens with the
+bar manager: one row per bar (name, edge, item count, on/off), a click
+selects the bar the settings below edit, and *Add bar*, *Duplicate*, the
+arrows and *Remove* arrange them (the first is the primary bar). A *side bar* is a
 slim bar of items down a screen edge, like the top bar standing on its
 side; the *sidebar* is the panel that slides out with tabs and cards.
 **Sidebars** sets up both: pick what each edge holds (nothing, a side bar

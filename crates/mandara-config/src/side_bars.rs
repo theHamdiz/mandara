@@ -156,7 +156,20 @@ impl SideBarConfig {
 
     fn with(top: &[&str], middle: &[&str], bottom: &[&str]) -> Self {
         let ids = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
-        Self { enabled: true, pinned: true, accent: SideBarAccent::Theme, top: ids(top), middle: ids(middle), bottom: ids(bottom), chips: None, item_shape: None, icon_shape: None, icon_fill: None, item_inset: None, style: None }
+        Self {
+            enabled: true,
+            pinned: true,
+            accent: SideBarAccent::Theme,
+            top: ids(top),
+            middle: ids(middle),
+            bottom: ids(bottom),
+            chips: None,
+            item_shape: None,
+            icon_shape: None,
+            icon_fill: None,
+            item_inset: None,
+            style: None,
+        }
     }
 }
 
@@ -259,7 +272,11 @@ impl SideBarsConfig {
     }
 
     pub fn side_mut(&mut self, right: bool) -> &mut SideBarConfig {
-        if right { &mut self.right } else { &mut self.left }
+        if right {
+            &mut self.right
+        } else {
+            &mut self.left
+        }
     }
 
     pub fn width(&self) -> f32 {
@@ -272,7 +289,9 @@ impl SideBarsConfig {
 
     /// An item's extent across the bar: at most the bar's width.
     pub fn chip_size(&self) -> f32 {
-        ranges::CHIP_SIZE.clamp(self.chip_size, defaults::CHIP_SIZE_PX).min(self.width())
+        ranges::CHIP_SIZE
+            .clamp(self.chip_size, defaults::CHIP_SIZE_PX)
+            .min(self.width())
     }
 
     pub fn chip_padding(&self) -> f32 {
@@ -289,7 +308,9 @@ impl SideBarsConfig {
     pub fn items(&self, right: bool, bar: &crate::BarConfig) -> SideItems {
         let own = self.side(right);
         let chip_size = match own.item_inset {
-            Some(inset) => (self.width() - 2.0 * ranges::ITEM_INSET.clamp(inset, 0.0)).max(ranges::CHIP_SIZE.min).min(self.width()),
+            Some(inset) => (self.width() - 2.0 * ranges::ITEM_INSET.clamp(inset, 0.0))
+                .max(ranges::CHIP_SIZE.min)
+                .min(self.width()),
             None => self.chip_size(),
         };
         SideItems {
@@ -303,7 +324,11 @@ impl SideBarsConfig {
 
     /// The icon shape the side bars draw: their own, or the bar's.
     pub fn icon_shape(&self, bar: &crate::BarConfig) -> crate::surfaces::BarIconShape {
-        if self.icon_shape == crate::surfaces::BarIconShape::Match { bar.icon_shape } else { self.icon_shape }
+        if self.icon_shape == crate::surfaces::BarIconShape::Match {
+            bar.icon_shape
+        } else {
+            self.icon_shape
+        }
     }
 
     pub fn chip_fill(&self) -> f32 {
@@ -327,15 +352,25 @@ impl SideBarsConfig {
     }
 
     pub fn rim_intensity(&self) -> f32 {
-        if self.rim { crate::surfaces::ranges::INTENSITY.clamp(self.rim_intensity, 1.0) } else { 0.0 }
+        if self.rim {
+            crate::surfaces::ranges::INTENSITY.clamp(self.rim_intensity, 1.0)
+        } else {
+            0.0
+        }
     }
 
     pub fn reveal_delay(&self) -> std::time::Duration {
-        std::time::Duration::from_millis(ranges::REVEAL_DELAY_MS.clamp(self.reveal_delay_ms as f32, defaults::REVEAL_DELAY_MS as f32) as u64)
+        std::time::Duration::from_millis(ranges::REVEAL_DELAY_MS.clamp(
+            self.reveal_delay_ms as f32,
+            defaults::REVEAL_DELAY_MS as f32,
+        ) as u64)
     }
 
     pub fn hide_delay(&self) -> std::time::Duration {
-        std::time::Duration::from_millis(ranges::HIDE_DELAY_MS.clamp(self.hide_delay_ms as f32, defaults::HIDE_DELAY_MS as f32) as u64)
+        std::time::Duration::from_millis(
+            ranges::HIDE_DELAY_MS.clamp(self.hide_delay_ms as f32, defaults::HIDE_DELAY_MS as f32)
+                as u64,
+        )
     }
 
     /// The bar style a side bar is drawn as: the edge frame when joined (or
@@ -351,22 +386,45 @@ impl SideBarsConfig {
 
 impl ShellConfig {
     /// Whether the left (`false`) or right side bar shows: side bars on,
-    /// that side on, and the main bar not on that edge itself.
+    /// that side on, and no bar on that edge itself.
     pub fn side_bar_on(&self, right: bool) -> bool {
-        let edge = if right { BarPosition::Right } else { BarPosition::Left };
-        self.side_bars.enabled && self.side_bars.side(right).enabled && self.bar.position != edge
+        let edge = if right {
+            BarPosition::Right
+        } else {
+            BarPosition::Left
+        };
+        let bar_here = self
+            .bars
+            .in_order()
+            .any(|(_, bar)| bar.enabled && bar.position == edge);
+        self.side_bars.enabled && self.side_bars.side(right).enabled && !bar_here
     }
 
-    /// Whether the side bars and a top / bottom bar join into one frame.
+    /// Whether the side bars and the primary top / bottom bar join into one
+    /// frame. Another bar on the primary's edge disables joining: their
+    /// ends would collide.
     pub fn side_bars_join(&self) -> bool {
-        self.side_bars.joined && !self.bar.position.is_vertical() && (self.side_bar_on(false) || self.side_bar_on(true))
+        let primary = self.bar();
+        let stack = self
+            .bars
+            .in_order()
+            .filter(|(_, bar)| bar.enabled && bar.position == primary.position)
+            .count();
+        self.side_bars.joined
+            && !primary.position.is_vertical()
+            && stack <= 1
+            && (self.side_bar_on(false) || self.side_bar_on(true))
     }
 
     /// The bar style drawn: the edge frame while side bars join it, else
     /// the bar's own ([`crate::BarConfig::effective_layout`]). The bar's
     /// setting is kept and comes back when they don't.
     pub fn bar_layout(&self) -> BarLayout {
-        if self.side_bars_join() { BarLayout::MinimalEdge } else { self.bar.effective_layout() }
+        if self.side_bars_join() {
+            BarLayout::MinimalEdge
+        } else {
+            self.bar().effective_layout()
+        }
     }
 
     /// Whether the widget sidebar is in use: on, and its edge not taken by a
@@ -382,33 +440,53 @@ mod tests {
 
     #[test]
     fn side_bars_are_opt_in_and_old_configs_load() {
-        let cfg: ShellConfig = toml::from_str("[bar]\nheight = 30\n").unwrap();
+        let mut cfg: ShellConfig = toml::from_str("[bar]\nheight = 30\n").unwrap();
+        cfg.migrate_legacy();
         assert!(!cfg.side_bars.enabled);
         assert!(!cfg.side_bar_on(false) && !cfg.side_bar_on(true));
         assert!(cfg.sidebar_active());
-        assert_eq!(cfg.bar_layout(), cfg.bar.layout);
-        let partial: ShellConfig = toml::from_str("[side_bars]\nenabled = true\n[side_bars.right]\nenabled = false\n").unwrap();
+        assert_eq!(cfg.bar_layout(), cfg.bar().layout);
+        let partial: ShellConfig =
+            toml::from_str("[side_bars]\nenabled = true\n[side_bars.right]\nenabled = false\n")
+                .unwrap();
         assert!(partial.side_bar_on(false) && !partial.side_bar_on(true));
         assert!(partial.side_bars.joined, "joined by default");
-        assert!(!partial.side_bars.left.top.is_empty(), "a missing side keeps its shipped plugins");
+        assert!(
+            !partial.side_bars.left.top.is_empty(),
+            "a missing side keeps its shipped plugins"
+        );
     }
 
     #[test]
     fn side_bars_take_their_edge_and_keep_the_sidebar_settings() {
         let mut cfg = ShellConfig::default();
         cfg.sidebar.side = crate::SidebarSide::Left;
-        cfg.bar.layout = BarLayout::FloatingPills;
+        cfg.bar_mut().layout = BarLayout::FloatingPills;
         cfg.side_bars.enabled = true;
-        assert!(!cfg.sidebar_active(), "the left side bar replaces the widget sidebar");
+        assert!(
+            !cfg.sidebar_active(),
+            "the left side bar replaces the widget sidebar"
+        );
         assert!(cfg.sidebar.enabled, "its setting is untouched");
-        assert_eq!(cfg.bar_layout(), BarLayout::MinimalEdge, "joined: the top bar is the edge frame");
-        assert_eq!(cfg.bar.layout, BarLayout::FloatingPills, "its own style is kept");
+        assert_eq!(
+            cfg.bar_layout(),
+            BarLayout::MinimalEdge,
+            "joined: the top bar is the edge frame"
+        );
+        assert_eq!(
+            cfg.bar().layout,
+            BarLayout::FloatingPills,
+            "its own style is kept"
+        );
         cfg.side_bars.left.enabled = false;
-        assert!(cfg.sidebar_active(), "only the side with a side bar gives way");
+        assert!(
+            cfg.sidebar_active(),
+            "only the side with a side bar gives way"
+        );
         cfg.side_bars.joined = false;
         assert_eq!(cfg.bar_layout(), BarLayout::FloatingPills);
         // A side bar never sits on the main bar's own edge.
-        cfg.bar.position = BarPosition::Right;
+        cfg.bar_mut().position = BarPosition::Right;
         assert!(!cfg.side_bar_on(true));
         cfg.side_bars.joined = true;
         assert!(!cfg.side_bars_join(), "only a top or bottom bar joins");
@@ -416,7 +494,11 @@ mod tests {
 
     #[test]
     fn sizes_are_clamped() {
-        let mut s = SideBarsConfig { width: 30.0, chip_size: 60.0, ..SideBarsConfig::default() };
+        let mut s = SideBarsConfig {
+            width: 30.0,
+            chip_size: 60.0,
+            ..SideBarsConfig::default()
+        };
         assert_eq!(s.chip_size(), 30.0, "an item never outgrows its bar");
         s.width = f32::NAN;
         assert_eq!(s.width(), defaults::WIDTH_PX);

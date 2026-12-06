@@ -41,13 +41,18 @@
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use crate::alerts::ToastPosition;
 use crate::bar_items::{self, Layout};
 use crate::bar_styles::BarStyle;
 use crate::components::ComponentPreset;
 use crate::desktop::{AutoHideMode, CornerAction};
-use crate::desktop_cards::{self as cards, CALENDAR, FRAMED_BARS, MIRRORED_BARS, NOW_PLAYING, WAVE};
-use crate::desktop_widgets::{Anchor, ClockFace, ClockWidget, DecorShape, Decoration, Depth, DesktopWidget, MonitorWidget, Placement, WidgetKind};
-use crate::alerts::ToastPosition;
+use crate::desktop_cards::{
+    self as cards, CALENDAR, FRAMED_BARS, MIRRORED_BARS, NOW_PLAYING, WAVE,
+};
+use crate::desktop_widgets::{
+    Anchor, ClockFace, ClockWidget, DecorShape, Decoration, Depth, DesktopWidget, MonitorWidget,
+    Placement, WidgetKind,
+};
 use crate::motion::Preset as MotionPreset;
 use crate::{BarLayout, BarPosition, ShellConfig, ThemeMode};
 use mandara_theme::{Color, SchemeVariant, ThemeSource};
@@ -58,7 +63,7 @@ pub const BEFORE_PROFILE: &str = "Before looks";
 /// Every config path a look may change (and its snapshot restores).
 pub const SNAPSHOT_PATHS: &[&str] = &[
     "theme",
-    "bar",
+    "bars.main",
     // The rail an Expressive bar style set up: a look clears the style and
     // these with it (exactly what `bar_styles::clear` resets).
     "side_bars.enabled",
@@ -179,7 +184,14 @@ pub enum LookVisualizer {
 pub enum LookBar {
     /// A plain bar: layout, edge, screen frame, opacity, zone capsules and
     /// (`Some`) a height; otherwise the bar's size stays yours.
-    Plain { layout: BarLayout, position: BarPosition, screen_frame: bool, opacity: f32, capsules: bool, height: Option<f32> },
+    Plain {
+        layout: BarLayout,
+        position: BarPosition,
+        screen_frame: bool,
+        opacity: f32,
+        capsules: bool,
+        height: Option<f32>,
+    },
     /// A bar style preset: its whole look, height, rail and signature items.
     Style(BarStyle),
 }
@@ -249,16 +261,47 @@ pub struct LookDef {
 const ZONES_FULL: [&[&str]; 3] = [
     &["launcher", "workspaces", "active-window"],
     &["clock", "media"],
-    &["tray", "network", "bluetooth", "audio", "notifications", "session"],
+    &[
+        "tray",
+        "network",
+        "bluetooth",
+        "audio",
+        "notifications",
+        "session",
+    ],
 ];
-const ZONES_HAIRLINE: [&[&str]; 3] = [&["workspaces", "mini-stats"], &["clock", "media"], &["tray", "network", "audio", "notifications", "session"]];
+const ZONES_HAIRLINE: [&[&str]; 3] = [
+    &["workspaces", "mini-stats"],
+    &["clock", "media"],
+    &["tray", "network", "audio", "notifications", "session"],
+];
 const ZONES_MICRO: [&[&str]; 3] = [&[], &["workspaces", "clock", "audio", "session"], &[]];
-const ZONES_SIDE: [&[&str]; 3] = [&["launcher", "workspaces"], &["clock"], &["tray", "audio", "network", "notifications", "session"]];
+const ZONES_SIDE: [&[&str]; 3] = [
+    &["launcher", "workspaces"],
+    &["clock"],
+    &["tray", "audio", "network", "notifications", "session"],
+];
 /// A menu bar: the launcher and the focused app on the left, the status
 /// items and the clock on the right.
-const ZONES_MENU_BAR: [&[&str]; 3] = [&["launcher", "active-window"], &[], &["tray", "network", "bluetooth", "audio", "power", "clock", "notifications"]];
+const ZONES_MENU_BAR: [&[&str]; 3] = [
+    &["launcher", "active-window"],
+    &[],
+    &[
+        "tray",
+        "network",
+        "bluetooth",
+        "audio",
+        "power",
+        "clock",
+        "notifications",
+    ],
+];
 /// The productive desk (Studio's Productive preset).
-const ZONES_DESK: [&[&str]; 3] = [&["launcher", "workspaces", "todo", "notes"], &["pomodoro", "active-window"], &["resources", "clock", "audio", "notifications", "session"]];
+const ZONES_DESK: [&[&str]; 3] = [
+    &["launcher", "workspaces", "todo", "notes"],
+    &["pomodoro", "active-window"],
+    &["resources", "clock", "audio", "notifications", "session"],
+];
 
 /// The fields every look leaves as you have them, for brevity below.
 const KEEP: LookDef = LookDef {
@@ -268,7 +311,14 @@ const KEEP: LookDef = LookDef {
     seed: (0.6, 0.1, 0.0),
     variant: SchemeVariant::TonalSpot,
     dark: true,
-    bar: LookBar::Plain { layout: BarLayout::MinimalEdge, position: BarPosition::Top, screen_frame: false, opacity: 1.0, capsules: false, height: None },
+    bar: LookBar::Plain {
+        layout: BarLayout::MinimalEdge,
+        position: BarPosition::Top,
+        screen_frame: false,
+        opacity: 1.0,
+        capsules: false,
+        height: None,
+    },
     zones: ZONES_FULL,
     ui_font: "Inter",
     display_font: "Alexandria",
@@ -292,8 +342,20 @@ const KEEP: LookDef = LookDef {
     inked_widgets: false,
 };
 
-const fn plain(layout: BarLayout, position: BarPosition, screen_frame: bool, opacity: f32) -> LookBar {
-    LookBar::Plain { layout, position, screen_frame, opacity, capsules: false, height: None }
+const fn plain(
+    layout: BarLayout,
+    position: BarPosition,
+    screen_frame: bool,
+    opacity: f32,
+) -> LookBar {
+    LookBar::Plain {
+        layout,
+        position,
+        screen_frame,
+        opacity,
+        capsules: false,
+        height: None,
+    }
 }
 
 pub const LOOKS: [LookDef; 19] = [
@@ -407,11 +469,20 @@ pub const LOOKS: [LookDef; 19] = [
         blurb: "A macOS-style desktop: a slim menu bar on top, a magnifying dock below and a Spotlight-style search.",
         seed: (0.62, 0.05, 240.0),
         dark: false,
-        bar: LookBar::Plain { layout: BarLayout::MinimalEdge, position: BarPosition::Top, screen_frame: false, opacity: 0.9, capsules: false, height: Some(26.0) },
+        bar: LookBar::Plain {
+            layout: BarLayout::MinimalEdge,
+            position: BarPosition::Top,
+            screen_frame: false,
+            opacity: 0.9,
+            capsules: false,
+            height: Some(26.0),
+        },
         zones: ZONES_MENU_BAR,
         display_font: "Inter",
         radius_scale: 1.1,
-        dock: LookDock::On { magnification: true },
+        dock: LookDock::On {
+            magnification: true,
+        },
         motion: Some(MotionPreset::Smooth),
         launcher: Some("beacon"),
         toasts: Some(ToastPosition::TopRight),
@@ -545,7 +616,14 @@ pub const LOOKS: [LookDef; 19] = [
         blurb: "Paper and ink for focused work: the productive bar at the bottom with tasks, notes and a focus timer.",
         seed: (0.6, 0.06, 95.0),
         dark: false,
-        bar: LookBar::Plain { layout: BarLayout::MinimalEdge, position: BarPosition::Bottom, screen_frame: false, opacity: 1.0, capsules: true, height: Some(34.0) },
+        bar: LookBar::Plain {
+            layout: BarLayout::MinimalEdge,
+            position: BarPosition::Bottom,
+            screen_frame: false,
+            opacity: 1.0,
+            capsules: true,
+            height: Some(34.0),
+        },
         zones: ZONES_DESK,
         display_font: "Inter",
         radius_scale: 0.8,
@@ -570,10 +648,17 @@ pub const LOOKS: [LookDef; 19] = [
         calendar: Some(Anchor::TopRight),
         clock: Some((ClockFace::Headline, Anchor::TopLeft)),
         components: ComponentPreset::Expressive,
-        dock: LookDock::On { magnification: false },
+        dock: LookDock::On {
+            magnification: false,
+        },
         motion: Some(MotionPreset::Bouncy),
         toasts: Some(ToastPosition::TopRight),
-        ink: Some(crate::desktop::InkStyle { outline: 3.0, shadow: 5.0, texture: crate::desktop::SurfaceTexture::Halftone, bubbles: true }),
+        ink: Some(crate::desktop::InkStyle {
+            outline: 3.0,
+            shadow: 5.0,
+            texture: crate::desktop::SurfaceTexture::Halftone,
+            bubbles: true,
+        }),
         inked_widgets: true,
         // The comic display face (Studio → Maintenance fetches it; until
         // then the usual display face stands in).
@@ -592,7 +677,12 @@ pub const LOOKS: [LookDef; 19] = [
         components: ComponentPreset::Minimal,
         motion: Some(MotionPreset::Subtle),
         auto_hide: Some(AutoHideMode::Always),
-        corners: Some([CornerAction::Launcher, CornerAction::Notifications, CornerAction::Overview, CornerAction::Session]),
+        corners: Some([
+            CornerAction::Launcher,
+            CornerAction::Notifications,
+            CornerAction::Overview,
+            CornerAction::Session,
+        ]),
         ..KEEP
     },
 ];
@@ -608,15 +698,37 @@ const DOCK_ID: &str = crate::dock::DOCK_PLUGIN_ID;
 pub const MINI_STATS_ID: &str = "mini-stats";
 /// Bar items that ship switched off: a look that lays one out switches
 /// its plugin on (and the next look off again).
-pub const OPT_IN_ITEMS: &[&str] = &[MINI_STATS_ID, "net-speed", "processes", "drives", "pomodoro", "todo", "notes", "color-picker", crate::bar_styles::TASKBAR];
+pub const OPT_IN_ITEMS: &[&str] = &[
+    MINI_STATS_ID,
+    "net-speed",
+    "processes",
+    "drives",
+    "pomodoro",
+    "todo",
+    "notes",
+    "color-picker",
+    crate::bar_styles::TASKBAR,
+];
 
 /// Paths of the settings a look may set on top ([`SettingUndo`]).
-const EXTRA_PATHS: &[&str] = &["dock", "motion", "launcher.look", "notifications.position", "bar.auto_hide.mode", "hot_corners", "style.ink"];
+const EXTRA_PATHS: &[&str] = &[
+    "dock",
+    "motion",
+    "launcher.look",
+    "notifications.position",
+    "bars.main.auto_hide.mode",
+    "hot_corners",
+    "style.ink",
+];
 
 /// The toml leaves under `t` (arrays count as one leaf), as dotted paths.
 pub(crate) fn leaves(t: &Table, prefix: &str, out: &mut Vec<(String, Value)>) {
     for (k, v) in t {
-        let path = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+        let path = if prefix.is_empty() {
+            k.clone()
+        } else {
+            format!("{prefix}.{k}")
+        };
         match v {
             Value::Table(sub) => leaves(sub, &path, out),
             v => out.push((path, v.clone())),
@@ -626,10 +738,15 @@ pub(crate) fn leaves(t: &Table, prefix: &str, out: &mut Vec<(String, Value)>) {
 
 /// `cfg` as a toml table, then back after `edit` changed it.
 fn edit_table(cfg: &mut ShellConfig, edit: impl FnOnce(&mut Table)) {
-    let Ok(mut t) = crate::profiles::to_table(cfg) else { return };
+    let Ok(mut t) = crate::profiles::to_table(cfg) else {
+        return;
+    };
     edit(&mut t);
     match Value::Table(t).try_into::<ShellConfig>() {
-        Ok(next) => *cfg = next,
+        Ok(mut next) => {
+            next.bars.sanitize();
+            *cfg = next;
+        }
         Err(err) => tracing::warn!("looks: a setting didn't fit the config: {err}"),
     }
 }
@@ -695,8 +812,15 @@ impl LookDef {
     /// The palette source this look uses with `opts` on `cfg`.
     pub fn theme_source(&self, cfg: &ShellConfig, opts: LookOptions) -> ThemeSource {
         match (&cfg.wallpaper.path, opts.wallpaper_colors) {
-            (Some(path), true) => ThemeSource::Wallpaper { path: path.clone(), variant: self.variant, seed: 0 },
-            _ => ThemeSource::Seed { color: self.seed_color(), variant: self.variant },
+            (Some(path), true) => ThemeSource::Wallpaper {
+                path: path.clone(),
+                variant: self.variant,
+                seed: 0,
+            },
+            _ => ThemeSource::Seed {
+                color: self.seed_color(),
+                variant: self.variant,
+            },
         }
     }
 
@@ -719,14 +843,17 @@ impl LookDef {
         if let Some(m) = self.motion {
             m.apply(&mut c.motion);
         }
-        if let Some(l) = self.launcher.and_then(crate::workflow::LauncherLookPreset::find) {
+        if let Some(l) = self
+            .launcher
+            .and_then(crate::workflow::LauncherLookPreset::find)
+        {
             l.apply(&mut c.launcher.look);
         }
         if let Some(t) = self.toasts {
             c.notifications.position = t;
         }
         if let Some(mode) = self.auto_hide {
-            c.bar.auto_hide.mode = mode;
+            c.bar_mut().auto_hide.mode = mode;
         }
         if let Some(ink) = self.ink {
             c.style.ink = ink;
@@ -734,7 +861,12 @@ impl LookDef {
         if let Some([tl, tr, bl, br]) = self.corners {
             let h = &mut c.hot_corners;
             h.enabled = true;
-            for (corner, action) in [(&mut h.top_left, tl), (&mut h.top_right, tr), (&mut h.bottom_left, bl), (&mut h.bottom_right, br)] {
+            for (corner, action) in [
+                (&mut h.top_left, tl),
+                (&mut h.top_right, tr),
+                (&mut h.bottom_left, bl),
+                (&mut h.bottom_right, br),
+            ] {
                 corner.action = action;
             }
         }
@@ -759,7 +891,13 @@ impl LookDef {
 
     /// [`Self::apply`] with `layer` (one of your looks, a child of this
     /// one) on top, recorded as look `active`.
-    pub fn apply_layered(&self, cfg: &ShellConfig, opts: LookOptions, layer: Option<&crate::user_looks::Delta>, active: &str) -> ShellConfig {
+    pub fn apply_layered(
+        &self,
+        cfg: &ShellConfig,
+        opts: LookOptions,
+        layer: Option<&crate::user_looks::Delta>,
+        active: &str,
+    ) -> ShellConfig {
         let mut c = cfg.clone();
         // Your items, before anything moves.
         let (mine, shown_before) = (bar_items::yours(&c), bar_items::showing(&c));
@@ -768,11 +906,22 @@ impl LookDef {
         let prev = std::mem::take(&mut c.looks);
         revert_settings(&mut c, &prev.settings);
         c.theme.source = self.theme_source(cfg, opts);
-        c.theme.mode = if self.dark { ThemeMode::Dark } else { ThemeMode::Light };
+        c.theme.mode = if self.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
         c.theme.adjustments = Default::default();
         match self.bar {
-            LookBar::Plain { layout, position, screen_frame, opacity, capsules, height } => {
-                let bar = &mut c.bar;
+            LookBar::Plain {
+                layout,
+                position,
+                screen_frame,
+                opacity,
+                capsules,
+                height,
+            } => {
+                let bar = c.bar_mut();
                 bar.layout = layout;
                 bar.position = position;
                 bar.screen_frame = screen_frame;
@@ -797,7 +946,10 @@ impl LookDef {
         // The look's items (its zones, a style's rail), with your own
         // changes to them on top.
         let own = |z: &[&str]| z.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        [c.bar.left, c.bar.center, c.bar.right] = self.zones.map(own);
+        let [left, center, right] = self.zones.map(own);
+        c.bar_mut().left = left;
+        c.bar_mut().center = center;
+        c.bar_mut().right = right;
         if let Some(rail) = self.bar.style().and_then(BarStyle::rail) {
             let left = &mut c.side_bars.left;
             [left.top, left.middle, left.bottom] = rail.map(own);
@@ -805,16 +957,25 @@ impl LookDef {
         if let Some(layer) = layer {
             layer.merge_into(&mut c);
         }
-        let rail = c.bar.style.and_then(BarStyle::rail).is_some().then(|| {
+        let rail = c.bar().style.and_then(BarStyle::rail).is_some().then(|| {
             let l = &c.side_bars.left;
             [l.top.clone(), l.middle.clone(), l.bottom.clone()]
         });
-        let layout = Layout { bar: [c.bar.left.clone(), c.bar.center.clone(), c.bar.right.clone()], rail };
+        let layout = Layout {
+            bar: [
+                c.bar().left.clone(),
+                c.bar().center.clone(),
+                c.bar().right.clone(),
+            ],
+            rail,
+        };
         let placed = bar_items::lay_out(&mut c, &layout, shown_before, &mine);
-        if let Some(style) = c.bar.style {
+        if let Some(style) = c.bar().style {
             style.switch_on_signature(&mut c, &placed);
         }
-        let target = layer.and_then(|l| l.widgets.clone()).unwrap_or_else(|| self.widgets());
+        let target = layer
+            .and_then(|l| l.widgets.clone())
+            .unwrap_or_else(|| self.widgets());
         let widgets = merge_widgets(&mut c, &prev, target);
         c.desktop.widgets.migrated = true;
         crate::desktop_widgets::sync_depth_clock(&mut c);
@@ -845,7 +1006,11 @@ impl LookDef {
                 state.plugins_enabled.push(id.to_string());
             }
         }
-        if self.dock == LookDock::Off && !wants.contains(&DOCK_ID.to_string()) && !c.plugins.disabled.iter().any(|d| d == DOCK_ID) && c.plugins.enabled.iter().any(|e| e == DOCK_ID) {
+        if self.dock == LookDock::Off
+            && !wants.contains(&DOCK_ID.to_string())
+            && !c.plugins.disabled.iter().any(|d| d == DOCK_ID)
+            && c.plugins.enabled.iter().any(|e| e == DOCK_ID)
+        {
             c.plugins.disabled.push(DOCK_ID.to_string());
             state.plugins_disabled.push(DOCK_ID.to_string());
         }
@@ -877,7 +1042,13 @@ impl LookDef {
             wants.push(DOCK_ID.to_string());
         }
         for id in OPT_IN_ITEMS {
-            let style_did = c.bar.style_items.enabled.iter().chain(&c.bar.style_items.undisabled).any(|s| s == id);
+            let style_did = c
+                .bar()
+                .style_items
+                .enabled
+                .iter()
+                .chain(&c.bar().style_items.undisabled)
+                .any(|s| s == id);
             if placed.iter().any(|p| p == id) && !style_did && !wants.iter().any(|w| w == id) {
                 wants.push(id.to_string());
             }
@@ -899,7 +1070,10 @@ fn undo_plugins(c: &mut ShellConfig, looks: &LooksState, keep: &[String]) {
         }
     }
     for id in looks.plugins_undisabled.iter().filter(|id| !kept(id)) {
-        if !crate::bar_styles::placed_by_you(c, id) && !c.plugins.disabled.iter().any(|d| d == id) && !c.plugins.enabled.iter().any(|e| e == id) {
+        if !crate::bar_styles::placed_by_you(c, id)
+            && !c.plugins.disabled.iter().any(|d| d == id)
+            && !c.plugins.enabled.iter().any(|e| e == id)
+        {
             c.plugins.disabled.push(id.clone());
         }
     }
@@ -913,21 +1087,36 @@ fn undo_plugins(c: &mut ShellConfig, looks: &LooksState, keep: &[String]) {
 pub fn widget_print(w: &DesktopWidget) -> String {
     let mut w = w.clone();
     w.id.clear();
-    format!("{:016x}", crate::user_looks::fnv1a(toml::to_string(&w).unwrap_or_default().as_bytes()))
+    format!(
+        "{:016x}",
+        crate::user_looks::fnv1a(toml::to_string(&w).unwrap_or_default().as_bytes())
+    )
 }
 
 /// Takes away the previous look's widgets you didn't change, adds
 /// `target` (fresh ids, painted under yours) and returns the new record.
 /// Your widgets are never touched; when the list is full the look's
 /// widgets that don't fit are left out, never yours.
-fn merge_widgets(c: &mut ShellConfig, prev: &LooksState, target: Vec<DesktopWidget>) -> Vec<OwnedWidget> {
-    let legacy = (!prev.widgets_tracked).then(|| find(&prev.active)).flatten().map(|l| l.widgets());
+fn merge_widgets(
+    c: &mut ShellConfig,
+    prev: &LooksState,
+    target: Vec<DesktopWidget>,
+) -> Vec<OwnedWidget> {
+    let legacy = (!prev.widgets_tracked)
+        .then(|| find(&prev.active))
+        .flatten()
+        .map(|l| l.widgets());
     let list = &mut c.desktop.widgets;
     list.items.retain(|w| {
-        let recorded = prev.widgets.iter().any(|o| o.id == w.id && o.print == widget_print(w));
+        let recorded = prev
+            .widgets
+            .iter()
+            .any(|o| o.id == w.id && o.print == widget_print(w));
         // An older config: the look replaced the list, so a widget equal to
         // one of the active look's own (bar its id) is the look's.
-        let legacy_own = legacy.as_ref().is_some_and(|own| own.iter().any(|o| widget_print(o) == widget_print(w)));
+        let legacy_own = legacy
+            .as_ref()
+            .is_some_and(|own| own.iter().any(|o| widget_print(o) == widget_print(w)));
         !(recorded || legacy_own)
     });
     let mut owned = Vec::new();
@@ -936,7 +1125,10 @@ fn merge_widgets(c: &mut ShellConfig, prev: &LooksState, target: Vec<DesktopWidg
             break;
         }
         w.id = list.next_id(w.kind.id());
-        owned.push(OwnedWidget { id: w.id.clone(), print: widget_print(&w) });
+        owned.push(OwnedWidget {
+            id: w.id.clone(),
+            print: widget_print(&w),
+        });
         list.items.insert(at, w);
     }
     owned
@@ -946,20 +1138,44 @@ impl LookDef {
     /// The look's desktop widgets, in paint order.
     pub fn widgets(&self) -> Vec<DesktopWidget> {
         let mut list = crate::desktop_widgets::DesktopWidgetsConfig::default();
-        let place = |anchor: Anchor, x: f32, y: f32| Placement { anchor, x, y, ..Placement::default() };
+        let place = |anchor: Anchor, x: f32, y: f32| Placement {
+            anchor,
+            x,
+            y,
+            ..Placement::default()
+        };
         if let Some((face, anchor)) = self.clock {
             let (fx, fy) = anchor.fraction();
-            let inward = |f: f32, d: f32| if f < 0.25 { d } else if f > 0.75 { -d } else { 0.0 };
+            let inward = |f: f32, d: f32| {
+                if f < 0.25 {
+                    d
+                } else if f > 0.75 {
+                    -d
+                } else {
+                    0.0
+                }
+            };
             let mut p = place(anchor, inward(fx, LOOK_MARGIN.0), inward(fy, LOOK_MARGIN.1));
-            p.depth = if self.depth { Depth::Behind } else { Depth::Front };
+            p.depth = if self.depth {
+                Depth::Behind
+            } else {
+                Depth::Front
+            };
             if self.depth {
                 p.scale = DEPTH_CLOCK_SCALE;
             }
-            let mut clock = ClockWidget { face, ..ClockWidget::default() };
+            let mut clock = ClockWidget {
+                face,
+                ..ClockWidget::default()
+            };
             if self.inked_widgets {
                 ink_look(&mut clock.look);
             }
-            list.add(DesktopWidget { place: p, kind: WidgetKind::Clock(clock), ..DesktopWidget::default() });
+            list.add(DesktopWidget {
+                place: p,
+                kind: WidgetKind::Clock(clock),
+                ..DesktopWidget::default()
+            });
         }
         if let Some(anchor) = self.monitor {
             let mut p = place(anchor, LOOK_MARGIN.0, 0.0);
@@ -968,7 +1184,11 @@ impl LookDef {
             if self.inked_widgets {
                 ink_look(&mut monitor.look);
             }
-            list.add(DesktopWidget { place: p, kind: WidgetKind::Monitor(monitor), ..DesktopWidget::default() });
+            list.add(DesktopWidget {
+                place: p,
+                kind: WidgetKind::Monitor(monitor),
+                ..DesktopWidget::default()
+            });
         }
         if let Some(text) = self.decoration {
             let mut p = place(Anchor::Right, -LOOK_MARGIN.0, 0.0);
@@ -977,8 +1197,18 @@ impl LookDef {
             // Vertical text: katakana stands one character under another;
             // Arabic keeps its joined letters, its line turned with the
             // baseline toward the screen's middle.
-            let d = Decoration { shape: DecorShape::Text, text: text.into(), vertical: true, size: DECORATION_SIZE_PX, ..Decoration::default() };
-            list.add(DesktopWidget { place: p, kind: WidgetKind::Decoration(d), ..DesktopWidget::default() });
+            let d = Decoration {
+                shape: DecorShape::Text,
+                text: text.into(),
+                vertical: true,
+                size: DECORATION_SIZE_PX,
+                ..Decoration::default()
+            };
+            list.add(DesktopWidget {
+                place: p,
+                kind: WidgetKind::Decoration(d),
+                ..DesktopWidget::default()
+            });
         }
         let mut add = |card: &str, anchor: Anchor| {
             list.add(cards::new_card(card, anchor));
@@ -1036,7 +1266,14 @@ pub fn before_snapshot(cfg: &ShellConfig, saved: &str) -> Option<crate::profiles
     if !cfg.looks.active.is_empty() {
         return None;
     }
-    crate::profiles::snapshot_paths(cfg, BEFORE_PROFILE, "Your setup before the first look", SNAPSHOT_PATHS, saved).ok()
+    crate::profiles::snapshot_paths(
+        cfg,
+        BEFORE_PROFILE,
+        "Your setup before the first look",
+        SNAPSHOT_PATHS,
+        saved,
+    )
+    .ok()
 }
 
 /// `cfg` restored from `before` (and no look active). The plugins a look
@@ -1044,7 +1281,10 @@ pub fn before_snapshot(cfg: &ShellConfig, saved: &str) -> Option<crate::profiles
 /// switches it recorded); plugins you switched on yourself while a look was
 /// applied stay on, and so do your widgets and bar items. The
 /// settings the look set on top go back to what they were.
-pub fn restore(cfg: &ShellConfig, before: &crate::profiles::Profile) -> anyhow::Result<ShellConfig> {
+pub fn restore(
+    cfg: &ShellConfig,
+    before: &crate::profiles::Profile,
+) -> anyhow::Result<ShellConfig> {
     let (mut mine, shown_before) = (bar_items::yours(cfg), bar_items::showing(cfg));
     let mut look_off = cfg.clone();
     revert_settings(&mut look_off, &cfg.looks.settings);
@@ -1070,20 +1310,39 @@ pub fn restore(cfg: &ShellConfig, before: &crate::profiles::Profile) -> anyhow::
     crate::desktop_widgets::sync_depth_clock(&mut c);
     // Snapshot positions win even for a hidden rail. Only items added
     // since the snapshot need their current placement merged back in.
-    mine.retain(|item| !crate::bar_styles::ItemZone::ALL.iter().any(|zone| zone.get(&c).contains(&item.id)));
+    mine.retain(|item| {
+        !crate::bar_styles::ItemZone::ALL
+            .iter()
+            .any(|zone| zone.get(&c).contains(&item.id))
+    });
     bar_items::bring_back(&mut c, &mine, shown_before);
     // Keeping your component designs is your choice, not the look's.
-    c.looks = LooksState { keep_components: cfg.looks.keep_components, ..LooksState::default() };
+    c.looks = LooksState {
+        keep_components: cfg.looks.keep_components,
+        ..LooksState::default()
+    };
     Ok(c)
 }
 
 /// The widgets of `items` that are yours: the look's own you left as it
 /// put them (and, for an older config, those equal to its own) go.
-fn merge_widgets_into(items: &mut Vec<DesktopWidget>, looks: &LooksState, _scratch: &mut LooksState) {
-    let legacy = (!looks.widgets_tracked).then(|| find(&looks.active)).flatten().map(|l| l.widgets());
+fn merge_widgets_into(
+    items: &mut Vec<DesktopWidget>,
+    looks: &LooksState,
+    _scratch: &mut LooksState,
+) {
+    let legacy = (!looks.widgets_tracked)
+        .then(|| find(&looks.active))
+        .flatten()
+        .map(|l| l.widgets());
     items.retain(|w| {
-        let recorded = looks.widgets.iter().any(|o| o.id == w.id && o.print == widget_print(w));
-        let legacy_own = legacy.as_ref().is_some_and(|own| own.iter().any(|o| widget_print(o) == widget_print(w)));
+        let recorded = looks
+            .widgets
+            .iter()
+            .any(|o| o.id == w.id && o.print == widget_print(w));
+        let legacy_own = legacy
+            .as_ref()
+            .is_some_and(|own| own.iter().any(|o| widget_print(o) == widget_print(w)));
         !(recorded || legacy_own)
     });
 }
@@ -1097,7 +1356,13 @@ pub fn your_widgets(cfg: &ShellConfig) -> Vec<DesktopWidget> {
 
 /// The widgets of `cfg` the active look placed (and you left as they are).
 pub fn look_widgets(cfg: &ShellConfig) -> Vec<DesktopWidget> {
-    cfg.desktop.widgets.items.iter().filter(|w| cfg.looks.widgets.iter().any(|o| o.id == w.id)).cloned().collect()
+    cfg.desktop
+        .widgets
+        .items
+        .iter()
+        .filter(|w| cfg.looks.widgets.iter().any(|o| o.id == w.id))
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]

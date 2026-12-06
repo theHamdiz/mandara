@@ -1,6 +1,9 @@
 //! Centered preset thumbnails use the same compact geometry as the bar.
 
-use gpui::{Div, ParentElement, Styled, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px};
+use gpui::{
+    Div, ParentElement, Styled, div, linear_color_stop, linear_gradient,
+    prelude::FluentBuilder as _, px,
+};
 use mandara_config::ShellConfig;
 use mandara_config::bar_styles::BarStyle;
 use mandara_core::ToGpui;
@@ -8,7 +11,9 @@ use mandara_theme::MandaraPalette;
 use mandara_ui::bar::layout::{Metrics, compute};
 
 use super::Preset;
-use crate::tokens::{ALPHA_30, ALPHA_75, RADIUS_1_5_PX, RADIUS_3_PX, RADIUS_4_PX, RADIUS_6_PX, SPACE_6_PX};
+use crate::tokens::{
+    ALPHA_30, ALPHA_75, RADIUS_1_5_PX, RADIUS_3_PX, RADIUS_4_PX, RADIUS_6_PX, SPACE_6_PX,
+};
 
 /// A uniform item width makes the preset's arrangement readable in miniature.
 const ITEM_WIDTH: f32 = 24.0;
@@ -28,27 +33,50 @@ struct Picture {
 fn picture(preset: &Preset) -> Picture {
     let mut cfg = ShellConfig::default();
     cfg.side_bars.enabled = false;
-    cfg.bar.layout = preset.layout;
-    cfg.bar.position = preset.position;
-    cfg.bar.height = preset.height;
+    cfg.bar_mut().layout = preset.layout;
+    cfg.bar_mut().position = preset.position;
+    cfg.bar_mut().height = preset.height;
     let groups = [preset.left, preset.center, preset.right];
     let widths = groups.map(|items| items.len() as f32 * ITEM_WIDTH);
     let metrics = Metrics::of(&cfg, 1.0);
     let geometry = compute(&metrics, SCREEN_WIDTH, widths);
     let start = f32::from(geometry.backdrop.origin.x);
-    let items = groups.into_iter().zip(geometry.pills).flat_map(|(items, bounds)| {
-        let x = f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - items.len() as f32 * ITEM_WIDTH) / 2.0;
-        (0..items.len()).map(move |i| (x + i as f32 * ITEM_WIDTH + ITEM_WIDTH / 4.0 - start) * SCALE)
-    }).collect();
-    Picture { width: f32::from(geometry.backdrop.size.width) * SCALE, height: metrics.height * SCALE, items }
+    let items = groups
+        .into_iter()
+        .zip(geometry.pills)
+        .flat_map(|(items, bounds)| {
+            let x = f32::from(bounds.origin.x)
+                + (f32::from(bounds.size.width) - items.len() as f32 * ITEM_WIDTH) / 2.0;
+            (0..items.len())
+                .map(move |i| (x + i as f32 * ITEM_WIDTH + ITEM_WIDTH / 4.0 - start) * SCALE)
+        })
+        .collect();
+    Picture {
+        width: f32::from(geometry.backdrop.size.width) * SCALE,
+        height: metrics.height * SCALE,
+        items,
+    }
 }
 
 pub(super) fn centered(preset: &Preset, palette: &MandaraPalette) -> Div {
     let picture = picture(preset);
     let item_height = picture.height * ITEM_HEIGHT_FRACTION;
-    div().relative().w(px(picture.width)).h(px(picture.height)).rounded_full().bg(palette.surface_container_high.hsla())
-        .children(picture.items.into_iter().map(|x| div().absolute().left(px(x)).top(px((picture.height - item_height) / 2.0))
-            .w(px(ITEM_WIDTH * SCALE / 2.0)).h(px(item_height)).rounded_full().bg(palette.primary.with_alpha(ALPHA_75).hsla())))
+    div()
+        .relative()
+        .w(px(picture.width))
+        .h(px(picture.height))
+        .rounded_full()
+        .bg(palette.surface_container_high.hsla())
+        .children(picture.items.into_iter().map(|x| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px((picture.height - item_height) / 2.0))
+                .w(px(ITEM_WIDTH * SCALE / 2.0))
+                .h(px(item_height))
+                .rounded_full()
+                .bg(palette.primary.with_alpha(ALPHA_75).hsla())
+        }))
 }
 
 /// A style preset's miniature: its frame and bars, round buttons and
@@ -59,15 +87,40 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
     let button = palette.primary_container.hsla();
     let accent = palette.primary.with_alpha(ALPHA_75).hsla();
     let dot = |d: f32, fill| div().flex_none().size(px(d)).rounded_full().bg(fill);
-    let block = |w: f32, h: f32, r: f32, fill| div().flex_none().w(px(w)).h(px(h)).rounded(px(r)).bg(fill);
-    let frame = || div().absolute().inset_0().rounded(px(RADIUS_6_PX)).border(px(MOCK_FRAME_PX)).border_color(bar);
+    let block =
+        |w: f32, h: f32, r: f32, fill| div().flex_none().w(px(w)).h(px(h)).rounded(px(r)).bg(fill);
+    let frame = || {
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(px(RADIUS_6_PX))
+            .border(px(MOCK_FRAME_PX))
+            .border_color(bar)
+    };
     match style {
         BarStyle::Expressive => div()
             .relative()
             .size_full()
             .child(frame())
             // The rail down the left edge, its scalloped workspace badges.
-            .child(div().absolute().left_0().top_0().bottom_0().w(px(MOCK_RAIL_PX)).pb(px(MOCK_BAR_PX)).rounded_l(px(RADIUS_6_PX)).bg(bar).flex().flex_col().items_center().justify_center().gap(px(MOCK_GAP_PX)).child(dot(MOCK_DOT_PX, button)).child(dot(MOCK_DOT_PX, button)))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(MOCK_RAIL_PX))
+                    .pb(px(MOCK_BAR_PX))
+                    .rounded_l(px(RADIUS_6_PX))
+                    .bg(bar)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(MOCK_GAP_PX))
+                    .child(dot(MOCK_DOT_PX, button))
+                    .child(dot(MOCK_DOT_PX, button)),
+            )
             // The tall bar along the bottom: round buttons, then tiles.
             .child(
                 div()
@@ -91,61 +144,99 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
             // The launcher in the corner where the bar meets the rail.
             .child({
                 let (x, y) = corner_mark(MOCK_RAIL_PX, MOCK_BAR_PX, MOCK_BUTTON_PX);
-                dot(MOCK_BUTTON_PX, accent).absolute().left(px(x)).bottom(px(y))
+                dot(MOCK_BUTTON_PX, accent)
+                    .absolute()
+                    .left(px(x))
+                    .bottom(px(y))
             }),
-        BarStyle::TileDock => div().size_full().flex().flex_col().justify_end().items_center().child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(MOCK_GAP_PX))
-                .p(px(MOCK_GAP_PX))
-                .rounded(px(RADIUS_4_PX))
-                .bg(bar)
-                .children((0..MOCK_DOCK_TILES).map(|_| block(MOCK_SQUARE_PX, MOCK_SQUARE_PX, RADIUS_3_PX, button))),
-        ),
-        BarStyle::Rail => div()
-            .relative()
+        BarStyle::TileDock => div()
             .size_full()
-            .child(frame())
+            .flex()
+            .flex_col()
+            .justify_end()
+            .items_center()
             .child(
                 div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(MOCK_WIDE_RAIL_PX))
-                    .rounded_l(px(RADIUS_6_PX))
-                    .bg(bar)
                     .flex()
-                    .flex_col()
                     .items_center()
-                    .justify_between()
-                    .py(px(MOCK_GAP_PX))
-                    .child(dot(MOCK_BUTTON_PX, palette.tertiary.hsla()))
-                    .child(block(MOCK_BUTTON_PX, MOCK_TILE_W_PX / 2.0, RADIUS_1_5_PX, tile))
-                    .child(dot(MOCK_BUTTON_PX, palette.tertiary.hsla())),
+                    .gap(px(MOCK_GAP_PX))
+                    .p(px(MOCK_GAP_PX))
+                    .rounded(px(RADIUS_4_PX))
+                    .bg(bar)
+                    .children(
+                        (0..MOCK_DOCK_TILES)
+                            .map(|_| block(MOCK_SQUARE_PX, MOCK_SQUARE_PX, RADIUS_3_PX, button)),
+                    ),
             ),
+        BarStyle::Rail => div().relative().size_full().child(frame()).child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(MOCK_WIDE_RAIL_PX))
+                .rounded_l(px(RADIUS_6_PX))
+                .bg(bar)
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_between()
+                .py(px(MOCK_GAP_PX))
+                .child(dot(MOCK_BUTTON_PX, palette.tertiary.hsla()))
+                .child(block(
+                    MOCK_BUTTON_PX,
+                    MOCK_TILE_W_PX / 2.0,
+                    RADIUS_1_5_PX,
+                    tile,
+                ))
+                .child(dot(MOCK_BUTTON_PX, palette.tertiary.hsla())),
+        ),
         BarStyle::Segmented => {
             // Three groups of connected tiles: round outer ends, small inner corners.
             let group = |n: usize| {
-                div().flex().gap(px(MOCK_SEGMENT_GAP_PX)).children((0..n).map(move |i| {
-                    let (first, last) = (i == 0, i + 1 == n);
-                    div()
-                        .w(px(MOCK_SEGMENT_PX))
-                        .h(px(MOCK_BUTTON_PX))
-                        .bg(bar)
-                        .rounded(px(MOCK_SEGMENT_INNER_PX))
-                        .when(first, |el| el.rounded_l(px(MOCK_BUTTON_PX / 2.0)))
-                        .when(last, |el| el.rounded_r(px(MOCK_BUTTON_PX / 2.0)))
-                }))
+                div()
+                    .flex()
+                    .gap(px(MOCK_SEGMENT_GAP_PX))
+                    .children((0..n).map(move |i| {
+                        let (first, last) = (i == 0, i + 1 == n);
+                        div()
+                            .w(px(MOCK_SEGMENT_PX))
+                            .h(px(MOCK_BUTTON_PX))
+                            .bg(bar)
+                            .rounded(px(MOCK_SEGMENT_INNER_PX))
+                            .when(first, |el| el.rounded_l(px(MOCK_BUTTON_PX / 2.0)))
+                            .when(last, |el| el.rounded_r(px(MOCK_BUTTON_PX / 2.0)))
+                    }))
             };
-            div().size_full().flex().items_start().justify_between().child(group(3)).child(group(2)).child(group(4))
+            div()
+                .size_full()
+                .flex()
+                .items_start()
+                .justify_between()
+                .child(group(3))
+                .child(group(2))
+                .child(group(4))
         }
         BarStyle::SystemMonitor => {
             // A stat block: a square-cornered tile holding a tiny bar graph.
             let graph = |bars: [f32; 4]| {
-                div().flex_none().h(px(MOCK_STAT_PX)).px(px(MOCK_STAT_PAD_PX)).rounded(px(RADIUS_1_5_PX)).bg(tile).flex().items_end().gap(px(MOCK_STAT_GAP_PX)).pb(px(MOCK_STAT_PAD_PX))
-                    .children(bars.map(|h| div().w(px(MOCK_STAT_BAR_PX)).h(px(h)).rounded(px(MOCK_STAT_BAR_PX / 2.0)).bg(accent)))
+                div()
+                    .flex_none()
+                    .h(px(MOCK_STAT_PX))
+                    .px(px(MOCK_STAT_PAD_PX))
+                    .rounded(px(RADIUS_1_5_PX))
+                    .bg(tile)
+                    .flex()
+                    .items_end()
+                    .gap(px(MOCK_STAT_GAP_PX))
+                    .pb(px(MOCK_STAT_PAD_PX))
+                    .children(bars.map(|h| {
+                        div()
+                            .w(px(MOCK_STAT_BAR_PX))
+                            .h(px(h))
+                            .rounded(px(MOCK_STAT_BAR_PX / 2.0))
+                            .bg(accent)
+                    }))
             };
             div().size_full().flex().flex_col().justify_end().child(
                 div()
@@ -169,9 +260,30 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
         }
         BarStyle::StanleyBridge => {
             // Three docks spanning the bottom, tertiary squircle buttons.
-            let tertiary = palette.tertiary.mix(palette.surface_base, MOCK_TERTIARY_TONE).hsla();
-            let dock = |n: usize| div().flex().gap(px(MOCK_SEGMENT_GAP_PX * 2.0)).p(px(MOCK_SEGMENT_GAP_PX * 2.0)).rounded(px(RADIUS_4_PX)).bg(bar).children((0..n).map(move |_| block(MOCK_BUTTON_PX, MOCK_BUTTON_PX, RADIUS_3_PX, tertiary)));
-            div().size_full().flex().items_end().justify_between().child(dock(3)).child(dock(2)).child(dock(4))
+            let tertiary = palette
+                .tertiary
+                .mix(palette.surface_base, MOCK_TERTIARY_TONE)
+                .hsla();
+            let dock =
+                |n: usize| {
+                    div()
+                        .flex()
+                        .gap(px(MOCK_SEGMENT_GAP_PX * 2.0))
+                        .p(px(MOCK_SEGMENT_GAP_PX * 2.0))
+                        .rounded(px(RADIUS_4_PX))
+                        .bg(bar)
+                        .children((0..n).map(move |_| {
+                            block(MOCK_BUTTON_PX, MOCK_BUTTON_PX, RADIUS_3_PX, tertiary)
+                        }))
+                };
+            div()
+                .size_full()
+                .flex()
+                .items_end()
+                .justify_between()
+                .child(dock(3))
+                .child(dock(2))
+                .child(dock(4))
         }
         BarStyle::PharosBeam => {
             // A lantern hanging from the top edge, its light falling below.
@@ -185,18 +297,65 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                 .items_center()
                 .gap(px(MOCK_SEGMENT_GAP_PX * 2.0))
                 .child(dot(MOCK_BUTTON_PX, button))
-                .child(block(MOCK_TILE_W_PX / 2.0, MOCK_BUTTON_PX, RADIUS_1_5_PX, tile))
+                .child(block(
+                    MOCK_TILE_W_PX / 2.0,
+                    MOCK_BUTTON_PX,
+                    RADIUS_1_5_PX,
+                    tile,
+                ))
                 .child(dot(MOCK_BUTTON_PX, accent))
-                .child(block(MOCK_TILE_W_PX / 2.0, MOCK_BUTTON_PX, RADIUS_1_5_PX, tile))
+                .child(block(
+                    MOCK_TILE_W_PX / 2.0,
+                    MOCK_BUTTON_PX,
+                    RADIUS_1_5_PX,
+                    tile,
+                ))
                 .child(dot(MOCK_BUTTON_PX, button));
-            let beam = div().w(px(MOCK_BEAM_W_PX)).h(px(MOCK_BEAM_H_PX)).rounded_b(px(RADIUS_6_PX)).bg(linear_gradient(180.0, linear_color_stop(palette.primary.with_alpha(ALPHA_30).hsla(), 0.0), linear_color_stop(palette.primary.with_alpha(0.0).hsla(), 1.0)));
-            div().size_full().flex().flex_col().items_center().child(lantern).child(beam)
+            let beam = div()
+                .w(px(MOCK_BEAM_W_PX))
+                .h(px(MOCK_BEAM_H_PX))
+                .rounded_b(px(RADIUS_6_PX))
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(palette.primary.with_alpha(ALPHA_30).hsla(), 0.0),
+                    linear_color_stop(palette.primary.with_alpha(0.0).hsla(), 1.0),
+                ));
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(lantern)
+                .child(beam)
         }
         BarStyle::Taskbar => {
             // A full-width strip at the bottom: the launcher and app icons
             // in the middle, the status cluster and a stacked clock right.
-            let clock = div().flex_none().flex().flex_col().gap(px(MOCK_SEGMENT_GAP_PX)).child(block(MOCK_TILE_W_PX / 2.0, MOCK_SEGMENT_GAP_PX * 1.5, RADIUS_1_5_PX, accent)).child(block(MOCK_TILE_W_PX / 2.0, MOCK_SEGMENT_GAP_PX * 1.5, RADIUS_1_5_PX, tile));
-            let apps = div().flex().gap(px(MOCK_SEGMENT_GAP_PX * 2.0)).child(block(MOCK_BUTTON_PX, MOCK_BUTTON_PX, RADIUS_1_5_PX, button)).children((0..MOCK_TASKBAR_APPS).map(|_| block(MOCK_BUTTON_PX, MOCK_BUTTON_PX, RADIUS_1_5_PX, tile)));
+            let clock = div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(MOCK_SEGMENT_GAP_PX))
+                .child(block(
+                    MOCK_TILE_W_PX / 2.0,
+                    MOCK_SEGMENT_GAP_PX * 1.5,
+                    RADIUS_1_5_PX,
+                    accent,
+                ))
+                .child(block(
+                    MOCK_TILE_W_PX / 2.0,
+                    MOCK_SEGMENT_GAP_PX * 1.5,
+                    RADIUS_1_5_PX,
+                    tile,
+                ));
+            let apps = div()
+                .flex()
+                .gap(px(MOCK_SEGMENT_GAP_PX * 2.0))
+                .child(block(MOCK_BUTTON_PX, MOCK_BUTTON_PX, RADIUS_1_5_PX, button))
+                .children(
+                    (0..MOCK_TASKBAR_APPS)
+                        .map(|_| block(MOCK_BUTTON_PX, MOCK_BUTTON_PX, RADIUS_1_5_PX, tile)),
+                );
             div().size_full().flex().flex_col().justify_end().child(
                 div()
                     .h(px(MOCK_BAR_PX))
@@ -206,13 +365,26 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                     .items_center()
                     .child(div().flex_1().child(dot(MOCK_DOT_PX, tile)))
                     .child(apps)
-                    .child(div().flex_1().flex().justify_end().items_center().gap(px(MOCK_SEGMENT_GAP_PX * 2.0)).child(dot(MOCK_DOT_PX, tile)).child(dot(MOCK_DOT_PX, tile)).child(clock)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .justify_end()
+                            .items_center()
+                            .gap(px(MOCK_SEGMENT_GAP_PX * 2.0))
+                            .child(dot(MOCK_DOT_PX, tile))
+                            .child(dot(MOCK_DOT_PX, tile))
+                            .child(clock),
+                    ),
             )
         }
         BarStyle::RamlTram => {
             // One line across the top and down the left edge: tiles along
             // the top, flower stops down the rail.
-            let stop = palette.tertiary.mix(palette.surface_base, MOCK_TERTIARY_TONE).hsla();
+            let stop = palette
+                .tertiary
+                .mix(palette.surface_base, MOCK_TERTIARY_TONE)
+                .hsla();
             div()
                 .relative()
                 .size_full()
@@ -231,8 +403,19 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                         .pl(px(MOCK_RAIL_PX + MOCK_GAP_PX))
                         .pr(px(MOCK_GAP_PX))
                         .child(block(MOCK_TILE_W_PX, MOCK_DOT_PX, RADIUS_1_5_PX, tile))
-                        .child(block(MOCK_TILE_W_PX / 2.0, MOCK_DOT_PX, RADIUS_1_5_PX, tile))
-                        .child(div().flex().gap(px(MOCK_SEGMENT_GAP_PX * 2.0)).child(dot(MOCK_DOT_PX, stop)).child(dot(MOCK_DOT_PX, stop))),
+                        .child(block(
+                            MOCK_TILE_W_PX / 2.0,
+                            MOCK_DOT_PX,
+                            RADIUS_1_5_PX,
+                            tile,
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(MOCK_SEGMENT_GAP_PX * 2.0))
+                                .child(dot(MOCK_DOT_PX, stop))
+                                .child(dot(MOCK_DOT_PX, stop)),
+                        ),
                 )
                 .child(
                     div()
@@ -311,18 +494,31 @@ mod tests {
 
     #[test]
     fn the_launcher_mark_sits_in_the_middle_of_the_corner() {
-        for (rail, bar, mark) in [(MOCK_RAIL_PX, MOCK_BAR_PX, MOCK_BUTTON_PX), (MOCK_RAIL_PX, MOCK_TOP_PX, MOCK_DOT_PX)] {
+        for (rail, bar, mark) in [
+            (MOCK_RAIL_PX, MOCK_BAR_PX, MOCK_BUTTON_PX),
+            (MOCK_RAIL_PX, MOCK_TOP_PX, MOCK_DOT_PX),
+        ] {
             let (x, y) = corner_mark(rail, bar, mark);
             assert!(x >= 0.0 && y >= 0.0, "inside the corner");
-            assert_eq!((x + mark / 2.0, y + mark / 2.0), (rail / 2.0, bar / 2.0), "centred on the rail's width and the bar's height");
+            assert_eq!(
+                (x + mark / 2.0, y + mark / 2.0),
+                (rail / 2.0, bar / 2.0),
+                "centred on the rail's width and the bar's height"
+            );
         }
     }
 
     /// Preset thumbnails preserve their actual item counts, relative size and visible bounds.
     #[test]
     fn micro_preview_keeps_the_real_compact_height_and_its_four_items() {
-        let micro = super::super::PRESETS.iter().find(|p| p.layout == BarLayout::Micro).unwrap();
-        let island = super::super::PRESETS.iter().find(|p| p.layout == BarLayout::ContiguousIsland).unwrap();
+        let micro = super::super::PRESETS
+            .iter()
+            .find(|p| p.layout == BarLayout::Micro)
+            .unwrap();
+        let island = super::super::PRESETS
+            .iter()
+            .find(|p| p.layout == BarLayout::ContiguousIsland)
+            .unwrap();
         let compact = picture(micro);
         let roomy = picture(island);
         assert_eq!(compact.items.len(), 4);
@@ -330,7 +526,11 @@ mod tests {
         assert!(compact.width < roomy.width);
         assert!(compact.height < roomy.height);
         for p in [compact, roomy] {
-            assert!(p.items.iter().all(|x| *x >= 0.0 && *x + ITEM_WIDTH * SCALE / 2.0 <= p.width));
+            assert!(
+                p.items
+                    .iter()
+                    .all(|x| *x >= 0.0 && *x + ITEM_WIDTH * SCALE / 2.0 <= p.width)
+            );
         }
     }
 }

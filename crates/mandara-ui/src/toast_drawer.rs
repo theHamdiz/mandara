@@ -87,7 +87,11 @@ pub fn solve(i: &Inputs) -> Option<Drawer> {
     if bottom && i.dock_bottom {
         return None;
     }
-    let edge = if bottom { BarPosition::Bottom } else { BarPosition::Top };
+    let edge = if bottom {
+        BarPosition::Bottom
+    } else {
+        BarPosition::Top
+    };
     let on_bar = i.bar_here && m.position == edge;
     if on_bar && !m.attached() {
         return None;
@@ -119,7 +123,11 @@ pub fn solve(i: &Inputs) -> Option<Drawer> {
         // its side, the frame's strip plus that corner on the other.
         let frame = m.screen_frame.max(0.0);
         let far = if frame > 0.0 { frame + m.flare } else { 0.0 };
-        let (l, r) = if m.position == BarPosition::Left { (m.flare, far) } else { (far, m.flare) };
+        let (l, r) = if m.position == BarPosition::Left {
+            (m.flare, far)
+        } else {
+            (far, m.flare)
+        };
         (frame, room(side(l.max(fillet_l), r.max(fillet_r))))
     } else {
         (0.0, room(side(fillet_l, fillet_r)))
@@ -128,13 +136,25 @@ pub fn solve(i: &Inputs) -> Option<Drawer> {
     if max_width < i.min_width {
         return None;
     }
-    Some(Drawer { line, on_bar, margin, flare, max_width })
+    Some(Drawer {
+        line,
+        on_bar,
+        margin,
+        flare,
+        max_width,
+    })
 }
 
 /// Where a drawer `w × h` starts in a surface `surface` big, for popups
 /// in `column` (`-1` left, `0` centre, `1` right), on the bottom edge when
 /// `bottom` (mirrored).
-pub fn body_origin(d: &Drawer, column: i8, bottom: bool, (sw, sh): (f32, f32), (w, h): (f32, f32)) -> (f32, f32) {
+pub fn body_origin(
+    d: &Drawer,
+    column: i8,
+    bottom: bool,
+    (sw, sh): (f32, f32),
+    (w, h): (f32, f32),
+) -> (f32, f32) {
     let x = match column {
         -1 => d.margin,
         1 => sw - d.margin - w,
@@ -175,14 +195,24 @@ mod tests {
 
     fn metrics(layout: BarLayout, position: BarPosition, floating: bool) -> Metrics {
         let mut cfg = ShellConfig::default();
-        cfg.bar.layout = layout;
-        cfg.bar.position = position;
-        cfg.bar.floating_frame = floating;
+        cfg.bar_mut().layout = layout;
+        cfg.bar_mut().position = position;
+        cfg.bar_mut().floating_frame = floating;
         Metrics::of(&cfg, 1.0)
     }
 
     fn inputs(position: ToastPosition, bar: Metrics) -> Inputs {
-        Inputs { position, bar, bar_here: true, bar_slid: 0.0, screen_w: SCREEN_W, min_margin: MIN, dock_bottom: false, min_width: MIN_DRAWER, side_fillets: (0.0, 0.0) }
+        Inputs {
+            position,
+            bar,
+            bar_here: true,
+            bar_slid: 0.0,
+            screen_w: SCREEN_W,
+            min_margin: MIN,
+            dock_bottom: false,
+            min_width: MIN_DRAWER,
+            side_fillets: (0.0, 0.0),
+        }
     }
 
     #[test]
@@ -221,26 +251,49 @@ mod tests {
         assert_eq!(d.line, 0.0);
         assert_eq!(d.margin, (m.flare + FLARE_CLEARANCE).max(MIN));
         // No bar on this output: the same.
-        let d = solve(&Inputs { bar_here: false, ..inputs(ToastPosition::TopRight, m) }).unwrap();
+        let d = solve(&Inputs {
+            bar_here: false,
+            ..inputs(ToastPosition::TopRight, m)
+        })
+        .unwrap();
         assert!(!d.on_bar && d.line == 0.0);
     }
 
     #[test]
     fn floating_pills_leave_nothing_to_join_on_their_edge() {
-        for layout in [BarLayout::FloatingPills, BarLayout::ContiguousIsland, BarLayout::Micro] {
+        for layout in [
+            BarLayout::FloatingPills,
+            BarLayout::ContiguousIsland,
+            BarLayout::Micro,
+        ] {
             let m = metrics(layout, BarPosition::Top, false);
-            assert!(solve(&inputs(ToastPosition::TopRight, m)).is_none(), "{layout:?}");
+            assert!(
+                solve(&inputs(ToastPosition::TopRight, m)).is_none(),
+                "{layout:?}"
+            );
             // The other edge is bare: popups hang from it.
-            assert!(solve(&inputs(ToastPosition::BottomCenter, m)).is_some(), "{layout:?}");
+            assert!(
+                solve(&inputs(ToastPosition::BottomCenter, m)).is_some(),
+                "{layout:?}"
+            );
         }
     }
 
     #[test]
     fn a_bottom_dock_keeps_bottom_popups_as_cards() {
         let m = metrics(BarLayout::MinimalEdge, BarPosition::Top, false);
-        let i = Inputs { dock_bottom: true, ..inputs(ToastPosition::BottomRight, m) };
+        let i = Inputs {
+            dock_bottom: true,
+            ..inputs(ToastPosition::BottomRight, m)
+        };
         assert!(solve(&i).is_none());
-        assert!(solve(&Inputs { position: ToastPosition::TopRight, ..i }).is_some());
+        assert!(
+            solve(&Inputs {
+                position: ToastPosition::TopRight,
+                ..i
+            })
+            .is_some()
+        );
     }
 
     #[test]
@@ -248,15 +301,29 @@ mod tests {
         // A 320 px wide output under a notch: the drawer would leave a
         // sliver of a card.
         let m = metrics(BarLayout::Notch, BarPosition::Top, false);
-        let narrow = Inputs { screen_w: 320.0, ..inputs(ToastPosition::TopRight, m) };
+        let narrow = Inputs {
+            screen_w: 320.0,
+            ..inputs(ToastPosition::TopRight, m)
+        };
         assert!(solve(&narrow).is_none());
-        assert!(solve(&inputs(ToastPosition::TopRight, m)).is_some(), "a usual screen joins");
+        assert!(
+            solve(&inputs(ToastPosition::TopRight, m)).is_some(),
+            "a usual screen joins"
+        );
         // Exactly enough room still joins, at the readable minimum; a
         // pixel less keeps the cards.
         let m = metrics(BarLayout::MinimalEdge, BarPosition::Top, false);
         let margin = solve(&inputs(ToastPosition::TopRight, m)).unwrap().margin;
-        let at = |screen_w: f32| solve(&Inputs { screen_w, ..inputs(ToastPosition::TopRight, m) });
-        assert_eq!(at(MIN_DRAWER + margin * 2.0).map(|d| d.max_width), Some(MIN_DRAWER));
+        let at = |screen_w: f32| {
+            solve(&Inputs {
+                screen_w,
+                ..inputs(ToastPosition::TopRight, m)
+            })
+        };
+        assert_eq!(
+            at(MIN_DRAWER + margin * 2.0).map(|d| d.max_width),
+            Some(MIN_DRAWER)
+        );
         assert!(at(MIN_DRAWER + margin * 2.0 - 1.0).is_none());
     }
 
@@ -274,31 +341,49 @@ mod tests {
         let m = metrics(BarLayout::Notch, BarPosition::Top, false);
         let frame = m.frame(SCREEN_W);
         let (nx, nw) = (f32::from(frame.origin.x), f32::from(frame.size.width));
-        for (position, column) in [(ToastPosition::TopLeft, -1), (ToastPosition::TopCenter, 0), (ToastPosition::TopRight, 1)] {
+        for (position, column) in [
+            (ToastPosition::TopLeft, -1),
+            (ToastPosition::TopCenter, 0),
+            (ToastPosition::TopRight, 1),
+        ] {
             let d = solve(&inputs(position, m)).unwrap();
             assert!(d.on_bar && d.line == m.height);
             let w = 380.0_f32.min(d.max_width);
             // A surface as wide as the screen (as for a centred one).
             let (x, _) = body_origin(&d, column, false, (SCREEN_W, 600.0), (w, 100.0));
             assert!(x - d.flare >= nx + m.frame_radius() - 1e-3, "{position:?}");
-            assert!(x + w + d.flare <= nx + nw - m.frame_radius() + 1e-3, "{position:?}");
+            assert!(
+                x + w + d.flare <= nx + nw - m.frame_radius() + 1e-3,
+                "{position:?}"
+            );
         }
     }
 
     #[test]
     fn auto_hide_carries_the_line_with_the_bar() {
         let m = metrics(BarLayout::MinimalEdge, BarPosition::Top, false);
-        let half = solve(&Inputs { bar_slid: m.height / 2.0, ..inputs(ToastPosition::TopRight, m) }).unwrap();
+        let half = solve(&Inputs {
+            bar_slid: m.height / 2.0,
+            ..inputs(ToastPosition::TopRight, m)
+        })
+        .unwrap();
         assert_eq!(half.line, m.height / 2.0);
-        let gone = solve(&Inputs { bar_slid: m.height + 2.0, ..inputs(ToastPosition::TopRight, m) }).unwrap();
-        assert_eq!(gone.line, 0.0, "hangs from the screen edge once the bar is gone");
+        let gone = solve(&Inputs {
+            bar_slid: m.height + 2.0,
+            ..inputs(ToastPosition::TopRight, m)
+        })
+        .unwrap();
+        assert_eq!(
+            gone.line, 0.0,
+            "hangs from the screen edge once the bar is gone"
+        );
     }
 
     #[test]
     fn beside_a_side_bar_it_hangs_from_the_screen_frame() {
         let mut cfg = ShellConfig::default();
-        cfg.bar.position = BarPosition::Left;
-        cfg.bar.screen_frame = true;
+        cfg.bar_mut().position = BarPosition::Left;
+        cfg.bar_mut().screen_frame = true;
         let m = Metrics::of(&cfg, 1.0);
         assert!(m.screen_frame > 0.0);
         let d = solve(&inputs(ToastPosition::TopRight, m)).unwrap();
@@ -310,7 +395,7 @@ mod tests {
         let left = solve(&inputs(ToastPosition::TopLeft, m)).unwrap();
         assert_eq!(left.margin, (m.flare * 2.0 + FLARE_CLEARANCE).max(MIN));
         // Without a frame the edge is bare.
-        cfg.bar.screen_frame = false;
+        cfg.bar_mut().screen_frame = false;
         let bare = solve(&inputs(ToastPosition::TopRight, Metrics::of(&cfg, 1.0))).unwrap();
         assert_eq!(bare.line, 0.0);
     }
@@ -319,19 +404,37 @@ mod tests {
     fn side_fillets_push_the_drawer_clear() {
         let m = metrics(BarLayout::MinimalEdge, BarPosition::Top, false);
         let big = m.flare + 20.0;
-        let d = solve(&Inputs { side_fillets: (0.0, big), ..inputs(ToastPosition::TopRight, m) }).unwrap();
+        let d = solve(&Inputs {
+            side_fillets: (0.0, big),
+            ..inputs(ToastPosition::TopRight, m)
+        })
+        .unwrap();
         assert_eq!(d.margin, big + m.flare + FLARE_CLEARANCE);
-        let left = solve(&Inputs { side_fillets: (0.0, big), ..inputs(ToastPosition::TopLeft, m) }).unwrap();
-        assert!(left.margin < d.margin, "a fillet on the other side doesn't matter");
+        let left = solve(&Inputs {
+            side_fillets: (0.0, big),
+            ..inputs(ToastPosition::TopLeft, m)
+        })
+        .unwrap();
+        assert!(
+            left.margin < d.margin,
+            "a fillet on the other side doesn't matter"
+        );
     }
 
     #[test]
     fn the_stack_extent_grows_and_shrinks_with_presence() {
         let pad = 8.0;
         assert_eq!(extent([], pad), 0.0, "nothing: no drawer");
-        assert_eq!(extent([(0.0, 80.0, 0.0)], pad), 0.0, "arriving: starts closed");
+        assert_eq!(
+            extent([(0.0, 80.0, 0.0)], pad),
+            0.0,
+            "arriving: starts closed"
+        );
         assert_eq!(extent([(0.0, 80.0, 0.5)], pad), 40.0 + pad);
-        assert_eq!(extent([(0.0, 80.0, 1.0), (90.0, 60.0, 1.0)], pad), 150.0 + pad * 2.0);
+        assert_eq!(
+            extent([(0.0, 80.0, 1.0), (90.0, 60.0, 1.0)], pad),
+            150.0 + pad * 2.0
+        );
         // A spring overshoot never grows it past full.
         assert_eq!(extent([(0.0, 80.0, 1.2)], pad), 80.0 + pad * 2.0);
     }

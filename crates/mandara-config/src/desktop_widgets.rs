@@ -42,8 +42,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::widget_style::ranges as style;
 pub use crate::widget_kinds::*;
+use crate::widget_style::ranges as style;
 pub use crate::widget_style::{Chrome, PlateShape, ShadowKind};
 use crate::{ClockStyle, ShellConfig};
 
@@ -186,7 +186,12 @@ pub struct DesktopWidgetsConfig {
 
 impl Default for DesktopWidgetsConfig {
     fn default() -> Self {
-        Self { version: WIDGETS_VERSION, migrated: false, hidden: false, items: Vec::new() }
+        Self {
+            version: WIDGETS_VERSION,
+            migrated: false,
+            hidden: false,
+            items: Vec::new(),
+        }
     }
 }
 
@@ -204,7 +209,12 @@ pub struct DesktopWidget {
 
 impl Default for DesktopWidget {
     fn default() -> Self {
-        Self { id: String::new(), enabled: true, place: Placement::default(), kind: WidgetKind::Clock(ClockWidget::default()) }
+        Self {
+            id: String::new(),
+            enabled: true,
+            place: Placement::default(),
+            kind: WidgetKind::Clock(ClockWidget::default()),
+        }
     }
 }
 
@@ -234,14 +244,29 @@ pub struct Placement {
 
 impl Default for Placement {
     fn default() -> Self {
-        Self { displays: Vec::new(), anchor: Anchor::Center, x: 0.0, y: 0.0, scale: 1.0, opacity: 1.0, depth: Depth::Behind, rotation: 0.0, flip_x: false, flip_y: false }
+        Self {
+            displays: Vec::new(),
+            anchor: Anchor::Center,
+            x: 0.0,
+            y: 0.0,
+            scale: 1.0,
+            opacity: 1.0,
+            depth: Depth::Behind,
+            rotation: 0.0,
+            flip_x: false,
+            flip_y: false,
+        }
     }
 }
 
 impl Placement {
     /// Whether the widget shows on an output known by any of `names`.
     pub fn shows_on(&self, names: &[&str]) -> bool {
-        self.displays.is_empty() || self.displays.iter().any(|d| names.iter().any(|n| n.eq_ignore_ascii_case(d)))
+        self.displays.is_empty()
+            || self
+                .displays
+                .iter()
+                .any(|d| names.iter().any(|n| n.eq_ignore_ascii_case(d)))
     }
 
     pub fn scale(&self) -> f32 {
@@ -270,29 +295,52 @@ impl Placement {
     /// [`Self::origin`], kept inside the display less `safe` (the bar's
     /// exclusive zone, the screen frame): whatever the offsets, resolution
     /// or scale, the whole box stays visible and clear of the bar.
-    pub fn origin_in(&self, (out_w, out_h): (f32, f32), (w, h): (f32, f32), safe: Insets) -> (f32, f32) {
+    pub fn origin_in(
+        &self,
+        (out_w, out_h): (f32, f32),
+        (w, h): (f32, f32),
+        safe: Insets,
+    ) -> (f32, f32) {
         let (fx, fy) = self.anchor.fraction();
-        let (ox, oy) = (self.x.clamp(ranges::OFFSET.0, ranges::OFFSET.1) * out_w, self.y.clamp(ranges::OFFSET.0, ranges::OFFSET.1) * out_h);
+        let (ox, oy) = (
+            self.x.clamp(ranges::OFFSET.0, ranges::OFFSET.1) * out_w,
+            self.y.clamp(ranges::OFFSET.0, ranges::OFFSET.1) * out_h,
+        );
         let (x, y) = (fx * out_w + ox - fx * w, fy * out_h + oy - fy * h);
-        (fit(x, w, safe.left, out_w - safe.right), fit(y, h, safe.top, out_h - safe.bottom))
+        (
+            fit(x, w, safe.left, out_w - safe.right),
+            fit(y, h, safe.top, out_h - safe.bottom),
+        )
     }
 
     /// The offset that puts a `w × h` box's top-left at `(left, top)`
     /// (dragging on Studio's preview), keeping the anchor. The box is kept
     /// on the display, as [`Self::origin`] shows it.
-    pub fn offset_for(&self, (out_w, out_h): (f32, f32), (w, h): (f32, f32), (left, top): (f32, f32)) -> (f32, f32) {
+    pub fn offset_for(
+        &self,
+        (out_w, out_h): (f32, f32),
+        (w, h): (f32, f32),
+        (left, top): (f32, f32),
+    ) -> (f32, f32) {
         let (fx, fy) = self.anchor.fraction();
         let (left, top) = (fit(left, w, 0.0, out_w), fit(top, h, 0.0, out_h));
         let x = (left + fx * w - fx * out_w) / out_w.max(1.0);
         let y = (top + fy * h - fy * out_h) / out_h.max(1.0);
-        (x.clamp(ranges::OFFSET.0, ranges::OFFSET.1), y.clamp(ranges::OFFSET.0, ranges::OFFSET.1))
+        (
+            x.clamp(ranges::OFFSET.0, ranges::OFFSET.1),
+            y.clamp(ranges::OFFSET.0, ranges::OFFSET.1),
+        )
     }
 }
 
 /// Start of a `len` long span placed at `at`, moved inside `lo..hi`
 /// (centred on it when it can't fit).
 fn fit(at: f32, len: f32, lo: f32, hi: f32) -> f32 {
-    if len > hi - lo { lo + (hi - lo - len) / 2.0 } else { at.clamp(lo, hi - len) }
+    if len > hi - lo {
+        lo + (hi - lo - len) / 2.0
+    } else {
+        at.clamp(lo, hi - len)
+    }
 }
 
 /// Room kept free along each edge of a display (same units as its size).
@@ -306,7 +354,12 @@ pub struct Insets {
 
 impl Insets {
     pub fn scaled(self, k: f32) -> Self {
-        Self { top: self.top * k, right: self.right * k, bottom: self.bottom * k, left: self.left * k }
+        Self {
+            top: self.top * k,
+            right: self.right * k,
+            bottom: self.bottom * k,
+            left: self.left * k,
+        }
     }
 }
 
@@ -328,19 +381,46 @@ pub enum Anchor {
 
 /// Where a new widget goes when the centre is taken: the corners, then the
 /// edges' middles.
-pub const FREE_ANCHORS: [Anchor; 8] = [Anchor::TopLeft, Anchor::TopRight, Anchor::BottomLeft, Anchor::BottomRight, Anchor::Left, Anchor::Right, Anchor::Top, Anchor::Bottom];
+pub const FREE_ANCHORS: [Anchor; 8] = [
+    Anchor::TopLeft,
+    Anchor::TopRight,
+    Anchor::BottomLeft,
+    Anchor::BottomRight,
+    Anchor::Left,
+    Anchor::Right,
+    Anchor::Top,
+    Anchor::Bottom,
+];
 /// Inset from the screen edges for a widget placed on a free anchor
 /// (fractions of the output; the renderer's clamp keeps it clear of the bar).
 const FREE_INSET: f32 = 0.04;
 
 impl Anchor {
-    pub const ALL: [Anchor; 9] = [Self::TopLeft, Self::Top, Self::TopRight, Self::Left, Self::Center, Self::Right, Self::BottomLeft, Self::Bottom, Self::BottomRight];
+    pub const ALL: [Anchor; 9] = [
+        Self::TopLeft,
+        Self::Top,
+        Self::TopRight,
+        Self::Left,
+        Self::Center,
+        Self::Right,
+        Self::BottomLeft,
+        Self::Bottom,
+        Self::BottomRight,
+    ];
 
     /// Offsets ([`Placement::x`] / `y`) that pull a widget on this anchor
     /// [`FREE_INSET`] in from the edges it touches.
     pub fn inset(self) -> (f32, f32) {
         let (fx, fy) = self.fraction();
-        let toward = |f: f32| if f < 0.5 { FREE_INSET } else if f > 0.5 { -FREE_INSET } else { 0.0 };
+        let toward = |f: f32| {
+            if f < 0.5 {
+                FREE_INSET
+            } else if f > 0.5 {
+                -FREE_INSET
+            } else {
+                0.0
+            }
+        };
         (toward(fx), toward(fy))
     }
 
@@ -431,10 +511,10 @@ impl WidgetKind {
             WidgetKind::Countdown(_) => "countdown",
             WidgetKind::Progress(_) => "progress",
             WidgetKind::Todo(_) => "todo",
-                        WidgetKind::Note(_) => "note",
-                        WidgetKind::Pomodoro(_) => "pomodoro",
-                        WidgetKind::Quote(_) => "quote",
-                        WidgetKind::Notebook(_) => "notebook",
+            WidgetKind::Note(_) => "note",
+            WidgetKind::Pomodoro(_) => "pomodoro",
+            WidgetKind::Quote(_) => "quote",
+            WidgetKind::Notebook(_) => "notebook",
             WidgetKind::Date(_) => "date",
             WidgetKind::Sky(_) => "sky",
             WidgetKind::Profile(_) => "profile",
@@ -459,7 +539,7 @@ impl WidgetKind {
             WidgetKind::Currency(_) => "currency",
             WidgetKind::AiUsage(_) => "ai-usage",
             WidgetKind::Games(_) => "games",
-                        WidgetKind::Card(_) => "card",
+            WidgetKind::Card(_) => "card",
         }
     }
 
@@ -590,7 +670,12 @@ impl WidgetKind {
             WidgetKind::Currency(x) => Some(&x.locale),
             WidgetKind::AiUsage(x) => Some(&x.locale),
             WidgetKind::Games(x) => Some(&x.locale),
-            WidgetKind::Decoration(_) | WidgetKind::Visualizer(_) | WidgetKind::Bubbles(_) | WidgetKind::Photo(_) | WidgetKind::Sticker(_) | WidgetKind::Card(_) => None,
+            WidgetKind::Decoration(_)
+            | WidgetKind::Visualizer(_)
+            | WidgetKind::Bubbles(_)
+            | WidgetKind::Photo(_)
+            | WidgetKind::Sticker(_)
+            | WidgetKind::Card(_) => None,
         }
     }
 
@@ -628,7 +713,12 @@ impl WidgetKind {
             WidgetKind::Currency(x) => Some(&mut x.locale),
             WidgetKind::AiUsage(x) => Some(&mut x.locale),
             WidgetKind::Games(x) => Some(&mut x.locale),
-            WidgetKind::Decoration(_) | WidgetKind::Visualizer(_) | WidgetKind::Bubbles(_) | WidgetKind::Photo(_) | WidgetKind::Sticker(_) | WidgetKind::Card(_) => None,
+            WidgetKind::Decoration(_)
+            | WidgetKind::Visualizer(_)
+            | WidgetKind::Bubbles(_)
+            | WidgetKind::Photo(_)
+            | WidgetKind::Sticker(_)
+            | WidgetKind::Card(_) => None,
         }
     }
 
@@ -643,13 +733,32 @@ impl WidgetKind {
             WidgetKind::Weather(_) => plugin_ids::WEATHER,
             WidgetKind::WorldClock(_) => plugin_ids::WORLD_CLOCK,
             WidgetKind::Countdown(_) => plugin_ids::COUNTDOWN,
-            WidgetKind::Todo(_) | WidgetKind::Note(_) | WidgetKind::Pomodoro(_) | WidgetKind::Quote(_) | WidgetKind::Notebook(_) => plugin_ids::PRODUCTIVITY,
+            WidgetKind::Todo(_)
+            | WidgetKind::Note(_)
+            | WidgetKind::Pomodoro(_)
+            | WidgetKind::Quote(_)
+            | WidgetKind::Notebook(_) => plugin_ids::PRODUCTIVITY,
             WidgetKind::Date(_) => plugin_ids::CALENDAR,
             WidgetKind::Sky(_) => plugin_ids::SKY,
-            WidgetKind::Profile(_) | WidgetKind::Shortcuts(_) | WidgetKind::Toggles(_) | WidgetKind::Sliders(_) | WidgetKind::Palette(_) => plugin_ids::IDENTITY,
-            WidgetKind::Pet(_) | WidgetKind::Bubbles(_) | WidgetKind::Photo(_) | WidgetKind::Sticker(_) => plugin_ids::FUN,
+            WidgetKind::Profile(_)
+            | WidgetKind::Shortcuts(_)
+            | WidgetKind::Toggles(_)
+            | WidgetKind::Sliders(_)
+            | WidgetKind::Palette(_) => plugin_ids::IDENTITY,
+            WidgetKind::Pet(_)
+            | WidgetKind::Bubbles(_)
+            | WidgetKind::Photo(_)
+            | WidgetKind::Sticker(_) => plugin_ids::FUN,
             WidgetKind::Media(_) => plugin_ids::NOW_PLAYING,
-            WidgetKind::Fetch(_) | WidgetKind::ScreenTime(_) | WidgetKind::Prayer(_) | WidgetKind::Search(_) | WidgetKind::Glance(_) | WidgetKind::Github(_) | WidgetKind::Currency(_) | WidgetKind::AiUsage(_) | WidgetKind::Games(_) => plugin_ids::INFO,
+            WidgetKind::Fetch(_)
+            | WidgetKind::ScreenTime(_)
+            | WidgetKind::Prayer(_)
+            | WidgetKind::Search(_)
+            | WidgetKind::Glance(_)
+            | WidgetKind::Github(_)
+            | WidgetKind::Currency(_)
+            | WidgetKind::AiUsage(_)
+            | WidgetKind::Games(_) => plugin_ids::INFO,
             WidgetKind::Jannah(_) => plugin_ids::JANNAH,
             WidgetKind::Hadith(_) => plugin_ids::HADITH,
             WidgetKind::Quran(_) => plugin_ids::QURAN,
@@ -683,7 +792,22 @@ pub mod plugin_ids {
     /// The Qur'an plugin's own widgets (not in [`ALL`] either).
     pub const QURAN: &str = "quran";
     /// Every one of them.
-    pub const ALL: [&str; 14] = [CLOCKS, MONITOR, DECORATIONS, VISUALIZERS, NOW_PLAYING, CALENDAR, WEATHER, WORLD_CLOCK, COUNTDOWN, PRODUCTIVITY, SKY, IDENTITY, FUN, INFO];
+    pub const ALL: [&str; 14] = [
+        CLOCKS,
+        MONITOR,
+        DECORATIONS,
+        VISUALIZERS,
+        NOW_PLAYING,
+        CALENDAR,
+        WEATHER,
+        WORLD_CLOCK,
+        COUNTDOWN,
+        PRODUCTIVITY,
+        SKY,
+        IDENTITY,
+        FUN,
+        INFO,
+    ];
 }
 
 /// The current weather, painted (needs the weather plugin and a location).
@@ -755,7 +879,8 @@ impl Default for WeatherWidget {
 
 impl WeatherWidget {
     pub fn days(&self) -> u32 {
-        self.days.clamp(ranges::WEATHER_DAYS.0, ranges::WEATHER_DAYS.1)
+        self.days
+            .clamp(ranges::WEATHER_DAYS.0, ranges::WEATHER_DAYS.1)
     }
 }
 
@@ -776,7 +901,13 @@ pub struct WorldClockWidget {
 
 impl Default for WorldClockWidget {
     fn default() -> Self {
-        Self { cities: Vec::new(), offsets: true, horizontal: false, look: Look::default(), locale: TextOptions::default() }
+        Self {
+            cities: Vec::new(),
+            offsets: true,
+            horizontal: false,
+            look: Look::default(),
+            locale: TextOptions::default(),
+        }
     }
 }
 
@@ -799,7 +930,14 @@ pub struct CountdownWidget {
 
 impl Default for CountdownWidget {
     fn default() -> Self {
-        Self { title: String::new(), date: String::new(), show_date: true, count_up: true, look: Look::default(), locale: TextOptions::default() }
+        Self {
+            title: String::new(),
+            date: String::new(),
+            show_date: true,
+            count_up: true,
+            look: Look::default(),
+            locale: TextOptions::default(),
+        }
     }
 }
 
@@ -895,7 +1033,12 @@ pub enum Calendar {
 }
 
 impl Calendar {
-    pub const ALL: [Calendar; 4] = [Calendar::Gregorian, Calendar::Hijri, Calendar::Both, Calendar::None];
+    pub const ALL: [Calendar; 4] = [
+        Calendar::Gregorian,
+        Calendar::Hijri,
+        Calendar::Both,
+        Calendar::None,
+    ];
 
     pub fn gregorian(self) -> bool {
         matches!(self, Calendar::Gregorian | Calendar::Both)
@@ -1058,19 +1201,23 @@ impl Default for Look {
 
 impl Look {
     pub fn effect_strength(&self) -> f32 {
-        self.effect_strength.clamp(ranges::EFFECT_STRENGTH.0, ranges::EFFECT_STRENGTH.1)
+        self.effect_strength
+            .clamp(ranges::EFFECT_STRENGTH.0, ranges::EFFECT_STRENGTH.1)
     }
 
     pub fn plate_opacity(&self) -> f32 {
-        self.plate_opacity.clamp(ranges::PLATE_OPACITY.0, ranges::PLATE_OPACITY.1)
+        self.plate_opacity
+            .clamp(ranges::PLATE_OPACITY.0, ranges::PLATE_OPACITY.1)
     }
 
     pub fn plate_radius(&self) -> f32 {
-        self.plate_radius.clamp(ranges::PLATE_RADIUS_PX.0, ranges::PLATE_RADIUS_PX.1)
+        self.plate_radius
+            .clamp(ranges::PLATE_RADIUS_PX.0, ranges::PLATE_RADIUS_PX.1)
     }
 
     pub fn plate_padding(&self) -> f32 {
-        self.plate_padding.clamp(ranges::PLATE_PADDING_PX.0, ranges::PLATE_PADDING_PX.1)
+        self.plate_padding
+            .clamp(ranges::PLATE_PADDING_PX.0, ranges::PLATE_PADDING_PX.1)
     }
 
     pub fn outline_width(&self) -> f32 {
@@ -1078,7 +1225,10 @@ impl Look {
     }
 
     pub fn shadow_offset(&self) -> (f32, f32) {
-        (style::SHADOW_OFFSET_PX.clamp(self.shadow_x, style::SHADOW_X_DEFAULT_PX), style::SHADOW_OFFSET_PX.clamp(self.shadow_y, style::SHADOW_Y_DEFAULT_PX))
+        (
+            style::SHADOW_OFFSET_PX.clamp(self.shadow_x, style::SHADOW_X_DEFAULT_PX),
+            style::SHADOW_OFFSET_PX.clamp(self.shadow_y, style::SHADOW_Y_DEFAULT_PX),
+        )
     }
 
     pub fn shadow_blur(&self) -> f32 {
@@ -1134,7 +1284,12 @@ pub struct TextOptions {
 
 impl Default for TextOptions {
     fn default() -> Self {
-        Self { numerals: Numerals::Auto, calendar: Calendar::Gregorian, language: String::new(), hijri_in_arabic: true }
+        Self {
+            numerals: Numerals::Auto,
+            calendar: Calendar::Gregorian,
+            language: String::new(),
+            hijri_in_arabic: true,
+        }
     }
 }
 
@@ -1359,7 +1514,10 @@ impl ClockWidget {
     /// A new clock with `face`: the depth faces keep their Gregorian ·
     /// Hijri date pill.
     pub fn with_face(face: ClockFace) -> Self {
-        let mut c = Self { face, ..Self::default() };
+        let mut c = Self {
+            face,
+            ..Self::default()
+        };
         if face.depth_style().is_some() {
             c.locale.calendar = Calendar::Both;
         }
@@ -1462,7 +1620,8 @@ impl Default for AnalogOptions {
 
 impl AnalogOptions {
     pub fn hand_width(&self) -> f32 {
-        self.hand_width.clamp(ranges::HAND_WIDTH_PX.0, ranges::HAND_WIDTH_PX.1)
+        self.hand_width
+            .clamp(ranges::HAND_WIDTH_PX.0, ranges::HAND_WIDTH_PX.1)
     }
 }
 
@@ -1548,7 +1707,14 @@ pub struct TemplateLine {
 
 impl Default for TemplateLine {
     fn default() -> Self {
-        Self { text: String::new(), size: ranges::TEMPLATE_SIZE_DEFAULT_PX, weight: ranges::WEIGHT_DEFAULT, opacity: 1.0, accent: false, caps: false }
+        Self {
+            text: String::new(),
+            size: ranges::TEMPLATE_SIZE_DEFAULT_PX,
+            weight: ranges::WEIGHT_DEFAULT,
+            opacity: 1.0,
+            accent: false,
+            caps: false,
+        }
     }
 }
 
@@ -1556,14 +1722,33 @@ impl TemplateLine {
     /// The lines a new template clock starts with.
     pub fn defaults() -> Vec<TemplateLine> {
         vec![
-            TemplateLine { text: "{weekday}".into(), size: 30.0, weight: 300, opacity: 0.8, caps: true, ..Default::default() },
-            TemplateLine { text: "{day} {month}".into(), size: 22.0, weight: 500, accent: true, ..Default::default() },
-            TemplateLine { text: "{time}".into(), size: 120.0, weight: 200, ..Default::default() },
+            TemplateLine {
+                text: "{weekday}".into(),
+                size: 30.0,
+                weight: 300,
+                opacity: 0.8,
+                caps: true,
+                ..Default::default()
+            },
+            TemplateLine {
+                text: "{day} {month}".into(),
+                size: 22.0,
+                weight: 500,
+                accent: true,
+                ..Default::default()
+            },
+            TemplateLine {
+                text: "{time}".into(),
+                size: 120.0,
+                weight: 200,
+                ..Default::default()
+            },
         ]
     }
 
     pub fn size(&self) -> f32 {
-        self.size.clamp(ranges::TEXT_SIZE_PX.0, ranges::TEXT_SIZE_PX.1)
+        self.size
+            .clamp(ranges::TEXT_SIZE_PX.0, ranges::TEXT_SIZE_PX.1)
     }
     pub fn weight(&self) -> u16 {
         self.weight.clamp(ranges::WEIGHT.0, ranges::WEIGHT.1)
@@ -1616,13 +1801,23 @@ pub struct ProgressWidget {
 
 impl Default for ProgressWidget {
     fn default() -> Self {
-        Self { period: Period::Day, style: ProgressStyle::Ring, label: true, thickness: ranges::PROGRESS_THICKNESS_DEFAULT_PX, look: Look::default(), locale: TextOptions::default() }
+        Self {
+            period: Period::Day,
+            style: ProgressStyle::Ring,
+            label: true,
+            thickness: ranges::PROGRESS_THICKNESS_DEFAULT_PX,
+            look: Look::default(),
+            locale: TextOptions::default(),
+        }
     }
 }
 
 impl ProgressWidget {
     pub fn thickness(&self) -> f32 {
-        self.thickness.clamp(ranges::PROGRESS_THICKNESS_PX.0, ranges::PROGRESS_THICKNESS_PX.1)
+        self.thickness.clamp(
+            ranges::PROGRESS_THICKNESS_PX.0,
+            ranges::PROGRESS_THICKNESS_PX.1,
+        )
     }
 }
 
@@ -1699,7 +1894,10 @@ impl MonitorRow {
 
     /// A reading of the GPU (locked where no GPU reports it).
     pub fn is_gpu(self) -> bool {
-        matches!(self, Self::Gpu | Self::Vram | Self::GpuPower | Self::GpuTemp)
+        matches!(
+            self,
+            Self::Gpu | Self::Vram | Self::GpuPower | Self::GpuTemp
+        )
     }
 
     /// Switches `self` in `rows` on or off, keeping the display order.
@@ -1778,14 +1976,16 @@ impl Default for MonitorWidget {
 
 impl MonitorWidget {
     pub fn ring_width(&self) -> f32 {
-        self.ring_width.clamp(ranges::RING_WIDTH_PX.0, ranges::RING_WIDTH_PX.1)
+        self.ring_width
+            .clamp(ranges::RING_WIDTH_PX.0, ranges::RING_WIDTH_PX.1)
     }
     pub fn segments(&self) -> u32 {
         self.segments.clamp(ranges::SEGMENTS.0, ranges::SEGMENTS.1)
     }
 
     pub fn interval_s(&self) -> u32 {
-        self.interval_s.clamp(ranges::MONITOR_INTERVAL_S.0, ranges::MONITOR_INTERVAL_S.1)
+        self.interval_s
+            .clamp(ranges::MONITOR_INTERVAL_S.0, ranges::MONITOR_INTERVAL_S.1)
     }
 }
 
@@ -1888,7 +2088,10 @@ impl Sideways {
         match self {
             Sideways::Clockwise => true,
             Sideways::CounterClockwise => false,
-            Sideways::Auto => place.anchor.fraction().0 + place.x.clamp(ranges::OFFSET.0, ranges::OFFSET.1) >= HALF,
+            Sideways::Auto => {
+                place.anchor.fraction().0 + place.x.clamp(ranges::OFFSET.0, ranges::OFFSET.1)
+                    >= HALF
+            }
         }
     }
 }
@@ -1949,18 +2152,23 @@ impl Default for PlaneVisualizer {
             gap: ranges::VISUALIZER_GAP_DEFAULT,
             fps: ranges::VISUALIZER_FPS_DEFAULT,
             silence_s: ranges::VISUALIZER_SILENCE_DEFAULT_S,
-            look: Look { tone: Tone::Accent, ..Look::default() },
+            look: Look {
+                tone: Tone::Accent,
+                ..Look::default()
+            },
         }
     }
 }
 
 impl PlaneVisualizer {
     pub fn fps(&self) -> u32 {
-        self.fps.clamp(ranges::VISUALIZER_FPS.0, ranges::VISUALIZER_FPS.1)
+        self.fps
+            .clamp(ranges::VISUALIZER_FPS.0, ranges::VISUALIZER_FPS.1)
     }
 
     pub fn bars(&self) -> u32 {
-        self.bars.clamp(ranges::VISUALIZER_BARS.0, ranges::VISUALIZER_BARS.1)
+        self.bars
+            .clamp(ranges::VISUALIZER_BARS.0, ranges::VISUALIZER_BARS.1)
     }
 }
 
@@ -1970,7 +2178,17 @@ impl DesktopWidgetsConfig {
     /// A new id for a widget of `kind` (`clock-3`): one more than the
     /// largest number in use.
     pub fn next_id(&self, kind: &str) -> String {
-        let n = self.items.iter().filter_map(|w| w.id.strip_prefix(kind)?.strip_prefix('-')?.parse::<u32>().ok()).max().unwrap_or(0);
+        let n = self
+            .items
+            .iter()
+            .filter_map(|w| {
+                w.id.strip_prefix(kind)?
+                    .strip_prefix('-')?
+                    .parse::<u32>()
+                    .ok()
+            })
+            .max()
+            .unwrap_or(0);
         format!("{kind}-{}", n + 1)
     }
 
@@ -1994,10 +2212,16 @@ impl DesktopWidgetsConfig {
     /// rather than on top of it. Moving it behind is one switch away.
     pub fn add_new(&mut self, mut widget: DesktopWidget) -> Option<String> {
         widget.place.depth = Depth::Front;
-        let centred = widget.place.anchor == Anchor::Center && widget.place.x == 0.0 && widget.place.y == 0.0;
+        let centred =
+            widget.place.anchor == Anchor::Center && widget.place.x == 0.0 && widget.place.y == 0.0;
         let card = matches!(widget.kind, WidgetKind::Card(_));
         if centred && !card {
-            let taken: Vec<Anchor> = self.items.iter().filter(|w| w.enabled && !matches!(w.kind, WidgetKind::Card(_))).map(|w| w.place.anchor).collect();
+            let taken: Vec<Anchor> = self
+                .items
+                .iter()
+                .filter(|w| w.enabled && !matches!(w.kind, WidgetKind::Card(_)))
+                .map(|w| w.place.anchor)
+                .collect();
             if taken.contains(&Anchor::Center)
                 && let Some(free) = FREE_ANCHORS.into_iter().find(|a| !taken.contains(a))
             {
@@ -2011,7 +2235,12 @@ impl DesktopWidgetsConfig {
     /// Ids of widgets that repeat an earlier one exactly (same kind and
     /// settings), in list order: what "Remove duplicates" takes away.
     pub fn duplicates(&self) -> Vec<String> {
-        self.items.iter().enumerate().filter(|(i, w)| self.items[..*i].iter().any(|e| e.kind == w.kind)).map(|(_, w)| w.id.clone()).collect()
+        self.items
+            .iter()
+            .enumerate()
+            .filter(|(i, w)| self.items[..*i].iter().any(|e| e.kind == w.kind))
+            .map(|(_, w)| w.id.clone())
+            .collect()
     }
 
     /// Removes every widget that repeats an earlier one exactly; returns
@@ -2039,18 +2268,22 @@ impl DesktopWidgetsConfig {
     /// [`ranges::MAX_WIDGETS`]. The depth clock faces are excluded (they
     /// have their own planes, see [`Self::depth_clock`]).
     pub fn painted(&self) -> impl Iterator<Item = &DesktopWidget> {
-        self.items
-            .iter()
-            .take(ranges::MAX_WIDGETS)
-            .filter(|w| w.enabled && w.kind.on_wallpaper_plane() && !matches!(&w.kind, WidgetKind::Clock(c) if c.face.depth_style().is_some()))
+        self.items.iter().take(ranges::MAX_WIDGETS).filter(|w| {
+            w.enabled
+                && w.kind.on_wallpaper_plane()
+                && !matches!(&w.kind, WidgetKind::Clock(c) if c.face.depth_style().is_some())
+        })
     }
 
     /// The depth clock: the first enabled clock with a depth face.
     pub fn depth_clock(&self) -> Option<(&DesktopWidget, &ClockWidget)> {
-        self.items.iter().filter(|w| w.enabled).find_map(|w| match &w.kind {
-            WidgetKind::Clock(c) if c.face.depth_style().is_some() => Some((w, c)),
-            _ => None,
-        })
+        self.items
+            .iter()
+            .filter(|w| w.enabled)
+            .find_map(|w| match &w.kind {
+                WidgetKind::Clock(c) if c.face.depth_style().is_some() => Some((w, c)),
+                _ => None,
+            })
     }
 
     /// Repairs hand edits: unique, non-empty ids.
@@ -2097,25 +2330,87 @@ pub const POEM_PLACEHOLDER: &str = "ここに\nあなたの\n詩を";
 pub const ALEXANDRIA_LINE: &str = "الإسكندرية · المندرة";
 
 impl Preset {
-    pub const ALL: [Preset; 3] = [Preset::AlexandriaLine, Preset::VerticalPoem, Preset::Geometric];
+    pub const ALL: [Preset; 3] = [
+        Preset::AlexandriaLine,
+        Preset::VerticalPoem,
+        Preset::Geometric,
+    ];
 
     /// The widgets the preset adds (ids are given by [`DesktopWidgetsConfig::add`]).
     pub fn widgets(self) -> Vec<DesktopWidget> {
-        let place = |anchor: Anchor, x: f32, y: f32, opacity: f32| Placement { anchor, x, y, opacity, ..Placement::default() };
-        let deco = |d: Decoration, place: Placement| DesktopWidget { place, kind: WidgetKind::Decoration(d), ..DesktopWidget::default() };
+        let place = |anchor: Anchor, x: f32, y: f32, opacity: f32| Placement {
+            anchor,
+            x,
+            y,
+            opacity,
+            ..Placement::default()
+        };
+        let deco = |d: Decoration, place: Placement| DesktopWidget {
+            place,
+            kind: WidgetKind::Decoration(d),
+            ..DesktopWidget::default()
+        };
         match self {
             Preset::AlexandriaLine => vec![deco(
-                Decoration { text: ALEXANDRIA_LINE.into(), size: 76.0, weight: 700, look: Look { font: FontRole::Arabic, effect: Effect::Shadow, ..Look::default() }, ..Decoration::default() },
+                Decoration {
+                    text: ALEXANDRIA_LINE.into(),
+                    size: 76.0,
+                    weight: 700,
+                    look: Look {
+                        font: FontRole::Arabic,
+                        effect: Effect::Shadow,
+                        ..Look::default()
+                    },
+                    ..Decoration::default()
+                },
                 place(Anchor::Bottom, 0.0, -0.1, 0.92),
             )],
             Preset::VerticalPoem => vec![deco(
-                Decoration { text: POEM_PLACEHOLDER.into(), vertical: true, size: 58.0, weight: 500, look: Look { tone: Tone::Accent, ..Look::default() }, ..Decoration::default() },
+                Decoration {
+                    text: POEM_PLACEHOLDER.into(),
+                    vertical: true,
+                    size: 58.0,
+                    weight: 500,
+                    look: Look {
+                        tone: Tone::Accent,
+                        ..Look::default()
+                    },
+                    ..Decoration::default()
+                },
                 place(Anchor::Right, -0.08, 0.0, 0.85),
             )],
             Preset::Geometric => vec![
-                deco(Decoration { shape: DecorShape::Disc, width: 380.0, look: Look { tone: Tone::Accent, ..Look::default() }, ..Decoration::default() }, place(Anchor::TopRight, -0.12, 0.1, 0.32)),
-                deco(Decoration { shape: DecorShape::Rule, width: 520.0, stroke: 1.5, ..Decoration::default() }, place(Anchor::Right, -0.06, 0.12, 0.6)),
-                deco(Decoration { shape: DecorShape::Stripes, width: 200.0, height: 110.0, count: 6, ..Decoration::default() }, place(Anchor::BottomRight, -0.08, -0.12, 0.45)),
+                deco(
+                    Decoration {
+                        shape: DecorShape::Disc,
+                        width: 380.0,
+                        look: Look {
+                            tone: Tone::Accent,
+                            ..Look::default()
+                        },
+                        ..Decoration::default()
+                    },
+                    place(Anchor::TopRight, -0.12, 0.1, 0.32),
+                ),
+                deco(
+                    Decoration {
+                        shape: DecorShape::Rule,
+                        width: 520.0,
+                        stroke: 1.5,
+                        ..Decoration::default()
+                    },
+                    place(Anchor::Right, -0.06, 0.12, 0.6),
+                ),
+                deco(
+                    Decoration {
+                        shape: DecorShape::Stripes,
+                        width: 200.0,
+                        height: 110.0,
+                        count: 6,
+                        ..Decoration::default()
+                    },
+                    place(Anchor::BottomRight, -0.08, -0.12, 0.45),
+                ),
             ],
         }
     }
@@ -2154,7 +2449,10 @@ pub fn migrate_depth_clock(cfg: &mut ShellConfig) -> bool {
             weather: wp.show_weather,
             audio_ring: wp.audio_ring,
             // As the old clock showed it: its own digits.
-            locale: TextOptions { numerals: legacy_numerals(ClockFace::from_depth_style(wp.clock_style), false), ..ClockWidget::with_face(ClockFace::from_depth_style(wp.clock_style)).locale },
+            locale: TextOptions {
+                numerals: legacy_numerals(ClockFace::from_depth_style(wp.clock_style), false),
+                ..ClockWidget::with_face(ClockFace::from_depth_style(wp.clock_style)).locale
+            },
             ..ClockWidget::with_face(ClockFace::from_depth_style(wp.clock_style))
         }),
     };
@@ -2168,7 +2466,11 @@ pub fn migrate_depth_clock(cfg: &mut ShellConfig) -> bool {
 /// on the Arabic depth face or when asked for, else Western, whatever the
 /// language.
 pub fn legacy_numerals(face: ClockFace, eastern: bool) -> Numerals {
-    if eastern || face == ClockFace::Arabic { Numerals::EasternArabic } else { Numerals::Western }
+    if eastern || face == ClockFace::Arabic {
+        Numerals::EasternArabic
+    } else {
+        Numerals::Western
+    }
 }
 
 /// Brings a list written before [`WIDGETS_VERSION`] 1 forward so it shows
@@ -2209,9 +2511,21 @@ pub fn upgrade(w: &mut DesktopWidgetsConfig) -> bool {
 /// changed.
 pub fn migrate(cfg: &mut ShellConfig) -> bool {
     let moved = migrate_depth_clock(cfg);
-    let before = cfg.desktop.widgets.items.iter().map(|w| w.id.clone()).collect::<Vec<_>>();
+    let before = cfg
+        .desktop
+        .widgets
+        .items
+        .iter()
+        .map(|w| w.id.clone())
+        .collect::<Vec<_>>();
     cfg.desktop.widgets.normalize();
-    let renamed = cfg.desktop.widgets.items.iter().map(|w| &w.id).ne(before.iter());
+    let renamed = cfg
+        .desktop
+        .widgets
+        .items
+        .iter()
+        .map(|w| &w.id)
+        .ne(before.iter());
     sync_depth_clock(cfg) | moved | renamed
 }
 
@@ -2254,30 +2568,86 @@ mod tests {
     #[test]
     fn widgets_round_trip_through_toml() {
         let mut cfg = DesktopWidgetsConfig::default();
-        cfg.add(DesktopWidget { kind: WidgetKind::Clock(ClockWidget { face: ClockFace::DayBlock, ..Default::default() }), ..Default::default() });
-        cfg.add(DesktopWidget { kind: WidgetKind::Monitor(MonitorWidget::default()), place: Placement { anchor: Anchor::TopRight, x: -0.02, ..Default::default() }, ..Default::default() });
-        cfg.add(DesktopWidget { kind: WidgetKind::Decoration(Decoration { text: "المندرة".into(), vertical: true, ..Default::default() }), ..Default::default() });
-        cfg.add(DesktopWidget { kind: WidgetKind::Visualizer(PlaneVisualizer { angle: -30.0, ..Default::default() }), ..Default::default() });
-        cfg.add(DesktopWidget { kind: WidgetKind::Card(CardWidget { card: "media".into(), ..Default::default() }), ..Default::default() });
+        cfg.add(DesktopWidget {
+            kind: WidgetKind::Clock(ClockWidget {
+                face: ClockFace::DayBlock,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        cfg.add(DesktopWidget {
+            kind: WidgetKind::Monitor(MonitorWidget::default()),
+            place: Placement {
+                anchor: Anchor::TopRight,
+                x: -0.02,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        cfg.add(DesktopWidget {
+            kind: WidgetKind::Decoration(Decoration {
+                text: "المندرة".into(),
+                vertical: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        cfg.add(DesktopWidget {
+            kind: WidgetKind::Visualizer(PlaneVisualizer {
+                angle: -30.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        cfg.add(DesktopWidget {
+            kind: WidgetKind::Card(CardWidget {
+                card: "media".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
         let text = toml::to_string(&cfg).unwrap();
-        assert!(text.contains("kind = \"day-block\"") || text.contains("face = \"day-block\""), "{text}");
+        assert!(
+            text.contains("kind = \"day-block\"") || text.contains("face = \"day-block\""),
+            "{text}"
+        );
         let back: DesktopWidgetsConfig = toml::from_str(&text).unwrap();
         assert_eq!(back, cfg);
-        assert_eq!(cfg.items.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["clock-1", "monitor-1", "decoration-1", "visualizer-1", "card-1"]);
+        assert_eq!(
+            cfg.items.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
+            [
+                "clock-1",
+                "monitor-1",
+                "decoration-1",
+                "visualizer-1",
+                "card-1"
+            ]
+        );
     }
 
     #[test]
     fn hand_written_widgets_fill_in_defaults() {
         let w: DesktopWidgetsConfig = toml::from_str("[[items]]\nkind = \"clock\"\nface = \"ring\"\n[items.place]\nanchor = \"bottom-left\"\n\n[[items]]\nkind = \"monitor\"\nrows = [\"cpu\", \"disk\"]\n").unwrap();
-        let WidgetKind::Clock(c) = &w.items[0].kind else { panic!() };
+        let WidgetKind::Clock(c) = &w.items[0].kind else {
+            panic!()
+        };
         assert_eq!(c.face, ClockFace::Ring);
-        assert!(w.items[0].enabled && w.items[0].place.anchor == Anchor::BottomLeft && w.items[0].place.scale == 1.0);
-        let WidgetKind::Monitor(m) = &w.items[1].kind else { panic!() };
+        assert!(
+            w.items[0].enabled
+                && w.items[0].place.anchor == Anchor::BottomLeft
+                && w.items[0].place.scale == 1.0
+        );
+        let WidgetKind::Monitor(m) = &w.items[1].kind else {
+            panic!()
+        };
         assert_eq!(m.rows, [MonitorRow::Cpu, MonitorRow::Disk]);
         assert_eq!(m.interval_s(), ranges::MONITOR_INTERVAL_DEFAULT_S);
         let mut w = w;
         w.normalize();
-        assert_eq!((w.items[0].id.as_str(), w.items[1].id.as_str()), ("clock-1", "monitor-2"));
+        assert_eq!(
+            (w.items[0].id.as_str(), w.items[1].id.as_str()),
+            ("clock-1", "monitor-2")
+        );
     }
 
     #[test]
@@ -2285,25 +2655,72 @@ mod tests {
         // A monitor saved before VRAM and swap existed shows what it did.
         let m = MonitorWidget::default();
         assert_eq!(m.rows, MonitorRow::DEFAULT);
-        assert!(!m.rows.contains(&MonitorRow::Vram) && !m.rows.contains(&MonitorRow::Swap), "the new readings are opt-in");
-        assert!([MonitorRow::Cpu, MonitorRow::Memory, MonitorRow::Gpu, MonitorRow::GpuTemp, MonitorRow::GpuPower, MonitorRow::CpuTemp, MonitorRow::Disk, MonitorRow::Download, MonitorRow::Upload, MonitorRow::Battery].iter().all(|r| m.rows.contains(r)));
-        assert!(MonitorRow::DEFAULT.iter().all(|r| MonitorRow::ALL.contains(r)));
+        assert!(
+            !m.rows.contains(&MonitorRow::Vram) && !m.rows.contains(&MonitorRow::Swap),
+            "the new readings are opt-in"
+        );
+        assert!(
+            [
+                MonitorRow::Cpu,
+                MonitorRow::Memory,
+                MonitorRow::Gpu,
+                MonitorRow::GpuTemp,
+                MonitorRow::GpuPower,
+                MonitorRow::CpuTemp,
+                MonitorRow::Disk,
+                MonitorRow::Download,
+                MonitorRow::Upload,
+                MonitorRow::Battery
+            ]
+            .iter()
+            .all(|r| m.rows.contains(r))
+        );
+        assert!(
+            MonitorRow::DEFAULT
+                .iter()
+                .all(|r| MonitorRow::ALL.contains(r))
+        );
         let old: MonitorWidget = toml::from_str("style = \"gauges\"\n").unwrap();
-        assert_eq!(old.rows, MonitorRow::DEFAULT, "no rows key: the old defaults");
+        assert_eq!(
+            old.rows,
+            MonitorRow::DEFAULT,
+            "no rows key: the old defaults"
+        );
         let listed: MonitorWidget = toml::from_str("rows = [\"cpu\", \"gpu-temp\"]\n").unwrap();
-        assert_eq!(listed.rows, [MonitorRow::Cpu, MonitorRow::GpuTemp], "an old list loads unchanged");
+        assert_eq!(
+            listed.rows,
+            [MonitorRow::Cpu, MonitorRow::GpuTemp],
+            "an old list loads unchanged"
+        );
         // Every option survives a save and load.
-        let all = MonitorWidget { rows: MonitorRow::ALL.to_vec(), ..MonitorWidget::default() };
+        let all = MonitorWidget {
+            rows: MonitorRow::ALL.to_vec(),
+            ..MonitorWidget::default()
+        };
         let text = toml::to_string(&all).unwrap();
         assert!(text.contains("\"vram\"") && text.contains("\"swap\""));
         assert_eq!(toml::from_str::<MonitorWidget>(&text).unwrap(), all);
-        let one = MonitorWidget { rows: vec![MonitorRow::Vram], ..MonitorWidget::default() };
-        assert_eq!(toml::from_str::<MonitorWidget>(&toml::to_string(&one).unwrap()).unwrap(), one);
+        let one = MonitorWidget {
+            rows: vec![MonitorRow::Vram],
+            ..MonitorWidget::default()
+        };
+        assert_eq!(
+            toml::from_str::<MonitorWidget>(&toml::to_string(&one).unwrap()).unwrap(),
+            one
+        );
         // Toggling keeps the display order.
         let mut rows = vec![MonitorRow::Cpu, MonitorRow::Disk];
         MonitorRow::Vram.toggle_in(&mut rows);
         MonitorRow::Swap.toggle_in(&mut rows);
-        assert_eq!(rows, [MonitorRow::Cpu, MonitorRow::Vram, MonitorRow::Swap, MonitorRow::Disk]);
+        assert_eq!(
+            rows,
+            [
+                MonitorRow::Cpu,
+                MonitorRow::Vram,
+                MonitorRow::Swap,
+                MonitorRow::Disk
+            ]
+        );
         MonitorRow::Cpu.toggle_in(&mut rows);
         assert_eq!(rows, [MonitorRow::Vram, MonitorRow::Swap, MonitorRow::Disk]);
         assert_eq!(MonitorRow::ALL.iter().filter(|r| r.is_gpu()).count(), 4);
@@ -2319,10 +2736,16 @@ mod tests {
         let first = &cfg.desktop.widgets.items[0];
         assert_eq!(first.id, DEPTH_CLOCK_ID);
         assert!(first.enabled);
-        let WidgetKind::Clock(c) = &first.kind else { panic!() };
+        let WidgetKind::Clock(c) = &first.kind else {
+            panic!()
+        };
         assert_eq!(c.face, ClockFace::Classic);
         assert!(c.date && !c.weather && c.audio_ring);
-        assert!((first.place.x + 0.25).abs() < 1e-6 && (first.place.y - 0.2).abs() < 1e-6 && first.place.scale == 1.5);
+        assert!(
+            (first.place.x + 0.25).abs() < 1e-6
+                && (first.place.y - 0.2).abs() < 1e-6
+                && first.place.scale == 1.5
+        );
         // The widget is the source now: edits flow back to the old keys.
         let (x, y) = first.place.origin((100.0, 100.0), (0.0, 0.0));
         assert!((x - 25.0).abs() < 1e-4 && (y - 70.0).abs() < 1e-4);
@@ -2338,90 +2761,184 @@ mod tests {
         assert_eq!(off.desktop.widgets.items.len(), 1);
         assert!(!off.desktop.widgets.items[0].enabled);
         assert!(!sync_depth_clock(&mut off), "still off");
-        assert_eq!(off.desktop.widgets.painted().count(), 0, "new widgets are all off by default");
+        assert_eq!(
+            off.desktop.widgets.painted().count(),
+            0,
+            "new widgets are all off by default"
+        );
     }
 
     #[test]
     fn migration_keeps_existing_widgets_and_runs_once() {
         let mut cfg = ShellConfig::default();
-        cfg.desktop.widgets.add(DesktopWidget { kind: WidgetKind::Monitor(MonitorWidget::default()), ..Default::default() });
+        cfg.desktop.widgets.add(DesktopWidget {
+            kind: WidgetKind::Monitor(MonitorWidget::default()),
+            ..Default::default()
+        });
         assert!(migrate_depth_clock(&mut cfg));
         assert_eq!(cfg.desktop.widgets.items.len(), 2);
         assert_eq!(cfg.desktop.widgets.items[0].id, DEPTH_CLOCK_ID);
         assert!(!migrate_depth_clock(&mut cfg));
         assert_eq!(cfg.desktop.widgets.items.len(), 2);
         // The depth faces have their own planes; the monitor is painted.
-        assert_eq!(cfg.desktop.widgets.painted().map(|w| w.kind.id()).collect::<Vec<_>>(), ["monitor"]);
-        assert_eq!(cfg.desktop.widgets.depth_clock().map(|(w, _)| w.id.as_str()), Some(DEPTH_CLOCK_ID));
+        assert_eq!(
+            cfg.desktop
+                .widgets
+                .painted()
+                .map(|w| w.kind.id())
+                .collect::<Vec<_>>(),
+            ["monitor"]
+        );
+        assert_eq!(
+            cfg.desktop
+                .widgets
+                .depth_clock()
+                .map(|(w, _)| w.id.as_str()),
+            Some(DEPTH_CLOCK_ID)
+        );
     }
 
     #[test]
     fn placement_anchors_and_drag_offsets() {
-        let p = Placement { anchor: Anchor::BottomRight, x: -0.1, y: -0.1, ..Default::default() };
+        let p = Placement {
+            anchor: Anchor::BottomRight,
+            x: -0.1,
+            y: -0.1,
+            ..Default::default()
+        };
         let (x, y) = p.origin((1000.0, 500.0), (200.0, 100.0));
         assert_eq!((x, y), (700.0, 350.0));
         let back = p.offset_for((1000.0, 500.0), (200.0, 100.0), (x, y));
         assert!((back.0 + 0.1).abs() < 1e-6 && (back.1 + 0.1).abs() < 1e-6);
         let c = Placement::default();
-        assert_eq!(c.origin((1000.0, 500.0), (200.0, 100.0)), (400.0, 200.0), "centred");
+        assert_eq!(
+            c.origin((1000.0, 500.0), (200.0, 100.0)),
+            (400.0, 200.0),
+            "centred"
+        );
         assert!(c.shows_on(&["DP-1"]));
-        let only = Placement { displays: vec!["HDMI-A-1".into()], ..Default::default() };
+        let only = Placement {
+            displays: vec!["HDMI-A-1".into()],
+            ..Default::default()
+        };
         assert!(!only.shows_on(&["DP-1", "Dell U2720Q"]) && only.shows_on(&["hdmi-a-1"]));
     }
 
     #[test]
     fn placement_keeps_the_box_on_screen_and_clear_of_the_bar() {
-        let bar = Insets { top: 40.0, ..Default::default() };
+        let bar = Insets {
+            top: 40.0,
+            ..Default::default()
+        };
         // A centre-anchored box pushed up past the top edge (an old depth
         // clock offset) lands just under the bar, at any resolution.
-        let up = Placement { anchor: Anchor::Top, y: -0.2, ..Default::default() };
-        for (out, size) in [((1920.0, 1080.0), (400.0, 200.0)), ((3840.0, 2160.0), (800.0, 400.0))] {
+        let up = Placement {
+            anchor: Anchor::Top,
+            y: -0.2,
+            ..Default::default()
+        };
+        for (out, size) in [
+            ((1920.0, 1080.0), (400.0, 200.0)),
+            ((3840.0, 2160.0), (800.0, 400.0)),
+        ] {
             let (x, y) = up.origin_in(out, size, bar.scaled(out.1 / 1080.0));
             assert!((y - 40.0 * out.1 / 1080.0).abs() < 1e-3, "{out:?}: {y}");
             assert!(x >= 0.0 && x + size.0 <= out.0);
         }
         // Every anchor and extreme offset stays inside.
         for anchor in Anchor::ALL {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (0.0, 0.0)] {
-                let p = Placement { anchor, x: dx, y: dy, ..Default::default() };
+            for (dx, dy) in [
+                (-1.0, -1.0),
+                (1.0, 1.0),
+                (-1.0, 1.0),
+                (1.0, -1.0),
+                (0.0, 0.0),
+            ] {
+                let p = Placement {
+                    anchor,
+                    x: dx,
+                    y: dy,
+                    ..Default::default()
+                };
                 let (x, y) = p.origin_in((1920.0, 1080.0), (300.0, 120.0), bar);
-                assert!(x >= 0.0 && x + 300.0 <= 1920.0 && y >= 40.0 && y + 120.0 <= 1080.0, "{anchor:?} {dx},{dy}: {x},{y}");
+                assert!(
+                    x >= 0.0 && x + 300.0 <= 1920.0 && y >= 40.0 && y + 120.0 <= 1080.0,
+                    "{anchor:?} {dx},{dy}: {x},{y}"
+                );
             }
         }
         // Too big to fit: centred on the free area.
         let (_, y) = Placement::default().origin_in((100.0, 100.0), (10.0, 140.0), bar);
         assert!((y - (40.0 + (60.0 - 140.0) / 2.0)).abs() < 1e-4);
         // Dragging past the edge saves the offset that is shown.
-        let p = Placement { anchor: Anchor::TopLeft, ..Default::default() };
+        let p = Placement {
+            anchor: Anchor::TopLeft,
+            ..Default::default()
+        };
         let off = p.offset_for((1000.0, 500.0), (200.0, 100.0), (-50.0, 450.0));
-        assert_eq!(Placement { x: off.0, y: off.1, ..p }.origin((1000.0, 500.0), (200.0, 100.0)), (0.0, 400.0));
+        assert_eq!(
+            Placement {
+                x: off.0,
+                y: off.1,
+                ..p
+            }
+            .origin((1000.0, 500.0), (200.0, 100.0)),
+            (0.0, 400.0)
+        );
     }
 
     #[test]
     fn new_widgets_show_in_front_and_avoid_a_taken_centre() {
         let mut ws = DesktopWidgetsConfig::default();
-        let clock = || DesktopWidget { kind: WidgetKind::Clock(ClockWidget::default()), ..DesktopWidget::default() };
+        let clock = || DesktopWidget {
+            kind: WidgetKind::Clock(ClockWidget::default()),
+            ..DesktopWidget::default()
+        };
         let first = ws.add_new(clock()).unwrap();
         let first = ws.get(&first).unwrap();
-        assert_eq!(first.place.depth, Depth::Front, "a fresh widget is never hidden behind the subject");
+        assert_eq!(
+            first.place.depth,
+            Depth::Front,
+            "a fresh widget is never hidden behind the subject"
+        );
         assert_eq!(first.place.anchor, Anchor::Center);
-        let second = ws.add_new(DesktopWidget { kind: WidgetKind::Monitor(MonitorWidget::default()), ..DesktopWidget::default() }).unwrap();
+        let second = ws
+            .add_new(DesktopWidget {
+                kind: WidgetKind::Monitor(MonitorWidget::default()),
+                ..DesktopWidget::default()
+            })
+            .unwrap();
         let second = ws.get(&second).unwrap();
-        assert_eq!(second.place.anchor, FREE_ANCHORS[0], "the centre is taken: the first free corner");
+        assert_eq!(
+            second.place.anchor, FREE_ANCHORS[0],
+            "the centre is taken: the first free corner"
+        );
         assert_eq!((second.place.x, second.place.y), FREE_ANCHORS[0].inset());
     }
 
     #[test]
     fn duplicates_are_exact_repeats_and_go_in_one_step() {
         let mut ws = DesktopWidgetsConfig::default();
-        let clock = || DesktopWidget { kind: WidgetKind::Clock(ClockWidget::default()), ..DesktopWidget::default() };
+        let clock = || DesktopWidget {
+            kind: WidgetKind::Clock(ClockWidget::default()),
+            ..DesktopWidget::default()
+        };
         let a = ws.add(clock()).unwrap();
         let b = ws.add(clock()).unwrap();
-        let c = ws.add(DesktopWidget { kind: WidgetKind::Monitor(MonitorWidget::default()), ..DesktopWidget::default() }).unwrap();
+        let c = ws
+            .add(DesktopWidget {
+                kind: WidgetKind::Monitor(MonitorWidget::default()),
+                ..DesktopWidget::default()
+            })
+            .unwrap();
         let d = ws.add(clock()).unwrap();
         assert_eq!(ws.duplicates(), vec![b.clone(), d.clone()]);
         assert_eq!(ws.remove_duplicates(), 2);
-        assert_eq!(ws.items.iter().map(|w| w.id.clone()).collect::<Vec<_>>(), vec![a, c], "the first of each stays");
+        assert_eq!(
+            ws.items.iter().map(|w| w.id.clone()).collect::<Vec<_>>(),
+            vec![a, c],
+            "the first of each stays"
+        );
         assert!(ws.duplicates().is_empty());
     }
 }

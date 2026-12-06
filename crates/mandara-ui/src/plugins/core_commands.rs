@@ -12,7 +12,9 @@ mod studio_looks;
 
 /// `mandara msg studio <section>`: every slug of the launcher's Studio
 /// entries (`crate::overlays::STUDIO_SECTIONS`, checked by a test).
-pub const STUDIO_SECTION_ARG: &str = mandara_i18n::tk("a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>");
+pub const STUDIO_SECTION_ARG: &str = mandara_i18n::tk(
+    "a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>",
+);
 
 /// Lets the `restart` reply reach the client before the process exits.
 const RESTART_FLUSH: std::time::Duration = std::time::Duration::from_millis(150);
@@ -24,22 +26,53 @@ const SEED_COUNT: usize = 4;
 const PROPORTION_SCALE: f32 = 1000.0;
 
 /// Model files and downloads share the existing blocking-work executor.
-fn model_job(work: impl FnOnce()->Result<serde_json::Value,String>+Send+'static)->mandara_plugins::Output {
-    let (tx,rx)=async_channel::bounded(1);
-    mandara_services::runtime::spawn("model-files",async move {
-        let result=mandara_services::runtime::unblock(work).await.map(|value|value.to_string());
-        let _=tx.send(result).await;
+fn model_job(
+    work: impl FnOnce() -> Result<serde_json::Value, String> + Send + 'static,
+) -> mandara_plugins::Output {
+    let (tx, rx) = async_channel::bounded(1);
+    mandara_services::runtime::spawn("model-files", async move {
+        let result = mandara_services::runtime::unblock(work)
+            .await
+            .map(|value| value.to_string());
+        let _ = tx.send(result).await;
     });
     rx.into()
 }
 
 fn open_close_toggle() -> ArgSpec {
-    ArgSpec::required("action", ArgKind::Enum, mandara_i18n::tk("what to do")).choices(&["open", "close", "toggle"])
+    ArgSpec::required("action", ArgKind::Enum, mandara_i18n::tk("what to do"))
+        .choices(&["open", "close", "toggle"])
+}
+
+/// `/bar/...` stays the primary bar's path for commands and scripts; the
+/// config tree stores it at `/bars/<id>/...`. Other pointers pass through.
+fn bar_pointer(root: &serde_json::Value, ptr: &str) -> String {
+    let Some(rest) = ptr.strip_prefix("/bar/") else {
+        return ptr.to_string();
+    };
+    let id = root
+        .pointer("/bars/order/0")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| {
+            root.pointer("/bars")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|bars| {
+                    bars.keys()
+                        .find(|key| key.as_str() != "order")
+                        .map(String::as_str)
+                })
+        })
+        .unwrap_or("main");
+    format!("/bars/{id}/{rest}")
 }
 
 /// Writes `new` at JSON pointer `ptr`. Missing keys are created only inside
 /// free-form tables (`/plugins/settings/...`); elsewhere the path must exist.
-fn set_pointer(root: &mut serde_json::Value, ptr: &str, new: serde_json::Value) -> Result<(), String> {
+fn set_pointer(
+    root: &mut serde_json::Value,
+    ptr: &str,
+    new: serde_json::Value,
+) -> Result<(), String> {
     if let Some(slot) = root.pointer_mut(ptr) {
         *slot = new;
         return Ok(());
@@ -48,14 +81,22 @@ fn set_pointer(root: &mut serde_json::Value, ptr: &str, new: serde_json::Value) 
         return Err(format!("no setting at {ptr}"));
     }
     let mut node = root;
-    let parts: Vec<String> = ptr.trim_start_matches('/').split('/').map(|p| p.replace("~1", "/").replace("~0", "~")).collect();
+    let parts: Vec<String> = ptr
+        .trim_start_matches('/')
+        .split('/')
+        .map(|p| p.replace("~1", "/").replace("~0", "~"))
+        .collect();
     for (i, part) in parts.iter().enumerate() {
-        let map = node.as_object_mut().ok_or_else(|| format!("{ptr}: not a table"))?;
+        let map = node
+            .as_object_mut()
+            .ok_or_else(|| format!("{ptr}: not a table"))?;
         if i + 1 == parts.len() {
             map.insert(part.clone(), new);
             return Ok(());
         }
-        node = map.entry(part.clone()).or_insert_with(|| serde_json::Value::Object(Default::default()));
+        node = map
+            .entry(part.clone())
+            .or_insert_with(|| serde_json::Value::Object(Default::default()));
     }
     Err(format!("no setting at {ptr}"))
 }
@@ -72,7 +113,10 @@ fn switch(arg: Option<&str>, current: bool) -> Result<bool, String> {
         "on" => Ok(true),
         "off" => Ok(false),
         "toggle" => Ok(!current),
-        other => Err(mandara_i18n::tf("Expected on, off or toggle, not {value}", &[("value", &other)])),
+        other => Err(mandara_i18n::tf(
+            "Expected on, off or toggle, not {value}",
+            &[("value", &other)],
+        )),
     }
 }
 
@@ -81,7 +125,10 @@ fn side_arg(arg: &str) -> Result<bool, String> {
     match arg {
         "left" => Ok(false),
         "right" => Ok(true),
-        other => Err(mandara_i18n::tf("Expected left or right, not {value}", &[("value", &other)])),
+        other => Err(mandara_i18n::tf(
+            "Expected left or right, not {value}",
+            &[("value", &other)],
+        )),
     }
 }
 
@@ -98,10 +145,16 @@ fn side_bars_state(cfg: &mandara_config::ShellConfig) -> serde_json::Value {
 fn side_bar_commands(r: &mut PluginRegistry) {
     let core = "core";
     let state_arg = || {
-        ArgSpec::optional("state", ArgKind::Enum, mandara_i18n::tk("on, off or toggle (default)")).choices(&["on", "off", "toggle"])
+        ArgSpec::optional(
+            "state",
+            ArgKind::Enum,
+            mandara_i18n::tk("on, off or toggle (default)"),
+        )
+        .choices(&["on", "off", "toggle"])
     };
     let side = || {
-        ArgSpec::required("side", ArgKind::Enum, mandara_i18n::tk("which side bar")).choices(&["left", "right"])
+        ArgSpec::required("side", ArgKind::Enum, mandara_i18n::tk("which side bar"))
+            .choices(&["left", "right"])
     };
     r.command(
         core,
@@ -115,15 +168,26 @@ fn side_bar_commands(r: &mut PluginRegistry) {
     );
     r.command(
         core,
-        CommandSpec::new("side-bars status", mandara_i18n::tk("The side bars' switches, pins and plugins"), |_, cx| Ok(side_bars_state(&config(cx).read(cx).snapshot()))).example("side-bars status"),
+        CommandSpec::new(
+            "side-bars status",
+            mandara_i18n::tk("The side bars' switches, pins and plugins"),
+            |_, cx| Ok(side_bars_state(&config(cx).read(cx).snapshot())),
+        )
+        .example("side-bars status"),
     );
     r.command(
         core,
-        CommandSpec::new("side-bars join", mandara_i18n::tk("Join the top bar and the side bars into one frame, or let them float apart"), |a, cx| {
-            let next = switch(a.get(0), config(cx).read(cx).get().side_bars.joined)?;
-            update_config(cx, |c| c.side_bars.joined = next);
-            Ok(side_bars_state(&config(cx).read(cx).snapshot()))
-        })
+        CommandSpec::new(
+            "side-bars join",
+            mandara_i18n::tk(
+                "Join the top bar and the side bars into one frame, or let them float apart",
+            ),
+            |a, cx| {
+                let next = switch(a.get(0), config(cx).read(cx).get().side_bars.joined)?;
+                update_config(cx, |c| c.side_bars.joined = next);
+                Ok(side_bars_state(&config(cx).read(cx).snapshot()))
+            },
+        )
         .arg(state_arg())
         .example("side-bars join off"),
     );
@@ -141,12 +205,19 @@ fn side_bar_commands(r: &mut PluginRegistry) {
     );
     r.command(
         core,
-        CommandSpec::new("side-bar show", mandara_i18n::tk("Show or hide one side bar"), |a, cx| {
-            let right = side_arg(a.str(0)?)?;
-            let next = switch(a.get(1), config(cx).read(cx).get().side_bars.side(right).enabled)?;
-            update_config(cx, |c| c.side_bars.side_mut(right).enabled = next);
-            Ok(side_bars_state(&config(cx).read(cx).snapshot()))
-        })
+        CommandSpec::new(
+            "side-bar show",
+            mandara_i18n::tk("Show or hide one side bar"),
+            |a, cx| {
+                let right = side_arg(a.str(0)?)?;
+                let next = switch(
+                    a.get(1),
+                    config(cx).read(cx).get().side_bars.side(right).enabled,
+                )?;
+                update_config(cx, |c| c.side_bars.side_mut(right).enabled = next);
+                Ok(side_bars_state(&config(cx).read(cx).snapshot()))
+            },
+        )
         .arg(side())
         .arg(state_arg())
         .example("side-bar show left off"),
@@ -165,7 +236,7 @@ fn side_bar_commands(r: &mut PluginRegistry) {
                 None => bar_styles::clear_side(c, right),
             });
             let cfg = config(cx).read(cx).snapshot();
-            let items = cfg.side_bars.items(right, &cfg.bar);
+            let items = cfg.side_bars.items(right, &cfg.bar());
             Ok(json!({ "side": if right { "right" } else { "left" }, "style": cfg.side_bars.side(right).style, "chips": items.chips, "item_shape": items.item_shape, "icon_shape": items.icon_shape, "icon_fill": items.icon_fill, "chip_size": items.chip_size }))
         })
         .arg(side())
@@ -182,36 +253,55 @@ pub fn register(r: &mut PluginRegistry) {
     let core = "core";
     // Debug builds only: proves a panicking plugin command is isolated.
     #[cfg(debug_assertions)]
-    r.command(core, CommandSpec::new("debug panic", mandara_i18n::tk("Panic inside a command (debug builds; tests fault isolation)"), |_, _| -> Result<serde_json::Value, String> {
-        panic!("deliberate test panic")
-    }));
     r.command(
         core,
-        CommandSpec::new("restart", mandara_i18n::tk("Restart the shell process (config and plugins reload from scratch)"), |_, cx| {
-            flush_config(cx)?;
-            crate::games::flush_all(cx);
-            // Let the reply flush, then hand over: under the supervisor exit
-            // with its restart code; standalone, re-exec in place.
-            cx.spawn(async move |cx| {
-                cx.background_executor().timer(RESTART_FLUSH).await;
-                // Settings can still change while the reply is being sent.
-                if let Err(err) = cx.update(flush_config) {
-                    tracing::error!("restart cancelled: {err}");
-                    return;
-                }
-                if std::env::var_os("MANDARA_SUPERVISED").is_some() {
-                    std::process::exit(SUPERVISOR_RESTART_CODE);
-                }
-                use std::os::unix::process::CommandExt as _;
-                let err = std::process::Command::new(mandara_config::paths::self_exe()).arg("run").exec();
-                tracing::error!("restart failed: {err}");
-            })
-            .detach();
-            Ok(json!({ "restarting": true }))
-        })
+        CommandSpec::new(
+            "debug panic",
+            mandara_i18n::tk("Panic inside a command (debug builds; tests fault isolation)"),
+            |_, _| -> Result<serde_json::Value, String> { panic!("deliberate test panic") },
+        ),
+    );
+    r.command(
+        core,
+        CommandSpec::new(
+            "restart",
+            mandara_i18n::tk("Restart the shell process (config and plugins reload from scratch)"),
+            |_, cx| {
+                flush_config(cx)?;
+                crate::games::flush_all(cx);
+                // Let the reply flush, then hand over: under the supervisor exit
+                // with its restart code; standalone, re-exec in place.
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(RESTART_FLUSH).await;
+                    // Settings can still change while the reply is being sent.
+                    if let Err(err) = cx.update(flush_config) {
+                        tracing::error!("restart cancelled: {err}");
+                        return;
+                    }
+                    if std::env::var_os("MANDARA_SUPERVISED").is_some() {
+                        std::process::exit(SUPERVISOR_RESTART_CODE);
+                    }
+                    use std::os::unix::process::CommandExt as _;
+                    let err = std::process::Command::new(mandara_config::paths::self_exe())
+                        .arg("run")
+                        .exec();
+                    tracing::error!("restart failed: {err}");
+                })
+                .detach();
+                Ok(json!({ "restarting": true }))
+            },
+        )
         .example("restart"),
     );
-    r.command(core, CommandSpec::new("ping", mandara_i18n::tk("Check that the shell is running"), |_, _| Ok(json!("pong"))).example("ping"));
+    r.command(
+        core,
+        CommandSpec::new(
+            "ping",
+            mandara_i18n::tk("Check that the shell is running"),
+            |_, _| Ok(json!("pong")),
+        )
+        .example("ping"),
+    );
     r.command(
         core,
         CommandSpec::new("shell state", mandara_i18n::tk("What is open: panel, sidebar, launcher, power menu, wallpaper picker; whether the launcher opens on hover"), |_, cx| {
@@ -268,8 +358,20 @@ pub fn register(r: &mut PluginRegistry) {
         .example("panel close")
         .example("panel close weather"),
     );
-    r.command(core, CommandSpec::new_output("panel capture", mandara_i18n::tk("Copy panel image"), |args, cx| Ok(crate::floating::capture(args.str(0)?, cx)?.into()),
-        ).arg(ArgSpec::required("plugin", ArgKind::String, mandara_i18n::tk("plugin id, e.g. clock, media, network"))).example("panel capture clock"));
+    r.command(
+        core,
+        CommandSpec::new_output(
+            "panel capture",
+            mandara_i18n::tk("Copy panel image"),
+            |args, cx| Ok(crate::floating::capture(args.str(0)?, cx)?.into()),
+        )
+        .arg(ArgSpec::required(
+            "plugin",
+            ArgKind::String,
+            mandara_i18n::tk("plugin id, e.g. clock, media, network"),
+        ))
+        .example("panel capture clock"),
+    );
     r.command(
         core,
         CommandSpec::new(
@@ -293,14 +395,22 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         core,
-        CommandSpec::new("panel unpin", mandara_i18n::tk("Unpin a plugin's panel: it stays open until the next outside click"), |a, cx| {
-            let id = a.str(0)?.to_string();
-            let was = shell(cx).update(cx, |s, cx| s.unpin_panel(&id, cx));
-            let mut state = panel_state(cx);
-            state["unpinned"] = json!(was);
-            Ok(state)
-        })
-        .arg(ArgSpec::required("plugin", ArgKind::String, mandara_i18n::tk("plugin id, e.g. clock, media, network")))
+        CommandSpec::new(
+            "panel unpin",
+            mandara_i18n::tk("Unpin a plugin's panel: it stays open until the next outside click"),
+            |a, cx| {
+                let id = a.str(0)?.to_string();
+                let was = shell(cx).update(cx, |s, cx| s.unpin_panel(&id, cx));
+                let mut state = panel_state(cx);
+                state["unpinned"] = json!(was);
+                Ok(state)
+            },
+        )
+        .arg(ArgSpec::required(
+            "plugin",
+            ArgKind::String,
+            mandara_i18n::tk("plugin id, e.g. clock, media, network"),
+        ))
         .example("panel unpin media"),
     );
     r.command(
@@ -326,12 +436,20 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         core,
-        CommandSpec::new("panel dock", mandara_i18n::tk("Send a floating panel back into the bar (it opens there)"), |a, cx| {
-            let id = a.str(0)?.to_string();
-            crate::floating::dock(&id, false, cx)?;
-            Ok(panel_state(cx))
-        })
-        .arg(ArgSpec::required("plugin", ArgKind::String, mandara_i18n::tk("plugin id, e.g. clock, media, network")))
+        CommandSpec::new(
+            "panel dock",
+            mandara_i18n::tk("Send a floating panel back into the bar (it opens there)"),
+            |a, cx| {
+                let id = a.str(0)?.to_string();
+                crate::floating::dock(&id, false, cx)?;
+                Ok(panel_state(cx))
+            },
+        )
+        .arg(ArgSpec::required(
+            "plugin",
+            ArgKind::String,
+            mandara_i18n::tk("plugin id, e.g. clock, media, network"),
+        ))
         .example("panel dock media"),
     );
     r.command(
@@ -342,74 +460,103 @@ pub fn register(r: &mut PluginRegistry) {
 
     r.command(
         core,
-        CommandSpec::new("sidebar", mandara_i18n::tk("Open, close or toggle the left sidebar"), |a, cx| {
-            let shell = shell(cx);
-            let open = match a.str(0)? {
-                "open" => true,
-                "close" => false,
-                _ => !shell.read(cx).sidebar_visible(),
-            };
-            shell.update(cx, |s, cx| s.set_sidebar(open, cx));
-            Ok(json!({ "sidebar": open }))
-        })
+        CommandSpec::new(
+            "sidebar",
+            mandara_i18n::tk("Open, close or toggle the left sidebar"),
+            |a, cx| {
+                let shell = shell(cx);
+                let open = match a.str(0)? {
+                    "open" => true,
+                    "close" => false,
+                    _ => !shell.read(cx).sidebar_visible(),
+                };
+                shell.update(cx, |s, cx| s.set_sidebar(open, cx));
+                Ok(json!({ "sidebar": open }))
+            },
+        )
         .arg(open_close_toggle())
         .example("sidebar toggle"),
     );
 
     r.command(
         core,
-        CommandSpec::new("sidebar pin", mandara_i18n::tk("Pin, unpin or toggle-pin the sidebar (pinned pushes windows aside)"), |a, cx| {
-            let pinned = config(cx).read(cx).get().sidebar.pinned();
-            let next = match a.str(0)? {
-                "on" => true,
-                "off" => false,
-                _ => !pinned,
-            };
-            update_config(cx, |c| c.sidebar.set_pinned(next));
-            Ok(json!({ "pinned": next }))
-        })
-        .arg(ArgSpec::required("state", ArgKind::Enum, mandara_i18n::tk("pin state")).choices(&["on", "off", "toggle"]))
+        CommandSpec::new(
+            "sidebar pin",
+            mandara_i18n::tk("Pin, unpin or toggle-pin the sidebar (pinned pushes windows aside)"),
+            |a, cx| {
+                let pinned = config(cx).read(cx).get().sidebar.pinned();
+                let next = match a.str(0)? {
+                    "on" => true,
+                    "off" => false,
+                    _ => !pinned,
+                };
+                update_config(cx, |c| c.sidebar.set_pinned(next));
+                Ok(json!({ "pinned": next }))
+            },
+        )
+        .arg(
+            ArgSpec::required("state", ArgKind::Enum, mandara_i18n::tk("pin state"))
+                .choices(&["on", "off", "toggle"]),
+        )
         .example("sidebar pin toggle"),
     );
     r.command(
         core,
-        CommandSpec::new("theme set", mandara_i18n::tk("Switch to a theme preset (OKLCH crossfade)"), |a, cx| {
-            let id = a.rest(0);
-            let theme = catalog::find(&id).ok_or_else(|| format!("unknown theme {id:?}; see `theme list`"))?;
-            let preset = theme.id.clone();
-            // An explicit theme stops following the wallpaper's colors
-            // (else the wallpaper sync switches straight back).
-            update_config(cx, |c| {
-                c.theme.source = ThemeSource::Preset { preset };
-                c.wallpaper.match_colors = false;
-            });
-            Ok(json!({ "theme": theme.id, "name": theme.name }))
-        })
-        .arg(ArgSpec::required("theme", ArgKind::String, mandara_i18n::tk("theme id or name (see `theme list`)")))
+        CommandSpec::new(
+            "theme set",
+            mandara_i18n::tk("Switch to a theme preset (OKLCH crossfade)"),
+            |a, cx| {
+                let id = a.rest(0);
+                let theme = catalog::find(&id)
+                    .ok_or_else(|| format!("unknown theme {id:?}; see `theme list`"))?;
+                let preset = theme.id.clone();
+                // An explicit theme stops following the wallpaper's colors
+                // (else the wallpaper sync switches straight back).
+                update_config(cx, |c| {
+                    c.theme.source = ThemeSource::Preset { preset };
+                    c.wallpaper.match_colors = false;
+                });
+                Ok(json!({ "theme": theme.id, "name": theme.name }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "theme",
+            ArgKind::String,
+            mandara_i18n::tk("theme id or name (see `theme list`)"),
+        ))
         .example("theme set montaza-twilight"),
     );
     r.command(
         core,
-        CommandSpec::new("theme next", mandara_i18n::tk("Cycle to the next preset"), |_, cx| {
-            let next = match &config(cx).read(cx).get().theme.source {
-                ThemeSource::Preset { preset } => catalog::next_id(preset),
-                _ => catalog::DEFAULT_THEME.to_string(),
-            };
-            update_config(cx, |c| {
-                c.theme.source = ThemeSource::Preset { preset: next.clone() };
-                c.wallpaper.match_colors = false;
-            });
-            Ok(json!({ "theme": next }))
-        }),
+        CommandSpec::new(
+            "theme next",
+            mandara_i18n::tk("Cycle to the next preset"),
+            |_, cx| {
+                let next = match &config(cx).read(cx).get().theme.source {
+                    ThemeSource::Preset { preset } => catalog::next_id(preset),
+                    _ => catalog::DEFAULT_THEME.to_string(),
+                };
+                update_config(cx, |c| {
+                    c.theme.source = ThemeSource::Preset {
+                        preset: next.clone(),
+                    };
+                    c.wallpaper.match_colors = false;
+                });
+                Ok(json!({ "theme": next }))
+            },
+        ),
     );
     r.command(
         core,
-        CommandSpec::new("theme list", mandara_i18n::tk("List themes (built-in and ~/.config/mandara/themes)"), |_, cx| {
-            let current = match &config(cx).read(cx).get().theme.source {
-                ThemeSource::Preset { preset } => Some(preset.clone()),
-                _ => None,
-            };
-            Ok(json!(catalog::all()
+        CommandSpec::new(
+            "theme list",
+            mandara_i18n::tk("List themes (built-in and ~/.config/mandara/themes)"),
+            |_, cx| {
+                let current = match &config(cx).read(cx).get().theme.source {
+                    ThemeSource::Preset { preset } => Some(preset.clone()),
+                    _ => None,
+                };
+                Ok(json!(catalog::all()
                 .iter()
                 .map(|t| {
                     let report = catalog::ContrastReport::of(&t.palette(true));
@@ -425,7 +572,8 @@ pub fn register(r: &mut PluginRegistry) {
                     })
                 })
                 .collect::<Vec<_>>()))
-        }),
+            },
+        ),
     );
     r.command(
         core,
@@ -455,123 +603,203 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         core,
-        CommandSpec::new("theme wallpaper", mandara_i18n::tk("Use Material You colors from the wallpaper (optionally choosing style and seed)"), |a, cx| {
-            let variant: SchemeVariant = match a.get(0) {
-                Some(v) => serde_json::from_value(json!(v)).map_err(|_| format!("unknown style {v:?}"))?,
-                None => SchemeVariant::default(),
-            };
-            let seed = a.get(1).map(|s| s.parse::<usize>().map_err(|_| "seed must be 0-3")).transpose()?.unwrap_or(0).min(SEED_COUNT - 1);
-            let path = config(cx).read(cx).get().wallpaper.path.clone().ok_or("no wallpaper set")?;
-            update_config(cx, |c| {
-                if let ThemeSource::Preset { preset } = &c.theme.source {
-                    c.theme.last_preset = Some(preset.clone());
-                }
-                c.wallpaper.match_colors = true;
-                c.theme.source = ThemeSource::Wallpaper { path, variant, seed };
-            });
-            Ok(json!({ "variant": variant, "seed": seed }))
-        })
-        .arg(ArgSpec::optional("style", ArgKind::Enum, mandara_i18n::tk("scheme style")).choices(&["tonal-spot", "vibrant", "expressive", "fidelity", "fruit-salad", "monochrome"]))
-        .arg(ArgSpec::optional("seed", ArgKind::Integer, mandara_i18n::tk("which extracted color leads, 0-3 (see `theme seeds`)")))
+        CommandSpec::new(
+            "theme wallpaper",
+            mandara_i18n::tk(
+                "Use Material You colors from the wallpaper (optionally choosing style and seed)",
+            ),
+            |a, cx| {
+                let variant: SchemeVariant = match a.get(0) {
+                    Some(v) => serde_json::from_value(json!(v))
+                        .map_err(|_| format!("unknown style {v:?}"))?,
+                    None => SchemeVariant::default(),
+                };
+                let seed = a
+                    .get(1)
+                    .map(|s| s.parse::<usize>().map_err(|_| "seed must be 0-3"))
+                    .transpose()?
+                    .unwrap_or(0)
+                    .min(SEED_COUNT - 1);
+                let path = config(cx)
+                    .read(cx)
+                    .get()
+                    .wallpaper
+                    .path
+                    .clone()
+                    .ok_or("no wallpaper set")?;
+                update_config(cx, |c| {
+                    if let ThemeSource::Preset { preset } = &c.theme.source {
+                        c.theme.last_preset = Some(preset.clone());
+                    }
+                    c.wallpaper.match_colors = true;
+                    c.theme.source = ThemeSource::Wallpaper {
+                        path,
+                        variant,
+                        seed,
+                    };
+                });
+                Ok(json!({ "variant": variant, "seed": seed }))
+            },
+        )
+        .arg(
+            ArgSpec::optional("style", ArgKind::Enum, mandara_i18n::tk("scheme style")).choices(&[
+                "tonal-spot",
+                "vibrant",
+                "expressive",
+                "fidelity",
+                "fruit-salad",
+                "monochrome",
+            ]),
+        )
+        .arg(ArgSpec::optional(
+            "seed",
+            ArgKind::Integer,
+            mandara_i18n::tk("which extracted color leads, 0-3 (see `theme seeds`)"),
+        ))
         .example("theme wallpaper vibrant 1"),
     );
     r.command(
         core,
-        CommandSpec::new_output("theme export", mandara_i18n::tk("Write the current palette to Ghostty, GTK, Qt, Zed, Fuzzel and btop theme files"), |_, cx| {
-            let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
-            let task = crate::state::export_app_themes_report(palette, cx);
-            let (tx, rx) = async_channel::bounded(1);
-            cx.spawn(async move |_| {
-                let report = task.await;
-                let _ = tx.send(serde_json::to_string(&report).map_err(|error| error.to_string())).await;
-            })
-            .detach();
-            Ok(mandara_plugins::Output::Pending(rx))
-        })
+        CommandSpec::new_output(
+            "theme export",
+            mandara_i18n::tk(
+                "Write the current palette to Ghostty, GTK, Qt, Zed, Fuzzel and btop theme files",
+            ),
+            |_, cx| {
+                let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+                let task = crate::state::export_app_themes_report(palette, cx);
+                let (tx, rx) = async_channel::bounded(1);
+                cx.spawn(async move |_| {
+                    let report = task.await;
+                    let _ = tx
+                        .send(serde_json::to_string(&report).map_err(|error| error.to_string()))
+                        .await;
+                })
+                .detach();
+                Ok(mandara_plugins::Output::Pending(rx))
+            },
+        )
         .example("theme export"),
     );
     r.command(
         core,
-        CommandSpec::new_output("fonts sync", mandara_i18n::tk("Apply or restore Mandara's system font sync (typography.sync) now"), |_, cx| {
-            let cfg = config(cx).read(cx).get().clone();
-            let (tx, rx) = async_channel::bounded(1);
-            let _ = std::thread::Builder::new().name("mandara-fonts-sync-cmd".into()).spawn(move || {
-                // Same ordered worker as automatic sync — never races the ownership record.
-                let result = crate::font_sync::reconcile_wait_checked(cfg.clone())
-                    .map(|report| {
-                        let env = mandara_services::font_sync::ApplyEnv::current();
-                        json!({
-                            "enabled": cfg.typography.sync.enabled,
-                            "active": mandara_services::font_sync::active(&env),
-                            "changed": report.changed,
-                            "kept": report.kept,
-                        })
-                        .to_string()
-                    })
-                    .map_err(|err| {
-                        let notice = if err.host_fontconfig_failed {
-                            let env = mandara_services::font_sync::ApplyEnv::current();
-                            let in_home = mandara_services::font_sync::config_dir_in_home(&env);
-                            (mandara_services::font_sync::fontconfig_action_needed(&cfg, &env), in_home)
-                        } else {
-                            (None, false)
-                        };
-                        format_fonts_sync_error(&err.message, notice.0, notice.1)
+        CommandSpec::new_output(
+            "fonts sync",
+            mandara_i18n::tk("Apply or restore Mandara's system font sync (typography.sync) now"),
+            |_, cx| {
+                let cfg = config(cx).read(cx).get().clone();
+                let (tx, rx) = async_channel::bounded(1);
+                let _ = std::thread::Builder::new()
+                    .name("mandara-fonts-sync-cmd".into())
+                    .spawn(move || {
+                        // Same ordered worker as automatic sync — never races the ownership record.
+                        let result = crate::font_sync::reconcile_wait_checked(cfg.clone())
+                            .map(|report| {
+                                let env = mandara_services::font_sync::ApplyEnv::current();
+                                json!({
+                                    "enabled": cfg.typography.sync.enabled,
+                                    "active": mandara_services::font_sync::active(&env),
+                                    "changed": report.changed,
+                                    "kept": report.kept,
+                                })
+                                .to_string()
+                            })
+                            .map_err(|err| {
+                                let notice = if err.host_fontconfig_failed {
+                                    let env = mandara_services::font_sync::ApplyEnv::current();
+                                    let in_home =
+                                        mandara_services::font_sync::config_dir_in_home(&env);
+                                    (
+                                        mandara_services::font_sync::fontconfig_action_needed(
+                                            &cfg, &env,
+                                        ),
+                                        in_home,
+                                    )
+                                } else {
+                                    (None, false)
+                                };
+                                format_fonts_sync_error(&err.message, notice.0, notice.1)
+                            });
+                        let _ = tx.send_blocking(result);
                     });
-                let _ = tx.send_blocking(result);
-            });
-            Ok(mandara_plugins::Output::Pending(rx))
-        })
+                Ok(mandara_plugins::Output::Pending(rx))
+            },
+        )
         .example("fonts sync"),
     );
     r.command(
         core,
-        CommandSpec::new("theme current", mandara_i18n::tk("Describe the active theme"), |_, cx| {
-            let cfg = config(cx).read(cx).snapshot();
-            let theme = mandara_core::theme_entity(cx);
-            let palette = theme.read(cx).target().clone();
-            Ok(json!({
-                "name": palette.name,
-                "mode": cfg.theme.mode,
-                "source": cfg.theme.source,
-                "primary": palette.primary.to_hex(),
-                "surface": palette.surface_base.to_hex(),
-            }))
-        }),
+        CommandSpec::new(
+            "theme current",
+            mandara_i18n::tk("Describe the active theme"),
+            |_, cx| {
+                let cfg = config(cx).read(cx).snapshot();
+                let theme = mandara_core::theme_entity(cx);
+                let palette = theme.read(cx).target().clone();
+                Ok(json!({
+                    "name": palette.name,
+                    "mode": cfg.theme.mode,
+                    "source": cfg.theme.source,
+                    "primary": palette.primary.to_hex(),
+                    "surface": palette.surface_base.to_hex(),
+                }))
+            },
+        ),
     );
     r.command(
         core,
-        CommandSpec::new("theme mode", mandara_i18n::tk("Switch between light and dark appearance"), |a, cx| {
-            let current = config(cx).read(cx).get().theme.mode;
-            let mode = match a.str(0)? {
-                "light" => ThemeMode::Light,
-                "dark" => ThemeMode::Dark,
-                _ => current.toggled(),
-            };
-            update_config(cx, |c| c.theme.mode = mode);
-            Ok(json!({ "mode": mode }))
-        })
-        .arg(ArgSpec::required("mode", ArgKind::Enum, mandara_i18n::tk("appearance")).choices(&["light", "dark", "toggle"]))
+        CommandSpec::new(
+            "theme mode",
+            mandara_i18n::tk("Switch between light and dark appearance"),
+            |a, cx| {
+                let current = config(cx).read(cx).get().theme.mode;
+                let mode = match a.str(0)? {
+                    "light" => ThemeMode::Light,
+                    "dark" => ThemeMode::Dark,
+                    _ => current.toggled(),
+                };
+                update_config(cx, |c| c.theme.mode = mode);
+                Ok(json!({ "mode": mode }))
+            },
+        )
+        .arg(
+            ArgSpec::required("mode", ArgKind::Enum, mandara_i18n::tk("appearance"))
+                .choices(&["light", "dark", "toggle"]),
+        )
         .example("theme mode toggle"),
     );
 
     r.command(
         core,
-        CommandSpec::new("bar layout", mandara_i18n::tk("Set the bar layout"), |a, cx| {
-            let current = config(cx).read(cx).get().bar.layout;
-            let layout = match a.str(0)? {
-                "edge-frame" => BarLayout::MinimalEdge,
-                "glass-pills" => BarLayout::FloatingPills,
-                "island" => BarLayout::ContiguousIsland,
-                "hairline" => BarLayout::Hairline,
-                "micro" => BarLayout::Micro,
-                "notch" => BarLayout::Notch,
-                _ => current.next(),
-            };
-            update_config(cx, |c| c.bar.layout = layout);
-            Ok(json!({ "layout": layout, "name": layout.display_name() }))
-        })
-        .arg(ArgSpec::required("layout", ArgKind::Enum, mandara_i18n::tk("layout")).choices(&["edge-frame", "glass-pills", "island", "hairline", "micro", "notch", "next"]))
+        CommandSpec::new(
+            "bar layout",
+            mandara_i18n::tk("Set the bar layout"),
+            |a, cx| {
+                let current = config(cx).read(cx).get().bar().layout;
+                let layout = match a.str(0)? {
+                    "edge-frame" => BarLayout::MinimalEdge,
+                    "glass-pills" => BarLayout::FloatingPills,
+                    "island" => BarLayout::ContiguousIsland,
+                    "hairline" => BarLayout::Hairline,
+                    "micro" => BarLayout::Micro,
+                    "notch" => BarLayout::Notch,
+                    _ => current.next(),
+                };
+                update_config(cx, |c| c.bar_mut().layout = layout);
+                Ok(json!({ "layout": layout, "name": layout.display_name() }))
+            },
+        )
+        .arg(
+            ArgSpec::required("layout", ArgKind::Enum, mandara_i18n::tk("layout")).choices(&[
+                "edge-frame",
+                "glass-pills",
+                "island",
+                "hairline",
+                "micro",
+                "notch",
+                "next",
+            ]),
+        )
         .example("bar layout hairline"),
     );
 
@@ -588,7 +816,7 @@ pub fn register(r: &mut PluginRegistry) {
                 Some(style) => style.apply(c),
                 None => bar_styles::clear(c),
             });
-            let cfg = config(cx).read(cx).get().bar.clone();
+            let cfg = config(cx).read(cx).get().bar().clone();
             Ok(json!({ "style": cfg.style, "layout": cfg.layout, "position": cfg.position, "item_shape": cfg.item_shape, "icon_shape": cfg.icon_shape }))
         })
         .arg(ArgSpec::required("style", ArgKind::Enum, mandara_i18n::tk("bar style")).choices(&["expressive", "tile-dock", "rail", "segmented", "system-monitor", "stanley-bridge", "pharos-beam", "raml-tram", "taskbar", "none"]))
@@ -597,19 +825,407 @@ pub fn register(r: &mut PluginRegistry) {
 
     r.command(
         core,
-        CommandSpec::new("bar position", mandara_i18n::tk("Put the bar on a screen edge"), |a, cx| {
-            let position = match a.str(0)? {
-                "top" => mandara_config::BarPosition::Top,
-                "bottom" => mandara_config::BarPosition::Bottom,
-                "left" => mandara_config::BarPosition::Left,
-                "right" => mandara_config::BarPosition::Right,
-                other => return Err(format!("unknown edge {other:?}")),
-            };
-            update_config(cx, |c| c.bar.position = position);
-            Ok(json!({ "position": position }))
-        })
-        .arg(ArgSpec::required("edge", ArgKind::Enum, mandara_i18n::tk("screen edge")).choices(&["top", "bottom", "left", "right"]))
+        CommandSpec::new(
+            "bar position",
+            mandara_i18n::tk("Put the bar on a screen edge"),
+            |a, cx| {
+                let position = match a.str(0)? {
+                    "top" => mandara_config::BarPosition::Top,
+                    "bottom" => mandara_config::BarPosition::Bottom,
+                    "left" => mandara_config::BarPosition::Left,
+                    "right" => mandara_config::BarPosition::Right,
+                    other => return Err(format!("unknown edge {other:?}")),
+                };
+                update_config(cx, |c| c.bar_mut().position = position);
+                Ok(json!({ "position": position }))
+            },
+        )
+        .arg(
+            ArgSpec::required("edge", ArgKind::Enum, mandara_i18n::tk("screen edge"))
+                .choices(&["top", "bottom", "left", "right"]),
+        )
         .example("bar position left"),
+    );
+
+    // ── Multiple bars (`[bars]`) ─────────────────────────────────────────
+    r.command(
+        core,
+        CommandSpec::new(
+            "bars list",
+            mandara_i18n::tk(
+                "List every bar, its edge, whether it is on and the plugins placed on it",
+            ),
+            |_, cx| {
+                let cfg = config(cx).read(cx).get();
+                let primary = cfg.bars.primary_id();
+                let bars: Vec<_> = cfg
+                    .bars
+                    .in_order()
+                    .map(|(id, bar)| {
+                        json!({
+                            "id": id,
+                            "name": bar.name,
+                            "position": bar.position,
+                            "enabled": bar.enabled,
+                            "items": bar.left.len() + bar.center.len() + bar.right.len(),
+                            "primary": primary == Some(id),
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "order": cfg.bars.order, "bars": bars }))
+            },
+        )
+        .example("bars list"),
+    );
+    r.command(
+        core,
+        CommandSpec::new(
+            "bars add",
+            mandara_i18n::tk("Add an empty bar on the first free edge"),
+            |a, cx| {
+                let cfg = config(cx).read(cx).get();
+                if cfg.bars.bars.len() >= mandara_config::bars::MAX_BARS {
+                    return Err(format!(
+                        "a config holds at most {} bars",
+                        mandara_config::bars::MAX_BARS
+                    ));
+                }
+                let id = cfg.bars.next_id();
+                let count = cfg.bars.bars.len();
+                let mut bar = mandara_config::BarConfig::default();
+                bar.name = a
+                    .get(0)
+                    .filter(|n| !n.trim().is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("Bar {}", count + 1));
+                bar.position = [
+                    mandara_config::BarPosition::Top,
+                    mandara_config::BarPosition::Bottom,
+                    mandara_config::BarPosition::Left,
+                    mandara_config::BarPosition::Right,
+                ]
+                .into_iter()
+                .find(|edge| !cfg.bars.in_order().any(|(_, b)| b.position == *edge))
+                .unwrap_or(mandara_config::BarPosition::Top);
+                update_config(cx, move |c| {
+                    c.bars.add(bar, None);
+                });
+                Ok(json!({ "id": id }))
+            },
+        )
+        .arg(ArgSpec::optional(
+            "name",
+            ArgKind::String,
+            mandara_i18n::tk("bar name"),
+        ))
+        .example("bars add Status"),
+    );
+    r.command(
+        core,
+        CommandSpec::new(
+            "bars duplicate",
+            mandara_i18n::tk("Copy a bar's settings and plugins into a new bar"),
+            |a, cx| {
+                let key = a.str(0)?.to_string();
+                let new_id = {
+                    let cfg = config(cx).read(cx).get();
+                    cfg.bars
+                        .get(&key)
+                        .ok_or_else(|| format!("no bar {key:?}"))?;
+                    cfg.bars.next_id()
+                };
+                let key2 = key.clone();
+                update_config(cx, move |c| {
+                    c.bars.duplicate(&key2);
+                });
+                Ok(json!({ "id": new_id }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "bar",
+            ArgKind::String,
+            mandara_i18n::tk("bar id or name"),
+        ))
+        .example("bars duplicate main"),
+    );
+    r.command(
+        core,
+        CommandSpec::new(
+            "bars remove",
+            mandara_i18n::tk("Remove a bar (the last one stays)"),
+            |a, cx| {
+                let key = a.str(0)?.to_string();
+                let removed = {
+                    let cfg = config(cx).read(cx).get();
+                    if cfg.bars.bars.len() <= 1 {
+                        return Err("the last bar can't be removed".to_string());
+                    }
+                    cfg.bars.get(&key).is_some()
+                };
+                if !removed {
+                    return Err(format!("no bar {key:?}"));
+                }
+                update_config(cx, move |c| {
+                    c.bars.remove(&key);
+                });
+                Ok(json!({ "removed": true }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "bar",
+            ArgKind::String,
+            mandara_i18n::tk("bar id or name"),
+        ))
+        .example("bars remove bar-2"),
+    );
+    r.command(
+        core,
+        CommandSpec::new(
+            "bars reorder",
+            mandara_i18n::tk(
+                "Move a bar in the list (the first is the primary bar and the nearest its edge)",
+            ),
+            |a, cx| {
+                let key = a.str(0)?.to_string();
+                let to: usize = a
+                    .str(1)?
+                    .parse()
+                    .map_err(|_| "the position must be a number".to_string())?;
+                let key2 = key.clone();
+                update_config(cx, move |c| {
+                    c.bars.reorder(&key2, to);
+                });
+                Ok(json!({ "bar": key, "position": to }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "bar",
+            ArgKind::String,
+            mandara_i18n::tk("bar id or name"),
+        ))
+        .arg(ArgSpec::required(
+            "index",
+            ArgKind::Number,
+            mandara_i18n::tk("new position (0 is the primary bar)"),
+        ))
+        .example("bars reorder bar-2 0"),
+    );
+    r.command(
+        core,
+        CommandSpec::new(
+            "bars primary",
+            mandara_i18n::tk("Make a bar the primary one global features and `/bar` settings use"),
+            |a, cx| {
+                let key = a.str(0)?.to_string();
+                let key2 = key.clone();
+                update_config(cx, move |c| {
+                    c.bars.make_primary(&key2);
+                });
+                Ok(json!({ "primary": key }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "bar",
+            ArgKind::String,
+            mandara_i18n::tk("bar id or name"),
+        ))
+        .example("bars primary main"),
+    );
+    r.command(
+        core,
+        CommandSpec::new(
+            "bars position",
+            mandara_i18n::tk("Put one bar on a screen edge"),
+            |a, cx| {
+                let key = a.str(0)?.to_string();
+                let position = match a.str(1)? {
+                    "top" => mandara_config::BarPosition::Top,
+                    "bottom" => mandara_config::BarPosition::Bottom,
+                    "left" => mandara_config::BarPosition::Left,
+                    "right" => mandara_config::BarPosition::Right,
+                    other => return Err(format!("unknown edge {other:?}")),
+                };
+                let key2 = key.clone();
+                update_config(cx, move |c| {
+                    if let Some(bar) = c.bars.get_mut(&key2) {
+                        bar.position = position;
+                    }
+                });
+                Ok(json!({ "bar": key, "position": position }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "bar",
+            ArgKind::String,
+            mandara_i18n::tk("bar id or name"),
+        ))
+        .arg(
+            ArgSpec::required("edge", ArgKind::Enum, mandara_i18n::tk("screen edge"))
+                .choices(&["top", "bottom", "left", "right"]),
+        )
+        .example("bars position bar-2 bottom"),
+    );
+    r.command(
+        core,
+        CommandSpec::new(
+            "bars layout",
+            mandara_i18n::tk("Set one bar's layout"),
+            |a, cx| {
+                let key = a.str(0)?.to_string();
+                let layout = match a.str(1)? {
+                    "edge-frame" => mandara_config::BarLayout::MinimalEdge,
+                    "glass-pills" => mandara_config::BarLayout::FloatingPills,
+                    "island" => mandara_config::BarLayout::ContiguousIsland,
+                    "hairline" => mandara_config::BarLayout::Hairline,
+                    "micro" => mandara_config::BarLayout::Micro,
+                    "notch" => mandara_config::BarLayout::Notch,
+                    other => return Err(format!("unknown bar layout {other:?}")),
+                };
+                let key2 = key.clone();
+                update_config(cx, move |c| {
+                    if let Some(bar) = c.bars.get_mut(&key2) {
+                        bar.layout = layout;
+                    }
+                });
+                Ok(json!({ "bar": key, "layout": layout, "name": layout.display_name() }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "bar",
+            ArgKind::String,
+            mandara_i18n::tk("bar id or name"),
+        ))
+        .arg(
+            ArgSpec::required("layout", ArgKind::Enum, mandara_i18n::tk("layout"))
+                .choices(&["edge-frame", "glass-pills", "island", "hairline", "micro", "notch"]),
+        )
+        .example("bars layout bar-2 hairline"),
+    );
+    for (path, summary, on, example) in [
+        (
+            "bars enable",
+            mandara_i18n::tk("Switch a bar on"),
+            true,
+            "bars enable bar-2",
+        ),
+        (
+            "bars disable",
+            mandara_i18n::tk("Switch a bar off without deleting it"),
+            false,
+            "bars disable bar-2",
+        ),
+    ] {
+        r.command(
+            core,
+            CommandSpec::new(path, summary, move |a, cx| {
+                let key = a.str(0)?.to_string();
+                let key2 = key.clone();
+                update_config(cx, move |c| {
+                    if let Some(bar) = c.bars.get_mut(&key2) {
+                        bar.enabled = on;
+                    }
+                });
+                Ok(json!({ "bar": key, "enabled": on }))
+            })
+            .arg(ArgSpec::required(
+                "bar",
+                ArgKind::String,
+                mandara_i18n::tk("bar id or name"),
+            ))
+            .example(example),
+        );
+    }
+    r.command(
+        core,
+        CommandSpec::new(
+            "bars name",
+            mandara_i18n::tk("Rename a bar in Studio"),
+            |a, cx| {
+                let key = a.str(0)?.to_string();
+                let name = a.rest(1).trim().to_string();
+                if name.is_empty() {
+                    return Err("a bar needs a name".to_string());
+                }
+                let key2 = key.clone();
+                let name2 = name.clone();
+                update_config(cx, move |c| {
+                    if let Some(bar) = c.bars.get_mut(&key2) {
+                        bar.name = name2;
+                    }
+                });
+                Ok(json!({ "bar": key, "name": name }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "bar",
+            ArgKind::String,
+            mandara_i18n::tk("bar id or name"),
+        ))
+        .arg(ArgSpec::required(
+            "name",
+            ArgKind::String,
+            mandara_i18n::tk("new name"),
+        ))
+        .example("bars name bar-2 Status"),
+    );
+    r.command(
+        core,
+        CommandSpec::new(
+            "bars style",
+            mandara_i18n::tk(
+                "Give one bar a style preset's look (its items stay), or none for plain",
+            ),
+            |a, cx| {
+                use mandara_config::bar_styles::{self, BarStyle};
+                let key = a.str(0)?.to_string();
+                let id = a.str(1)?;
+                let style = match id {
+                    "none" => None,
+                    other => Some(
+                        BarStyle::from_id(other)
+                            .ok_or_else(|| format!("unknown bar style {other:?}"))?,
+                    ),
+                };
+                let key2 = key.clone();
+                update_config(cx, move |c| {
+                    let Some(id) = c.bars.resolve(&key2).map(str::to_string) else {
+                        return;
+                    };
+                    let primary = c.bars.primary_id() == Some(id.as_str());
+                    if style.is_some_and(|s| s.rail().is_some()) && !primary {
+                        return;
+                    }
+                    let order = c.bars.order.clone();
+                    c.bars.make_primary(&id);
+                    match style {
+                        Some(style) => style.apply(c),
+                        None => bar_styles::clear(c),
+                    }
+                    c.bars.order = order;
+                });
+                Ok(json!({ "bar": key, "style": style }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "bar",
+            ArgKind::String,
+            mandara_i18n::tk("bar id or name"),
+        ))
+        .arg(
+            ArgSpec::required("style", ArgKind::Enum, mandara_i18n::tk("bar style")).choices(&[
+                "expressive",
+                "tile-dock",
+                "rail",
+                "segmented",
+                "system-monitor",
+                "stanley-bridge",
+                "pharos-beam",
+                "raml-tram",
+                "taskbar",
+                "none",
+            ]),
+        )
+        .example("bars style bar-2 segmented"),
     );
 
     side_bar_commands(r);
@@ -617,9 +1233,23 @@ pub fn register(r: &mut PluginRegistry) {
     // `bar hide|show|toggle`: until the shell restarts (not saved);
     // touching the bar's edge still peeks it out, as with auto-hide.
     for (path, summary, want) in [
-        ("bar hide", mandara_i18n::tk("Put the bar away and free its space until bar show (touching its edge peeks it out)"), Some(true)),
-        ("bar show", mandara_i18n::tk("Bring back a bar put away with bar hide"), Some(false)),
-        ("bar toggle", mandara_i18n::tk("Put the bar away or bring it back"), None),
+        (
+            "bar hide",
+            mandara_i18n::tk(
+                "Put the bar away and free its space until bar show (touching its edge peeks it out)",
+            ),
+            Some(true),
+        ),
+        (
+            "bar show",
+            mandara_i18n::tk("Bring back a bar put away with bar hide"),
+            Some(false),
+        ),
+        (
+            "bar toggle",
+            mandara_i18n::tk("Put the bar away or bring it back"),
+            None,
+        ),
     ] {
         r.command(
             core,
@@ -627,7 +1257,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let hidden = want.unwrap_or_else(|| !crate::bar::autohide::hidden_by_command());
                 crate::bar::autohide::set_hidden_by_command(hidden);
                 shell(cx).update(cx, |_, cx| cx.notify());
-                let side = config(cx).read(cx).get().bar.position.is_vertical();
+                let side = config(cx).read(cx).get().bar().position.is_vertical();
                 Ok(json!({ "hidden": hidden && !side, "side_bar_stays": side }))
             }),
         );
@@ -665,94 +1295,177 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         core,
-        CommandSpec::new("look save", mandara_i18n::tk("Save what you changed on the active look as a new look of your own"), |a, cx| {
-            let cfg = config(cx).read(cx).snapshot();
-            let name = a.rest(0);
-            let saved = save_current_look(&cfg, Some(name.as_str()).filter(|n| !n.trim().is_empty())).map_err(|e| format!("{e:#}"))?;
-            let print = mandara_config::user_looks::owned_print(&cfg);
-            let id = saved.id.clone();
-            update_config(cx, move |c| {
-                c.looks.active = id;
-                c.looks.print = print;
-            });
-            Ok(json!({ "saved": saved.id, "name": saved.name, "parent": saved.parent }))
-        })
-        .arg(ArgSpec::optional("name", ArgKind::String, mandara_i18n::tk("its name (default: the parent's name · Custom)")))
+        CommandSpec::new(
+            "look save",
+            mandara_i18n::tk("Save what you changed on the active look as a new look of your own"),
+            |a, cx| {
+                let cfg = config(cx).read(cx).snapshot();
+                let name = a.rest(0);
+                let saved =
+                    save_current_look(&cfg, Some(name.as_str()).filter(|n| !n.trim().is_empty()))
+                        .map_err(|e| format!("{e:#}"))?;
+                let print = mandara_config::user_looks::owned_print(&cfg);
+                let id = saved.id.clone();
+                update_config(cx, move |c| {
+                    c.looks.active = id;
+                    c.looks.print = print;
+                });
+                Ok(json!({ "saved": saved.id, "name": saved.name, "parent": saved.parent }))
+            },
+        )
+        .arg(ArgSpec::optional(
+            "name",
+            ArgKind::String,
+            mandara_i18n::tk("its name (default: the parent's name · Custom)"),
+        ))
         .example("look save My evening"),
     );
     r.command(
         core,
-        CommandSpec::new("look rename", mandara_i18n::tk("Rename one of your looks"), |a, _| {
-            let look = mandara_config::user_looks::rename_in(&mandara_config::user_looks::looks_dir(), a.str(0)?, &a.rest(1)).map_err(|e| format!("{e:#}"))?;
-            Ok(json!({ "id": look.id, "name": look.name }))
-        })
-        .arg(ArgSpec::required("look", ArgKind::String, mandara_i18n::tk("look id (see look list)")))
-        .arg(ArgSpec::required("name", ArgKind::String, mandara_i18n::tk("the new name")))
+        CommandSpec::new(
+            "look rename",
+            mandara_i18n::tk("Rename one of your looks"),
+            |a, _| {
+                let look = mandara_config::user_looks::rename_in(
+                    &mandara_config::user_looks::looks_dir(),
+                    a.str(0)?,
+                    &a.rest(1),
+                )
+                .map_err(|e| format!("{e:#}"))?;
+                Ok(json!({ "id": look.id, "name": look.name }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "look",
+            ArgKind::String,
+            mandara_i18n::tk("look id (see look list)"),
+        ))
+        .arg(ArgSpec::required(
+            "name",
+            ArgKind::String,
+            mandara_i18n::tk("the new name"),
+        ))
         .example("look rename corniche-dusk-custom Evening"),
     );
     r.command(
         core,
-        CommandSpec::new("look duplicate", mandara_i18n::tk("Copy one of your looks under a new name"), |a, _| {
-            let look = mandara_config::user_looks::duplicate_in(&mandara_config::user_looks::looks_dir(), a.str(0)?).map_err(|e| format!("{e:#}"))?;
-            Ok(json!({ "id": look.id, "name": look.name }))
-        })
-        .arg(ArgSpec::required("look", ArgKind::String, mandara_i18n::tk("look id (see look list)"))),
+        CommandSpec::new(
+            "look duplicate",
+            mandara_i18n::tk("Copy one of your looks under a new name"),
+            |a, _| {
+                let look = mandara_config::user_looks::duplicate_in(
+                    &mandara_config::user_looks::looks_dir(),
+                    a.str(0)?,
+                )
+                .map_err(|e| format!("{e:#}"))?;
+                Ok(json!({ "id": look.id, "name": look.name }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "look",
+            ArgKind::String,
+            mandara_i18n::tk("look id (see look list)"),
+        )),
     );
     r.command(
         core,
-        CommandSpec::new("look delete", mandara_i18n::tk("Delete one of your looks (built-in looks can't be deleted)"), |a, cx| {
-            let id = a.str(0)?.to_string();
-            if mandara_config::looks::find(&id).is_some() {
-                return Err(format!("{id} is a built-in look"));
-            }
-            mandara_config::user_looks::delete(&id).map_err(|e| format!("{e:#}"))?;
-            // Deleting the active look leaves your setup as it is.
-            if config(cx).read(cx).get().looks.active == id {
-                update_config(cx, |c| c.looks.active.clear());
-            }
-            Ok(json!({ "deleted": id }))
-        })
-        .arg(ArgSpec::required("look", ArgKind::String, mandara_i18n::tk("look id (see look list)"))),
+        CommandSpec::new(
+            "look delete",
+            mandara_i18n::tk("Delete one of your looks (built-in looks can't be deleted)"),
+            |a, cx| {
+                let id = a.str(0)?.to_string();
+                if mandara_config::looks::find(&id).is_some() {
+                    return Err(format!("{id} is a built-in look"));
+                }
+                mandara_config::user_looks::delete(&id).map_err(|e| format!("{e:#}"))?;
+                // Deleting the active look leaves your setup as it is.
+                if config(cx).read(cx).get().looks.active == id {
+                    update_config(cx, |c| c.looks.active.clear());
+                }
+                Ok(json!({ "deleted": id }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "look",
+            ArgKind::String,
+            mandara_i18n::tk("look id (see look list)"),
+        )),
     );
     r.command(
         core,
-        CommandSpec::new("look export", mandara_i18n::tk("Write a look (built-in or yours) to a small portable file"), |a, _| {
-            let id = a.str(0)?;
-            let text = mandara_config::user_looks::export_text_in(&mandara_config::user_looks::looks_dir(), id, &chrono::Local::now().format("%Y-%m-%d").to_string()).map_err(|e| format!("{e:#}"))?;
-            let path = match a.get(1) {
-                Some(p) => mandara_config::paths::expand_tilde(p),
-                None => look_export_path(id),
-            };
-            if path.exists() {
-                return Err(format!("{} already exists", path.display()));
-            }
-            mandara_config::write_atomic(&path, text.as_bytes()).map_err(|e| format!("{e:#}"))?;
-            Ok(json!({ "exported": id, "file": path }))
-        })
-        .arg(ArgSpec::required("look", ArgKind::String, mandara_i18n::tk("look id (see look list)")))
-        .arg(ArgSpec::optional("file", ArgKind::String, mandara_i18n::tk("where to write it (default: your Downloads folder)")))
+        CommandSpec::new(
+            "look export",
+            mandara_i18n::tk("Write a look (built-in or yours) to a small portable file"),
+            |a, _| {
+                let id = a.str(0)?;
+                let text = mandara_config::user_looks::export_text_in(
+                    &mandara_config::user_looks::looks_dir(),
+                    id,
+                    &chrono::Local::now().format("%Y-%m-%d").to_string(),
+                )
+                .map_err(|e| format!("{e:#}"))?;
+                let path = match a.get(1) {
+                    Some(p) => mandara_config::paths::expand_tilde(p),
+                    None => look_export_path(id),
+                };
+                if path.exists() {
+                    return Err(format!("{} already exists", path.display()));
+                }
+                mandara_config::write_atomic(&path, text.as_bytes())
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(json!({ "exported": id, "file": path }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "look",
+            ArgKind::String,
+            mandara_i18n::tk("look id (see look list)"),
+        ))
+        .arg(ArgSpec::optional(
+            "file",
+            ArgKind::String,
+            mandara_i18n::tk("where to write it (default: your Downloads folder)"),
+        ))
         .example("look export phosphor ~/phosphor.mandara-look.toml"),
     );
     r.command(
         core,
-        CommandSpec::new("look import", mandara_i18n::tk("Add a look from a file (checked strictly; nothing in it is run)"), |a, _| {
-            let path = mandara_config::paths::expand_tilde(a.str(0)?);
-            let text = read_look_file(&path)?;
-            let look = mandara_config::user_looks::import_in(&mandara_config::user_looks::looks_dir(), &text).map_err(|e| format!("{e:#}"))?;
-            Ok(json!({ "imported": look.id, "name": look.name, "parent": look.parent }))
-        })
-        .arg(ArgSpec::required("file", ArgKind::String, mandara_i18n::tk("a .mandara-look.toml file")))
+        CommandSpec::new(
+            "look import",
+            mandara_i18n::tk("Add a look from a file (checked strictly; nothing in it is run)"),
+            |a, _| {
+                let path = mandara_config::paths::expand_tilde(a.str(0)?);
+                let text = read_look_file(&path)?;
+                let look = mandara_config::user_looks::import_in(
+                    &mandara_config::user_looks::looks_dir(),
+                    &text,
+                )
+                .map_err(|e| format!("{e:#}"))?;
+                Ok(json!({ "imported": look.id, "name": look.name, "parent": look.parent }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "file",
+            ArgKind::String,
+            mandara_i18n::tk("a .mandara-look.toml file"),
+        ))
         .example("look import ~/Downloads/phosphor.mandara-look.toml"),
     );
     r.command(
         core,
-        CommandSpec::new("look restore", mandara_i18n::tk("Return to your setup from before the first look"), |_, cx| {
-            let before = mandara_config::profiles::find(mandara_config::looks::BEFORE_PROFILE).ok_or("no saved setup to restore")?;
-            let cfg = config(cx).read(cx).snapshot();
-            let next = mandara_config::looks::restore(&cfg, &before).map_err(|e| format!("{e:#}"))?;
-            update_config(cx, move |c| *c = next);
-            Ok(json!({ "restored": true }))
-        }),
+        CommandSpec::new(
+            "look restore",
+            mandara_i18n::tk("Return to your setup from before the first look"),
+            |_, cx| {
+                let before = mandara_config::profiles::find(mandara_config::looks::BEFORE_PROFILE)
+                    .ok_or("no saved setup to restore")?;
+                let cfg = config(cx).read(cx).snapshot();
+                let next =
+                    mandara_config::looks::restore(&cfg, &before).map_err(|e| format!("{e:#}"))?;
+                update_config(cx, move |c| *c = next);
+                Ok(json!({ "restored": true }))
+            },
+        ),
     );
 
     r.command(
@@ -780,8 +1493,11 @@ pub fn register(r: &mut PluginRegistry) {
 
     r.command(
         core,
-        CommandSpec::new_output("config reload",mandara_i18n::tk("Re-read config.toml from disk"), |_, cx| {
-            let task = reload_config_from_disk(cx);
+        CommandSpec::new_output(
+            "config reload",
+            mandara_i18n::tk("Re-read config.toml from disk"),
+            |_, cx| {
+                let task = reload_config_from_disk(cx);
                 let (sender, receiver) = async_channel::bounded(1);
                 cx.spawn(async move |_| {
                     let _ = sender
@@ -793,59 +1509,104 @@ pub fn register(r: &mut PluginRegistry) {
                 })
                 .detach();
                 Ok(Output::Pending(receiver))
-        }),
+            },
+        ),
     );
     r.command(
         core,
-        CommandSpec::new("config show", mandara_i18n::tk("Print the live configuration"), |_, cx| Ok(serde_json::to_value(&*config(cx).read(cx).snapshot()).unwrap_or_default()),
+        CommandSpec::new(
+            "config show",
+            mandara_i18n::tk("Print the live configuration"),
+            |_, cx| Ok(serde_json::to_value(&*config(cx).read(cx).snapshot()).unwrap_or_default()),
         ),
     );
 
     r.command(
         core,
-        CommandSpec::new("config get", mandara_i18n::tk("Read a setting by JSON pointer (whole config when omitted)"), |a, cx| {
-            let value = serde_json::to_value(&*config(cx).read(cx).snapshot()).map_err(|e| e.to_string())?;
-            match a.get(0) {
-                None | Some("") | Some("/") => Ok(value),
-                Some(ptr) => value.pointer(ptr).cloned().ok_or_else(|| format!("no setting at {ptr}")),
-            }
-        })
-        .arg(ArgSpec::optional("pointer", ArgKind::String, mandara_i18n::tk("JSON pointer, e.g. /bar/height")))
+        CommandSpec::new(
+            "config get",
+            mandara_i18n::tk("Read a setting by JSON pointer (whole config when omitted)"),
+            |a, cx| {
+                let value = serde_json::to_value(&*config(cx).read(cx).snapshot())
+                    .map_err(|e| e.to_string())?;
+                match a.get(0) {
+                    None | Some("") | Some("/") => Ok(value),
+                    Some(ptr) => {
+                        let path = bar_pointer(&value, ptr);
+                        value
+                            .pointer(&path)
+                            .cloned()
+                            .ok_or_else(|| format!("no setting at {ptr}"))
+                    }
+                }
+            },
+        )
+        .arg(ArgSpec::optional(
+            "pointer",
+            ArgKind::String,
+            mandara_i18n::tk("JSON pointer, e.g. /bar/height"),
+        ))
         .example("config get /theme/mode"),
     );
     r.command(
         core,
-        CommandSpec::new("config set", mandara_i18n::tk("Change one setting live (value is JSON; bare words are strings)"), |a, cx| {
-            let ptr = a.str(0)?.to_string();
-            let raw = a.rest(1);
-            let new: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::Value::String(raw));
-            let mut value = serde_json::to_value(&*config(cx).read(cx).snapshot()).map_err(|e| e.to_string())?;
-            set_pointer(&mut value, &ptr, new.clone())?;
-            let next: mandara_config::ShellConfig = serde_json::from_value(value).map_err(|e| format!("invalid value for {ptr}: {e}"))?;
+        CommandSpec::new(
+            "config set",
+            mandara_i18n::tk("Change one setting live (value is JSON; bare words are strings)"),
+            |a, cx| {
+                let ptr = a.str(0)?.to_string();
+                let raw = a.rest(1);
+                let new: serde_json::Value =
+                    serde_json::from_str(&raw).unwrap_or(serde_json::Value::String(raw));
+                let mut value = serde_json::to_value(&*config(cx).read(cx).snapshot())
+                    .map_err(|e| e.to_string())?;
+                let path = bar_pointer(&value, &ptr);
+                set_pointer(&mut value, &path, new.clone())?;
+                let next: mandara_config::ShellConfig = serde_json::from_value(value)
+                    .map_err(|e| format!("invalid value for {ptr}: {e}"))?;
                 next.integrations
                     .app_themes
                     .validate()
                     .map_err(|error| error.to_string())?;
                 update_config(cx, |c| *c = next);
-            Ok(json!({ "path": ptr, "value": new }))
-        })
-        .arg(ArgSpec::required("pointer", ArgKind::String, mandara_i18n::tk("JSON pointer, e.g. /bar/height")))
-        .arg(ArgSpec::required("value", ArgKind::String, mandara_i18n::tk("JSON value")))
+                Ok(json!({ "path": ptr, "value": new }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "pointer",
+            ArgKind::String,
+            mandara_i18n::tk("JSON pointer, e.g. /bar/height"),
+        ))
+        .arg(ArgSpec::required(
+            "value",
+            ArgKind::String,
+            mandara_i18n::tk("JSON value"),
+        ))
         .example("config set /bar/height 30")
         .example("config set /theme/mode light"),
     );
     r.command(
         core,
-        CommandSpec::new("config apply", mandara_i18n::tk("Replace the live configuration with a full JSON document (used by Studio)"), |a, cx| {
-            let next: mandara_config::ShellConfig = serde_json::from_str(&a.rest(0)).map_err(|e| format!("invalid config: {e}"))?;
+        CommandSpec::new(
+            "config apply",
+            mandara_i18n::tk(
+                "Replace the live configuration with a full JSON document (used by Studio)",
+            ),
+            |a, cx| {
+                let next: mandara_config::ShellConfig =
+                    serde_json::from_str(&a.rest(0)).map_err(|e| format!("invalid config: {e}"))?;
                 next.integrations
                     .app_themes
                     .validate()
                     .map_err(|error| error.to_string())?;
                 update_config(cx, |c| *c = next);
-            Ok(json!({ "applied": true }))
-        })
-        .arg(ArgSpec::required("json", ArgKind::String, mandara_i18n::tk("the whole config as JSON"),
+                Ok(json!({ "applied": true }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "json",
+            ArgKind::String,
+            mandara_i18n::tk("the whole config as JSON"),
         )),
     );
     r.command(
@@ -869,33 +1630,71 @@ pub fn register(r: &mut PluginRegistry) {
             mandara_i18n::tk("JSON value"),
         )),
     );
-    r.command(core, CommandSpec::new_output("models list", mandara_i18n::tk("Downloadable models (OCR, wallpaper depth) and whether they're installed"), |_, _| Ok(model_job(||Ok(json!(mandara_services::models::status()))))));
     r.command(
         core,
-        CommandSpec::new_output("models download", mandara_i18n::tk("Download a model by id, or all of them"), |a, _| {
-            let which = a.get(0).unwrap_or("all").to_string();
-            let models: Vec<&'static mandara_services::models::Model> = match which.as_str() {
-                // "all" is every model a feature needs up front; on-demand
-                // ones (the depth model) come with their feature.
-                "all" => mandara_services::models::MODELS.iter().filter(|m| !m.on_demand).collect(),
-                id => vec![mandara_services::models::find(id).ok_or_else(|| format!("unknown model {id:?}"))?],
-            };
-            Ok(model_job(move || {
-                models.iter().try_for_each(|m|m.download(&|_,_|{}))?;
-                Ok(json!(format!("installed: {}",models.iter().map(|m|m.id).collect::<Vec<_>>().join(", "))))
-            }))
-        })
-        .arg(ArgSpec::optional("id", ArgKind::String, mandara_i18n::tk("model id from `models list` (default: all)")))
+        CommandSpec::new_output(
+            "models list",
+            mandara_i18n::tk(
+                "Downloadable models (OCR, wallpaper depth) and whether they're installed",
+            ),
+            |_, _| Ok(model_job(|| Ok(json!(mandara_services::models::status())))),
+        ),
+    );
+    r.command(
+        core,
+        CommandSpec::new_output(
+            "models download",
+            mandara_i18n::tk("Download a model by id, or all of them"),
+            |a, _| {
+                let which = a.get(0).unwrap_or("all").to_string();
+                let models: Vec<&'static mandara_services::models::Model> = match which.as_str() {
+                    // "all" is every model a feature needs up front; on-demand
+                    // ones (the depth model) come with their feature.
+                    "all" => mandara_services::models::MODELS
+                        .iter()
+                        .filter(|m| !m.on_demand)
+                        .collect(),
+                    id => vec![
+                        mandara_services::models::find(id)
+                            .ok_or_else(|| format!("unknown model {id:?}"))?,
+                    ],
+                };
+                Ok(model_job(move || {
+                    models.iter().try_for_each(|m| m.download(&|_, _| {}))?;
+                    Ok(json!(format!(
+                        "installed: {}",
+                        models.iter().map(|m| m.id).collect::<Vec<_>>().join(", ")
+                    )))
+                }))
+            },
+        )
+        .arg(ArgSpec::optional(
+            "id",
+            ArgKind::String,
+            mandara_i18n::tk("model id from `models list` (default: all)"),
+        ))
         .example("models download ocr-arabic"),
     );
     r.command(
         core,
-        CommandSpec::new_output("models remove", mandara_i18n::tk("Delete a downloaded model"), |a, _| {
-            let id = a.get(0).ok_or("expected a model id")?;
-            let m = mandara_services::models::find(id).ok_or_else(|| format!("unknown model {id:?}"))?;
-            Ok(model_job(move || {m.remove()?;Ok(json!({"removed":m.id}))}))
-        })
-        .arg(ArgSpec::required("id", ArgKind::String, mandara_i18n::tk("model id"))),
+        CommandSpec::new_output(
+            "models remove",
+            mandara_i18n::tk("Delete a downloaded model"),
+            |a, _| {
+                let id = a.get(0).ok_or("expected a model id")?;
+                let m = mandara_services::models::find(id)
+                    .ok_or_else(|| format!("unknown model {id:?}"))?;
+                Ok(model_job(move || {
+                    m.remove()?;
+                    Ok(json!({"removed":m.id}))
+                }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "id",
+            ArgKind::String,
+            mandara_i18n::tk("model id"),
+        )),
     );
     r.command(
         core,
@@ -933,29 +1732,62 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         "core",
-        CommandSpec::new("plugins launch", mandara_i18n::tk("Choose a third-party plugin's launcher result (what Enter on it does)"), |a, cx| {
-            let (plugin, provider, hit) = (a.str(0)?.to_string(), a.str(1)?.to_string(), a.str(2)?.to_string());
-            crate::plugins::external::launch(&plugin, &provider, &hit, cx)?;
-            Ok(json!({ "plugin": plugin, "provider": provider, "hit": hit }))
-        })
-        .arg(ArgSpec::required("plugin", ArgKind::String, mandara_i18n::tk("plugin id")))
-        .arg(ArgSpec::required("provider", ArgKind::String, mandara_i18n::tk("its [[launcher]] id")))
-        .arg(ArgSpec::required("hit", ArgKind::String, mandara_i18n::tk("the result's id")))
+        CommandSpec::new(
+            "plugins launch",
+            mandara_i18n::tk(
+                "Choose a third-party plugin's launcher result (what Enter on it does)",
+            ),
+            |a, cx| {
+                let (plugin, provider, hit) = (
+                    a.str(0)?.to_string(),
+                    a.str(1)?.to_string(),
+                    a.str(2)?.to_string(),
+                );
+                crate::plugins::external::launch(&plugin, &provider, &hit, cx)?;
+                Ok(json!({ "plugin": plugin, "provider": provider, "hit": hit }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "plugin",
+            ArgKind::String,
+            mandara_i18n::tk("plugin id"),
+        ))
+        .arg(ArgSpec::required(
+            "provider",
+            ArgKind::String,
+            mandara_i18n::tk("its [[launcher]] id"),
+        ))
+        .arg(ArgSpec::required(
+            "hit",
+            ArgKind::String,
+            mandara_i18n::tk("the result's id"),
+        ))
         .example("plugins launch moon-phase moon next-full"),
     );
     r.command(
         core,
-        CommandSpec::new_output("plugins live", mandara_i18n::tk("Run an approved plugin live-wallpaper request from Studio"), |args, cx| {
-            crate::plugins::external::relay_live_wallpaper(args.str(0)?, cx)
-        })
-        .arg(ArgSpec::required("request", ArgKind::String, mandara_i18n::tk("Live wallpaper request as JSON"))),
+        CommandSpec::new_output(
+            "plugins live",
+            mandara_i18n::tk("Run an approved plugin live-wallpaper request from Studio"),
+            |args, cx| crate::plugins::external::relay_live_wallpaper(args.str(0)?, cx),
+        )
+        .arg(ArgSpec::required(
+            "request",
+            ArgKind::String,
+            mandara_i18n::tk("Live wallpaper request as JSON"),
+        )),
     );
     r.command(
         core,
-        CommandSpec::new("plugins reload", mandara_i18n::tk("Hot-reload plugins from the plugin folders (also happens automatically)"), |_, cx| {
-            crate::plugins::external::sync(cx);
-            Ok(json!({"queued": true}))
-        },
+        CommandSpec::new(
+            "plugins reload",
+            mandara_i18n::tk(
+                "Hot-reload plugins from the plugin folders (also happens automatically)",
+            ),
+            |_, cx| {
+                crate::plugins::external::sync(cx);
+                Ok(json!({"queued": true}))
+            },
         ),
     );
     r.command(
@@ -1013,10 +1845,28 @@ pub fn register(r: &mut PluginRegistry) {
     );
     use crate::plugins::lifecycle::Action;
     for (path, summary, action) in [
-        ("plugins enable", mandara_i18n::tk("Turn a plugin on (a removed Mandara plugin is restored)"), Action::Enable),
-        ("plugins disable", mandara_i18n::tk("Turn a plugin off; it stops everything it runs"), Action::Disable),
-        ("plugins remove", mandara_i18n::tk("Remove a Mandara plugin: off, out of the bar and sidebar, listed under Removed"), Action::Remove),
-        ("plugins restore", mandara_i18n::tk("Bring back a removed Mandara plugin where it was"), Action::Restore),
+        (
+            "plugins enable",
+            mandara_i18n::tk("Turn a plugin on (a removed Mandara plugin is restored)"),
+            Action::Enable,
+        ),
+        (
+            "plugins disable",
+            mandara_i18n::tk("Turn a plugin off; it stops everything it runs"),
+            Action::Disable,
+        ),
+        (
+            "plugins remove",
+            mandara_i18n::tk(
+                "Remove a Mandara plugin: off, out of the bar and sidebar, listed under Removed",
+            ),
+            Action::Remove,
+        ),
+        (
+            "plugins restore",
+            mandara_i18n::tk("Bring back a removed Mandara plugin where it was"),
+            Action::Restore,
+        ),
     ] {
         r.command(
             core,
@@ -1024,40 +1874,62 @@ pub fn register(r: &mut PluginRegistry) {
                 let id = a.str(0)?.to_string();
                 crate::plugins::lifecycle::apply(&id, action, cx)?;
                 let plugins = &config(cx).read(cx).get().plugins;
-                let enabled = cx.global::<PluginRegistry>().is_enabled(&id, plugins) || (cx.global::<PluginRegistry>().get(&id).is_none() && plugins.enabled.contains(&id));
+                let enabled = cx.global::<PluginRegistry>().is_enabled(&id, plugins)
+                    || (cx.global::<PluginRegistry>().get(&id).is_none()
+                        && plugins.enabled.contains(&id));
                 Ok(json!({ "plugin": id, "enabled": enabled, "removed": plugins.is_removed(&id) }))
             })
-            .arg(ArgSpec::required("plugin", ArgKind::String, mandara_i18n::tk("plugin id"))),
+            .arg(ArgSpec::required(
+                "plugin",
+                ArgKind::String,
+                mandara_i18n::tk("plugin id"),
+            )),
         );
     }
 
     r.command(
         core,
-        CommandSpec::new("studio", mandara_i18n::tk("Open Mandara Studio, optionally on a section"), |a, cx| {
-            // Words after the section (`--demo`) go to `mandara studio` too.
-            let words = a.rest(0);
-            let section = a.get(0).map(str::to_string);
-            crate::state::open_studio_at((!words.trim().is_empty()).then_some(words), cx);
-            Ok(json!({ "opened": section.unwrap_or_else(|| "home".into()) }))
-        })
-        .arg(ArgSpec::optional("section", ArgKind::String, STUDIO_SECTION_ARG))
+        CommandSpec::new(
+            "studio",
+            mandara_i18n::tk("Open Mandara Studio, optionally on a section"),
+            |a, cx| {
+                // Words after the section (`--demo`) go to `mandara studio` too.
+                let words = a.rest(0);
+                let section = a.get(0).map(str::to_string);
+                crate::state::open_studio_at((!words.trim().is_empty()).then_some(words), cx);
+                Ok(json!({ "opened": section.unwrap_or_else(|| "home".into()) }))
+            },
+        )
+        .arg(ArgSpec::optional(
+            "section",
+            ArgKind::String,
+            STUDIO_SECTION_ARG,
+        ))
         .example("studio themes"),
     );
 
-    r.command(core, CommandSpec::new("quit", mandara_i18n::tk("Quit Mandara Shell"), |_, cx| {
-        mandara_core::shell_lifetime::ShellLifetime::quit(cx);
-        Ok(json!("bye"))
-    }));
+    r.command(
+        core,
+        CommandSpec::new("quit", mandara_i18n::tk("Quit Mandara Shell"), |_, cx| {
+            mandara_core::shell_lifetime::ShellLifetime::quit(cx);
+            Ok(json!("bye"))
+        }),
+    );
 }
 
 /// Where `look export` writes by default: the Downloads folder (or home),
 /// `<id>.mandara-look.toml`, never over an existing file.
 pub fn look_export_path(id: &str) -> std::path::PathBuf {
-    let dir = dirs::download_dir().filter(|d| d.is_dir()).unwrap_or_else(|| mandara_config::paths::expand_tilde("~"));
+    let dir = dirs::download_dir()
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(|| mandara_config::paths::expand_tilde("~"));
     let mut path = dir.join(format!("{id}{}", mandara_config::user_looks::EXPORT_SUFFIX));
     let mut n = 2;
     while path.exists() {
-        path = dir.join(format!("{id}-{n}{}", mandara_config::user_looks::EXPORT_SUFFIX));
+        path = dir.join(format!(
+            "{id}-{n}{}",
+            mandara_config::user_looks::EXPORT_SUFFIX
+        ));
         n += 1;
     }
     path
@@ -1074,7 +1946,10 @@ pub fn read_look_file(path: &std::path::Path) -> Result<String, String> {
 
 /// Saves what `cfg` changes on its active look as a new look of yours
 /// (named `name`, or after the parent).
-pub fn save_current_look(cfg: &mandara_config::ShellConfig, name: Option<&str>) -> anyhow::Result<mandara_config::user_looks::UserLook> {
+pub fn save_current_look(
+    cfg: &mandara_config::ShellConfig,
+    name: Option<&str>,
+) -> anyhow::Result<mandara_config::user_looks::UserLook> {
     use mandara_config::user_looks::{self as ul, UserLook};
     let active = ul::find(&cfg.looks.active);
     let parent = match &active {
@@ -1084,7 +1959,12 @@ pub fn save_current_look(cfg: &mandara_config::ShellConfig, name: Option<&str>) 
     .ok_or_else(|| anyhow::anyhow!("apply a look first: a look of yours starts from one"))?;
     let existing = ul::list();
     let names: Vec<String> = existing.iter().map(|l| l.name.clone()).collect();
-    let mut look = UserLook::child(parent, ul::delta_over(parent, cfg), &names, &chrono::Local::now().format("%Y-%m-%d").to_string());
+    let mut look = UserLook::child(
+        parent,
+        ul::delta_over(parent, cfg),
+        &names,
+        &chrono::Local::now().format("%Y-%m-%d").to_string(),
+    );
     look.wallpaper_colors = cfg.looks.wallpaper_colors;
     if let Some(name) = name {
         look.name = name.trim().chars().take(ul::MAX_NAME_CHARS).collect();
@@ -1095,23 +1975,39 @@ pub fn save_current_look(cfg: &mandara_config::ShellConfig, name: Option<&str>) 
     Ok(look)
 }
 
-pub(crate) fn format_fonts_sync_error(err: &str, notice: Option<mandara_services::font_sync::FontconfigNotice>, in_home: bool) -> String {
+pub(crate) fn format_fonts_sync_error(
+    err: &str,
+    notice: Option<mandara_services::font_sync::FontconfigNotice>,
+    in_home: bool,
+) -> String {
     use mandara_services::font_sync::{FontconfigAccess, FontconfigNeed, FontconfigNotice};
 
     match notice {
-        Some(FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path }, need: FontconfigNeed::Apply }) if in_home => format!(
+        Some(FontconfigNotice {
+            access: FontconfigAccess::OwnedByRoot { path },
+            need: FontconfigNeed::Apply,
+        }) if in_home => format!(
             "{err} ({} is owned by root; open Studio → Typography to authorize applying fontconfig)",
             path.display()
         ),
-        Some(FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path }, need: FontconfigNeed::Restore }) if in_home => format!(
+        Some(FontconfigNotice {
+            access: FontconfigAccess::OwnedByRoot { path },
+            need: FontconfigNeed::Restore,
+        }) if in_home => format!(
             "{err} ({} is owned by root; open Studio → Typography to authorize removing Mandara's fontconfig drop-in)",
             path.display()
         ),
-        Some(FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path }, need: FontconfigNeed::Apply }) => format!(
+        Some(FontconfigNotice {
+            access: FontconfigAccess::OwnedByRoot { path },
+            need: FontconfigNeed::Apply,
+        }) => format!(
             "{err} ({} is owned by root outside your home folder, so Studio cannot elevate; adjust permissions there and run `fonts sync` again)",
             path.display()
         ),
-        Some(FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path }, need: FontconfigNeed::Restore }) => format!(
+        Some(FontconfigNotice {
+            access: FontconfigAccess::OwnedByRoot { path },
+            need: FontconfigNeed::Restore,
+        }) => format!(
             "{err} ({} is owned by root outside your home folder, so Studio cannot elevate; adjust permissions there and run `fonts sync` again to finish restoring)",
             path.display()
         ),
@@ -1124,19 +2020,38 @@ mod model_job_tests {
     use super::*;
     #[test]
     fn file_jobs_run_off_the_calling_thread_and_propagate_errors() {
-        let caller=std::thread::current().id();
-        let mandara_plugins::Output::Pending(reply)=model_job(move || {assert_ne!(caller,std::thread::current().id());Ok(json!({"installed":true}))}) else {panic!("file work must be pending")};
-        assert_eq!(reply.recv_blocking().unwrap().unwrap(),r#"{"installed":true}"#);
-        let mandara_plugins::Output::Pending(reply)=model_job(||Err("disk failure".into())) else {panic!("file work must be pending")};
-        assert_eq!(reply.recv_blocking().unwrap(),Err("disk failure".into()));
+        let caller = std::thread::current().id();
+        let mandara_plugins::Output::Pending(reply) = model_job(move || {
+            assert_ne!(caller, std::thread::current().id());
+            Ok(json!({"installed":true}))
+        }) else {
+            panic!("file work must be pending")
+        };
+        assert_eq!(
+            reply.recv_blocking().unwrap().unwrap(),
+            r#"{"installed":true}"#
+        );
+        let mandara_plugins::Output::Pending(reply) = model_job(|| Err("disk failure".into()))
+        else {
+            panic!("file work must be pending")
+        };
+        assert_eq!(reply.recv_blocking().unwrap(), Err("disk failure".into()));
     }
 
     #[test]
     fn fonts_sync_error_hint_is_studio_only_and_gated_by_notice() {
         use mandara_services::font_sync::{FontconfigAccess, FontconfigNeed, FontconfigNotice};
 
-        assert_eq!(format_fonts_sync_error("gtk error", None, true), "gtk error");
-        let apply_notice = FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path: "/tmp/fc".into() }, need: FontconfigNeed::Apply };
+        assert_eq!(
+            format_fonts_sync_error("gtk error", None, true),
+            "gtk error"
+        );
+        let apply_notice = FontconfigNotice {
+            access: FontconfigAccess::OwnedByRoot {
+                path: "/tmp/fc".into(),
+            },
+            need: FontconfigNeed::Apply,
+        };
         let apply_msg = format_fonts_sync_error("fc error", Some(apply_notice.clone()), true);
         assert!(apply_msg.contains("Studio → Typography"));
         assert!(!apply_msg.contains("pkexec"));
@@ -1145,16 +2060,32 @@ mod model_job_tests {
         assert!(outside_apply.contains("outside your home"));
         assert!(!outside_apply.contains("open Studio → Typography"));
 
-        let restore_notice = FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path: "/tmp/fc".into() }, need: FontconfigNeed::Restore };
+        let restore_notice = FontconfigNotice {
+            access: FontconfigAccess::OwnedByRoot {
+                path: "/tmp/fc".into(),
+            },
+            need: FontconfigNeed::Restore,
+        };
         let restore_msg = format_fonts_sync_error("fc error", Some(restore_notice.clone()), true);
         assert!(restore_msg.contains("removing") && restore_msg.contains("Studio → Typography"));
         assert!(!restore_msg.contains("pkexec"));
 
         let outside_restore = format_fonts_sync_error("fc error", Some(restore_notice), false);
-        assert!(outside_restore.contains("outside your home") && !outside_restore.contains("remove Mandara's fontconfig drop-in manually"));
+        assert!(
+            outside_restore.contains("outside your home")
+                && !outside_restore.contains("remove Mandara's fontconfig drop-in manually")
+        );
         assert!(!outside_restore.contains("open Studio → Typography"));
 
-        let custom_notice = FontconfigNotice { access: FontconfigAccess::PreservedCustom { path: "/tmp/fc".into() }, need: FontconfigNeed::Apply };
-        assert_eq!(format_fonts_sync_error("fc error", Some(custom_notice), true), "fc error");
+        let custom_notice = FontconfigNotice {
+            access: FontconfigAccess::PreservedCustom {
+                path: "/tmp/fc".into(),
+            },
+            need: FontconfigNeed::Apply,
+        };
+        assert_eq!(
+            format_fonts_sync_error("fc error", Some(custom_notice), true),
+            "fc error"
+        );
     }
 }

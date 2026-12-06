@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 pub use crate::motion::MotionConfig;
 use crate::surfaces;
 
-
 /// °F per °C and °F at 0 °C.
 const FAHRENHEIT_PER_CELSIUS: f32 = 9.0 / 5.0;
 const FAHRENHEIT_AT_ZERO_CELSIUS: f32 = 32.0;
@@ -66,7 +65,12 @@ pub struct ShellConfig {
     pub general: GeneralConfig,
     pub appearance: AppearanceConfig,
     pub theme: ThemeConfig,
-    pub bar: BarConfig,
+    /// Every bar (`crate::bars`): keyed by id, ordered, first is primary.
+    pub bars: crate::bars::BarsConfig,
+    /// The single `[bar]` table of older configs. Read once by
+    /// [`ShellConfig::migrate_legacy`] and never written again.
+    #[serde(rename = "bar", default, skip_serializing)]
+    pub legacy_bar: Option<BarConfig>,
     pub motion: MotionConfig,
     pub typography: TypographyConfig,
     pub wallpaper: WallpaperConfig,
@@ -163,12 +167,16 @@ impl ShellConfig {
     pub fn dock_sanitized(&self) -> crate::dock::DockConfig {
         use crate::dock::DockPosition;
         let mut d = self.dock.sanitized();
-        // (Side bars from `[side_bars]` hold their edges too.)
+        // Any bar or side bar holds a left / right edge (the two can't share
+        // one).
+        let bar_takes = |edge: BarPosition| {
+            self.bars
+                .in_order()
+                .any(|(_, bar)| bar.enabled && bar.position == edge)
+        };
         let taken = match d.position {
-            DockPosition::Left => self.bar.position == BarPosition::Left || self.side_bar_on(false),
-            DockPosition::Right => {
-                self.bar.position == BarPosition::Right || self.side_bar_on(true)
-            }
+            DockPosition::Left => bar_takes(BarPosition::Left) || self.side_bar_on(false),
+            DockPosition::Right => bar_takes(BarPosition::Right) || self.side_bar_on(true),
             _ => false,
         };
         if taken {
@@ -184,11 +192,14 @@ impl ShellConfig {
     /// Mandara's hot corners also switch the compositor's own hot corner
     /// off while any corner is active (see
     /// [`crate::desktop::HotCornersConfig::any_active`]).
-    pub fn effective_compositor(&self) -> std::borrow::Cow<'_, crate::compositor::CompositorConfig> {
+    pub fn effective_compositor(
+        &self,
+    ) -> std::borrow::Cow<'_, crate::compositor::CompositorConfig> {
         let hot_corners = self.hot_corners.any_active();
         // Cursor themes are a plugin: switched off, Mandara leaves the
         // cursor configuration entirely to the compositor and the user.
-        let cursor_off = !self.cursors_enabled() && self.compositor.input.cursor != crate::input::CursorInput::default();
+        let cursor_off = !self.cursors_enabled()
+            && self.compositor.input.cursor != crate::input::CursorInput::default();
         if !self.compositor.look.gaps_follow_bar && !hot_corners && !cursor_off {
             return std::borrow::Cow::Borrowed(&self.compositor);
         }
@@ -197,7 +208,7 @@ impl ShellConfig {
             c.input.cursor = crate::input::CursorInput::default();
         }
         if self.compositor.look.gaps_follow_bar {
-            let gap = self.bar.side_gap.max(0.0).round() as u32;
+            let gap = self.bar().side_gap.max(0.0).round() as u32;
             c.look.gaps_outer = Some(gap);
             c.look.gaps_inner = Some(gap);
         }
@@ -232,18 +243,18 @@ impl ShellConfig {
     /// The layout list behind `lane`.
     pub fn layout_lane(&self, lane: LayoutLane) -> &Vec<String> {
         match lane {
-            LayoutLane::BarLeft => &self.bar.left,
-            LayoutLane::BarCenter => &self.bar.center,
-            LayoutLane::BarRight => &self.bar.right,
+            LayoutLane::BarLeft => &self.bar().left,
+            LayoutLane::BarCenter => &self.bar().center,
+            LayoutLane::BarRight => &self.bar().right,
             LayoutLane::Sidebar => self.sidebar.tabs.first().map_or(&NO_CARDS, |t| &t.cards),
         }
     }
 
     pub fn layout_lane_mut(&mut self, lane: LayoutLane) -> &mut Vec<String> {
         match lane {
-            LayoutLane::BarLeft => &mut self.bar.left,
-            LayoutLane::BarCenter => &mut self.bar.center,
-            LayoutLane::BarRight => &mut self.bar.right,
+            LayoutLane::BarLeft => &mut self.bar_mut().left,
+            LayoutLane::BarCenter => &mut self.bar_mut().center,
+            LayoutLane::BarRight => &mut self.bar_mut().right,
             LayoutLane::Sidebar => {
                 if self.sidebar.tabs.is_empty() {
                     self.sidebar.normalize_tabs();
@@ -273,10 +284,19 @@ impl ShellConfig {
             .iter()
             .filter(|&&lane| lane != LayoutLane::Sidebar)
             .filter_map(|&lane| {
-                self.layout_lane(lane).iter().position(|p| p == id).map(|index| LayoutSlot::new(lane, index))
+                self.layout_lane(lane)
+                    .iter()
+                    .position(|p| p == id)
+                    .map(|index| LayoutSlot::new(lane, index))
             });
         let tabs = self.sidebar.tabs.iter().enumerate().filter_map(|(tab, t)| {
-            t.cards.iter().position(|p| p == id).map(|index| LayoutSlot { tab, ..LayoutSlot::new(LayoutLane::Sidebar, index) })
+            t.cards
+                .iter()
+                .position(|p| p == id)
+                .map(|index| LayoutSlot {
+                    tab,
+                    ..LayoutSlot::new(LayoutLane::Sidebar, index)
+                })
         });
         bar.chain(tabs).collect()
     }
@@ -315,7 +335,9 @@ impl ShellConfig {
     /// Whether the app dock (the opt-in `dock` plugin) is switched on.
     pub fn dock_enabled(&self) -> bool {
         let id = crate::workflow::DOCK_PLUGIN_ID;
-        !self.plugins.disabled.iter().any(|p| p == id) && !self.plugins.is_removed(id) && self.plugins.enabled.iter().any(|p| p == id)
+        !self.plugins.disabled.iter().any(|p| p == id)
+            && !self.plugins.is_removed(id)
+            && self.plugins.enabled.iter().any(|p| p == id)
     }
 
     /// Whether resting the pointer on the bottom edge opens the launcher.
@@ -329,7 +351,8 @@ impl ShellConfig {
     /// (its band plus the same gap above it), or `None` when no dock sits on
     /// the bottom edge.
     pub fn dock_bottom_clearance(&self) -> Option<f32> {
-        (self.dock_enabled() && self.dock.position == crate::workflow::DockPosition::Bottom).then(|| self.dock.band() + self.dock.margin)
+        (self.dock_enabled() && self.dock.position == crate::workflow::DockPosition::Bottom)
+            .then(|| self.dock.band() + self.dock.margin)
     }
 
     /// Whether a right-click in the bar's strip, between its pieces, opens
@@ -338,21 +361,11 @@ impl ShellConfig {
     /// Clicks that pass through empty bar space, or empty bar space that
     /// opens the desktop's menu itself, leave the gaps to the desktop too.
     pub fn bar_gaps_open_menu(&self) -> bool {
-        self.bar.right_click_gaps && !self.bar_layout().is_full_width() && !self.bar.click_through && self.bar.right_click == crate::surfaces::BarRightClick::MainMenu
-    }
-
-    /// Whether the bar shows on `output`: `[displays.surfaces.bar]`, or the
-    /// legacy `bar.monitors` list while the assignment is still at its
-    /// default.
-    pub fn bar_on_output(&self, output: &str) -> bool {
-        use crate::outputs::{ScreenSet, SurfaceKind, assignment};
-        if self.displays.surfaces.bar == ScreenSet::default() {
-            let mut legacy = legacy_list(&self.bar.monitors).peekable();
-            if legacy.peek().is_some() {
-                return legacy.any(|m| m.eq_ignore_ascii_case(output.trim()));
-            }
-        }
-        assignment(&self.displays, SurfaceKind::Bar, output)
+        let bar = self.bar();
+        bar.right_click_gaps
+            && !self.bar_layout().is_full_width()
+            && !bar.click_through
+            && bar.right_click == crate::surfaces::BarRightClick::MainMenu
     }
 
     /// Whether the dock shows on `output` (`index` in output order):
@@ -378,35 +391,75 @@ impl ShellConfig {
         }
         match set.show_on {
             ScreenChoice::All => true,
-            ScreenChoice::Primary => self.displays.primary.as_deref().is_none_or(|p| p.trim().is_empty()),
+            ScreenChoice::Primary => self
+                .displays
+                .primary
+                .as_deref()
+                .is_none_or(|p| p.trim().is_empty()),
             ScreenChoice::Selected => set.outputs.is_empty(),
         }
     }
 
-    /// Moves per-surface output settings that predate `[displays.surfaces]`
-    /// into it: `bar.monitors` and the dock's listed displays (and its
-    /// "first display" once a main display is set). A surface whose
-    /// assignment was already chosen keeps it. Returns whether anything
-    /// moved.
+    /// Moves settings that predate the current schema into place: the single
+    /// `[bar]` table and `[displays.surfaces.bar]` into the primary bar,
+    /// per-bar `bar.monitors` into `bar.displays`, and the dock's listed
+    /// displays (and its "first display" once a main display is set) into
+    /// `[displays.surfaces]`. A setting already chosen keeps it. Returns
+    /// whether anything moved.
     pub fn migrate_legacy(&mut self) -> bool {
         use crate::outputs::{ScreenChoice, ScreenSet};
         use crate::workflow::DockDisplays;
         let mut moved = false;
-        let listed: Vec<String> = legacy_list(&self.bar.monitors).map(str::to_string).collect();
-        if !listed.is_empty() && self.displays.surfaces.bar == ScreenSet::default() {
-            self.displays.surfaces.bar = ScreenSet { show_on: ScreenChoice::Selected, outputs: listed };
+        // The old single `[bar]` table becomes `bars.main`. `[serde(default)]`
+        // fills `bars` with the shipped default, so "untouched default" is
+        // how a file without a `[bars]` table is recognised.
+        if let Some(mut bar) = self.legacy_bar.take() {
+            let untouched = self.bars == crate::bars::BarsConfig::default();
+            if self.bars.bars.is_empty() || untouched {
+                if bar.displays == ScreenSet::default()
+                    && self.displays.surfaces.bar != ScreenSet::default()
+                {
+                    bar.displays = self.displays.surfaces.bar.clone();
+                    self.displays.surfaces.bar = ScreenSet::default();
+                }
+                self.bars.bars.clear();
+                self.bars.order.clear();
+                self.bars
+                    .bars
+                    .insert(crate::bars::PRIMARY_ID.to_string(), bar);
+                self.bars.order = vec![crate::bars::PRIMARY_ID.to_string()];
+            }
             moved = true;
         }
-        if !self.bar.monitors.is_empty() && self.displays.surfaces.bar != ScreenSet::default() {
-            self.bar.monitors.clear();
+        // A global `[displays.surfaces.bar]` (written by older versions)
+        // becomes the primary bar's own display set.
+        if self.displays.surfaces.bar != ScreenSet::default() {
+            if let Some(primary) = self.bars.primary_mut()
+                && primary.displays == ScreenSet::default()
+            {
+                primary.displays = std::mem::take(&mut self.displays.surfaces.bar);
+                moved = true;
+            }
+            if self.displays.surfaces.bar != ScreenSet::default() {
+                self.displays.surfaces.bar = ScreenSet::default();
+                moved = true;
+            }
+        }
+        if self.bars.sanitize() {
             moved = true;
         }
         if self.displays.surfaces.dock == ScreenSet::default() {
             let dock = &mut self.dock;
             let set = match dock.displays {
-                DockDisplays::Listed if !dock.monitors.is_empty() => Some(ScreenSet { show_on: ScreenChoice::Selected, outputs: dock.monitors.clone() }),
+                DockDisplays::Listed if !dock.monitors.is_empty() => Some(ScreenSet {
+                    show_on: ScreenChoice::Selected,
+                    outputs: dock.monitors.clone(),
+                }),
                 // "First display" only maps onto "main display" once one is set.
-                DockDisplays::Primary if self.displays.primary.is_some() => Some(ScreenSet { show_on: ScreenChoice::Primary, outputs: Vec::new() }),
+                DockDisplays::Primary if self.displays.primary.is_some() => Some(ScreenSet {
+                    show_on: ScreenChoice::Primary,
+                    outputs: Vec::new(),
+                }),
                 _ => None,
             };
             if let Some(set) = set {
@@ -445,11 +498,6 @@ impl ShellConfig {
     }
 }
 
-/// Entries of a comma-separated output list, trimmed, empties dropped.
-fn legacy_list(text: &str) -> impl Iterator<Item = &str> {
-    text.split(',').map(str::trim).filter(|m| !m.is_empty())
-}
-
 /// Screen-edge hover triggers.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -465,7 +513,11 @@ pub struct EdgeTriggers {
 
 impl Default for EdgeTriggers {
     fn default() -> Self {
-        Self { launcher_bottom: true, session_right: true, dwell_ms: defaults::EDGE_DWELL_MS }
+        Self {
+            launcher_bottom: true,
+            session_right: true,
+            dwell_ms: defaults::EDGE_DWELL_MS,
+        }
     }
 }
 
@@ -543,7 +595,11 @@ impl SidebarConfig {
                 self.mode = SidebarMode::Pinned;
             }
             (false, true) => {
-                self.mode = if self.unpinned_mode == SidebarMode::Pinned { SidebarMode::Float } else { self.unpinned_mode }
+                self.mode = if self.unpinned_mode == SidebarMode::Pinned {
+                    SidebarMode::Float
+                } else {
+                    self.unpinned_mode
+                }
             }
             _ => {}
         }
@@ -595,7 +651,11 @@ impl Default for SidebarConfigFile {
 
 impl From<SidebarConfigFile> for SidebarConfig {
     fn from(f: SidebarConfigFile) -> Self {
-        let mode = f.mode.unwrap_or(if f.pinned == Some(true) { SidebarMode::Pinned } else { SidebarMode::Float });
+        let mode = f.mode.unwrap_or(if f.pinned == Some(true) {
+            SidebarMode::Pinned
+        } else {
+            SidebarMode::Float
+        });
         let tabs = match (f.tabs, f.cards) {
             (Some(tabs), _) if !tabs.is_empty() => tabs,
             (_, Some(cards)) => vec![crate::sidebar::SidebarTab::overview(cards)],
@@ -628,7 +688,13 @@ impl Default for SidebarConfig {
             width: defaults::SIDEBAR_WIDTH_PX,
             mode: SidebarMode::Float,
             unpinned_mode: SidebarMode::Float,
-            tabs: vec![crate::sidebar::SidebarTab::overview(ids(&["quick-settings", "weather", "media", "audio", "resources"]))],
+            tabs: vec![crate::sidebar::SidebarTab::overview(ids(&[
+                "quick-settings",
+                "weather",
+                "media",
+                "audio",
+                "resources",
+            ]))],
             notifications_tab: true,
             always_first_tab: false,
             add_tab_button: true,
@@ -677,7 +743,13 @@ pub struct AppearanceConfig {
 
 impl Default for AppearanceConfig {
     fn default() -> Self {
-        Self { icon_theme: None, bar_icons: IconStyle::Monochrome, launcher_icons: IconStyle::Color, launcher_icon: "mandara".into(), app_icon_shape: AppIconShape::Squircle }
+        Self {
+            icon_theme: None,
+            bar_icons: IconStyle::Monochrome,
+            launcher_icons: IconStyle::Color,
+            launcher_icon: "mandara".into(),
+            app_icon_shape: AppIconShape::Squircle,
+        }
     }
 }
 
@@ -828,7 +900,11 @@ impl GeneralConfig {
     /// [`Self::auth_dialog_width`] clamped to its range.
     pub fn auth_dialog_width(&self) -> f32 {
         let (lo, hi) = defaults::AUTH_DIALOG_WIDTH_RANGE;
-        if self.auth_dialog_width.is_finite() { self.auth_dialog_width.clamp(lo, hi) } else { defaults::AUTH_DIALOG_WIDTH_PX }
+        if self.auth_dialog_width.is_finite() {
+            self.auth_dialog_width.clamp(lo, hi)
+        } else {
+            defaults::AUTH_DIALOG_WIDTH_PX
+        }
     }
 }
 
@@ -874,13 +950,19 @@ impl UpdatesConfig {
 
     /// The interval between automatic checks.
     pub fn interval(&self) -> std::time::Duration {
-        std::time::Duration::from_secs(u64::from(self.check_interval_hours.max(1)) * Self::SECS_PER_HOUR)
+        std::time::Duration::from_secs(
+            u64::from(self.check_interval_hours.max(1)) * Self::SECS_PER_HOUR,
+        )
     }
 }
 
 impl Default for UpdatesConfig {
     fn default() -> Self {
-        Self { self_check: true, check_interval_hours: Self::DEFAULT_INTERVAL_HOURS, plugins: true }
+        Self {
+            self_check: true,
+            check_interval_hours: Self::DEFAULT_INTERVAL_HOURS,
+            plugins: true,
+        }
     }
 }
 
@@ -922,7 +1004,10 @@ impl Units {
     pub fn temperature(self, celsius: f32) -> (f32, &'static str) {
         match self {
             Units::Metric => (celsius, "°C"),
-            Units::Imperial => (celsius * FAHRENHEIT_PER_CELSIUS + FAHRENHEIT_AT_ZERO_CELSIUS, "°F"),
+            Units::Imperial => (
+                celsius * FAHRENHEIT_PER_CELSIUS + FAHRENHEIT_AT_ZERO_CELSIUS,
+                "°F",
+            ),
         }
     }
 
@@ -1013,7 +1098,9 @@ impl PluginGrant {
     }
 }
 
-fn grant_generation_is_zero(generation: &u64) -> bool { *generation == 0 }
+fn grant_generation_is_zero(generation: &u64) -> bool {
+    *generation == 0
+}
 
 /// A layout list that holds plugin ids.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1026,7 +1113,12 @@ pub enum LayoutLane {
 }
 
 impl LayoutLane {
-    pub const ALL: [LayoutLane; 4] = [LayoutLane::BarLeft, LayoutLane::BarCenter, LayoutLane::BarRight, LayoutLane::Sidebar];
+    pub const ALL: [LayoutLane; 4] = [
+        LayoutLane::BarLeft,
+        LayoutLane::BarCenter,
+        LayoutLane::BarRight,
+        LayoutLane::Sidebar,
+    ];
 }
 
 /// One position of a plugin in a layout list.
@@ -1049,7 +1141,11 @@ static NO_CARDS: Vec<String> = Vec::new();
 impl LayoutSlot {
     /// A slot in a bar lane, or in the first sidebar tab.
     pub const fn new(lane: LayoutLane, index: usize) -> Self {
-        Self { lane, index, tab: 0 }
+        Self {
+            lane,
+            index,
+            tab: 0,
+        }
     }
 }
 
@@ -1073,17 +1169,25 @@ impl PluginsConfig {
     /// switched off (for the rest, ask the plugin registry), and usable
     /// where the registry isn't, such as the compositor emitters.
     pub fn opted_in(&self, id: &str) -> bool {
-        self.enabled.iter().any(|e| e == id) && !self.disabled.iter().any(|d| d == id) && !self.is_removed(id)
+        self.enabled.iter().any(|e| e == id)
+            && !self.disabled.iter().any(|d| d == id)
+            && !self.is_removed(id)
     }
 
     /// The capabilities granted to plugin `id` (empty when none).
     pub fn granted(&self, id: &str) -> &[String] {
-        self.grants.get(id).map(|g| g.capabilities.as_slice()).unwrap_or_default()
+        self.grants
+            .get(id)
+            .map(|g| g.capabilities.as_slice())
+            .unwrap_or_default()
     }
 
     /// Folders granted to plugin `id` for `files.folders`.
     pub fn granted_folders(&self, id: &str) -> &[std::path::PathBuf] {
-        self.grants.get(id).map(|g| g.folders.as_slice()).unwrap_or_default()
+        self.grants
+            .get(id)
+            .map(|g| g.folders.as_slice())
+            .unwrap_or_default()
     }
 
     /// Grants or revokes `capability` for plugin `id`. Revoking the last
@@ -1108,13 +1212,23 @@ impl PluginsConfig {
     }
 
     /// Reads a typed setting for `plugin`, falling back to `default`.
-    pub fn setting<T: serde::de::DeserializeOwned>(&self, plugin: &str, key: &str, default: T) -> T {
+    pub fn setting<T: serde::de::DeserializeOwned>(
+        &self,
+        plugin: &str,
+        key: &str,
+        default: T,
+    ) -> T {
         self.setting_or_else(plugin, key, || default)
     }
 
     /// Reads a typed setting, constructing its fallback only when the key is
     /// absent or its value cannot be deserialized as `T`.
-    pub fn setting_or_else<T: serde::de::DeserializeOwned>(&self, plugin: &str, key: &str, default: impl FnOnce() -> T) -> T {
+    pub fn setting_or_else<T: serde::de::DeserializeOwned>(
+        &self,
+        plugin: &str,
+        key: &str,
+        default: impl FnOnce() -> T,
+    ) -> T {
         self.settings
             .get(plugin)
             .and_then(|t| t.get(key))
@@ -1222,7 +1336,14 @@ pub enum BarLayout {
 }
 
 impl BarLayout {
-    pub const ALL: [BarLayout; 6] = [BarLayout::MinimalEdge, BarLayout::FloatingPills, BarLayout::ContiguousIsland, BarLayout::Hairline, BarLayout::Micro, BarLayout::Notch];
+    pub const ALL: [BarLayout; 6] = [
+        BarLayout::MinimalEdge,
+        BarLayout::FloatingPills,
+        BarLayout::ContiguousIsland,
+        BarLayout::Hairline,
+        BarLayout::Micro,
+        BarLayout::Notch,
+    ];
 
     pub fn display_name(self) -> &'static str {
         match self {
@@ -1237,7 +1358,10 @@ impl BarLayout {
 
     /// Whether panels hang from the bar (vs. morphing out of a floating pill).
     pub fn is_attached(self) -> bool {
-        matches!(self, BarLayout::MinimalEdge | BarLayout::Hairline | BarLayout::Notch)
+        matches!(
+            self,
+            BarLayout::MinimalEdge | BarLayout::Hairline | BarLayout::Notch
+        )
     }
 
     /// Spans the whole edge (the edge frame, the hairline): the styles that
@@ -1270,7 +1394,12 @@ pub enum BarPosition {
 }
 
 impl BarPosition {
-    pub const ALL: [BarPosition; 4] = [BarPosition::Top, BarPosition::Bottom, BarPosition::Left, BarPosition::Right];
+    pub const ALL: [BarPosition; 4] = [
+        BarPosition::Top,
+        BarPosition::Bottom,
+        BarPosition::Left,
+        BarPosition::Right,
+    ];
 
     /// A side bar (left / right edge).
     pub fn is_vertical(self) -> bool {
@@ -1290,6 +1419,15 @@ impl BarPosition {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BarConfig {
+    /// Editable label shown in Studio (the id is the `[bars]` key and never
+    /// changes).
+    pub name: String,
+    /// Persistent visibility. A hidden bar keeps its settings and takes no
+    /// space on screen.
+    pub enabled: bool,
+    /// Which outputs this bar shows on (`[displays.surfaces.bar]` of older
+    /// configs is moved here for the primary on load).
+    pub displays: crate::outputs::ScreenSet,
     pub layout: BarLayout,
     pub position: BarPosition,
     /// Bar height in logical pixels. Mandara favours slim bars.
@@ -1440,15 +1578,18 @@ impl BarConfig {
 
     /// Notch: the share of the edge it spans.
     pub fn notch_width(&self) -> f32 {
-        surfaces::ranges::BAR_NOTCH_WIDTH.clamp(self.notch_width, surfaces::defaults::BAR_NOTCH_WIDTH)
+        surfaces::ranges::BAR_NOTCH_WIDTH
+            .clamp(self.notch_width, surfaces::defaults::BAR_NOTCH_WIDTH)
     }
 
     pub fn chip_padding(&self) -> f32 {
-        surfaces::ranges::BAR_CHIP_PADDING.clamp(self.chip_padding, surfaces::defaults::BAR_CHIP_PADDING_PX)
+        surfaces::ranges::BAR_CHIP_PADDING
+            .clamp(self.chip_padding, surfaces::defaults::BAR_CHIP_PADDING_PX)
     }
 
     pub fn chip_spacing(&self) -> f32 {
-        surfaces::ranges::BAR_CHIP_SPACING.clamp(self.chip_spacing, surfaces::defaults::BAR_CHIP_SPACING_PX)
+        surfaces::ranges::BAR_CHIP_SPACING
+            .clamp(self.chip_spacing, surfaces::defaults::BAR_CHIP_SPACING_PX)
     }
 
     pub fn text_scale(&self) -> f32 {
@@ -1472,25 +1613,43 @@ impl BarConfig {
     /// Bar text weight: its own when set (clamped to the CSS scale), else
     /// `interface` (the typography weight).
     pub fn font_weight(&self, interface: u16) -> u16 {
-        if self.font_weight == 0 { interface } else { self.font_weight.clamp(surfaces::defaults::FONT_WEIGHT_MIN, surfaces::defaults::FONT_WEIGHT_MAX) }
+        if self.font_weight == 0 {
+            interface
+        } else {
+            self.font_weight.clamp(
+                surfaces::defaults::FONT_WEIGHT_MIN,
+                surfaces::defaults::FONT_WEIGHT_MAX,
+            )
+        }
     }
 
     /// The style actually drawn: a side bar is always the edge frame.
     pub fn effective_layout(&self) -> BarLayout {
-        if self.position.is_vertical() { BarLayout::MinimalEdge } else { self.layout }
+        if self.position.is_vertical() {
+            BarLayout::MinimalEdge
+        } else {
+            self.layout
+        }
     }
 
     pub fn compact_height(&self) -> f32 {
-        surfaces::ranges::BAR_COMPACT_HEIGHT.clamp(self.compact_height, surfaces::defaults::BAR_COMPACT_HEIGHT_PX)
+        surfaces::ranges::BAR_COMPACT_HEIGHT.clamp(
+            self.compact_height,
+            surfaces::defaults::BAR_COMPACT_HEIGHT_PX,
+        )
     }
 
     pub fn vertical_width(&self) -> f32 {
-        surfaces::ranges::BAR_VERTICAL_WIDTH.clamp(self.vertical_width, surfaces::defaults::BAR_VERTICAL_WIDTH_PX)
+        surfaces::ranges::BAR_VERTICAL_WIDTH.clamp(
+            self.vertical_width,
+            surfaces::defaults::BAR_VERTICAL_WIDTH_PX,
+        )
     }
 
     /// The items' inset from the bar's long edges, clamped.
     pub fn item_inset(&self) -> f32 {
-        surfaces::ranges::BAR_ITEM_INSET.clamp(self.item_inset, surfaces::defaults::BAR_ITEM_INSET_PX)
+        surfaces::ranges::BAR_ITEM_INSET
+            .clamp(self.item_inset, surfaces::defaults::BAR_ITEM_INSET_PX)
     }
 
     /// Thickness of the screen frame (0 when it is off). A side bar frames
@@ -1498,7 +1657,8 @@ impl BarConfig {
     /// edges it doesn't cover (drawn only by the full-width styles).
     pub fn frame_thickness(&self) -> f32 {
         if self.screen_frame {
-            surfaces::ranges::SCREEN_FRAME.clamp(self.frame_thickness, surfaces::defaults::SCREEN_FRAME_PX)
+            surfaces::ranges::SCREEN_FRAME
+                .clamp(self.frame_thickness, surfaces::defaults::SCREEN_FRAME_PX)
         } else {
             0.0
         }
@@ -1508,6 +1668,9 @@ impl BarConfig {
 impl Default for BarConfig {
     fn default() -> Self {
         Self {
+            name: String::new(),
+            enabled: true,
+            displays: crate::outputs::ScreenSet::default(),
             layout: BarLayout::default(),
             position: BarPosition::default(),
             height: defaults::BAR_HEIGHT_PX,
@@ -1520,7 +1683,18 @@ impl Default for BarConfig {
             opacity: 1.0,
             left: ids(&["launcher", "workspaces", "active-window"]),
             center: ids(&["clock", "media"]),
-            right: ids(&["weather", "resources", "clipboard", "screenshot", "tray", "network", "bluetooth", "audio", "notifications", "session"]),
+            right: ids(&[
+                "weather",
+                "resources",
+                "clipboard",
+                "screenshot",
+                "tray",
+                "network",
+                "bluetooth",
+                "audio",
+                "notifications",
+                "session",
+            ]),
             auto_hide: crate::desktop::BarAutoHide::default(),
             click_through: false,
             right_click: crate::surfaces::BarRightClick::MainMenu,
@@ -1596,7 +1770,14 @@ impl Default for FontSyncConfig {
     fn default() -> Self {
         // Targets default on so enabling the master covers the desktop in
         // one click; they stay unused while `enabled` is false.
-        Self { enabled: false, fontconfig: true, gtk: true, qt: true, kde: true, browsers: true }
+        Self {
+            enabled: false,
+            fontconfig: true,
+            gtk: true,
+            qt: true,
+            kde: true,
+            browsers: true,
+        }
     }
 }
 
@@ -1631,7 +1812,11 @@ pub struct TypographyConfig {
 impl TypographyConfig {
     /// `family`, or `fallback` when it is empty.
     pub fn or<'a>(family: &'a str, fallback: &'a str) -> &'a str {
-        if family.trim().is_empty() { fallback } else { family.trim() }
+        if family.trim().is_empty() {
+            fallback
+        } else {
+            family.trim()
+        }
     }
 }
 
@@ -1776,8 +1961,16 @@ impl WallpaperConfig {
     /// The transition for one wallpaper change: a fresh random pick when
     /// [`Self::random_transition`] is on, else [`Self::transition`].
     #[must_use]
-    pub fn change_transition(&self, last: Option<crate::desktop::WallpaperTransition>, seed: u64) -> crate::desktop::WallpaperTransition {
-        if self.random_transition { crate::desktop::next_transition(last, seed) } else { self.transition }
+    pub fn change_transition(
+        &self,
+        last: Option<crate::desktop::WallpaperTransition>,
+        seed: u64,
+    ) -> crate::desktop::WallpaperTransition {
+        if self.random_transition {
+            crate::desktop::next_transition(last, seed)
+        } else {
+            self.transition
+        }
     }
 }
 
@@ -1838,7 +2031,11 @@ pub struct WallpaperDepth {
 
 impl Default for WallpaperDepth {
     fn default() -> Self {
-        Self { mode: DepthMode::default(), auto_split: true, split: defaults::DEPTH_SPLIT }
+        Self {
+            mode: DepthMode::default(),
+            auto_split: true,
+            split: defaults::DEPTH_SPLIT,
+        }
     }
 }
 
@@ -1846,7 +2043,8 @@ impl WallpaperDepth {
     /// The manual split clamped to its range, or `None` when automatic.
     pub fn manual_split(&self) -> Option<f32> {
         (!self.auto_split).then(|| {
-            self.split.clamp(defaults::DEPTH_SPLIT_RANGE.0, defaults::DEPTH_SPLIT_RANGE.1)
+            self.split
+                .clamp(defaults::DEPTH_SPLIT_RANGE.0, defaults::DEPTH_SPLIT_RANGE.1)
         })
     }
 }
@@ -1903,11 +2101,36 @@ impl Default for LauncherConfig {
             enabled: true,
             max_results: defaults::LAUNCHER_MAX_RESULTS,
             commands: vec![
-                cmd("g", "Search the web", "url:https://duckduckgo.com/?q={query}", "search"),
-                cmd("yt", "Search YouTube", "url:https://www.youtube.com/results?search_query={query}", "play"),
-                cmd("wiki", "Search Wikipedia", "url:https://en.wikipedia.org/w/index.php?search={query}", "note"),
-                cmd("gh", "Search GitHub", "url:https://github.com/search?q={query}", "grid"),
-                cmd("todo", "Add a to-do", "mandara:todo add {query}", "list-check"),
+                cmd(
+                    "g",
+                    "Search the web",
+                    "url:https://duckduckgo.com/?q={query}",
+                    "search",
+                ),
+                cmd(
+                    "yt",
+                    "Search YouTube",
+                    "url:https://www.youtube.com/results?search_query={query}",
+                    "play",
+                ),
+                cmd(
+                    "wiki",
+                    "Search Wikipedia",
+                    "url:https://en.wikipedia.org/w/index.php?search={query}",
+                    "note",
+                ),
+                cmd(
+                    "gh",
+                    "Search GitHub",
+                    "url:https://github.com/search?q={query}",
+                    "grid",
+                ),
+                cmd(
+                    "todo",
+                    "Add a to-do",
+                    "mandara:todo add {query}",
+                    "list-check",
+                ),
                 cmd("note", "New note", "mandara:notes add {query}", "note"),
             ],
             skills: vec![
@@ -1920,7 +2143,11 @@ impl Default for LauncherConfig {
                 Skill {
                     name: "Wind down".into(),
                     description: "Do not disturb off, timer reset, dark appearance".into(),
-                    steps: vec!["notifications dnd off".into(), "pomodoro reset".into(), "theme mode dark".into()],
+                    steps: vec![
+                        "notifications dnd off".into(),
+                        "pomodoro reset".into(),
+                        "theme mode dark".into(),
+                    ],
                     icon: "moon".into(),
                 },
             ],
@@ -2020,7 +2247,10 @@ impl IntegrationsConfig {
         Self {
             app_themes: crate::app_themes::AppThemesConfig::default(),
             version: crate::upgrade::INTEGRATIONS_VERSION,
-            cava: on, tmux: on, zellij: on, spicetify: on,
+            cava: on,
+            tmux: on,
+            zellij: on,
+            spicetify: on,
             ghostty: on,
             gtk4: on,
             qt6: on,
@@ -2047,9 +2277,56 @@ impl IntegrationsConfig {
     pub fn any_app(&self) -> bool {
         let Self {
             app_themes,
-            version: _, compositor_borders: _, cava, tmux, zellij, spicetify, ghostty, gtk4, qt6, zed, fuzzel, btop, kvantum, kvantum_apply, kitty, foot, alacritty, wezterm, helix, neovim, firefox, vesktop, kde } = self;
+            version: _,
+            compositor_borders: _,
+            cava,
+            tmux,
+            zellij,
+            spicetify,
+            ghostty,
+            gtk4,
+            qt6,
+            zed,
+            fuzzel,
+            btop,
+            kvantum,
+            kvantum_apply,
+            kitty,
+            foot,
+            alacritty,
+            wezterm,
+            helix,
+            neovim,
+            firefox,
+            vesktop,
+            kde,
+        } = self;
         app_themes.any_enabled()
-            || [cava, tmux, zellij, spicetify, ghostty, gtk4, qt6, zed, fuzzel, btop, kvantum, kvantum_apply, kitty, foot, alacritty, wezterm, helix, neovim, firefox, vesktop, kde].into_iter().any(|on| *on)
+            || [
+                cava,
+                tmux,
+                zellij,
+                spicetify,
+                ghostty,
+                gtk4,
+                qt6,
+                zed,
+                fuzzel,
+                btop,
+                kvantum,
+                kvantum_apply,
+                kitty,
+                foot,
+                alacritty,
+                wezterm,
+                helix,
+                neovim,
+                firefox,
+                vesktop,
+                kde,
+            ]
+            .into_iter()
+            .any(|on| *on)
     }
 }
 
@@ -2079,7 +2356,8 @@ mod units_tests {
         let cfg: ShellConfig = toml::from_str("[general]\nunits = \"imperial\"\n").unwrap();
         assert_eq!(cfg.units(), Units::Imperial);
         // The old weather-only toggle still means Imperial.
-        let legacy: ShellConfig = toml::from_str("[plugins.settings.weather]\nfahrenheit = true\n").unwrap();
+        let legacy: ShellConfig =
+            toml::from_str("[plugins.settings.weather]\nfahrenheit = true\n").unwrap();
         assert_eq!(legacy.general.units, Units::Metric);
         assert_eq!(legacy.units(), Units::Imperial);
         let round = toml::to_string(&ShellConfig::default()).unwrap();
@@ -2088,22 +2366,30 @@ mod units_tests {
 
     #[test]
     fn legacy_bar_monitors_are_honoured_then_migrated() {
-        use crate::outputs::{ScreenChoice, SurfaceKind};
-        let mut cfg: ShellConfig = toml::from_str("[bar]\nmonitors = \" eDP-1, HDMI-A-1\"\n").unwrap();
-        assert!(cfg.bar_on_output("eDP-1") && cfg.bar_on_output("hdmi-a-1") && !cfg.bar_on_output("DP-1"));
+        use crate::outputs::ScreenChoice;
+        let mut cfg: ShellConfig =
+            toml::from_str("[bar]\nmonitors = \" eDP-1, HDMI-A-1\"\n").unwrap();
         assert!(cfg.migrate_legacy());
-        assert!(cfg.bar.monitors.is_empty());
-        assert_eq!(cfg.displays.surfaces.get(SurfaceKind::Bar).show_on, ScreenChoice::Selected);
-        assert_eq!(cfg.displays.surfaces.bar.outputs, ["eDP-1", "HDMI-A-1"]);
+        assert!(
+            cfg.bar_on_output("eDP-1")
+                && cfg.bar_on_output("hdmi-a-1")
+                && !cfg.bar_on_output("DP-1")
+        );
+        assert!(cfg.bar().monitors.is_empty());
+        assert_eq!(cfg.bar().displays.show_on, ScreenChoice::Selected);
+        assert_eq!(cfg.bar().displays.outputs, ["eDP-1", "HDMI-A-1"]);
         assert!(cfg.bar_on_output("eDP-1") && !cfg.bar_on_output("DP-1"));
         assert!(!cfg.migrate_legacy(), "a second pass changes nothing");
-        assert!(!toml::to_string(&cfg).unwrap().contains("monitors = \""), "the legacy key isn't written back");
+        assert!(
+            !toml::to_string(&cfg).unwrap().contains("monitors = \""),
+            "the legacy key isn't written back"
+        );
         // An explicit assignment wins over the old list.
         let mut cfg: ShellConfig = toml::from_str("[bar]\nmonitors = \"eDP-1\"\n[displays.surfaces.bar]\nshow_on = \"selected\"\noutputs = [\"DP-1\"]\n").unwrap();
-        assert!(cfg.bar_on_output("DP-1") && !cfg.bar_on_output("eDP-1"));
         cfg.migrate_legacy();
-        assert_eq!(cfg.displays.surfaces.bar.outputs, ["DP-1"]);
-        assert!(cfg.bar.monitors.is_empty());
+        assert!(cfg.bar_on_output("DP-1") && !cfg.bar_on_output("eDP-1"));
+        assert_eq!(cfg.bar().displays.outputs, ["DP-1"]);
+        assert!(cfg.bar().monitors.is_empty());
     }
 
     #[test]
@@ -2112,8 +2398,14 @@ mod units_tests {
         use crate::workflow::DockDisplays;
         let mut cfg = ShellConfig::default();
         cfg.dock.displays = DockDisplays::Primary;
-        assert!(cfg.dock_on_output("DP-1", 0) && !cfg.dock_on_output("DP-2", 1), "legacy: first output");
-        assert!(!cfg.migrate_legacy(), "no main display yet: keep the legacy choice");
+        assert!(
+            cfg.dock_on_output("DP-1", 0) && !cfg.dock_on_output("DP-2", 1),
+            "legacy: first output"
+        );
+        assert!(
+            !cfg.migrate_legacy(),
+            "no main display yet: keep the legacy choice"
+        );
         cfg.dock.displays = DockDisplays::Listed;
         cfg.dock.monitors = vec!["HDMI-A-1".into()];
         assert!(cfg.migrate_legacy());
@@ -2131,12 +2423,21 @@ mod units_tests {
         cfg.dock.displays = DockDisplays::Primary;
         assert!(!cfg.dock_on_every_output(), "legacy: the first output only");
         cfg.dock.displays = DockDisplays::All;
-        cfg.displays.surfaces.dock = ScreenSet { show_on: ScreenChoice::Selected, outputs: vec!["DP-1".into()] };
+        cfg.displays.surfaces.dock = ScreenSet {
+            show_on: ScreenChoice::Selected,
+            outputs: vec!["DP-1".into()],
+        };
         assert!(!cfg.dock_on_every_output());
         cfg.displays.surfaces.dock.outputs.clear();
-        assert!(cfg.dock_on_every_output(), "an empty list allows every output");
+        assert!(
+            cfg.dock_on_every_output(),
+            "an empty list allows every output"
+        );
         cfg.displays.surfaces.dock.show_on = ScreenChoice::Primary;
-        assert!(cfg.dock_on_every_output(), "no main display set: every output");
+        assert!(
+            cfg.dock_on_every_output(),
+            "no main display set: every output"
+        );
         cfg.displays.primary = Some("DP-2".into());
         assert!(!cfg.dock_on_every_output());
     }
@@ -2150,7 +2451,10 @@ mod units_tests {
         assert_eq!(cfg.launch_options().terminal, "foot");
         cfg.launcher.launch.terminal.clear();
         cfg.apps.terminal.clear();
-        assert!(cfg.launch_options().terminal.is_empty(), "unset everywhere: $TERMINAL / detection decide");
+        assert!(
+            cfg.launch_options().terminal.is_empty(),
+            "unset everywhere: $TERMINAL / detection decide"
+        );
     }
 }
 
@@ -2193,7 +2497,10 @@ mod desktop_wiring_tests {
         d.edges.launcher_bottom = true;
         assert!(!d.launcher_hover_enabled(), "the dock owns the bottom edge");
         // Turning the dock off brings the user's own choice back.
-        assert!(with_dock(false).launcher_hover_enabled() == ShellConfig::default().edges.launcher_bottom);
+        assert!(
+            with_dock(false).launcher_hover_enabled()
+                == ShellConfig::default().edges.launcher_bottom
+        );
     }
 
     #[test]
@@ -2202,9 +2509,16 @@ mod desktop_wiring_tests {
         let mut c = with_dock(true);
         let expected = c.dock.margin * 2.0 + c.dock.icon_size + c.dock.padding * 2.0;
         assert_eq!(c.dock_bottom_clearance(), Some(expected));
-        assert_eq!(c.dock.band(), c.dock.margin + c.dock.icon_size + c.dock.padding * 2.0);
+        assert_eq!(
+            c.dock.band(),
+            c.dock.margin + c.dock.icon_size + c.dock.padding * 2.0
+        );
         c.dock.position = DockPosition::Left;
-        assert_eq!(c.dock_bottom_clearance(), None, "a side dock leaves the bottom edge free");
+        assert_eq!(
+            c.dock_bottom_clearance(),
+            None,
+            "a side dock leaves the bottom edge free"
+        );
     }
 
     #[test]
@@ -2212,12 +2526,23 @@ mod desktop_wiring_tests {
         let mut c = ShellConfig::default();
         c.compositor.look.gaps_follow_bar = false;
         assert!(!c.effective_compositor().disable_builtin_hot_corners);
-        assert!(matches!(c.effective_compositor(), std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(
+            c.effective_compositor(),
+            std::borrow::Cow::Borrowed(_)
+        ));
         c.hot_corners.enabled = true;
         assert!(c.effective_compositor().disable_builtin_hot_corners);
         // Every corner set to nothing: the compositor keeps its own.
-        for corner in [&mut c.hot_corners.top_left, &mut c.hot_corners.top_right, &mut c.hot_corners.bottom_left, &mut c.hot_corners.bottom_right] {
-            *corner = Corner { action: CornerAction::None, command: String::new() };
+        for corner in [
+            &mut c.hot_corners.top_left,
+            &mut c.hot_corners.top_right,
+            &mut c.hot_corners.bottom_left,
+            &mut c.hot_corners.bottom_right,
+        ] {
+            *corner = Corner {
+                action: CornerAction::None,
+                command: String::new(),
+            };
         }
         assert!(!c.effective_compositor().disable_builtin_hot_corners);
         // Gaps that follow the bar still resolve alongside.
@@ -2225,7 +2550,7 @@ mod desktop_wiring_tests {
         c.compositor.look.gaps_follow_bar = true;
         let eff = c.effective_compositor();
         assert!(eff.disable_builtin_hot_corners);
-        assert_eq!(eff.look.gaps_outer, Some(c.bar.side_gap.round() as u32));
+        assert_eq!(eff.look.gaps_outer, Some(c.bar().side_gap.round() as u32));
     }
 }
 
@@ -2234,7 +2559,9 @@ mod sidebar_mode_tests {
     use super::*;
 
     fn parse(sidebar: &str) -> SidebarConfig {
-        toml::from_str::<ShellConfig>(&format!("[sidebar]\n{sidebar}")).unwrap().sidebar
+        toml::from_str::<ShellConfig>(&format!("[sidebar]\n{sidebar}"))
+            .unwrap()
+            .sidebar
     }
 
     #[test]
@@ -2243,7 +2570,10 @@ mod sidebar_mode_tests {
         assert_eq!(parse("pinned = false").mode, SidebarMode::Float);
         assert_eq!(parse("width = 400.0").mode, SidebarMode::Float);
         // An explicit mode wins over a leftover flag.
-        assert_eq!(parse("pinned = true\nmode = \"push\"").mode, SidebarMode::Push);
+        assert_eq!(
+            parse("pinned = true\nmode = \"push\"").mode,
+            SidebarMode::Push
+        );
     }
 
     #[test]
@@ -2254,7 +2584,8 @@ mod sidebar_mode_tests {
             let back: ShellConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
             assert_eq!(back.sidebar.mode, mode);
             // Studio edits go through JSON.
-            let json: ShellConfig = serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
+            let json: ShellConfig =
+                serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
             assert_eq!(json.sidebar.mode, mode);
             assert_eq!(mode.reserves_space(), mode != SidebarMode::Float);
         }
@@ -2262,7 +2593,10 @@ mod sidebar_mode_tests {
 
     #[test]
     fn pin_button_returns_to_the_previous_mode() {
-        let mut s = SidebarConfig { mode: SidebarMode::Push, ..SidebarConfig::default() };
+        let mut s = SidebarConfig {
+            mode: SidebarMode::Push,
+            ..SidebarConfig::default()
+        };
         s.set_pinned(true);
         assert!(s.pinned());
         s.set_pinned(false);
@@ -2272,7 +2606,11 @@ mod sidebar_mode_tests {
         f.set_pinned(false);
         assert_eq!(f.mode, SidebarMode::Float);
         // Unpinning a config that was pinned from Studio (no remembered mode).
-        let mut p = SidebarConfig { mode: SidebarMode::Pinned, unpinned_mode: SidebarMode::Pinned, ..SidebarConfig::default() };
+        let mut p = SidebarConfig {
+            mode: SidebarMode::Pinned,
+            unpinned_mode: SidebarMode::Pinned,
+            ..SidebarConfig::default()
+        };
         p.set_pinned(false);
         assert_eq!(p.mode, SidebarMode::Float);
     }
@@ -2285,7 +2623,8 @@ mod plugin_layout_tests {
     #[test]
     fn removed_fields_are_backwards_compatible() {
         // A config written before `removed` existed still loads.
-        let old: PluginsConfig = toml::from_str("enabled = [\"dock\"]\ndisabled = [\"weather\"]\n").unwrap();
+        let old: PluginsConfig =
+            toml::from_str("enabled = [\"dock\"]\ndisabled = [\"weather\"]\n").unwrap();
         assert!(old.removed.is_empty() && old.removed_places.is_empty());
         // And an empty list stays out of the file.
         let written = toml::to_string(&old).unwrap();
@@ -2293,7 +2632,10 @@ mod plugin_layout_tests {
         // Round trip with a removal.
         let mut c = old.clone();
         c.removed.push("weather".into());
-        c.removed_places.insert("weather".into(), vec![LayoutSlot::new(LayoutLane::BarRight, 0)]);
+        c.removed_places.insert(
+            "weather".into(),
+            vec![LayoutSlot::new(LayoutLane::BarRight, 0)],
+        );
         let back: PluginsConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert_eq!(back, c);
         assert!(back.is_removed("weather"));
@@ -2305,16 +2647,19 @@ mod plugin_layout_tests {
         let before = c.clone();
         let places = c.take_plugin_places("weather");
         assert_eq!(places, ShellConfig::default_plugin_places("weather"));
-        assert!(places.iter().any(|s| s.lane == LayoutLane::BarRight) && places.iter().any(|s| s.lane == LayoutLane::Sidebar));
+        assert!(
+            places.iter().any(|s| s.lane == LayoutLane::BarRight)
+                && places.iter().any(|s| s.lane == LayoutLane::Sidebar)
+        );
         assert!(c.plugin_places("weather").is_empty());
         c.put_plugin_places("weather", &places);
-        assert_eq!(c.bar.right, before.bar.right);
+        assert_eq!(c.bar().right, before.bar().right);
         assert_eq!(c.sidebar.tabs, before.sidebar.tabs);
         // Putting back twice never duplicates; indices past the end append.
         c.put_plugin_places("weather", &places);
-        assert_eq!(c.bar.right, before.bar.right);
+        assert_eq!(c.bar().right, before.bar().right);
         c.put_plugin_places("x", &[LayoutSlot::new(LayoutLane::BarLeft, usize::MAX)]);
-        assert_eq!(c.bar.left.last().map(String::as_str), Some("x"));
+        assert_eq!(c.bar().left.last().map(String::as_str), Some("x"));
     }
 
     #[test]
@@ -2333,37 +2678,47 @@ mod bar_gap_click_tests {
     #[test]
     fn the_gaps_stay_the_desktop_unless_chosen() {
         let cfg = ShellConfig::default();
-        assert!(!cfg.bar.right_click_gaps);
+        assert!(!cfg.bar().right_click_gaps);
         assert!(!cfg.bar_gaps_open_menu());
         // A config from before the setting existed keeps today's routing.
-        let old: ShellConfig = toml::from_str("[bar]\nlayout = \"floating-pills\"\nright_click = \"main-menu\"\n").unwrap();
-        assert!(!old.bar.right_click_gaps && !old.bar_gaps_open_menu());
-        let on: ShellConfig = toml::from_str("[bar]\nlayout = \"floating-pills\"\nright_click_gaps = true\n").unwrap();
+        let mut old: ShellConfig =
+            toml::from_str("[bar]\nlayout = \"floating-pills\"\nright_click = \"main-menu\"\n")
+                .unwrap();
+        old.migrate_legacy();
+        assert!(!old.bar().right_click_gaps && !old.bar_gaps_open_menu());
+        let mut on: ShellConfig =
+            toml::from_str("[bar]\nlayout = \"floating-pills\"\nright_click_gaps = true\n")
+                .unwrap();
+        on.migrate_legacy();
         assert!(on.bar_gaps_open_menu());
     }
 
     #[test]
     fn only_a_split_bar_has_gaps_to_route() {
         let mut cfg = ShellConfig::default();
-        cfg.bar.right_click_gaps = true;
+        cfg.bar_mut().right_click_gaps = true;
         for layout in BarLayout::ALL {
-            cfg.bar.layout = layout;
-            assert_eq!(cfg.bar_gaps_open_menu(), !layout.is_full_width(), "{layout:?}");
+            cfg.bar_mut().layout = layout;
+            assert_eq!(
+                cfg.bar_gaps_open_menu(),
+                !layout.is_full_width(),
+                "{layout:?}"
+            );
         }
         // A side bar is always the edge frame: no gaps.
-        cfg.bar.layout = BarLayout::FloatingPills;
+        cfg.bar_mut().layout = BarLayout::FloatingPills;
         for position in [BarPosition::Left, BarPosition::Right] {
-            cfg.bar.position = position;
+            cfg.bar_mut().position = position;
             assert!(!cfg.bar_gaps_open_menu(), "{position:?}");
         }
-        cfg.bar.position = BarPosition::Bottom;
+        cfg.bar_mut().position = BarPosition::Bottom;
         assert!(cfg.bar_gaps_open_menu());
         // Empty bar space that passes clicks through, or opens the desktop's
         // menu itself, leaves the gaps to the desktop too.
-        cfg.bar.click_through = true;
+        cfg.bar_mut().click_through = true;
         assert!(!cfg.bar_gaps_open_menu());
-        cfg.bar.click_through = false;
-        cfg.bar.right_click = BarRightClick::DesktopMenu;
+        cfg.bar_mut().click_through = false;
+        cfg.bar_mut().right_click = BarRightClick::DesktopMenu;
         assert!(!cfg.bar_gaps_open_menu());
     }
 }

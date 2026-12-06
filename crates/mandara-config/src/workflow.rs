@@ -80,7 +80,14 @@ pub mod defaults {
     /// Largest image entry kept, MiB.
     pub const CLIPBOARD_MAX_IMAGE_MB: u32 = 32;
     /// Apps whose copies are never recorded (password managers).
-    pub const CLIPBOARD_EXCLUDED_APPS: &[&str] = &["org.keepassxc.KeePassXC", "keepassxc", "1password", "Bitwarden", "com.bitwarden.desktop", "org.gnome.World.Secrets"];
+    pub const CLIPBOARD_EXCLUDED_APPS: &[&str] = &[
+        "org.keepassxc.KeePassXC",
+        "keepassxc",
+        "1password",
+        "Bitwarden",
+        "com.bitwarden.desktop",
+        "org.gnome.World.Secrets",
+    ];
 
     // ── Screenshot ──
     /// `strftime` pattern of saved screenshot names (no extension).
@@ -116,12 +123,20 @@ pub struct ProviderConfig {
 
 impl Default for ProviderConfig {
     fn default() -> Self {
-        Self { enabled: true, prefix: String::new(), global: false }
+        Self {
+            enabled: true,
+            prefix: String::new(),
+            global: false,
+        }
     }
 }
 
 fn provider(prefix: &str, global: bool) -> ProviderConfig {
-    ProviderConfig { enabled: true, prefix: prefix.into(), global }
+    ProviderConfig {
+        enabled: true,
+        prefix: prefix.into(),
+        global,
+    }
 }
 
 /// The launcher's search providers besides apps, `/` slash commands and
@@ -159,7 +174,14 @@ impl Default for LauncherProviders {
 impl LauncherProviders {
     /// `(id, provider)` pairs, in display order.
     pub fn all(&self) -> [(&'static str, &ProviderConfig); 6] {
-        [("emoji", &self.emoji), ("windows", &self.windows), ("clipboard", &self.clipboard), ("wallpapers", &self.wallpapers), ("files", &self.files), ("actions", &self.actions)]
+        [
+            ("emoji", &self.emoji),
+            ("windows", &self.windows),
+            ("clipboard", &self.clipboard),
+            ("wallpapers", &self.wallpapers),
+            ("files", &self.files),
+            ("actions", &self.actions),
+        ]
     }
 }
 
@@ -179,7 +201,12 @@ pub struct LauncherUsage {
 
 impl Default for LauncherUsage {
     fn default() -> Self {
-        Self { track: true, sort: true, half_life_days: defaults::USAGE_HALF_LIFE_DAYS, recent_count: defaults::LAUNCHER_RECENT_COUNT }
+        Self {
+            track: true,
+            sort: true,
+            half_life_days: defaults::USAGE_HALF_LIFE_DAYS,
+            recent_count: defaults::LAUNCHER_RECENT_COUNT,
+        }
     }
 }
 
@@ -236,7 +263,15 @@ impl LauncherPosition {
     ];
 
     /// [`Self::id`] of each of [`Self::ALL`], in order.
-    pub const IDS: [&'static str; 7] = ["top-left", "top-center", "top-right", "center", "bottom-left", "bottom-center", "bottom-right"];
+    pub const IDS: [&'static str; 7] = [
+        "top-left",
+        "top-center",
+        "top-right",
+        "center",
+        "bottom-left",
+        "bottom-center",
+        "bottom-right",
+    ];
 
     /// The config / command spelling (`top-left`, `center`, …).
     pub fn id(self) -> &'static str {
@@ -254,7 +289,12 @@ impl LauncherPosition {
     /// Parses [`Self::id`], plus the older `top` / `bottom` and the
     /// `middle` / `centre` spellings.
     pub fn from_id(id: &str) -> Option<Self> {
-        let id = id.trim().to_ascii_lowercase().replace(['_', ' '], "-").replace("centre", "center").replace("middle", "center");
+        let id = id
+            .trim()
+            .to_ascii_lowercase()
+            .replace(['_', ' '], "-")
+            .replace("centre", "center")
+            .replace("middle", "center");
         match id.as_str() {
             "top" => Some(LauncherPosition::TopCenter),
             "bottom" => Some(LauncherPosition::BottomCenter),
@@ -266,8 +306,12 @@ impl LauncherPosition {
     pub fn edge(self) -> Option<LauncherEdge> {
         match self {
             LauncherPosition::Center => None,
-            LauncherPosition::TopLeft | LauncherPosition::TopCenter | LauncherPosition::TopRight => Some(LauncherEdge::Top),
-            LauncherPosition::BottomLeft | LauncherPosition::BottomCenter | LauncherPosition::BottomRight => Some(LauncherEdge::Bottom),
+            LauncherPosition::TopLeft
+            | LauncherPosition::TopCenter
+            | LauncherPosition::TopRight => Some(LauncherEdge::Top),
+            LauncherPosition::BottomLeft
+            | LauncherPosition::BottomCenter
+            | LauncherPosition::BottomRight => Some(LauncherEdge::Bottom),
         }
     }
 
@@ -416,7 +460,18 @@ impl LauncherLook {
         if self.position.is_center() {
             self.size_for_center()
         } else {
-            (clamp_or(self.width, defaults::LAUNCHER_WIDTH_RANGE_PX, defaults::LAUNCHER_WIDTH_PX), clamp_or(self.height, defaults::LAUNCHER_HEIGHT_RANGE_PX, defaults::LAUNCHER_HEIGHT_PX))
+            (
+                clamp_or(
+                    self.width,
+                    defaults::LAUNCHER_WIDTH_RANGE_PX,
+                    defaults::LAUNCHER_WIDTH_PX,
+                ),
+                clamp_or(
+                    self.height,
+                    defaults::LAUNCHER_HEIGHT_RANGE_PX,
+                    defaults::LAUNCHER_HEIGHT_PX,
+                ),
+            )
         }
     }
 
@@ -424,22 +479,42 @@ impl LauncherLook {
     /// style's results card grows up to this height too).
     pub fn size_for_center(&self) -> (f32, f32) {
         (
-            clamp_or(self.center_width, defaults::LAUNCHER_CENTER_WIDTH_RANGE_PX, defaults::LAUNCHER_CENTER_WIDTH_PX),
-            clamp_or(self.center_height, defaults::LAUNCHER_HEIGHT_RANGE_PX, defaults::LAUNCHER_CENTER_HEIGHT_PX),
+            clamp_or(
+                self.center_width,
+                defaults::LAUNCHER_CENTER_WIDTH_RANGE_PX,
+                defaults::LAUNCHER_CENTER_WIDTH_PX,
+            ),
+            clamp_or(
+                self.center_height,
+                defaults::LAUNCHER_HEIGHT_RANGE_PX,
+                defaults::LAUNCHER_CENTER_HEIGHT_PX,
+            ),
         )
     }
 
     /// The grid's icon size, clamped to its range.
     pub fn grid_icon(&self) -> f32 {
-        clamp_or(self.grid_icon_size, defaults::LAUNCHER_GRID_ICON_RANGE_PX, defaults::LAUNCHER_GRID_ICON_PX)
+        clamp_or(
+            self.grid_icon_size,
+            defaults::LAUNCHER_GRID_ICON_RANGE_PX,
+            defaults::LAUNCHER_GRID_ICON_PX,
+        )
     }
 
     /// The Beacon bar's width and top (share of the screen height),
     /// clamped to their ranges.
     pub fn beacon(&self) -> (f32, f32) {
         (
-            clamp_or(self.beacon_width, defaults::LAUNCHER_BEACON_WIDTH_RANGE_PX, defaults::LAUNCHER_BEACON_WIDTH_PX),
-            clamp_or(self.beacon_top, defaults::LAUNCHER_BEACON_TOP_RANGE, defaults::LAUNCHER_BEACON_TOP),
+            clamp_or(
+                self.beacon_width,
+                defaults::LAUNCHER_BEACON_WIDTH_RANGE_PX,
+                defaults::LAUNCHER_BEACON_WIDTH_PX,
+            ),
+            clamp_or(
+                self.beacon_top,
+                defaults::LAUNCHER_BEACON_TOP_RANGE,
+                defaults::LAUNCHER_BEACON_TOP,
+            ),
         )
     }
 }
@@ -481,7 +556,9 @@ pub const LAUNCHER_LOOKS: [LauncherLookPreset; 3] = [
     LauncherLookPreset {
         id: "classic",
         name: mandara_i18n::tk("Classic"),
-        blurb: mandara_i18n::tk("The list launcher: a drawer rising from the bottom edge, search next to the edge"),
+        blurb: mandara_i18n::tk(
+            "The list launcher: a drawer rising from the bottom edge, search next to the edge",
+        ),
         style: LauncherStyle::Classic,
         layout: LauncherLayout::List,
         position: LauncherPosition::BottomCenter,
@@ -499,7 +576,9 @@ pub const LAUNCHER_LOOKS: [LauncherLookPreset; 3] = [
     LauncherLookPreset {
         id: "grid",
         name: mandara_i18n::tk("Grid"),
-        blurb: mandara_i18n::tk("Every app as a large icon in a card in the middle of the screen, with category chips"),
+        blurb: mandara_i18n::tk(
+            "Every app as a large icon in a card in the middle of the screen, with category chips",
+        ),
         style: LauncherStyle::Classic,
         layout: LauncherLayout::Grid,
         position: LauncherPosition::Center,
@@ -517,7 +596,9 @@ pub const LAUNCHER_LOOKS: [LauncherLookPreset; 3] = [
     LauncherLookPreset {
         id: "beacon",
         name: mandara_i18n::tk("Beacon"),
-        blurb: mandara_i18n::tk("A centred glass search bar in the style of macOS Spotlight; grouped results open under it as you type"),
+        blurb: mandara_i18n::tk(
+            "A centred glass search bar in the style of macOS Spotlight; grouped results open under it as you type",
+        ),
         style: LauncherStyle::Beacon,
         layout: LauncherLayout::List,
         position: LauncherPosition::Center,
@@ -623,7 +704,8 @@ pub struct AppOverride {
 
 /// The dock moved to [`crate::dock`]; re-exported here for older paths.
 pub use crate::dock::{
-    DOCK_PLUGIN_ID, DockAlignment, DockAutoHide, DockClickBehavior, DockConfig, DockDisplays, DockIndicator, DockPosition, DockSpringFeel, DockStack, StackDisplay, StackSort, StackView,
+    DOCK_PLUGIN_ID, DockAlignment, DockAutoHide, DockClickBehavior, DockConfig, DockDisplays,
+    DockIndicator, DockPosition, DockSpringFeel, DockStack, StackDisplay, StackSort, StackView,
 };
 
 // ── Window switcher ──────────────────────────────────────────────────────
@@ -797,7 +879,10 @@ impl Default for ClipboardConfig {
             clear_on_lock: false,
             auto_clear_hours: 0,
             exclude_password_managers: true,
-            exclude_apps: defaults::CLIPBOARD_EXCLUDED_APPS.iter().map(|s| s.to_string()).collect(),
+            exclude_apps: defaults::CLIPBOARD_EXCLUDED_APPS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             confirm_clear: true,
             click_action: ClipClick::Copy,
             image_command: String::new(),
@@ -953,7 +1038,11 @@ impl ScreenshotSettings {
     /// [`Self::toolbar_scale`] clamped to its range.
     pub fn toolbar_scale(&self) -> f32 {
         let (lo, hi) = defaults::SCREENSHOT_TOOLBAR_SCALE_RANGE;
-        if self.toolbar_scale.is_finite() { self.toolbar_scale.clamp(lo, hi) } else { defaults::SCREENSHOT_TOOLBAR_SCALE }
+        if self.toolbar_scale.is_finite() {
+            self.toolbar_scale.clamp(lo, hi)
+        } else {
+            defaults::SCREENSHOT_TOOLBAR_SCALE
+        }
     }
 
     /// [`Self::countdown`] clamped to its range.
@@ -971,7 +1060,9 @@ impl ScreenshotSettings {
     }
 
     pub fn from_plugins(plugins: &crate::PluginsConfig) -> Self {
-        let Some(table) = plugins.settings.get("screenshot") else { return Self::default() };
+        let Some(table) = plugins.settings.get("screenshot") else {
+            return Self::default();
+        };
         // Whole-table parse first (fast path), then key by key so one bad
         // value never resets the others.
         if let Ok(s) = toml::Value::Table(table.clone()).try_into::<Self>() {
@@ -1009,33 +1100,72 @@ mod tests {
         assert!(old.switcher.release_commits);
         assert_eq!(old.clipboard.pinned_shown, defaults::CLIPBOARD_PINNED_SHOWN);
         assert!(old.clipboard.kind_chips);
-        assert_eq!(old.clipboard.max_collected, defaults::CLIPBOARD_MAX_COLLECTED);
+        assert_eq!(
+            old.clipboard.max_collected,
+            defaults::CLIPBOARD_MAX_COLLECTED
+        );
         let wide: ShellConfig = toml::from_str("[clipboard]\npreview_lines = 99\n").unwrap();
-        assert_eq!(wide.clipboard.preview_lines(), defaults::CLIPBOARD_PREVIEW_LINES_RANGE.1);
+        assert_eq!(
+            wide.clipboard.preview_lines(),
+            defaults::CLIPBOARD_PREVIEW_LINES_RANGE.1
+        );
     }
 
     #[test]
     fn older_launcher_positions_migrate_to_placements() {
-        for (old, new) in [("bottom", LauncherPosition::BottomCenter), ("top", LauncherPosition::TopCenter), ("center", LauncherPosition::Center)] {
-            let cfg: ShellConfig = toml::from_str(&format!("[launcher.look]\nposition = \"{old}\"\nwidth = 700.0\n")).unwrap();
+        for (old, new) in [
+            ("bottom", LauncherPosition::BottomCenter),
+            ("top", LauncherPosition::TopCenter),
+            ("center", LauncherPosition::Center),
+        ] {
+            let cfg: ShellConfig = toml::from_str(&format!(
+                "[launcher.look]\nposition = \"{old}\"\nwidth = 700.0\n"
+            ))
+            .unwrap();
             assert_eq!(cfg.launcher.look.position, new, "{old}");
-            assert_eq!(cfg.launcher.look.width, 700.0, "the old width stays the attached width");
-            assert_eq!(cfg.launcher.look.center_width, defaults::LAUNCHER_CENTER_WIDTH_PX);
+            assert_eq!(
+                cfg.launcher.look.width, 700.0,
+                "the old width stays the attached width"
+            );
+            assert_eq!(
+                cfg.launcher.look.center_width,
+                defaults::LAUNCHER_CENTER_WIDTH_PX
+            );
             assert!(cfg.launcher.look.align_to_button);
             // Saved back in the new spelling, and it round-trips.
             let text = toml::to_string(&cfg).unwrap();
-            assert!(text.contains(&format!("position = \"{}\"", new.id())), "{text}");
-            assert_eq!(toml::from_str::<ShellConfig>(&text).unwrap().launcher.look.position, new);
+            assert!(
+                text.contains(&format!("position = \"{}\"", new.id())),
+                "{text}"
+            );
+            assert_eq!(
+                toml::from_str::<ShellConfig>(&text)
+                    .unwrap()
+                    .launcher
+                    .look
+                    .position,
+                new
+            );
         }
-        assert_eq!(LauncherLook::default().position, LauncherPosition::BottomCenter, "the shipped drawer is unchanged");
+        assert_eq!(
+            LauncherLook::default().position,
+            LauncherPosition::BottomCenter,
+            "the shipped drawer is unchanged"
+        );
         assert_eq!(LauncherPosition::ALL.map(|p| p.id()), LauncherPosition::IDS);
         for p in LauncherPosition::ALL {
             assert_eq!(LauncherPosition::from_id(p.id()), Some(p));
             let v: LauncherPosition = serde_json::from_value(serde_json::json!(p.id())).unwrap();
             assert_eq!(v, p);
         }
-        assert_eq!(LauncherPosition::from_id("Bottom"), Some(LauncherPosition::BottomCenter));
-        assert_eq!(LauncherPosition::from_id("top_middle"), Some(LauncherPosition::TopCenter));
+        assert_eq!(
+            LauncherPosition::from_id("Bottom"),
+            Some(LauncherPosition::BottomCenter)
+        );
+        assert_eq!(
+            LauncherPosition::from_id("top_middle"),
+            Some(LauncherPosition::TopCenter)
+        );
         assert_eq!(LauncherPosition::from_id("left"), None);
         assert_eq!(LauncherPosition::TopRight.edge(), Some(LauncherEdge::Top));
         assert_eq!(LauncherPosition::BottomLeft.align(), LauncherAlign::Left);
@@ -1045,19 +1175,41 @@ mod tests {
     #[test]
     fn launcher_size_follows_the_placement_and_clamps() {
         let mut look = LauncherLook::default();
-        assert_eq!(look.size(), (defaults::LAUNCHER_WIDTH_PX, defaults::LAUNCHER_HEIGHT_PX));
+        assert_eq!(
+            look.size(),
+            (defaults::LAUNCHER_WIDTH_PX, defaults::LAUNCHER_HEIGHT_PX)
+        );
         look.position = LauncherPosition::Center;
-        assert_eq!(look.size(), (defaults::LAUNCHER_CENTER_WIDTH_PX, defaults::LAUNCHER_CENTER_HEIGHT_PX));
-        assert!(look.size().0 > LauncherLook::default().size().0, "the center card is larger");
+        assert_eq!(
+            look.size(),
+            (
+                defaults::LAUNCHER_CENTER_WIDTH_PX,
+                defaults::LAUNCHER_CENTER_HEIGHT_PX
+            )
+        );
+        assert!(
+            look.size().0 > LauncherLook::default().size().0,
+            "the center card is larger"
+        );
         look.center_width = 9999.0;
         look.center_height = f32::NAN;
-        assert_eq!(look.size(), (defaults::LAUNCHER_CENTER_WIDTH_RANGE_PX.1, defaults::LAUNCHER_CENTER_HEIGHT_PX));
+        assert_eq!(
+            look.size(),
+            (
+                defaults::LAUNCHER_CENTER_WIDTH_RANGE_PX.1,
+                defaults::LAUNCHER_CENTER_HEIGHT_PX
+            )
+        );
     }
 
     #[test]
     fn classic_is_the_default_look_and_every_look_round_trips() {
         let default = LauncherLook::default();
-        assert_eq!(LauncherLookPreset::active(&default).map(|l| l.id), Some("classic"), "today's launcher is Classic");
+        assert_eq!(
+            LauncherLookPreset::active(&default).map(|l| l.id),
+            Some("classic"),
+            "today's launcher is Classic"
+        );
         let ids: Vec<&str> = LAUNCHER_LOOKS.iter().map(|l| l.id).collect();
         assert_eq!(ids, ["classic", "grid", "beacon"]);
         for preset in &LAUNCHER_LOOKS {
@@ -1065,51 +1217,102 @@ mod tests {
             look.width = 700.0;
             look.ignore_mouse = true;
             preset.apply(&mut look);
-            assert_eq!(LauncherLookPreset::active(&look).map(|l| l.id), Some(preset.id), "only {} matches itself", preset.id);
-            assert!(look.width == 700.0 && look.ignore_mouse, "a look keeps settings it doesn't name");
+            assert_eq!(
+                LauncherLookPreset::active(&look).map(|l| l.id),
+                Some(preset.id),
+                "only {} matches itself",
+                preset.id
+            );
+            assert!(
+                look.width == 700.0 && look.ignore_mouse,
+                "a look keeps settings it doesn't name"
+            );
             // Every value a look sets is inside its Studio range.
             assert_eq!(look.grid_icon(), preset.grid_icon_size);
-            assert_eq!(look.size().0, if look.position.is_center() { preset.center_width } else { 700.0 });
+            assert_eq!(
+                look.size().0,
+                if look.position.is_center() {
+                    preset.center_width
+                } else {
+                    700.0
+                }
+            );
             // Tweaking one value afterwards makes it a customized look.
             look.compact = !look.compact;
             assert!(LauncherLookPreset::active(&look).is_none());
-            assert_eq!(LauncherLookPreset::find(&format!(" {} ", preset.id.to_uppercase())).map(|l| l.id), Some(preset.id));
+            assert_eq!(
+                LauncherLookPreset::find(&format!(" {} ", preset.id.to_uppercase())).map(|l| l.id),
+                Some(preset.id)
+            );
         }
         assert!(LauncherLookPreset::find("spotlight").is_none());
     }
 
     #[test]
     fn older_launcher_configs_load_as_classic_and_new_values_clamp() {
-        let cfg: ShellConfig = toml::from_str("[launcher.look]\nlayout = \"grid\"\ngrid_columns = 7\n").unwrap();
+        let cfg: ShellConfig =
+            toml::from_str("[launcher.look]\nlayout = \"grid\"\ngrid_columns = 7\n").unwrap();
         assert_eq!(cfg.launcher.look.style, LauncherStyle::Classic);
-        assert_eq!(cfg.launcher.look.grid_icon_size, defaults::LAUNCHER_GRID_ICON_PX);
+        assert_eq!(
+            cfg.launcher.look.grid_icon_size,
+            defaults::LAUNCHER_GRID_ICON_PX
+        );
         let cfg: ShellConfig = toml::from_str("[launcher.look]\nstyle = \"beacon\"\nbeacon_width = 5000.0\nbeacon_top = -1.0\ngrid_icon_size = 4.0\n").unwrap();
         let look = &cfg.launcher.look;
         assert_eq!(look.style, LauncherStyle::Beacon);
-        assert_eq!(look.beacon(), (defaults::LAUNCHER_BEACON_WIDTH_RANGE_PX.1, defaults::LAUNCHER_BEACON_TOP_RANGE.0));
+        assert_eq!(
+            look.beacon(),
+            (
+                defaults::LAUNCHER_BEACON_WIDTH_RANGE_PX.1,
+                defaults::LAUNCHER_BEACON_TOP_RANGE.0
+            )
+        );
         assert_eq!(look.grid_icon(), defaults::LAUNCHER_GRID_ICON_RANGE_PX.0);
         let text = toml::to_string(&cfg).unwrap();
-        assert_eq!(toml::from_str::<ShellConfig>(&text).unwrap().launcher.look, cfg.launcher.look);
+        assert_eq!(
+            toml::from_str::<ShellConfig>(&text).unwrap().launcher.look,
+            cfg.launcher.look
+        );
     }
 
     #[test]
     fn screenshot_toolbar_settings_parse_and_clamp() {
-        let cfg: ShellConfig = toml::from_str("[plugins.settings.screenshot]\ntoolbar_position = \"bottom\"\ntoolbar_scale = 9.0\n").unwrap();
+        let cfg: ShellConfig = toml::from_str(
+            "[plugins.settings.screenshot]\ntoolbar_position = \"bottom\"\ntoolbar_scale = 9.0\n",
+        )
+        .unwrap();
         let shot = ScreenshotSettings::from_plugins(&cfg.plugins);
         assert_eq!(shot.toolbar_position, ToolbarPosition::Bottom);
-        assert_eq!(shot.toolbar_scale(), defaults::SCREENSHOT_TOOLBAR_SCALE_RANGE.1);
-        assert_eq!(ScreenshotSettings::default().toolbar_position, ToolbarPosition::Top);
+        assert_eq!(
+            shot.toolbar_scale(),
+            defaults::SCREENSHOT_TOOLBAR_SCALE_RANGE.1
+        );
+        assert_eq!(
+            ScreenshotSettings::default().toolbar_position,
+            ToolbarPosition::Top
+        );
         assert_eq!(ScreenshotSettings::default().toolbar_scale(), 1.0);
         assert_eq!(shot.flipped_position(), ToolbarPosition::Top);
     }
 
     #[test]
     fn screenshot_countdown_defaults_and_clamps() {
-        assert_eq!(ScreenshotSettings::default().countdown_secs(), defaults::SCREENSHOT_COUNTDOWN_S);
-        let cfg: ShellConfig = toml::from_str("[plugins.settings.screenshot]\ncountdown = 60\n").unwrap();
-        assert_eq!(ScreenshotSettings::from_plugins(&cfg.plugins).countdown_secs(), defaults::SCREENSHOT_COUNTDOWN_RANGE_S.1);
-        let cfg: ShellConfig = toml::from_str("[plugins.settings.screenshot]\ncountdown = 0\n").unwrap();
-        assert_eq!(ScreenshotSettings::from_plugins(&cfg.plugins).countdown_secs(), defaults::SCREENSHOT_COUNTDOWN_RANGE_S.0);
+        assert_eq!(
+            ScreenshotSettings::default().countdown_secs(),
+            defaults::SCREENSHOT_COUNTDOWN_S
+        );
+        let cfg: ShellConfig =
+            toml::from_str("[plugins.settings.screenshot]\ncountdown = 60\n").unwrap();
+        assert_eq!(
+            ScreenshotSettings::from_plugins(&cfg.plugins).countdown_secs(),
+            defaults::SCREENSHOT_COUNTDOWN_RANGE_S.1
+        );
+        let cfg: ShellConfig =
+            toml::from_str("[plugins.settings.screenshot]\ncountdown = 0\n").unwrap();
+        assert_eq!(
+            ScreenshotSettings::from_plugins(&cfg.plugins).countdown_secs(),
+            defaults::SCREENSHOT_COUNTDOWN_RANGE_S.0
+        );
     }
 
     #[test]
@@ -1128,7 +1331,11 @@ mod tests {
         assert_eq!(LaunchOptions::default().running_apps, RunningApps::Launch);
         let opts: LaunchOptions = toml::from_str("running_apps = \"focus\"").unwrap();
         assert_eq!(opts.running_apps, RunningApps::Focus);
-        let round = toml::to_string(&LaunchOptions { running_apps: RunningApps::Focus, ..Default::default() }).unwrap();
+        let round = toml::to_string(&LaunchOptions {
+            running_apps: RunningApps::Focus,
+            ..Default::default()
+        })
+        .unwrap();
         assert!(round.contains("running_apps = \"focus\""), "{round}");
         let over: AppOverride = toml::from_str("running = \"launch\"").unwrap();
         assert_eq!(over.running, Some(RunningApps::Launch));
@@ -1139,29 +1346,55 @@ mod tests {
     #[test]
     fn screenshot_settings_tolerate_bad_values() {
         let mut plugins = crate::PluginsConfig::default();
-        let table: toml::Table = toml::from_str("copy = false\nformat = \"jpeg\"\nquality = \"high\"\ndelay = 3\n").unwrap();
+        let table: toml::Table =
+            toml::from_str("copy = false\nformat = \"jpeg\"\nquality = \"high\"\ndelay = 3\n")
+                .unwrap();
         plugins.settings.insert("screenshot".into(), table);
         let s = ScreenshotSettings::from_plugins(&plugins);
         assert!(!s.copy);
         assert_eq!(s.format, ShotFormat::Jpeg);
-        assert_eq!(s.quality, defaults::SCREENSHOT_QUALITY, "bad value falls back");
+        assert_eq!(
+            s.quality,
+            defaults::SCREENSHOT_QUALITY,
+            "bad value falls back"
+        );
         assert_eq!(s.delay, 3);
-        assert_eq!(ScreenshotSettings::from_plugins(&crate::PluginsConfig::default()), ScreenshotSettings::default());
+        assert_eq!(
+            ScreenshotSettings::from_plugins(&crate::PluginsConfig::default()),
+            ScreenshotSettings::default()
+        );
     }
 
     #[test]
     fn screenshot_escape_defaults_to_close_and_parses_toolbar() {
-        assert_eq!(ScreenshotSettings::default().escape, ScreenshotEscape::Close);
-        let cfg: ShellConfig = toml::from_str("[plugins.settings.screenshot]\nescape = \"toolbar\"\n").unwrap();
+        assert_eq!(
+            ScreenshotSettings::default().escape,
+            ScreenshotEscape::Close
+        );
+        let cfg: ShellConfig =
+            toml::from_str("[plugins.settings.screenshot]\nescape = \"toolbar\"\n").unwrap();
         let shot = ScreenshotSettings::from_plugins(&cfg.plugins);
         assert_eq!(shot.escape, ScreenshotEscape::Toolbar);
         let round = toml::to_string(&cfg).unwrap();
-        assert_eq!(ScreenshotSettings::from_plugins(&toml::from_str::<ShellConfig>(&round).unwrap().plugins).escape, ScreenshotEscape::Toolbar);
+        assert_eq!(
+            ScreenshotSettings::from_plugins(
+                &toml::from_str::<ShellConfig>(&round).unwrap().plugins
+            )
+            .escape,
+            ScreenshotEscape::Toolbar
+        );
 
         let mut bad = crate::PluginsConfig::default();
-        bad.settings.insert("screenshot".into(), toml::from_str("escape = \"unknown\"\ncopy = false\n").unwrap());
+        bad.settings.insert(
+            "screenshot".into(),
+            toml::from_str("escape = \"unknown\"\ncopy = false\n").unwrap(),
+        );
         let recovered = ScreenshotSettings::from_plugins(&bad);
-        assert_eq!(recovered.escape, ScreenshotEscape::Close, "unknown escape falls back to close");
+        assert_eq!(
+            recovered.escape,
+            ScreenshotEscape::Close,
+            "unknown escape falls back to close"
+        );
         assert!(!recovered.copy, "valid sibling settings still apply");
     }
 }
