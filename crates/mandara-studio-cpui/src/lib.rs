@@ -1,0 +1,11 @@
+//! CPUI port of Mandara Studio — first vertical slice.
+//!
+//! Owns the theme bridge and a small app shell. The settings registry, plugin
+//! store, translations and live IPC come with later slices; the seams for them
+//! are [`preview::Preview`] and [`theme_bridge`].
+
+pub mod app;
+pub mod preview;
+pub mod theme_bridge;
+
+pub use app::{Page, StudioApp};

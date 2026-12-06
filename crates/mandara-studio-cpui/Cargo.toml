@@ -1,0 +1,15 @@
+[package]
+name = "mandara-studio-cpui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "GPL-3.0-only"
+description = "CPUI port of Mandara Studio - first vertical slice (theme bridge and shell)"
+
+# Standalone until it is merged into the parent workspace alongside the CPUI port.
+[workspace]
+
+[dependencies]
+cpui = "=0.1.3"
+mandara-theme = { path = "../mandara-theme" }
+mandara-effects = { path = "../mandara-effects" }
