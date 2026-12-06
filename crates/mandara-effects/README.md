@@ -22,9 +22,13 @@ machine.
 Implemented and verified:
 
 - `EffectsBackend` with one call site per effect — no second UI tree.
-- `CpuiPaint` adapter from `cpui::Painter` and a `Recording` target used by the
-  tests and later as the wgpu command hand-off format.
-- `cargo test --all-features` and
+- `CpuiPaint` adapter from `&mut cpui::Painter` (as passed to `Ui::canvas`),
+  a `Recording` target used by unit tests and later as the wgpu command
+  hand-off format.
+- An offscreen integration test: a real `cpui::App` draws a glass card, two
+  `Context::frame` calls run, and the snapshot is checked for the exact tint
+  pixels — proving the effect reaches CPUI output rather than only a recording.
+- `cargo test --all-features` (7 tests) and
   `cargo clippy --all-features --all-targets -- -D warnings` pass.
 
 Not implemented yet:

@@ -376,9 +376,9 @@ impl FxMode {
 
 /// Adapts `cpui::Painter<'_>` so an effect backend can draw straight into a
 /// CPUI `Ui::canvas`.
-pub struct CpuiPaint<'p>(pub cpui::Painter<'p>);
+pub struct CpuiPaint<'p, 'a>(pub &'a mut cpui::Painter<'p>);
 
-impl Paint for CpuiPaint<'_> {
+impl Paint for CpuiPaint<'_, '_> {
     fn rect(&mut self, rect: Rect, color: Rgba) {
         self.0.rect(rect.to_cpui(), color.to_cpui());
     }
