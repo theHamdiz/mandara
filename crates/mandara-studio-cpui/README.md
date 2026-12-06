@@ -14,6 +14,11 @@ CPUI port of Mandara Studio — first vertical slice (Route 3).
   deserialise path as `mandara msg config set`. Changes reach the `Preview`
   seam for live IPC.
 - A palette gallery drawn with CPUI `Ui::canvas`.
+- `IpcPreview`: opt-in via `MANDARA_STUDIO_IPC=1`, sends the exact shell wire
+  format `{"args":["config","set",...]}` to `$XDG_RUNTIME_DIR/mandara.sock`.
+  Without the env var Studio uses `NoopPreview`, so it never changes a real
+  session by accident. A test exercises the wire format against a scratch
+  `UnixListener`.
 - All state is owned by the app (CPUI is immediate mode); no GPUI entities.
 - Offscreen test renders a full 800×600 frame with no compositor or GPU.
 
