@@ -5,6 +5,7 @@
 //! are [`preview::Preview`] and [`theme_bridge`].
 
 pub mod app;
+pub mod config_model;
 pub mod preview;
 pub mod theme_bridge;
 
