@@ -4,8 +4,10 @@
 //! flare primitives are rasterised:
 //!
 //! * [`CpuEffects`] emits CPUI `Painter` commands and is always available;
-//! * [`GpuEffects`] is an optional wgpu path behind the `gpu` feature. GPUI is
-//!   not involved and never renders an effect.
+//! * [`WgpuEffects`] is an optional wgpu path behind the `gpu` feature;
+//! * [`GpuiEffects`] is the narrow GPUI island for the effects that need GPUI's
+//!   element primitives (rounded content masks, `TransitionSprite`). GPUI never
+//!   draws text or widgets.
 //!
 //! Springs are deliberately absent: [`mandara_core::spring`] is analytic maths
 //! and GPUI only supplied the frame driver, which CPUI replaces with `Waker`.
@@ -13,7 +15,7 @@
 //! ```text
 //! ui.canvas(200, 48).paint(|p| {
 //!     let mut paint = CpuiPaint(p);
-//!     let backend = FxMode::from_env().resolve(Option::<&dyn EffectsBackend>::None);
+//!     let backend = FxMode::from_env().resolve(None, None);
 //!     // In the real app the resolved backend is held by the shell, not rebuilt here.
 //!     CpuEffects.glass(&mut paint, Rect::new(0.0, 0.0, 200.0, 48.0), glass_style);
 //! });
@@ -147,7 +149,8 @@ pub trait Paint {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Backend {
     Cpu,
-    Gpu,
+    Wgpu,
+    Gpui,
 }
 
 /// A rasteriser for the three ported effects.
@@ -238,10 +241,10 @@ impl EffectsBackend for CpuEffects {
     }
 }
 
-/// Optional wgpu backend. The device probe and shader command stream are not
+/// Optional wgpu tier. The device probe and shader command stream are not
 /// implemented yet; the skeleton fixes the selection and fallback contract.
 #[cfg(feature = "gpu")]
-pub struct GpuEffects {
+pub struct WgpuEffects {
     device: Option<GpuDevice>,
 }
 
@@ -258,23 +261,23 @@ impl GpuDevice {
 }
 
 #[cfg(feature = "gpu")]
-impl GpuEffects {
+impl WgpuEffects {
     pub fn new() -> Self {
         Self { device: GpuDevice::probe() }
     }
 }
 
 #[cfg(feature = "gpu")]
-impl Default for GpuEffects {
+impl Default for WgpuEffects {
     fn default() -> Self {
         Self::new()
     }
 }
 
 #[cfg(feature = "gpu")]
-impl EffectsBackend for GpuEffects {
+impl EffectsBackend for WgpuEffects {
     fn kind(&self) -> Backend {
-        Backend::Gpu
+        Backend::Wgpu
     }
 
     fn available(&self) -> bool {
@@ -296,19 +299,49 @@ impl EffectsBackend for GpuEffects {
     }
 }
 
-/// `MANDARA_FX=cpu|auto|gpu`. `auto` is the default; `gpu` never forces an
-/// unavailable backend.
+/// Narrow GPUI island: rounded content masks and `TransitionSprite` only.
+/// It has no input region and never draws text or widgets. Reports unavailable
+/// until the island surface exists, so selection falls back to wgpu or CPU.
+/// Until then it emits the CPU primitive stream.
+pub struct GpuiEffects;
+
+impl EffectsBackend for GpuiEffects {
+    fn kind(&self) -> Backend {
+        Backend::Gpui
+    }
+
+    fn available(&self) -> bool {
+        false
+    }
+
+    fn glass(&self, paint: &mut dyn Paint, rect: Rect, style: Glass) {
+        CpuEffects.glass(paint, rect, style);
+    }
+
+    fn rim(&self, paint: &mut dyn Paint, rect: Rect, style: Rim) {
+        CpuEffects.rim(paint, rect, style);
+    }
+
+    fn flare(&self, paint: &mut dyn Paint, rect: Rect, style: Flare) {
+        CpuEffects.flare(paint, rect, style);
+    }
+}
+
+/// `MANDARA_FX=cpu|wgpu|gpui|auto`. `auto` is the default; a tier is only
+/// chosen when it is available, otherwise the next cheaper tier wins.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum FxMode {
     Cpu,
     Auto,
-    Gpu,
+    Wgpu,
+    Gpui,
 }
 
 impl FxMode {
     pub fn parse(value: &str) -> Self {
         match value {
-            "gpu" => Self::Gpu,
+            "wgpu" => Self::Wgpu,
+            "gpui" => Self::Gpui,
             "cpu" | "off" => Self::Cpu,
             _ => Self::Auto,
         }
@@ -318,15 +351,25 @@ impl FxMode {
         env::var("MANDARA_FX").map_or(Self::Auto, |value| Self::parse(&value))
     }
 
-    /// Resolve the mode against the GPU backend actually present. Any
-    /// unavailable or non-GPU backend falls back to CPU.
-    pub fn resolve(self, gpu: Option<&dyn EffectsBackend>) -> Backend {
+    /// Resolve the mode against the GPU tiers actually present. Any
+    /// unavailable tier falls back down the chain to CPU.
+    pub fn resolve(
+        self,
+        wgpu: Option<&dyn EffectsBackend>,
+        gpui: Option<&dyn EffectsBackend>,
+    ) -> Backend {
+        let has = |tier: Option<&dyn EffectsBackend>, kind: Backend| {
+            tier.is_some_and(|backend| backend.kind() == kind && backend.available())
+        };
+        let (wgpu_ok, gpui_ok) = (has(wgpu, Backend::Wgpu), has(gpui, Backend::Gpui));
         match self {
             Self::Cpu => Backend::Cpu,
-            Self::Auto | Self::Gpu => match gpu {
-                Some(backend) if backend.kind() == Backend::Gpu && backend.available() => Backend::Gpu,
-                _ => Backend::Cpu,
-            },
+            Self::Wgpu => if wgpu_ok { Backend::Wgpu } else { Backend::Cpu },
+            Self::Gpui if gpui_ok => Backend::Gpui,
+            Self::Gpui if wgpu_ok => Backend::Wgpu,
+            Self::Auto if wgpu_ok => Backend::Wgpu,
+            Self::Auto if gpui_ok => Backend::Gpui,
+            _ => Backend::Cpu,
         }
     }
 }
@@ -444,25 +487,18 @@ mod tests {
         assert_eq!(out.ops, vec![Op::Circle { center: (110.0, 60.0), radius: 8.0, width: 1.0, color: Rgba::hex(0xffffff) }]);
     }
 
-    struct MissingGpu;
-    impl EffectsBackend for MissingGpu {
+    struct Tier {
+        kind: Backend,
+        ready: bool,
+    }
+
+    impl EffectsBackend for Tier {
         fn kind(&self) -> Backend {
-            Backend::Gpu
+            self.kind
         }
 
         fn available(&self) -> bool {
-            false
-        }
-
-        fn glass(&self, _: &mut dyn Paint, _: Rect, _: Glass) {}
-        fn rim(&self, _: &mut dyn Paint, _: Rect, _: Rim) {}
-        fn flare(&self, _: &mut dyn Paint, _: Rect, _: Flare) {}
-    }
-
-    struct ReadyGpu;
-    impl EffectsBackend for ReadyGpu {
-        fn kind(&self) -> Backend {
-            Backend::Gpu
+            self.ready
         }
 
         fn glass(&self, _: &mut dyn Paint, _: Rect, _: Glass) {}
@@ -474,18 +510,28 @@ mod tests {
     fn mode_parses_the_env_values() {
         assert_eq!(FxMode::parse("cpu"), FxMode::Cpu);
         assert_eq!(FxMode::parse("off"), FxMode::Cpu);
-        assert_eq!(FxMode::parse("gpu"), FxMode::Gpu);
+        assert_eq!(FxMode::parse("wgpu"), FxMode::Wgpu);
+        assert_eq!(FxMode::parse("gpui"), FxMode::Gpui);
+        assert_eq!(FxMode::parse("gpu"), FxMode::Auto);
         assert_eq!(FxMode::parse("auto"), FxMode::Auto);
         assert_eq!(FxMode::parse("nonsense"), FxMode::Auto);
     }
 
     #[test]
-    fn gpu_is_never_forced_when_unavailable() {
-        assert_eq!(FxMode::Cpu.resolve(Some(&ReadyGpu)), Backend::Cpu);
-        assert_eq!(FxMode::Gpu.resolve(None), Backend::Cpu);
-        assert_eq!(FxMode::Gpu.resolve(Some(&MissingGpu)), Backend::Cpu);
-        assert_eq!(FxMode::Auto.resolve(Some(&MissingGpu)), Backend::Cpu);
-        assert_eq!(FxMode::Auto.resolve(Some(&ReadyGpu)), Backend::Gpu);
-        assert_eq!(FxMode::Gpu.resolve(Some(&ReadyGpu)), Backend::Gpu);
+    fn unavailable_tiers_never_force_a_gpu_path() {
+        let missing = Tier { kind: Backend::Wgpu, ready: false };
+        let ready = Tier { kind: Backend::Wgpu, ready: true };
+        let island = Tier { kind: Backend::Gpui, ready: true };
+
+        assert_eq!(FxMode::Cpu.resolve(Some(&ready), Some(&island)), Backend::Cpu);
+        assert_eq!(FxMode::Wgpu.resolve(None, None), Backend::Cpu);
+        assert_eq!(FxMode::Wgpu.resolve(Some(&missing), Some(&island)), Backend::Cpu);
+        assert_eq!(FxMode::Auto.resolve(Some(&missing), None), Backend::Cpu);
+        assert_eq!(FxMode::Auto.resolve(Some(&ready), None), Backend::Wgpu);
+        assert_eq!(FxMode::Wgpu.resolve(Some(&ready), Some(&island)), Backend::Wgpu);
+        // The GPUI island is used only when wgpu cannot provide the effect.
+        assert_eq!(FxMode::Auto.resolve(None, Some(&island)), Backend::Gpui);
+        assert_eq!(FxMode::Gpui.resolve(Some(&ready), Some(&island)), Backend::Gpui);
+        assert_eq!(FxMode::Gpui.resolve(None, None), Backend::Cpu);
     }
 }
