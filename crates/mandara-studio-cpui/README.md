@@ -7,13 +7,17 @@ CPUI port of Mandara Studio — first vertical slice (Route 3).
 - Opens a real `xdg_toplevel` window via `cpui::run` (`Options::new(...).themes(...)`).
 - `theme_bridge` maps every `MandaraPalette` semantic colour role onto
   `cpui::Theme`, and supplies the light/dark pair from `default_palette`.
-- A minimal Studio shell: icon rail navigation (Home / Themes / Plugins), a
-  palette gallery drawn with CPUI `Ui::canvas`, and the `Preview` seam for the
-  future live IPC to the running shell.
+- A Studio shell with rail navigation (Home / Bar / Themes / Plugins).
+- A real Bar page backed by `ConfigModel`: height, edge gap, corner radius,
+  opacity, show-seconds and over-fullscreen are read from the real `ShellConfig`
+  by JSON pointer and written back through the same serialise → edit →
+  deserialise path as `mandara msg config set`. Changes reach the `Preview`
+  seam for live IPC.
+- A palette gallery drawn with CPUI `Ui::canvas`.
 - All state is owned by the app (CPUI is immediate mode); no GPUI entities.
 - Offscreen test renders a full 800×600 frame with no compositor or GPU.
 
-`cargo test --all-targets` passes (5 tests).
+`cargo test --all-targets` passes (10 tests); Clippy with `-D warnings` is clean.
 
 ## Measurement (step 7 of the plan)
 

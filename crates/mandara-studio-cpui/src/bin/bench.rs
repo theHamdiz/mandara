@@ -19,6 +19,7 @@ fn env_usize(name: &str, default: usize) -> usize {
 
 fn page() -> Page {
     match std::env::var("STUDIO_BENCH_PAGE").as_deref() {
+        Ok("bar") => Page::Bar,
         Ok("themes") => Page::Themes,
         Ok("plugins") => Page::Plugins,
         _ => Page::Home,
@@ -50,8 +51,7 @@ fn main() -> Result<(), cpui::Error> {
 
     let mut target = Offscreen::new(size, height, 1.0)?;
     let mut ctx = Context::new(theme);
-    let mut app = StudioApp::default();
-    app.page = page();
+    let mut app = StudioApp { page: page(), ..Default::default() };
 
     let mut samples = Vec::with_capacity(frames);
     for tick in 0..frames {

@@ -1,26 +1,31 @@
-//! The first Studio slice: navigation, a palette gallery and the widget bridge.
+//! The Studio shell: navigation and the first config-backed page.
 //!
 //! State is owned by this struct (CPUI is immediate mode), not in GPUI entities.
-//! The real settings registry and shell IPC are deliberately absent here.
+//! The settings registry, plugin store and translations come with later slices.
 
 use cpui::{App, Rect, Ui};
 use mandara_theme::MandaraPalette;
+use serde_json::Value;
 
+use crate::config_model::ConfigModel;
+use crate::preview::{NoopPreview, Preview};
 use crate::theme_bridge;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Page {
     Home,
+    Bar,
     Themes,
     Plugins,
 }
 
 impl Page {
-    pub const ALL: [Self; 3] = [Self::Home, Self::Themes, Self::Plugins];
+    pub const ALL: [Self; 4] = [Self::Home, Self::Bar, Self::Themes, Self::Plugins];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Home => "Home",
+            Self::Bar => "Bar",
             Self::Themes => "Themes",
             Self::Plugins => "Plugins",
         }
@@ -32,6 +37,8 @@ pub struct StudioApp {
     pub palette: MandaraPalette,
     /// Bumped by the benchmark so every frame rebuilds real content.
     pub tick: u32,
+    pub config: ConfigModel,
+    pub preview: NoopPreview,
 }
 
 impl Default for StudioApp {
@@ -40,28 +47,74 @@ impl Default for StudioApp {
             page: Page::Home,
             palette: mandara_theme::engine::default_palette(false),
             tick: 0,
+            config: ConfigModel::default(),
+            preview: NoopPreview,
         }
     }
 }
 
 impl App for StudioApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        let mut next = None;
+        let mut page = self.page;
         ui.row().gap(12).children(|ui| {
             ui.column().w(180).gap(4).children(|ui| {
                 ui.heading("Mandara Studio");
-                for page in Page::ALL {
-                    if ui.button(page.label()).clicked() {
-                        next = Some(page);
-                    }
+                for item in Page::ALL {
+                    ui.sidebar_item(&mut page, item, item.label());
                 }
             });
-            ui.column().p(16).gap(8).children(|ui| match self.page {
+            ui.column().p(16).gap(8).children(|ui| match page {
                 Page::Home => {
                     ui.title("Your desktop, your way");
                     ui.text("Shell settings and live previews will be restored here.");
                     ui.text("This window runs on CPUI; the shell may still be GPUI during migration.");
                     ui.text(format_args!("Frame {}", self.tick));
+                }
+                Page::Bar => {
+                    ui.title("Bar");
+                    ui.text("Settings below are read from the real ShellConfig by JSON pointer.");
+                    let mut changes: Vec<(&'static str, Value)> = Vec::new();
+                    ui.form().children(|ui| {
+                        ui.field("Height").children(|ui| {
+                            let mut height = self.config.number("/bar/height").unwrap_or(36.0) as f32;
+                            if ui.slider(&mut height, 24.0..=72.0).changed() {
+                                changes.push(("/bar/height", Value::from(f64::from(height))));
+                            }
+                        });
+                        ui.field("Edge gap").children(|ui| {
+                            let mut gap = self.config.number("/bar/edge_gap").unwrap_or(6.0) as f32;
+                            if ui.slider(&mut gap, 0.0..=24.0).changed() {
+                                changes.push(("/bar/edge_gap", Value::from(f64::from(gap))));
+                            }
+                        });
+                        ui.field("Corner radius").children(|ui| {
+                            let mut radius = self.config.number("/bar/corner_radius").unwrap_or(12.0) as f32;
+                            if ui.slider(&mut radius, 0.0..=24.0).changed() {
+                                changes.push(("/bar/corner_radius", Value::from(f64::from(radius))));
+                            }
+                        });
+                        ui.field("Opacity").children(|ui| {
+                            let mut opacity = self.config.number("/bar/opacity").unwrap_or(1.0) as f32;
+                            if ui.slider(&mut opacity, 0.0..=1.0).changed() {
+                                changes.push(("/bar/opacity", Value::from(f64::from(opacity))));
+                            }
+                        });
+                        let mut seconds = self.config.boolean("/bar/show_seconds").unwrap_or(false);
+                        if ui.switch(&mut seconds, "Show seconds").changed() {
+                            changes.push(("/bar/show_seconds", Value::Bool(seconds)));
+                        }
+                        let mut over = self.config.boolean("/bar/over_fullscreen").unwrap_or(false);
+                        if ui.switch(&mut over, "Keep bar above fullscreen").changed() {
+                            changes.push(("/bar/over_fullscreen", Value::Bool(over)));
+                        }
+                    });
+                    for (pointer, value) in changes {
+                        let text = value.to_string();
+                        match self.config.set(pointer, value) {
+                            Ok(()) => self.preview.setting(pointer, &text),
+                            Err(error) => drop(ui.toast(format!("{pointer}: {error}"))),
+                        }
+                    }
                 }
                 Page::Themes => {
                     ui.title("Themes");
@@ -77,9 +130,7 @@ impl App for StudioApp {
                 }
             });
         });
-        if let Some(page) = next {
-            self.page = page;
-        }
+        self.page = page;
     }
 }
 
@@ -96,6 +147,8 @@ mod tests {
 
     #[test]
     fn navigation_starts_on_home() {
-        assert_eq!(StudioApp::default().page, Page::Home);
+        let app = StudioApp::default();
+        assert_eq!(app.page, Page::Home);
+        assert_eq!(Page::ALL.len(), 4);
     }
 }
