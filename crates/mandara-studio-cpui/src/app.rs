@@ -30,6 +30,8 @@ impl Page {
 pub struct StudioApp {
     pub page: Page,
     pub palette: MandaraPalette,
+    /// Bumped by the benchmark so every frame rebuilds real content.
+    pub tick: u32,
 }
 
 impl Default for StudioApp {
@@ -37,6 +39,7 @@ impl Default for StudioApp {
         Self {
             page: Page::Home,
             palette: mandara_theme::engine::default_palette(false),
+            tick: 0,
         }
     }
 }
@@ -58,6 +61,7 @@ impl App for StudioApp {
                     ui.title("Your desktop, your way");
                     ui.text("Shell settings and live previews will be restored here.");
                     ui.text("This window runs on CPUI; the shell may still be GPUI during migration.");
+                    ui.text(format_args!("Frame {}", self.tick));
                 }
                 Page::Themes => {
                     ui.title("Themes");
