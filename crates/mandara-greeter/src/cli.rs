@@ -10,6 +10,10 @@ use crate::power_rule::PowerRulePlan;
 
 #[derive(Args, Debug, Clone)]
 pub struct GreeterArgs {
+    /// Use the CPU-rendered login UI. This is the installed greetd default;
+    /// omit it to keep the GPUI greeter as a manual fallback.
+    #[arg(long, hide = true)]
+    pub cpui: bool,
     /// Preview on the current session: no greetd, the password isn't
     /// checked, nothing is started; Esc Esc or "Exit demo" closes it.
     #[arg(long)]
@@ -149,6 +153,12 @@ pub enum GreeterAction {
 }
 
 pub fn main(args: GreeterArgs) -> Result<()> {
+    if args.cpui {
+        if args.demo || args.action.is_some() {
+            bail!("--cpui only launches the CPUI greeter; it cannot be combined with demo or a greeter action");
+        }
+        return cpui_greeter::run().map_err(anyhow::Error::from);
+    }
     match args.action {
         Some(GreeterAction::Install { apply, compositor, no_keyring_unlock }) => {
             let Some(kiosk) = Kiosk::parse(&compositor) else { bail!("unknown compositor {compositor:?} (cage, niri or hyprland)") };

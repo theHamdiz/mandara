@@ -34,6 +34,9 @@ mandara-services.workspace = true
 # Distribution families and the package-manager abstraction (`use --install`),
 # shared with `mandara install`.
 mandara-install.workspace = true
+# CPU login UI selected by the installed greeter launcher. The GPUI UI stays
+# available as the explicit fallback (`mandara greeter`).
+cpui-greeter = { path = "../cpui-greeter" }
 
 [dev-dependencies]
 tempfile.workspace = true
