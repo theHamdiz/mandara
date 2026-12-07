@@ -7,8 +7,15 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[features]
+default = ["gpui"]
+# The GPUI host integration (plugin instances, view builders, command
+# handlers). The wasm runtime and the WIT view types do not need it, so a
+# CPU-rendered host can depend on this crate with `default-features = false`.
+gpui = ["dep:gpui"]
+
 [dependencies]
-gpui.workspace = true
+gpui = { workspace = true, optional = true }
 mandara-config.workspace = true
 mandara-i18n.workspace = true
 # The marketplace's compliance types (`vet` produces its `Finding`s).

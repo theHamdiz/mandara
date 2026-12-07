@@ -1,6 +1,7 @@
 //! The compliance check on real components: the fixture (one component
 //! whose `mode` setting picks its behaviour, see tests/data/vet/README.md)
 //! for each class, and the moon-phase example when it is built.
+#![cfg(feature = "gpui")]
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

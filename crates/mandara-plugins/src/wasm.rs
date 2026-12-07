@@ -697,7 +697,7 @@ pub struct Discovered {
     pub description: String,
     pub author: String,
     pub version: String,
-    pub zone: Option<crate::Zone>,
+    pub zone: Option<crate::manifest::Zone>,
     /// Path of the `.wasm` component (`entry` in the manifest).
     pub entry: PathBuf,
     pub permissions: Vec<String>,
@@ -707,11 +707,11 @@ pub struct Discovered {
     /// Where to report problems ("Report an issue" in Studio).
     pub support: String,
     /// `[i18n.<code>]` name / description overrides.
-    pub translations: std::collections::BTreeMap<String, crate::ManifestText>,
+    pub translations: std::collections::BTreeMap<String, crate::manifest::ManifestText>,
     /// `[[settings]]` declarations (validated).
-    pub settings: Vec<crate::ManifestSetting>,
+    pub settings: Vec<crate::manifest::ManifestSetting>,
     /// `[[widgets]]`: the desktop widgets it draws (validated).
-    pub widgets: Vec<crate::ManifestWidget>,
+    pub widgets: Vec<crate::manifest::ManifestWidget>,
     /// `[[launcher]]`: its launcher providers (validated).
     pub launcher: Vec<extension::ManifestLauncher>,
     /// `[[studio-tabs]]`: its tabs in Studio pages (validated).
@@ -738,7 +738,7 @@ pub struct ManifestFile {
     #[serde(default = "default_version")]
     pub version: String,
     #[serde(default)]
-    pub zone: Option<crate::Zone>,
+    pub zone: Option<crate::manifest::Zone>,
     /// The component, relative to the plugin folder.
     #[serde(default = "default_entry")]
     pub entry: String,
@@ -751,13 +751,13 @@ pub struct ManifestFile {
     #[serde(default)]
     pub support: String,
     #[serde(default)]
-    pub i18n: std::collections::BTreeMap<String, crate::ManifestText>,
+    pub i18n: std::collections::BTreeMap<String, crate::manifest::ManifestText>,
     /// As declared (unvalidated).
     #[serde(default)]
-    pub settings: Vec<crate::ManifestSetting>,
+    pub settings: Vec<crate::manifest::ManifestSetting>,
     /// Desktop widgets it draws, as declared (unvalidated).
     #[serde(default)]
-    pub widgets: Vec<crate::ManifestWidget>,
+    pub widgets: Vec<crate::manifest::ManifestWidget>,
     /// Launcher providers, as declared (unvalidated).
     #[serde(default)]
     pub launcher: Vec<extension::ManifestLauncher>,
@@ -813,8 +813,8 @@ impl ManifestFile {
             out.push("name is empty".into());
         }
         out.extend(extension::split_capabilities(&self.permissions).1);
-        out.extend(crate::split_settings(self.settings.clone()).1);
-        out.extend(crate::split_widgets(self.widgets.clone()).1);
+        out.extend(crate::manifest::split_settings(self.settings.clone()).1);
+        out.extend(crate::manifest::split_widgets(self.widgets.clone()).1);
         out.extend(extension::split_launchers(self.launcher.clone()).1);
         out.extend(extension::split_studio_tabs(self.studio_tabs.clone()).1);
         out.extend(extension::split_serves(self.serves.clone()).1);
@@ -829,8 +829,8 @@ impl ManifestFile {
 
     fn into_discovered(self, dir: PathBuf, source: Source) -> Discovered {
         Discovered {
-            settings: crate::split_settings(self.settings).0,
-            widgets: crate::split_widgets(self.widgets).0,
+            settings: crate::manifest::split_settings(self.settings).0,
+            widgets: crate::manifest::split_widgets(self.widgets).0,
             entry: dir.join(&self.entry),
             dir,
             source,
@@ -1036,7 +1036,7 @@ mod tests {
             return;
         }
         let file = ManifestFile::parse(&std::fs::read_to_string(dir.join("plugin.toml")).unwrap()).unwrap();
-        let settings = crate::split_settings(file.settings.clone()).0.iter().map(|s| (s.key.clone(), s.default_json())).collect();
+        let settings = crate::manifest::split_settings(file.settings.clone()).0.iter().map(|s| (s.key.clone(), s.default_json())).collect();
         let palette = Palette {
             dark: true,
             primary: "#80cbc4".into(),

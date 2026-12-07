@@ -7,6 +7,7 @@
 //!
 //! One test function: it sets process-wide environment variables (XDG
 //! folders, the API base) that every step shares.
+#![cfg(feature = "gpui")]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
