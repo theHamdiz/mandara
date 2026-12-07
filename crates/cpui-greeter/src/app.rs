@@ -10,7 +10,7 @@ use cpui::{App, Ui};
 use mandara_i18n::t;
 use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
 
-use crate::greetd::{Conversation, Step, wipe};
+use crate::greetd::{Conversation, Notes, Step, Transport};
 use crate::power::{PowerAction, PowerController};
 use crate::sessions as session_source;
 use crate::theme;
@@ -21,6 +21,34 @@ use crate::users as user_source;
 pub struct User {
     pub name: String,
     pub label: String,
+}
+
+/// An unanswered PAM prompt. Secret prompts are shown as a password field;
+/// visible prompts (for example, an OTP) are shown as ordinary text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AuthPrompt {
+    secret: bool,
+    message: String,
+}
+
+/// Advances one login conversation turn and remembers a prompt that needs a
+/// second user response. Keeping this independent of CPUI lets its state
+/// transition be tested against a scripted greetd transport.
+fn advance_authentication<T: Transport>(
+    conversation: &mut Conversation<T>,
+    username: &str,
+    answer: String,
+    prompt: &mut Option<AuthPrompt>,
+) -> (Step, Notes) {
+    let result = if prompt.take().is_some() {
+        conversation.respond(Some(answer))
+    } else {
+        conversation.begin(username, Some(answer))
+    };
+    if let Step::Prompt { secret, message } = &result.0 {
+        *prompt = Some(AuthPrompt { secret: *secret, message: message.clone() });
+    }
+    result
 }
 
 pub struct GreeterApp {
@@ -34,6 +62,7 @@ pub struct GreeterApp {
     pub status: String,
     pub conversation: Option<Conversation<GreeterTransport>>,
     pub power: PowerController,
+    prompt: Option<AuthPrompt>,
 }
 
 impl Default for GreeterApp {
@@ -54,6 +83,7 @@ impl Default for GreeterApp {
             status: String::new(),
             conversation: None,
             power: PowerController::system(true),
+            prompt: None,
         }
     }
 }
@@ -87,6 +117,7 @@ impl GreeterApp {
             status: String::new(),
             conversation: Some(Conversation::new(transport)),
             power: PowerController::system(false),
+            prompt: None,
         })
     }
 }
@@ -124,8 +155,14 @@ impl App for GreeterApp {
                 ui.field(t("User")).children(|ui| {
                     ui.select(&mut self.selected, &options);
                 });
-                ui.field(t("Password")).children(|ui| {
-                    ui.text_input(&mut self.password);
+                let prompt = self.prompt.clone();
+                let prompt_label = prompt.as_ref().map_or_else(|| t("Password").to_string(), |prompt| prompt.message.clone());
+                ui.field(prompt_label).children(|ui| {
+                    if prompt.as_ref().is_none_or(|prompt| prompt.secret) {
+                        ui.text_input(&mut self.password).password();
+                    } else {
+                        ui.text_input(&mut self.password);
+                    }
                 });
                 let sessions = self
                     .session_data
@@ -136,7 +173,8 @@ impl App for GreeterApp {
                 ui.field(t("Session")).children(|ui| {
                     ui.select(&mut self.selected_session, &sessions);
                 });
-                if ui.button(t("Sign in")).primary().clicked() {
+                let action_label = if self.prompt.is_some() { t("Continue") } else { t("Sign in") };
+                if ui.button(action_label).primary().clicked() {
                     let user = self.users.get(self.selected).map_or_else(String::new, |u| u.name.clone());
                     let mut conversation = match self.conversation.take() {
                         Some(conversation) => conversation,
@@ -148,8 +186,10 @@ impl App for GreeterApp {
                             }
                         },
                     };
-                    let (step, _notes) = conversation.begin(&user, Some(self.password.clone()));
-                    wipe(&mut self.password);
+                    let answer = std::mem::take(&mut self.password);
+                    let (step, notes) = advance_authentication(&mut conversation, &user, answer, &mut self.prompt);
+                    let mut status = notes.info;
+                    status.extend(notes.errors);
                     self.status = match step {
                         Step::Authenticated if self.demo => t("Demo: credentials accepted; no session started.").to_string(),
                         Step::Authenticated => {
@@ -160,7 +200,7 @@ impl App for GreeterApp {
                             }
                         }
                         Step::Denied(message) => format!("{}: {message}", t("Login denied")),
-                        Step::Prompt { message, .. } => message,
+                        Step::Prompt { .. } => status.join("\n"),
                         Step::Failed(message) => format!("{}: {message}", t("Login failed")),
                     };
                     self.conversation = Some(conversation);
@@ -191,6 +231,16 @@ pub fn options() -> cpui::Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::greetd::{AuthMessageType, Request, Response};
+    use std::collections::VecDeque;
+
+    struct Script(VecDeque<Response>);
+
+    impl Transport for Script {
+        fn roundtrip(&mut self, _request: &Request) -> io::Result<Response> {
+            Ok(self.0.pop_front().expect("scripted greetd response"))
+        }
+    }
 
     #[test]
     fn demo_starts_with_a_labelled_fixture_user() {
@@ -198,5 +248,30 @@ mod tests {
         assert!(app.demo);
         assert_eq!(app.users.len(), 1);
         assert_eq!(app.users[0].label, "Demo user");
+    }
+
+    #[test]
+    fn authentication_flow_continues_a_follow_up_pam_prompt() {
+        let mut conversation = Conversation::new(Script(VecDeque::from([
+            Response::AuthMessage {
+                auth_message_type: AuthMessageType::Secret,
+                auth_message: "Password:".into(),
+            },
+            Response::AuthMessage {
+                auth_message_type: AuthMessageType::Visible,
+                auth_message: "Verification code:".into(),
+            },
+            Response::Success,
+            Response::Success,
+        ])));
+        let mut prompt = None;
+
+        let (step, _) = advance_authentication(&mut conversation, "ada", "password".into(), &mut prompt);
+        assert_eq!(step, Step::Prompt { secret: false, message: "Verification code:".into() });
+        assert_eq!(prompt, Some(AuthPrompt { secret: false, message: "Verification code:".into() }));
+
+        let (step, _) = advance_authentication(&mut conversation, "ada", "123456".into(), &mut prompt);
+        assert_eq!(step, Step::Authenticated);
+        assert_eq!(prompt, None);
     }
 }
