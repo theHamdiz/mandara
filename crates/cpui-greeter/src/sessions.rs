@@ -196,6 +196,11 @@ pub fn list_sessions(lang: &str) -> Vec<Session> {
     out
 }
 
+/// The configured session when available, otherwise the first listed one.
+pub fn default_session_index(sessions: &[Session], default: &str) -> usize {
+    sessions.iter().position(|session| session.id == default).unwrap_or(0)
+}
+
 /// Remembered choices.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -325,6 +330,8 @@ DesktopNames=niri
         ];
         assert_eq!(back.session_for("layla", &sessions), 1);
         assert_eq!(back.session_for("someone", &sessions), 0);
+        assert_eq!(default_session_index(&sessions, "niri"), 1);
+        assert_eq!(default_session_index(&sessions, "missing"), 0);
         assert_eq!(GreeterState::load(&dir.path().join("missing.toml")), GreeterState::default());
     }
 }

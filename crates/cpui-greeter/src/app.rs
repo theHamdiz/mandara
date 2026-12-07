@@ -223,7 +223,12 @@ impl GreeterApp {
                 User { name: user.name, label: user.display, avatar }
             })
             .collect();
-        let session_data: Vec<(String, Vec<String>, Vec<String>)> = session_source::list_sessions(mandara_i18n::language().code())
+        let sessions: Vec<session_source::Session> = session_source::list_sessions(mandara_i18n::language().code())
+            .into_iter()
+            .filter(|session| config.session.x11 || session.kind != session_source::SessionKind::X11)
+            .collect();
+        let selected_session = session_source::default_session_index(&sessions, &config.session.default);
+        let session_data: Vec<(String, Vec<String>, Vec<String>)> = sessions
             .into_iter()
             .map(|session| {
                 let name = session.name.clone();
@@ -236,7 +241,7 @@ impl GreeterApp {
         Ok(Self {
             demo: false,
             session_data,
-            selected_session: 0,
+            selected_session,
             users,
             selected: 0,
             password: String::new(),
