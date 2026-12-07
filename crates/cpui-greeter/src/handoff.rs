@@ -16,15 +16,15 @@ use std::process::Command;
 
 /// The VT operations the handoff needs, kept injectable for tests.
 pub trait Console {
-    fn prepare(&self);
+    fn prepare(&self) -> bool;
     fn blank(&self) -> bool;
 }
 
 pub struct SystemConsole;
 
 impl Console for SystemConsole {
-    fn prepare(&self) {
-        crate::vt::prepare();
+    fn prepare(&self) -> bool {
+        crate::vt::prepare()
     }
 
     fn blank(&self) -> bool {
@@ -33,9 +33,8 @@ impl Console for SystemConsole {
 }
 
 /// Prepares the console in the handoff child before exec'ing the session.
-pub fn prepare_for_session(console: &dyn Console) {
-    console.prepare();
-    let _ = console.blank();
+pub fn prepare_for_session(console: &dyn Console) -> bool {
+    console.prepare() && console.blank()
 }
 
 /// Prefixes a session argv with this binary's handoff entry.
@@ -73,7 +72,7 @@ pub fn run(argv: &[String]) -> Result<(), String> {
     let Some((program, args)) = argv.split_first().filter(|(program, _)| !program.is_empty()) else {
         return Err("handoff needs a session command after --".into());
     };
-    prepare_for_session(&SystemConsole);
+    let _ = prepare_for_session(&SystemConsole);
     silence_stdio();
     let mut command = Command::new(program);
     command.args(args);
@@ -110,8 +109,9 @@ mod tests {
     }
 
     impl Console for RecordingConsole {
-        fn prepare(&self) {
+        fn prepare(&self) -> bool {
             *self.prepared.borrow_mut() += 1;
+            true
         }
 
         fn blank(&self) -> bool {
@@ -151,7 +151,7 @@ mod tests {
     fn preparing_a_session_uses_only_the_injected_console() {
         // No /dev/tty, no ioctl, no exec: the recorder proves the handoff path.
         let console = RecordingConsole::default();
-        prepare_for_session(&console);
+        assert!(prepare_for_session(&console));
         assert_eq!(*console.prepared.borrow(), 1);
         assert_eq!(*console.blanked.borrow(), 1);
     }
