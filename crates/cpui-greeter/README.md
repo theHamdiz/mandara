@@ -24,11 +24,14 @@ CPUI demo-mode slice of Mandara Login.
   implementation and an in-memory one; tests use temporary files only. No
   `apply_config`, install or root path is included.
 - `power.rs` mirrors the GPUI greeter's actions: `Suspend`/`Reboot`/`PowerOff`
-  map to logind's manager methods with `interactive = true`, run on a helper
-  thread, refuse in demo mode, and prepare the VT for reboot/power-off. The
-  backend is injectable via `PowerBackend`; tests use a recorder and never
-  contact a system bus or run a shutdown command. FreeBSD's ConsoleKit2
-  fallbacks are **not** implemented.
+  map to the login manager's methods with `interactive = true`, run on a helper
+  thread, refuse in demo mode, and prepare the VT for reboot/power-off. Linux
+  uses logind; FreeBSD selects ConsoleKit2, retries one unanswered call, and
+  falls back to the fixed `shutdown`/`acpiconf` argv only when no manager is
+  there. A refusal is never retried or fallen back. All of this is behind
+  injectable `PowerBackend` implementations; tests use recorders and never
+  contact a system bus or run a shutdown command. The polkit rule installer
+  (`mandara greeter power-rule`) is part of the install adapter, not included.
 - `Conversation::start()` sends `start_session` with the session argv wrapped
   by `cpui-greeter greeter handoff --`, and blanks the console only on success;
   failures cancel the session. The helper (`handoff::run`) prepares the VT,
@@ -36,7 +39,7 @@ CPUI demo-mode slice of Mandara Login.
   `mandara-services::vt`. All VT calls go through an injectable `Console`, so
   tests use a recorder and never open `/dev/tty` or exec a session.
 
-`cargo test -p cpui-greeter --all-targets` currently passes 38 unit tests +
+`cargo test -p cpui-greeter --all-targets` currently passes 43 unit tests +
 1 render test; `cargo clippy -p cpui-greeter --all-targets -- -D warnings` is
 clean.
 `mandara-install` is only used for `plasma::data_roots`; replace that with a
@@ -52,9 +55,10 @@ commands.
 Demo mode never talks to a real greetd, checks no real password, starts no
 session and calls no power action. Live mode can authenticate and start a
 session, but the real VT/exec path has only been validated with mocks here:
-this environment has no console VT or greetd socket, so no privileged VT
-operation, real power action or real session was performed. The install
-module still needs a GPUI-free adapter, as do the six GPUI-typed files (`view*`,
+this environment has no console VT, greetd socket or system bus, and is not
+FreeBSD, so no privileged VT operation, real D-Bus call, power action or real
+session was performed; the ConsoleKit2 retry/fallback path is mock-tested only.
+The install module still needs a GPUI-free adapter, as do the six GPUI-typed files (`view*`,
 `background`, `assets`, and the `RenderImage` uses in `users`/`media`).
 Background video and the three elaborate Looks also need CPU interpretations.
 
