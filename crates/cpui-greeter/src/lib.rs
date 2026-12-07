@@ -1,6 +1,8 @@
 //! CPUI slice of Mandara Login.
 //!
-//! Demo mode only: no greetd IPC, no PAM, no session start, no power actions.
+//! It runs as a fullscreen Wayland client under a kiosk compositor. Demo mode
+//! is explicit; a greetd-launched process opts into live mode with
+//! `MANDARA_GREETER_LIVE=1`.
 
 pub mod app;
 pub mod config;
@@ -15,3 +17,36 @@ pub mod users;
 pub mod vt;
 
 pub use app::{GreeterApp, User};
+
+/// Runs the CPUI greeter or its short-lived VT/session handoff helper.
+///
+/// This lives in the library as well as the standalone binary so Mandara's
+/// installed greeter launcher can enter the CPU UI without needing to ship a
+/// second executable beside every update.
+pub fn run() -> Result<(), cpui::Error> {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(command) = handoff::session_from_argv(&args) {
+        if let Err(error) = handoff::run(&command) {
+            eprintln!("handoff: {error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    let greeter = if std::env::var_os("MANDARA_GREETER_LIVE").is_some() {
+        match GreeterApp::live() {
+            Ok(app) => app,
+            Err(error) => {
+                // A greeter started by greetd must never degrade into the
+                // deliberately non-authenticating demo. Exiting makes greetd
+                // restart the configured greeter instead of presenting a
+                // screen that appears capable of login but is not.
+                eprintln!("live greeter unavailable: {error}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        GreeterApp::default()
+    };
+    cpui::run(app::options(), greeter)
+}

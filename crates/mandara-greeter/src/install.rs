@@ -105,7 +105,7 @@ impl Kiosk {
             Kiosk::Niri => Some((
                 NIRI_GREETER_KDL,
                 format!(
-                    "// Niri as the login screen's compositor ({MARKER}).\nhotkey-overlay {{ skip-at-startup; }}\nprefer-no-csd\nanimations {{ off; }}\nspawn-at-startup \"sh\" \"-c\" \"{INSTALLED_EXE} greeter; niri msg action quit --skip-confirmation\"\nwindow-rule {{ open-fullscreen true; }}\n"
+                    "// Niri as the login screen's compositor ({MARKER}).\nhotkey-overlay {{ skip-at-startup; }}\nprefer-no-csd\nanimations {{ off; }}\nspawn-at-startup \"sh\" \"-c\" \"env MANDARA_GREETER_LIVE=1 {INSTALLED_EXE} greeter --cpui; niri msg action quit --skip-confirmation\"\nwindow-rule {{ open-fullscreen true; }}\n"
                 ),
             )),
             Kiosk::Hyprland => Some(hyprland_greeter_config(hyprland_lua())),
@@ -114,10 +114,14 @@ impl Kiosk {
 
     /// The compositor command run under the handoff wrapper.
     fn inner_command(self) -> String {
+        // The installed `mandara-greeter` is the update-managed launcher. It
+        // enters CPUI here, while `mandara greeter` without `--cpui` remains
+        // the recoverable GPUI fallback.
+        let cpui = format!("env MANDARA_GREETER_LIVE=1 {INSTALLED_EXE} greeter --cpui");
         match self {
             // One output (`-m last`): cage stretches its window across every
             // monitor otherwise.
-            Kiosk::Cage => format!("cage -s -m last -- {INSTALLED_EXE} greeter"),
+            Kiosk::Cage => format!("cage -s -m last -- {cpui}"),
             Kiosk::Niri => "niri -c /etc/mandara/greeter-niri.kdl".to_string(),
             Kiosk::Hyprland => format!("Hyprland --config {}", hyprland_greeter_config(hyprland_lua()).0),
         }
@@ -164,14 +168,14 @@ pub fn hyprland_greeter_config(lua: bool) -> (&'static str, String) {
         (
             HYPRLAND_GREETER_LUA,
             format!(
-                "-- Hyprland as the login screen's compositor ({marker}).\nhl.config({{ misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, disable_watchdog_warning = true }}, animations = {{ enabled = false }} }})\nhl.window_rule({{ match = {{ class = \"^(org\\\\.mandara\\\\.greeter)$\" }}, fullscreen = true }})\nhl.on(\"hyprland.start\", function() hl.exec_cmd(\"{INSTALLED_EXE} greeter; hyprctl dispatch 'hl.dsp.exit()'\") end)\n"
+                "-- Hyprland as the login screen's compositor ({marker}).\nhl.config({{ misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, disable_watchdog_warning = true }}, animations = {{ enabled = false }} }})\nhl.window_rule({{ match = {{ class = \"^(org\\\\.mandara\\\\.greeter)$\" }}, fullscreen = true }})\nhl.on(\"hyprland.start\", function() hl.exec_cmd(\"env MANDARA_GREETER_LIVE=1 {INSTALLED_EXE} greeter --cpui; hyprctl dispatch 'hl.dsp.exit()'\") end)\n"
             ),
         )
     } else {
         (
             HYPRLAND_GREETER_CONF,
             format!(
-                "# Hyprland as the login screen's compositor ({MARKER}).\nmisc {{\n  disable_hyprland_logo = true\n  disable_splash_rendering = true\n  disable_watchdog_warning = true\n}}\nanimations {{\n  enabled = false\n}}\nwindowrule = match:class ^(org\\.mandara\\.greeter)$, fullscreen on\nexec-once = {INSTALLED_EXE} greeter; hyprctl dispatch exit\n"
+                "# Hyprland as the login screen's compositor ({MARKER}).\nmisc {{\n  disable_hyprland_logo = true\n  disable_splash_rendering = true\n  disable_watchdog_warning = true\n}}\nanimations {{\n  enabled = false\n}}\nwindowrule = match:class ^(org\\.mandara\\.greeter)$, fullscreen on\nexec-once = env MANDARA_GREETER_LIVE=1 {INSTALLED_EXE} greeter --cpui; hyprctl dispatch exit\n"
             ),
         )
     }
@@ -831,6 +835,7 @@ mod tests {
         // The login screen shows on one monitor, and an update moves older
         // installs (stretched across every monitor) onto that command.
         assert!(Kiosk::Cage.command().contains(" -m last "));
+        assert!(Kiosk::Cage.command().contains("greeter --cpui"));
         assert!(Kiosk::Cage.outdated_command(&format!("cage -s -- {INSTALLED_EXE} greeter")));
         assert!(!Kiosk::Cage.outdated_command(&Kiosk::Cage.command()));
         // A Niri install with a cage command is stale whatever the kiosk.
