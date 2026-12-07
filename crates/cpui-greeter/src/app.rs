@@ -557,7 +557,12 @@ impl App for GreeterApp {
                                     }
                                 }
                                 if submit_visible {
-                                    let button = ui.button(action_label.clone()).primary().icon(IconName::ChevronRight).icon_only();
+                                    let button = ui
+                                        .button(action_label.clone())
+                                        .primary()
+                                        .icon(IconName::ChevronRight)
+                                        .icon_only()
+                                        .tooltip(action_label.clone());
                                     inline_submit_clicked = if self.presentation.password_submit == crate::config::SubmitButton::Inside {
                                         button.small().clicked()
                                     } else {

@@ -1,6 +1,6 @@
 //! The login screen renders offscreen at both laptop sizes without a compositor.
 
-use cpui::{Context, Offscreen};
+use cpui::{Context, Offscreen, accesskit::Role};
 use cpui_greeter::{GreeterApp, theme};
 
 #[test]
@@ -15,4 +15,31 @@ fn greeter_renders_at_both_laptop_sizes() {
         let snapshot = target.snapshot();
         assert_eq!((snapshot.width, snapshot.height), (width as u32, height as u32));
     }
+}
+
+#[test]
+fn password_field_accepts_text_without_losing_the_frame() {
+    let (light, _) = theme::themes();
+    let mut target = Offscreen::new(1366.0, 768.0, 1.0).expect("offscreen target");
+    let mut ctx = Context::new(light);
+    let mut app = GreeterApp::default();
+    ctx.frame(&mut target, &mut app);
+
+    let accessibility = ctx.accessibility();
+    let (_, input) = accessibility
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == Role::PasswordInput)
+        .expect("password field is exposed to CPUI accessibility");
+    let bounds = input.bounds().expect("password field has bounds");
+    ctx.input.pointer = Some((((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32));
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    ctx.frame(&mut target, &mut app);
+    (ctx.input.released, ctx.input.down) = (true, false);
+    ctx.frame(&mut target, &mut app);
+
+    ctx.input.text.push_str("probe");
+    let output = ctx.frame(&mut target, &mut app);
+    assert!(output.drawn, "typing into the password field must leave a rendered frame");
+    assert_eq!(app.password, "probe");
 }
