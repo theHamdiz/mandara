@@ -1,15 +1,20 @@
-//! Demo-mode login screen rendered by CPUI.
+//! Login screen rendered by CPUI.
 //!
-//! This slice does not talk to greetd and never checks a password. It exists
-//! to prove the fullscreen greeter surface, text input and layout on CPUI;
-//! the GUI-free greetd/IPC modules come in the next slice.
+//! Demo mode is the default and never touches a real daemon. Live mode needs
+//! both `MANDARA_GREETER_LIVE=1` and a greetd socket; it discovers real users
+//! and sessions and drives the same `Conversation` over the real socket.
+
+use std::io;
 
 use cpui::{App, Ui};
 use mandara_i18n::t;
 use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
 
-use crate::greetd::{Conversation, DemoGreetd, Step, wipe};
+use crate::greetd::{Conversation, Step, wipe};
+use crate::sessions as session_source;
 use crate::theme;
+use crate::transport::{self, GreeterTransport};
+use crate::users as user_source;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct User {
@@ -25,7 +30,7 @@ pub struct GreeterApp {
     pub session: String,
     pub sessions: Vec<String>,
     pub status: String,
-    pub conversation: Option<Conversation<DemoGreetd>>,
+    pub conversation: Option<Conversation<GreeterTransport>>,
 }
 
 impl Default for GreeterApp {
@@ -42,6 +47,35 @@ impl Default for GreeterApp {
             status: String::new(),
             conversation: None,
         }
+    }
+}
+
+impl GreeterApp {
+    /// Real users, real sessions and the real greetd socket. Both env checks
+    /// are required; a preview must never authenticate against the system.
+    pub fn live() -> io::Result<Self> {
+        let transport = transport::from_env(true)?;
+        let users: Vec<User> = user_source::list_users()
+            .into_iter()
+            .map(|user| User { name: user.name, label: user.display })
+            .collect();
+        let sessions: Vec<String> = session_source::list_sessions(mandara_i18n::language().code())
+            .into_iter()
+            .map(|session| session.name)
+            .collect();
+        if users.is_empty() || sessions.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no login users or sessions found"));
+        }
+        Ok(Self {
+            demo: false,
+            session: sessions[0].clone(),
+            sessions,
+            users,
+            selected: 0,
+            password: String::new(),
+            status: String::new(),
+            conversation: Some(Conversation::new(transport)),
+        })
     }
 }
 
@@ -86,15 +120,23 @@ impl App for GreeterApp {
                     ui.select(&mut self.session, &sessions);
                 });
                 if ui.button(t("Sign in")).primary().clicked() {
-                    // Demo only: the copied greetd protocol runs against its
-                    // fake daemon; no PAM, no session, no power action.
                     let user = self.users.get(self.selected).map_or_else(String::new, |u| u.name.clone());
-                    let mut conversation = Conversation::new(DemoGreetd::default());
+                    let mut conversation = match self.conversation.take() {
+                        Some(conversation) => conversation,
+                        None => match transport::from_env(!self.demo) {
+                            Ok(transport) => Conversation::new(transport),
+                            Err(error) => {
+                                self.status = error.to_string();
+                                return;
+                            }
+                        },
+                    };
                     let (step, _notes) = conversation.begin(&user, Some(self.password.clone()));
                     wipe(&mut self.password);
                     self.status = match step {
-                        Step::Authenticated => t("Demo: credentials accepted; no session started.").to_string(),
-                        Step::Denied(message) => format!("{}: {message}", t("Demo login denied")),
+                        Step::Authenticated if self.demo => t("Demo: credentials accepted; no session started.").to_string(),
+                        Step::Authenticated => t("Credentials accepted; the session is not started in this slice.").to_string(),
+                        Step::Denied(message) => format!("{}: {message}", t("Login denied")),
                         Step::Prompt { message, .. } => message,
                         Step::Failed(message) => format!("{}: {message}", t("Login failed")),
                     };
