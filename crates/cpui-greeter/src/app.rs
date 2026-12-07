@@ -425,9 +425,37 @@ impl App for GreeterApp {
     }
 }
 
+const MAX_BACKDROP_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_BACKDROP_SIDE: u32 = 4_096;
+const MAX_BACKDROP_ALLOC: u64 = 96 * 1024 * 1024;
+const MAX_BACKDROP_SIZE: (u32, u32) = (3_200, 1_800);
+
+fn backdrop_size(width: u32, height: u32) -> (u32, u32) {
+    let scale = (MAX_BACKDROP_SIZE.0 as f32 / width.max(1) as f32)
+        .min(MAX_BACKDROP_SIZE.1 as f32 / height.max(1) as f32)
+        .min(1.0);
+    ((width as f32 * scale).round() as u32, (height as f32 * scale).round() as u32)
+}
+
 fn load_backdrop(config: &crate::config::GreeterConfig, demo: bool) -> Option<Bitmap> {
     let path = crate::config::list_images(&config.image_dirs(demo)).into_iter().next()?;
-    let image = image::ImageReader::open(Path::new(&path)).ok()?.with_guessed_format().ok()?.decode().ok()?.to_rgba8();
+    let metadata = std::fs::metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_BACKDROP_BYTES {
+        return None;
+    }
+    let mut reader = image::ImageReader::open(Path::new(&path)).ok()?.with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_BACKDROP_SIDE);
+    limits.max_image_height = Some(MAX_BACKDROP_SIDE);
+    limits.max_alloc = Some(MAX_BACKDROP_ALLOC);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
+    let (width, height) = backdrop_size(image.width(), image.height());
+    let image = if (width, height) == (image.width(), image.height()) {
+        image.to_rgba8()
+    } else {
+        image.resize(width, height, image::imageops::FilterType::Triangle).to_rgba8()
+    };
     Bitmap::from_rgba(image.width(), image.height(), image.into_raw())
 }
 
@@ -526,6 +554,13 @@ mod tests {
     fn configured_date_patterns_override_the_english_default() {
         assert_eq!(date_pattern("  %Y/%m/%d  "), "%Y/%m/%d");
         assert!(!date_pattern("").is_empty());
+    }
+
+    #[test]
+    fn backdrop_size_limits_large_images_without_upscaling() {
+        assert_eq!(backdrop_size(7_680, 4_320), (3_200, 1_800));
+        assert_eq!(backdrop_size(800, 600), (800, 600));
+        assert_eq!(backdrop_size(4_000, 1_000), (3_200, 800));
     }
 
     #[test]
