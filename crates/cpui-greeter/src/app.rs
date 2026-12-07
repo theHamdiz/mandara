@@ -6,7 +6,7 @@
 
 use std::io;
 
-use cpui::{App, Ui};
+use cpui::{App, Bitmap, Ui};
 use mandara_i18n::t;
 use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
 
@@ -24,6 +24,7 @@ use crate::users as user_source;
 struct Presentation {
     card_width: f32,
     vertical_gap: f32,
+    avatar_size: f32,
 }
 
 impl Presentation {
@@ -32,14 +33,16 @@ impl Presentation {
         Self {
             card_width: card_width.clamp(160.0, 720.0),
             vertical_gap: (config.card.padding * 0.55).clamp(8.0, 28.0),
+            avatar_size: config.user.avatar_size.clamp(32.0, 320.0),
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub struct User {
     pub name: String,
     pub label: String,
+    avatar: Option<Bitmap>,
 }
 
 /// An unanswered PAM prompt. Secret prompts are shown as a password field;
@@ -92,7 +95,7 @@ impl Default for GreeterApp {
         let config = crate::config::GreeterConfig::load(true);
         Self {
             demo: true,
-            users: vec![User { name: "demo".into(), label: "Demo user".into() }],
+            users: vec![User { name: "demo".into(), label: "Demo user".into(), avatar: None }],
             selected: 0,
             password: String::new(),
             session_data: vec![
@@ -118,7 +121,10 @@ impl GreeterApp {
         let transport = transport::from_env(true)?;
         let users: Vec<User> = user_source::list_users()
             .into_iter()
-            .map(|user| User { name: user.name, label: user.display })
+            .map(|user| {
+                let avatar = user_source::load_avatar(&user, config.user.avatar_size as u32);
+                User { name: user.name, label: user.display, avatar }
+            })
             .collect();
         let session_data: Vec<(String, Vec<String>, Vec<String>)> = session_source::list_sessions(mandara_i18n::language().code())
             .into_iter()
@@ -172,7 +178,8 @@ impl App for GreeterApp {
                 let selected_user = self.users.get(self.selected);
                 if let Some(user) = selected_user {
                     ui.row().center().children(|ui| {
-                        ui.avatar(&user.label).large();
+                        let avatar = ui.avatar(&user.label).size(self.presentation.avatar_size);
+                        if let Some(image) = &user.avatar { avatar.image(image); }
                     });
                 }
                 ui.title(selected_user.map_or_else(|| t("Mandara Login").to_string(), |user| user.label.clone()));
@@ -301,6 +308,7 @@ mod tests {
         let presentation = Presentation::from_config(&config);
         assert_eq!(presentation.card_width, 640.0);
         assert_eq!(presentation.vertical_gap, 22.0);
+        assert_eq!(presentation.avatar_size, config.user.avatar_size);
     }
 
     #[test]

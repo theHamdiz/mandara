@@ -20,6 +20,8 @@ toml = { version = "1.2", default-features = false, features = ["std", "parse", 
 dirs = "6"
 libc = "0.2"
 mandara-install = { path = "../mandara-install" }
+mandara-services.workspace = true
+image.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

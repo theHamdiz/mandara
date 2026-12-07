@@ -1578,11 +1578,13 @@ version = "0.1.0"
 dependencies = [
  "cpui",
  "dirs",
+ "image",
  "libc",
  "mandara-config",
  "mandara-effects",
  "mandara-i18n",
  "mandara-install",
+ "mandara-services",
  "mandara-theme",
  "serde",
  "serde_json",

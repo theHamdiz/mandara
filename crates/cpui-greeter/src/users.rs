@@ -1,6 +1,7 @@
 //! Login users from `/etc/passwd` and their avatars.
 
 use std::path::PathBuf;
+use cpui::Bitmap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct User {
@@ -98,6 +99,29 @@ pub fn list_users() -> Vec<User> {
     let range = uid_range(&std::fs::read_to_string("/etc/login.defs").unwrap_or_default());
     let shells = std::fs::read_to_string("/etc/shells").ok();
     parse_passwd(&passwd, range, shells.as_deref())
+}
+
+/// Loads the same AccountsService / `.face` avatar sources as the GPUI
+/// greeter, bounding both file and decoded-image size before producing a CPUI
+/// RGBA bitmap.
+pub fn load_avatar(user: &User, size: u32) -> Option<Bitmap> {
+    const MAX_BYTES: u64 = 8 * 1024 * 1024;
+    const MAX_SIDE: u32 = 4096;
+    mandara_services::accounts::avatar_candidates(&user.name, &user.home).into_iter().find_map(|path| {
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > MAX_BYTES { return None; }
+        let bytes = std::fs::read(path).ok()?;
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(MAX_SIDE);
+        limits.max_image_height = Some(MAX_SIDE);
+        reader.limits(limits);
+        let image = reader.decode().ok()?;
+        let side = image.width().min(image.height());
+        let rgba = image.crop_imm((image.width() - side) / 2, (image.height() - side) / 2, side, side)
+            .resize_exact(size, size, image::imageops::FilterType::Lanczos3).to_rgba8().into_raw();
+        Bitmap::from_rgba(size, size, rgba)
+    })
 }
 
 #[cfg(test)]
