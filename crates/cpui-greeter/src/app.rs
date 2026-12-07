@@ -6,7 +6,7 @@
 
 use std::io;
 
-use cpui::{App, Bitmap, Ui};
+use cpui::{App, Bitmap, Rect as CpuiRect, Sizing, Ui};
 use mandara_i18n::t;
 use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
 
@@ -25,6 +25,7 @@ struct Presentation {
     card_width: f32,
     vertical_gap: f32,
     avatar_size: f32,
+    backdrop_dim: f32,
 }
 
 impl Presentation {
@@ -34,6 +35,7 @@ impl Presentation {
             card_width: card_width.clamp(160.0, 720.0),
             vertical_gap: (config.card.padding * 0.55).clamp(8.0, 28.0),
             avatar_size: config.user.avatar_size.clamp(32.0, 320.0),
+            backdrop_dim: config.background.dim.clamp(0.0, 1.0),
         }
     }
 }
@@ -155,7 +157,17 @@ impl GreeterApp {
 impl App for GreeterApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let _ = ui.set_language(mandara_i18n::language().code());
-        ui.column().fill().center().gap(self.presentation.vertical_gap).children(|ui| {
+        ui.stack().fill().children(|ui| {
+            ui.canvas(Sizing::FILL, Sizing::FILL).paint(|p| {
+                let (width, height) = p.size();
+                let mut backdrop = p.theme().background;
+                backdrop.a = 1.0;
+                p.rect(CpuiRect::new(0.0, 0.0, width, height), backdrop);
+                let mut veil = p.theme().shadow;
+                veil.a = self.presentation.backdrop_dim;
+                p.rect(CpuiRect::new(0.0, 0.0, width, height), veil);
+            });
+            ui.column().fill().center().gap(self.presentation.vertical_gap).children(|ui| {
             ui.canvas(self.presentation.card_width, 2).paint(|p| {
                 let accent = p.theme().accent;
                 let mut paint = CpuiPaint(p);
@@ -264,6 +276,7 @@ impl App for GreeterApp {
                     ui.text(self.status.clone()).muted();
                 }
             });
+            });
         });
     }
 }
@@ -309,6 +322,7 @@ mod tests {
         assert_eq!(presentation.card_width, 640.0);
         assert_eq!(presentation.vertical_gap, 22.0);
         assert_eq!(presentation.avatar_size, config.user.avatar_size);
+        assert_eq!(presentation.backdrop_dim, config.background.dim);
     }
 
     #[test]
