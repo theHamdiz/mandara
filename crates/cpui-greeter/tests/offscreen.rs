@@ -1,6 +1,6 @@
 //! The login screen renders offscreen at both laptop sizes without a compositor.
 
-use cpui::{Context, Offscreen, accesskit::Role};
+use cpui::{Context, Key, Offscreen, accesskit::Role};
 use cpui_greeter::{GreeterApp, theme};
 
 #[test]
@@ -18,7 +18,7 @@ fn greeter_renders_at_both_laptop_sizes() {
 }
 
 #[test]
-fn password_field_accepts_text_without_losing_the_frame() {
+fn password_field_accepts_and_submits_text_without_losing_the_frame() {
     let (light, _) = theme::themes();
     let mut target = Offscreen::new(1366.0, 768.0, 1.0).expect("offscreen target");
     let mut ctx = Context::new(light);
@@ -42,4 +42,10 @@ fn password_field_accepts_text_without_losing_the_frame() {
     let output = ctx.frame(&mut target, &mut app);
     assert!(output.drawn, "typing into the password field must leave a rendered frame");
     assert_eq!(app.password, "probe");
+
+    ctx.input.keys.push(Key::Enter);
+    let output = ctx.frame(&mut target, &mut app);
+    assert!(output.drawn, "submitting the password field must leave a rendered frame");
+    assert!(app.password.is_empty());
+    assert!(!app.status.is_empty());
 }
