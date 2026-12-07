@@ -3,7 +3,7 @@
 //! `greeter power-rule` plans against the injected system backend.
 
 use cpui::run;
-use cpui_greeter::{GreeterApp, app, cli, handoff};
+use cpui_greeter::{GreeterApp, app, cli, config::GreeterConfig, handoff};
 
 fn main() -> Result<(), cpui::Error> {
     let args: Vec<String> = std::env::args().collect();
@@ -46,5 +46,6 @@ fn main() -> Result<(), cpui::Error> {
     } else {
         GreeterApp::default()
     };
-    run(app::options(), greeter)
+    let config = GreeterConfig::load(greeter.demo);
+    run(app::options_with(&config), greeter)
 }

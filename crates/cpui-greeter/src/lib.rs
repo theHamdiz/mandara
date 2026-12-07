@@ -9,6 +9,7 @@ pub mod greetd;
 pub mod handoff;
 pub mod i18n;
 pub mod install;
+pub mod looks;
 pub mod power;
 pub mod sessions;
 pub mod theme;

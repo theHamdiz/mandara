@@ -183,9 +183,15 @@ impl App for GreeterApp {
     }
 }
 
-pub fn options() -> cpui::Options {
+pub fn options_with(config: &crate::config::GreeterConfig) -> cpui::Options {
     let (light, dark) = theme::themes();
+    let light = crate::looks::from_config(config, light);
+    let dark = crate::looks::from_config(config, dark);
     cpui::Options::new("Mandara Login").fullscreen(true).themes(light, dark)
+}
+
+pub fn options() -> cpui::Options {
+    options_with(&crate::config::GreeterConfig::default())
 }
 
 #[cfg(test)]
