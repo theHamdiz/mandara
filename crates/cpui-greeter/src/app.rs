@@ -17,6 +17,25 @@ use crate::theme;
 use crate::transport::{self, GreeterTransport};
 use crate::users as user_source;
 
+/// The portion of Mandara Login's shared configuration that CPUI can render
+/// with its native controls today. Keeping this conversion separate makes the
+/// growing visual port deterministic and testable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Presentation {
+    card_width: f32,
+    vertical_gap: f32,
+}
+
+impl Presentation {
+    fn from_config(config: &crate::config::GreeterConfig) -> Self {
+        let card_width = if config.card.enabled { config.card.width } else { config.password.width };
+        Self {
+            card_width: card_width.clamp(160.0, 720.0),
+            vertical_gap: (config.card.padding * 0.55).clamp(8.0, 28.0),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct User {
     pub name: String,
@@ -62,6 +81,7 @@ pub struct GreeterApp {
     pub status: String,
     pub conversation: Option<Conversation<GreeterTransport>>,
     pub power: PowerController,
+    presentation: Presentation,
     prompt: Option<AuthPrompt>,
 }
 
@@ -69,6 +89,7 @@ impl Default for GreeterApp {
     fn default() -> Self {
         // Demo fixtures are clearly labelled in the UI; they are never shown
         // as real accounts or a real login.
+        let config = crate::config::GreeterConfig::load(true);
         Self {
             demo: true,
             users: vec![User { name: "demo".into(), label: "Demo user".into() }],
@@ -83,6 +104,7 @@ impl Default for GreeterApp {
             status: String::new(),
             conversation: None,
             power: PowerController::system(true),
+            presentation: Presentation::from_config(&config),
             prompt: None,
         }
     }
@@ -92,6 +114,7 @@ impl GreeterApp {
     /// Real users, real sessions and the real greetd socket. Both env checks
     /// are required; a preview must never authenticate against the system.
     pub fn live() -> io::Result<Self> {
+        let config = crate::config::GreeterConfig::load(false);
         let transport = transport::from_env(true)?;
         let users: Vec<User> = user_source::list_users()
             .into_iter()
@@ -117,6 +140,7 @@ impl GreeterApp {
             status: String::new(),
             conversation: Some(Conversation::new(transport)),
             power: PowerController::system(false),
+            presentation: Presentation::from_config(&config),
             prompt: None,
         })
     }
@@ -125,13 +149,13 @@ impl GreeterApp {
 impl App for GreeterApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let _ = ui.set_language(mandara_i18n::language().code());
-        ui.column().fill().center().gap(12).children(|ui| {
-            ui.canvas(360, 2).paint(|p| {
+        ui.column().fill().center().gap(self.presentation.vertical_gap).children(|ui| {
+            ui.canvas(self.presentation.card_width, 2).paint(|p| {
                 let accent = p.theme().accent;
                 let mut paint = CpuiPaint(p);
                 CpuEffects.glass(
                     &mut paint,
-                    FxRect::new(0.0, 0.0, 360.0, 2.0),
+                    FxRect::new(0.0, 0.0, self.presentation.card_width, 2.0),
                     Glass {
                         radius: 1.0,
                         tint: Rgba::from_cpui(accent),
@@ -141,7 +165,7 @@ impl App for GreeterApp {
                     },
                 );
             });
-            ui.card().w(360).children(|ui| {
+            ui.card().w(self.presentation.card_width).children(|ui| {
                 ui.title(t("Mandara Login"));
                 if self.demo {
                     ui.alert(t("Demo: no password is checked and no session is started."));
@@ -248,6 +272,21 @@ mod tests {
         assert!(app.demo);
         assert_eq!(app.users.len(), 1);
         assert_eq!(app.users[0].label, "Demo user");
+    }
+
+    #[test]
+    fn presentation_uses_the_shared_card_or_password_width() {
+        let mut config = crate::config::GreeterConfig::default();
+        config.password.width = 512.0;
+        config.card.enabled = false;
+        assert_eq!(Presentation::from_config(&config).card_width, 512.0);
+
+        config.card.enabled = true;
+        config.card.width = 640.0;
+        config.card.padding = 40.0;
+        let presentation = Presentation::from_config(&config);
+        assert_eq!(presentation.card_width, 640.0);
+        assert_eq!(presentation.vertical_gap, 22.0);
     }
 
     #[test]
