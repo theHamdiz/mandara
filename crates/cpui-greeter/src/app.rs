@@ -4,7 +4,7 @@
 //! both `MANDARA_GREETER_LIVE=1` and a greetd socket; it discovers real users
 //! and sessions and drives the same `Conversation` over the real socket.
 
-use std::io;
+use std::{io, path::Path};
 
 use cpui::{App, Bitmap, Color, Rect as CpuiRect, Sizing, Style, Ui};
 use mandara_i18n::t;
@@ -120,6 +120,7 @@ pub struct GreeterApp {
     pub power: PowerController,
     presentation: Presentation,
     prompt: Option<AuthPrompt>,
+    backdrop: Option<Bitmap>,
 }
 
 impl Default for GreeterApp {
@@ -142,6 +143,7 @@ impl Default for GreeterApp {
             conversation: None,
             power: PowerController::system(true),
             presentation: Presentation::from_config(&config),
+            backdrop: load_backdrop(&config, true),
             prompt: None,
         }
     }
@@ -181,6 +183,7 @@ impl GreeterApp {
             conversation: Some(Conversation::new(transport)),
             power: PowerController::system(false),
             presentation: Presentation::from_config(&config),
+            backdrop: load_backdrop(&config, false),
             prompt: None,
         })
     }
@@ -190,11 +193,16 @@ impl App for GreeterApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let _ = ui.set_language(mandara_i18n::language().code());
         ui.stack().fill().children(|ui| {
+            if let Some(backdrop) = &self.backdrop {
+                ui.image(backdrop).size(Sizing::FILL, Sizing::FILL);
+            }
             ui.canvas(Sizing::FILL, Sizing::FILL).paint(|p| {
                 let (width, height) = p.size();
-                let mut backdrop = self.presentation.backdrop_solid.unwrap_or(p.theme().background);
-                backdrop.a = 1.0;
-                p.rect(CpuiRect::new(0.0, 0.0, width, height), backdrop);
+                if self.backdrop.is_none() {
+                    let mut backdrop = self.presentation.backdrop_solid.unwrap_or(p.theme().background);
+                    backdrop.a = 1.0;
+                    p.rect(CpuiRect::new(0.0, 0.0, width, height), backdrop);
+                }
                 if let Some(tint) = self.presentation.backdrop_tint {
                     p.rect(CpuiRect::new(0.0, 0.0, width, height), tint);
                 }
@@ -336,6 +344,12 @@ impl App for GreeterApp {
             });
         });
     }
+}
+
+fn load_backdrop(config: &crate::config::GreeterConfig, demo: bool) -> Option<Bitmap> {
+    let path = crate::config::list_images(&config.image_dirs(demo)).into_iter().next()?;
+    let image = image::ImageReader::open(Path::new(&path)).ok()?.with_guessed_format().ok()?.decode().ok()?.to_rgba8();
+    Bitmap::from_rgba(image.width(), image.height(), image.into_raw())
 }
 
 pub fn options() -> cpui::Options {
