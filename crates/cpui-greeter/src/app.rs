@@ -166,7 +166,16 @@ impl App for GreeterApp {
                 );
             });
             ui.card().w(self.presentation.card_width).children(|ui| {
-                ui.title(t("Mandara Login"));
+                // Match the GPUI greeter's login hierarchy: the selected
+                // person is the visual focus, with Mandara Login kept as the
+                // quiet product label rather than the card's only heading.
+                let selected_user = self.users.get(self.selected);
+                ui.title(selected_user.map_or_else(|| t("Mandara Login").to_string(), |user| user.label.clone()));
+                if let Some(user) = selected_user
+                    && user.name != user.label
+                {
+                    ui.text(user.name.clone()).muted();
+                }
                 if self.demo {
                     ui.alert(t("Demo: no password is checked and no session is started."));
                 }
