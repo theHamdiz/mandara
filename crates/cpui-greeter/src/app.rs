@@ -689,6 +689,9 @@ fn backdrop_size(width: u32, height: u32) -> (u32, u32) {
 }
 
 fn load_backdrop(config: &crate::config::GreeterConfig, demo: bool) -> Option<Bitmap> {
+    if config.background.mode == crate::config::BackgroundMode::Solid {
+        return None;
+    }
     let path = crate::config::list_images(&config.image_dirs(demo)).into_iter().next()?;
     let metadata = std::fs::metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_BACKDROP_BYTES {
@@ -943,6 +946,20 @@ mod tests {
         assert_eq!(backdrop_size(7_680, 4_320), (3_200, 1_800));
         assert_eq!(backdrop_size(800, 600), (800, 600));
         assert_eq!(backdrop_size(4_000, 1_000), (3_200, 800));
+    }
+
+    #[test]
+    fn solid_background_does_not_load_an_available_image() {
+        let dir = tempfile::tempdir().expect("temporary image directory");
+        let image_path = dir.path().join("wallpaper.png");
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]))
+            .save(&image_path)
+            .expect("write test wallpaper");
+        let mut config = crate::config::GreeterConfig::default();
+        config.background.mode = crate::config::BackgroundMode::Solid;
+        config.background.image_dirs = vec![dir.path().to_path_buf()];
+
+        assert!(load_backdrop(&config, false).is_none());
     }
 
     #[test]
