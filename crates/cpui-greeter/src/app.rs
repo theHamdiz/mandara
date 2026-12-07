@@ -107,6 +107,10 @@ fn password_placeholder(value: &str) -> String {
     if value.is_empty() { t("Enter password").to_string() } else { value.to_string() }
 }
 
+fn submit_requested(password_submitted: bool, button_clicked: bool) -> bool {
+    password_submitted || button_clicked
+}
+
 fn power_icon(action: PowerAction) -> IconName {
     match action {
         PowerAction::Suspend => IconName::Moon,
@@ -344,20 +348,21 @@ impl App for GreeterApp {
                     || self.presentation.password_placeholder.clone(),
                     |prompt| prompt.message.trim_end_matches(':').to_string(),
                 );
+                let mut password_submitted = false;
                 ui.field(prompt_label).children(|ui| {
-                    if prompt.as_ref().is_none_or(|prompt| prompt.secret) {
+                    password_submitted = if prompt.as_ref().is_none_or(|prompt| prompt.secret) {
                         if self.presentation.password_large {
-                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).password().large();
+                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).password().large().submitted()
                         } else {
-                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).password();
+                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).password().submitted()
                         }
                     } else {
                         if self.presentation.password_large {
-                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).large();
+                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).large().submitted()
                         } else {
-                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width);
+                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).submitted()
                         }
-                    }
+                    };
                 });
                 let sessions = self
                     .session_data
@@ -369,7 +374,8 @@ impl App for GreeterApp {
                     ui.select(&mut self.selected_session, &sessions);
                 });
                 let action_label = if self.prompt.is_some() { t("Continue") } else { t("Sign in") };
-                if ui.button(action_label).primary().clicked() {
+                let sign_in_clicked = ui.button(action_label).primary().clicked();
+                if submit_requested(password_submitted, sign_in_clicked) {
                     let user = self.users.get(self.selected).map_or_else(String::new, |u| u.name.clone());
                     let mut conversation = match self.conversation.take() {
                         Some(conversation) => conversation,
@@ -568,6 +574,13 @@ mod tests {
     fn configured_date_patterns_override_the_english_default() {
         assert_eq!(date_pattern("  %Y/%m/%d  "), "%Y/%m/%d");
         assert!(!date_pattern("").is_empty());
+    }
+
+    #[test]
+    fn submitting_the_password_field_matches_clicking_sign_in() {
+        assert!(submit_requested(true, false));
+        assert!(submit_requested(false, true));
+        assert!(!submit_requested(false, false));
     }
 
     #[test]
