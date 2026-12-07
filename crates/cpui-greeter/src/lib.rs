@@ -5,6 +5,7 @@
 //! `MANDARA_GREETER_LIVE=1`.
 
 pub mod app;
+pub mod cli;
 pub mod config;
 pub mod greetd;
 pub mod handoff;
@@ -31,6 +32,25 @@ pub fn run() -> Result<(), cpui::Error> {
             std::process::exit(1);
         }
         return Ok(());
+    }
+
+    match cli::parse(&args) {
+        cli::Command::Greeter => {}
+        command => {
+            let mut backend = cli::system_backend();
+            match cli::execute(command, &mut backend) {
+                Ok(text) => {
+                    if !text.is_empty() {
+                        println!("{text}");
+                    }
+                    return Ok(());
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            }
+        }
     }
 
     let greeter = if std::env::var_os("MANDARA_GREETER_LIVE").is_some() {
