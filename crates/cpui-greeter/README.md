@@ -53,7 +53,7 @@ CPUI demo-mode slice of Mandara Login.
   VT calls go through injectable `Console` / `Vt` traits, so tests use
   recorders and never open a console VT or exec a session.
 
-`cargo test -p cpui-greeter --all-targets` currently passes 58 lib tests and
+`cargo test -p cpui-greeter --all-targets` currently passes 65 lib tests and
 1 render test; `cargo clippy -p cpui-greeter --all-targets -- -D warnings` is
 clean.
 `mandara-install` is only used for `plasma::data_roots`; replace that with a

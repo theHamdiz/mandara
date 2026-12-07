@@ -70,5 +70,6 @@ pub fn run() -> Result<(), cpui::Error> {
     } else {
         GreeterApp::default()
     };
-    cpui::run(app::options(), greeter)
+    let config = config::GreeterConfig::load(greeter.demo);
+    cpui::run(app::options_with(&config), greeter)
 }
