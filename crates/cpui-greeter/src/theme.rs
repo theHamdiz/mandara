@@ -40,6 +40,23 @@ pub fn theme(palette: &MandaraPalette) -> Theme {
     }
 }
 
+/// Resolves the same catalog palette and optional accent override as the
+/// GPUI greeter, then maps its semantic roles to CPUI.
+pub fn theme_for_config(config: &crate::config::GreeterConfig) -> Theme {
+    let dark = !config.draws_light();
+    let mut palette = mandara_theme::catalog::find(&config.theme.preset)
+        .or_else(|| mandara_theme::catalog::find(mandara_theme::DEFAULT_THEME))
+        .map(|entry| entry.palette(dark))
+        .unwrap_or_else(|| default_palette(dark));
+    if let Ok(accent) = mandara_theme::Color::from_hex(config.theme.accent.trim()) {
+        palette.primary = accent;
+        palette.primary_glow = accent.with_alpha(0.5);
+        palette.accent_gradient_start = accent;
+        palette.accent_gradient_end = accent.rotate_hue(25.0).scale_chroma(1.15);
+    }
+    theme(&palette)
+}
+
 pub fn themes() -> (Theme, Theme) {
     (theme(&default_palette(false)), theme(&default_palette(true)))
 }
@@ -54,5 +71,16 @@ mod tests {
         assert!(!light.is_dark());
         assert!(dark.is_dark());
         assert_eq!(light.accent, color(default_palette(false).primary));
+    }
+
+    #[test]
+    fn configured_palette_uses_the_catalog_and_accent_override() {
+        let mut config = crate::config::GreeterConfig::default();
+        config.theme.preset = "night-citrine".into();
+        config.theme.accent = "#ff0000".into();
+
+        let resolved = theme_for_config(&config);
+        assert!(resolved.is_dark());
+        assert_eq!(resolved.accent, Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 });
     }
 }
