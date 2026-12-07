@@ -34,6 +34,7 @@ struct Presentation {
     card_border_color: Option<Color>,
     password_width: f32,
     password_large: bool,
+    password_placeholder: String,
     backdrop_solid: Option<Color>,
     backdrop_tint: Option<Color>,
     clock_size: f32,
@@ -65,6 +66,7 @@ impl Presentation {
             card_border_color: hex_color(&config.card.border_color, 1.0),
             password_width: config.password.width.clamp(160.0, 720.0),
             password_large: config.password.height >= 52.0,
+            password_placeholder: password_placeholder(&config.password.placeholder),
             backdrop_solid: hex_color(&config.background.solid, 1.0),
             backdrop_tint: hex_color(&config.background.tint, config.background.tint_strength),
             clock_size: config.clock.size.clamp(24.0, 420.0),
@@ -98,6 +100,11 @@ fn date_pattern(value: &str) -> String {
 fn localized_date(now: chrono::DateTime<Local>, pattern: &str) -> String {
     let locale = Locale::try_from(mandara_i18n::language().posix()).unwrap_or(Locale::en_US);
     now.format_localized(pattern, locale).to_string()
+}
+
+fn password_placeholder(value: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() { t("Enter password").to_string() } else { value.to_string() }
 }
 
 fn power_icon(action: PowerAction) -> IconName {
@@ -333,18 +340,22 @@ impl App for GreeterApp {
                 });
                 let prompt = self.prompt.clone();
                 let prompt_label = prompt.as_ref().map_or_else(|| t("Password").to_string(), |prompt| prompt.message.clone());
+                let input_placeholder = prompt.as_ref().map_or_else(
+                    || self.presentation.password_placeholder.clone(),
+                    |prompt| prompt.message.trim_end_matches(':').to_string(),
+                );
                 ui.field(prompt_label).children(|ui| {
                     if prompt.as_ref().is_none_or(|prompt| prompt.secret) {
                         if self.presentation.password_large {
-                            ui.text_input(&mut self.password).w(self.presentation.password_width).password().large();
+                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).password().large();
                         } else {
-                            ui.text_input(&mut self.password).w(self.presentation.password_width).password();
+                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).password();
                         }
                     } else {
                         if self.presentation.password_large {
-                            ui.text_input(&mut self.password).w(self.presentation.password_width).large();
+                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).large();
                         } else {
-                            ui.text_input(&mut self.password).w(self.presentation.password_width);
+                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width);
                         }
                     }
                 });
@@ -516,6 +527,9 @@ mod tests {
 
         config.date.format = "%Y/%m/%d".into();
         assert_eq!(Presentation::from_config(&config).date_format, "%Y/%m/%d");
+
+        config.password.placeholder = "Password for Mandara".into();
+        assert_eq!(Presentation::from_config(&config).password_placeholder, "Password for Mandara");
     }
 
     #[test]
