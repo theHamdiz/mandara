@@ -1,0 +1,19 @@
+[package]
+name = "cpui-greeter"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "GPL-3.0-only"
+description = "CPUI demo-mode slice of Mandara Login (greetd greeter)"
+
+# Standalone until merged into the parent workspace.
+[workspace]
+
+[dependencies]
+cpui = { version = "=0.1.3", features = ["i18n"] }
+mandara-theme = { path = "../mandara-theme" }
+mandara-i18n = { path = "../mandara-i18n" }
+mandara-effects = { path = "../mandara-effects" }
+
+[dev-dependencies]
+tempfile = "3"
