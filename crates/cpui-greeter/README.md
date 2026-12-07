@@ -9,7 +9,7 @@ CPUI demo-mode slice of Mandara Login.
 - Login form: user select, password field, session select, sign-in and power
   buttons, all immediate-mode with state owned by `GreeterApp`.
 - `theme.rs` maps the real `MandaraPalette` into `cpui::Theme`.
-- The accent strip is drawn through `mandara-effects`' `CpuEffects`.
+- The centered card uses CPUI's native theme surface and border controls.
 - Offscreen test renders at 1366×768 and 1920×1080 with no compositor or GPU.
 - Live mode (`MANDARA_GREETER_LIVE=1` **and** greetd's socket) uses real users
   from `/etc/passwd`, real desktop sessions, and `GreetdSocket`; demo stays the

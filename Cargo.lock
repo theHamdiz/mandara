@@ -1582,7 +1582,6 @@ dependencies = [
  "image",
  "libc",
  "mandara-config",
- "mandara-effects",
  "mandara-i18n",
  "mandara-install",
  "mandara-services",

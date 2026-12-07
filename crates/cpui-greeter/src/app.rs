@@ -9,7 +9,6 @@ use chrono::{Local, Locale};
 
 use cpui::{App, Bitmap, Color, IconName, Rect as CpuiRect, Sizing, Style, Ui};
 use mandara_i18n::t;
-use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
 
 use crate::greetd::{Conversation, Notes, Step, Transport};
 use crate::power::{PowerAction, PowerController};
@@ -288,21 +287,6 @@ impl App for GreeterApp {
             });
             ui.row().center().children(|ui| {
                 ui.text(localized_date(now, &self.presentation.date_format)).text_size(self.presentation.date_size).muted();
-            });
-            ui.canvas(self.presentation.card_width, 2).paint(|p| {
-                let accent = p.theme().accent;
-                let mut paint = CpuiPaint(p);
-                CpuEffects.glass(
-                    &mut paint,
-                    FxRect::new(0.0, 0.0, self.presentation.card_width, 2.0),
-                    Glass {
-                        radius: 1.0,
-                        tint: Rgba::from_cpui(accent),
-                        rim_width: 1.0,
-                        rim: Rgba::hex(0xffffff).alpha(0.5),
-                        shadow: Shadow::default(),
-                    },
-                );
             });
             let mut surface = self.presentation.card_fill.unwrap_or(ui.theme().surface);
             let mut border = self.presentation.card_border_color.unwrap_or(ui.theme().border);
