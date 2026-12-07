@@ -6,6 +6,8 @@ pub mod app;
 pub mod config;
 pub mod greetd;
 pub mod handoff;
+pub mod i18n;
+pub mod power;
 pub mod sessions;
 pub mod theme;
 pub mod transport;

@@ -11,6 +11,7 @@ use mandara_i18n::t;
 use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
 
 use crate::greetd::{Conversation, Step, wipe};
+use crate::power::{LogindBackend, PowerAction, PowerController};
 use crate::sessions as session_source;
 use crate::theme;
 use crate::transport::{self, GreeterTransport};
@@ -32,6 +33,7 @@ pub struct GreeterApp {
     pub selected_session: usize,
     pub status: String,
     pub conversation: Option<Conversation<GreeterTransport>>,
+    pub power: PowerController<LogindBackend>,
 }
 
 impl Default for GreeterApp {
@@ -51,6 +53,7 @@ impl Default for GreeterApp {
             selected_session: 0,
             status: String::new(),
             conversation: None,
+            power: PowerController::new(LogindBackend, true),
         }
     }
 }
@@ -83,6 +86,7 @@ impl GreeterApp {
             password: String::new(),
             status: String::new(),
             conversation: Some(Conversation::new(transport)),
+            power: PowerController::new(LogindBackend, false),
         })
     }
 }
@@ -162,9 +166,12 @@ impl App for GreeterApp {
                     self.conversation = Some(conversation);
                 }
                 ui.row().gap(8).children(|ui| {
-                    for label in [t("Sleep"), t("Restart"), t("Shut down")] {
-                        if ui.button(label).clicked() {
-                            self.status = t("Demo: power actions are disabled.").to_string();
+                    for action in PowerAction::ALL {
+                        if ui.button(action.label()).clicked() {
+                            self.status = match self.power.start(action) {
+                                Ok(_) => t("Power action sent.").to_string(),
+                                Err(error) => error,
+                            };
                         }
                     }
                 });
