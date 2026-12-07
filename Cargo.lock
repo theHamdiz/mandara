@@ -1586,6 +1586,7 @@ dependencies = [
  "mandara-install",
  "mandara-services",
  "mandara-theme",
+ "mandara-version",
  "serde",
  "serde_json",
  "tempfile",
