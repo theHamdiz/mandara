@@ -30,8 +30,12 @@ CPUI demo-mode slice of Mandara Login.
   falls back to the fixed `shutdown`/`acpiconf` argv only when no manager is
   there. A refusal is never retried or fallen back. All of this is behind
   injectable `PowerBackend` implementations; tests use recorders and never
-  contact a system bus or run a shutdown command. The polkit rule installer
-  (`mandara greeter power-rule`) is part of the install adapter, not included.
+  contact a system bus or run a shutdown command.
+- `install.rs` is a GPUI-free install/power-rule adapter: kiosk command mapping,
+  greetd config rewriting, polkit rule generation, plan/describe, and
+  apply/root gating. All reads, writes and service commands go through an
+  injectable `InstallBackend`; tests use an in-memory mock. The CLI
+  subcommands are not wired up yet, and no real file or service was touched.
 - `Conversation::start()` sends `start_session` with the session argv wrapped
   by `cpui-greeter greeter handoff --`, and blanks the console only on success;
   failures cancel the session. The helper (`handoff::run`) prepares the VT,
@@ -39,8 +43,8 @@ CPUI demo-mode slice of Mandara Login.
   `mandara-services::vt`. All VT calls go through an injectable `Console`, so
   tests use a recorder and never open `/dev/tty` or exec a session.
 
-`cargo test -p cpui-greeter --all-targets` currently passes 43 unit tests +
-1 render test; `cargo clippy -p cpui-greeter --all-targets -- -D warnings` is
+`cargo test -p cpui-greeter --all-targets` currently passes 51 lib tests,
+1 main test and 1 render test; `cargo clippy -p cpui-greeter --all-targets -- -D warnings` is
 clean.
 `mandara-install` is only used for `plasma::data_roots`; replace that with a
 small local helper later so the greeter does not pull in the installer's HTTP
@@ -58,8 +62,9 @@ session, but the real VT/exec path has only been validated with mocks here:
 this environment has no console VT, greetd socket or system bus, and is not
 FreeBSD, so no privileged VT operation, real D-Bus call, power action or real
 session was performed; the ConsoleKit2 retry/fallback path is mock-tested only.
-The install module still needs a GPUI-free adapter, as do the six GPUI-typed files (`view*`,
-`background`, `assets`, and the `RenderImage` uses in `users`/`media`).
+The install adapter's CLI subcommands still need wiring, as do the six
+GPUI-typed files (`view*`, `background`, `assets`, and the `RenderImage` uses in
+`users`/`media`).
 Background video and the three elaborate Looks also need CPU interpretations.
 
 The crate is a member of the parent workspace.
