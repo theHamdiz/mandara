@@ -11,19 +11,25 @@ CPUI demo-mode slice of Mandara Login.
 - `theme.rs` maps the real `MandaraPalette` into `cpui::Theme`.
 - The accent strip is drawn through `mandara-effects`' `CpuEffects`.
 - Offscreen test renders at 1366×768 and 1920×1080 with no compositor or GPU.
+- The GPUI-free `greetd` protocol module is copied from `mandara-greeter`:
+  length-prefixed JSON framing, `Request`/`Response`, the PAM `Conversation`
+  driver, password wiping, a fake daemon and its 11 protocol tests. Demo mode
+  runs the conversation against `DemoGreetd`; no real socket is touched.
+
+`cargo test --all-targets` currently passes 13 unit tests + 1 render test.
 
 `cargo test --all-targets` and `cargo clippy --all-targets -- -D warnings` are
 the acceptance commands.
 
 ## Not yet ported
 
-This slice never talks to greetd, never checks a password, never starts a
-session and never calls a power action. The GUI-free modules in
-`mandara-greeter` (`greetd`, `auth`, `users`, `sessions`, `config`, `power`,
-`install`, `manager`) can be reused once the six GPUI-typed files
-(`view*`, `background`, `assets`, and the `RenderImage` uses in `users`/`media`)
-are refactored to plain bitmaps. Background video and the three elaborate Looks
-also need CPU interpretations.
+Demo mode never talks to a real greetd, never checks a real password, never
+starts a session and never calls a power action. The real daemon is wired by
+using `GreetdSocket::from_env()` instead of `DemoGreetd` — missing users,
+sessions, config, power and session-handoff modules still need GPUI-free
+adapters, as do the six GPUI-typed files (`view*`, `background`, `assets`, and
+the `RenderImage` uses in `users`/`media`). Background video and the three
+elaborate Looks also need CPU interpretations.
 
 The crate is standalone (`[workspace]` in its manifest) until merged into the
 parent workspace.
