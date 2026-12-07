@@ -262,7 +262,10 @@ impl<T: Transport> Conversation<T> {
                 self.cancel();
                 Err(format!("unexpected reply to start_session: {other:?}"))
             }
-            Err(e) => Err(e.to_string()),
+            Err(e) => {
+                self.cancel();
+                Err(e.to_string())
+            }
         }
     }
 
@@ -466,14 +469,14 @@ mod tests {
 
     /// Scripted daemon: records requests, replays canned responses.
     struct Script {
-        replies: VecDeque<Response>,
+        replies: VecDeque<io::Result<Response>>,
         seen: std::sync::Arc<std::sync::Mutex<Vec<Request>>>,
     }
 
     impl Transport for Script {
         fn roundtrip(&mut self, req: &Request) -> io::Result<Response> {
             self.seen.lock().unwrap().push(req.clone());
-            Ok(self.replies.pop_front().unwrap_or(Response::Success))
+            self.replies.pop_front().unwrap_or(Ok(Response::Success))
         }
     }
 
@@ -485,8 +488,9 @@ mod tests {
     }
 
     impl Console for RecordingConsole {
-        fn prepare(&self) {
+        fn prepare(&self) -> bool {
             *self.prepares.borrow_mut() += 1;
+            true
         }
 
         fn blank(&self) -> bool {
@@ -503,7 +507,7 @@ mod tests {
         let prepares = Rc::new(RefCell::new(0));
         let console = RecordingConsole { blanks: blanks.clone(), prepares: prepares.clone() };
         (
-            Conversation::with_console(Script { replies: replies.into(), seen: seen.clone() }, Box::new(console)),
+            Conversation::with_console(Script { replies: replies.into_iter().map(Ok).collect(), seen: seen.clone() }, Box::new(console)),
             seen,
             blanks,
             prepares,
@@ -513,6 +517,15 @@ mod tests {
     fn script(replies: Vec<Response>) -> (Conversation<Script>, std::sync::Arc<std::sync::Mutex<Vec<Request>>>) {
         let (conversation, seen, _, _) = script_with_console(replies);
         (conversation, seen)
+    }
+
+    fn script_results(
+        replies: Vec<io::Result<Response>>,
+    ) -> (Conversation<Script>, std::sync::Arc<std::sync::Mutex<Vec<Request>>>, Rc<RefCell<u32>>) {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let blanks = Rc::new(RefCell::new(0));
+        let console = RecordingConsole { blanks: blanks.clone(), prepares: Rc::new(RefCell::new(0)) };
+        (Conversation::with_console(Script { replies: replies.into(), seen: seen.clone() }, Box::new(console)), seen, blanks)
     }
 
     fn msg(kind: AuthMessageType, text: &str) -> Response {
@@ -619,6 +632,24 @@ mod tests {
         assert_eq!(c.start(vec!["sway".into()], vec![]), Err("start refused".into()));
         let requests = seen.lock().unwrap();
         assert!(requests.iter().any(|request| matches!(request, Request::StartSession { .. })));
+        assert_eq!(requests.last(), Some(&Request::CancelSession));
+        drop(requests);
+        assert_eq!(*blanks.borrow(), 0);
+    }
+
+    #[test]
+    fn start_io_failure_cancels_and_does_not_blank() {
+        let (mut c, seen, blanks) = script_results(vec![
+            Ok(msg(AuthMessageType::Secret, "Password:")),
+            Ok(Response::Success),
+            Err(io::Error::new(io::ErrorKind::ConnectionReset, "start session lost")),
+            Ok(Response::Success),
+        ]);
+        assert_eq!(c.begin("dave", Some("pw".into())).0, Step::Authenticated);
+
+        assert_eq!(c.start(vec!["sway".into()], vec![]), Err("start session lost".into()));
+        let requests = seen.lock().unwrap();
+        assert!(matches!(requests[2], Request::StartSession { .. }));
         assert_eq!(requests.last(), Some(&Request::CancelSession));
         drop(requests);
         assert_eq!(*blanks.borrow(), 0);

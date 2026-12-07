@@ -38,15 +38,39 @@ const KDSETMODE: u64 = 0x2004_4B0A;
 const KD_GRAPHICS: libc::c_int = 0x01;
 
 /// Puts `/dev/tty` into graphics mode and blanks it when it is a console VT.
-pub fn prepare() {
+pub fn prepare() -> bool {
     let Ok(mut tty) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty") else {
-        return;
+        return false;
     };
-    if !enter_graphics(tty.as_raw_fd()) {
-        return;
+    prepare_with(&SystemVtOps, tty.as_raw_fd(), &mut tty)
+}
+
+/// Low-level VT operations kept separate so preparation can be tested without
+/// opening a real console or issuing an ioctl.
+trait VtOps {
+    fn is_console_vt(&self, fd: std::os::fd::RawFd) -> bool;
+    fn set_graphics_mode(&self, fd: std::os::fd::RawFd) -> bool;
+}
+
+struct SystemVtOps;
+
+impl VtOps for SystemVtOps {
+    fn is_console_vt(&self, fd: std::os::fd::RawFd) -> bool {
+        is_console_vt(fd)
+    }
+
+    fn set_graphics_mode(&self, fd: std::os::fd::RawFd) -> bool {
+        set_graphics_mode(fd)
+    }
+}
+
+fn prepare_with(ops: &impl VtOps, fd: std::os::fd::RawFd, tty: &mut impl std::io::Write) -> bool {
+    if !enter_graphics(ops, fd) {
+        return false;
     }
     let _ = tty.write_all(b"\x1b[H\x1b[2J\x1b[3J\x1b[?25l");
     let _ = tty.flush();
+    true
 }
 
 /// Clears and hides the cursor on a real console VT only. Returns whether a
@@ -76,23 +100,58 @@ fn is_console_vt(_fd: std::os::fd::RawFd) -> bool {
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-fn enter_graphics(fd: std::os::fd::RawFd) -> bool {
-    if !is_console_vt(fd) {
-        return false;
-    }
+fn set_graphics_mode(fd: std::os::fd::RawFd) -> bool {
     // SAFETY: KDSETMODE takes the mode by value.
-    let _ = unsafe { libc::ioctl(fd, KDSETMODE as _, KD_GRAPHICS) };
-    true
+    unsafe { libc::ioctl(fd, KDSETMODE as _, KD_GRAPHICS) == 0 }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
-fn enter_graphics(_fd: std::os::fd::RawFd) -> bool {
+fn set_graphics_mode(_fd: std::os::fd::RawFd) -> bool {
     false
+}
+
+fn enter_graphics(ops: &impl VtOps, fd: std::os::fd::RawFd) -> bool {
+    ops.is_console_vt(fd) && ops.set_graphics_mode(fd)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    struct RecordingTty {
+        writes: Vec<u8>,
+    }
+
+    impl std::io::Write for RecordingTty {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.writes.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct FailingSetMode;
+
+    impl VtOps for FailingSetMode {
+        fn is_console_vt(&self, _fd: std::os::fd::RawFd) -> bool {
+            true
+        }
+
+        fn set_graphics_mode(&self, _fd: std::os::fd::RawFd) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn failed_graphics_ioctl_does_not_claim_preparation_or_blank() {
+        let mut tty = RecordingTty::default();
+        assert!(!prepare_with(&FailingSetMode, 0, &mut tty));
+        assert!(tty.writes.is_empty());
+    }
 
     #[test]
     fn blanking_is_safe_without_a_console_vt() {
@@ -107,7 +166,7 @@ mod tests {
             return;
         }
         let _ = blank_if_vt();
-        prepare();
+        assert!(!prepare());
     }
 
     #[cfg(target_os = "freebsd")]
