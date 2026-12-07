@@ -5,7 +5,7 @@
 //! and sessions and drives the same `Conversation` over the real socket.
 
 use std::{io, path::Path};
-use chrono::Local;
+use chrono::{Local, Locale};
 
 use cpui::{App, Bitmap, Color, IconName, Rect as CpuiRect, Sizing, Style, Ui};
 use mandara_i18n::t;
@@ -21,7 +21,7 @@ use crate::users as user_source;
 /// The portion of Mandara Login's shared configuration that CPUI can render
 /// with its native controls today. Keeping this conversion separate makes the
 /// growing visual port deterministic and testable.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Presentation {
     card_width: f32,
     vertical_gap: f32,
@@ -39,6 +39,7 @@ struct Presentation {
     backdrop_tint: Option<Color>,
     clock_size: f32,
     date_size: f32,
+    date_format: String,
     clock_24h: bool,
     clock_seconds: bool,
     power_suspend: bool,
@@ -69,6 +70,7 @@ impl Presentation {
             backdrop_tint: hex_color(&config.background.tint, config.background.tint_strength),
             clock_size: config.clock.size.clamp(24.0, 420.0),
             date_size: config.date.size.clamp(8.0, 120.0),
+            date_format: date_pattern(&config.date.format),
             clock_24h: config.clock.format_24h,
             clock_seconds: config.clock.seconds,
             power_suspend: config.power.suspend,
@@ -80,13 +82,23 @@ impl Presentation {
         }
     }
 
-    fn power_enabled(self, action: PowerAction) -> bool {
+    fn power_enabled(&self, action: PowerAction) -> bool {
         match action {
             PowerAction::Suspend => self.power_suspend,
             PowerAction::Reboot => self.power_reboot,
             PowerAction::PowerOff => self.power_poweroff,
         }
     }
+}
+
+fn date_pattern(value: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() { t("%A, %-d %B").to_string() } else { value.to_string() }
+}
+
+fn localized_date(now: chrono::DateTime<Local>, pattern: &str) -> String {
+    let locale = Locale::try_from(mandara_i18n::language().posix()).unwrap_or(Locale::en_US);
+    now.format_localized(pattern, locale).to_string()
 }
 
 fn power_icon(action: PowerAction) -> IconName {
@@ -275,7 +287,7 @@ impl App for GreeterApp {
                 ui.text(now.format(clock_format)).text_size(self.presentation.clock_size).font_bold();
             });
             ui.row().center().children(|ui| {
-                ui.text(now.format("%A, %-d %B")).text_size(self.presentation.date_size).muted();
+                ui.text(localized_date(now, &self.presentation.date_format)).text_size(self.presentation.date_size).muted();
             });
             ui.canvas(self.presentation.card_width, 2).paint(|p| {
                 let accent = p.theme().accent;
@@ -489,6 +501,9 @@ mod tests {
         config.card.fill = "#123456".into();
         config.card.opacity = 0.4;
         assert_eq!(Presentation::from_config(&config).card_fill.unwrap().a, 0.4);
+
+        config.date.format = "%Y/%m/%d".into();
+        assert_eq!(Presentation::from_config(&config).date_format, "%Y/%m/%d");
     }
 
     #[test]
@@ -521,6 +536,12 @@ mod tests {
     fn hex_colors_require_six_digits() {
         assert_eq!(hex_color("#ff8000", 0.5).unwrap(), Color { r: 1.0, g: 128.0 / 255.0, b: 0.0, a: 0.5 });
         assert!(hex_color("#bad", 1.0).is_none());
+    }
+
+    #[test]
+    fn configured_date_patterns_override_the_english_default() {
+        assert_eq!(date_pattern("  %Y/%m/%d  "), "%Y/%m/%d");
+        assert!(!date_pattern("").is_empty());
     }
 
     #[test]
