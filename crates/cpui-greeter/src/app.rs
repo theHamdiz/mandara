@@ -32,6 +32,8 @@ struct Presentation {
     card_border: f32,
     card_fill: Option<Color>,
     card_border_color: Option<Color>,
+    password_width: f32,
+    password_large: bool,
 }
 
 impl Presentation {
@@ -48,6 +50,8 @@ impl Presentation {
             card_border: config.card.border.clamp(0.0, 8.0),
             card_fill: hex_color(&config.card.fill, config.card.opacity),
             card_border_color: hex_color(&config.card.border_color, 1.0),
+            password_width: config.password.width.clamp(160.0, 720.0),
+            password_large: config.password.height >= 52.0,
         }
     }
 }
@@ -254,9 +258,17 @@ impl App for GreeterApp {
                 let prompt_label = prompt.as_ref().map_or_else(|| t("Password").to_string(), |prompt| prompt.message.clone());
                 ui.field(prompt_label).children(|ui| {
                     if prompt.as_ref().is_none_or(|prompt| prompt.secret) {
-                        ui.text_input(&mut self.password).password();
+                        if self.presentation.password_large {
+                            ui.text_input(&mut self.password).w(self.presentation.password_width).password().large();
+                        } else {
+                            ui.text_input(&mut self.password).w(self.presentation.password_width).password();
+                        }
                     } else {
-                        ui.text_input(&mut self.password);
+                        if self.presentation.password_large {
+                            ui.text_input(&mut self.password).w(self.presentation.password_width).large();
+                        } else {
+                            ui.text_input(&mut self.password).w(self.presentation.password_width);
+                        }
                     }
                 });
                 let sessions = self
@@ -362,6 +374,7 @@ mod tests {
         assert_eq!(presentation.avatar_size, config.user.avatar_size);
         assert_eq!(presentation.backdrop_dim, config.background.dim);
         assert_eq!(presentation.card_radius, config.card.radius);
+        assert_eq!(presentation.password_width, config.password.width);
         config.card.fill = "#123456".into();
         config.card.opacity = 0.4;
         assert_eq!(Presentation::from_config(&config).card_fill.unwrap().a, 0.4);
