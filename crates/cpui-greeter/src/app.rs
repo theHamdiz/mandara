@@ -26,6 +26,7 @@ struct Presentation {
     vertical_gap: f32,
     avatar_size: f32,
     show_user_name: bool,
+    light_theme: bool,
     backdrop_dim: f32,
     card_enabled: bool,
     card_padding: f32,
@@ -59,6 +60,7 @@ impl Presentation {
             vertical_gap: (config.card.padding * 0.55).clamp(8.0, 28.0),
             avatar_size: config.user.avatar_size.clamp(32.0, 320.0),
             show_user_name: config.user.show_name,
+            light_theme: config.theme.light,
             backdrop_dim: config.background.dim.clamp(0.0, 1.0),
             card_enabled: config.card.enabled,
             card_padding: config.card.padding.clamp(0.0, 96.0),
@@ -210,6 +212,7 @@ pub struct GreeterApp {
     prompt: Option<AuthPrompt>,
     backdrop: Option<Bitmap>,
     clock_waker_started: bool,
+    theme_applied: bool,
 }
 
 impl Default for GreeterApp {
@@ -240,6 +243,7 @@ impl Default for GreeterApp {
             default_session: 0,
             backdrop: load_backdrop(&config, true),
             clock_waker_started: false,
+            theme_applied: false,
             prompt: None,
         }
     }
@@ -301,6 +305,7 @@ impl GreeterApp {
             default_session,
             backdrop: load_backdrop(&config, false),
             clock_waker_started: false,
+            theme_applied: false,
             prompt: None,
         })
     }
@@ -349,6 +354,11 @@ impl GreeterApp {
 impl App for GreeterApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let _ = ui.set_language(mandara_i18n::language().code());
+        if !self.theme_applied {
+            let (light, dark) = theme::themes();
+            ui.set_theme(if self.presentation.light_theme { light } else { dark });
+            self.theme_applied = true;
+        }
         if !self.clock_waker_started {
             let waker = ui.waker();
             let interval = if self.presentation.clock_seconds {
@@ -744,6 +754,9 @@ mod tests {
 
         config.user.show_name = false;
         assert!(!Presentation::from_config(&config).show_user_name);
+
+        config.theme.light = true;
+        assert!(Presentation::from_config(&config).light_theme);
     }
 
     #[test]
