@@ -692,7 +692,9 @@ fn load_backdrop(config: &crate::config::GreeterConfig, demo: bool) -> Option<Bi
     if config.background.mode == crate::config::BackgroundMode::Solid {
         return None;
     }
-    let path = crate::config::list_images(&config.image_dirs(demo)).into_iter().next()?;
+    let mut images = crate::config::list_images(&config.image_dirs(demo));
+    crate::config::apply_playlist(&mut images, &config.background.playlist);
+    let path = images.into_iter().next()?;
     let metadata = std::fs::metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_BACKDROP_BYTES {
         return None;
@@ -960,6 +962,36 @@ mod tests {
         config.background.image_dirs = vec![dir.path().to_path_buf()];
 
         assert!(load_backdrop(&config, false).is_none());
+    }
+
+    #[test]
+    fn aurora_background_keeps_an_available_wallpaper() {
+        let dir = tempfile::tempdir().expect("temporary image directory");
+        let image_path = dir.path().join("wallpaper.png");
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]))
+            .save(&image_path)
+            .expect("write test wallpaper");
+        let mut config = crate::config::GreeterConfig::default();
+        config.background.mode = crate::config::BackgroundMode::Aurora;
+        config.background.image_dirs = vec![dir.path().to_path_buf()];
+
+        assert!(load_backdrop(&config, false).is_some());
+    }
+
+    #[test]
+    fn configured_playlist_selects_the_custom_wallpaper() {
+        let dir = tempfile::tempdir().expect("temporary image directory");
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]))
+            .save(dir.path().join("alphabetical-first.png"))
+            .expect("write first wallpaper");
+        image::RgbaImage::from_pixel(2, 1, image::Rgba([4, 5, 6, 255]))
+            .save(dir.path().join("chosen-wallpaper.png"))
+            .expect("write chosen wallpaper");
+        let mut config = crate::config::GreeterConfig::default();
+        config.background.image_dirs = vec![dir.path().to_path_buf()];
+        config.background.playlist = vec!["chosen-wallpaper.png".into()];
+
+        assert_eq!(load_backdrop(&config, false).map(|bitmap| bitmap.size()), Some((2, 1)));
     }
 
     #[test]
