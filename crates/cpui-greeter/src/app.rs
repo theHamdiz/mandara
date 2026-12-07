@@ -11,7 +11,7 @@ use mandara_i18n::t;
 use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
 
 use crate::greetd::{Conversation, Step, wipe};
-use crate::power::{LogindBackend, PowerAction, PowerController};
+use crate::power::{PowerAction, PowerController};
 use crate::sessions as session_source;
 use crate::theme;
 use crate::transport::{self, GreeterTransport};
@@ -33,7 +33,7 @@ pub struct GreeterApp {
     pub selected_session: usize,
     pub status: String,
     pub conversation: Option<Conversation<GreeterTransport>>,
-    pub power: PowerController<LogindBackend>,
+    pub power: PowerController,
 }
 
 impl Default for GreeterApp {
@@ -53,7 +53,7 @@ impl Default for GreeterApp {
             selected_session: 0,
             status: String::new(),
             conversation: None,
-            power: PowerController::new(LogindBackend, true),
+            power: PowerController::system(true),
         }
     }
 }
@@ -86,7 +86,7 @@ impl GreeterApp {
             password: String::new(),
             status: String::new(),
             conversation: Some(Conversation::new(transport)),
-            power: PowerController::new(LogindBackend, false),
+            power: PowerController::system(false),
         })
     }
 }
