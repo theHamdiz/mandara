@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::handoff::{Console, SystemConsole};
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
@@ -214,11 +216,17 @@ pub struct Notes {
 pub struct Conversation<T: Transport> {
     transport: T,
     active: bool,
+    console: Box<dyn Console>,
 }
 
 impl<T: Transport> Conversation<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport, active: false }
+        Self::with_console(transport, Box::new(SystemConsole))
+    }
+
+    /// Injectable console so tests never touch `/dev/tty`.
+    pub fn with_console(transport: T, console: Box<dyn Console>) -> Self {
+        Self { transport, active: false, console }
     }
 
     /// Starts a login for `user`, answering the first secret prompt with
@@ -243,7 +251,7 @@ impl<T: Transport> Conversation<T> {
         match self.transport.roundtrip(&Request::StartSession { cmd, env }) {
             Ok(Response::Success) => {
                 self.active = false;
-                clear_console();
+                let _ = self.console.blank();
                 Ok(())
             }
             Ok(Response::Error { description, .. }) => {
@@ -346,21 +354,12 @@ pub fn wipe(s: &mut String) {
     s.clear();
 }
 
-/// Blanks the login VT and hides its cursor when `/dev/tty` is a real
-/// console VT. `mandara-services::vt` owns the real implementation; this
-/// slice keeps the seam so the copied protocol stays testable on its own.
-fn blank_console_if_vt() -> bool {
-    false
-}
-
-fn clear_console() {
-    let _ = blank_console_if_vt();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
     use std::collections::VecDeque;
+    use std::rc::Rc;
 
     #[test]
     fn requests_serialize_like_greetd_expects() {
@@ -478,9 +477,42 @@ mod tests {
         }
     }
 
-    fn script(replies: Vec<Response>) -> (Conversation<Script>, std::sync::Arc<std::sync::Mutex<Vec<Request>>>) {
+    /// Records console calls so no test touches a real VT.
+    #[derive(Default)]
+    struct RecordingConsole {
+        blanks: Rc<RefCell<u32>>,
+        prepares: Rc<RefCell<u32>>,
+    }
+
+    impl Console for RecordingConsole {
+        fn prepare(&self) {
+            *self.prepares.borrow_mut() += 1;
+        }
+
+        fn blank(&self) -> bool {
+            *self.blanks.borrow_mut() += 1;
+            true
+        }
+    }
+
+    fn script_with_console(
+        replies: Vec<Response>,
+    ) -> (Conversation<Script>, std::sync::Arc<std::sync::Mutex<Vec<Request>>>, Rc<RefCell<u32>>, Rc<RefCell<u32>>) {
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        (Conversation::new(Script { replies: replies.into(), seen: seen.clone() }), seen)
+        let blanks = Rc::new(RefCell::new(0));
+        let prepares = Rc::new(RefCell::new(0));
+        let console = RecordingConsole { blanks: blanks.clone(), prepares: prepares.clone() };
+        (
+            Conversation::with_console(Script { replies: replies.into(), seen: seen.clone() }, Box::new(console)),
+            seen,
+            blanks,
+            prepares,
+        )
+    }
+
+    fn script(replies: Vec<Response>) -> (Conversation<Script>, std::sync::Arc<std::sync::Mutex<Vec<Request>>>) {
+        let (conversation, seen, _, _) = script_with_console(replies);
+        (conversation, seen)
     }
 
     fn msg(kind: AuthMessageType, text: &str) -> Response {
@@ -544,7 +576,7 @@ mod tests {
 
     #[test]
     fn demo_daemon_accepts_any_nonempty_password() {
-        let mut c = Conversation::new(DemoGreetd::default());
+        let mut c = Conversation::with_console(DemoGreetd::default(), Box::new(RecordingConsole::default()));
         assert_eq!(c.begin("me", Some("demo".into())).0, Step::Authenticated);
         assert!(c.start(vec!["true".into()], vec![]).is_ok());
         assert!(matches!(c.begin("me", Some(String::new())).0, Step::Denied(_)));
@@ -557,5 +589,38 @@ mod tests {
         let mut s = String::from("secret");
         wipe(&mut s);
         assert!(s.is_empty());
+    }
+
+    #[test]
+    fn start_sends_the_wrapped_command_and_blanks_the_console() {
+        let (mut c, seen, blanks, prepares) = script_with_console(vec![Response::Success]);
+        let cmd = crate::handoff::wrap_command_with_exe(
+            "/usr/bin/cpui-greeter",
+            &["niri-session".into()],
+        );
+        c.start(cmd.clone(), vec!["XDG_SESSION_TYPE=wayland".into()]).unwrap();
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            [Request::StartSession { cmd, env: vec!["XDG_SESSION_TYPE=wayland".into()] }]
+        );
+        assert_eq!(*blanks.borrow(), 1);
+        // The greeter blanks; the handoff child prepares the VT after exec.
+        assert_eq!(*prepares.borrow(), 0);
+    }
+
+    #[test]
+    fn start_failure_cancels_and_does_not_blank() {
+        let (mut c, seen, blanks, _) = script_with_console(vec![
+            msg(AuthMessageType::Secret, "Password:"),
+            Response::Success,
+            Response::Error { error_type: ErrorType::Error, description: "start refused".into() },
+        ]);
+        assert_eq!(c.begin("dave", Some("pw".into())).0, Step::Authenticated);
+        assert_eq!(c.start(vec!["sway".into()], vec![]), Err("start refused".into()));
+        let requests = seen.lock().unwrap();
+        assert!(requests.iter().any(|request| matches!(request, Request::StartSession { .. })));
+        assert_eq!(requests.last(), Some(&Request::CancelSession));
+        drop(requests);
+        assert_eq!(*blanks.borrow(), 0);
     }
 }
