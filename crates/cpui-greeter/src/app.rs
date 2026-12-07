@@ -34,6 +34,8 @@ struct Presentation {
     card_border_color: Option<Color>,
     password_width: f32,
     password_large: bool,
+    backdrop_solid: Option<Color>,
+    backdrop_tint: Option<Color>,
 }
 
 impl Presentation {
@@ -52,6 +54,8 @@ impl Presentation {
             card_border_color: hex_color(&config.card.border_color, 1.0),
             password_width: config.password.width.clamp(160.0, 720.0),
             password_large: config.password.height >= 52.0,
+            backdrop_solid: hex_color(&config.background.solid, 1.0),
+            backdrop_tint: hex_color(&config.background.tint, config.background.tint_strength),
         }
     }
 }
@@ -188,9 +192,12 @@ impl App for GreeterApp {
         ui.stack().fill().children(|ui| {
             ui.canvas(Sizing::FILL, Sizing::FILL).paint(|p| {
                 let (width, height) = p.size();
-                let mut backdrop = p.theme().background;
+                let mut backdrop = self.presentation.backdrop_solid.unwrap_or(p.theme().background);
                 backdrop.a = 1.0;
                 p.rect(CpuiRect::new(0.0, 0.0, width, height), backdrop);
+                if let Some(tint) = self.presentation.backdrop_tint {
+                    p.rect(CpuiRect::new(0.0, 0.0, width, height), tint);
+                }
                 let mut veil = p.theme().shadow;
                 veil.a = self.presentation.backdrop_dim;
                 p.rect(CpuiRect::new(0.0, 0.0, width, height), veil);
@@ -375,6 +382,12 @@ mod tests {
         assert_eq!(presentation.backdrop_dim, config.background.dim);
         assert_eq!(presentation.card_radius, config.card.radius);
         assert_eq!(presentation.password_width, config.password.width);
+        config.background.solid = "#010203".into();
+        config.background.tint = "#ff0000".into();
+        config.background.tint_strength = 0.25;
+        let presentation = Presentation::from_config(&config);
+        assert_eq!(presentation.backdrop_solid.unwrap().b, 3.0 / 255.0);
+        assert_eq!(presentation.backdrop_tint.unwrap().a, 0.25);
         config.card.fill = "#123456".into();
         config.card.opacity = 0.4;
         assert_eq!(Presentation::from_config(&config).card_fill.unwrap().a, 0.4);
