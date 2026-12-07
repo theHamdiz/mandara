@@ -37,6 +37,7 @@ struct Presentation {
     password_large: bool,
     password_placeholder: String,
     password_submit: crate::config::SubmitButton,
+    password_reveal_toggle: bool,
     backdrop_solid: Option<Color>,
     backdrop_tint: Option<Color>,
     clock_size: f32,
@@ -71,6 +72,7 @@ impl Presentation {
             password_large: config.password.height >= 52.0,
             password_placeholder: password_placeholder(&config.password.placeholder),
             password_submit: config.password.submit,
+            password_reveal_toggle: config.password.reveal_toggle,
             backdrop_solid: hex_color(&config.background.solid, 1.0),
             backdrop_tint: hex_color(&config.background.tint, config.background.tint_strength),
             clock_size: config.clock.size.clamp(24.0, 420.0),
@@ -121,9 +123,9 @@ fn password_input(
     placeholder: &str,
     width: f32,
     large: bool,
-    secret: bool,
+    masked: bool,
 ) -> bool {
-    if secret {
+    if masked {
         if large {
             ui.text_input(password).placeholder(placeholder).w(width).password().large().submitted()
         } else {
@@ -218,6 +220,7 @@ pub struct GreeterApp {
     manual_username: Option<String>,
     allow_manual_user: bool,
     pub password: String,
+    password_revealed: bool,
     /// (label, command, environment) for each selectable session.
     pub session_data: Vec<(String, Vec<String>, Vec<String>)>,
     /// Stable desktop-entry IDs corresponding to [`Self::session_data`].
@@ -249,6 +252,7 @@ impl Default for GreeterApp {
             manual_username: None,
             allow_manual_user: false,
             password: String::new(),
+            password_revealed: false,
             session_data: vec![
                 ("Mandara".into(), vec!["true".into()], vec![]),
                 ("Niri".into(), vec!["true".into()], vec![]),
@@ -319,6 +323,7 @@ impl GreeterApp {
             manual_username: manual_username.then(String::new),
             allow_manual_user: config.user.list == crate::config::UserList::LastUser,
             password: String::new(),
+            password_revealed: false,
             status: String::new(),
             conversation: Some(Conversation::new(transport)),
             power: PowerController::system(false),
@@ -349,11 +354,17 @@ impl GreeterApp {
 
     fn reset_authentication(&mut self) {
         crate::greetd::wipe(&mut self.password);
+        self.password_revealed = false;
         self.prompt = None;
         self.status.clear();
         if let Some(conversation) = &mut self.conversation {
             conversation.cancel();
         }
+    }
+
+    fn take_password_answer(&mut self) -> String {
+        self.password_revealed = false;
+        std::mem::take(&mut self.password)
     }
 
     fn login_name(&self) -> String {
@@ -515,19 +526,37 @@ impl App for GreeterApp {
                     );
                     let submitted = ui.field(prompt_label).children(|ui| {
                         let secret = prompt.as_ref().is_none_or(|prompt| prompt.secret);
-                        if matches!(self.presentation.password_submit, crate::config::SubmitButton::Inside | crate::config::SubmitButton::Beside) {
+                        let inline_submit = matches!(
+                            self.presentation.password_submit,
+                            crate::config::SubmitButton::Inside | crate::config::SubmitButton::Beside
+                        );
+                        let reveal_visible = secret && self.presentation.password_reveal_toggle;
+                        if inline_submit || reveal_visible {
                             ui.row().gap(8).children(|ui| {
+                                let submit_visible = inline_submit
+                                    && (self.presentation.password_submit == crate::config::SubmitButton::Beside
+                                        || !self.password.is_empty());
+                                let control_count = usize::from(reveal_visible) + usize::from(submit_visible);
                                 let submitted = password_input(
                                     ui,
                                     &mut self.password,
                                     &input_placeholder,
-                                    (self.presentation.password_width - 52.0).max(100.0),
+                                    (self.presentation.password_width - 52.0 * control_count as f32).max(100.0),
                                     self.presentation.password_large,
-                                    secret,
+                                    secret && !self.password_revealed,
                                 );
-                                let visible = self.presentation.password_submit == crate::config::SubmitButton::Beside
-                                    || !self.password.is_empty();
-                                if visible {
+                                if reveal_visible {
+                                    let label = if self.password_revealed {
+                                        t("Hide password").to_string()
+                                    } else {
+                                        t("Show password").to_string()
+                                    };
+                                    let icon = if self.password_revealed { IconName::EyeOff } else { IconName::Eye };
+                                    if ui.button(label.clone()).icon(icon).icon_only().tooltip(label).clicked() {
+                                        self.password_revealed = !self.password_revealed;
+                                    }
+                                }
+                                if submit_visible {
                                     let button = ui.button(action_label.clone()).primary().icon(IconName::ChevronRight).icon_only();
                                     inline_submit_clicked = if self.presentation.password_submit == crate::config::SubmitButton::Inside {
                                         button.small().clicked()
@@ -582,7 +611,7 @@ impl App for GreeterApp {
                             }
                         },
                     };
-                    let answer = std::mem::take(&mut self.password);
+                    let answer = self.take_password_answer();
                     let (step, notes) = advance_authentication(&mut conversation, &user, answer, &mut self.prompt);
                     let mut status = notes.info;
                     status.extend(notes.errors);
@@ -738,6 +767,33 @@ mod tests {
     }
 
     #[test]
+    fn reset_authentication_conceals_a_revealed_password() {
+        let mut app = GreeterApp {
+            password: "secret".into(),
+            password_revealed: true,
+            ..Default::default()
+        };
+
+        app.reset_authentication();
+
+        assert!(app.password.is_empty());
+        assert!(!app.password_revealed);
+    }
+
+    #[test]
+    fn submitting_a_password_conceals_the_next_secret_prompt() {
+        let mut app = GreeterApp {
+            password: "secret".into(),
+            password_revealed: true,
+            ..Default::default()
+        };
+
+        assert_eq!(app.take_password_answer(), "secret");
+        assert!(app.password.is_empty());
+        assert!(!app.password_revealed);
+    }
+
+    #[test]
     fn user_switch_restores_and_saves_a_remembered_session() {
         let dir = tempfile::tempdir().expect("temporary state directory");
         let mut app = GreeterApp {
@@ -809,6 +865,9 @@ mod tests {
 
         config.password.submit = crate::config::SubmitButton::Hidden;
         assert_eq!(Presentation::from_config(&config).password_submit, crate::config::SubmitButton::Hidden);
+
+        config.password.reveal_toggle = false;
+        assert!(!Presentation::from_config(&config).password_reveal_toggle);
     }
 
     #[test]
