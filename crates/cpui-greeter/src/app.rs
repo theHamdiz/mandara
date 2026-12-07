@@ -25,6 +25,7 @@ struct Presentation {
     card_width: f32,
     vertical_gap: f32,
     avatar_size: f32,
+    show_user_name: bool,
     backdrop_dim: f32,
     card_enabled: bool,
     card_padding: f32,
@@ -57,6 +58,7 @@ impl Presentation {
             card_width: card_width.clamp(160.0, 720.0),
             vertical_gap: (config.card.padding * 0.55).clamp(8.0, 28.0),
             avatar_size: config.user.avatar_size.clamp(32.0, 320.0),
+            show_user_name: config.user.show_name,
             backdrop_dim: config.background.dim.clamp(0.0, 1.0),
             card_enabled: config.card.enabled,
             card_padding: config.card.padding.clamp(0.0, 96.0),
@@ -418,10 +420,16 @@ impl App for GreeterApp {
                         if let Some(image) = &user.avatar { avatar.image(image); }
                     });
                 }
+                let heading = if self.presentation.show_user_name {
+                    selected_user.map_or_else(|| t("Mandara Login").to_string(), |user| user.label.clone())
+                } else {
+                    t("Mandara Login").to_string()
+                };
                 ui.row().center().children(|ui| {
-                    ui.title(selected_user.map_or_else(|| t("Mandara Login").to_string(), |user| user.label.clone()));
+                    ui.title(heading);
                 });
-                if let Some(user) = selected_user
+                if self.presentation.show_user_name
+                    && let Some(user) = selected_user
                     && user.name != user.label
                 {
                     ui.row().center().children(|ui| {
@@ -733,6 +741,9 @@ mod tests {
 
         config.password.placeholder = "Password for Mandara".into();
         assert_eq!(Presentation::from_config(&config).password_placeholder, "Password for Mandara");
+
+        config.user.show_name = false;
+        assert!(!Presentation::from_config(&config).show_user_name);
     }
 
     #[test]
