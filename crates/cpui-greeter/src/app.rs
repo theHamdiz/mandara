@@ -315,6 +315,7 @@ impl App for GreeterApp {
                     .w(self.presentation.card_width)
                     .p(self.presentation.card_padding)
                     .gap(self.presentation.vertical_gap)
+                    .items_center()
                     .bg(surface)
                     .border(self.presentation.card_border, border)
                     .rounded(self.presentation.card_radius),
@@ -329,57 +330,63 @@ impl App for GreeterApp {
                         if let Some(image) = &user.avatar { avatar.image(image); }
                     });
                 }
-                ui.title(selected_user.map_or_else(|| t("Mandara Login").to_string(), |user| user.label.clone()));
+                ui.row().center().children(|ui| {
+                    ui.title(selected_user.map_or_else(|| t("Mandara Login").to_string(), |user| user.label.clone()));
+                });
                 if let Some(user) = selected_user
                     && user.name != user.label
                 {
-                    ui.text(user.name.clone()).muted();
+                    ui.row().center().children(|ui| {
+                        ui.text(user.name.clone()).muted();
+                    });
                 }
                 if self.demo {
-                    ui.alert(t("Demo: no password is checked and no session is started."));
+                    ui.container(Style::column().w(self.presentation.password_width)).children(|ui| {
+                        ui.alert(t("Demo: no password is checked and no session is started."));
+                    });
                 }
-                let options = self
-                    .users
-                    .iter()
-                    .enumerate()
-                    .map(|(index, user)| (index, user.label.clone()))
-                    .collect::<Vec<_>>();
-                ui.field(t("User")).children(|ui| {
-                    ui.select(&mut self.selected, &options);
-                });
-                let prompt = self.prompt.clone();
-                let prompt_label = prompt.as_ref().map_or_else(|| t("Password").to_string(), |prompt| prompt.message.clone());
-                let input_placeholder = prompt.as_ref().map_or_else(
-                    || self.presentation.password_placeholder.clone(),
-                    |prompt| prompt.message.trim_end_matches(':').to_string(),
-                );
-                let mut password_submitted = false;
-                ui.field(prompt_label).children(|ui| {
-                    password_submitted = if prompt.as_ref().is_none_or(|prompt| prompt.secret) {
-                        if self.presentation.password_large {
-                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).password().large().submitted()
-                        } else {
-                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).password().submitted()
-                        }
-                    } else {
-                        if self.presentation.password_large {
+                let password_submitted = ui.container(Style::column().w(self.presentation.password_width)).children(|ui| {
+                    let options = self
+                        .users
+                        .iter()
+                        .enumerate()
+                        .map(|(index, user)| (index, user.label.clone()))
+                        .collect::<Vec<_>>();
+                    ui.field(t("User")).children(|ui| {
+                        ui.select(&mut self.selected, &options).w(self.presentation.password_width);
+                    });
+                    let prompt = self.prompt.clone();
+                    let prompt_label = prompt.as_ref().map_or_else(|| t("Password").to_string(), |prompt| prompt.message.clone());
+                    let input_placeholder = prompt.as_ref().map_or_else(
+                        || self.presentation.password_placeholder.clone(),
+                        |prompt| prompt.message.trim_end_matches(':').to_string(),
+                    );
+                    let submitted = ui.field(prompt_label).children(|ui| {
+                        if prompt.as_ref().is_none_or(|prompt| prompt.secret) {
+                            if self.presentation.password_large {
+                                ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).password().large().submitted()
+                            } else {
+                                ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).password().submitted()
+                            }
+                        } else if self.presentation.password_large {
                             ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).large().submitted()
                         } else {
                             ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).submitted()
                         }
-                    };
-                });
-                let sessions = self
-                    .session_data
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (name, _, _))| (index, name.clone()))
-                    .collect::<Vec<_>>();
-                ui.field(t("Session")).children(|ui| {
-                    ui.select(&mut self.selected_session, &sessions);
+                    });
+                    let sessions = self
+                        .session_data
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (name, _, _))| (index, name.clone()))
+                        .collect::<Vec<_>>();
+                    ui.field(t("Session")).children(|ui| {
+                        ui.select(&mut self.selected_session, &sessions).w(self.presentation.password_width);
+                    });
+                    submitted
                 });
                 let action_label = if self.prompt.is_some() { t("Continue") } else { t("Sign in") };
-                let sign_in_clicked = ui.button(action_label).primary().clicked();
+                let sign_in_clicked = ui.row().center().children(|ui| ui.button(action_label).primary().clicked());
                 if submit_requested(password_submitted, sign_in_clicked) {
                     let user = self.users.get(self.selected).map_or_else(String::new, |u| u.name.clone());
                     let mut conversation = match self.conversation.take() {
@@ -411,7 +418,7 @@ impl App for GreeterApp {
                     };
                     self.conversation = Some(conversation);
                 }
-                ui.row().gap(8).children(|ui| {
+                ui.row().center().gap(8).children(|ui| {
                     for action in PowerAction::ALL.into_iter().filter(|action| self.presentation.power_enabled(*action)) {
                         let label = action.label();
                         let mut button = ui.button(label.clone()).icon(power_icon(action));
@@ -439,7 +446,9 @@ impl App for GreeterApp {
                     }
                 });
                 if !self.status.is_empty() {
-                    ui.text(self.status.clone()).muted();
+                    ui.row().center().children(|ui| {
+                        ui.text(self.status.clone()).muted();
+                    });
                 }
             });
             });
