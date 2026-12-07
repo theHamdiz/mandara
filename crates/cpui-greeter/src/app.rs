@@ -30,6 +30,7 @@ struct Presentation {
     backdrop_vignette: f32,
     backdrop_grain: f32,
     backdrop_orb_intensity: f32,
+    backdrop_overlay: crate::config::Overlay,
     card_enabled: bool,
     card_padding: f32,
     card_radius: f32,
@@ -72,6 +73,7 @@ impl Presentation {
             } else {
                 0.0
             },
+            backdrop_overlay: config.background.overlay,
             card_enabled: config.card.enabled,
             card_padding: config.card.padding.clamp(0.0, 96.0),
             card_radius: config.card.radius.clamp(0.0, 96.0),
@@ -252,6 +254,8 @@ pub struct GreeterApp {
     /// Static RGBA layers matching the original backdrop controls. They are
     /// created once, so the greeter does not keep the iGPU awake for effects.
     orb_overlay: Option<Bitmap>,
+    /// The dense holographic field used only by `background.overlay = "prism"`.
+    overlay_layer: Option<Bitmap>,
     grain_overlay: Option<Bitmap>,
     clock_waker_started: bool,
     theme_applied: bool,
@@ -286,6 +290,7 @@ impl Default for GreeterApp {
             config: config.clone(),
             wallpapers: HashMap::new(),
             orb_overlay: orb_overlay(&configured_theme, presentation.backdrop_orb_intensity),
+            overlay_layer: backdrop_overlay(&configured_theme, presentation.backdrop_overlay),
             grain_overlay: grain_overlay(presentation.backdrop_grain),
             presentation,
             state: session_source::GreeterState::default(),
@@ -363,6 +368,7 @@ impl GreeterApp {
             config: config.clone(),
             wallpapers,
             orb_overlay: orb_overlay(&configured_theme, presentation.backdrop_orb_intensity),
+            overlay_layer: backdrop_overlay(&configured_theme, presentation.backdrop_overlay),
             grain_overlay: grain_overlay(presentation.backdrop_grain),
             presentation,
             state,
@@ -501,7 +507,11 @@ impl App for GreeterApp {
                         );
                     }
                 }
+                paint_canvas_overlay(p, self.presentation.backdrop_overlay);
             });
+            if let Some(overlay) = &self.overlay_layer {
+                ui.image(overlay).size(Sizing::FILL, Sizing::FILL);
+            }
             if let Some(grain) = &self.grain_overlay {
                 ui.image(grain).size(Sizing::FILL, Sizing::FILL);
             }
@@ -780,6 +790,152 @@ fn vignette_alpha(strength: f32, edge_share: f32, top: bool) -> f32 {
 }
 
 const BACKDROP_EFFECT_SIZE: (u32, u32) = (960, 540);
+
+/// Returns the one RGBA overlay that needs soft, filled light. The other
+/// shared overlay modes are crisp line work and stay in the canvas painter.
+fn backdrop_overlay(theme: &cpui::Theme, overlay: crate::config::Overlay) -> Option<Bitmap> {
+    (overlay == crate::config::Overlay::Prism).then(|| prism_overlay(theme))
+}
+
+/// A still version of the original Prism sky. Its deep ink wash and wide
+/// glows are generated once, so the login screen does not animate just to
+/// keep its background attractive.
+fn prism_overlay(theme: &cpui::Theme) -> Bitmap {
+    let (width, height) = BACKDROP_EFFECT_SIZE;
+    let colors = [theme.accent, theme.selection, theme.success, theme.warning].map(lighten_orb);
+    let specs = [
+        (0.16, 0.84, 0.40, 0, 0.34),
+        (0.92, 0.10, 0.48, 1, 0.62),
+        (0.68, 1.00, 0.42, 2, 0.52),
+        (0.46, 0.00, 0.38, 3, 0.46),
+    ];
+    let extent = width.max(height) as f32;
+    let ink = Color {
+        r: theme.background.r * 0.35,
+        g: theme.background.g * 0.35,
+        b: theme.background.b * 0.45,
+        a: 1.0,
+    };
+    let mut rgba = vec![0; width as usize * height as usize * 4];
+    for y in 0..height {
+        let wash = 0.12 + 0.43 * y as f32 / (height - 1) as f32;
+        for x in 0..width {
+            let pixel = &mut rgba[((y * width + x) as usize) * 4..][..4];
+            composite(pixel, ink, wash);
+            for (center_x, center_y, radius, color, alpha) in specs {
+                let radius = radius * extent;
+                let distance = ((x as f32 - center_x * width as f32).powi(2)
+                    + (y as f32 - center_y * height as f32).powi(2))
+                .sqrt();
+                let falloff = (1.0 - distance / radius).clamp(0.0, 1.0).powi(2);
+                composite(pixel, colors[color], falloff * alpha);
+            }
+        }
+    }
+    Bitmap::from_rgba(width, height, rgba).expect("a correctly sized Prism RGBA layer")
+}
+
+/// Draws the configured line-based overlay above the shared tint, dim and
+/// vignette layers. Prism is an image layer and intentionally does nothing
+/// here.
+fn paint_canvas_overlay(p: &mut cpui::Painter<'_>, overlay: crate::config::Overlay) {
+    match overlay {
+        crate::config::Overlay::None | crate::config::Overlay::Prism => {}
+        crate::config::Overlay::Hud => paint_hud_overlay(p),
+        crate::config::Overlay::Horizon => paint_horizon_overlay(p),
+    }
+}
+
+fn paint_hud_overlay(p: &mut cpui::Painter<'_>) {
+    let (width, height) = p.size();
+    let unit = (width.min(height) / 18.0).clamp(32.0, 64.0);
+    let foreground = p.theme().foreground;
+    let grid = color_alpha(foreground, 0.045);
+    let frame = color_alpha(foreground, 0.34);
+    let tick = color_alpha(foreground, 0.22);
+    let hair = 1.0;
+    let mut x = unit;
+    while x < width {
+        p.line((x, 0.0), (x, height), hair, grid);
+        x += unit;
+    }
+    let mut y = unit;
+    while y < height {
+        p.line((0.0, y), (width, y), hair, grid);
+        y += unit;
+    }
+
+    let inset = (unit * 0.56).clamp(20.0, 36.0);
+    let arm = (unit * 0.52).clamp(18.0, 32.0);
+    for (x, y, dx, dy) in [
+        (inset, inset, 1.0, 1.0),
+        (width - inset, inset, -1.0, 1.0),
+        (inset, height - inset, 1.0, -1.0),
+        (width - inset, height - inset, -1.0, -1.0),
+    ] {
+        p.line((x, y), (x + arm * dx, y), hair, frame);
+        p.line((x, y), (x, y + arm * dy), hair, frame);
+    }
+
+    let pitch = (unit * 0.24).clamp(10.0, 16.0);
+    let start = inset + arm + pitch;
+    let mut index = 0;
+    let mut ruler_y = start;
+    while ruler_y < height - start {
+        let length = if index % 5 == 0 { unit * 0.34 } else { unit * 0.18 };
+        p.line((inset, ruler_y), (inset + length, ruler_y), hair, tick);
+        ruler_y += pitch;
+        index += 1;
+    }
+    let mut index = 0;
+    let mut ruler_x = start;
+    while ruler_x < width * 0.55 {
+        let length = if index % 5 == 0 { unit * 0.34 } else { unit * 0.18 };
+        p.line((ruler_x, height - inset), (ruler_x, height - inset - length), hair, tick);
+        ruler_x += pitch;
+        index += 1;
+    }
+}
+
+fn paint_horizon_overlay(p: &mut cpui::Painter<'_>) {
+    const BANDS: usize = 16;
+    let (width, height) = p.size();
+    let (top, bottom) = if p.theme().is_dark() {
+        (
+            Color { r: 0.025, g: 0.035, b: 0.060, a: 1.0 },
+            Color { r: 0.005, g: 0.010, b: 0.020, a: 1.0 },
+        )
+    } else {
+        (
+            Color { r: 0.97, g: 0.95, b: 0.90, a: 1.0 },
+            Color { r: 0.75, g: 0.72, b: 0.66, a: 1.0 },
+        )
+    };
+    for index in 0..BANDS {
+        let share = (index as f32 + 0.5) / BANDS as f32;
+        p.rect(
+            CpuiRect::new(0.0, index as f32 * height / BANDS as f32, width, height / BANDS as f32 + 1.0),
+            mix_color(top, bottom, share),
+        );
+    }
+    let line_y = height * 0.618;
+    p.line((0.0, line_y), (width, line_y), 1.0, color_alpha(p.theme().accent, 0.42));
+}
+
+fn color_alpha(mut color: Color, alpha: f32) -> Color {
+    color.a = alpha.clamp(0.0, 1.0);
+    color
+}
+
+fn mix_color(from: Color, to: Color, share: f32) -> Color {
+    let share = share.clamp(0.0, 1.0);
+    Color {
+        r: from.r + (to.r - from.r) * share,
+        g: from.g + (to.g - from.g) * share,
+        b: from.b + (to.b - from.b) * share,
+        a: from.a + (to.a - from.a) * share,
+    }
+}
 
 /// A cached version of the original greeter's nearly transparent noise.
 ///
@@ -1073,9 +1229,11 @@ mod tests {
         config.background.grain = 0.35;
         config.background.orbs = true;
         config.background.orb_intensity = 0.6;
+        config.background.overlay = crate::config::Overlay::Prism;
         let presentation = Presentation::from_config(&config);
         assert_eq!(presentation.backdrop_grain, 0.35);
         assert_eq!(presentation.backdrop_orb_intensity, 0.6);
+        assert_eq!(presentation.backdrop_overlay, crate::config::Overlay::Prism);
         assert_eq!(presentation.card_radius, config.card.radius);
         assert_eq!(presentation.password_width, config.password.width);
         config.background.solid = "#010203".into();
@@ -1205,6 +1363,16 @@ mod tests {
     }
 
     #[test]
+    fn prism_overlay_uses_an_rgba_layer_while_hud_and_horizon_use_canvas_geometry() {
+        let (light, _) = crate::theme::themes();
+
+        assert_eq!(backdrop_overlay(&light, crate::config::Overlay::Prism).as_ref().map(Bitmap::size), Some((960, 540)));
+        assert!(backdrop_overlay(&light, crate::config::Overlay::None).is_none());
+        assert!(backdrop_overlay(&light, crate::config::Overlay::Hud).is_none());
+        assert!(backdrop_overlay(&light, crate::config::Overlay::Horizon).is_none());
+    }
+
+    #[test]
     fn static_orbs_are_composited_above_the_backdrop() {
         let (light, _) = crate::theme::themes();
         let base = || {
@@ -1239,6 +1407,49 @@ mod tests {
         let decorated_pixel = sample(&mut decorated);
 
         assert_ne!(decorated_pixel, plain_pixel, "the lower-left orb must change the backdrop pixels");
+    }
+
+    #[test]
+    fn configured_backdrop_overlays_are_composited_in_their_own_regions() {
+        let (light, _) = crate::theme::themes();
+        let base = |overlay| {
+            let presentation = Presentation {
+                backdrop_solid: Some(Color { r: 0.04, g: 0.04, b: 0.05, a: 1.0 }),
+                backdrop_dim: 0.0,
+                backdrop_vignette: 0.0,
+                backdrop_tint: None,
+                backdrop_overlay: overlay,
+                ..Presentation::from_config(&crate::config::GreeterConfig::default())
+            };
+            GreeterApp {
+                backdrop: None,
+                presentation,
+                orb_overlay: None,
+                overlay_layer: backdrop_overlay(&light, overlay),
+                grain_overlay: None,
+                configured_theme: light,
+                theme_applied: false,
+                ..Default::default()
+            }
+        };
+        let frame = |overlay| {
+            let mut target = cpui::Offscreen::new(960.0, 540.0, 1.0).expect("offscreen target");
+            let mut context = cpui::Context::new(light);
+            let mut app = base(overlay);
+            context.frame(&mut target, &mut app);
+            target.snapshot().pixels.clone()
+        };
+        let differs = |before: &[u32], after: &[u32], x: std::ops::Range<usize>, y: std::ops::Range<usize>| {
+            y.flat_map(|y| x.clone().map(move |x| y * 960 + x)).any(|index| before[index] != after[index])
+        };
+        let plain = frame(crate::config::Overlay::None);
+        let hud = frame(crate::config::Overlay::Hud);
+        let prism = frame(crate::config::Overlay::Prism);
+        let horizon = frame(crate::config::Overlay::Horizon);
+
+        assert!(differs(&plain, &hud, 24..42, 120..500), "HUD grid must draw on the backdrop");
+        assert!(differs(&plain, &prism, 150..220, 420..500), "Prism glow field must draw on the backdrop");
+        assert!(differs(&plain, &horizon, 24..100, 80..150), "Horizon field must replace the backdrop");
     }
 
     #[test]
