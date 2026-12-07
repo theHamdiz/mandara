@@ -38,6 +38,10 @@ CPUI demo-mode slice of Mandara Login.
   dispatches `greeter install [--compositor <id>] [--apply]` and
   `greeter power-rule [--apply] [--remove]`; without `--apply` it only prints
   the plan. No real file or service was touched during verification.
+- `looks.rs` maps the six GPUI Looks to CPUI theme tokens (accent, radius,
+  glass/rim opacity) and background modes to theme colours, so the greeter's
+  identity survives without porting the GPUI view trees. `main` applies the
+  configured preset through the read-only config adapter.
 - `Conversation::start()` sends `start_session` with the session argv wrapped
   by `cpui-greeter greeter handoff --`, and blanks the console only on success;
   every failure, including a transport I/O error, cancels the session. The
@@ -49,7 +53,7 @@ CPUI demo-mode slice of Mandara Login.
   VT calls go through injectable `Console` / `Vt` traits, so tests use
   recorders and never open a console VT or exec a session.
 
-`cargo test -p cpui-greeter --all-targets` currently passes the unit tests and
+`cargo test -p cpui-greeter --all-targets` currently passes 58 lib tests and
 1 render test; `cargo clippy -p cpui-greeter --all-targets -- -D warnings` is
 clean.
 `mandara-install` is only used for `plasma::data_roots`; replace that with a
@@ -70,7 +74,8 @@ FreeBSD, so no privileged VT operation, real D-Bus call, power action or real
 session was performed; the ConsoleKit2 retry/fallback path is mock-tested only.
 The CLI's plan text is still English-only. The six GPUI-typed files
 (`view*`, `background`, `assets`, and the `RenderImage` uses in
-`users`/`media`) still need CPU equivalents; background video and the three
-elaborate Looks need CPU interpretations.
+`users`/`media`) still need CPU equivalents. The elaborate GPUI Looks are
+represented by theme tokens, not their full animations; video/still backdrop
+decoding and avatar images are not ported.
 
 The crate is a member of the parent workspace.
