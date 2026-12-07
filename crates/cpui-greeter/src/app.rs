@@ -7,7 +7,7 @@
 use std::{io, path::Path};
 use chrono::Local;
 
-use cpui::{App, Bitmap, Color, Rect as CpuiRect, Sizing, Style, Ui};
+use cpui::{App, Bitmap, Color, IconName, Rect as CpuiRect, Sizing, Style, Ui};
 use mandara_i18n::t;
 use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
 
@@ -41,6 +41,12 @@ struct Presentation {
     date_size: f32,
     clock_24h: bool,
     clock_seconds: bool,
+    power_suspend: bool,
+    power_reboot: bool,
+    power_poweroff: bool,
+    power_labels: bool,
+    power_style: crate::config::PowerStyle,
+    power_size: f32,
 }
 
 impl Presentation {
@@ -65,7 +71,29 @@ impl Presentation {
             date_size: config.date.size.clamp(8.0, 120.0),
             clock_24h: config.clock.format_24h,
             clock_seconds: config.clock.seconds,
+            power_suspend: config.power.suspend,
+            power_reboot: config.power.reboot,
+            power_poweroff: config.power.poweroff,
+            power_labels: config.power.labels,
+            power_style: config.power.style,
+            power_size: config.power.size.clamp(24.0, 72.0),
         }
+    }
+
+    fn power_enabled(self, action: PowerAction) -> bool {
+        match action {
+            PowerAction::Suspend => self.power_suspend,
+            PowerAction::Reboot => self.power_reboot,
+            PowerAction::PowerOff => self.power_poweroff,
+        }
+    }
+}
+
+fn power_icon(action: PowerAction) -> IconName {
+    match action {
+        PowerAction::Suspend => IconName::Moon,
+        PowerAction::Reboot => IconName::Refresh,
+        PowerAction::PowerOff => IconName::Power,
     }
 }
 
@@ -366,8 +394,25 @@ impl App for GreeterApp {
                     self.conversation = Some(conversation);
                 }
                 ui.row().gap(8).children(|ui| {
-                    for action in PowerAction::ALL {
-                        if ui.button(action.label()).clicked() {
+                    for action in PowerAction::ALL.into_iter().filter(|action| self.presentation.power_enabled(*action)) {
+                        let label = action.label();
+                        let mut button = ui.button(label.clone()).icon(power_icon(action));
+                        button = match self.presentation.power_style {
+                            crate::config::PowerStyle::Soft => button,
+                            crate::config::PowerStyle::Outlined => button.outline(),
+                            crate::config::PowerStyle::Tonal => button.primary(),
+                        };
+                        button = if self.presentation.power_size <= 38.0 {
+                            button.small()
+                        } else if self.presentation.power_size >= 48.0 {
+                            button.large()
+                        } else {
+                            button
+                        };
+                        if !self.presentation.power_labels {
+                            button = button.icon_only().tooltip(label);
+                        }
+                        if button.clicked() {
                             self.status = match self.power.start(action) {
                                 Ok(_) => t("Power action sent.").to_string(),
                                 Err(error) => error,
@@ -444,6 +489,32 @@ mod tests {
         config.card.fill = "#123456".into();
         config.card.opacity = 0.4;
         assert_eq!(Presentation::from_config(&config).card_fill.unwrap().a, 0.4);
+    }
+
+    #[test]
+    fn presentation_only_exposes_configured_power_actions() {
+        let mut config = crate::config::GreeterConfig::default();
+        config.power.suspend = false;
+        config.power.reboot = true;
+        config.power.poweroff = false;
+
+        let presentation = Presentation::from_config(&config);
+        assert!(!presentation.power_enabled(PowerAction::Suspend));
+        assert!(presentation.power_enabled(PowerAction::Reboot));
+        assert!(!presentation.power_enabled(PowerAction::PowerOff));
+    }
+
+    #[test]
+    fn presentation_preserves_power_button_tokens() {
+        let mut config = crate::config::GreeterConfig::default();
+        config.power.labels = false;
+        config.power.style = crate::config::PowerStyle::Outlined;
+        config.power.size = 52.0;
+
+        let presentation = Presentation::from_config(&config);
+        assert!(!presentation.power_labels);
+        assert_eq!(presentation.power_style, crate::config::PowerStyle::Outlined);
+        assert_eq!(presentation.power_size, 52.0);
     }
 
     #[test]
