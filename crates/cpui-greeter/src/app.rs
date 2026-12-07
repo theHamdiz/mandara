@@ -8,6 +8,7 @@ use cpui::{App, Ui};
 use mandara_i18n::t;
 use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
 
+use crate::greetd::{Conversation, DemoGreetd, Step, wipe};
 use crate::theme;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,7 +17,6 @@ pub struct User {
     pub label: String,
 }
 
-#[derive(Debug)]
 pub struct GreeterApp {
     pub demo: bool,
     pub users: Vec<User>,
@@ -25,6 +25,7 @@ pub struct GreeterApp {
     pub session: String,
     pub sessions: Vec<String>,
     pub status: String,
+    pub conversation: Option<Conversation<DemoGreetd>>,
 }
 
 impl Default for GreeterApp {
@@ -39,6 +40,7 @@ impl Default for GreeterApp {
             session: "Mandara".into(),
             sessions: vec!["Mandara".into(), "Niri".into(), "Labwc".into()],
             status: String::new(),
+            conversation: None,
         }
     }
 }
@@ -84,11 +86,19 @@ impl App for GreeterApp {
                     ui.select(&mut self.session, &sessions);
                 });
                 if ui.button(t("Sign in")).primary().clicked() {
-                    self.status = if self.demo {
-                        t("Demo: credentials are not checked.").to_string()
-                    } else {
-                        t(" greetd is not connected in this slice.").trim().to_string()
+                    // Demo only: the copied greetd protocol runs against its
+                    // fake daemon; no PAM, no session, no power action.
+                    let user = self.users.get(self.selected).map_or_else(String::new, |u| u.name.clone());
+                    let mut conversation = Conversation::new(DemoGreetd::default());
+                    let (step, _notes) = conversation.begin(&user, Some(self.password.clone()));
+                    wipe(&mut self.password);
+                    self.status = match step {
+                        Step::Authenticated => t("Demo: credentials accepted; no session started.").to_string(),
+                        Step::Denied(message) => format!("{}: {message}", t("Demo login denied")),
+                        Step::Prompt { message, .. } => message,
+                        Step::Failed(message) => format!("{}: {message}", t("Login failed")),
                     };
+                    self.conversation = Some(conversation);
                 }
                 ui.row().gap(8).children(|ui| {
                     for label in [t("Sleep"), t("Restart"), t("Shut down")] {
