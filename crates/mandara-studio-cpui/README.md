@@ -7,7 +7,12 @@ CPUI port of Mandara Studio — first vertical slice (Route 3).
 - Opens a real `xdg_toplevel` window via `cpui::run` (`Options::new(...).themes(...)`).
 - `theme_bridge` maps every `MandaraPalette` semantic colour role onto
   `cpui::Theme`, and supplies the light/dark pair from `default_palette`.
-- A Studio shell with rail navigation (Home / Bar / Themes / Plugins).
+- A Studio shell with rail navigation (Home / Bar / Themes / Plugins). The
+  Plugins page is config-backed: built-ins default on (toggled via
+  `/plugins/disabled`), third-party plugins default off (`/plugins/enabled`),
+  and per-plugin capability grants are editable. It deliberately does **not**
+  depend on `mandara-plugins`, because that crate links GPUI — a GPUI-free
+  registry adapter is needed before the real wasm runtime can be used here.
 - A real Bar page backed by `ConfigModel`: height, edge gap, corner radius,
   opacity, show-seconds and over-fullscreen are read from the real `ShellConfig`
   by JSON pointer and written back through the same serialise → edit →
@@ -29,7 +34,7 @@ CPUI port of Mandara Studio — first vertical slice (Route 3).
   A language switcher on Home changes both Mandara's language and CPUI's.
 - Offscreen test renders a full 800×600 frame with no compositor or GPU.
 
-`cargo test --all-targets` passes (17 unit tests + 1 offscreen test); Clippy
+`cargo test --all-targets` passes (20 unit tests + 1 offscreen test); Clippy
 with `-D warnings` is clean.
 
 ## Measurement (step 7 of the plan)
@@ -52,8 +57,8 @@ GPUI Studio in the demo sandbox; never measure against a real session.
 
 ## Not ported yet
 
-The remaining 32 Studio pages, plugin store and grants, and the Studio-specific
-tests from the current repo. Those come in later slices.
+The remaining 32 Studio pages, the real plugin registry/wasm store, and the
+Studio-specific tests from the current repo. Those come in later slices.
 
 The crate is standalone (`[workspace]` in its manifest) until it is merged into
 the parent workspace beside `mandara-effects`.
