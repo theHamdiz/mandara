@@ -5,6 +5,7 @@
 //! and sessions and drives the same `Conversation` over the real socket.
 
 use std::{io, path::Path};
+use chrono::Local;
 
 use cpui::{App, Bitmap, Color, Rect as CpuiRect, Sizing, Style, Ui};
 use mandara_i18n::t;
@@ -36,6 +37,10 @@ struct Presentation {
     password_large: bool,
     backdrop_solid: Option<Color>,
     backdrop_tint: Option<Color>,
+    clock_size: f32,
+    date_size: f32,
+    clock_24h: bool,
+    clock_seconds: bool,
 }
 
 impl Presentation {
@@ -56,6 +61,10 @@ impl Presentation {
             password_large: config.password.height >= 52.0,
             backdrop_solid: hex_color(&config.background.solid, 1.0),
             backdrop_tint: hex_color(&config.background.tint, config.background.tint_strength),
+            clock_size: config.clock.size.clamp(24.0, 420.0),
+            date_size: config.date.size.clamp(8.0, 120.0),
+            clock_24h: config.clock.format_24h,
+            clock_seconds: config.clock.seconds,
         }
     }
 }
@@ -211,6 +220,19 @@ impl App for GreeterApp {
                 p.rect(CpuiRect::new(0.0, 0.0, width, height), veil);
             });
             ui.column().fill().center().gap(self.presentation.vertical_gap).children(|ui| {
+            let now = Local::now();
+            let clock_format = match (self.presentation.clock_24h, self.presentation.clock_seconds) {
+                (true, true) => "%H:%M:%S",
+                (true, false) => "%H:%M",
+                (false, true) => "%I:%M:%S %p",
+                (false, false) => "%I:%M %p",
+            };
+            ui.row().center().children(|ui| {
+                ui.text(now.format(clock_format)).text_size(self.presentation.clock_size).font_bold();
+            });
+            ui.row().center().children(|ui| {
+                ui.text(now.format("%A, %-d %B")).text_size(self.presentation.date_size).muted();
+            });
             ui.canvas(self.presentation.card_width, 2).paint(|p| {
                 let accent = p.theme().accent;
                 let mut paint = CpuiPaint(p);
@@ -402,6 +424,7 @@ mod tests {
         let presentation = Presentation::from_config(&config);
         assert_eq!(presentation.backdrop_solid.unwrap().b, 3.0 / 255.0);
         assert_eq!(presentation.backdrop_tint.unwrap().a, 0.25);
+        assert_eq!(presentation.clock_size, config.clock.size);
         config.card.fill = "#123456".into();
         config.card.opacity = 0.4;
         assert_eq!(Presentation::from_config(&config).card_fill.unwrap().a, 0.4);
