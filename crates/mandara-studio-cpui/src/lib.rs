@@ -8,6 +8,7 @@ pub mod app;
 pub mod bidi;
 pub mod config_model;
 pub mod i18n;
+pub mod plugin_catalog;
 pub mod preview;
 pub mod theme_bridge;
 pub mod tokens;

@@ -43,6 +43,7 @@ pub struct StudioApp {
     pub tick: u32,
     pub config: ConfigModel,
     pub preview: PreviewBackend,
+    pub selected_plugin: Option<String>,
 }
 
 impl Default for StudioApp {
@@ -53,6 +54,7 @@ impl Default for StudioApp {
             tick: 0,
             config: ConfigModel::default(),
             preview: PreviewBackend::default(),
+            selected_plugin: None,
         }
     }
 }
@@ -66,11 +68,11 @@ impl App for StudioApp {
         ui.container(bidi::row_style(rtl).gap(crate::tokens::spacing::MD)).children(|ui| {
             // In RTL the navigation is declared last, so it lays out on the right.
             if rtl {
-                content(ui, &mut self.config, &mut self.preview, &self.palette, self.tick, page, rtl);
+                content(ui, &mut self.config, &mut self.preview, &mut self.selected_plugin, &self.palette, self.tick, page, rtl);
                 nav(ui, &mut page, rtl);
             } else {
                 nav(ui, &mut page, rtl);
-                content(ui, &mut self.config, &mut self.preview, &self.palette, self.tick, page, rtl);
+                content(ui, &mut self.config, &mut self.preview, &mut self.selected_plugin, &self.palette, self.tick, page, rtl);
             }
         });
         self.page = page;
@@ -92,6 +94,7 @@ fn content(
     ui: &mut Ui<'_>,
     config: &mut ConfigModel,
     preview: &mut PreviewBackend,
+    selected: &mut Option<String>,
     palette: &MandaraPalette,
     tick: u32,
     page: Page,
@@ -176,7 +179,57 @@ fn content(
         }
         Page::Plugins => {
             ui.title(tx("Plugins"));
-            ui.text(tx("The plugin store and grants pages come with the registry port."));
+            ui.text(tx("Built-ins start on; third-party plugins need enabling and grants."));
+            ui.row().gap(crate::tokens::spacing::MD).children(|ui| {
+                ui.column().w(240).gap(2).children(|ui| {
+                    for (title, ids) in crate::plugin_catalog::CATEGORIES {
+                        ui.sidebar_label(tx(title));
+                        for id in *ids {
+                            let mut on = config.plugin_enabled(id);
+                            if ui.switch(&mut on, *id).changed() {
+                                let pointer = if crate::plugin_catalog::is_builtin(id) {
+                                    "/plugins/disabled"
+                                } else {
+                                    "/plugins/enabled"
+                                };
+                                match config.set_plugin_enabled(id, on) {
+                                    Ok(()) => {
+                                        let _ = preview.setting(pointer, &on.to_string());
+                                    }
+                                    Err(error) => drop(ui.toast(format!("{id}: {error}"))),
+                                }
+                            }
+                            if ui.button(format!("{id} ›")).clicked() {
+                                *selected = Some((*id).to_string());
+                            }
+                        }
+                    }
+                });
+                ui.column().p(crate::tokens::spacing::MD).gap(6).children(|ui| {
+                    if let Some(id) = selected.as_deref() {
+                        ui.heading(id);
+                        let category = crate::plugin_catalog::category_of(id).unwrap_or("Third-party");
+                        ui.text(format!("{}: {}", tx("Category"), category));
+                        ui.text(format!("{}: {}", tx("Enabled"), config.plugin_enabled(id)));
+                        ui.sidebar_label(tx("Permissions"));
+                        for capability in crate::plugin_catalog::COMMON_CAPABILITIES {
+                            let mut granted = config.grants(id).iter().any(|value| value == capability);
+                            if ui.switch(&mut granted, *capability).changed() {
+                                match config.set_grant(id, capability, granted) {
+                                    Ok(()) => {
+                                        let pointer = format!("/plugins/grants/{id}/capabilities");
+                                        let value = serde_json::to_string(&config.grants(id)).unwrap_or_default();
+                                        let _ = preview.setting(&pointer, &value);
+                                    }
+                                    Err(error) => drop(ui.toast(format!("{capability}: {error}"))),
+                                }
+                            }
+                        }
+                    } else {
+                        ui.text(tx("Select a plugin to see its settings and permissions."));
+                    }
+                });
+            });
         }
     });
 }

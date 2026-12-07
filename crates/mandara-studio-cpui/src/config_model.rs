@@ -7,6 +7,8 @@
 use mandara_config::ShellConfig;
 use serde_json::Value;
 
+use crate::plugin_catalog;
+
 #[derive(Debug, Default)]
 pub struct ConfigModel {
     config: ShellConfig,
@@ -35,16 +37,80 @@ impl ConfigModel {
         self.config = serde_json::from_value(tree).map_err(|e| format!("invalid value for {pointer}: {e}"))?;
         Ok(())
     }
+
+    /// Built-ins default on (and are turned off via `disabled`); third-party
+    /// plugins default off (and are turned on via `enabled`).
+    pub fn plugin_enabled(&self, id: &str) -> bool {
+        let ids = |value: Option<Value>| {
+            value
+                .and_then(|value| value.as_array().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        };
+        if plugin_catalog::is_builtin(id) {
+            !ids(self.get("/plugins/disabled")).iter().any(|entry| entry == id)
+        } else {
+            ids(self.get("/plugins/enabled")).iter().any(|entry| entry == id)
+        }
+    }
+
+    pub fn set_plugin_enabled(&mut self, id: &str, on: bool) -> Result<(), String> {
+        let pointer = if plugin_catalog::is_builtin(id) { "/plugins/disabled" } else { "/plugins/enabled" };
+        let mut tree = serde_json::to_value(&self.config).map_err(|e| e.to_string())?;
+        let list = tree
+            .pointer_mut(pointer)
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| format!("{pointer}: not a list"))?;
+        let add = if plugin_catalog::is_builtin(id) { !on } else { on };
+        list.retain(|value| value.as_str() != Some(id));
+        if add {
+            list.push(Value::from(id));
+        }
+        self.config = serde_json::from_value(tree).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn grants(&self, id: &str) -> Vec<String> {
+        self.get(&format!("/plugins/grants/{id}/capabilities"))
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|value| value.as_str().map(str::to_string))
+            .collect()
+    }
+
+    pub fn set_grant(&mut self, id: &str, capability: &str, on: bool) -> Result<(), String> {
+        let pointer = format!("/plugins/grants/{id}/capabilities");
+        let mut current = self.grants(id);
+        if on && !current.iter().any(|value| value == capability) {
+            current.push(capability.to_string());
+        }
+        if !on {
+            current.retain(|value| value != capability);
+        }
+        self.set(&pointer, Value::from(current))
+    }
+
+    pub fn settings_keys(&self, id: &str) -> Vec<String> {
+        self.get(&format!("/plugins/settings/{id}"))
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default()
+            .keys()
+            .cloned()
+            .collect()
+    }
 }
 
-/// Mirrors the shell's `config set` command, including third-party plugin
-/// settings, which are the one namespace allowed to grow a new key.
+/// Mirrors the shell's `config set` command. Plugin settings and grants are
+/// the namespaces allowed to grow a new key.
 fn set_pointer(root: &mut Value, ptr: &str, new: Value) -> Result<(), String> {
     if let Some(slot) = root.pointer_mut(ptr) {
         *slot = new;
         return Ok(());
     }
-    if !ptr.starts_with("/plugins/settings/") {
+    if !ptr.starts_with("/plugins/settings/") && !ptr.starts_with("/plugins/grants/") {
         return Err(format!("no setting at {ptr}"));
     }
     let mut node = root;
@@ -97,5 +163,31 @@ mod tests {
         let mut model = ConfigModel::default();
         model.set("/plugins/settings/demo/key", Value::from("NEW")).unwrap();
         assert_eq!(model.get("/plugins/settings/demo/key"), Some(Value::from("NEW")));
+        assert_eq!(model.settings_keys("demo"), vec!["key".to_string()]);
+    }
+
+    #[test]
+    fn builtins_default_on_and_third_party_default_off() {
+        let mut model = ConfigModel::default();
+        assert!(model.plugin_enabled("clock"));
+        assert!(!model.plugin_enabled("moon-phase"));
+
+        model.set_plugin_enabled("clock", false).unwrap();
+        assert!(!model.plugin_enabled("clock"));
+        model.set_plugin_enabled("clock", true).unwrap();
+        assert!(model.plugin_enabled("clock"));
+
+        model.set_plugin_enabled("moon-phase", true).unwrap();
+        assert!(model.plugin_enabled("moon-phase"));
+    }
+
+    #[test]
+    fn grants_are_toggled_by_capability() {
+        let mut model = ConfigModel::default();
+        assert!(model.grants("moon-phase").is_empty());
+        model.set_grant("moon-phase", "media.read", true).unwrap();
+        assert_eq!(model.grants("moon-phase"), vec!["media.read".to_string()]);
+        model.set_grant("moon-phase", "media.read", false).unwrap();
+        assert!(model.grants("moon-phase").is_empty());
     }
 }
