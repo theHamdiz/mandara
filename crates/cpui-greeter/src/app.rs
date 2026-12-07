@@ -170,6 +170,11 @@ impl App for GreeterApp {
                 // person is the visual focus, with Mandara Login kept as the
                 // quiet product label rather than the card's only heading.
                 let selected_user = self.users.get(self.selected);
+                if let Some(user) = selected_user {
+                    ui.row().center().children(|ui| {
+                        ui.avatar(&user.label).large();
+                    });
+                }
                 ui.title(selected_user.map_or_else(|| t("Mandara Login").to_string(), |user| user.label.clone()));
                 if let Some(user) = selected_user
                     && user.name != user.label
