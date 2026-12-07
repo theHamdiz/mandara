@@ -37,6 +37,7 @@ struct Presentation {
     password_width: f32,
     password_large: bool,
     password_placeholder: String,
+    password_submit: crate::config::SubmitButton,
     backdrop_solid: Option<Color>,
     backdrop_tint: Option<Color>,
     clock_size: f32,
@@ -71,6 +72,7 @@ impl Presentation {
             password_width: config.password.width.clamp(160.0, 720.0),
             password_large: config.password.height >= 52.0,
             password_placeholder: password_placeholder(&config.password.placeholder),
+            password_submit: config.password.submit,
             backdrop_solid: hex_color(&config.background.solid, 1.0),
             backdrop_tint: hex_color(&config.background.tint, config.background.tint_strength),
             clock_size: config.clock.size.clamp(24.0, 420.0),
@@ -113,6 +115,27 @@ fn password_placeholder(value: &str) -> String {
 
 fn submit_requested(password_submitted: bool, button_clicked: bool) -> bool {
     password_submitted || button_clicked
+}
+
+fn password_input(
+    ui: &mut Ui<'_>,
+    password: &mut String,
+    placeholder: &str,
+    width: f32,
+    large: bool,
+    secret: bool,
+) -> bool {
+    if secret {
+        if large {
+            ui.text_input(password).placeholder(placeholder).w(width).password().large().submitted()
+        } else {
+            ui.text_input(password).placeholder(placeholder).w(width).password().submitted()
+        }
+    } else if large {
+        ui.text_input(password).placeholder(placeholder).w(width).large().submitted()
+    } else {
+        ui.text_input(password).placeholder(placeholder).w(width).submitted()
+    }
 }
 
 fn power_icon(action: PowerAction) -> IconName {
@@ -451,6 +474,8 @@ impl App for GreeterApp {
                         ui.alert(t("Demo: no password is checked and no session is started."));
                     });
                 }
+                let action_label = if self.prompt.is_some() { t("Continue").to_string() } else { t("Sign in").to_string() };
+                let mut inline_submit_clicked = false;
                 let password_submitted = ui.container(Style::column().w(self.presentation.password_width)).children(|ui| {
                     if self.prompt.is_none() {
                         if let Some(username) = &mut self.manual_username {
@@ -489,16 +514,38 @@ impl App for GreeterApp {
                         |prompt| prompt.message.trim_end_matches(':').to_string(),
                     );
                     let submitted = ui.field(prompt_label).children(|ui| {
-                        if prompt.as_ref().is_none_or(|prompt| prompt.secret) {
-                            if self.presentation.password_large {
-                                ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).password().large().submitted()
-                            } else {
-                                ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).password().submitted()
-                            }
-                        } else if self.presentation.password_large {
-                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).large().submitted()
+                        let secret = prompt.as_ref().is_none_or(|prompt| prompt.secret);
+                        if matches!(self.presentation.password_submit, crate::config::SubmitButton::Inside | crate::config::SubmitButton::Beside) {
+                            ui.row().gap(8).children(|ui| {
+                                let submitted = password_input(
+                                    ui,
+                                    &mut self.password,
+                                    &input_placeholder,
+                                    (self.presentation.password_width - 52.0).max(100.0),
+                                    self.presentation.password_large,
+                                    secret,
+                                );
+                                let visible = self.presentation.password_submit == crate::config::SubmitButton::Beside
+                                    || !self.password.is_empty();
+                                if visible {
+                                    let button = ui.button(action_label.clone()).primary().icon(IconName::ChevronRight).icon_only();
+                                    inline_submit_clicked = if self.presentation.password_submit == crate::config::SubmitButton::Inside {
+                                        button.small().clicked()
+                                    } else {
+                                        button.clicked()
+                                    };
+                                }
+                                submitted
+                            })
                         } else {
-                            ui.text_input(&mut self.password).placeholder(&input_placeholder).w(self.presentation.password_width).submitted()
+                            password_input(
+                                ui,
+                                &mut self.password,
+                                &input_placeholder,
+                                self.presentation.password_width,
+                                self.presentation.password_large,
+                                secret,
+                            )
                         }
                     });
                     let sessions = self
@@ -512,8 +559,13 @@ impl App for GreeterApp {
                     });
                     submitted
                 });
-                let action_label = if self.prompt.is_some() { t("Continue") } else { t("Sign in") };
-                let sign_in_clicked = ui.row().center().children(|ui| ui.button(action_label).primary().clicked());
+                let sign_in_clicked = match self.presentation.password_submit {
+                    crate::config::SubmitButton::Inside | crate::config::SubmitButton::Beside => inline_submit_clicked,
+                    crate::config::SubmitButton::Hidden => false,
+                    crate::config::SubmitButton::Pill => ui.row().center().children(|ui| {
+                        ui.button(action_label).primary().w(self.presentation.password_width).clicked()
+                    }),
+                };
                 if submit_requested(password_submitted, sign_in_clicked) {
                     let user = self.login_name();
                     if user.is_empty() {
@@ -757,6 +809,9 @@ mod tests {
 
         config.theme.light = true;
         assert!(Presentation::from_config(&config).light_theme);
+
+        config.password.submit = crate::config::SubmitButton::Hidden;
+        assert_eq!(Presentation::from_config(&config).password_submit, crate::config::SubmitButton::Hidden);
     }
 
     #[test]
