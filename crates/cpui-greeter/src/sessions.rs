@@ -232,6 +232,14 @@ impl GreeterState {
     pub fn session_for(&self, user: &str, sessions: &[Session]) -> usize {
         self.sessions.get(user).and_then(|id| sessions.iter().position(|s| &s.id == id)).unwrap_or(0)
     }
+
+    /// The saved session's index among an already-rendered set of session
+    /// identifiers. A stale saved ID falls back to the caller's configured
+    /// default, rather than selecting an arbitrary session.
+    pub fn session_index_for(&self, user: &str, ids: &[String], fallback: usize) -> usize {
+        let fallback = fallback.min(ids.len().saturating_sub(1));
+        self.sessions.get(user).and_then(|id| ids.iter().position(|candidate| candidate == id)).unwrap_or(fallback)
+    }
 }
 
 /// Where the greeter keeps its state. The real greeter uses
@@ -330,6 +338,10 @@ DesktopNames=niri
         ];
         assert_eq!(back.session_for("layla", &sessions), 1);
         assert_eq!(back.session_for("someone", &sessions), 0);
+        let ids = vec!["mango".to_string(), "niri".to_string()];
+        assert_eq!(back.session_index_for("layla", &ids, 0), 1);
+        assert_eq!(back.session_index_for("someone", &ids, 1), 1);
+        assert_eq!(back.session_index_for("layla", &ids, 9), 1);
         assert_eq!(default_session_index(&sessions, "niri"), 1);
         assert_eq!(default_session_index(&sessions, "missing"), 0);
         assert_eq!(GreeterState::load(&dir.path().join("missing.toml")), GreeterState::default());

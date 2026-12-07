@@ -4,7 +4,7 @@
 //! both `MANDARA_GREETER_LIVE=1` and a greetd socket; it discovers real users
 //! and sessions and drives the same `Conversation` over the real socket.
 
-use std::{io, path::Path};
+use std::{io, path::{Path, PathBuf}};
 use chrono::{Local, Locale};
 
 use cpui::{App, Bitmap, Color, IconName, Rect as CpuiRect, Sizing, Style, Ui};
@@ -173,11 +173,16 @@ pub struct GreeterApp {
     pub password: String,
     /// (label, command, environment) for each selectable session.
     pub session_data: Vec<(String, Vec<String>, Vec<String>)>,
+    /// Stable desktop-entry IDs corresponding to [`Self::session_data`].
+    session_ids: Vec<String>,
     pub selected_session: usize,
     pub status: String,
     pub conversation: Option<Conversation<GreeterTransport>>,
     pub power: PowerController,
     presentation: Presentation,
+    state: session_source::GreeterState,
+    state_path: PathBuf,
+    default_session: usize,
     prompt: Option<AuthPrompt>,
     backdrop: Option<Bitmap>,
     clock_waker_started: bool,
@@ -198,11 +203,15 @@ impl Default for GreeterApp {
                 ("Niri".into(), vec!["true".into()], vec![]),
                 ("Labwc".into(), vec!["true".into()], vec![]),
             ],
+            session_ids: vec!["mandara".into(), "niri".into(), "labwc".into()],
             selected_session: 0,
             status: String::new(),
             conversation: None,
             power: PowerController::system(true),
             presentation: Presentation::from_config(&config),
+            state: session_source::GreeterState::default(),
+            state_path: session_source::state_path(true),
+            default_session: 0,
             backdrop: load_backdrop(&config, true),
             clock_waker_started: false,
             prompt: None,
@@ -227,7 +236,15 @@ impl GreeterApp {
             .into_iter()
             .filter(|session| config.session.x11 || session.kind != session_source::SessionKind::X11)
             .collect();
-        let selected_session = session_source::default_session_index(&sessions, &config.session.default);
+        let state_path = session_source::state_path(false);
+        let state = session_source::GreeterState::load(&state_path);
+        let default_session = session_source::default_session_index(&sessions, &config.session.default);
+        let session_ids = sessions.iter().map(|session| session.id.clone()).collect::<Vec<_>>();
+        let selected = state.last_user.as_ref().and_then(|name| users.iter().position(|user| &user.name == name)).unwrap_or(0);
+        let selected_session = users
+            .get(selected)
+            .map(|user| state.session_index_for(&user.name, &session_ids, default_session))
+            .unwrap_or(default_session);
         let session_data: Vec<(String, Vec<String>, Vec<String>)> = sessions
             .into_iter()
             .map(|session| {
@@ -241,18 +258,42 @@ impl GreeterApp {
         Ok(Self {
             demo: false,
             session_data,
+            session_ids,
             selected_session,
             users,
-            selected: 0,
+            selected,
             password: String::new(),
             status: String::new(),
             conversation: Some(Conversation::new(transport)),
             power: PowerController::system(false),
             presentation: Presentation::from_config(&config),
+            state,
+            state_path,
+            default_session,
             backdrop: load_backdrop(&config, false),
             clock_waker_started: false,
             prompt: None,
         })
+    }
+
+    fn reset_for_selected_user(&mut self) {
+        self.selected_session = self.users.get(self.selected).map_or(self.default_session, |user| {
+            self.state.session_index_for(&user.name, &self.session_ids, self.default_session)
+        });
+        crate::greetd::wipe(&mut self.password);
+        self.prompt = None;
+        self.status.clear();
+        if let Some(conversation) = &mut self.conversation {
+            conversation.cancel();
+        }
+    }
+
+    fn save_successful_selection(&mut self) -> io::Result<()> {
+        let Some(user) = self.users.get(self.selected) else { return Ok(()) };
+        let Some(session) = self.session_ids.get(self.selected_session) else { return Ok(()) };
+        self.state.last_user = Some(user.name.clone());
+        self.state.sessions.insert(user.name.clone(), session.clone());
+        self.state.save(&self.state_path)
     }
 }
 
@@ -352,9 +393,13 @@ impl App for GreeterApp {
                         .enumerate()
                         .map(|(index, user)| (index, user.label.clone()))
                         .collect::<Vec<_>>();
+                    let selected_user = self.selected;
                     ui.field(t("User")).children(|ui| {
                         ui.select(&mut self.selected, &options).w(self.presentation.password_width);
                     });
+                    if self.selected != selected_user {
+                        self.reset_for_selected_user();
+                    }
                     let prompt = self.prompt.clone();
                     let prompt_label = prompt.as_ref().map_or_else(|| t("Password").to_string(), |prompt| prompt.message.clone());
                     let input_placeholder = prompt.as_ref().map_or_else(
@@ -408,7 +453,10 @@ impl App for GreeterApp {
                         Step::Authenticated => {
                             let (_, command, env) = self.session_data.get(self.selected_session).cloned().unwrap_or_default();
                             match conversation.start(crate::handoff::wrap_command(&command), env) {
-                                Ok(()) => t("Session start accepted; the handoff helper will exec it.").to_string(),
+                                Ok(()) => match self.save_successful_selection() {
+                                    Ok(()) => t("Session start accepted; the handoff helper will exec it.").to_string(),
+                                    Err(error) => format!("{}: {error}", t("Session was accepted, but the selection could not be saved")),
+                                },
                                 Err(error) => format!("{}: {error}", t("Session start failed")),
                             }
                         }
@@ -515,6 +563,39 @@ mod tests {
         assert!(app.demo);
         assert_eq!(app.users.len(), 1);
         assert_eq!(app.users[0].label, "Demo user");
+    }
+
+    #[test]
+    fn user_switch_restores_and_saves_a_remembered_session() {
+        let dir = tempfile::tempdir().expect("temporary state directory");
+        let mut app = GreeterApp {
+            users: vec![
+                User { name: "alice".into(), label: "Alice".into(), avatar: None },
+                User { name: "bob".into(), label: "Bob".into(), avatar: None },
+            ],
+            session_ids: vec!["mandara".into(), "niri".into()],
+            selected: 1,
+            password: "secret".into(),
+            status: "stale message".into(),
+            state: session_source::GreeterState {
+                sessions: [("bob".into(), "niri".into())].into_iter().collect(),
+                ..Default::default()
+            },
+            state_path: dir.path().join("state.toml"),
+            default_session: 0,
+            ..Default::default()
+        };
+
+        app.reset_for_selected_user();
+
+        assert_eq!(app.selected_session, 1);
+        assert!(app.password.is_empty());
+        assert!(app.status.is_empty());
+        app.save_successful_selection().expect("save selected session");
+
+        let saved = session_source::GreeterState::load(&app.state_path);
+        assert_eq!(saved.last_user.as_deref(), Some("bob"));
+        assert_eq!(saved.sessions.get("bob").map(String::as_str), Some("niri"));
     }
 
     #[test]
