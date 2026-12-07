@@ -146,7 +146,61 @@ pub trait InstallBackend {
     fn is_root(&self) -> bool;
     fn read(&self, path: &Path) -> Option<String>;
     fn write(&self, path: &Path, contents: &str) -> Result<(), String>;
+    fn remove(&self, path: &Path) -> Result<(), String>;
     fn run(&self, argv: &[String]) -> Result<(), String>;
+    fn current_dm(&self) -> Option<String> {
+        None
+    }
+}
+
+/// The real backend. Only the CLI calls it, and only with `--apply`.
+pub struct SystemBackend;
+
+impl InstallBackend for SystemBackend {
+    fn is_root(&self) -> bool {
+        // SAFETY: geteuid has no preconditions.
+        unsafe { libc::geteuid() == 0 }
+    }
+
+    fn read(&self, path: &Path) -> Option<String> {
+        std::fs::read_to_string(path).ok()
+    }
+
+    fn write(&self, path: &Path, contents: &str) -> Result<(), String> {
+        mandara_config::write_atomic(path, contents.as_bytes()).map_err(|error| format!("{error:#}"))
+    }
+
+    fn remove(&self, path: &Path) -> Result<(), String> {
+        if path.exists() {
+            std::fs::remove_file(path).map_err(|error| format!("{}: {error}", path.display()))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn run(&self, argv: &[String]) -> Result<(), String> {
+        let (program, args) = argv.split_first().ok_or_else(|| "empty command".to_string())?;
+        let status = std::process::Command::new(program)
+            .args(args)
+            .status()
+            .map_err(|error| format!("{program}: {error}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{argv:?} failed ({status})"))
+        }
+    }
+
+    fn current_dm(&self) -> Option<String> {
+        current_display_manager(Path::new("/etc/systemd/system/display-manager.service"))
+    }
+}
+
+/// The display manager behind `display-manager.service`.
+pub fn current_display_manager(link: &Path) -> Option<String> {
+    let target = std::fs::read_link(link).ok()?;
+    let name = target.file_name()?.to_string_lossy().trim_end_matches(".service").to_string();
+    (!name.is_empty()).then_some(name)
 }
 
 #[derive(Clone, Debug)]
@@ -161,7 +215,7 @@ pub struct InstallPlan {
 }
 
 impl InstallPlan {
-    pub fn build<B: InstallBackend>(backend: &B, kiosk: Kiosk, current_dm: Option<&str>) -> Self {
+    pub fn build<B: InstallBackend + ?Sized>(backend: &B, kiosk: Kiosk, current_dm: Option<&str>) -> Self {
         let path = Path::new(GREETD_CONFIG);
         let existing = backend.read(path);
         let user = greeter_user(existing.as_deref());
@@ -219,23 +273,36 @@ pub struct PowerRulePlan {
     pub contents: String,
     pub previous: Option<String>,
     pub foreign: bool,
+    pub remove: bool,
 }
 
 impl PowerRulePlan {
-    pub fn build<B: InstallBackend>(backend: &B, user: &str) -> Self {
+    pub fn build<B: InstallBackend + ?Sized>(backend: &B, user: &str) -> Self {
         let previous = backend.read(Path::new(RULE_PATH));
         let foreign = previous.as_deref().is_some_and(|text| !text.starts_with(RULE_MARKER));
         let contents = if foreign { String::new() } else { rule(user) };
-        Self { user: user.into(), contents, previous, foreign }
+        Self { user: user.into(), contents, previous, foreign, remove: false }
+    }
+
+    pub fn build_remove<B: InstallBackend + ?Sized>(backend: &B) -> Self {
+        let previous = backend.read(Path::new(RULE_PATH));
+        let foreign = previous.as_deref().is_some_and(|text| !text.starts_with(RULE_MARKER));
+        Self { user: String::new(), contents: String::new(), previous, foreign, remove: true }
     }
 
     pub fn changes(&self) -> bool {
-        !self.foreign && self.previous.as_deref() != Some(self.contents.as_str())
+        if self.foreign || self.remove {
+            self.previous.is_some() && !self.foreign
+        } else {
+            self.previous.as_deref() != Some(self.contents.as_str())
+        }
     }
 
     pub fn describe(&self) -> String {
         if self.foreign {
             format!("{RULE_PATH} is not Mandara's file; left alone")
+        } else if self.remove {
+            format!("delete {RULE_PATH} (Mandara's rule)")
         } else if self.changes() {
             format!("write the polkit rule for {} at {RULE_PATH}", self.user)
         } else {
@@ -250,7 +317,11 @@ impl PowerRulePlan {
         if !backend.is_root() {
             return Err("not running as root: nothing was changed".into());
         }
-        backend.write(Path::new(RULE_PATH), &self.contents)
+        if self.remove {
+            backend.remove(Path::new(RULE_PATH))
+        } else {
+            backend.write(Path::new(RULE_PATH), &self.contents)
+        }
     }
 }
 
@@ -285,6 +356,11 @@ mod tests {
 
         fn write(&self, path: &Path, contents: &str) -> Result<(), String> {
             self.files.lock().expect("lock").insert(path.to_path_buf(), contents.to_string());
+            Ok(())
+        }
+
+        fn remove(&self, path: &Path) -> Result<(), String> {
+            self.files.lock().expect("lock").remove(path);
             Ok(())
         }
 

@@ -1,8 +1,9 @@
-//! Opens the CPUI greeter as a fullscreen `xdg_toplevel`, or runs the handoff
-//! helper as `cpui-greeter greeter handoff -- <session…>`.
+//! Opens the CPUI greeter as a fullscreen `xdg_toplevel`, runs the handoff
+//! helper (`greeter handoff -- <session…>`), or executes `greeter install` /
+//! `greeter power-rule` plans against the injected system backend.
 
 use cpui::run;
-use cpui_greeter::{GreeterApp, app, handoff};
+use cpui_greeter::{GreeterApp, app, cli, handoff};
 
 fn main() -> Result<(), cpui::Error> {
     let args: Vec<String> = std::env::args().collect();
@@ -13,6 +14,25 @@ fn main() -> Result<(), cpui::Error> {
             std::process::exit(1);
         }
         return Ok(());
+    }
+
+    match cli::parse(&args) {
+        cli::Command::Greeter => {}
+        command => {
+            let mut backend = cli::system_backend();
+            match cli::execute(command, &mut backend) {
+                Ok(text) => {
+                    if !text.is_empty() {
+                        println!("{text}");
+                    }
+                    return Ok(());
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            }
+        }
     }
 
     let greeter = if std::env::var_os("MANDARA_GREETER_LIVE").is_some() {
