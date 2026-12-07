@@ -20,6 +20,9 @@ members = [
     "crates/mandara-install",
     "crates/mandara-version",
     "crates/mandara-webp",
+    "crates/mandara-effects",
+    "crates/mandara-studio-cpui",
+    "crates/cpui-greeter",
     "xtask",
 ]
 
