@@ -6,9 +6,6 @@ rust-version = "1.89"
 license = "GPL-3.0-only"
 description = "CPUI demo-mode slice of Mandara Login (greetd greeter)"
 
-# Standalone until merged into the parent workspace.
-[workspace]
-
 [dependencies]
 cpui = { version = "=0.1.3", features = ["i18n"] }
 mandara-theme = { path = "../mandara-theme" }
@@ -23,3 +20,6 @@ mandara-install = { path = "../mandara-install" }
 
 [dev-dependencies]
 tempfile = "3"
+
+[lints]
+workspace = true
