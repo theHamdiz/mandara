@@ -4,7 +4,7 @@
 //! both `MANDARA_GREETER_LIVE=1` and a greetd socket; it discovers real users
 //! and sessions and drives the same `Conversation` over the real socket.
 
-use std::{io, path::{Path, PathBuf}};
+use std::{collections::HashMap, io, path::{Path, PathBuf}};
 use chrono::{Local, Locale};
 
 use cpui::{App, Bitmap, Color, IconName, Rect as CpuiRect, Sizing, Style, Ui};
@@ -231,6 +231,10 @@ pub struct GreeterApp {
     pub status: String,
     pub conversation: Option<Conversation<GreeterTransport>>,
     pub power: PowerController,
+    config: crate::config::GreeterConfig,
+    /// Ownership-validated wallpapers shared by each login account's
+    /// Mandara session. They are never read from the account's home.
+    wallpapers: HashMap<String, PathBuf>,
     presentation: Presentation,
     state: session_source::GreeterState,
     state_path: PathBuf,
@@ -265,6 +269,8 @@ impl Default for GreeterApp {
             status: String::new(),
             conversation: None,
             power: PowerController::system(true),
+            config: config.clone(),
+            wallpapers: HashMap::new(),
             presentation: Presentation::from_config(&config),
             state: session_source::GreeterState::default(),
             state_path: session_source::state_path(true),
@@ -284,7 +290,13 @@ impl GreeterApp {
     pub fn live() -> io::Result<Self> {
         let config = crate::config::GreeterConfig::load(false);
         let transport = transport::from_env(true)?;
-        let discovered: Vec<User> = user_source::list_users()
+        let discovered = user_source::list_users();
+        let wallpapers = shared_wallpapers(
+            &discovered,
+            config.background.user_wallpaper,
+            Path::new(mandara_config::paths::LOGIN_WALLPAPER_DIR),
+        );
+        let discovered: Vec<User> = discovered
             .into_iter()
             .map(|user| {
                 let avatar = user_source::load_avatar(&user, config.user.avatar_size as u32);
@@ -305,6 +317,7 @@ impl GreeterApp {
             .get(selected)
             .map(|user| state.session_index_for(&user.name, &session_ids, default_session))
             .unwrap_or(default_session);
+        let selected_wallpaper = users.get(selected).and_then(|user| wallpapers.get(&user.name)).cloned();
         let session_data: Vec<(String, Vec<String>, Vec<String>)> = sessions
             .into_iter()
             .map(|session| {
@@ -329,11 +342,13 @@ impl GreeterApp {
             status: String::new(),
             conversation: Some(Conversation::new(transport)),
             power: PowerController::system(false),
+            config: config.clone(),
+            wallpapers,
             presentation: Presentation::from_config(&config),
             state,
             state_path,
             default_session,
-            backdrop: load_backdrop(&config, false),
+            backdrop: load_backdrop_with_preferred(&config, false, selected_wallpaper.as_deref()),
             clock_waker_started: false,
             theme_applied: false,
             configured_theme: theme::theme_for_config(&config),
@@ -345,12 +360,14 @@ impl GreeterApp {
         self.selected_session = self.users.get(self.selected).map_or(self.default_session, |user| {
             self.state.session_index_for(&user.name, &self.session_ids, self.default_session)
         });
+        self.refresh_backdrop_for_selected_user();
         self.reset_authentication();
     }
 
     fn use_manual_username(&mut self) {
         self.manual_username = Some(String::new());
         self.selected_session = self.default_session;
+        self.refresh_backdrop_for_selected_user();
         self.reset_authentication();
     }
 
@@ -385,6 +402,17 @@ impl GreeterApp {
         self.state.last_user = Some(user.clone());
         self.state.sessions.insert(user, session.clone());
         self.state.save(&self.state_path)
+    }
+
+    fn refresh_backdrop_for_selected_user(&mut self) {
+        let wallpaper = self
+            .manual_username
+            .is_none()
+            .then(|| self.users.get(self.selected))
+            .flatten()
+            .and_then(|user| self.wallpapers.get(&user.name))
+            .cloned();
+        self.backdrop = load_backdrop_with_preferred(&self.config, self.demo, wallpaper.as_deref());
     }
 }
 
@@ -742,18 +770,40 @@ fn soften_backdrop(image: image::DynamicImage, blur: f32) -> image::RgbaImage {
         .to_rgba8()
 }
 
+fn shared_wallpapers(users: &[user_source::User], enabled: bool, directory: &Path) -> HashMap<String, PathBuf> {
+    if !enabled {
+        return HashMap::new();
+    }
+    users
+        .iter()
+        .filter_map(|user| {
+            mandara_config::paths::shared_login_wallpaper(directory, &user.name, user.uid)
+                .map(|wallpaper| (user.name.clone(), wallpaper))
+        })
+        .collect()
+}
+
 fn load_backdrop(config: &crate::config::GreeterConfig, demo: bool) -> Option<Bitmap> {
+    load_backdrop_with_preferred(config, demo, None)
+}
+
+/// Loads the selected account's ownership-validated wallpaper first, then
+/// falls back to the configured wallpaper list when it is absent or corrupt.
+fn load_backdrop_with_preferred(config: &crate::config::GreeterConfig, demo: bool, preferred: Option<&Path>) -> Option<Bitmap> {
     if config.background.mode == crate::config::BackgroundMode::Solid {
         return None;
     }
     let mut images = crate::config::list_images(&config.image_dirs(demo));
     crate::config::apply_playlist(&mut images, &config.background.playlist);
-    let path = images.into_iter().next()?;
-    let metadata = std::fs::metadata(&path).ok()?;
+    preferred.into_iter().chain(images.iter().map(PathBuf::as_path)).find_map(|path| load_backdrop_path(path, config.background.blur))
+}
+
+fn load_backdrop_path(path: &Path, blur: f32) -> Option<Bitmap> {
+    let metadata = std::fs::metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_BACKDROP_BYTES {
         return None;
     }
-    let mut reader = image::ImageReader::open(Path::new(&path)).ok()?.with_guessed_format().ok()?;
+    let mut reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_BACKDROP_SIDE);
     limits.max_image_height = Some(MAX_BACKDROP_SIDE);
@@ -766,7 +816,7 @@ fn load_backdrop(config: &crate::config::GreeterConfig, demo: bool) -> Option<Bi
     } else {
         image.resize(width, height, image::imageops::FilterType::Triangle)
     };
-    let image = soften_backdrop(image, config.background.blur);
+    let image = soften_backdrop(image, blur);
     Bitmap::from_rgba(image.width(), image.height(), image.into_raw())
 }
 
@@ -1071,6 +1121,75 @@ mod tests {
         config.background.playlist = vec!["chosen-wallpaper.png".into()];
 
         assert_eq!(load_backdrop(&config, false).map(|bitmap| bitmap.size()), Some((2, 1)));
+    }
+
+    #[test]
+    fn selected_user_wallpaper_overrides_the_configured_wallpaper() {
+        let dir = tempfile::tempdir().expect("temporary image directory");
+        let configured = dir.path().join("configured.png");
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]))
+            .save(&configured)
+            .expect("write configured wallpaper");
+        let selected = dir.path().join("selected.png");
+        image::RgbaImage::from_pixel(2, 1, image::Rgba([4, 5, 6, 128]))
+            .save(&selected)
+            .expect("write selected wallpaper");
+        let mut config = crate::config::GreeterConfig::default();
+        config.background.image_dirs = vec![dir.path().to_path_buf()];
+
+        assert_eq!(
+            load_backdrop_with_preferred(&config, false, Some(&selected)).map(|bitmap| bitmap.size()),
+            Some((2, 1)),
+        );
+    }
+
+    #[test]
+    fn shared_wallpapers_use_only_the_validated_owner_file() {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let dir = tempfile::tempdir().expect("temporary wallpaper directory");
+        let uid = std::fs::metadata(dir.path()).expect("read temporary directory metadata").uid();
+        image::RgbImage::from_pixel(1, 1, image::Rgb([1, 2, 3]))
+            .save(dir.path().join("ada.jpg"))
+            .expect("write shared wallpaper");
+        let users = vec![user_source::User {
+            name: "ada".into(),
+            display: "Ada".into(),
+            uid,
+            home: PathBuf::from("/home/ada"),
+            shell: "/bin/sh".into(),
+        }];
+
+        let wallpapers = shared_wallpapers(&users, true, dir.path());
+        assert_eq!(wallpapers.get("ada"), Some(&dir.path().join("ada.jpg")));
+        assert!(shared_wallpapers(&users, false, dir.path()).is_empty());
+    }
+
+    #[test]
+    fn manual_login_restores_the_configured_wallpaper() {
+        let dir = tempfile::tempdir().expect("temporary image directory");
+        let configured = dir.path().join("configured.png");
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]))
+            .save(&configured)
+            .expect("write configured wallpaper");
+        let selected = dir.path().join("selected.png");
+        image::RgbaImage::from_pixel(2, 1, image::Rgba([4, 5, 6, 255]))
+            .save(&selected)
+            .expect("write selected wallpaper");
+        let mut config = crate::config::GreeterConfig::default();
+        config.background.image_dirs = vec![dir.path().to_path_buf()];
+        let mut app = GreeterApp {
+            demo: false,
+            users: vec![User { name: "ada".into(), label: "Ada".into(), avatar: None }],
+            config: config.clone(),
+            wallpapers: [("ada".into(), selected)].into_iter().collect(),
+            ..Default::default()
+        };
+
+        app.reset_for_selected_user();
+        assert_eq!(app.backdrop.as_ref().map(Bitmap::size), Some((2, 1)));
+        app.use_manual_username();
+        assert_eq!(app.backdrop.as_ref().map(Bitmap::size), Some((1, 1)));
     }
 
     #[test]
