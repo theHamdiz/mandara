@@ -136,18 +136,12 @@ fn password_input(
     width: f32,
     large: bool,
     masked: bool,
+    autofocus: bool,
 ) -> bool {
-    if masked {
-        if large {
-            ui.text_input(password).placeholder(placeholder).w(width).password().large().submitted()
-        } else {
-            ui.text_input(password).placeholder(placeholder).w(width).password().submitted()
-        }
-    } else if large {
-        ui.text_input(password).placeholder(placeholder).w(width).large().submitted()
-    } else {
-        ui.text_input(password).placeholder(placeholder).w(width).submitted()
-    }
+    let input = ui.text_input(password).placeholder(placeholder).w(width);
+    let input = if autofocus { input.autofocus() } else { input };
+    let input = if masked { input.password() } else { input };
+    if large { input.large().submitted() } else { input.submitted() }
 }
 
 fn power_icon(action: PowerAction) -> IconName {
@@ -582,7 +576,7 @@ impl App for GreeterApp {
                     if self.prompt.is_none() {
                         if let Some(username) = &mut self.manual_username {
                             ui.field(t("Username")).children(|ui| {
-                                ui.text_input(username).placeholder(t("Username")).w(self.presentation.password_width);
+                                ui.text_input(username).placeholder(t("Username")).w(self.presentation.password_width).autofocus();
                             });
                             if self.allow_manual_user && !self.users.is_empty()
                                 && ui.button(t("Use listed account")).clicked()
@@ -615,6 +609,7 @@ impl App for GreeterApp {
                         || self.presentation.password_placeholder.clone(),
                         |prompt| prompt.message.trim_end_matches(':').to_string(),
                     );
+                    let password_autofocus = self.manual_username.is_none() || prompt.is_some();
                     let submitted = ui.field(prompt_label).children(|ui| {
                         let secret = prompt.as_ref().is_none_or(|prompt| prompt.secret);
                         let inline_submit = matches!(
@@ -635,6 +630,7 @@ impl App for GreeterApp {
                                     (self.presentation.password_width - 52.0 * control_count as f32).max(100.0),
                                     self.presentation.password_large,
                                     secret && !self.password_revealed,
+                                    password_autofocus,
                                 );
                                 if reveal_visible {
                                     let label = if self.password_revealed {
@@ -670,6 +666,7 @@ impl App for GreeterApp {
                                 self.presentation.password_width,
                                 self.presentation.password_large,
                                 secret,
+                                password_autofocus,
                             )
                         }
                     });
@@ -1450,6 +1447,22 @@ mod tests {
         assert!(differs(&plain, &hud, 24..42, 120..500), "HUD grid must draw on the backdrop");
         assert!(differs(&plain, &prism, 150..220, 420..500), "Prism glow field must draw on the backdrop");
         assert!(differs(&plain, &horizon, 24..100, 80..150), "Horizon field must replace the backdrop");
+    }
+
+    #[test]
+    fn manual_login_autofocuses_the_username_before_the_password() {
+        let (light, _) = crate::theme::themes();
+        let mut target = cpui::Offscreen::new(1366.0, 768.0, 1.0).expect("offscreen target");
+        let mut context = cpui::Context::new(light);
+        let mut app = GreeterApp::default();
+        app.use_manual_username();
+        context.frame(&mut target, &mut app);
+
+        context.input.text.push_str("manual-user");
+        context.frame(&mut target, &mut app);
+
+        assert_eq!(app.manual_username.as_deref(), Some("manual-user"));
+        assert!(app.password.is_empty());
     }
 
     #[test]

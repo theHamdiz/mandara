@@ -49,3 +49,18 @@ fn password_field_accepts_and_submits_text_without_losing_the_frame() {
     assert!(app.password.is_empty());
     assert!(!app.status.is_empty());
 }
+
+#[test]
+fn password_field_accepts_keyboard_input_without_a_pointer_click() {
+    let (light, _) = theme::themes();
+    let mut target = Offscreen::new(1366.0, 768.0, 1.0).expect("offscreen target");
+    let mut ctx = Context::new(light);
+    let mut app = GreeterApp::default();
+    ctx.frame(&mut target, &mut app);
+
+    ctx.input.text.push_str("keyboard-first");
+    let output = ctx.frame(&mut target, &mut app);
+
+    assert!(output.drawn, "keyboard input must leave a rendered frame");
+    assert_eq!(app.password, "keyboard-first");
+}
