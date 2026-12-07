@@ -27,8 +27,9 @@ pub struct GreeterApp {
     pub users: Vec<User>,
     pub selected: usize,
     pub password: String,
-    pub session: String,
-    pub sessions: Vec<String>,
+    /// (label, command, environment) for each selectable session.
+    pub session_data: Vec<(String, Vec<String>, Vec<String>)>,
+    pub selected_session: usize,
     pub status: String,
     pub conversation: Option<Conversation<GreeterTransport>>,
 }
@@ -42,8 +43,12 @@ impl Default for GreeterApp {
             users: vec![User { name: "demo".into(), label: "Demo user".into() }],
             selected: 0,
             password: String::new(),
-            session: "Mandara".into(),
-            sessions: vec!["Mandara".into(), "Niri".into(), "Labwc".into()],
+            session_data: vec![
+                ("Mandara".into(), vec!["true".into()], vec![]),
+                ("Niri".into(), vec!["true".into()], vec![]),
+                ("Labwc".into(), vec!["true".into()], vec![]),
+            ],
+            selected_session: 0,
             status: String::new(),
             conversation: None,
         }
@@ -59,17 +64,20 @@ impl GreeterApp {
             .into_iter()
             .map(|user| User { name: user.name, label: user.display })
             .collect();
-        let sessions: Vec<String> = session_source::list_sessions(mandara_i18n::language().code())
+        let session_data: Vec<(String, Vec<String>, Vec<String>)> = session_source::list_sessions(mandara_i18n::language().code())
             .into_iter()
-            .map(|session| session.name)
+            .map(|session| {
+                let name = session.name.clone();
+                (name, session.command(), session.env())
+            })
             .collect();
-        if users.is_empty() || sessions.is_empty() {
+        if users.is_empty() || session_data.is_empty() {
             return Err(io::Error::new(io::ErrorKind::NotFound, "no login users or sessions found"));
         }
         Ok(Self {
             demo: false,
-            session: sessions[0].clone(),
-            sessions,
+            session_data,
+            selected_session: 0,
             users,
             selected: 0,
             password: String::new(),
@@ -115,9 +123,14 @@ impl App for GreeterApp {
                 ui.field(t("Password")).children(|ui| {
                     ui.text_input(&mut self.password);
                 });
-                let sessions = self.sessions.iter().map(|name| (name.clone(), name.clone())).collect::<Vec<_>>();
+                let sessions = self
+                    .session_data
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (name, _, _))| (index, name.clone()))
+                    .collect::<Vec<_>>();
                 ui.field(t("Session")).children(|ui| {
-                    ui.select(&mut self.session, &sessions);
+                    ui.select(&mut self.selected_session, &sessions);
                 });
                 if ui.button(t("Sign in")).primary().clicked() {
                     let user = self.users.get(self.selected).map_or_else(String::new, |u| u.name.clone());
@@ -135,7 +148,13 @@ impl App for GreeterApp {
                     wipe(&mut self.password);
                     self.status = match step {
                         Step::Authenticated if self.demo => t("Demo: credentials accepted; no session started.").to_string(),
-                        Step::Authenticated => t("Credentials accepted; the session is not started in this slice.").to_string(),
+                        Step::Authenticated => {
+                            let (_, command, env) = self.session_data.get(self.selected_session).cloned().unwrap_or_default();
+                            match conversation.start(crate::handoff::wrap_command(&command), env) {
+                                Ok(()) => t("Session start accepted; the handoff helper will exec it.").to_string(),
+                                Err(error) => format!("{}: {error}", t("Session start failed")),
+                            }
+                        }
                         Step::Denied(message) => format!("{}: {message}", t("Login denied")),
                         Step::Prompt { message, .. } => message,
                         Step::Failed(message) => format!("{}: {message}", t("Login failed")),
