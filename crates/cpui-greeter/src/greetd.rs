@@ -262,7 +262,13 @@ impl<T: Transport> Conversation<T> {
                 self.cancel();
                 Err(format!("unexpected reply to start_session: {other:?}"))
             }
-            Err(e) => Err(e.to_string()),
+            // A transport failure leaves the session active on the daemon's
+            // side; cancel it before reporting the error so the next login
+            // starts from a clean session (and no console blanking happens).
+            Err(e) => {
+                self.cancel();
+                Err(e.to_string())
+            }
         }
     }
 
@@ -468,11 +474,17 @@ mod tests {
     struct Script {
         replies: VecDeque<Response>,
         seen: std::sync::Arc<std::sync::Mutex<Vec<Request>>>,
+        /// Simulates a write/read failure on `start_session` only; every other
+        /// request (notably the cancellation) still succeeds.
+        io_error_on_start: bool,
     }
 
     impl Transport for Script {
         fn roundtrip(&mut self, req: &Request) -> io::Result<Response> {
             self.seen.lock().unwrap().push(req.clone());
+            if self.io_error_on_start && matches!(req, Request::StartSession { .. }) {
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "start_session I/O failure"));
+            }
             Ok(self.replies.pop_front().unwrap_or(Response::Success))
         }
     }
@@ -503,7 +515,7 @@ mod tests {
         let prepares = Rc::new(RefCell::new(0));
         let console = RecordingConsole { blanks: blanks.clone(), prepares: prepares.clone() };
         (
-            Conversation::with_console(Script { replies: replies.into(), seen: seen.clone() }, Box::new(console)),
+            Conversation::with_console(Script { replies: replies.into(), seen: seen.clone(), io_error_on_start: false }, Box::new(console)),
             seen,
             blanks,
             prepares,
@@ -622,5 +634,30 @@ mod tests {
         assert_eq!(requests.last(), Some(&Request::CancelSession));
         drop(requests);
         assert_eq!(*blanks.borrow(), 0);
+    }
+
+    #[test]
+    fn start_session_io_failure_cancels_and_does_not_blank() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let blanks = Rc::new(RefCell::new(0));
+        let console = RecordingConsole { blanks: blanks.clone(), prepares: Rc::new(RefCell::new(0)) };
+        let script = Script {
+            replies: vec![msg(AuthMessageType::Secret, "Password:"), Response::Success].into(),
+            seen: seen.clone(),
+            io_error_on_start: true,
+        };
+        let mut conversation = Conversation::with_console(script, Box::new(console));
+
+        assert_eq!(conversation.begin("eve", Some("pw".into())).0, Step::Authenticated);
+        let error = conversation.start(vec!["sway".into()], vec![]).unwrap_err();
+        assert!(error.contains("start_session I/O failure"), "{error}");
+
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 4, "create, answer, start, cancel: {requests:?}");
+        assert!(matches!(requests[2], Request::StartSession { .. }));
+        assert_eq!(requests[3], Request::CancelSession);
+        drop(requests);
+        assert!(!conversation.active);
+        assert_eq!(*blanks.borrow(), 0, "no console blanking when start failed");
     }
 }

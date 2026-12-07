@@ -34,12 +34,16 @@ CPUI demo-mode slice of Mandara Login.
   (`mandara greeter power-rule`) is part of the install adapter, not included.
 - `Conversation::start()` sends `start_session` with the session argv wrapped
   by `cpui-greeter greeter handoff --`, and blanks the console only on success;
-  failures cancel the session. The helper (`handoff::run`) prepares the VT,
-  silences stdio and `exec`s the session. `vt` is a GPUI-free copy of
-  `mandara-services::vt`. All VT calls go through an injectable `Console`, so
-  tests use a recorder and never open `/dev/tty` or exec a session.
+  every failure, including a transport I/O error, cancels the session. The
+  helper's argv parser recognises `greeter handoff`, strips only the delimiter
+  immediately after `handoff` and keeps later session arguments intact. The
+  helper (`handoff::run`) prepares the VT, silences stdio and `exec`s the
+  session. `vt` is a GPUI-free copy of `mandara-services::vt`: a failed
+  `KDSETMODE` is not reported as success and does not blank the console. All
+  VT calls go through injectable `Console` / `Vt` traits, so tests use
+  recorders and never open a console VT or exec a session.
 
-`cargo test -p cpui-greeter --all-targets` currently passes 43 unit tests +
+`cargo test -p cpui-greeter --all-targets` currently passes 49 unit tests +
 1 render test; `cargo clippy -p cpui-greeter --all-targets -- -D warnings` is
 clean.
 `mandara-install` is only used for `plasma::data_roots`; replace that with a
