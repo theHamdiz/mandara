@@ -6,7 +6,7 @@
 
 use std::io;
 
-use cpui::{App, Bitmap, Rect as CpuiRect, Sizing, Ui};
+use cpui::{App, Bitmap, Rect as CpuiRect, Sizing, Style, Ui};
 use mandara_i18n::t;
 use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
 
@@ -26,6 +26,10 @@ struct Presentation {
     vertical_gap: f32,
     avatar_size: f32,
     backdrop_dim: f32,
+    card_enabled: bool,
+    card_padding: f32,
+    card_radius: f32,
+    card_border: f32,
 }
 
 impl Presentation {
@@ -36,6 +40,10 @@ impl Presentation {
             vertical_gap: (config.card.padding * 0.55).clamp(8.0, 28.0),
             avatar_size: config.user.avatar_size.clamp(32.0, 320.0),
             backdrop_dim: config.background.dim.clamp(0.0, 1.0),
+            card_enabled: config.card.enabled,
+            card_padding: config.card.padding.clamp(0.0, 96.0),
+            card_radius: config.card.radius.clamp(0.0, 96.0),
+            card_border: config.card.border.clamp(0.0, 8.0),
         }
     }
 }
@@ -183,7 +191,21 @@ impl App for GreeterApp {
                     },
                 );
             });
-            ui.card().w(self.presentation.card_width).children(|ui| {
+            let mut surface = ui.theme().surface;
+            let mut border = ui.theme().border;
+            if !self.presentation.card_enabled {
+                surface.a = 0.0;
+                border.a = 0.0;
+            }
+            ui.container(
+                Style::column()
+                    .w(self.presentation.card_width)
+                    .p(self.presentation.card_padding)
+                    .gap(self.presentation.vertical_gap)
+                    .bg(surface)
+                    .border(self.presentation.card_border, border)
+                    .rounded(self.presentation.card_radius),
+            ).children(|ui| {
                 // Match the GPUI greeter's login hierarchy: the selected
                 // person is the visual focus, with Mandara Login kept as the
                 // quiet product label rather than the card's only heading.
@@ -323,6 +345,7 @@ mod tests {
         assert_eq!(presentation.vertical_gap, 22.0);
         assert_eq!(presentation.avatar_size, config.user.avatar_size);
         assert_eq!(presentation.backdrop_dim, config.background.dim);
+        assert_eq!(presentation.card_radius, config.card.radius);
     }
 
     #[test]
