@@ -138,6 +138,25 @@ pub struct User {
     avatar: Option<Bitmap>,
 }
 
+/// Applies the shared account-list policy before the CPUI form sees an
+/// account. When no listed account remains, a manual username is required;
+/// this matches the GPUI greeter's fallback instead of failing before PAM can
+/// authenticate a valid, unlisted account.
+fn configured_users(mut users: Vec<User>, config: &crate::config::UserConfig, state: &session_source::GreeterState) -> (Vec<User>, bool) {
+    users.retain(|user| !config.hidden.iter().any(|hidden| hidden == &user.name));
+    match config.list {
+        crate::config::UserList::All => {}
+        crate::config::UserList::LastUser => {
+            if let Some(last) = &state.last_user {
+                users.retain(|user| &user.name == last);
+            }
+        }
+        crate::config::UserList::Manual => users.clear(),
+    }
+    let manual = config.list == crate::config::UserList::Manual || users.is_empty();
+    (users, manual)
+}
+
 /// An unanswered PAM prompt. Secret prompts are shown as a password field;
 /// visible prompts (for example, an OTP) are shown as ordinary text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,6 +189,9 @@ pub struct GreeterApp {
     pub demo: bool,
     pub users: Vec<User>,
     pub selected: usize,
+    /// Set when the configured policy needs a login name typed explicitly.
+    manual_username: Option<String>,
+    allow_manual_user: bool,
     pub password: String,
     /// (label, command, environment) for each selectable session.
     pub session_data: Vec<(String, Vec<String>, Vec<String>)>,
@@ -197,6 +219,8 @@ impl Default for GreeterApp {
             demo: true,
             users: vec![User { name: "demo".into(), label: "Demo user".into(), avatar: None }],
             selected: 0,
+            manual_username: None,
+            allow_manual_user: false,
             password: String::new(),
             session_data: vec![
                 ("Mandara".into(), vec!["true".into()], vec![]),
@@ -225,7 +249,7 @@ impl GreeterApp {
     pub fn live() -> io::Result<Self> {
         let config = crate::config::GreeterConfig::load(false);
         let transport = transport::from_env(true)?;
-        let users: Vec<User> = user_source::list_users()
+        let discovered: Vec<User> = user_source::list_users()
             .into_iter()
             .map(|user| {
                 let avatar = user_source::load_avatar(&user, config.user.avatar_size as u32);
@@ -238,6 +262,7 @@ impl GreeterApp {
             .collect();
         let state_path = session_source::state_path(false);
         let state = session_source::GreeterState::load(&state_path);
+        let (users, manual_username) = configured_users(discovered, &config.user, &state);
         let default_session = session_source::default_session_index(&sessions, &config.session.default);
         let session_ids = sessions.iter().map(|session| session.id.clone()).collect::<Vec<_>>();
         let selected = state.last_user.as_ref().and_then(|name| users.iter().position(|user| &user.name == name)).unwrap_or(0);
@@ -252,8 +277,8 @@ impl GreeterApp {
                 (name, session.command(), session.env())
             })
             .collect();
-        if users.is_empty() || session_data.is_empty() {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "no login users or sessions found"));
+        if session_data.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no login sessions found"));
         }
         Ok(Self {
             demo: false,
@@ -262,6 +287,8 @@ impl GreeterApp {
             selected_session,
             users,
             selected,
+            manual_username: manual_username.then(String::new),
+            allow_manual_user: config.user.list == crate::config::UserList::LastUser,
             password: String::new(),
             status: String::new(),
             conversation: Some(Conversation::new(transport)),
@@ -280,6 +307,16 @@ impl GreeterApp {
         self.selected_session = self.users.get(self.selected).map_or(self.default_session, |user| {
             self.state.session_index_for(&user.name, &self.session_ids, self.default_session)
         });
+        self.reset_authentication();
+    }
+
+    fn use_manual_username(&mut self) {
+        self.manual_username = Some(String::new());
+        self.selected_session = self.default_session;
+        self.reset_authentication();
+    }
+
+    fn reset_authentication(&mut self) {
         crate::greetd::wipe(&mut self.password);
         self.prompt = None;
         self.status.clear();
@@ -288,11 +325,21 @@ impl GreeterApp {
         }
     }
 
+    fn login_name(&self) -> String {
+        match self.manual_username.as_deref() {
+            Some(name) => name.trim().to_string(),
+            None => self.users.get(self.selected).map_or_else(String::new, |user| user.name.clone()),
+        }
+    }
+
     fn save_successful_selection(&mut self) -> io::Result<()> {
-        let Some(user) = self.users.get(self.selected) else { return Ok(()) };
+        let user = self.login_name();
+        if user.is_empty() {
+            return Ok(());
+        }
         let Some(session) = self.session_ids.get(self.selected_session) else { return Ok(()) };
-        self.state.last_user = Some(user.name.clone());
-        self.state.sessions.insert(user.name.clone(), session.clone());
+        self.state.last_user = Some(user.clone());
+        self.state.sessions.insert(user, session.clone());
         self.state.save(&self.state_path)
     }
 }
@@ -364,7 +411,7 @@ impl App for GreeterApp {
                 // Match the GPUI greeter's login hierarchy: the selected
                 // person is the visual focus, with Mandara Login kept as the
                 // quiet product label rather than the card's only heading.
-                let selected_user = self.users.get(self.selected);
+                let selected_user = self.manual_username.is_none().then(|| self.users.get(self.selected)).flatten();
                 if let Some(user) = selected_user {
                     ui.row().center().children(|ui| {
                         let avatar = ui.avatar(&user.label).size(self.presentation.avatar_size);
@@ -387,18 +434,35 @@ impl App for GreeterApp {
                     });
                 }
                 let password_submitted = ui.container(Style::column().w(self.presentation.password_width)).children(|ui| {
-                    let options = self
-                        .users
-                        .iter()
-                        .enumerate()
-                        .map(|(index, user)| (index, user.label.clone()))
-                        .collect::<Vec<_>>();
-                    let selected_user = self.selected;
-                    ui.field(t("User")).children(|ui| {
-                        ui.select(&mut self.selected, &options).w(self.presentation.password_width);
-                    });
-                    if self.selected != selected_user {
-                        self.reset_for_selected_user();
+                    if self.prompt.is_none() {
+                        if let Some(username) = &mut self.manual_username {
+                            ui.field(t("Username")).children(|ui| {
+                                ui.text_input(username).placeholder(t("Username")).w(self.presentation.password_width);
+                            });
+                            if self.allow_manual_user && !self.users.is_empty()
+                                && ui.button(t("Use listed account")).clicked()
+                            {
+                                self.manual_username = None;
+                                self.reset_for_selected_user();
+                            }
+                        } else {
+                            let options = self
+                                .users
+                                .iter()
+                                .enumerate()
+                                .map(|(index, user)| (index, user.label.clone()))
+                                .collect::<Vec<_>>();
+                            let selected_user = self.selected;
+                            ui.field(t("User")).children(|ui| {
+                                ui.select(&mut self.selected, &options).w(self.presentation.password_width);
+                            });
+                            if self.selected != selected_user {
+                                self.reset_for_selected_user();
+                            }
+                            if self.allow_manual_user && ui.button(t("Other user")).clicked() {
+                                self.use_manual_username();
+                            }
+                        }
                     }
                     let prompt = self.prompt.clone();
                     let prompt_label = prompt.as_ref().map_or_else(|| t("Password").to_string(), |prompt| prompt.message.clone());
@@ -433,7 +497,11 @@ impl App for GreeterApp {
                 let action_label = if self.prompt.is_some() { t("Continue") } else { t("Sign in") };
                 let sign_in_clicked = ui.row().center().children(|ui| ui.button(action_label).primary().clicked());
                 if submit_requested(password_submitted, sign_in_clicked) {
-                    let user = self.users.get(self.selected).map_or_else(String::new, |u| u.name.clone());
+                    let user = self.login_name();
+                    if user.is_empty() {
+                        self.status = t("Enter a user name").to_string();
+                        return;
+                    }
                     let mut conversation = match self.conversation.take() {
                         Some(conversation) => conversation,
                         None => match transport::from_env(!self.demo) {
@@ -563,6 +631,40 @@ mod tests {
         assert!(app.demo);
         assert_eq!(app.users.len(), 1);
         assert_eq!(app.users[0].label, "Demo user");
+    }
+
+    #[test]
+    fn configured_user_list_hides_accounts_and_supports_manual_login() {
+        let users = vec![
+            User { name: "alice".into(), label: "Alice".into(), avatar: None },
+            User { name: "bob".into(), label: "Bob".into(), avatar: None },
+            User { name: "guest".into(), label: "Guest".into(), avatar: None },
+        ];
+        let state = session_source::GreeterState { last_user: Some("bob".into()), ..Default::default() };
+        let config = crate::config::UserConfig { hidden: vec!["guest".into()], ..Default::default() };
+
+        let (listed, manual) = configured_users(users.clone(), &config, &state);
+        assert_eq!(listed.iter().map(|user| user.name.as_str()).collect::<Vec<_>>(), ["alice", "bob"]);
+        assert!(!manual);
+
+        let last_user = crate::config::UserConfig { list: crate::config::UserList::LastUser, ..config.clone() };
+        let (listed, manual) = configured_users(users.clone(), &last_user, &state);
+        assert_eq!(listed.iter().map(|user| user.name.as_str()).collect::<Vec<_>>(), ["bob"]);
+        assert!(!manual);
+
+        let manual_user = crate::config::UserConfig { list: crate::config::UserList::Manual, ..config };
+        let (listed, manual) = configured_users(users, &manual_user, &state);
+        assert!(listed.is_empty());
+        assert!(manual);
+    }
+
+    #[test]
+    fn manual_username_never_falls_back_to_a_listed_account() {
+        let app = GreeterApp { manual_username: Some("  ".into()), ..Default::default() };
+        assert!(app.login_name().is_empty());
+
+        let app = GreeterApp { manual_username: Some("  alice  ".into()), ..Default::default() };
+        assert_eq!(app.login_name(), "alice");
     }
 
     #[test]
