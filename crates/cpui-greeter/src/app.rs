@@ -130,6 +130,7 @@ pub struct GreeterApp {
     presentation: Presentation,
     prompt: Option<AuthPrompt>,
     backdrop: Option<Bitmap>,
+    clock_waker_started: bool,
 }
 
 impl Default for GreeterApp {
@@ -153,6 +154,7 @@ impl Default for GreeterApp {
             power: PowerController::system(true),
             presentation: Presentation::from_config(&config),
             backdrop: load_backdrop(&config, true),
+            clock_waker_started: false,
             prompt: None,
         }
     }
@@ -193,6 +195,7 @@ impl GreeterApp {
             power: PowerController::system(false),
             presentation: Presentation::from_config(&config),
             backdrop: load_backdrop(&config, false),
+            clock_waker_started: false,
             prompt: None,
         })
     }
@@ -201,6 +204,19 @@ impl GreeterApp {
 impl App for GreeterApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let _ = ui.set_language(mandara_i18n::language().code());
+        if !self.clock_waker_started {
+            let waker = ui.waker();
+            let interval = if self.presentation.clock_seconds {
+                std::time::Duration::from_secs(1)
+            } else {
+                std::time::Duration::from_secs(60)
+            };
+            std::thread::spawn(move || loop {
+                std::thread::sleep(interval);
+                waker.wake();
+            });
+            self.clock_waker_started = true;
+        }
         ui.stack().fill().children(|ui| {
             if let Some(backdrop) = &self.backdrop {
                 ui.image(backdrop).size(Sizing::FILL, Sizing::FILL);
