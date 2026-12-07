@@ -6,7 +6,7 @@
 
 use std::io;
 
-use cpui::{App, Bitmap, Rect as CpuiRect, Sizing, Style, Ui};
+use cpui::{App, Bitmap, Color, Rect as CpuiRect, Sizing, Style, Ui};
 use mandara_i18n::t;
 use mandara_effects::{CpuiPaint, CpuEffects, EffectsBackend as _, Glass, Rect as FxRect, Rgba, Shadow};
 
@@ -30,6 +30,8 @@ struct Presentation {
     card_padding: f32,
     card_radius: f32,
     card_border: f32,
+    card_fill: Option<Color>,
+    card_border_color: Option<Color>,
 }
 
 impl Presentation {
@@ -44,8 +46,22 @@ impl Presentation {
             card_padding: config.card.padding.clamp(0.0, 96.0),
             card_radius: config.card.radius.clamp(0.0, 96.0),
             card_border: config.card.border.clamp(0.0, 8.0),
+            card_fill: hex_color(&config.card.fill, config.card.opacity),
+            card_border_color: hex_color(&config.card.border_color, 1.0),
         }
     }
+}
+
+fn hex_color(value: &str, alpha: f32) -> Option<Color> {
+    let value = value.trim().strip_prefix('#').unwrap_or(value.trim());
+    if value.len() != 6 { return None; }
+    let rgb = u32::from_str_radix(value, 16).ok()?;
+    Some(Color {
+        r: ((rgb >> 16) & 0xff) as f32 / 255.0,
+        g: ((rgb >> 8) & 0xff) as f32 / 255.0,
+        b: (rgb & 0xff) as f32 / 255.0,
+        a: alpha.clamp(0.0, 1.0),
+    })
 }
 
 #[derive(Clone)]
@@ -191,8 +207,8 @@ impl App for GreeterApp {
                     },
                 );
             });
-            let mut surface = ui.theme().surface;
-            let mut border = ui.theme().border;
+            let mut surface = self.presentation.card_fill.unwrap_or(ui.theme().surface);
+            let mut border = self.presentation.card_border_color.unwrap_or(ui.theme().border);
             if !self.presentation.card_enabled {
                 surface.a = 0.0;
                 border.a = 0.0;
@@ -346,6 +362,15 @@ mod tests {
         assert_eq!(presentation.avatar_size, config.user.avatar_size);
         assert_eq!(presentation.backdrop_dim, config.background.dim);
         assert_eq!(presentation.card_radius, config.card.radius);
+        config.card.fill = "#123456".into();
+        config.card.opacity = 0.4;
+        assert_eq!(Presentation::from_config(&config).card_fill.unwrap().a, 0.4);
+    }
+
+    #[test]
+    fn hex_colors_require_six_digits() {
+        assert_eq!(hex_color("#ff8000", 0.5).unwrap(), Color { r: 1.0, g: 128.0 / 255.0, b: 0.0, a: 0.5 });
+        assert!(hex_color("#bad", 1.0).is_none());
     }
 
     #[test]
