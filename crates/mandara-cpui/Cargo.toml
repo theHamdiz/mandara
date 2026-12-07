@@ -2,30 +2,42 @@
 name = "mandara-cpui"
 description = "CPU-rendered Mandara Shell surfaces on Wayland layer shell"
 version = "0.1.0"
-edition.workspace = true
-license.workspace = true
-authors.workspace = true
+edition = "2024"
+license = "GPL-3.0-or-later"
+authors = ["Mandara Shell contributors"]
+
+# Standalone CPUI workspace: this crate is excluded from the GPUI workspace.
+[workspace]
 
 [dependencies]
 # Immediate-mode UI and its CPU renderer (offscreen host layer; no cpui::run).
-cpui = "=0.1.3"
-mandara-config.workspace = true
-mandara-i18n.workspace = true
-mandara-services.workspace = true
-mandara-theme.workspace = true
+cpui = "=0.1.4"
+mandara-config = { path = "../mandara-config" }
+mandara-i18n = { path = "../mandara-i18n" }
+mandara-services = { path = "../mandara-services" }
+mandara-theme = { path = "../mandara-theme" }
 # Layer shell, shm buffers and the Fcitx5 text-input protocol.
-wayland-client.workspace = true
-wayland-protocols = { workspace = true, features = ["client", "unstable", "staging"] }
-wayland-protocols-wlr.workspace = true
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 smithay-client-toolkit = "0.20"
-xkbcommon = { workspace = true, features = ["wayland"] }
+xkbcommon = { version = "0.8", default-features = false, features = ["wayland"] }
 fontconfig = "0.11"
-anyhow.workspace = true
-tracing.workspace = true
-rustix = { workspace = true, features = ["fs", "event"] }
+anyhow = "1"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+rustix = { version = "1", features = ["fs", "param", "process", "event"] }
 memmap2 = "0.9"
-serde.workspace = true
-serde_json.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
-[lints]
-workspace = true
+# mandara-config expects the patched xkbcommon (is_available).
+[patch.crates-io]
+xkbcommon = { path = "../../vendor/xkbcommon" }
+
+[lints.rust]
+warnings = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+too_many_arguments = "allow"
+type_complexity = "allow"

@@ -2,10 +2,9 @@
 resolver = "2"
 # Example plugins build on their own for wasm32-wasip2; the delta-update
 # tool is its own root so plugin authors can `cargo install` it alone.
-exclude = ["plugins", "tools/mandara-delta", "vendor/xkbcommon"]
+exclude = ["plugins", "tools/mandara-delta", "vendor/xkbcommon", "crates/cpui-greeter", "crates/mandara-cpui", "crates/mandara-effects", "crates/mandara-studio-cpui"]
 members = [
     "crates/mandara-app",
-    "crates/mandara-cpui",
     "crates/mandara-compositor",
     "crates/mandara-core",
     "crates/mandara-plugins",
@@ -21,9 +20,6 @@ members = [
     "crates/mandara-install",
     "crates/mandara-version",
     "crates/mandara-webp",
-    "crates/mandara-effects",
-    "crates/mandara-studio-cpui",
-    "crates/cpui-greeter",
     "xtask",
 ]
 
