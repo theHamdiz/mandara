@@ -6,8 +6,7 @@ use cpui_greeter::{GreeterApp, app, handoff};
 
 fn main() -> Result<(), cpui::Error> {
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).is_some_and(|arg| arg == "handoff") {
-        let command = args.iter().skip(2).filter(|arg| arg.as_str() != "--").cloned().collect::<Vec<_>>();
+    if let Some(command) = handoff::session_from_argv(&args) {
         if let Err(error) = handoff::run(&command) {
             eprintln!("handoff: {error}");
             std::process::exit(1);

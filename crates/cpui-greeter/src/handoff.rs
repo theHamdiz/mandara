@@ -68,6 +68,28 @@ fn resolve_handoff_exe(reported: Option<&str>, file_ok: bool) -> String {
     "cpui-greeter".into()
 }
 
+/// Extracts the session argv from a handoff invocation.
+///
+/// The wrapper emits `cpui-greeter greeter handoff -- <session…>`. Only the
+/// delimiter directly after `handoff` is removed: later `--` belong to the
+/// session command (e.g. `Hyprland -- --config …`) and must survive.
+/// The older `cpui-greeter handoff -- <session…>` form still works.
+pub fn session_from_argv(argv: &[String]) -> Option<Vec<String>> {
+    let session = match argv.get(1).map(String::as_str) {
+        Some("greeter") if argv.get(2).map(String::as_str) == Some("handoff") => &argv[3..],
+        Some("handoff") => &argv[2..],
+        _ => return None,
+    };
+    let session = match session.split_first() {
+        Some((first, rest)) if first == "--" => rest,
+        _ => session,
+    };
+    if session.first().is_some_and(String::is_empty) {
+        return None;
+    }
+    Some(session.to_vec())
+}
+
 /// Entrypoint for `cpui-greeter greeter handoff -- <session…>`.
 pub fn run(argv: &[String]) -> Result<(), String> {
     let Some((program, args)) = argv.split_first().filter(|(program, _)| !program.is_empty()) else {
@@ -138,6 +160,44 @@ mod tests {
                 "/tmp/x.conf",
             ]
         );
+    }
+
+    #[test]
+    fn exact_wrapper_output_parses_into_the_original_session() {
+        // The producer's exact argv, including a `--` that belongs to the
+        // session rather than to the wrapper.
+        let session = ["niri-session", "--", "--config", "/tmp/x.conf"];
+        let argv = wrap_command_with_exe("/usr/bin/cpui-greeter", &session.map(String::from));
+        assert_eq!(
+            argv,
+            [
+                "/usr/bin/cpui-greeter",
+                "greeter",
+                "handoff",
+                "--",
+                "niri-session",
+                "--",
+                "--config",
+                "/tmp/x.conf",
+            ]
+        );
+        assert_eq!(session_from_argv(&argv), Some(session.map(String::from).to_vec()));
+    }
+
+    #[test]
+    fn parser_accepts_a_missing_delimiter_and_the_legacy_invocation() {
+        assert_eq!(
+            session_from_argv(&["cpui-greeter".into(), "greeter".into(), "handoff".into(), "sway".into(), "--".into()]),
+            Some(["sway".into(), "--".into()].to_vec())
+        );
+        assert_eq!(
+            session_from_argv(&["cpui-greeter".into(), "handoff".into(), "--".into(), "sway".into()]),
+            Some(["sway".into()].to_vec())
+        );
+        assert_eq!(session_from_argv(&["cpui-greeter".into(), "greeter".into()]), None);
+        assert_eq!(session_from_argv(&["cpui-greeter".into()]), None);
+        assert_eq!(session_from_argv(&[]), None);
+        assert_eq!(session_from_argv(&["cpui-greeter".into(), "greeter".into(), "handoff".into(), "--".into(), "".into()]), None);
     }
 
     #[test]
