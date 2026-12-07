@@ -27,6 +27,7 @@ struct Presentation {
     avatar_size: f32,
     show_user_name: bool,
     backdrop_dim: f32,
+    backdrop_vignette: f32,
     card_enabled: bool,
     card_padding: f32,
     card_radius: f32,
@@ -62,6 +63,7 @@ impl Presentation {
             avatar_size: config.user.avatar_size.clamp(32.0, 320.0),
             show_user_name: config.user.show_name,
             backdrop_dim: config.background.dim.clamp(0.0, 1.0),
+            backdrop_vignette: config.background.vignette.clamp(0.0, 1.0),
             card_enabled: config.card.enabled,
             card_padding: config.card.padding.clamp(0.0, 96.0),
             card_radius: config.card.radius.clamp(0.0, 96.0),
@@ -423,6 +425,30 @@ impl App for GreeterApp {
                 let mut veil = p.theme().shadow;
                 veil.a = self.presentation.backdrop_dim;
                 p.rect(CpuiRect::new(0.0, 0.0, width, height), veil);
+                let vignette = self.presentation.backdrop_vignette;
+                if vignette > 0.0 {
+                    const BANDS: usize = 6;
+                    let top_height = height * 0.42;
+                    let bottom_height = height * 0.45;
+                    for index in 0..BANDS {
+                        let share = (index as f32 + 0.5) / BANDS as f32;
+                        let top_alpha = vignette_alpha(vignette, share, true);
+                        p.rect(
+                            CpuiRect::new(0.0, index as f32 * top_height / BANDS as f32, width, top_height / BANDS as f32),
+                            Color { r: 0.0, g: 0.0, b: 0.0, a: top_alpha },
+                        );
+                        let bottom_alpha = vignette_alpha(vignette, share, false);
+                        p.rect(
+                            CpuiRect::new(
+                                0.0,
+                                height - bottom_height + index as f32 * bottom_height / BANDS as f32,
+                                width,
+                                bottom_height / BANDS as f32,
+                            ),
+                            Color { r: 0.0, g: 0.0, b: 0.0, a: bottom_alpha },
+                        );
+                    }
+                }
             });
             ui.column().fill().center().gap(self.presentation.vertical_gap).children(|ui| {
             let now = Local::now();
@@ -688,6 +714,16 @@ fn backdrop_size(width: u32, height: u32) -> (u32, u32) {
     ((width as f32 * scale).round() as u32, (height as f32 * scale).round() as u32)
 }
 
+/// The original greeter fades its top edge from 70% black and bottom edge to
+/// 95% black. CPUI currently has no gradient primitive, so the renderer uses
+/// a few translucent bands with these same endpoints.
+fn vignette_alpha(strength: f32, edge_share: f32, top: bool) -> f32 {
+    let strength = strength.clamp(0.0, 1.0);
+    let edge_share = edge_share.clamp(0.0, 1.0);
+    let factor = if top { 0.7 * (1.0 - edge_share) } else { 0.95 * edge_share };
+    strength * factor
+}
+
 /// Matches the original greeter's inexpensive still-image softening: work
 /// on a quarter-size image and let the compositor scale it for the output.
 /// It runs once while the greeter starts, never in the frame loop.
@@ -870,6 +906,8 @@ mod tests {
         assert_eq!(presentation.vertical_gap, 22.0);
         assert_eq!(presentation.avatar_size, config.user.avatar_size);
         assert_eq!(presentation.backdrop_dim, config.background.dim);
+        config.background.vignette = 0.25;
+        assert_eq!(Presentation::from_config(&config).backdrop_vignette, 0.25);
         assert_eq!(presentation.card_radius, config.card.radius);
         assert_eq!(presentation.password_width, config.password.width);
         config.background.solid = "#010203".into();
@@ -967,6 +1005,15 @@ mod tests {
         assert_eq!(backdrop_size(7_680, 4_320), (3_200, 1_800));
         assert_eq!(backdrop_size(800, 600), (800, 600));
         assert_eq!(backdrop_size(4_000, 1_000), (3_200, 800));
+    }
+
+    #[test]
+    fn vignette_matches_the_original_edge_strengths() {
+        assert_eq!(vignette_alpha(1.0, 0.0, true), 0.7);
+        assert_eq!(vignette_alpha(1.0, 1.0, true), 0.0);
+        assert_eq!(vignette_alpha(1.0, 0.0, false), 0.0);
+        assert_eq!(vignette_alpha(1.0, 1.0, false), 0.95);
+        assert_eq!(vignette_alpha(2.0, 0.0, true), 0.7);
     }
 
     #[test]
