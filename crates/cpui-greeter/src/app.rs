@@ -28,6 +28,8 @@ struct Presentation {
     show_user_name: bool,
     backdrop_dim: f32,
     backdrop_vignette: f32,
+    backdrop_grain: f32,
+    backdrop_orb_intensity: f32,
     card_enabled: bool,
     card_padding: f32,
     card_radius: f32,
@@ -64,6 +66,12 @@ impl Presentation {
             show_user_name: config.user.show_name,
             backdrop_dim: config.background.dim.clamp(0.0, 1.0),
             backdrop_vignette: config.background.vignette.clamp(0.0, 1.0),
+            backdrop_grain: config.background.grain.clamp(0.0, 1.0),
+            backdrop_orb_intensity: if config.background.orbs {
+                config.background.orb_intensity.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
             card_enabled: config.card.enabled,
             card_padding: config.card.padding.clamp(0.0, 96.0),
             card_radius: config.card.radius.clamp(0.0, 96.0),
@@ -241,6 +249,10 @@ pub struct GreeterApp {
     default_session: usize,
     prompt: Option<AuthPrompt>,
     backdrop: Option<Bitmap>,
+    /// Static RGBA layers matching the original backdrop controls. They are
+    /// created once, so the greeter does not keep the iGPU awake for effects.
+    orb_overlay: Option<Bitmap>,
+    grain_overlay: Option<Bitmap>,
     clock_waker_started: bool,
     theme_applied: bool,
     configured_theme: cpui::Theme,
@@ -251,6 +263,8 @@ impl Default for GreeterApp {
         // Demo fixtures are clearly labelled in the UI; they are never shown
         // as real accounts or a real login.
         let config = crate::config::GreeterConfig::load(true);
+        let presentation = Presentation::from_config(&config);
+        let configured_theme = theme::theme_for_config(&config);
         Self {
             demo: true,
             users: vec![User { name: "demo".into(), label: "Demo user".into(), avatar: None }],
@@ -271,14 +285,16 @@ impl Default for GreeterApp {
             power: PowerController::system(true),
             config: config.clone(),
             wallpapers: HashMap::new(),
-            presentation: Presentation::from_config(&config),
+            orb_overlay: orb_overlay(&configured_theme, presentation.backdrop_orb_intensity),
+            grain_overlay: grain_overlay(presentation.backdrop_grain),
+            presentation,
             state: session_source::GreeterState::default(),
             state_path: session_source::state_path(true),
             default_session: 0,
             backdrop: load_backdrop(&config, true),
             clock_waker_started: false,
             theme_applied: false,
-            configured_theme: theme::theme_for_config(&config),
+            configured_theme,
             prompt: None,
         }
     }
@@ -289,6 +305,8 @@ impl GreeterApp {
     /// are required; a preview must never authenticate against the system.
     pub fn live() -> io::Result<Self> {
         let config = crate::config::GreeterConfig::load(false);
+        let presentation = Presentation::from_config(&config);
+        let configured_theme = theme::theme_for_config(&config);
         let transport = transport::from_env(true)?;
         let discovered = user_source::list_users();
         let wallpapers = shared_wallpapers(
@@ -344,14 +362,16 @@ impl GreeterApp {
             power: PowerController::system(false),
             config: config.clone(),
             wallpapers,
-            presentation: Presentation::from_config(&config),
+            orb_overlay: orb_overlay(&configured_theme, presentation.backdrop_orb_intensity),
+            grain_overlay: grain_overlay(presentation.backdrop_grain),
+            presentation,
             state,
             state_path,
             default_session,
             backdrop: load_backdrop_with_preferred(&config, false, selected_wallpaper.as_deref()),
             clock_waker_started: false,
             theme_applied: false,
-            configured_theme: theme::theme_for_config(&config),
+            configured_theme,
             prompt: None,
         })
     }
@@ -439,14 +459,18 @@ impl App for GreeterApp {
         ui.stack().fill().children(|ui| {
             if let Some(backdrop) = &self.backdrop {
                 ui.image(backdrop).size(Sizing::FILL, Sizing::FILL);
+            } else {
+                let solid = self.presentation.backdrop_solid.unwrap_or(ui.theme().background);
+                ui.canvas(Sizing::FILL, Sizing::FILL).paint(move |p| {
+                    let (width, height) = p.size();
+                    p.rect(CpuiRect::new(0.0, 0.0, width, height), solid);
+                });
+            }
+            if let Some(orbs) = &self.orb_overlay {
+                ui.image(orbs).size(Sizing::FILL, Sizing::FILL);
             }
             ui.canvas(Sizing::FILL, Sizing::FILL).paint(|p| {
                 let (width, height) = p.size();
-                if self.backdrop.is_none() {
-                    let mut backdrop = self.presentation.backdrop_solid.unwrap_or(p.theme().background);
-                    backdrop.a = 1.0;
-                    p.rect(CpuiRect::new(0.0, 0.0, width, height), backdrop);
-                }
                 if let Some(tint) = self.presentation.backdrop_tint {
                     p.rect(CpuiRect::new(0.0, 0.0, width, height), tint);
                 }
@@ -478,6 +502,9 @@ impl App for GreeterApp {
                     }
                 }
             });
+            if let Some(grain) = &self.grain_overlay {
+                ui.image(grain).size(Sizing::FILL, Sizing::FILL);
+            }
             ui.column().fill().center().gap(self.presentation.vertical_gap).children(|ui| {
             let now = Local::now();
             let clock_format = match (self.presentation.clock_24h, self.presentation.clock_seconds) {
@@ -752,6 +779,91 @@ fn vignette_alpha(strength: f32, edge_share: f32, top: bool) -> f32 {
     strength * factor
 }
 
+const BACKDROP_EFFECT_SIZE: (u32, u32) = (960, 540);
+
+/// A cached version of the original greeter's nearly transparent noise.
+///
+/// The source uses an RGBA texture with alpha three or four out of 255. The
+/// CPUI copy keeps that tiny-alpha characteristic and scales one fixed
+/// texture rather than allocating an image on every redraw.
+fn grain_overlay(strength: f32) -> Option<Bitmap> {
+    let strength = strength.clamp(0.0, 1.0);
+    if strength <= 0.0 {
+        return None;
+    }
+    let (width, height) = BACKDROP_EFFECT_SIZE;
+    let mut state: u32 = 0x9E37_79B9;
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+    for _ in 0..width as usize * height as usize {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        let value = if state & 1 == 0 { 255 } else { 0 };
+        let alpha = ((4 - ((state >> 8) & 1)) as f32 * strength).round() as u8;
+        rgba.extend([value, value, value, alpha]);
+    }
+    Bitmap::from_rgba(width, height, rgba)
+}
+
+/// The original GPUI orbs drift over tens of seconds. CPUI deliberately
+/// renders a still frame of the same four palette-coloured glows: it preserves
+/// the configured atmosphere without a permanent animation or redraw loop.
+fn orb_overlay(theme: &cpui::Theme, intensity: f32) -> Option<Bitmap> {
+    let intensity = intensity.clamp(0.0, 1.0);
+    if intensity <= 0.0 {
+        return None;
+    }
+    let (width, height) = BACKDROP_EFFECT_SIZE;
+    let extent = width.max(height) as f32;
+    let colors = [theme.accent, theme.selection, theme.success, theme.warning].map(lighten_orb);
+    let specs = [
+        (0.18, 0.72, 0.16, 0),
+        (0.83, 0.62, 0.12, 1),
+        (0.62, 0.18, 0.10, 2),
+        (0.36, 0.40, 0.07, 3),
+    ];
+    let mut rgba = vec![0; width as usize * height as usize * 4];
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = &mut rgba[((y * width + x) as usize) * 4..][..4];
+            for (center_x, center_y, radius, color) in specs {
+                let radius = radius * extent;
+                let distance = ((x as f32 - center_x * width as f32).powi(2)
+                    + (y as f32 - center_y * height as f32).powi(2))
+                .sqrt();
+                let falloff = (1.0 - distance / radius).clamp(0.0, 1.0).powi(2);
+                composite(pixel, colors[color], falloff * 0.32 * intensity);
+            }
+        }
+    }
+    Bitmap::from_rgba(width, height, rgba)
+}
+
+fn lighten_orb(color: Color) -> Color {
+    Color {
+        r: color.r + (1.0 - color.r) * 0.45,
+        g: color.g + (1.0 - color.g) * 0.45,
+        b: color.b + (1.0 - color.b) * 0.45,
+        a: 1.0,
+    }
+}
+
+/// Alpha-composites one non-premultiplied RGBA source colour into a pixel.
+fn composite(pixel: &mut [u8], source: Color, alpha: f32) {
+    let source_alpha = (source.a * alpha).clamp(0.0, 1.0);
+    if source_alpha <= 0.0 {
+        return;
+    }
+    let destination_alpha = f32::from(pixel[3]) / 255.0;
+    let output_alpha = source_alpha + destination_alpha * (1.0 - source_alpha);
+    for (index, source_channel) in [source.r, source.g, source.b].into_iter().enumerate() {
+        let destination = f32::from(pixel[index]) / 255.0;
+        let output = (source_channel * source_alpha + destination * destination_alpha * (1.0 - source_alpha)) / output_alpha;
+        pixel[index] = (output * 255.0).round() as u8;
+    }
+    pixel[3] = (output_alpha * 255.0).round() as u8;
+}
+
 /// Matches the original greeter's inexpensive still-image softening: work
 /// on a quarter-size image and let the compositor scale it for the output.
 /// It runs once while the greeter starts, never in the frame loop.
@@ -958,6 +1070,12 @@ mod tests {
         assert_eq!(presentation.backdrop_dim, config.background.dim);
         config.background.vignette = 0.25;
         assert_eq!(Presentation::from_config(&config).backdrop_vignette, 0.25);
+        config.background.grain = 0.35;
+        config.background.orbs = true;
+        config.background.orb_intensity = 0.6;
+        let presentation = Presentation::from_config(&config);
+        assert_eq!(presentation.backdrop_grain, 0.35);
+        assert_eq!(presentation.backdrop_orb_intensity, 0.6);
         assert_eq!(presentation.card_radius, config.card.radius);
         assert_eq!(presentation.password_width, config.password.width);
         config.background.solid = "#010203".into();
@@ -1064,6 +1182,63 @@ mod tests {
         assert_eq!(vignette_alpha(1.0, 0.0, false), 0.0);
         assert_eq!(vignette_alpha(1.0, 1.0, false), 0.95);
         assert_eq!(vignette_alpha(2.0, 0.0, true), 0.7);
+    }
+
+    #[test]
+    fn static_backdrop_effects_honor_the_shared_configuration() {
+        let mut config = crate::config::GreeterConfig::default();
+        config.background.grain = 0.4;
+        config.background.orbs = true;
+        config.background.orb_intensity = 0.7;
+        let presentation = Presentation::from_config(&config);
+        let (light, _) = crate::theme::themes();
+
+        assert_eq!(grain_overlay(presentation.backdrop_grain).as_ref().map(Bitmap::size), Some((960, 540)));
+        assert_eq!(orb_overlay(&light, presentation.backdrop_orb_intensity).as_ref().map(Bitmap::size), Some((960, 540)));
+
+        config.background.grain = 0.0;
+        config.background.orbs = false;
+        config.background.orb_intensity = 1.0;
+        let presentation = Presentation::from_config(&config);
+        assert!(grain_overlay(presentation.backdrop_grain).is_none());
+        assert!(orb_overlay(&light, presentation.backdrop_orb_intensity).is_none());
+    }
+
+    #[test]
+    fn static_orbs_are_composited_above_the_backdrop() {
+        let (light, _) = crate::theme::themes();
+        let base = || {
+            let presentation = Presentation {
+                backdrop_solid: Some(Color { r: 0.04, g: 0.04, b: 0.05, a: 1.0 }),
+                backdrop_dim: 0.0,
+                backdrop_vignette: 0.0,
+                backdrop_tint: None,
+                ..Presentation::from_config(&crate::config::GreeterConfig::default())
+            };
+            GreeterApp {
+                backdrop: None,
+                presentation,
+                orb_overlay: None,
+                grain_overlay: None,
+                configured_theme: light,
+                theme_applied: false,
+                ..Default::default()
+            }
+        };
+        let sample = |app: &mut GreeterApp| {
+            let mut target = cpui::Offscreen::new(960.0, 540.0, 1.0).expect("offscreen target");
+            let mut context = cpui::Context::new(light);
+            context.frame(&mut target, app);
+            target.snapshot().pixels[389 * 960 + 173]
+        };
+
+        let mut plain = base();
+        let plain_pixel = sample(&mut plain);
+        let mut decorated = base();
+        decorated.orb_overlay = orb_overlay(&light, 1.0);
+        let decorated_pixel = sample(&mut decorated);
+
+        assert_ne!(decorated_pixel, plain_pixel, "the lower-left orb must change the backdrop pixels");
     }
 
     #[test]
