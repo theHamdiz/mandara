@@ -688,6 +688,24 @@ fn backdrop_size(width: u32, height: u32) -> (u32, u32) {
     ((width as f32 * scale).round() as u32, (height as f32 * scale).round() as u32)
 }
 
+/// Matches the original greeter's inexpensive still-image softening: work
+/// on a quarter-size image and let the compositor scale it for the output.
+/// It runs once while the greeter starts, never in the frame loop.
+fn soften_backdrop(image: image::DynamicImage, blur: f32) -> image::RgbaImage {
+    let blur = blur.clamp(0.0, 1.0);
+    if blur <= 0.01 {
+        return image.to_rgba8();
+    }
+    image
+        .resize(
+            (image.width() / 4).max(16),
+            (image.height() / 4).max(9),
+            image::imageops::FilterType::Triangle,
+        )
+        .blur(0.5 + blur * 9.0)
+        .to_rgba8()
+}
+
 fn load_backdrop(config: &crate::config::GreeterConfig, demo: bool) -> Option<Bitmap> {
     if config.background.mode == crate::config::BackgroundMode::Solid {
         return None;
@@ -708,10 +726,11 @@ fn load_backdrop(config: &crate::config::GreeterConfig, demo: bool) -> Option<Bi
     let image = reader.decode().ok()?;
     let (width, height) = backdrop_size(image.width(), image.height());
     let image = if (width, height) == (image.width(), image.height()) {
-        image.to_rgba8()
+        image
     } else {
-        image.resize(width, height, image::imageops::FilterType::Triangle).to_rgba8()
+        image.resize(width, height, image::imageops::FilterType::Triangle)
     };
+    let image = soften_backdrop(image, config.background.blur);
     Bitmap::from_rgba(image.width(), image.height(), image.into_raw())
 }
 
@@ -948,6 +967,19 @@ mod tests {
         assert_eq!(backdrop_size(7_680, 4_320), (3_200, 1_800));
         assert_eq!(backdrop_size(800, 600), (800, 600));
         assert_eq!(backdrop_size(4_000, 1_000), (3_200, 800));
+    }
+
+    #[test]
+    fn blurred_background_uses_a_small_softened_wallpaper() {
+        let dir = tempfile::tempdir().expect("temporary image directory");
+        image::RgbaImage::from_pixel(40, 20, image::Rgba([1, 2, 3, 255]))
+            .save(dir.path().join("wallpaper.png"))
+            .expect("write test wallpaper");
+        let mut config = crate::config::GreeterConfig::default();
+        config.background.image_dirs = vec![dir.path().to_path_buf()];
+        config.background.blur = 0.5;
+
+        assert_eq!(load_backdrop(&config, false).map(|bitmap| bitmap.size()), Some((16, 8)));
     }
 
     #[test]
