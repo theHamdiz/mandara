@@ -902,6 +902,24 @@ mod tests {
     }
 
     #[test]
+    fn every_password_submit_style_renders_with_a_value() {
+        for submit in [
+            crate::config::SubmitButton::Inside,
+            crate::config::SubmitButton::Beside,
+            crate::config::SubmitButton::Hidden,
+            crate::config::SubmitButton::Pill,
+        ] {
+            let (light, _) = crate::theme::themes();
+            let mut target = cpui::Offscreen::new(1366.0, 768.0, 1.0).expect("offscreen target");
+            let mut context = cpui::Context::new(light);
+            let mut app = GreeterApp { password: "probe".into(), ..Default::default() };
+            app.presentation.password_submit = submit;
+
+            assert!(context.frame(&mut target, &mut app).drawn, "{submit:?} submit style must render");
+        }
+    }
+
+    #[test]
     fn hex_colors_require_six_digits() {
         assert_eq!(hex_color("#ff8000", 0.5).unwrap(), Color { r: 1.0, g: 128.0 / 255.0, b: 0.0, a: 0.5 });
         assert!(hex_color("#bad", 1.0).is_none());
