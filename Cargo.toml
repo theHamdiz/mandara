@@ -5,6 +5,7 @@ resolver = "2"
 exclude = ["plugins", "tools/mandara-delta", "vendor/xkbcommon"]
 members = [
     "crates/mandara-app",
+    "crates/mandara-cpui",
     "crates/mandara-compositor",
     "crates/mandara-core",
     "crates/mandara-plugins",

@@ -1,0 +1,31 @@
+[package]
+name = "mandara-cpui"
+description = "CPU-rendered Mandara Shell surfaces on Wayland layer shell"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+# Immediate-mode UI and its CPU renderer (offscreen host layer; no cpui::run).
+cpui = "=0.1.3"
+mandara-config.workspace = true
+mandara-i18n.workspace = true
+mandara-services.workspace = true
+mandara-theme.workspace = true
+# Layer shell, shm buffers and the Fcitx5 text-input protocol.
+wayland-client.workspace = true
+wayland-protocols = { workspace = true, features = ["client", "unstable", "staging"] }
+wayland-protocols-wlr.workspace = true
+smithay-client-toolkit = "0.20"
+xkbcommon = { workspace = true, features = ["wayland"] }
+fontconfig = "0.11"
+anyhow.workspace = true
+tracing.workspace = true
+rustix = { workspace = true, features = ["fs", "event"] }
+memmap2 = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
