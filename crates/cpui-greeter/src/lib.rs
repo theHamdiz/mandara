@@ -4,6 +4,9 @@
 
 pub mod app;
 pub mod greetd;
+pub mod sessions;
 pub mod theme;
+pub mod transport;
+pub mod users;
 
 pub use app::{GreeterApp, User};
