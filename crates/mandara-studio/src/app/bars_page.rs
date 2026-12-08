@@ -59,7 +59,12 @@ fn manager_button(
         .focus(move |style| style.border_1().border_color(focus.hsla()))
         .on_click(cx.listener({
             let act = act.clone();
-            move |this, _: &ClickEvent, _, cx| this.bar_manager_act(act.clone(), cx)
+            move |this, _: &ClickEvent, _, cx| {
+                // Nested inside a selectable row: stop the click from
+                // selecting (or re-selecting a just-removed) bar.
+                cx.stop_propagation();
+                this.bar_manager_act(act.clone(), cx);
+            }
         }))
 }
 
@@ -329,11 +334,24 @@ impl StudioView {
                 if mandara_ui::state::config(cx).read(cx).get().bars.bars.len() >= MAX_BARS {
                     return;
                 }
-                if let Some(id) = self.selected_bar.clone() {
-                    let new_id = mandara_ui::state::config(cx).read(cx).get().bars.next_id();
-                    update_config(cx, move |c| {
-                        c.bars.duplicate(&id);
-                    });
+                // `None` means the primary bar (the page already shows its
+                // settings); resolve it so Duplicate works before any row click.
+                let id = self.selected_bar.clone().or_else(|| {
+                    mandara_ui::state::config(cx)
+                        .read(cx)
+                        .get()
+                        .bars
+                        .primary_id()
+                        .map(str::to_string)
+                });
+                let Some(id) = id else {
+                    return;
+                };
+                let mut new_id = None;
+                update_config(cx, |c| {
+                    new_id = c.bars.duplicate(&id);
+                });
+                if let Some(new_id) = new_id {
                     self.selected_bar = Some(new_id);
                 }
             }

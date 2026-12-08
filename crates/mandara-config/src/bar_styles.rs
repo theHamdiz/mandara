@@ -340,10 +340,12 @@ impl BarStyle {
                 .map(|t| t.index);
             if let Some(index) = freed.filter(|_| fill) {
                 // Not the launcher: it belongs in the corner, first, and a
-                // bar you keep without one stays without one.
+                // bar you keep without one stays without one. Only the
+                // primary bar is the fit target — another bar holding the
+                // item must not block seating it here.
                 let own = self.zones()[0].iter().find(|id| {
                     **id != LAUNCHER
-                        && !on_bar(cfg, id)
+                        && !on_primary_bar(cfg, id)
                         && !on_rail(cfg, id)
                         && !cfg.plugins.is_removed(id)
                 });
@@ -358,7 +360,9 @@ impl BarStyle {
             .zip(self.zones())
         {
             for id in ids {
-                if !on_bar(cfg, id) && !on_rail(cfg, id) {
+                // Signature seats on the primary bar this style targets.
+                // `on_bar` would skip an item that only lives on a secondary.
+                if !on_primary_bar(cfg, id) && !on_rail(cfg, id) {
                     add(
                         cfg,
                         &mut items,
@@ -1674,6 +1678,26 @@ mod tests {
         assert!(
             on_primary_bar(&cfg, WORKSPACES),
             "primary gets its workspaces back"
+        );
+    }
+
+    #[test]
+    fn signature_seats_on_primary_even_when_a_secondary_already_holds_it() {
+        let mut cfg = ShellConfig::default();
+        let second = cfg
+            .bars
+            .add(crate::BarConfig::default(), None)
+            .expect("second bar");
+        // A secondary already shows a System Monitor meter.
+        cfg.bars
+            .get_mut(&second)
+            .expect("second")
+            .right
+            .push("net-speed".into());
+        BarStyle::SystemMonitor.apply(&mut cfg);
+        assert!(
+            on_primary_bar(&cfg, "net-speed"),
+            "primary still receives the signature item"
         );
     }
 

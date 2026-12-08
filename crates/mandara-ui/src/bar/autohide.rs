@@ -300,7 +300,10 @@ impl AutoHide {
         keep_out: bool,
     ) {
         let mode = mode_for(bar, hidden_by_command());
-        let peeking = self.peek_until.is_some_and(|t| Instant::now() < t);
+        // Honour a stored deadline only while this bar still opts in — an
+        // opt-out mid-peek must hide immediately, not wait out the old timer.
+        let peeking = self.peek_until.is_some_and(|t| Instant::now() < t)
+            && Self::wants_workspace_peek(bar);
         let shown = keep_out
             || self.hovering
             || peeking
@@ -564,6 +567,27 @@ mod tests {
             mode_with(&cfg, true),
             AutoHideMode::Never,
             "a side bar always stays"
+        );
+    }
+
+    #[test]
+    fn an_extra_bar_stops_peeking_when_it_opts_out() {
+        let mut state = AutoHide::for_extra();
+        state.set_peek_until(Instant::now() + Duration::from_secs(30));
+        let mut bar = mandara_config::BarConfig::default();
+        bar.auto_hide.mode = AutoHideMode::Always;
+        bar.auto_hide.reveal_on_workspace_switch = true;
+        let cfg = ShellConfig::default();
+        state.update_extra(&cfg, &bar, false);
+        assert!(
+            (state.shown.value() - 1.0).abs() < 0.01,
+            "opted-in peek keeps it shown"
+        );
+        bar.auto_hide.reveal_on_workspace_switch = false;
+        state.update_extra(&cfg, &bar, false);
+        assert!(
+            state.shown.target() < 0.5,
+            "opt-out hides immediately despite the stored deadline"
         );
     }
 

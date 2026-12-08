@@ -324,7 +324,7 @@ fn dock_place(
     dock_clearance: Option<f32>,
     screen: (f32, f32),
     size: (f32, f32),
-    stack_clearance: f32,
+    edge_depths: (f32, f32),
 ) -> DockPlace {
     let at = match position {
         // The edge opposite the sidebar.
@@ -349,7 +349,7 @@ fn dock_place(
         dock_clearance,
         button: None,
         animation: mandara_config::surfaces::PanelAnimation::Slide,
-        stack_clearance,
+        edge_depths,
     }))
 }
 
@@ -967,7 +967,7 @@ impl Render for SessionView {
             cfg.dock_bottom_clearance(),
             (sw, sh),
             (dock_w, dock_h),
-            launcher_place::stack_clearance_for(&cfg, scale),
+            launcher_place::edge_depths_for(&cfg, self.output.as_deref(), scale),
         );
         // Hanging from the bar, the scrim leaves the bar bright (it
         // still closes the menu when clicked).
@@ -1760,7 +1760,14 @@ mod tests {
             Metrics::of(&cfg, 1.0)
         };
         let hang = |position, m: Metrics, bar_here| match dock_place(
-            position, false, m, bar_here, None, screen, size, 0.0,
+            position,
+            false,
+            m,
+            bar_here,
+            None,
+            screen,
+            size,
+            (0.0, 0.0),
         ) {
             DockPlace::Hang(pl) => pl,
             side => panic!("{side:?}"),
@@ -1819,7 +1826,7 @@ mod tests {
                 None,
                 screen,
                 size,
-                0.0,
+                (0.0, 0.0),
             ),
             DockPlace::Side { on_left: false }
         );
@@ -1832,7 +1839,7 @@ mod tests {
                 None,
                 screen,
                 size,
-                0.0,
+                (0.0, 0.0),
             ),
             DockPlace::Side { on_left: true }
         );
@@ -1845,7 +1852,7 @@ mod tests {
                 None,
                 screen,
                 size,
-                0.0,
+                (0.0, 0.0),
             ),
             DockPlace::Side { on_left: true }
         );
@@ -1858,7 +1865,7 @@ mod tests {
                 None,
                 screen,
                 size,
-                0.0,
+                (0.0, 0.0),
             ),
             DockPlace::Side { on_left: false }
         );

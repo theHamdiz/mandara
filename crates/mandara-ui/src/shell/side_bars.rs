@@ -842,6 +842,12 @@ impl ShellView {
                 .flatten()
                 .all(|s| s.generation == generation && s.vertical == vertical);
             if same {
+                // Keep the live plugins; still push a scale-only edit.
+                Self::refresh_icon_scales(
+                    extra.zones.iter_mut().flatten(),
+                    extra.bar.icon_scale(),
+                    cx,
+                );
                 continue;
             }
             let mut pool: Vec<Slot> = extra.zones.iter_mut().flat_map(std::mem::take).collect();

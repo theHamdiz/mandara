@@ -704,7 +704,14 @@ impl LauncherView {
         let rtl = crate::bidi::rtl();
         let modes = self.beacon_modes();
         let bar_here = self.output.as_deref().is_none_or(|o| cfg.bar_on_output(o));
-        let place = crate::launcher_place::beacon(&cfg, (sw, sh), bar_here, modes.len(), rtl);
+        let place = crate::launcher_place::beacon(
+            &cfg,
+            (sw, sh),
+            bar_here,
+            modes.len(),
+            rtl,
+            self.output.as_deref(),
+        );
         let accent = readable(palette.primary, &palette);
 
         // What the card holds and how tall it is.

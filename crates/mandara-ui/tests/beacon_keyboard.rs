@@ -222,7 +222,7 @@ fn tab_shift_tab_enter_and_space_reach_beacon_modes() {
         command(&fixture, &["launcher", "open"]);
         std::thread::sleep(SETTLE);
         let cfg: ShellConfig = serde_json::from_value(command(&fixture, &["config", "get"])).unwrap();
-        let placement = beacon(&cfg, SCREEN, true, 4, rtl);
+        let placement = beacon(&cfg, SCREEN, true, 4, rtl, None);
         let initial = capture(&fixture);
         input(&fixture, &["q"]);
         input(&fixture, &["-M", "ctrl", "-k", "a", "-k", "x", "-m", "ctrl"]);
@@ -268,7 +268,7 @@ fn tab_shift_tab_enter_and_space_reach_beacon_modes() {
     command(&fixture, &["launcher", "open"]);
     std::thread::sleep(SETTLE);
     let cfg: ShellConfig = serde_json::from_value(command(&fixture, &["config", "get"])).unwrap();
-    let placement = beacon(&cfg, SCREEN, true, 3, true);
+    let placement = beacon(&cfg, SCREEN, true, 3, true, None);
     let initial = capture(&fixture);
     input(&fixture, &["-M", "shift", "-k", "Tab", "-m", "shift", "-k", "Return"]);
     assert_ne!(sample(&capture(&fixture), placement, 2, false), sample(&initial, placement, 2, false), "hidden Clipboard must be skipped so reverse traversal reaches Actions");
@@ -300,7 +300,7 @@ fn apps_categories_join_native_focus_and_reveal_overflow() {
         assert_eq!(clipboard(&fixture).as_slice(), b"q");
         input(&fixture, &["-M", "ctrl", "-k", "1", "-m", "ctrl"]);
         let cfg: ShellConfig = serde_json::from_value(command(&fixture, &["config", "get"])).unwrap();
-        let place = beacon(&cfg, SCREEN, true, 4, rtl);
+        let place = beacon(&cfg, SCREEN, true, 4, rtl, None);
         let all = capture(&fixture);
         input(&fixture, &["-M", "shift", "-k", "Tab", "-m", "shift"]);
         let last = capture(&fixture);

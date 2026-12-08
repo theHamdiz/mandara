@@ -28,6 +28,13 @@ with a manager in Studio and automatic migration for existing configurations.
   menu, panels and auto-hide travel correctly; badges and workspace buttons
   follow the bar they sit on; `bars add` starts empty; and bar commands
   reject unknown targets instead of reporting success.
+- **More multi-bar edge cases.** Style signatures seat on the primary even
+  when a secondary already shows the same item; Studio's bar manager no
+  longer re-selects a removed row or refuse Duplicate before a row is
+  clicked; launcher and Beacon clearance follow the launcher's edge and
+  output; panels stay inside the surface with stacked floating bars; icon
+  scale updates without rebuilding plugins; and joined notifications stay
+  cards when a secondary occupies their edge.
 
 ## 0.46.1 — 2026-12-04
 

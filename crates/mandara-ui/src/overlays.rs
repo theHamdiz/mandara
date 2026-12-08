@@ -3877,6 +3877,7 @@ impl Render for LauncherView {
                 bar_here,
                 bar_span,
                 button,
+                output,
             )
             .rect
             .w;
@@ -3923,6 +3924,7 @@ impl Render for LauncherView {
             bar_here,
             bar_span,
             button,
+            output,
         );
         let full_h = place.rect.h;
         // Springs: the panels' spring (or the user's own), the panels'

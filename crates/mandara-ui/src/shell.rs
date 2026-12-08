@@ -747,6 +747,13 @@ impl ShellView {
         if let Some(placement) = &self.placement
             && placement.matches(cfg, generation, &self.tabs)
         {
+            // Placement membership is unchanged, but icon scale can still
+            // move — refresh retained hosts without rebuilding plugins.
+            Self::refresh_icon_scales(
+                self.zones.iter_mut().flatten(),
+                cfg.bar().icon_scale(),
+                cx,
+            );
             return;
         }
         let placement = Placement::new(cfg, generation);
@@ -812,6 +819,26 @@ impl ShellView {
         self.origin = None;
         self.placement = Some(placement);
         self.applied = None;
+    }
+
+    /// Updates retained chip hosts when only the bar's icon scale changed.
+    fn refresh_icon_scales<'a>(
+        slots: impl Iterator<Item = &'a mut Slot>,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) {
+        for slot in slots {
+            if (slot.icon_scale - scale).abs() < f32::EPSILON {
+                continue;
+            }
+            slot.icon_scale = scale;
+            if let Some(host) = &slot.host {
+                host.update(cx, |host, cx| {
+                    host.icon_scale = scale;
+                    cx.notify();
+                });
+            }
+        }
     }
 
     /// The slot showing plugin `id`: its live instance from `pool` when one
@@ -1320,6 +1347,22 @@ impl ShellView {
             - m.screen_frame
             - self.main_panel_clear)
             .max(f32::EPSILON);
+        // Vertical bars lay out in a span that starts after the top stack;
+        // chips still carry that screen offset, so translate into the span
+        // before solving and restore afterward.
+        let along_offset = if m.vertical {
+            self.main_along_offset
+        } else {
+            0.0
+        };
+        let chip = if along_offset != 0.0 {
+            Bounds {
+                origin: point(chip.origin.x - px(along_offset), chip.origin.y),
+                size: chip.size,
+            }
+        } else {
+            chip
+        };
         let expanded = layout::dashboard_rect(m, chip, target, along, free_h);
         // Never under an open sidebar (#62): beside it, or over it when
         // there's no room. (A side bar's panels grow across the screen,
@@ -1328,10 +1371,11 @@ impl ShellView {
             Some(side) if !m.vertical => layout::clear_of_sidebar(m, expanded, side, along),
             _ => expanded,
         };
-        // Clear the bars inside this one on the same edge.
+        // Clear the bars inside this one on the same edge; restore the along
+        // offset for vertical bars.
         let expanded = Bounds {
             origin: point(
-                expanded.origin.x,
+                expanded.origin.x + px(along_offset),
                 expanded.origin.y + px(self.main_panel_clear),
             ),
             size: expanded.size,
@@ -1447,21 +1491,40 @@ impl ShellView {
         let along = bar.along;
         let away = if m.vertical { surface.0 } else { surface.1 };
         let chip = layout::unorient(pos, self.slot_rects(z).get(i).copied().flatten()?, surface);
-        // Past the bars inside this one on the same edge. Floating layouts
-        // already place the chip at `bar.offset`; attached panels ignore
-        // the chip's away-edge and hang from `bar_far_edge`, so the stack
-        // offset must be added explicitly.
+        // Past the bars inside this one on the same edge. Capacity always
+        // excludes this bar's stack offset (a floating chip already sits at
+        // `bar.offset`, but its free height must still leave room below).
+        // Attached panels ignore the chip's away-edge and hang from
+        // `bar_far_edge`, so the offset is added back only for them.
         let clear = bar.panel_clear;
-        let stack = if m.attached() { bar.offset } else { 0.0 };
-        let free_h =
-            (away - layout::exclusive_zone(m) - m.screen_frame - clear - stack).max(f32::EPSILON);
+        let free_h = (away
+            - layout::exclusive_zone(m)
+            - m.screen_frame
+            - clear
+            - bar.offset)
+            .max(f32::EPSILON);
+        let stack_origin = if m.attached() { bar.offset } else { 0.0 };
+        // Vertical: chips carry the top-stack along offset; solve in the
+        // bounded span, then restore.
+        let along_offset = if m.vertical { bar.along_offset } else { 0.0 };
+        let chip = if along_offset != 0.0 {
+            Bounds {
+                origin: point(chip.origin.x - px(along_offset), chip.origin.y),
+                size: chip.size,
+            }
+        } else {
+            chip
+        };
         let expanded = layout::dashboard_rect(m, chip, target, along, free_h);
         let expanded = match self.open_sidebar_span(cfg) {
             Some(side) if !m.vertical => layout::clear_of_sidebar(m, expanded, side, along),
             _ => expanded,
         };
         let expanded = Bounds {
-            origin: point(expanded.origin.x, expanded.origin.y + px(clear + stack)),
+            origin: point(
+                expanded.origin.x + px(along_offset),
+                expanded.origin.y + px(clear + stack_origin),
+            ),
             size: expanded.size,
         };
         let collapsed = layout::start_rect(m, cfg.panels.animation, chip, expanded);

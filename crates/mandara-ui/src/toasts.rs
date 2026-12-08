@@ -208,26 +208,26 @@ fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32) -> 
     if !ncfg.joined {
         return None;
     }
-    // Another bar on the notifications' edge occupies where the drawer
-    // would attach, so the drawer would overlap it: keep separate cards.
+    // A secondary bar on the notifications' edge occupies where the drawer
+    // would attach (the solver still shapes from the primary), so keep
+    // separate cards. Joining is fine when only the primary sits there —
+    // or when that edge is empty.
     // Derive the edge from the toast position, not the primary bar.
     let edge = if ncfg.position.is_bottom() {
         mandara_config::BarPosition::Bottom
     } else {
         mandara_config::BarPosition::Top
     };
-    let stacked = match output {
-        Some(o) => cfg
-            .bars_on_output(&o.name)
-            .filter(|(_, bar)| bar.enabled && bar.position == edge)
-            .count(),
-        None => cfg
-            .bars
-            .in_order()
-            .filter(|(_, bar)| bar.enabled && bar.position == edge)
-            .count(),
+    let primary = cfg.bars.primary_id();
+    let secondary_on_edge = match output {
+        Some(o) => cfg.bars_on_output(&o.name).any(|(id, bar)| {
+            bar.enabled && bar.position == edge && Some(id) != primary
+        }),
+        None => cfg.bars.in_order().any(|(id, bar)| {
+            bar.enabled && bar.position == edge && Some(id) != primary
+        }),
     };
-    if stacked > 1 {
+    if secondary_on_edge {
         return None;
     }
     let scale = ncfg.scale.clamp(
@@ -1704,6 +1704,29 @@ mod tests {
         };
         assert!(joined_drawer(&cfg, Some(&narrow), 0.0).is_none());
         assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0).is_some());
+    }
+
+    #[test]
+    fn a_secondary_bar_on_the_toast_edge_keeps_cards() {
+        let mut cfg = ShellConfig::default();
+        cfg.notifications.joined = true;
+        cfg.notifications.position = ToastPosition::TopRight;
+        cfg.bar_mut().position = mandara_config::BarPosition::Bottom;
+        // Only the primary (bottom) — top edge is free: joining is allowed.
+        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0).is_some());
+        cfg.bars
+            .add(
+                mandara_config::BarConfig {
+                    position: mandara_config::BarPosition::Top,
+                    ..Default::default()
+                },
+                None,
+            )
+            .expect("extra top bar");
+        assert!(
+            joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0).is_none(),
+            "a secondary on the toast edge must not join"
+        );
     }
 
     #[test]
