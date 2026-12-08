@@ -85,6 +85,12 @@ enum Cmd {
     },
     /// Start the shell directly, without the restart supervisor.
     Run,
+    /// Run the CPU-rendered shell, installed separately as `mandara-cpui`.
+    /// Arguments after `--` go to it unchanged.
+    Cpui {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Run a shell command, e.g. `mandara msg audio volume set 40`.
     Msg {
         /// Print the raw JSON response (for scripts and agents).
@@ -211,6 +217,30 @@ enum Cmd {
 /// Initialize process services and dispatch the shell, Studio or a dedicated CLI worker.
 fn main() -> Result<()> {
     run().inspect_err(|error| tracing::error!("{error:#}"))
+}
+
+/// Resolves the CPUI shell binary: a sibling of this executable first, then
+/// `PATH`. Kept pure for the test below.
+fn cpui_exe(sibling: Option<std::path::PathBuf>, sibling_exists: bool) -> std::path::PathBuf {
+    match sibling {
+        Some(path) if sibling_exists => path,
+        _ => std::path::PathBuf::from("mandara-cpui"),
+    }
+}
+
+/// Runs the separate CPU shell binary; this process stays free of CPUI.
+fn run_cpui(args: &[String]) -> Result<()> {
+    let sibling = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("mandara-cpui")));
+    let exists = sibling.as_ref().is_some_and(|path| path.is_file());
+    let exe = cpui_exe(sibling, exists);
+    let status = std::process::Command::new(&exe)
+        .args(args)
+        .status()
+        .with_context(|| format!("starting {} (is Mandara CPUI installed?)", exe.display()))?;
+    if !status.success() {
+        anyhow::bail!("{} exited with {status}", exe.display());
+    }
+    Ok(())
 }
 
 fn run() -> Result<()> {
@@ -361,6 +391,7 @@ fn run() -> Result<()> {
             mandara_install::uninstall(args, &mandara_greeter::install_probe::InstallerProbe).map_err(anyhow::Error::msg)
         }
         Some(Cmd::Run) => run_shell(),
+        Some(Cmd::Cpui { args }) => run_cpui(&args),
         Some(Cmd::RendererWorker { program, args }) => {
             mandara_services::renderer_worker::run(&program, &args)?;
             Ok(())
@@ -974,5 +1005,13 @@ mod tests {
     #[test]
     fn installer_and_updater_name_the_same_target() {
         assert_eq!(mandara_install::platform::compiled_target(), mandara_services::self_update::running_target());
+    }
+
+    #[test]
+    fn cpui_prefers_an_installed_sibling_binary() {
+        let sibling = std::path::PathBuf::from("/usr/bin/mandara-cpui");
+        assert_eq!(super::cpui_exe(Some(sibling.clone()), true), sibling);
+        assert_eq!(super::cpui_exe(Some(sibling), false), std::path::PathBuf::from("mandara-cpui"));
+        assert_eq!(super::cpui_exe(None, false), std::path::PathBuf::from("mandara-cpui"));
     }
 }
