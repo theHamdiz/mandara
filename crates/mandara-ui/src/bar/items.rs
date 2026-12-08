@@ -279,7 +279,7 @@ pub fn tag_buttons(
         .flatten();
     match side {
         Some(right) => {
-            let items = cfg.side_bars.items(right, &cfg.bar());
+            let items = cfg.side_bars.items(right, cfg.bar());
             if items.chips != mandara_config::side_bars::SideBarChips::Pills {
                 return None;
             }
@@ -296,7 +296,7 @@ pub fn tag_buttons(
             })
         }
         None => {
-            let bar = &cfg.bar();
+            let bar = cfg.bar();
             if !bar.item_capsules {
                 return None;
             }

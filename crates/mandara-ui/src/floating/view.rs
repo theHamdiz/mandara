@@ -675,7 +675,7 @@ impl FloatingView {
         let a = card.appear.value().clamp(0.0, 1.0);
         let reveal = card.hover.value().clamp(0.0, 1.0);
         let chrome = chrome(cfg);
-        let radius = crate::style::panel_radius(&cfg.bar());
+        let radius = crate::style::panel_radius(cfg.bar());
         let fill = crate::shell::frame_color(palette);
         let fill = fill.with_alpha(
             fill.alpha() * mandara_config::surfaces::ranges::OPACITY.clamp(cfg.panels.opacity, 1.0),

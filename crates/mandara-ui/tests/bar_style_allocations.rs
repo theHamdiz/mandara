@@ -149,7 +149,7 @@ fn every_bar_style_lays_out_and_shapes_its_frames_without_allocating() {
         // A style's rail (Expressive's cookies, Raml Tram's flowers).
         if style.rail().is_some() {
             cfg.side_bars.left.middle = vec!["workspaces".into()];
-            let rail = cfg.side_bars.icon_shape(&cfg.bar());
+            let rail = cfg.side_bars.icon_shape(cfg.bar());
             let side = mandara_ui::bar::side::metrics(&cfg, false, 1.0);
             let tags = items::tag_buttons(&cfg, true, "workspaces");
             assert!(
@@ -183,7 +183,7 @@ fn every_bar_style_lays_out_and_shapes_its_frames_without_allocating() {
         style.apply_to_side(&mut cfg, true);
         cfg.side_bars.right.top = vec!["workspaces".into()];
         let side = mandara_ui::bar::side::metrics(&cfg, true, 1.0);
-        let items = cfg.side_bars.items(true, &cfg.bar());
+        let items = cfg.side_bars.items(true, cfg.bar());
         let tags = items::tag_buttons(&cfg, true, "workspaces");
         setups.push((
             name,

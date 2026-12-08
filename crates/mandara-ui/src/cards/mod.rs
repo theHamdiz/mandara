@@ -39,7 +39,7 @@ use mandara_config::desktop_widgets::{DesktopWidget, Placement};
 use mandara_core::SurfaceRole;
 use mandara_services::PlaybackStatus;
 
-use crate::bar::layout::{self, Metrics};
+use crate::bar::layout::Metrics;
 use crate::state::config;
 
 /// Layer-shell exclusive zone `-1`: placed against the whole output,
@@ -179,37 +179,34 @@ fn is_strip(card: &str) -> bool {
     matches!(card, WAVE | MIRRORED_BARS)
 }
 
-/// The output area a card may use: the output less the bar's reserved
-/// band (and a side bar's screen frame) when the bar shows there.
+/// The output area a card may use: the output less every bar stack reserved
+/// on each of its edges (and a side bar's reservation), so a bottom-anchored
+/// card never runs under an extra bar on the bottom edge.
 pub fn usable_area(cfg: &ShellConfig, monitor: &str, output: (f32, f32)) -> Bounds<Pixels> {
-    let full = Bounds {
-        origin: point(px(0.0), px(0.0)),
-        size: size(px(output.0), px(output.1)),
-    };
-    if !cfg.bar_on_output(monitor) || !crate::bar::autohide::reserves_space(cfg, monitor) {
-        return full;
+    use mandara_config::BarPosition;
+    let (mut x0, mut y0, mut x1, mut y1) = (0.0f32, 0.0f32, output.0, output.1);
+    for position in [
+        BarPosition::Top,
+        BarPosition::Bottom,
+        BarPosition::Left,
+        BarPosition::Right,
+    ] {
+        let zone = crate::shell::ExclusionView::zone_for(position, cfg, monitor);
+        if zone <= 0.0 {
+            continue;
+        }
+        match position {
+            BarPosition::Top => y0 = y0.max(zone),
+            BarPosition::Bottom => y1 = y1.min(output.1 - zone),
+            BarPosition::Left => x0 = x0.max(zone),
+            BarPosition::Right => x1 = x1.min(output.0 - zone),
+        }
     }
-    let m = Metrics::of(cfg, crate::style::radius_scale());
-    let band = layout::reserved_rect(&m, output);
-    let (bx, by, bw, bh) = (
-        f32::from(band.origin.x),
-        f32::from(band.origin.y),
-        f32::from(band.size.width),
-        f32::from(band.size.height),
-    );
-    let t = m.screen_frame;
-    let (mut x0, mut y0, mut x1, mut y1) = (0.0, 0.0, output.0, output.1);
-    match cfg.bar().position {
-        mandara_config::BarPosition::Top => y0 = by + bh,
-        mandara_config::BarPosition::Bottom => y1 = by,
-        mandara_config::BarPosition::Left => {
-            x0 = bx + bw;
-            (y0, y1, x1) = (t, output.1 - t, output.0 - t);
-        }
-        mandara_config::BarPosition::Right => {
-            x1 = bx;
-            (y0, y1, x0) = (t, output.1 - t, t);
-        }
+    // A vertical bar's screen frame insets the edges it does not take.
+    let frame = Metrics::of(cfg, crate::style::radius_scale()).screen_frame;
+    if frame > 0.0 {
+        y0 = y0.max(frame);
+        y1 = y1.min(output.1 - frame);
     }
     Bounds {
         origin: point(px(x0), px(y0)),
@@ -660,7 +657,7 @@ const GRACE_SLACK: Duration = Duration::from_millis(30);
 type ConfigKey = (
     mandara_config::desktop_widgets::DesktopWidgetsConfig,
     mandara_config::desktop_cards::VisualizersConfig,
-    mandara_config::BarConfig,
+    mandara_config::bars::BarsConfig,
     mandara_config::outputs::DisplaysConfig,
     mandara_config::Locale,
     (Vec<String>, Vec<String>),
@@ -670,7 +667,8 @@ fn config_key(cfg: &ShellConfig) -> ConfigKey {
     (
         cfg.desktop.widgets.clone(),
         cfg.visualizers.clone(),
-        cfg.bar().clone(),
+        // Every bar, so an edit to any of them moves the cards' usable area.
+        cfg.bars.clone(),
         cfg.displays.clone(),
         cfg.general.locale,
         (cfg.plugins.enabled.clone(), cfg.plugins.disabled.clone()),
@@ -905,7 +903,7 @@ mod tests {
         assert_eq!(wave.0.rect.1 + wave.0.rect.3, 1440, "on the bottom edge");
         // Below a top bar: the calendar keeps clear of it.
         let cal = want.iter().find(|(k, _)| k.card == CALENDAR).unwrap();
-        let zone = layout::exclusive_zone(&Metrics::of(&cfg, 1.0));
+        let zone = crate::bar::layout::exclusive_zone(&Metrics::of(&cfg, 1.0));
         assert!(
             cal.0.rect.1 as f32 + SHADOW_PAD_PX >= zone,
             "{:?}",

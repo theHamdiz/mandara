@@ -119,7 +119,7 @@ pub fn round_item(
                         .any(|z| z.iter().any(|id| id == plugin))
             })
             .unwrap_or(false);
-        let chip = cfg.side_bars.items(right, &cfg.bar()).chip_size;
+        let chip = cfg.side_bars.items(right, cfg.bar()).chip_size;
         let width = super::side::metrics(cfg, right, scale).height;
         return Some((chip, ((width - chip) / 2.0).max(0.0)));
     }

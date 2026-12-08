@@ -59,7 +59,7 @@ pub fn metrics(cfg: &ShellConfig, right: bool, radius_scale: f32) -> Metrics {
         accent_line: false,
         // Pill items drawn as round shapes are made square.
         min_chip: {
-            let items = sb.items(right, &cfg.bar());
+            let items = sb.items(right, cfg.bar());
             if items.chips == mandara_config::side_bars::SideBarChips::Pills
                 && items.icon_shape != mandara_config::surfaces::BarIconShape::Match
             {
@@ -86,6 +86,13 @@ pub fn span(main: &Metrics, surface_h: f32) -> (f32, f32) {
         BarPosition::Bottom => (0.0, (surface_h - zone).max(0.0)),
         BarPosition::Left | BarPosition::Right => (0.0, surface_h),
     }
+}
+
+/// The screen span a side bar covers when extra bars stack on the top and
+/// bottom edges: it starts below the top stack and ends above the bottom
+/// one.
+pub fn span_between(surface_h: f32, top: f32, bottom: f32) -> (f32, f32) {
+    (top, (surface_h - top - bottom).max(0.0))
 }
 
 /// A rail-space rect on the screen, for the side bar whose span starts at
@@ -352,7 +359,7 @@ mod tests {
                     &m,
                     geo.pills[z],
                     extents[z],
-                    cfg.side_bars.items(right, &cfg.bar()).chip_size,
+                    cfg.side_bars.items(right, cfg.bar()).chip_size,
                 )
             })
             .flatten()
@@ -398,7 +405,7 @@ mod tests {
                             from_edge >= 0.0 && to_edge <= depth + 0.01,
                             "{what}: {c:?} sits on the bar"
                         );
-                        assert_eq!(w_of(c), cfg.side_bars.items(right, &cfg.bar()).chip_size);
+                        assert_eq!(w_of(c), cfg.side_bars.items(right, cfg.bar()).chip_size);
                     }
                 }
             }

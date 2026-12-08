@@ -43,6 +43,24 @@ pub(super) fn zone_count(extras: usize) -> usize {
     ZONES + extras * GROUPS
 }
 
+/// `slot`'s zone moved from the extra bar at `old_ids[..]` to the same bar
+/// in `new`, keeping its group (bars keep their slots by id when they
+/// reorder); `None` when that bar is gone. Zones that aren't an extra bar
+/// (the main bar, side bars, a sentinel) are unchanged.
+fn remap_extra_zone(
+    slot: Option<(usize, usize)>,
+    old_ids: &[String],
+    new: &[ExtraBar],
+) -> Option<(usize, usize)> {
+    let (z, i) = slot?;
+    let Some(Zone::Extra(e, g)) = zone_kind(z, old_ids.len()) else {
+        return Some((z, i));
+    };
+    let id = old_ids.get(e)?;
+    let e = new.iter().position(|bar| bar.id == *id)?;
+    Some((ZONES + e * GROUPS + g, i))
+}
+
 /// The bar a zone belongs to.
 pub(super) fn zone_kind(z: usize, extras: usize) -> Option<Zone> {
     if z < MAIN_ZONES {
@@ -79,6 +97,10 @@ pub(super) struct ExtraBar {
     /// (panels start past all of them).
     pub(super) panel_clear: f32,
     pub(super) on: bool,
+    /// This bar's own auto-hide (`[bars.<id>.auto_hide]`).
+    pub(super) autohide: crate::bar::autohide::AutoHide,
+    /// Pending hide after the pointer left this bar.
+    pub(super) hide_task: Option<gpui::Task<()>>,
 }
 
 impl ExtraBar {
@@ -95,6 +117,8 @@ impl ExtraBar {
             along_offset: 0.0,
             panel_clear: 0.0,
             on: false,
+            autohide: crate::bar::autohide::AutoHide::for_extra(),
+            hide_task: None,
         }
     }
 }
@@ -281,12 +305,14 @@ impl ShellView {
     pub(super) fn update_sides(&mut self, cfg: &ShellConfig) {
         let scale = crate::style::radius_scale();
         let bar_here = cfg.bar_on_output(&self.monitor);
-        let span = side::span(&self.metrics, self.surface.1);
+        // The side bars span between the extra bars stacked on the top and
+        // bottom edges.
+        let span = side::span_between(self.surface.1, self.stack_top, self.stack_bottom);
         for s in 0..2 {
             let right = s == 1;
             let from_panel = self.panel_from(s);
             let bar = &mut self.sides[s];
-            if !bar_here || !cfg.side_bar_on(right) {
+            if !bar_here || !cfg.side_bar_on_output(right, &self.monitor) {
                 bar.on = false;
                 bar.applied = None;
                 bar.hovering = false;
@@ -294,7 +320,7 @@ impl ShellView {
                 continue;
             }
             let m = side::metrics(cfg, right, scale);
-            let chip = cfg.side_bars.items(right, &cfg.bar()).chip_size;
+            let chip = cfg.side_bars.items(right, cfg.bar()).chip_size;
             bar.on = true;
             bar.metrics = m;
             bar.span = span;
@@ -429,7 +455,7 @@ impl ShellView {
     /// Whether side bar `s` draws the main bar's fillet on its side (it is
     /// joined there, out or not).
     pub(super) fn side_takes_corner(&self, cfg: &ShellConfig, s: usize) -> bool {
-        cfg.side_bars_join() && self.sides[s].on
+        cfg.side_bars_join_on(&self.monitor) && self.sides[s].on
     }
 
     /// A separate side bar's fill: the frame colour, tinted toward its
@@ -455,7 +481,7 @@ impl ShellView {
         let sb = &cfg.side_bars;
         let accent = accent_color(sb.side(s == 1).accent, palette);
         // This bar's own item look, or the shared one.
-        let items = sb.items(s == 1, &cfg.bar());
+        let items = sb.items(s == 1, cfg.bar());
         ZoneLook {
             m: self.sides[s].metrics,
             pill_radius: self.sides[s].pill_radius(),
@@ -483,7 +509,7 @@ impl ShellView {
                 palette,
             ),
             // Joined, the side bar is the main bar's material.
-            under: if cfg.side_bars_join() {
+            under: if cfg.side_bars_join_on(&self.monitor) {
                 frame_color(palette).with_alpha(
                     frame_color(palette).alpha() * ranges::OPACITY.clamp(cfg.bar().opacity, 1.0),
                 )
@@ -512,7 +538,7 @@ impl ShellView {
         out: (f32, f32),
     ) -> Vec<AnyElement> {
         let mut els = Vec::new();
-        let joined = cfg.side_bars_join();
+        let joined = cfg.side_bars_join_on(&self.monitor);
         let bar_on_top = cfg.bar().position != BarPosition::Bottom;
         let snap = |v: f32| mandara_core::snap(v, scale);
         let sb = &cfg.side_bars;
@@ -755,6 +781,7 @@ impl ShellView {
     /// single-bar state; every other visible bar is an extra.
     pub(super) fn sync_extras(&mut self, cfg: &ShellConfig) {
         let primary = cfg.bars.primary_id();
+        let old_ids: Vec<String> = self.extras.iter().map(|e| e.id.clone()).collect();
         let mut old = std::mem::take(&mut self.extras);
         let mut extras = Vec::new();
         for (id, bar) in cfg.bars_on_output(&self.monitor) {
@@ -772,6 +799,9 @@ impl ShellView {
             extra.on = true;
             extras.push(extra);
         }
+        // An open panel keeps its source bar when the bars reorder.
+        self.origin = remap_extra_zone(self.origin, &old_ids, &extras);
+        self.panel_slot = remap_extra_zone(self.panel_slot, &old_ids, &extras);
         self.extras = extras;
     }
 
@@ -818,7 +848,7 @@ impl ShellView {
             for (g, ids) in wanted.iter().enumerate() {
                 extra.zones[g] = ids
                     .iter()
-                    .filter_map(|id| Self::slot_for(id, vertical, &mut pool, &base_cx, window, cx))
+                    .filter_map(|id| Self::slot_for(id, vertical, extra.bar.icon_scale(), &mut pool, &base_cx, window, cx))
                     .collect();
             }
         }
@@ -829,6 +859,10 @@ impl ShellView {
     pub(super) fn update_extras(&mut self, cfg: &ShellConfig) {
         if self.extras.is_empty() {
             self.main_panel_clear = 0.0;
+            self.main_along = self.surface.1;
+            self.main_along_offset = 0.0;
+            self.stack_top = 0.0;
+            self.stack_bottom = 0.0;
             return;
         }
         let scale = crate::style::radius_scale();
@@ -841,7 +875,8 @@ impl ShellView {
             mandara_config::BarPosition::Left => 2,
             mandara_config::BarPosition::Right => 3,
         };
-        let main_on = cfg.bar_on_output(&self.monitor);
+        let main_on = cfg.bar_on_output(&self.monitor)
+            && crate::bar::autohide::reserves(cfg.bar());
         let main_edge = edge(cfg.bar().position);
         let mut total = [0.0f32; 4];
         if main_on {
@@ -853,7 +888,9 @@ impl ShellView {
             .map(|e| Metrics::of_bar(cfg, &e.bar, false, scale))
             .collect();
         for (extra, m) in self.extras.iter().zip(&metrics) {
-            total[edge(extra.bar.position)] += depth(m, &extra.bar);
+            if crate::bar::autohide::reserves(&extra.bar) {
+                total[edge(extra.bar.position)] += depth(m, &extra.bar);
+            }
         }
         self.main_panel_clear = if main_on {
             (total[main_edge] - depth(&self.metrics, cfg.bar())).max(0.0)
@@ -864,11 +901,28 @@ impl ShellView {
         if main_on {
             used[main_edge] = depth(&self.metrics, cfg.bar());
         }
-        for (extra, m) in self.extras.iter_mut().zip(metrics) {
+        // Extra bars auto-hide on their own `[auto_hide]`; the primary bar's
+        // observer already tracks this output's coverage, so copy it.
+        let (covered, fullscreen) = self.autohide.coverage();
+        let keep_open = if self.panel_visible {
+            self.panel_slot
+                .and_then(|(z, _)| match zone_kind(z, self.extras.len()) {
+                    Some(Zone::Extra(e, _)) => Some(e),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        for (index, (extra, m)) in self.extras.iter_mut().zip(metrics).enumerate() {
             let e = edge(extra.bar.position);
             extra.metrics = m;
+            extra.autohide.sync_coverage(covered, fullscreen);
+            extra.autohide
+                .update_extra(cfg, &extra.bar, keep_open == Some(index));
             extra.offset = used[e];
-            used[e] += depth(&m, &extra.bar);
+            if crate::bar::autohide::reserves(&extra.bar) {
+                used[e] += depth(&m, &extra.bar);
+            }
             let vertical = m.position.is_vertical();
             extra.along = if vertical {
                 (self.surface.1 - total[0] - total[1]).max(0.0)
@@ -921,6 +975,17 @@ impl ShellView {
             }
             extra.geometry = layout::compute(m, extra.along, widths);
         }
+        // A vertical primary bar lays its chips out between the extra bars
+        // stacked above and below it.
+        if self.metrics.vertical {
+            self.main_along = (self.surface.1 - total[0] - total[1]).max(0.0);
+            self.main_along_offset = total[0];
+        } else {
+            self.main_along = self.surface.1;
+            self.main_along_offset = 0.0;
+        }
+        self.stack_top = total[0];
+        self.stack_bottom = total[1];
     }
 
     /// A bar-space rect of extra bar `e` on the screen, at its place in the
@@ -937,22 +1002,16 @@ impl ShellView {
             origin: point(b.origin.x + px(dx), b.origin.y + px(dy)),
             size: b.size,
         };
-        // `bar hide` is a global gesture: it moves every bar off its edge,
-        // not just the primary.
-        if crate::bar::autohide::hidden_by_command() {
-            let depth = layout::exclusive_zone(&e.metrics) + e.bar.window_gap();
-            let (dx, dy) = match e.metrics.position {
-                mandara_config::BarPosition::Top => (0.0, -depth),
-                mandara_config::BarPosition::Bottom => (0.0, depth),
-                mandara_config::BarPosition::Left => (-depth, 0.0),
-                mandara_config::BarPosition::Right => (depth, 0.0),
-            };
-            return Bounds {
-                origin: point(b.origin.x + px(dx), b.origin.y + px(dy)),
-                size: b.size,
-            };
+        // This bar's own auto-hide (and the global `bar hide`) slides it off
+        // its edge, from where it sits in the stack.
+        let (sx, sy) = e.autohide.travel(
+            e.metrics.position,
+            layout::exclusive_zone(&e.metrics) + e.bar.window_gap(),
+        );
+        Bounds {
+            origin: point(b.origin.x + px(sx), b.origin.y + px(sy)),
+            size: b.size,
         }
-        b
     }
 
     /// Chip rects of every visible slot in extra bar `e`, group `g`.

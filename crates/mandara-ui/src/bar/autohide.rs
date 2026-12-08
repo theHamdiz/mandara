@@ -107,6 +107,29 @@ pub fn mode_with(cfg: &ShellConfig, hidden: bool) -> AutoHideMode {
     }
 }
 
+/// The auto-hide mode in effect for `bar` (an extra bar's own settings): a
+/// side (vertical) bar always stays, and `bar hide` hides any bar like
+/// "Always".
+pub fn mode_for(bar: &mandara_config::BarConfig, hidden: bool) -> AutoHideMode {
+    if bar.position.is_vertical() {
+        AutoHideMode::Never
+    } else if hidden {
+        AutoHideMode::Always
+    } else {
+        bar.auto_hide.mode
+    }
+}
+
+/// Whether `bar` reserves its exclusive zone right now (ignoring the
+/// pointer): "never hide" and "hide for fullscreen" do, the others float
+/// over windows.
+pub fn reserves(bar: &mandara_config::BarConfig) -> bool {
+    matches!(
+        mode_for(bar, hidden_by_command()),
+        AutoHideMode::Never | AutoHideMode::Fullscreen
+    )
+}
+
 /// `(any window covers the workspace, a fullscreen window is shown)` on
 /// `monitor`'s active workspace / tags.
 pub fn coverage(hub: &Hub, monitor: &str) -> (bool, bool) {
@@ -228,19 +251,96 @@ impl AutoHide {
         }
     }
 
+    /// An extra bar's auto-hide state: the same springs, without a hub
+    /// observer of its own (the shell copies the primary bar's coverage on
+    /// the same output every frame).
+    pub fn for_extra() -> Self {
+        Self {
+            shown: SpringValue::new(1.0, REVEAL_SPRING),
+            hovering: false,
+            hide_task: None,
+            peek_until: None,
+            last_active: None,
+            covered: false,
+            fullscreen: false,
+        }
+    }
+
+    /// The coverage last seen on this output.
+    pub fn coverage(&self) -> (bool, bool) {
+        (self.covered, self.fullscreen)
+    }
+
+    /// Copies the output's coverage (taken from the primary bar's state).
+    pub fn sync_coverage(&mut self, covered: bool, fullscreen: bool) {
+        self.covered = covered;
+        self.fullscreen = fullscreen;
+    }
+
+    /// Sets the spring target for an extra bar from its own `[auto_hide]`.
+    pub fn update_extra(
+        &mut self,
+        cfg: &ShellConfig,
+        bar: &mandara_config::BarConfig,
+        keep_out: bool,
+    ) {
+        let mode = mode_for(bar, hidden_by_command());
+        let shown =
+            keep_out || self.hovering || !wants_hidden(mode, self.covered, self.fullscreen);
+        self.shown.set_target(if shown { 1.0 } else { 0.0 });
+        if cfg
+            .motion
+            .reduced(mandara_core::spring::system_reduced_motion())
+        {
+            self.shown.snap_to_target();
+        }
+    }
+
+    /// How far the bar is hidden (0 shown, 1 hidden).
+    pub fn hidden_fraction(&self) -> f32 {
+        1.0 - self.shown.value().clamp(0.0, 1.0)
+    }
+
+    /// Whether the pointer is on this bar (or its reveal strip).
+    pub fn hovering(&self) -> bool {
+        self.hovering
+    }
+
+    /// Sets the pointer state directly (an extra bar's layers schedule
+    /// their own hide timer).
+    pub fn set_hovering(&mut self, hovering: bool) {
+        self.hovering = hovering;
+    }
+
+    /// Vertical shift of a bar on `position` for a band `band_h` px tall.
+    pub fn shift_for(&self, position: BarPosition, band_h: f32) -> f32 {
+        let travel = (band_h + HIDE_OVERSHOOT_PX) * self.hidden_fraction();
+        if position == BarPosition::Bottom {
+            travel
+        } else {
+            -travel
+        }
+    }
+
+    /// How far a bar on `position` slides off its edge to hide: its depth
+    /// `depth` plus the overshoot, in screen px.
+    pub fn travel(&self, position: BarPosition, depth: f32) -> (f32, f32) {
+        let d = (depth + HIDE_OVERSHOOT_PX) * self.hidden_fraction();
+        match position {
+            BarPosition::Top => (0.0, -d),
+            BarPosition::Bottom => (0.0, d),
+            BarPosition::Left => (-d, 0.0),
+            BarPosition::Right => (d, 0.0),
+        }
+    }
+
     pub fn step(&mut self, dt: f32) -> bool {
         self.shown.step(dt)
     }
 
     /// Vertical shift of every bar piece for a band `band_h` px tall.
     pub fn shift(&self, cfg: &ShellConfig, band_h: f32) -> f32 {
-        let hidden = 1.0 - self.shown.value().clamp(0.0, 1.0);
-        let travel = (band_h + HIDE_OVERSHOOT_PX) * hidden;
-        if cfg.bar().position == BarPosition::Bottom {
-            travel
-        } else {
-            -travel
-        }
+        self.shift_for(cfg.bar().position, band_h)
     }
 
     /// The bar is (mostly) off-screen.
@@ -395,6 +495,20 @@ mod tests {
         assert!(!slid_away(a) && slid_away(b));
         note_slid_away(b, false);
         SLID_AWAY.with(|s| assert!(s.borrow().is_empty(), "nothing kept once every bar is back"));
+    }
+
+    #[test]
+    fn each_bar_reserves_by_its_own_auto_hide() {
+        let mut bar = mandara_config::BarConfig::default();
+        bar.auto_hide.mode = AutoHideMode::Always;
+        assert!(!reserves(&bar), "an always-hidden bar floats over windows");
+        assert_eq!(mode_for(&bar, false), AutoHideMode::Always);
+        bar.auto_hide.mode = AutoHideMode::Fullscreen;
+        assert!(reserves(&bar));
+        // A side bar always stays, whatever it asks for.
+        bar.position = BarPosition::Left;
+        bar.auto_hide.mode = AutoHideMode::Always;
+        assert!(reserves(&bar) && mode_for(&bar, false) == AutoHideMode::Never);
     }
 
     #[test]

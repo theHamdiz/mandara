@@ -1301,20 +1301,20 @@ impl Render for SessionView {
                 // The side-panel look (`[sidebar.look]`): flush with flares, or a
                 // floating rounded slab `inset` clear of the edge.
                 let look = &cfg.sidebar.look;
-                let inset = look.inset_with(&cfg.bar());
+                let inset = look.inset_with(cfg.bar());
                 let travel = dock_w + inset;
                 let x = if on_left {
                     travel * p.min(SLIDE_OVERSHOOT) - dock_w - 2.0
                 } else {
                     sw - travel * p.min(SLIDE_OVERSHOOT)
                 };
-                let floats = look.floats_with(&cfg.bar());
+                let floats = look.floats_with(cfg.bar());
                 let (radius, flare) = (
                     crate::style::side_panel_radius(look),
                     if floats {
                         0.0
                     } else {
-                        crate::style::flare_radius(&cfg.bar())
+                        crate::style::flare_radius(cfg.bar())
                     },
                 );
                 let fill = fill
@@ -1387,7 +1387,7 @@ impl Render for SessionView {
                 let top = edge == LauncherEdge::Top;
                 let joined = pl.keep_bright.is_some() && pl.join == Join::Flares;
                 let (fill, seam) = crate::overlays::panel_fill(&cfg, &palette, joined);
-                let radius = crate::style::panel_radius(&cfg.bar());
+                let radius = crate::style::panel_radius(cfg.bar());
                 let buttons_col = |x: f32, y: f32| {
                     div()
                         .absolute()

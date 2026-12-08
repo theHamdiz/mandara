@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Bounds, ClickEvent, Context, Corners, Entity,
-    EntityId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels,
-    Render, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, size,
+    EntityId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseMoveEvent,
+    ParentElement, Pixels, Render, StatefulInteractiveElement, StyleRefinement, Styled, Task,
+    Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_config::surfaces::{BarSeparator, SidebarHeader, TabPosition, ranges};
 use mandara_config::{BarLayout, BarPosition, ConfigStore, ShellConfig};
@@ -84,6 +84,8 @@ struct Slot {
     limit: Cell<Option<f32>>,
     /// Built for a side bar (its chip host stacks content in a column).
     vertical: bool,
+    /// The bar's `icon_scale` when the host was built.
+    icon_scale: f32,
     hover: SpringValue<f32>,
     hovered: bool,
 }
@@ -202,6 +204,15 @@ pub struct ShellView {
     /// Bar auto-hide / per-output visibility, and this frame's bar shift.
     autohide: crate::bar::autohide::AutoHide,
     bar_shift: f32,
+    /// The primary bar's layout length along its edge: a vertical bar stops
+    /// between extra top/bottom bars.
+    main_along: f32,
+    /// Where that length starts (the top stack above a vertical bar).
+    main_along_offset: f32,
+    /// Depths the bars reserve on the top and bottom edges of this output
+    /// (the side bars span between them).
+    stack_top: f32,
+    stack_bottom: f32,
     /// Wheel travel over empty bar space not yet turned into a step.
     empty_scroll: f32,
     /// A redraw waiting for the main menu's frosted wallpaper.
@@ -344,6 +355,8 @@ pub struct ChipHost {
     measured_cross: Rc<Cell<f32>>,
     /// Laid out for a side bar: content stacks in a column.
     vertical: bool,
+    /// The bar's `icon_scale`, so its icons follow the bar it sits on.
+    icon_scale: f32,
     shell: EntityId,
 }
 
@@ -353,51 +366,54 @@ impl Render for ChipHost {
         let measured_cross = self.measured_cross.clone();
         let shell = self.shell;
         let vertical = self.vertical;
-        div().size_full().relative().child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                // At most the host's length along the bar (the slot's fitted
-                // limit): content that can shrink (a window title) ellipsizes
-                // there instead of running into the next zone.
-                .when(!vertical, |el| {
-                    el.h_full().max_w(gpui::relative(1.0)).flex().items_center()
-                })
-                .when(vertical, |el| {
-                    el.max_h(gpui::relative(1.0))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                })
-                .whitespace_nowrap()
-                // Typography → Bar font.
-                .font_family(crate::fonts::fonts(cx).bar)
-                // The plugin draws its column form in a side bar.
-                .child(crate::bar::oriented(vertical, self.view.clone()))
-                .child(
-                    canvas(
-                        move |bounds, window, _| {
-                            let (w, h) =
-                                (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                            let (along, across) = if vertical { (h, w) } else { (w, h) };
-                            let moved = (measured.get() - along).abs() > MEASURE_EPSILON_PX
-                                || (vertical
-                                    && (measured_cross.get() - across).abs() > MEASURE_EPSILON_PX);
-                            if moved {
-                                measured.set(along);
-                                measured_cross.set(across);
-                                window.on_next_frame(move |_, cx| cx.notify(shell));
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
+        crate::style::with_bar_icon_scale(self.icon_scale, || {
+            div().size_full().relative().child(
+                div()
                     .absolute()
                     .top_0()
                     .left_0()
-                    .size_full(),
-                ),
-        )
+                    // At most the host's length along the bar (the slot's fitted
+                    // limit): content that can shrink (a window title) ellipsizes
+                    // there instead of running into the next zone.
+                    .when(!vertical, |el| {
+                        el.h_full().max_w(gpui::relative(1.0)).flex().items_center()
+                    })
+                    .when(vertical, |el| {
+                        el.max_h(gpui::relative(1.0))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                    })
+                    .whitespace_nowrap()
+                    // Typography → Bar font.
+                    .font_family(crate::fonts::fonts(cx).bar)
+                    // The plugin draws its column form in a side bar.
+                    .child(crate::bar::oriented(vertical, self.view.clone()))
+                    .child(
+                        canvas(
+                            move |bounds, window, _| {
+                                let (w, h) =
+                                    (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                                let (along, across) = if vertical { (h, w) } else { (w, h) };
+                                let moved = (measured.get() - along).abs() > MEASURE_EPSILON_PX
+                                    || (vertical
+                                        && (measured_cross.get() - across).abs()
+                                            > MEASURE_EPSILON_PX);
+                                if moved {
+                                    measured.set(along);
+                                    measured_cross.set(across);
+                                    window.on_next_frame(move |_, cx| cx.notify(shell));
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    ),
+            )
+        })
     }
 }
 
@@ -697,6 +713,10 @@ impl ShellView {
                 cx,
             ),
             bar_shift: 0.0,
+            main_along: surface.1,
+            main_along_offset: 0.0,
+            stack_top: 0.0,
+            stack_bottom: 0.0,
             empty_scroll: 0.0,
             frost_wait: None,
             corners: crate::corners::HotCorners::new(
@@ -738,7 +758,7 @@ impl ShellView {
             self.zones[zi] = ids
                 .iter()
                 .filter(|id| enabled(id))
-                .filter_map(|id| Self::slot_for(id, vertical, &mut pool, &base_cx, window, cx))
+                .filter_map(|id| Self::slot_for(id, vertical, cfg.bar().icon_scale(), &mut pool, &base_cx, window, cx))
                 .collect();
         }
         // Side bar items always take their column form.
@@ -746,7 +766,7 @@ impl ShellView {
             self.sides[k / 3].zones[k % 3] = ids
                 .iter()
                 .filter(|id| enabled(id))
-                .filter_map(|id| Self::slot_for(id, true, &mut pool, &base_cx, window, cx))
+                .filter_map(|id| Self::slot_for(id, true, cfg.bar().icon_scale(), &mut pool, &base_cx, window, cx))
                 .collect();
         }
         let notif_id = crate::plugins::notifications::ID;
@@ -789,6 +809,7 @@ impl ShellView {
     fn slot_for(
         id: &str,
         vertical: bool,
+        icon_scale: f32,
         pool: &mut Vec<Slot>,
         base_cx: &PanelCx,
         window: &mut Window,
@@ -801,7 +822,12 @@ impl ShellView {
         // Reuse the live instance unless the plugin was hot-reloaded.
         if let Some(pos) = pool
             .iter()
-            .position(|s| s.id == id && s.generation == generation && s.vertical == vertical)
+            .position(|s| {
+                s.id == id
+                    && s.generation == generation
+                    && s.vertical == vertical
+                    && s.icon_scale == icon_scale
+            })
         {
             return Some(pool.remove(pos));
         }
@@ -819,6 +845,7 @@ impl ShellView {
                 measured: measured.clone(),
                 measured_cross: measured_cross.clone(),
                 vertical,
+                icon_scale,
                 shell: shell_id,
             })
         });
@@ -834,6 +861,7 @@ impl ShellView {
             measured_cross,
             limit: Cell::new(Some(f32::INFINITY)),
             vertical,
+            icon_scale,
             hover: SpringValue::new(0.0, SpringConfig::SNAPPY),
             hovered: false,
         })
@@ -862,7 +890,11 @@ impl ShellView {
     /// to hold its items ([`layout::notch_fit`]), so they're only squeezed
     /// once it reaches the edge.
     fn fit_zones(&mut self) {
-        let (along, _) = layout::bar_axes(&self.metrics, self.surface);
+        let along = if self.metrics.vertical {
+            self.main_along
+        } else {
+            layout::bar_axes(&self.metrics, self.surface).0
+        };
         let lengths: [smallvec::SmallVec<[f32; 16]>; 3] =
             std::array::from_fn(|z| self.zones[z].iter().map(|s| self.slot_length(s)).collect());
         if self.metrics.notch() {
@@ -931,8 +963,13 @@ impl ShellView {
             .as_ref()
             .is_none_or(|k| k.metrics.position != pos);
         // Geometry is computed for a top bar, then mirrored for a bottom one
-        // (transposed for a side bar).
-        let (along, _) = layout::bar_axes(&self.metrics, self.surface);
+        // (transposed for a side bar). A vertical bar's length stops between
+        // the extra bars stacked above and below it.
+        let along = if self.metrics.vertical {
+            self.main_along
+        } else {
+            layout::bar_axes(&self.metrics, self.surface).0
+        };
         let geo: BarGeometry = layout::compute(&self.metrics, along, widths);
         let surface = self.surface;
         for (s, t) in self.groups.iter_mut().zip(geo.pills) {
@@ -970,12 +1007,14 @@ impl ShellView {
         let m = &self.metrics;
         let g = self.groups[zone].value();
         if m.vertical {
-            // Solved in bar space (as a top edge frame), then transposed.
-            let (along, _) = layout::bar_axes(m, self.surface);
+            // Solved in bar space (as a top edge frame), then transposed. A
+            // vertical bar's length stops between the extra bars stacked
+            // above and below it.
+            let along = self.main_along;
             let gb = layout::unorient(m.position, g, self.surface);
             let inset = m.chip_inset();
             let (y, h) = (
-                f32::from(m.frame(along).origin.y) + inset,
+                f32::from(m.frame(along).origin.y) + inset + self.main_along_offset,
                 m.height - inset * 2.0,
             );
             let mut x = f32::from(gb.origin.x);
@@ -1231,7 +1270,10 @@ impl ShellView {
         }
         let m = &self.metrics;
         let (pos, surface) = (m.position, self.surface);
-        let (along, away) = layout::bar_axes(m, surface);
+        let (mut along, away) = layout::bar_axes(m, surface);
+        if m.vertical {
+            along = self.main_along;
+        }
         // The originating chip, top-oriented (bar space for a side bar).
         let chip = if z == MENU_SLOT.0 || z == DETACHED_SLOT.0 {
             let x = if z == MENU_SLOT.0 {
@@ -1249,8 +1291,15 @@ impl ShellView {
         } else {
             layout::unorient(pos, self.slot_rects(z).get(i).copied().flatten()?, surface)
         };
-        // Beside a side bar the screen frame takes the far edge.
-        let free_h = away - layout::exclusive_zone(m) - m.screen_frame;
+        // Beside a side bar the screen frame takes the far edge. Bars
+        // stacked inside this one on the same edge (`main_panel_clear`) take
+        // their depth out of the room too, so the panel's height cap keeps it
+        // on screen after it moves past them.
+        let free_h = (away
+            - layout::exclusive_zone(m)
+            - m.screen_frame
+            - self.main_panel_clear)
+            .max(f32::EPSILON);
         let expanded = layout::dashboard_rect(m, chip, target, along, free_h);
         // Never under an open sidebar (#62): beside it, or over it when
         // there's no room. (A side bar's panels grow across the screen,
@@ -1274,6 +1323,85 @@ impl ShellView {
         ))
     }
 
+    /// Each extra bar's own reveal strip (while hidden) or hover band
+    /// (while shown), so `[bars.<id>.auto_hide]` works like the primary's.
+    fn extra_autohide_layers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        let surface = self.surface;
+        for i in 0..self.extras.len() {
+            let extra = &self.extras[i];
+            if !extra.on {
+                continue;
+            }
+            let mode = crate::bar::autohide::mode_for(
+                &extra.bar,
+                crate::bar::autohide::hidden_by_command(),
+            );
+            if mode == mandara_config::desktop::AutoHideMode::Never {
+                continue;
+            }
+            let bottom = extra.metrics.position == BarPosition::Bottom;
+            let depth = layout::exclusive_zone(&extra.metrics) + extra.bar.window_gap();
+            let top = if bottom {
+                surface.1 - extra.offset - depth
+            } else {
+                extra.offset
+            };
+            let delay = Duration::from_millis(extra.bar.auto_hide.delay_ms);
+            let moved = cx.listener(move |this: &mut ShellView, _: &MouseMoveEvent, _, cx| {
+                let bar = &mut this.extras[i];
+                if !bar.autohide.hovering() {
+                    bar.autohide.set_hovering(true);
+                    bar.hide_task = None;
+                    cx.notify();
+                }
+            });
+            let left = cx.listener(move |this: &mut ShellView, hovered: &bool, _, cx| {
+                if *hovered {
+                    return;
+                }
+                let bar = &mut this.extras[i];
+                if bar.hide_task.is_some() {
+                    return;
+                }
+                bar.hide_task = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(bar) = this.extras.get_mut(i) {
+                            bar.autohide.set_hovering(false);
+                            bar.hide_task = None;
+                        }
+                        cx.notify();
+                    });
+                }));
+            });
+            let el = if extra.autohide.is_hidden() {
+                div()
+                    .id(("extra-bar-strip", i))
+                    .absolute()
+                    .left_0()
+                    .top(px(if bottom { surface.1 - EDGE_STRIP } else { 0.0 }))
+                    .w(px(surface.0))
+                    .h(px(EDGE_STRIP))
+                    .on_mouse_move(moved)
+                    .on_hover(left)
+                    .child(self.mask.region())
+            } else {
+                div()
+                    .id(("extra-bar-band", i))
+                    .absolute()
+                    .left_0()
+                    .top(px(top))
+                    .w(px(surface.0))
+                    .h(px(depth))
+                    .on_mouse_move(moved)
+                    .on_hover(left)
+            };
+            out.push(el.into_any_element());
+        }
+        out
+    }
+
     /// Collapsed and expanded rects of a panel opened from extra bar `e`:
     /// the same top-oriented geometry, cleared past every bar stacked on
     /// that edge.
@@ -1290,14 +1418,16 @@ impl ShellView {
         let along = bar.along;
         let away = if m.vertical { surface.0 } else { surface.1 };
         let chip = layout::unorient(pos, self.slot_rects(z).get(i).copied().flatten()?, surface);
-        let free_h = away - layout::exclusive_zone(m) - m.screen_frame;
+        // Past the bars inside this one on the same edge. The chip is
+        // already at its place in the stack (`extra_slot_rects` moves it by
+        // `bar.offset`), so only the bars past it are added here.
+        let clear = bar.panel_clear;
+        let free_h = (away - layout::exclusive_zone(m) - m.screen_frame - clear).max(f32::EPSILON);
         let expanded = layout::dashboard_rect(m, chip, target, along, free_h);
         let expanded = match self.open_sidebar_span(cfg) {
             Some(side) if !m.vertical => layout::clear_of_sidebar(m, expanded, side, along),
             _ => expanded,
         };
-        // Past the bars inside this one on the same edge.
-        let clear = bar.offset + bar.panel_clear;
         let expanded = Bounds {
             origin: point(expanded.origin.x, expanded.origin.y + px(clear)),
             size: expanded.size,
@@ -1329,7 +1459,7 @@ impl ShellView {
         Some(layout::sidebar_span(
             self.surface.0,
             width,
-            cfg.sidebar.look.inset_with(&cfg.bar()),
+            cfg.sidebar.look.inset_with(cfg.bar()),
             beside_bar,
             right,
         ))
@@ -1337,14 +1467,20 @@ impl ShellView {
 
     /// A right-click on empty bar space at `at` (surface px): the main menu
     /// there, or the desktop's right-click menu (`bar.right_click`).
-    fn bar_right_click(&mut self, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+    fn bar_right_click(
+        &mut self,
+        at: gpui::Point<Pixels>,
+        position: BarPosition,
+        bar: &mandara_config::BarConfig,
+        cx: &mut Context<Self>,
+    ) {
         let (x, y) = (f32::from(at.x), f32::from(at.y));
-        match crate::state::config(cx).read(cx).get().bar().right_click {
+        match bar.right_click {
             mandara_config::surfaces::BarRightClick::DesktopMenu => {
                 // The bar's surface starts at the output's top, or ends at its
                 // bottom (a bottom bar).
                 let (_, out_h) = crate::plugins::dock::output_size(&self.monitor, cx);
-                let dy = if self.metrics.position == BarPosition::Bottom {
+                let dy = if position == BarPosition::Bottom {
                     out_h - self.surface.1
                 } else {
                     0.0
@@ -1352,7 +1488,7 @@ impl ShellView {
                 crate::desktop_menu::open(&self.monitor, (x, y + dy), cx);
             }
             mandara_config::surfaces::BarRightClick::MainMenu => {
-                let along = if self.metrics.vertical { y } else { x };
+                let along = if position.is_vertical() { y } else { x };
                 toggle_main_menu(&self.monitor, along, cx);
             }
         }
@@ -1407,21 +1543,21 @@ impl ShellView {
     }
 
     /// A middle click on empty bar space: `bar.middle_click`.
-    fn bar_middle_click(&mut self, cx: &mut Context<Self>) {
-        let corner = crate::state::config(cx)
-            .read(cx)
-            .get()
-            .bar()
-            .middle_click
-            .clone();
+    fn bar_middle_click(&mut self, bar: &mandara_config::BarConfig, cx: &mut Context<Self>) {
+        let corner = bar.middle_click.clone();
         crate::corners::run(corner.action, &corner.command, cx);
     }
 
     /// Scrolling over empty bar space: `bar.scroll` (one workspace or
     /// volume step per wheel notch; touchpads add up to a notch first).
-    fn bar_scroll(&mut self, e: &gpui::ScrollEvent, cx: &mut Context<Self>) {
+    fn bar_scroll(
+        &mut self,
+        e: &gpui::ScrollEvent,
+        bar: &mandara_config::BarConfig,
+        cx: &mut Context<Self>,
+    ) {
         use mandara_config::surfaces::BarScrollAction;
-        let action = crate::state::config(cx).read(cx).get().bar().scroll;
+        let action = bar.scroll;
         if action == BarScrollAction::None {
             return;
         }
@@ -1457,9 +1593,11 @@ impl ShellView {
         let wanted = match state.panel_on(&self.monitor) {
             Some(id) if id == crate::plugins::main_menu::ID && self.menu.is_some() => {
                 // (Along the bar: x, or y beside a side bar.)
-                self.menu_anchor = state
-                    .panel_anchor
-                    .unwrap_or(layout::bar_axes(&self.metrics, self.surface).0 / 2.0);
+                self.menu_anchor = state.panel_anchor.unwrap_or(if self.metrics.vertical {
+                    self.main_along / 2.0 + self.main_along_offset
+                } else {
+                    layout::bar_axes(&self.metrics, self.surface).0 / 2.0
+                });
                 Some(MENU_SLOT)
             }
             Some(id) => self.panel_slot_for(id).or_else(|| {
@@ -1587,6 +1725,14 @@ impl ShellView {
                 animating |= slot.hover.step(dt);
             }
         }
+        for extra in &mut self.extras {
+            for zone in &mut extra.zones {
+                for slot in zone {
+                    slot.hover.set_target(if slot.hovered { 1.0 } else { 0.0 });
+                    animating |= slot.hover.step(dt);
+                }
+            }
+        }
         animating |= self.backdrop.step(dt);
         animating |= self.soft_dim.step(dt);
         animating |= self.pill_radius.step(dt);
@@ -1599,6 +1745,9 @@ impl ShellView {
             animating |= self.tabs.step(dt);
         }
         animating |= self.autohide.step(dt);
+        for extra in &mut self.extras {
+            animating |= extra.autohide.step(dt);
+        }
         animating |= self.step_sides(dt);
         let _panel_motion = mandara_core::spring::MotionScope::new(
             mandara_config::motion::surface_speed(motion.panels),
@@ -1860,14 +2009,51 @@ trait EmptyBarSpace: InteractiveElement + Sized {
         self.on_mouse_down(
             gpui::MouseButton::Right,
             cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                this.bar_right_click(e.position, cx)
+                let bar = crate::state::config(cx).read(cx).get().bar().clone();
+                let position = this.metrics.position;
+                this.bar_right_click(e.position, position, &bar, cx)
             }),
         )
         .on_mouse_down(
             gpui::MouseButton::Middle,
-            cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.bar_middle_click(cx)),
+            cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                let bar = crate::state::config(cx).read(cx).get().bar().clone();
+                this.bar_middle_click(&bar, cx)
+            }),
         )
-        .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| this.bar_scroll(e, cx)))
+        .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
+            let bar = crate::state::config(cx).read(cx).get().bar().clone();
+            this.bar_scroll(e, &bar, cx)
+        }))
+    }
+
+    /// [`Self::empty_bar_space`] for an extra bar: its own right-click,
+    /// middle-click and scroll settings, not the primary's.
+    fn empty_bar_space_for(
+        self,
+        bar: mandara_config::BarConfig,
+        cx: &mut Context<ShellView>,
+    ) -> Self {
+        let position = bar.position;
+        self.on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener({
+                let bar = bar.clone();
+                move |this, e: &gpui::MouseDownEvent, _, cx| {
+                    this.bar_right_click(e.position, position, &bar, cx)
+                }
+            }),
+        )
+        .on_mouse_down(
+            gpui::MouseButton::Middle,
+            cx.listener({
+                let bar = bar.clone();
+                move |this, _: &gpui::MouseDownEvent, _, cx| this.bar_middle_click(&bar, cx)
+            }),
+        )
+        .on_scroll(cx.listener(move |this, e: &gpui::ScrollEvent, _, cx| {
+            this.bar_scroll(e, &bar, cx)
+        }))
     }
 }
 
@@ -2098,7 +2284,7 @@ impl Render for ShellView {
         };
         // Separate glass side bars show the same frosted wallpaper.
         let side_frost =
-            if cfg.side_bars.glass && !cfg.side_bars_join() && self.sides.iter().any(|b| b.on) {
+            if cfg.side_bars.glass && !cfg.side_bars_join_on(&self.monitor) && self.sides.iter().any(|b| b.on) {
                 self.menu_frost(&cfg, window, cx)
             } else {
                 None
@@ -2167,10 +2353,10 @@ impl Render for ShellView {
             1.0,
         );
         let side_alpha = ranges::OPACITY.clamp(cfg.sidebar.look.opacity, 1.0);
-        let panel_radius = crate::style::panel_radius(&cfg.bar());
+        let panel_radius = crate::style::panel_radius(cfg.bar());
         let side_look = &cfg.sidebar.look;
         let side_radius = crate::style::side_panel_radius(side_look);
-        let side_inset = side_look.inset_with(&cfg.bar());
+        let side_inset = side_look.inset_with(cfg.bar());
         // Glass rim and soft shadow of the bar's floating shapes.
         let rim_k = ranges::INTENSITY.clamp(cfg.bar().rim_intensity, 1.0)
             * if crate::style::borders() { 1.0 } else { 0.0 };
@@ -2253,7 +2439,7 @@ impl Render for ShellView {
         // Flush, the sidebar is a piece of the bar's frame: the edge frame,
         // the hairline, the notch or a side bar (shared fill, fillets where
         // it meets the bar and the screen edges). It floats otherwise.
-        let side_attached = attached && !side_look.floats_with(&cfg.bar()) && !m.floating_frame;
+        let side_attached = attached && !side_look.floats_with(cfg.bar()) && !m.floating_frame;
         // The sidebar's box: the free height beside the bar, inset all
         // round while floating.
         let (side_top, side_h) = (top + side_inset, (free_h - side_inset * 2.0).max(0.0));
@@ -2785,7 +2971,7 @@ impl Render for ShellView {
             }
         } else if sidebar_p > HIDDEN_EPSILON {
             let side_fill = fill.with_alpha(fill.alpha() * side_alpha).hsla();
-            let floating_side = side_look.floats_with(&cfg.bar());
+            let floating_side = side_look.floats_with(cfg.bar());
             root = root.child(
                 div()
                     .absolute()
@@ -3159,7 +3345,7 @@ impl Render for ShellView {
         // A separate side bar's or an extra bar's panel takes that bar's
         // own fill.
         let panel_bar_fill = match panel_zone {
-            Some(Zone::Side(s, _)) if !cfg.side_bars_join() => self.side_fill(&cfg, s, &palette),
+            Some(Zone::Side(s, _)) if !cfg.side_bars_join_on(&self.monitor) => self.side_fill(&cfg, s, &palette),
             Some(Zone::Extra(e, _)) => side_bars::extra_bar_fill(&self.extras[e].bar, &palette),
             _ => bar_fill.with_alpha(fill.alpha() * ranges::OPACITY.clamp(cfg.bar().opacity, 1.0)),
         };
@@ -3392,13 +3578,18 @@ impl Render for ShellView {
             } else {
                 f32::from(radius)
             };
-            let draw = |b: Bounds<Pixels>| {
+            let mut draw = |b: Bounds<Pixels>| {
                 place(b)
                     .id(("extra-bar", i))
                     .rounded(px(px_snap(shape_radius)))
                     .bg(fill)
                     .children(bar_grain(px(shape_radius)))
                     .shadow(depth.clone())
+                    // Empty space on this bar: its own right-click, middle
+                    // click and scroll settings.
+                    .when(!extra.bar.click_through, |el| {
+                        el.empty_bar_space_for(extra.bar.clone(), cx)
+                    })
                     .when(!extra.bar.click_through, |el| el.child(self.mask.region()))
             };
             if extra.geometry.separate_pills {
@@ -3411,13 +3602,15 @@ impl Render for ShellView {
                 root = root.child(draw(self.extra_rect(extra, extra.geometry.backdrop)));
             }
         }
+        // Each extra bar's own reveal strip / hover band.
+        root = root.children(self.extra_autohide_layers(cx));
 
         // ── Slot chips + content ──────────────────────────────────────────
         let active_slot = if panel_open { self.panel_slot } else { None };
         // A floating panel's chip stays lit like an open one.
         let floating_ids = crate::floating::live_ids(cx);
         let bar_weight = gpui::FontWeight(f32::from(cfg.bar().font_weight(cfg.typography.weight)));
-        let (capsule_fill, capsule_edge) = capsule_colors(&cfg.bar(), &palette);
+        let (capsule_fill, capsule_edge) = capsule_colors(cfg.bar(), &palette);
         let hover_k = if cfg.bar().hover_highlight {
             HOVER_CHIP_TINT_ALPHA
         } else {
@@ -4459,7 +4652,7 @@ impl Render for SidebarExclusionView {
         let cfg = self.config.read(cx).snapshot();
         let open = self.shell.read(cx).sidebar_visible_on(&self.monitor);
         let zone = if sidebar_reserves_space(&cfg, open) && cfg.sidebar_on_right() == self.right {
-            cfg.sidebar.width + cfg.sidebar.look.inset_with(&cfg.bar())
+            cfg.sidebar.width + cfg.sidebar.look.inset_with(cfg.bar())
         } else {
             0.0
         };
@@ -4572,7 +4765,6 @@ impl ExclusionView {
     /// plus its gap to windows (`bar.window_gap`) otherwise. A left / right
     /// strip also reserves a pinned side bar's depth.
     pub fn zone_for(position: BarPosition, cfg: &ShellConfig, monitor: &str) -> f32 {
-        use mandara_config::desktop::AutoHideMode;
         let scale = crate::style::radius_scale();
         let primary = cfg.bars.primary_id();
         let mut zone = 0.0;
@@ -4580,23 +4772,15 @@ impl ExclusionView {
             if bar.position != position {
                 continue;
             }
-            // The primary follows the global `bar hide` state; another bar
-            // reserves unless its own auto-hide slides it away.
-            let reserves = if primary == Some(id) {
-                crate::bar::autohide::reserves_space(cfg, monitor)
-            } else if crate::bar::autohide::hidden_by_command() {
-                false
-            } else {
-                matches!(
-                    bar.auto_hide.mode,
-                    AutoHideMode::Never | AutoHideMode::Fullscreen
-                )
-            };
-            if reserves {
-                let joined = primary == Some(id) && cfg.side_bars_join();
-                let m = Metrics::of_bar(cfg, bar, joined, scale);
-                zone += layout::exclusive_zone(&m) + bar.window_gap();
+            // One reservation rule for every bar: its own auto-hide mode
+            // (and the global `bar hide`), exactly as `update_extras`
+            // places the stacks.
+            if !crate::bar::autohide::reserves(bar) {
+                continue;
             }
+            let joined = primary == Some(id) && cfg.side_bars_join_on(monitor);
+            let m = Metrics::of_bar(cfg, bar, joined, scale);
+            zone += layout::exclusive_zone(&m) + bar.window_gap();
         }
         if position.is_vertical() {
             zone += crate::bar::side::reserved(cfg, position == BarPosition::Right, monitor, scale);

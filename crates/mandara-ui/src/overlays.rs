@@ -4179,7 +4179,7 @@ impl Render for LauncherView {
         };
         let joined = place.keep_bright.is_some() && place.join == Join::Flares;
         let (fill, seam) = panel_fill(&cfg, &palette, joined);
-        let radius = crate::style::panel_radius(&cfg.bar());
+        let radius = crate::style::panel_radius(cfg.bar());
         let scale = window.scale_factor();
         let surface = match (place.join, place.edge) {
             (Join::Flares | Join::Flush, Some(edge)) => {

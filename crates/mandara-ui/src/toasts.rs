@@ -208,6 +208,23 @@ fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32) -> 
     if !ncfg.joined {
         return None;
     }
+    // Another bar on the primary's edge occupies where the drawer would
+    // attach, so the drawer would overlap it: keep separate cards there.
+    let edge = cfg.bar().position;
+    let stacked = match output {
+        Some(o) => cfg
+            .bars_on_output(&o.name)
+            .filter(|(_, bar)| bar.enabled && bar.position == edge)
+            .count(),
+        None => cfg
+            .bars
+            .in_order()
+            .filter(|(_, bar)| bar.enabled && bar.position == edge)
+            .count(),
+    };
+    if stacked > 1 {
+        return None;
+    }
     let scale = ncfg.scale.clamp(
         crate::plugins::notifications::TOAST_SCALE.0,
         crate::plugins::notifications::TOAST_SCALE.1,

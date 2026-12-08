@@ -3,6 +3,7 @@
 //! (cards, elevation, panel edges) follow it without threading the config
 //! through every call.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use gpui::{App, FontWeight};
@@ -31,6 +32,12 @@ const ONE_BITS: u32 = 0x3f80_0000;
 static RADIUS_SCALE: AtomicU32 = AtomicU32::new(ONE_BITS);
 /// `bar.icon_scale`.
 static BAR_ICON_SCALE: AtomicU32 = AtomicU32::new(ONE_BITS);
+
+thread_local! {
+    /// An extra bar's own `icon_scale` while its content is built: the bar
+    /// it belongs to scales its icons, not whatever bar is primary.
+    static BAR_ICON_SCALE_OVERRIDE: Cell<Option<f32>> = const { Cell::new(None) };
+}
 /// `sidebar.look.card_radius` / `card_padding` (before the radius scale).
 static CARD_RADIUS: AtomicU32 = AtomicU32::new(surfaces::defaults::CARD_RADIUS_PX.to_bits());
 static CARD_PADDING: AtomicU32 = AtomicU32::new(surfaces::defaults::CARD_PADDING_PX.to_bits());
@@ -125,9 +132,27 @@ pub fn side_panel_radius(look: &surfaces::SidebarLook) -> f32 {
     )
 }
 
-/// A bar icon's designed size `px` scaled by `bar.icon_scale`.
+/// A bar icon's designed size `px` scaled by `bar.icon_scale` (the bar the
+/// content belongs to, while one is being built).
 pub fn bar_icon(px: f32) -> f32 {
-    px * f32::from_bits(BAR_ICON_SCALE.load(Ordering::Relaxed))
+    let scale = BAR_ICON_SCALE_OVERRIDE
+        .with(|override_| override_.get())
+        .unwrap_or_else(|| f32::from_bits(BAR_ICON_SCALE.load(Ordering::Relaxed)));
+    px * scale
+}
+
+/// Runs `f` with bar icons scaled by `scale`: an extra bar's own
+/// `icon_scale`, not the primary bar's.
+pub fn with_bar_icon_scale<R>(scale: f32, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<f32>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BAR_ICON_SCALE_OVERRIDE.with(|override_| override_.set(self.0));
+        }
+    }
+    let previous = BAR_ICON_SCALE_OVERRIDE.with(|override_| override_.replace(Some(scale)));
+    let _restore = Restore(previous);
+    f()
 }
 
 /// Corner radius of cards (`sidebar.look.card_radius`, scaled).
@@ -585,7 +610,7 @@ mod tests {
             "scale the outer, then subtract the padding"
         );
         assert_eq!(
-            panel_radius(&cfg.bar()),
+            panel_radius(cfg.bar()),
             mandara_config::defaults::PANEL_RADIUS_PX * 0.5
         );
         cfg.style.radius_scale = f32::NAN;

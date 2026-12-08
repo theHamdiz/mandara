@@ -311,7 +311,7 @@ impl PanelShape {
     /// [`Self::for_config`] for a panel opened from a side bar (`vertical`)
     /// or a top / bottom one.
     fn with_axis(cfg: &mandara_config::ShellConfig, vertical: bool) -> Self {
-        let bar = &cfg.bar();
+        let bar = cfg.bar();
         let attached = cfg.bar_layout().is_attached();
         let r = crate::style::concentric(
             crate::style::panel_radius(bar),
