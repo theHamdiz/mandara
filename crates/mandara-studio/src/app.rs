@@ -150,6 +150,9 @@ pub struct StudioView {
     bars_tab: registry::bars::BarsTab,
     /// The bar the Bars page edits (`None`: the primary).
     selected_bar: Option<String>,
+    /// The bar the Displays page's Bar row edits (`None`: the primary),
+    /// set by the Bars page's "Choose displays" link.
+    displays_bar: Option<String>,
     search: Entity<TextField>,
     query: String,
     fields: HashMap<&'static str, Entity<TextField>>,
@@ -322,6 +325,7 @@ impl StudioView {
             section: Section::Home,
             bars_tab: Default::default(),
             selected_bar: None,
+            displays_bar: None,
             recorder_row: recorder_row::RecorderRow::default(),
             search,
             query: String::new(),
@@ -483,6 +487,9 @@ impl StudioView {
         self.section = section;
         self.query.clear();
         self.search.update(cx, |f, _| f.value.clear());
+        // Choosing a page normally resets the Displays target; the Bars
+        // page's link sets it again after this call.
+        self.displays_bar = None;
         cx.notify();
     }
 
@@ -499,11 +506,17 @@ impl StudioView {
         cx.notify();
     }
 
-    /// The config as the Bars page edits it: the selected bar is moved to
-    /// the front so the registry's stable `/bar/...` paths address it.
+    /// The config the Bars page edits: the selected bar is moved to the
+    /// front so the registry's stable `/bar/...` paths address it.
+    ///
+    /// Only Bars-page edits are redirected. Everywhere else `/bar/...`
+    /// keeps meaning the first bar in `order` (the primary), so a bar left
+    /// selected never redirects a quick-setting or another page's write.
     fn view_config(&self, cfg: &ShellConfig) -> ShellConfig {
         let mut view = cfg.clone();
-        if let Some(id) = &self.selected_bar {
+        if self.section == Section::Bars
+            && let Some(id) = &self.selected_bar
+        {
             view.bars.make_primary(id);
         }
         view

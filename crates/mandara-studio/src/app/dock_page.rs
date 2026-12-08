@@ -329,7 +329,7 @@ impl StudioView {
         let stack_rows = self.rows(group(DOCK_STACKS), cfg, p, cx);
         let applications = self.rows(group(DOCK_APPLICATIONS), cfg, p, cx);
         let look = self.rows(group(DOCK_LOOK), cfg, p, cx);
-        let displays = self.displays_link(mandara_config::outputs::SurfaceKind::Dock, cfg, p, cx);
+        let displays = self.displays_link(mandara_config::outputs::SurfaceKind::Dock, None, cfg, p, cx);
         let pinned = self.pinned_card(cfg, p, cx);
         let stacks = self.stacks_card(cfg, p, cx);
         div()

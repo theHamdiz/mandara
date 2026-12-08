@@ -1005,7 +1005,10 @@ impl StudioView {
                                 Act::Nudge(delta) => {
                                     let id = id.clone();
                                     mandara_ui::state::update_config(cx, move |c| {
-                                        nudge_in(c, from, &id, delta);
+                                        // Nudge on the selected bar, not the live primary.
+                                        super::designer::with_selected_bar(c, |c| {
+                                            nudge_in(c, from, &id, delta);
+                                        });
                                     });
                                 }
                                 Act::To(to) => place(&id, from, to, None, cx),

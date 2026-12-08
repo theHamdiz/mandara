@@ -333,11 +333,42 @@ fn surface_label(k: SurfaceKind) -> &'static str {
     }
 }
 
-/// The bar's displays live on the primary bar (`[bars.<id>.displays]`);
+/// The bar a displays edit targets: the one the Bars page sent here (an
+/// extra bar's own `[bars.<id>.displays]`), or the primary bar.
+fn target_bar<'a>(
+    cfg: &'a ShellConfig,
+    bar: Option<&str>,
+) -> &'a mandara_config::BarConfig {
+    bar.and_then(|id| cfg.bars.get(id)).unwrap_or_else(|| cfg.bar())
+}
+
+/// [`target_bar`], mutably; a bar that no longer exists falls back to the
+/// primary.
+fn target_bar_mut<'a>(
+    cfg: &'a mut ShellConfig,
+    bar: Option<&str>,
+) -> &'a mut mandara_config::BarConfig {
+    let existing = bar
+        .filter(|id| cfg.bars.get(id).is_some())
+        .map(str::to_string);
+    if let Some(id) = existing {
+        cfg.bars
+            .get_mut(&id)
+            .unwrap_or_else(|| unreachable!("checked above"))
+    } else {
+        cfg.bar_mut()
+    }
+}
+
+/// The bar's displays live on the bar itself (`[bars.<id>.displays]`);
 /// every other surface keeps its entry in `[displays.surfaces]`.
-fn surface_set(cfg: &ShellConfig, kind: SurfaceKind) -> &mandara_config::outputs::ScreenSet {
+fn surface_set<'a>(
+    cfg: &'a ShellConfig,
+    kind: SurfaceKind,
+    bar: Option<&str>,
+) -> &'a mandara_config::outputs::ScreenSet {
     if kind == SurfaceKind::Bar {
-        &cfg.bar().displays
+        &target_bar(cfg, bar).displays
     } else {
         cfg.displays.surfaces.get(kind)
     }
@@ -346,10 +377,11 @@ fn surface_set(cfg: &ShellConfig, kind: SurfaceKind) -> &mandara_config::outputs
 fn with_surface_set<R>(
     c: &mut ShellConfig,
     kind: SurfaceKind,
+    bar: Option<&str>,
     edit: impl FnOnce(&mut mandara_config::outputs::ScreenSet) -> R,
 ) -> R {
     if kind == SurfaceKind::Bar {
-        edit(&mut c.bar_mut().displays)
+        edit(&mut target_bar_mut(c, bar).displays)
     } else {
         edit(c.displays.surfaces.get_mut(kind))
     }
@@ -357,8 +389,8 @@ fn with_surface_set<R>(
 
 /// What a surface's assignment currently reads as: "All displays", "Main
 /// display" or the listed connectors.
-fn assignment_summary(cfg: &ShellConfig, kind: SurfaceKind) -> String {
-    let set = surface_set(cfg, kind);
+fn assignment_summary(cfg: &ShellConfig, kind: SurfaceKind, bar: Option<&str>) -> String {
+    let set = surface_set(cfg, kind, bar);
     // The dock's own older "first display" choice still applies until one is
     // picked here (`ShellConfig::dock_on_output`).
     if kind == SurfaceKind::Dock
@@ -380,6 +412,7 @@ impl StudioView {
     pub(super) fn displays_link(
         &mut self,
         kind: SurfaceKind,
+        bar: Option<String>,
         cfg: &ShellConfig,
         p: &MandaraPalette,
         cx: &mut Context<Self>,
@@ -394,11 +427,16 @@ impl StudioView {
                     .gap(px(SPACE_14_PX))
                     .child(icon("monitor", ICON_17_PX, p.primary))
                     .child(div().flex_1().min_w(px(DIM_150_PX)).row().flex_col().when(rtl, |el| el.items_end()).child(heading(
-                        tf("Shows on: {displays}", &[("displays", &assignment_summary(cfg, kind))]),
+                        tf("Shows on: {displays}", &[("displays", &assignment_summary(cfg, kind, bar.as_deref()))]),
                         tf("Pick the displays for the {surface} under Displays → Shell on each display", &[("surface", &tr(surface_label(kind)).to_lowercase())]),
                         p,
                     )))
-                    .child(button(SharedString::from(format!("displays-link-{}", kind.id())), "monitor", t("Choose displays"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(Section::Displays, cx)))),
+                    .child(button(SharedString::from(format!("displays-link-{}", kind.id())), "monitor", t("Choose displays"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.show(Section::Displays, cx);
+                        // The Displays page's Bar row edits this bar.
+                        this.displays_bar = bar.clone();
+                        cx.notify();
+                    }))),
             )
             .into_any_element()
     }
@@ -1765,9 +1803,11 @@ impl StudioView {
     ) -> AnyElement {
         let names = st(cx).output_names.clone();
         let stack = self.stack_rows;
+        // The Bars page's link opens this page for one bar's own displays.
+        let target = self.displays_bar.clone();
         let mut body = card(p).gap_0().py(px(SPACE_6_PX));
         for (k, kind) in SurfaceKind::ALL.into_iter().enumerate() {
-            let set = surface_set(cfg, kind).clone();
+            let set = surface_set(cfg, kind, target.as_deref()).clone();
             let mut chips = div().row().flex_wrap().gap(px(SPACE_6_PX));
             chips = chips
                 .child(
@@ -1777,10 +1817,16 @@ impl StudioView {
                         set.show_on == ScreenChoice::All,
                         p,
                     )
-                    .on_click(move |_, _, cx| {
-                        update_config(cx, move |c| {
-                            with_surface_set(c, kind, |s| s.show_on = ScreenChoice::All)
-                        })
+                    .on_click({
+                        let bar = target.clone();
+                        move |_, _, cx| {
+                            let bar = bar.clone();
+                            update_config(cx, move |c| {
+                                with_surface_set(c, kind, bar.as_deref(), |s| {
+                                    s.show_on = ScreenChoice::All
+                                })
+                            })
+                        }
                     }),
                 )
                 .child(
@@ -1790,10 +1836,16 @@ impl StudioView {
                         set.show_on == ScreenChoice::Primary,
                         p,
                     )
-                    .on_click(move |_, _, cx| {
-                        update_config(cx, move |c| {
-                            with_surface_set(c, kind, |s| s.show_on = ScreenChoice::Primary)
-                        })
+                    .on_click({
+                        let bar = target.clone();
+                        move |_, _, cx| {
+                            let bar = bar.clone();
+                            update_config(cx, move |c| {
+                                with_surface_set(c, kind, bar.as_deref(), |s| {
+                                    s.show_on = ScreenChoice::Primary
+                                })
+                            })
+                        }
                     }),
                 );
             for (n, name) in names.iter().enumerate() {
@@ -1807,21 +1859,25 @@ impl StudioView {
                         on,
                         p,
                     )
-                    .on_click(move |_, _, cx| {
-                        let name = name.clone();
-                        update_config(cx, move |c| {
-                            with_surface_set(c, kind, |s| {
-                                if s.show_on != ScreenChoice::Selected {
-                                    s.show_on = ScreenChoice::Selected;
-                                    s.outputs.clear();
-                                }
-                                if let Some(i) = s.outputs.iter().position(|o| *o == name) {
-                                    s.outputs.remove(i);
-                                } else {
-                                    s.outputs.push(name);
-                                }
-                            })
-                        });
+                    .on_click({
+                        let bar = target.clone();
+                        move |_, _, cx| {
+                            let name = name.clone();
+                            let bar = bar.clone();
+                            update_config(cx, move |c| {
+                                with_surface_set(c, kind, bar.as_deref(), |s| {
+                                    if s.show_on != ScreenChoice::Selected {
+                                        s.show_on = ScreenChoice::Selected;
+                                        s.outputs.clear();
+                                    }
+                                    if let Some(i) = s.outputs.iter().position(|o| *o == name) {
+                                        s.outputs.remove(i);
+                                    } else {
+                                        s.outputs.push(name);
+                                    }
+                                })
+                            });
+                        }
                     }),
                 );
             }
@@ -1872,7 +1928,7 @@ impl StudioView {
                                             .truncate()
                                             .text_size(px(TEXT_11_5_PX))
                                             .text_color(p.on_surface_variant.hsla())
-                                            .child(assignment_summary(cfg, kind)),
+                                            .child(assignment_summary(cfg, kind, target.as_deref())),
                                     ),
                             ),
                     )

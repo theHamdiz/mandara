@@ -59,23 +59,27 @@ const RESET_GRID: CardGrid = CardGrid {
 /// Counts and reset use the same paths so a changed arrangement is resettable.
 const EXTRA_RESET_PATHS: &[(Section, &[&str])] = &[
     (Section::Themes, &["/studio"]),
-    (
-        Section::Bars,
-        &[
-            "/bars/main/left",
-            "/bars/main/center",
-            "/bars/main/right",
-            "/side_bars/left/top",
-            "/side_bars/left/middle",
-            "/side_bars/left/bottom",
-            "/side_bars/right/top",
-            "/side_bars/right/middle",
-            "/side_bars/right/bottom",
-            "/sidebar/tabs",
-        ],
-    ),
     (Section::Dock, &["/dock/pinned", "/dock/stacks"]),
 ];
+
+/// The Bars page's lists outside the scalar registry: every configured
+/// bar's three groups by id (so a removed bar is never recreated), the side
+/// bars' groups and the sidebar's tabs.
+fn bars_reset_paths(cfg: &ShellConfig) -> Vec<String> {
+    let mut paths = Vec::new();
+    for (id, _) in cfg.bars.in_order() {
+        for group in ["left", "center", "right"] {
+            paths.push(format!("bars.{id}.{group}"));
+        }
+    }
+    for side in ["left", "right"] {
+        for group in ["top", "middle", "bottom"] {
+            paths.push(format!("side_bars.{side}.{group}"));
+        }
+    }
+    paths.push("sidebar.tabs".to_string());
+    paths
+}
 
 /// One recorded change: when, what (setting labels), and the config before.
 struct Change {
@@ -183,12 +187,24 @@ pub(super) fn reset_section(cfg: &ShellConfig, section: Section) -> ShellConfig 
     }
     if section == Section::Themes {
         next.studio = None;
-    } else if let Some((_, paths)) = EXTRA_RESET_PATHS.iter().find(|(s, _)| *s == section) {
-        let dotted: Vec<String> = paths
+        return next;
+    }
+    let extra: Vec<String> = if section == Section::Bars {
+        bars_reset_paths(cfg)
+    } else {
+        EXTRA_RESET_PATHS
             .iter()
-            .map(|path| path.trim_start_matches('/').replace('/', "."))
-            .collect();
-        let paths: Vec<&str> = dotted.iter().map(String::as_str).collect();
+            .find(|(s, _)| *s == section)
+            .map(|(_, paths)| {
+                paths
+                    .iter()
+                    .map(|path| path.trim_start_matches('/').replace('/', "."))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    if !extra.is_empty() {
+        let paths: Vec<&str> = extra.iter().map(String::as_str).collect();
         match profiles::snapshot_paths(&registry::layout_defaults(cfg), "", "", &paths, "")
             .and_then(|defaults| profiles::apply(&next, &defaults))
         {
@@ -272,6 +288,17 @@ fn changed_per_section(cfg: &ShellConfig) -> HashMap<Section, usize> {
         if changed > 0 {
             *out.entry(*section).or_default() += changed;
         }
+    }
+    // The Bars page's lists are derived from the configured bars (as JSON
+    // pointers, the form `changed_paths` reads).
+    let bars: Vec<String> = bars_reset_paths(cfg)
+        .iter()
+        .map(|p| format!("/{}", p.replace('.', "/")))
+        .collect();
+    let refs: Vec<&str> = bars.iter().map(String::as_str).collect();
+    let changed = registry::changed_paths(cfg, &refs);
+    if changed > 0 {
+        *out.entry(Section::Bars).or_default() += changed;
     }
     out
 }

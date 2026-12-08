@@ -2,7 +2,7 @@
 //! actions in focused tabs.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use mandara_config::ShellConfig;
@@ -30,6 +30,41 @@ impl page_tabs::PageTab for BarsTab {
     fn icon(self) -> &'static str {
         BarsTab::icon(self)
     }
+}
+
+/// A bar-manager control: pointer and keyboard run the same action.
+#[derive(Clone)]
+enum ManagerAct {
+    Select(String),
+    Toggle(String),
+    Reorder { id: String, to: usize },
+    Remove(String),
+    Add,
+    Duplicate,
+}
+
+/// A manager button that is tab-focusable, shows its focus, and answers
+/// Enter and Space as well as a click.
+fn manager_button(
+    el: gpui::Stateful<gpui::Div>,
+    act: ManagerAct,
+    p: &MandaraPalette,
+    cx: &mut Context<StudioView>,
+) -> gpui::Stateful<gpui::Div> {
+    let focus = p.primary;
+    el.focusable()
+        .tab_index(0)
+        .focus(move |style| style.border_1().border_color(focus.hsla()))
+        .on_click(cx.listener({
+            let act = act.clone();
+            move |this, _: &ClickEvent, _, cx| this.bar_manager_act(act.clone(), cx)
+        }))
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                this.bar_manager_act(act.clone(), cx);
+                cx.stop_propagation();
+            }
+        }))
 }
 
 impl StudioView {
@@ -94,7 +129,7 @@ impl StudioView {
                 );
                 let designer = self.bar_designer(&view, p, window, cx);
                 let displays =
-                    self.displays_link(mandara_config::outputs::SurfaceKind::Bar, cfg, p, cx);
+                    self.displays_link(mandara_config::outputs::SurfaceKind::Bar, self.selected_bar.clone(), cfg, p, cx);
                 div()
                     .row()
                     .flex_col()
@@ -147,73 +182,55 @@ impl StudioView {
                 count,
                 t("items")
             );
-            let toggle = button(
-                format!("bar-toggle-{id}"),
-                if bar.enabled { "check" } else { "minus" },
-                if bar.enabled { t("On") } else { t("Off") },
-                false,
+            let toggle = manager_button(
+                button(
+                    format!("bar-toggle-{id}"),
+                    if bar.enabled { "check" } else { "minus" },
+                    if bar.enabled { t("On") } else { t("Off") },
+                    false,
+                    p,
+                ),
+                ManagerAct::Toggle(id.clone()),
                 p,
-            )
-            .on_click(cx.listener({
-                let id = id.clone();
-                move |_, _: &ClickEvent, _, cx| {
-                    update_config(cx, |c| {
-                        if let Some(bar) = c.bars.get_mut(&id) {
-                            bar.enabled = !bar.enabled;
-                        }
-                    });
-                }
-            }));
+                cx,
+            );
             let mut actions = div().row().items_center().gap(px(SPACE_4_PX));
             if n > 0 {
-                actions = actions.child(
-                    button(format!("bar-up-{id}"), "arrow-up", t("Up"), false, p).on_click(
-                        cx.listener({
-                            let id = id.clone();
-                            move |_, _: &ClickEvent, _, cx| {
-                                update_config(cx, |c| {
-                                    c.bars.reorder(&id, n.saturating_sub(1));
-                                });
-                            }
-                        }),
-                    ),
-                );
+                actions = actions.child(manager_button(
+                    button(format!("bar-up-{id}"), "arrow-up", t("Up"), false, p),
+                    ManagerAct::Reorder {
+                        id: id.clone(),
+                        to: n.saturating_sub(1),
+                    },
+                    p,
+                    cx,
+                ));
             }
             if n + 1 < cfg.bars.order.len() {
-                actions = actions.child(
-                    button(format!("bar-down-{id}"), "arrow-down", t("Down"), false, p).on_click(
-                        cx.listener({
-                            let id = id.clone();
-                            move |_, _: &ClickEvent, _, cx| {
-                                update_config(cx, |c| {
-                                    c.bars.reorder(&id, n + 1);
-                                });
-                            }
-                        }),
-                    ),
-                );
+                actions = actions.child(manager_button(
+                    button(format!("bar-down-{id}"), "arrow-down", t("Down"), false, p),
+                    ManagerAct::Reorder {
+                        id: id.clone(),
+                        to: n + 1,
+                    },
+                    p,
+                    cx,
+                ));
             }
             if cfg.bars.bars.len() > 1 {
-                actions = actions.child(
-                    button(format!("bar-remove-{id}"), "close", t("Remove"), false, p).on_click(
-                        cx.listener({
-                            let id = id.clone();
-                            move |this, _: &ClickEvent, _, cx| {
-                                update_config(cx, |c| {
-                                    c.bars.remove(&id);
-                                });
-                                if this.selected_bar.as_deref() == Some(id.as_str()) {
-                                    this.selected_bar = None;
-                                }
-                                cx.notify();
-                            }
-                        }),
-                    ),
-                );
+                actions = actions.child(manager_button(
+                    button(format!("bar-remove-{id}"), "close", t("Remove"), false, p),
+                    ManagerAct::Remove(id.clone()),
+                    p,
+                    cx,
+                ));
             }
-            let select_id = id.clone();
+            let focus = p.primary;
             let row = div()
                 .id(("bars-manager", n))
+                .focusable()
+                .tab_index(0)
+                .focus(move |style| style.border_1().border_color(focus.hsla()))
                 .row()
                 .items_center()
                 .gap(px(SPACE_8_PX))
@@ -226,9 +243,18 @@ impl StudioView {
                 })
                 .when(selected, |el| el.border_1().border_color(p.primary.hsla()))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.selected_bar = Some(select_id.clone());
-                    cx.notify();
+                .on_click(cx.listener({
+                    let act = ManagerAct::Select(id.clone());
+                    move |this, _: &ClickEvent, _, cx| this.bar_manager_act(act.clone(), cx)
+                }))
+                .on_key_down(cx.listener({
+                    let act = ManagerAct::Select(id.clone());
+                    move |this, event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.bar_manager_act(act.clone(), cx);
+                            cx.stop_propagation();
+                        }
+                    }
                 }))
                 .child(
                     div()
@@ -254,35 +280,18 @@ impl StudioView {
                 .child(actions);
             list = list.child(row);
         }
-        let at_cap = cfg.bars.bars.len() >= MAX_BARS;
-        let mut add = button("bars-add", "plus", t("Add bar"), true, p);
-        if !at_cap {
-            add = add.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                let count = mandara_ui::state::config(cx).read(cx).get().bars.bars.len();
-                let id = mandara_ui::state::config(cx).read(cx).get().bars.next_id();
-                let mut bar = mandara_config::BarConfig::default();
-                bar.name = format!("{} {}", t("Bar"), count + 1);
-                bar.position = this.free_bar_edge(cx);
-                update_config(cx, move |c| {
-                    c.bars.add(bar, None);
-                });
-                this.selected_bar = Some(id);
-                cx.notify();
-            }));
-        }
-        let mut duplicate = button("bars-duplicate", "copy", t("Duplicate"), false, p);
-        if !at_cap && self.selected_bar.is_some() {
-            duplicate = duplicate.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                if let Some(id) = this.selected_bar.clone() {
-                    let new_id = mandara_ui::state::config(cx).read(cx).get().bars.next_id();
-                    update_config(cx, move |c| {
-                        c.bars.duplicate(&id);
-                    });
-                    this.selected_bar = Some(new_id);
-                }
-                cx.notify();
-            }));
-        }
+        let add = manager_button(
+            button("bars-add", "plus", t("Add bar"), true, p),
+            ManagerAct::Add,
+            p,
+            cx,
+        );
+        let duplicate = manager_button(
+            button("bars-duplicate", "copy", t("Duplicate"), false, p),
+            ManagerAct::Duplicate,
+            p,
+            cx,
+        );
         card(p)
             .p(px(SPACE_12_PX))
             .gap(px(SPACE_10_PX))
@@ -290,6 +299,59 @@ impl StudioView {
             .child(list)
             .child(div().row().gap(px(SPACE_6_PX)).child(add).child(duplicate))
             .into_any_element()
+    }
+
+    /// Runs a manager control, whether it was clicked or activated from the
+    /// keyboard.
+    fn bar_manager_act(&mut self, act: ManagerAct, cx: &mut Context<Self>) {
+        match act {
+            ManagerAct::Select(id) => self.selected_bar = Some(id),
+            ManagerAct::Toggle(id) => update_config(cx, |c| {
+                if let Some(bar) = c.bars.get_mut(&id) {
+                    bar.enabled = !bar.enabled;
+                }
+            }),
+            ManagerAct::Reorder { id, to } => update_config(cx, |c| {
+                c.bars.reorder(&id, to);
+            }),
+            ManagerAct::Remove(id) => {
+                update_config(cx, |c| {
+                    c.bars.remove(&id);
+                });
+                if self.selected_bar.as_deref() == Some(id.as_str()) {
+                    self.selected_bar = None;
+                }
+            }
+            ManagerAct::Add => {
+                if mandara_ui::state::config(cx).read(cx).get().bars.bars.len() >= MAX_BARS {
+                    return;
+                }
+                let count = mandara_ui::state::config(cx).read(cx).get().bars.bars.len();
+                let id = mandara_ui::state::config(cx).read(cx).get().bars.next_id();
+                let bar = mandara_config::BarConfig {
+                    name: format!("{} {}", t("Bar"), count + 1),
+                    position: self.free_bar_edge(cx),
+                    ..Default::default()
+                };
+                update_config(cx, move |c| {
+                    c.bars.add(bar, None);
+                });
+                self.selected_bar = Some(id);
+            }
+            ManagerAct::Duplicate => {
+                if mandara_ui::state::config(cx).read(cx).get().bars.bars.len() >= MAX_BARS {
+                    return;
+                }
+                if let Some(id) = self.selected_bar.clone() {
+                    let new_id = mandara_ui::state::config(cx).read(cx).get().bars.next_id();
+                    update_config(cx, move |c| {
+                        c.bars.duplicate(&id);
+                    });
+                    self.selected_bar = Some(new_id);
+                }
+            }
+        }
+        cx.notify();
     }
 
     /// The first edge without a bar (Add starts there).

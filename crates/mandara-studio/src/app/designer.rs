@@ -540,7 +540,7 @@ pub(super) fn set_selected_bar(bar: Option<String>) {
     SELECTED_BAR.with(|selected| *selected.borrow_mut() = bar);
 }
 
-fn with_selected_bar(c: &mut ShellConfig, edit: impl FnOnce(&mut ShellConfig)) {
+pub(super) fn with_selected_bar(c: &mut ShellConfig, edit: impl FnOnce(&mut ShellConfig)) {
     let order = c.bars.order.clone();
     if let Some(id) = SELECTED_BAR.with(|selected| selected.borrow().clone()) {
         c.bars.make_primary(&id);
