@@ -117,6 +117,9 @@ pub struct Inputs {
     /// launcher should align to it.
     pub button: Option<(f32, f32)>,
     pub animation: PanelAnimation,
+    /// Extra depth beyond the primary exclusive zone for stacked bars on
+    /// the same edge (0 when only the primary is present).
+    pub stack_clearance: f32,
 }
 
 /// Where the launcher rests and how it animates.
@@ -196,7 +199,11 @@ pub fn place(i: &Inputs) -> Placement {
 fn center(i: &Inputs) -> Placement {
     let (sw, sh) = i.screen;
     let m = &i.bar;
-    let band = if i.bar_here { exclusive_zone(m) } else { 0.0 };
+    let band = if i.bar_here {
+        exclusive_zone(m) + i.stack_clearance
+    } else {
+        0.0
+    };
     let top_free = if i.bar_here && m.position == BarPosition::Top { band } else { 0.0 } + SCREEN_MARGIN;
     let bottom_free = if i.bar_here && m.position == BarPosition::Bottom { band } else { 0.0 } + i.dock_clearance.unwrap_or(0.0) + SCREEN_MARGIN;
     let (side_l, side_r) = side_clearance(i);
@@ -223,7 +230,11 @@ fn attached(i: &Inputs, edge: LauncherEdge) -> Placement {
     let at_bar = i.bar_here && bar_edge(m.position) == Some(edge);
     let (side_l, side_r) = side_clearance(i);
     let dock = if edge == LauncherEdge::Bottom { i.dock_clearance } else { None };
-    let band = if at_bar { exclusive_zone(m) } else { 0.0 };
+    let band = if at_bar {
+        exclusive_zone(m) + i.stack_clearance
+    } else {
+        0.0
+    };
     // (shape, distance from the screen edge to the launcher's near side,
     // side margin)
     let (join, line, margin) = if let Some(dock) = dock {
@@ -231,9 +242,17 @@ fn attached(i: &Inputs, edge: LauncherEdge) -> Placement {
         (Join::Card, band + dock, if at_bar && !m.attached() { m.side_gap } else { SCREEN_MARGIN })
     } else if at_bar && m.attached() {
         let frame_inset = if m.floating_frame { m.side_gap + m.frame_radius() } else { 0.0 };
-        (Join::Flares, m.bar_far_edge(), frame_inset + m.flare * 2.0 + FLARE_CLEARANCE)
+        (
+            Join::Flares,
+            m.bar_far_edge() + i.stack_clearance,
+            frame_inset + m.flare * 2.0 + FLARE_CLEARANCE,
+        )
     } else if at_bar {
-        (Join::Card, m.bar_far_edge() + m.panel_gap, m.side_gap)
+        (
+            Join::Card,
+            m.bar_far_edge() + m.panel_gap + i.stack_clearance,
+            m.side_gap,
+        )
     } else if m.attached() {
         // The bare screen edge in the edge-frame style: the shipped drawer.
         (Join::Flares, 0.0, m.flare + SCREEN_MARGIN)
@@ -326,18 +345,45 @@ pub fn for_config(cfg: &mandara_config::ShellConfig, screen: (f32, f32), content
 pub fn for_config_with_bar(cfg: &mandara_config::ShellConfig, screen: (f32, f32), content_h: f32, bar_here: bool, bar_span: Option<(f32, f32)>, button: Option<(f32, f32)>) -> Placement {
     let look = &cfg.launcher.look;
     let (w, max_h) = look.size();
+    let scale = crate::style::radius_scale();
+    let bar = Metrics::of(cfg, scale);
     place(&Inputs {
         position: look.position,
         screen,
         size: (w, content_h.min(max_h)),
         max_h,
-        bar: Metrics::of(cfg, crate::style::radius_scale()),
+        bar,
         bar_here,
         bar_span,
         dock_clearance: cfg.dock_bottom_clearance(),
         button: button.filter(|_| look.align_to_button),
         animation: cfg.panels.animation,
+        stack_clearance: stack_clearance_for(cfg, scale),
     })
+}
+
+/// Extra clearance beyond the primary exclusive zone for stacked bars on
+/// the primary's edge (0 when only one bar reserves that edge).
+pub fn stack_clearance_for(cfg: &mandara_config::ShellConfig, scale: f32) -> f32 {
+    let bar = Metrics::of(cfg, scale);
+    let stack = stacked_edge_depth(cfg, bar.position, scale);
+    (stack - exclusive_zone(&bar)).max(0.0)
+}
+
+/// Combined exclusive depth of every reserving bar on `position`.
+fn stacked_edge_depth(
+    cfg: &mandara_config::ShellConfig,
+    position: BarPosition,
+    scale: f32,
+) -> f32 {
+    cfg.bars
+        .in_order()
+        .filter(|(_, bar)| bar.enabled && bar.position == position)
+        .filter(|(_, bar)| crate::bar::autohide::reserves(bar))
+        .map(|(_, bar)| {
+            exclusive_zone(&Metrics::of_bar(cfg, bar, false, scale)) + bar.window_gap()
+        })
+        .sum()
 }
 
 // ── The Beacon style ────────────────────────────────────────────────────
@@ -379,7 +425,7 @@ pub fn beacon(cfg: &mandara_config::ShellConfig, screen: (f32, f32), bar_here: b
 
 /// [`beacon`] from its parts (unit-tested).
 pub fn beacon_with(m: &Metrics, bar_here: bool, dock: Option<f32>, (sw, sh): (f32, f32), width: f32, top: f32, max_card_h: f32, modes: usize, rtl: bool) -> BeaconPlacement {
-    let i = Inputs { position: LauncherPosition::Center, screen: (sw, sh), size: (width, 0.0), max_h: 0.0, bar: *m, bar_here, bar_span: None, dock_clearance: dock, button: None, animation: PanelAnimation::Morph };
+    let i = Inputs { position: LauncherPosition::Center, screen: (sw, sh), size: (width, 0.0), max_h: 0.0, bar: *m, bar_here, bar_span: None, dock_clearance: dock, button: None, animation: PanelAnimation::Morph, stack_clearance: 0.0 };
     let (side_l, side_r) = side_clearance(&i);
     let band = if bar_here { exclusive_zone(m) } else { 0.0 };
     let top_free = if bar_here && m.position == BarPosition::Top { band } else { 0.0 } + SCREEN_MARGIN;
@@ -430,6 +476,7 @@ mod tests {
             dock_clearance: None,
             button: None,
             animation: PanelAnimation::Morph,
+            stack_clearance: 0.0,
         }
     }
 

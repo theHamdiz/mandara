@@ -20,6 +20,15 @@ with a manager in Studio and automatic migration for existing configurations.
   Looks keep changing only that bar. Existing configurations are moved over
   automatically, and `/bar/…` keeps working as an alias for the primary.
 
+### Fixed
+
+- **Multi-bar cleanup and stacking edge cases.** Clearing a style restores
+  that bar's items even when another bar still shows them, and keeps plugins
+  another bar's layout still needs. Stacked bars clear the launcher, session
+  menu, panels and auto-hide travel correctly; badges and workspace buttons
+  follow the bar they sit on; `bars add` starts empty; and bar commands
+  reject unknown targets instead of reporting success.
+
 ## 0.46.1 — 2026-12-04
 
 The VPN switches in the Network panel now work instead of restarting the shell.

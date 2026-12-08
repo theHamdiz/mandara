@@ -1003,6 +1003,14 @@ pub fn clear_side(cfg: &mut ShellConfig, right: bool) {
     side.item_inset = None;
 }
 
+/// Whether `id` sits on the primary bar (the one a style clear targets).
+fn on_primary_bar(cfg: &ShellConfig, id: &str) -> bool {
+    let bar = cfg.bar();
+    [&bar.left, &bar.center, &bar.right]
+        .into_iter()
+        .any(|z| z.iter().any(|x| x == id))
+}
+
 /// Undoes what the style did to your items ([`StyleItems`]): what it
 /// added leaves, what it took off the bar comes back where it was, and the
 /// plugins it switched on go off again unless you placed them since.
@@ -1015,9 +1023,10 @@ fn give_back_items(cfg: &mut ShellConfig) {
         }
     }
     // In the order they were taken (zone by zone, by index), so each lands
-    // where it was.
+    // where it was. Only this bar is checked: another bar holding the same
+    // id must not block restoring the item the style took from here.
     for t in &items.taken {
-        if !on_bar(cfg, &t.id) {
+        if !on_primary_bar(cfg, &t.id) {
             let list = t.zone.list(cfg);
             list.insert(t.index.min(list.len()), t.id.clone());
         }
@@ -1030,17 +1039,19 @@ fn give_back_items(cfg: &mut ShellConfig) {
             .in_order()
             .any(|(_, bar)| bar.yours.iter().any(|y| y == id))
     };
-    let in_a_layout = |cfg: &ShellConfig, id: &str| {
-        cfg.bars.in_order().any(|(_, bar)| {
-            bar.layout_items
-                .as_ref()
-                .is_some_and(|l| l.iter().any(|p| p.id == id))
-        })
+    // Only this bar's layout-owned list: a duplicate that still carries the
+    // same preset's layout_items is an independent requirement, not a reason
+    // to drop the plugin from `enabled`.
+    let in_this_layout = |cfg: &ShellConfig, id: &str| {
+        cfg.bar()
+            .layout_items
+            .as_ref()
+            .is_some_and(|l| l.iter().any(|p| p.id == id))
     };
     let kept = |cfg: &ShellConfig, id: &str| {
         placed(cfg, id)
             && (yours(cfg, id)
-                || !in_a_layout(cfg, id)
+                || !in_this_layout(cfg, id)
                 || cfg
                     .desktop
                     .widgets
@@ -1639,5 +1650,57 @@ mod tests {
         assert!(!cfg.bar().screen_frame);
         assert_eq!(cfg.side_bars.icon_shape, BarIconShape::Match);
         assert!(BarStyle::Segmented.matches(&cfg));
+    }
+
+    #[test]
+    fn clearing_restores_taken_items_even_when_another_bar_holds_them() {
+        let mut cfg = ShellConfig::default();
+        let second = cfg
+            .bars
+            .add(crate::BarConfig::default(), None)
+            .expect("second bar");
+        BarStyle::Expressive.apply(&mut cfg);
+        assert!(
+            !on_primary_bar(&cfg, WORKSPACES),
+            "Expressive takes workspaces for the rail"
+        );
+        // Another bar already shows workspaces — that must not block restore.
+        cfg.bars
+            .get_mut(&second)
+            .expect("second")
+            .left
+            .push(WORKSPACES.into());
+        clear(&mut cfg);
+        assert!(
+            on_primary_bar(&cfg, WORKSPACES),
+            "primary gets its workspaces back"
+        );
+    }
+
+    #[test]
+    fn clearing_keeps_plugins_still_required_by_another_bar_layout() {
+        let mut cfg = ShellConfig::default();
+        BarStyle::SystemMonitor.apply(&mut cfg);
+        assert!(cfg.plugins.enabled.iter().any(|e| e == "net-speed"));
+        let copy = cfg.bars.duplicate("main").expect("duplicate");
+        // A Look/preset layout record on the copy alone must keep the plugin.
+        let bar = cfg.bars.get_mut(&copy).expect("copy");
+        if ![&bar.left, &bar.center, &bar.right]
+            .into_iter()
+            .any(|z| z.iter().any(|id| id == "net-speed"))
+        {
+            bar.right.push("net-speed".into());
+        }
+        bar.layout_items = Some(vec![ItemPlace {
+            id: "net-speed".into(),
+            zone: ItemZone::End,
+            index: 0,
+        }]);
+        clear(&mut cfg);
+        assert!(
+            cfg.plugins.enabled.iter().any(|e| e == "net-speed"),
+            "the copy's layout still needs the plugin"
+        );
+        assert!(on_bar(&cfg, "net-speed"), "net-speed stays on the duplicate");
     }
 }

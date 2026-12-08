@@ -138,7 +138,7 @@ mod tests {
         let slots = Placement::new(&cfg, GENERATION);
         let widths = [120.0, 300.0, 240.0];
         for surface in [(1920.0, 1080.0), (2560.0, 1440.0)] {
-            let before = super::super::layout_key(widths, Metrics::of(&cfg, 1.0), surface);
+            let before = crate::shell::layout_key(widths, Metrics::of(&cfg, 1.0), surface, surface.1);
             let edits: [fn(&mut ShellConfig); 3] = [
                 |c| c.bar_mut().height += 1.0,
                 |c| c.bar_mut().position = BarPosition::Bottom,
@@ -149,15 +149,16 @@ mod tests {
                 edit(&mut changed);
                 assert!(matches(&slots, &changed));
                 assert_ne!(
-                    super::super::layout_key(widths, Metrics::of(&changed, 1.0), surface),
+                    crate::shell::layout_key(widths, Metrics::of(&changed, 1.0), surface, surface.1),
                     before
                 );
             }
             assert_ne!(
-                super::super::layout_key(
+                crate::shell::layout_key(
                     widths,
                     Metrics::of(&cfg, 1.0),
-                    (surface.0 + 1.0, surface.1)
+                    (surface.0 + 1.0, surface.1),
+                    surface.1
                 ),
                 before
             );

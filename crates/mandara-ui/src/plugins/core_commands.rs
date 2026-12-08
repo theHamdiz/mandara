@@ -906,9 +906,14 @@ pub fn register(r: &mut PluginRegistry) {
                 .into_iter()
                 .find(|edge| !cfg.bars.in_order().any(|(_, b)| b.position == *edge))
                 .unwrap_or(mandara_config::BarPosition::Top);
+                // An empty bar: `Default` fills the primary's starter plugins,
+                // which the command and docs promise not to copy here.
                 let bar = mandara_config::BarConfig {
                     name,
                     position,
+                    left: Vec::new(),
+                    center: Vec::new(),
+                    right: Vec::new(),
                     ..Default::default()
                 };
                 update_config(cx, move |c| {
@@ -933,6 +938,12 @@ pub fn register(r: &mut PluginRegistry) {
                 let key = a.str(0)?.to_string();
                 let new_id = {
                     let cfg = config(cx).read(cx).get();
+                    if cfg.bars.bars.len() >= mandara_config::bars::MAX_BARS {
+                        return Err(format!(
+                            "a config holds at most {} bars",
+                            mandara_config::bars::MAX_BARS
+                        ));
+                    }
                     cfg.bars
                         .get(&key)
                         .ok_or_else(|| format!("no bar {key:?}"))?;
@@ -940,7 +951,7 @@ pub fn register(r: &mut PluginRegistry) {
                 };
                 let key2 = key.clone();
                 update_config(cx, move |c| {
-                    c.bars.duplicate(&key2);
+                    let _ = c.bars.duplicate(&key2);
                 });
                 Ok(json!({ "id": new_id }))
             },
@@ -995,6 +1006,12 @@ pub fn register(r: &mut PluginRegistry) {
                     .str(1)?
                     .parse()
                     .map_err(|_| "the position must be a number".to_string())?;
+                {
+                    let cfg = config(cx).read(cx).get();
+                    cfg.bars
+                        .get(&key)
+                        .ok_or_else(|| format!("no bar {key:?}"))?;
+                }
                 let key2 = key.clone();
                 update_config(cx, move |c| {
                     c.bars.reorder(&key2, to);
@@ -1021,6 +1038,12 @@ pub fn register(r: &mut PluginRegistry) {
             mandara_i18n::tk("Make a bar the primary one global features and `/bar` settings use"),
             |a, cx| {
                 let key = a.str(0)?.to_string();
+                {
+                    let cfg = config(cx).read(cx).get();
+                    cfg.bars
+                        .get(&key)
+                        .ok_or_else(|| format!("no bar {key:?}"))?;
+                }
                 let key2 = key.clone();
                 update_config(cx, move |c| {
                     c.bars.make_primary(&key2);
@@ -1049,6 +1072,12 @@ pub fn register(r: &mut PluginRegistry) {
                     "right" => mandara_config::BarPosition::Right,
                     other => return Err(format!("unknown edge {other:?}")),
                 };
+                {
+                    let cfg = config(cx).read(cx).get();
+                    cfg.bars
+                        .get(&key)
+                        .ok_or_else(|| format!("no bar {key:?}"))?;
+                }
                 let key2 = key.clone();
                 update_config(cx, move |c| {
                     if let Some(bar) = c.bars.get_mut(&key2) {
@@ -1085,6 +1114,12 @@ pub fn register(r: &mut PluginRegistry) {
                     "notch" => mandara_config::BarLayout::Notch,
                     other => return Err(format!("unknown bar layout {other:?}")),
                 };
+                {
+                    let cfg = config(cx).read(cx).get();
+                    cfg.bars
+                        .get(&key)
+                        .ok_or_else(|| format!("no bar {key:?}"))?;
+                }
                 let key2 = key.clone();
                 update_config(cx, move |c| {
                     if let Some(bar) = c.bars.get_mut(&key2) {
@@ -1123,6 +1158,12 @@ pub fn register(r: &mut PluginRegistry) {
             core,
             CommandSpec::new(path, summary, move |a, cx| {
                 let key = a.str(0)?.to_string();
+                {
+                    let cfg = config(cx).read(cx).get();
+                    cfg.bars
+                        .get(&key)
+                        .ok_or_else(|| format!("no bar {key:?}"))?;
+                }
                 let key2 = key.clone();
                 update_config(cx, move |c| {
                     if let Some(bar) = c.bars.get_mut(&key2) {
@@ -1149,6 +1190,12 @@ pub fn register(r: &mut PluginRegistry) {
                 let name = a.rest(1).trim().to_string();
                 if name.is_empty() {
                     return Err("a bar needs a name".to_string());
+                }
+                {
+                    let cfg = config(cx).read(cx).get();
+                    cfg.bars
+                        .get(&key)
+                        .ok_or_else(|| format!("no bar {key:?}"))?;
                 }
                 let key2 = key.clone();
                 let name2 = name.clone();
@@ -1190,15 +1237,25 @@ pub fn register(r: &mut PluginRegistry) {
                             .ok_or_else(|| format!("unknown bar style {other:?}"))?,
                     ),
                 };
+                {
+                    let cfg = config(cx).read(cx).get();
+                    let id = cfg
+                        .bars
+                        .resolve(&key)
+                        .ok_or_else(|| format!("no bar {key:?}"))?;
+                    let primary = cfg.bars.primary_id() == Some(id);
+                    if style.is_some_and(|s| s.rail().is_some()) && !primary {
+                        return Err(
+                            "a rail style belongs to the primary bar; make this bar primary first"
+                                .to_string(),
+                        );
+                    }
+                }
                 let key2 = key.clone();
                 update_config(cx, move |c| {
                     let Some(id) = c.bars.resolve(&key2).map(str::to_string) else {
                         return;
                     };
-                    let primary = c.bars.primary_id() == Some(id.as_str());
-                    if style.is_some_and(|s| s.rail().is_some()) && !primary {
-                        return;
-                    }
                     let order = c.bars.order.clone();
                     c.bars.make_primary(&id);
                     match style {
@@ -1566,8 +1623,11 @@ pub fn register(r: &mut PluginRegistry) {
                     .map_err(|e| e.to_string())?;
                 let path = bar_pointer(&value, &ptr);
                 set_pointer(&mut value, &path, new.clone())?;
-                let next: mandara_config::ShellConfig = serde_json::from_value(value)
+                let mut next: mandara_config::ShellConfig = serde_json::from_value(value)
                     .map_err(|e| format!("invalid value for {ptr}: {e}"))?;
+                // Keep bar order and map consistent so a later `bars style`
+                // on a bar omitted from `/bars/order` cannot overwrite main.
+                next.bars.sanitize();
                 next.integrations
                     .app_themes
                     .validate()

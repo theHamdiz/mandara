@@ -857,14 +857,6 @@ impl ShellView {
     /// Lays out the extra bars: their stack depth on each edge, their
     /// per-edge span and their resting geometry.
     pub(super) fn update_extras(&mut self, cfg: &ShellConfig) {
-        if self.extras.is_empty() {
-            self.main_panel_clear = 0.0;
-            self.main_along = self.surface.1;
-            self.main_along_offset = 0.0;
-            self.stack_top = 0.0;
-            self.stack_bottom = 0.0;
-            return;
-        }
         let scale = crate::style::radius_scale();
         let depth = |m: &Metrics, bar: &mandara_config::BarConfig| {
             layout::exclusive_zone(m) + bar.window_gap()
@@ -878,6 +870,24 @@ impl ShellView {
         let main_on = cfg.bar_on_output(&self.monitor)
             && crate::bar::autohide::reserves(cfg.bar());
         let main_edge = edge(cfg.bar().position);
+        if self.extras.is_empty() {
+            // Still reserve the primary band so side bars don't extend into it.
+            let mut total = [0.0f32; 4];
+            if main_on {
+                total[main_edge] += depth(&self.metrics, cfg.bar());
+            }
+            self.main_panel_clear = 0.0;
+            if self.metrics.vertical {
+                self.main_along = (self.surface.1 - total[0] - total[1]).max(0.0);
+                self.main_along_offset = total[0];
+            } else {
+                self.main_along = self.surface.1;
+                self.main_along_offset = 0.0;
+            }
+            self.stack_top = total[0];
+            self.stack_bottom = total[1];
+            return;
+        }
         let mut total = [0.0f32; 4];
         if main_on {
             total[main_edge] += depth(&self.metrics, cfg.bar());
@@ -913,10 +923,18 @@ impl ShellView {
         } else {
             None
         };
+        let primary_peek = self.autohide.peek_until();
         for (index, (extra, m)) in self.extras.iter_mut().zip(metrics).enumerate() {
             let e = edge(extra.bar.position);
             extra.metrics = m;
             extra.autohide.sync_coverage(covered, fullscreen);
+            // Share the primary's workspace-switch deadline with extras that
+            // opted in (the primary observer arms it when any bar wants it).
+            if crate::bar::autohide::AutoHide::wants_workspace_peek(&extra.bar)
+                && let Some(until) = primary_peek
+            {
+                extra.autohide.set_peek_until(until);
+            }
             extra.autohide
                 .update_extra(cfg, &extra.bar, keep_open == Some(index));
             extra.offset = used[e];
@@ -1006,7 +1024,7 @@ impl ShellView {
         // its edge, from where it sits in the stack.
         let (sx, sy) = e.autohide.travel(
             e.metrics.position,
-            layout::exclusive_zone(&e.metrics) + e.bar.window_gap(),
+            layout::exclusive_zone(&e.metrics) + e.bar.window_gap() + e.offset,
         );
         Bounds {
             origin: point(b.origin.x + px(sx), b.origin.y + px(sy)),

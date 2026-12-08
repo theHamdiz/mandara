@@ -342,21 +342,16 @@ fn target_bar<'a>(
     bar.and_then(|id| cfg.bars.get(id)).unwrap_or_else(|| cfg.bar())
 }
 
-/// [`target_bar`], mutably; a bar that no longer exists falls back to the
-/// primary.
+/// [`target_bar`], mutably. `None` as the target means the primary bar.
+/// An explicit id that no longer exists yields `None` so an edit cannot
+/// redirect onto the primary.
 fn target_bar_mut<'a>(
     cfg: &'a mut ShellConfig,
     bar: Option<&str>,
-) -> &'a mut mandara_config::BarConfig {
-    let existing = bar
-        .filter(|id| cfg.bars.get(id).is_some())
-        .map(str::to_string);
-    if let Some(id) = existing {
-        cfg.bars
-            .get_mut(&id)
-            .unwrap_or_else(|| unreachable!("checked above"))
-    } else {
-        cfg.bar_mut()
+) -> Option<&'a mut mandara_config::BarConfig> {
+    match bar {
+        None => Some(cfg.bar_mut()),
+        Some(id) => cfg.bars.get_mut(id),
     }
 }
 
@@ -374,16 +369,18 @@ fn surface_set<'a>(
     }
 }
 
-fn with_surface_set<R>(
+fn with_surface_set(
     c: &mut ShellConfig,
     kind: SurfaceKind,
     bar: Option<&str>,
-    edit: impl FnOnce(&mut mandara_config::outputs::ScreenSet) -> R,
-) -> R {
+    edit: impl FnOnce(&mut mandara_config::outputs::ScreenSet),
+) {
     if kind == SurfaceKind::Bar {
-        edit(&mut target_bar_mut(c, bar).displays)
+        if let Some(b) = target_bar_mut(c, bar) {
+            edit(&mut b.displays);
+        }
     } else {
-        edit(c.displays.surfaces.get_mut(kind))
+        edit(c.displays.surfaces.get_mut(kind));
     }
 }
 

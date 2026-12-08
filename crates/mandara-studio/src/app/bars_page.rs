@@ -2,7 +2,7 @@
 //! actions in focused tabs.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use mandara_config::ShellConfig;
@@ -52,18 +52,14 @@ fn manager_button(
     cx: &mut Context<StudioView>,
 ) -> gpui::Stateful<gpui::Div> {
     let focus = p.primary;
+    // Enter/Space activation is handled by GPUI's focusable `on_click`
+    // (keydown+keyup). A second keydown handler would toggle twice.
     el.focusable()
         .tab_index(0)
         .focus(move |style| style.border_1().border_color(focus.hsla()))
         .on_click(cx.listener({
             let act = act.clone();
             move |this, _: &ClickEvent, _, cx| this.bar_manager_act(act.clone(), cx)
-        }))
-        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                this.bar_manager_act(act.clone(), cx);
-                cx.stop_propagation();
-            }
         }))
 }
 
@@ -246,15 +242,6 @@ impl StudioView {
                 .on_click(cx.listener({
                     let act = ManagerAct::Select(id.clone());
                     move |this, _: &ClickEvent, _, cx| this.bar_manager_act(act.clone(), cx)
-                }))
-                .on_key_down(cx.listener({
-                    let act = ManagerAct::Select(id.clone());
-                    move |this, event: &KeyDownEvent, _, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            this.bar_manager_act(act.clone(), cx);
-                            cx.stop_propagation();
-                        }
-                    }
                 }))
                 .child(
                     div()

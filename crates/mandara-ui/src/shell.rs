@@ -224,19 +224,27 @@ pub struct ShellView {
 /// Everything the bar's pill geometry ([`layout::compute`]) depends on: the
 /// pills re-target whenever any of it changes (a Studio slider included).
 #[derive(Clone, Debug, PartialEq)]
-struct LayoutKey {
+pub(crate) struct LayoutKey {
     widths: [f32; 3],
     surface: (u32, u32),
     /// Style, position, height, gaps, radii (after the global roundness),
     /// chip spacing, alignment.
     metrics: Metrics,
+    /// Available span along a vertical bar (between top/bottom stacks).
+    along: u32,
 }
 
-fn layout_key(widths: [f32; 3], metrics: Metrics, surface: (f32, f32)) -> LayoutKey {
+pub(crate) fn layout_key(
+    widths: [f32; 3],
+    metrics: Metrics,
+    surface: (f32, f32),
+    along: f32,
+) -> LayoutKey {
     LayoutKey {
         widths: widths.map(|w| w.round()),
         surface: (surface.0 as u32, surface.1 as u32),
         metrics,
+        along: along.round() as u32,
     }
 }
 
@@ -366,7 +374,9 @@ impl Render for ChipHost {
         let measured_cross = self.measured_cross.clone();
         let shell = self.shell;
         let vertical = self.vertical;
-        crate::style::with_bar_icon_scale(self.icon_scale, || {
+        let scale = self.icon_scale;
+        crate::bar::icon_scaled(
+            scale,
             div().size_full().relative().child(
                 div()
                     .absolute()
@@ -412,8 +422,8 @@ impl Render for ChipHost {
                         .left_0()
                         .size_full(),
                     ),
-            )
-        })
+            ),
+        )
     }
 }
 
@@ -953,7 +963,12 @@ impl ShellView {
             return;
         }
         let pos = cfg.bar().position;
-        let key = layout_key(widths, self.metrics, self.surface);
+        let along_for_key = if self.metrics.vertical {
+            self.main_along
+        } else {
+            self.surface.0
+        };
+        let key = layout_key(widths, self.metrics, self.surface, along_for_key);
         if self.applied.as_ref() == Some(&key) {
             return;
         }
@@ -1009,15 +1024,18 @@ impl ShellView {
         if m.vertical {
             // Solved in bar space (as a top edge frame), then transposed. A
             // vertical bar's length stops between the extra bars stacked
-            // above and below it.
+            // above and below it. The top-stack offset is applied on the
+            // screen's along-edge after orient — adding it in bar-space y
+            // would shift chips sideways off a left/right bar.
             let along = self.main_along;
             let gb = layout::unorient(m.position, g, self.surface);
             let inset = m.chip_inset();
             let (y, h) = (
-                f32::from(m.frame(along).origin.y) + inset + self.main_along_offset,
+                f32::from(m.frame(along).origin.y) + inset,
                 m.height - inset * 2.0,
             );
             let mut x = f32::from(gb.origin.x);
+            let offset = self.main_along_offset;
             return self.zones[zone]
                 .iter()
                 .map(|slot| {
@@ -1031,7 +1049,9 @@ impl ShellView {
                         size: size(px(chip_w), px(h)),
                     };
                     x += chip_w + m.chip_gap;
-                    Some(layout::orient(m.position, r, self.surface))
+                    let mut screen = layout::orient(m.position, r, self.surface);
+                    screen.origin.y += px(offset);
+                    Some(screen)
                 })
                 .collect();
         }
@@ -1348,26 +1368,35 @@ impl ShellView {
                 extra.offset
             };
             let delay = Duration::from_millis(extra.bar.auto_hide.delay_ms);
+            let bar_id = extra.id.clone();
             let moved = cx.listener(move |this: &mut ShellView, _: &MouseMoveEvent, _, cx| {
-                let bar = &mut this.extras[i];
-                if !bar.autohide.hovering() {
+                let Some(bar) = this.extras.iter_mut().find(|e| e.id == bar_id) else {
+                    return;
+                };
+                // Cancel a pending hide when the pointer returns: hovering
+                // stays true until the timer fires, so also watch hide_task.
+                if !bar.autohide.hovering() || bar.hide_task.is_some() {
                     bar.autohide.set_hovering(true);
                     bar.hide_task = None;
                     cx.notify();
                 }
             });
+            let bar_id_leave = extra.id.clone();
             let left = cx.listener(move |this: &mut ShellView, hovered: &bool, _, cx| {
                 if *hovered {
                     return;
                 }
-                let bar = &mut this.extras[i];
+                let Some(bar) = this.extras.iter_mut().find(|e| e.id == bar_id_leave) else {
+                    return;
+                };
                 if bar.hide_task.is_some() {
                     return;
                 }
+                let id = bar_id_leave.clone();
                 bar.hide_task = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(delay).await;
                     let _ = this.update(cx, |this, cx| {
-                        if let Some(bar) = this.extras.get_mut(i) {
+                        if let Some(bar) = this.extras.iter_mut().find(|e| e.id == id) {
                             bar.autohide.set_hovering(false);
                             bar.hide_task = None;
                         }
@@ -1418,18 +1447,21 @@ impl ShellView {
         let along = bar.along;
         let away = if m.vertical { surface.0 } else { surface.1 };
         let chip = layout::unorient(pos, self.slot_rects(z).get(i).copied().flatten()?, surface);
-        // Past the bars inside this one on the same edge. The chip is
-        // already at its place in the stack (`extra_slot_rects` moves it by
-        // `bar.offset`), so only the bars past it are added here.
+        // Past the bars inside this one on the same edge. Floating layouts
+        // already place the chip at `bar.offset`; attached panels ignore
+        // the chip's away-edge and hang from `bar_far_edge`, so the stack
+        // offset must be added explicitly.
         let clear = bar.panel_clear;
-        let free_h = (away - layout::exclusive_zone(m) - m.screen_frame - clear).max(f32::EPSILON);
+        let stack = if m.attached() { bar.offset } else { 0.0 };
+        let free_h =
+            (away - layout::exclusive_zone(m) - m.screen_frame - clear - stack).max(f32::EPSILON);
         let expanded = layout::dashboard_rect(m, chip, target, along, free_h);
         let expanded = match self.open_sidebar_span(cfg) {
             Some(side) if !m.vertical => layout::clear_of_sidebar(m, expanded, side, along),
             _ => expanded,
         };
         let expanded = Bounds {
-            origin: point(expanded.origin.x, expanded.origin.y + px(clear)),
+            origin: point(expanded.origin.x, expanded.origin.y + px(clear + stack)),
             size: expanded.size,
         };
         let collapsed = layout::start_rect(m, cfg.panels.animation, chip, expanded);
@@ -2236,8 +2268,10 @@ impl Render for ShellView {
         self.ensure_slots(&cfg, window, cx);
         self.ensure_extra_slots(&cfg, window, cx);
         self.ensure_detached(window, cx);
-        self.update_targets(&cfg);
+        // Stack depths before primary layout: a vertical bar's available
+        // span and the LayoutKey depend on the extras above and below it.
         self.update_extras(&cfg);
+        self.update_targets(&cfg);
         self.update_sides(&cfg);
         self.soft_dim
             .set_target(crate::soft_brightness::alpha(cx).clamp(0.0, 1.0));
@@ -4829,7 +4863,7 @@ mod tests {
         let surface = (2560.0, 1440.0);
         let widths = [120.0, 300.0, 240.0];
         let key = |c: &ShellConfig, scale: f32, w: [f32; 3]| {
-            layout_key(w, Metrics::of(c, scale), surface)
+            layout_key(w, Metrics::of(c, scale), surface, surface.1)
         };
         let base = key(&cfg, 1.0, widths);
         assert_eq!(

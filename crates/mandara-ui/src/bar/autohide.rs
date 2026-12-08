@@ -196,22 +196,24 @@ impl AutoHide {
             state.covered = covered;
             state.fullscreen = fullscreen;
             if active != state.last_active {
-                if state.last_active.is_some()
-                    && crate::state::config(cx)
-                        .read(cx)
-                        .get()
-                        .bar()
-                        .auto_hide
-                        .reveal_on_workspace_switch
-                {
-                    state.peek_until = Some(Instant::now() + WORKSPACE_PEEK);
-                    // Re-render once the peek is over.
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(WORKSPACE_PEEK).await;
-                        let _ = this.update(cx, |_, cx| cx.notify());
-                    })
-                    .detach();
-                    changed = true;
+                if state.last_active.is_some() {
+                    let cfg = crate::state::config(cx).read(cx).get();
+                    // Any bar on this config may opt into the peek — the
+                    // primary tracks the deadline so extras can copy it.
+                    let any = cfg
+                        .bars
+                        .in_order()
+                        .any(|(_, bar)| bar.auto_hide.reveal_on_workspace_switch);
+                    if any {
+                        state.peek_until = Some(Instant::now() + WORKSPACE_PEEK);
+                        // Re-render once the peek is over.
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(WORKSPACE_PEEK).await;
+                            let _ = this.update(cx, |_, cx| cx.notify());
+                        })
+                        .detach();
+                        changed = true;
+                    }
                 }
                 state.last_active = active;
             }
@@ -236,7 +238,10 @@ impl AutoHide {
         let shown = if !bar_on_monitor(cfg, monitor) {
             false
         } else {
-            let peeking = self.peek_until.is_some_and(|t| Instant::now() < t);
+            // Only the primary bar's own setting reveals it; extras copy the
+            // shared deadline when they opt in.
+            let peeking = self.peek_until.is_some_and(|t| Instant::now() < t)
+                && cfg.bar().auto_hide.reveal_on_workspace_switch;
             keep_out
                 || self.hovering
                 || peeking
@@ -277,6 +282,16 @@ impl AutoHide {
         self.fullscreen = fullscreen;
     }
 
+    /// The workspace-switch peek deadline, when one is armed.
+    pub fn peek_until(&self) -> Option<Instant> {
+        self.peek_until
+    }
+
+    /// Whether this bar itself should honour a workspace peek.
+    pub fn wants_workspace_peek(bar: &mandara_config::BarConfig) -> bool {
+        bar.auto_hide.reveal_on_workspace_switch
+    }
+
     /// Sets the spring target for an extra bar from its own `[auto_hide]`.
     pub fn update_extra(
         &mut self,
@@ -285,8 +300,11 @@ impl AutoHide {
         keep_out: bool,
     ) {
         let mode = mode_for(bar, hidden_by_command());
-        let shown =
-            keep_out || self.hovering || !wants_hidden(mode, self.covered, self.fullscreen);
+        let peeking = self.peek_until.is_some_and(|t| Instant::now() < t);
+        let shown = keep_out
+            || self.hovering
+            || peeking
+            || !wants_hidden(mode, self.covered, self.fullscreen);
         self.shown.set_target(if shown { 1.0 } else { 0.0 });
         if cfg
             .motion
@@ -294,6 +312,11 @@ impl AutoHide {
         {
             self.shown.snap_to_target();
         }
+    }
+
+    /// Arms a workspace-switch peek until `until` (shared with the primary).
+    pub fn set_peek_until(&mut self, until: Instant) {
+        self.peek_until = Some(until);
     }
 
     /// How far the bar is hidden (0 shown, 1 hidden).

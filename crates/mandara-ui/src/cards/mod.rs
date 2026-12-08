@@ -202,11 +202,15 @@ pub fn usable_area(cfg: &ShellConfig, monitor: &str, output: (f32, f32)) -> Boun
             BarPosition::Right => x1 = x1.min(output.0 - zone),
         }
     }
-    // A vertical bar's screen frame insets the edges it does not take.
+    // A vertical bar's screen frame insets the edges it does not take —
+    // including the opposite vertical edge, so a right-anchored card does
+    // not sit under the frame strip.
     let frame = Metrics::of(cfg, crate::style::radius_scale()).screen_frame;
     if frame > 0.0 {
         y0 = y0.max(frame);
         y1 = y1.min(output.1 - frame);
+        x0 = x0.max(frame);
+        x1 = x1.min(output.0 - frame);
     }
     Bounds {
         origin: point(px(x0), px(y0)),

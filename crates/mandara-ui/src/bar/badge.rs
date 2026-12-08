@@ -105,7 +105,17 @@ pub fn round_item(
     plugin: &str,
 ) -> Option<(f32, f32)> {
     let scale = crate::style::radius_scale();
-    if vertical && !cfg.bar().position.is_vertical() {
+    let on_side = vertical
+        && [false, true].into_iter().any(|right| {
+            cfg.side_bar_on(right)
+                && cfg
+                    .side_bars
+                    .side(right)
+                    .zones()
+                    .iter()
+                    .any(|z| z.iter().any(|id| id == plugin))
+        });
+    if on_side {
         // A side bar beside a top or bottom bar: the one holding it.
         let right = [false, true]
             .into_iter()
@@ -123,9 +133,9 @@ pub fn round_item(
         let width = super::side::metrics(cfg, right, scale).height;
         return Some((chip, ((width - chip) / 2.0).max(0.0)));
     }
-    let m = super::layout::Metrics::of(cfg, scale);
-    let round = cfg.bar().item_capsules
-        && cfg.bar().icon_shape != mandara_config::surfaces::BarIconShape::Match;
+    let bar = super::bar_for_plugin(cfg, plugin, vertical);
+    let m = super::layout::Metrics::of_bar(cfg, bar, false, scale);
+    let round = bar.item_capsules && bar.icon_shape != mandara_config::surfaces::BarIconShape::Match;
     (vertical || round).then(|| (m.height - m.chip_inset() * 2.0, m.chip_inset()))
 }
 

@@ -324,6 +324,7 @@ fn dock_place(
     dock_clearance: Option<f32>,
     screen: (f32, f32),
     size: (f32, f32),
+    stack_clearance: f32,
 ) -> DockPlace {
     let at = match position {
         // The edge opposite the sidebar.
@@ -348,6 +349,7 @@ fn dock_place(
         dock_clearance,
         button: None,
         animation: mandara_config::surfaces::PanelAnimation::Slide,
+        stack_clearance,
     }))
 }
 
@@ -956,14 +958,16 @@ impl Render for SessionView {
         // The dock's place (the grid always opens in the middle).
         let dock_w = BTN_PX + DOCK_PAD_PX * 2.0;
         let dock_h = n as f32 * (BTN_PX + DOCK_GAP_PX) - DOCK_GAP_PX + DOCK_PAD_PX * 2.0;
+        let scale = crate::style::radius_scale();
         let place = dock_place(
             menu.position,
             cfg.sidebar_on_right(),
-            Metrics::of(&cfg, crate::style::radius_scale()),
+            Metrics::of(&cfg, scale),
             self.bar_here,
             cfg.dock_bottom_clearance(),
             (sw, sh),
             (dock_w, dock_h),
+            launcher_place::stack_clearance_for(&cfg, scale),
         );
         // Hanging from the bar, the scrim leaves the bar bright (it
         // still closes the menu when clicked).
@@ -1756,7 +1760,7 @@ mod tests {
             Metrics::of(&cfg, 1.0)
         };
         let hang = |position, m: Metrics, bar_here| match dock_place(
-            position, false, m, bar_here, None, screen, size,
+            position, false, m, bar_here, None, screen, size, 0.0,
         ) {
             DockPlace::Hang(pl) => pl,
             side => panic!("{side:?}"),
@@ -1814,12 +1818,22 @@ mod tests {
                 true,
                 None,
                 screen,
-                size
+                size,
+                0.0,
             ),
             DockPlace::Side { on_left: false }
         );
         assert_eq!(
-            dock_place(SessionMenuPosition::Side, true, m, true, None, screen, size),
+            dock_place(
+                SessionMenuPosition::Side,
+                true,
+                m,
+                true,
+                None,
+                screen,
+                size,
+                0.0,
+            ),
             DockPlace::Side { on_left: true }
         );
         assert_eq!(
@@ -1830,7 +1844,8 @@ mod tests {
                 true,
                 None,
                 screen,
-                size
+                size,
+                0.0,
             ),
             DockPlace::Side { on_left: true }
         );
@@ -1842,7 +1857,8 @@ mod tests {
                 true,
                 None,
                 screen,
-                size
+                size,
+                0.0,
             ),
             DockPlace::Side { on_left: false }
         );

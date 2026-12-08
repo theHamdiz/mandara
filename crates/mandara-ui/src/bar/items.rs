@@ -296,11 +296,11 @@ pub fn tag_buttons(
             })
         }
         None => {
-            let bar = cfg.bar();
+            let bar = super::bar_for_plugin(cfg, plugin, vertical);
             if !bar.item_capsules {
                 return None;
             }
-            let m = super::layout::Metrics::of(cfg, scale);
+            let m = super::layout::Metrics::of_bar(cfg, bar, false, scale);
             Some(TagButtons {
                 look: ItemLook {
                     item: bar.item_shape,

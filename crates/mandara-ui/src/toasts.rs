@@ -208,9 +208,14 @@ fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32) -> 
     if !ncfg.joined {
         return None;
     }
-    // Another bar on the primary's edge occupies where the drawer would
-    // attach, so the drawer would overlap it: keep separate cards there.
-    let edge = cfg.bar().position;
+    // Another bar on the notifications' edge occupies where the drawer
+    // would attach, so the drawer would overlap it: keep separate cards.
+    // Derive the edge from the toast position, not the primary bar.
+    let edge = if ncfg.position.is_bottom() {
+        mandara_config::BarPosition::Bottom
+    } else {
+        mandara_config::BarPosition::Top
+    };
     let stacked = match output {
         Some(o) => cfg
             .bars_on_output(&o.name)
