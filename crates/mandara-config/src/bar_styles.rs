@@ -121,8 +121,16 @@ pub enum ItemZone {
 
 impl ItemZone {
     pub const BAR: [ItemZone; 3] = [ItemZone::Start, ItemZone::Middle, ItemZone::End];
-    pub const RAIL: [ItemZone; 3] = [ItemZone::RailTop, ItemZone::RailMiddle, ItemZone::RailBottom];
-    pub const RIGHT: [ItemZone; 3] = [ItemZone::RightTop, ItemZone::RightMiddle, ItemZone::RightBottom];
+    pub const RAIL: [ItemZone; 3] = [
+        ItemZone::RailTop,
+        ItemZone::RailMiddle,
+        ItemZone::RailBottom,
+    ];
+    pub const RIGHT: [ItemZone; 3] = [
+        ItemZone::RightTop,
+        ItemZone::RightMiddle,
+        ItemZone::RightBottom,
+    ];
     /// Every zone an item can sit in, bar first.
     pub const ALL: [ItemZone; 9] = [
         ItemZone::Start,
@@ -138,9 +146,9 @@ impl ItemZone {
 
     pub fn list(self, cfg: &mut ShellConfig) -> &mut Vec<String> {
         match self {
-            ItemZone::Start => &mut cfg.bar.left,
-            ItemZone::Middle => &mut cfg.bar.center,
-            ItemZone::End => &mut cfg.bar.right,
+            ItemZone::Start => &mut cfg.bar_mut().left,
+            ItemZone::Middle => &mut cfg.bar_mut().center,
+            ItemZone::End => &mut cfg.bar_mut().right,
             ItemZone::RailTop => &mut cfg.side_bars.left.top,
             ItemZone::RailMiddle => &mut cfg.side_bars.left.middle,
             ItemZone::RailBottom => &mut cfg.side_bars.left.bottom,
@@ -152,9 +160,9 @@ impl ItemZone {
 
     pub fn get(self, cfg: &ShellConfig) -> &Vec<String> {
         match self {
-            ItemZone::Start => &cfg.bar.left,
-            ItemZone::Middle => &cfg.bar.center,
-            ItemZone::End => &cfg.bar.right,
+            ItemZone::Start => &cfg.bar().left,
+            ItemZone::Middle => &cfg.bar().center,
+            ItemZone::End => &cfg.bar().right,
             ItemZone::RailTop => &cfg.side_bars.left.top,
             ItemZone::RailMiddle => &cfg.side_bars.left.middle,
             ItemZone::RailBottom => &cfg.side_bars.left.bottom,
@@ -179,8 +187,12 @@ impl ItemZone {
     pub fn shows(self, cfg: &ShellConfig) -> bool {
         match self {
             ItemZone::Start | ItemZone::Middle | ItemZone::End => true,
-            ItemZone::RailTop | ItemZone::RailMiddle | ItemZone::RailBottom => cfg.side_bar_on(false),
-            ItemZone::RightTop | ItemZone::RightMiddle | ItemZone::RightBottom => cfg.side_bar_on(true),
+            ItemZone::RailTop | ItemZone::RailMiddle | ItemZone::RailBottom => {
+                cfg.side_bar_on(false)
+            }
+            ItemZone::RightTop | ItemZone::RightMiddle | ItemZone::RightBottom => {
+                cfg.side_bar_on(true)
+            }
         }
     }
 }
@@ -226,12 +238,20 @@ pub const TASKBAR: &str = "taskbar";
 
 /// Whether `id` is on the bar.
 fn on_bar(cfg: &ShellConfig, id: &str) -> bool {
-    [&cfg.bar.left, &cfg.bar.center, &cfg.bar.right].into_iter().any(|z| z.iter().any(|x| x == id))
+    cfg.bars.in_order().any(|(_, bar)| {
+        [&bar.left, &bar.center, &bar.right]
+            .into_iter()
+            .any(|z| z.iter().any(|x| x == id))
+    })
 }
 
 /// Whether `id` is on the left rail.
 fn on_rail(cfg: &ShellConfig, id: &str) -> bool {
-    cfg.side_bars.left.zones().into_iter().any(|z| z.iter().any(|x| x == id))
+    cfg.side_bars
+        .left
+        .zones()
+        .into_iter()
+        .any(|z| z.iter().any(|x| x == id))
 }
 
 /// Whether `id` is still on the bar or a side bar once the style's own
@@ -243,7 +263,16 @@ pub(crate) fn placed_by_you(cfg: &ShellConfig, id: &str) -> bool {
 }
 
 fn placed(cfg: &ShellConfig, id: &str) -> bool {
-    on_bar(cfg, id) || [&cfg.side_bars.left, &cfg.side_bars.right].into_iter().any(|s| s.zones().into_iter().any(|z| z.iter().any(|x| x == id))) || cfg.desktop.widgets.items.iter().any(|w| w.kind.plugin() == id)
+    on_bar(cfg, id)
+        || [&cfg.side_bars.left, &cfg.side_bars.right]
+            .into_iter()
+            .any(|s| s.zones().into_iter().any(|z| z.iter().any(|x| x == id)))
+        || cfg
+            .desktop
+            .widgets
+            .items
+            .iter()
+            .any(|w| w.kind.plugin() == id)
 }
 
 /// Puts `id` into `zone` at `index` (at most its end) for the style, its
@@ -255,7 +284,11 @@ fn add(cfg: &mut ShellConfig, items: &mut StyleItems, id: &str, zone: ItemZone, 
     let list = zone.list(cfg);
     let index = index.min(list.len());
     list.insert(index, id.to_string());
-    items.added.push(ItemPlace { id: id.to_string(), zone, index });
+    items.added.push(ItemPlace {
+        id: id.to_string(),
+        zone,
+        index,
+    });
     if cfg.plugins.disabled.iter().any(|d| d == id) {
         cfg.plugins.disabled.retain(|d| d != id);
         items.undisabled.push(id.to_string());
@@ -273,10 +306,19 @@ impl BarStyle {
     /// preset's own start items that is on neither comes in (`fill`); its
     /// signature items come in too.
     fn fit_items(self, cfg: &mut ShellConfig, fill: bool) -> StyleItems {
-        let mut items = StyleItems { settled: true, ..StyleItems::default() };
+        let mut items = StyleItems {
+            settled: true,
+            ..StyleItems::default()
+        };
         if let Some(rail) = self.rail() {
             if !on_rail(cfg, WORKSPACES) {
-                let (zone, index) = ItemZone::RAIL.into_iter().zip(rail).find_map(|(z, ids)| ids.iter().position(|id| *id == WORKSPACES).map(|i| (z, i))).unwrap_or((ItemZone::RailTop, 0));
+                let (zone, index) = ItemZone::RAIL
+                    .into_iter()
+                    .zip(rail)
+                    .find_map(|(z, ids)| {
+                        ids.iter().position(|id| *id == WORKSPACES).map(|i| (z, i))
+                    })
+                    .unwrap_or((ItemZone::RailTop, 0));
                 add(cfg, &mut items, WORKSPACES, zone, index);
             }
             for zone in ItemZone::BAR {
@@ -291,20 +333,43 @@ impl BarStyle {
                 }
                 *zone.list(cfg) = kept;
             }
-            let freed = items.taken.iter().find(|t| t.zone == ItemZone::Start).map(|t| t.index);
+            let freed = items
+                .taken
+                .iter()
+                .find(|t| t.zone == ItemZone::Start)
+                .map(|t| t.index);
             if let Some(index) = freed.filter(|_| fill) {
                 // Not the launcher: it belongs in the corner, first, and a
-                // bar you keep without one stays without one.
-                let own = self.zones()[0].iter().find(|id| **id != LAUNCHER && !on_bar(cfg, id) && !on_rail(cfg, id) && !cfg.plugins.is_removed(id));
+                // bar you keep without one stays without one. Only the
+                // primary bar is the fit target — another bar holding the
+                // item must not block seating it here.
+                let own = self.zones()[0].iter().find(|id| {
+                    **id != LAUNCHER
+                        && !on_primary_bar(cfg, id)
+                        && !on_rail(cfg, id)
+                        && !cfg.plugins.is_removed(id)
+                });
                 if let Some(id) = own {
                     add(cfg, &mut items, id, ItemZone::Start, index);
                 }
             }
         }
-        for ((zone, ids), own) in ItemZone::BAR.into_iter().zip(self.signature()).zip(self.zones()) {
+        for ((zone, ids), own) in ItemZone::BAR
+            .into_iter()
+            .zip(self.signature())
+            .zip(self.zones())
+        {
             for id in ids {
-                if !on_bar(cfg, id) && !on_rail(cfg, id) {
-                    add(cfg, &mut items, id, zone, own.iter().position(|x| x == id).unwrap_or(usize::MAX));
+                // Signature seats on the primary bar this style targets.
+                // `on_bar` would skip an item that only lives on a secondary.
+                if !on_primary_bar(cfg, id) && !on_rail(cfg, id) {
+                    add(
+                        cfg,
+                        &mut items,
+                        id,
+                        zone,
+                        own.iter().position(|x| x == id).unwrap_or(usize::MAX),
+                    );
                 }
             }
         }
@@ -317,15 +382,17 @@ impl BarStyle {
 /// workspaces showed twice) and its signature items come (System monitor
 /// came without its meters). Returns whether anything changed.
 pub fn upgrade(cfg: &mut ShellConfig) -> bool {
-    let Some(style) = cfg.bar.style else { return false };
-    if cfg.bar.style_items.settled {
+    let Some(style) = cfg.bar().style else {
+        return false;
+    };
+    if cfg.bar().style_items.settled {
         return false;
     }
     // The rail only fits the items while it shows.
     if style.rail().is_some() && !cfg.side_bar_on(false) {
         return false;
     }
-    cfg.bar.style_items = style.fit_items(cfg, false);
+    cfg.bar_mut().style_items = style.fit_items(cfg, false);
     true
 }
 
@@ -344,7 +411,12 @@ impl BarStyle {
 
     /// The styles a side bar can take on its own (`side-bar style`, the
     /// side bars' Style chips).
-    pub const SIDE: [BarStyle; 4] = [BarStyle::Expressive, BarStyle::TileDock, BarStyle::Rail, BarStyle::Segmented];
+    pub const SIDE: [BarStyle; 4] = [
+        BarStyle::Expressive,
+        BarStyle::TileDock,
+        BarStyle::Rail,
+        BarStyle::Segmented,
+    ];
 
     /// The id used by `bar style` and in the config.
     pub fn id(self) -> &'static str {
@@ -387,16 +459,66 @@ impl BarStyle {
     /// bar meets the rail.
     pub const fn zones(self) -> Zones {
         match self {
-            BarStyle::Expressive => [&["launcher", "screenshot", "clipboard", "color-picker", "wallpaper", "keybinds"], &["weather", "media", "drives", "pomodoro"], &["tray", "notifications", "session"]],
-            BarStyle::TileDock => [&["launcher", "screenshot", "clipboard", "color-picker"], &["workspaces", "media"], &["clock", "audio", "notifications", "session"]],
-            BarStyle::Rail => [&["launcher", "workspaces"], &["clock"], &["audio", "network", "notifications", "session"]],
-            BarStyle::Segmented => [&["launcher", "workspaces", "active-window"], &["clock", "media"], &["network", "bluetooth", "audio", "notifications", "session"]],
-            BarStyle::SystemMonitor => [&["launcher", "workspaces", "processes"], &["mini-stats", "resources", "net-speed"], &["drives", "clock", "audio", "session"]],
-            BarStyle::StanleyBridge => [&["launcher", "workspaces"], &["media", "clock"], &["audio", "network", "bluetooth", "notifications", "session"]],
-            BarStyle::PharosBeam => [&["launcher", "workspaces"], &["clock", "media"], &["weather", "audio", "notifications", "session"]],
-            BarStyle::RamlTram => [&["launcher", "active-window"], &["clock", "media"], &["weather", "tray", "bluetooth", "notifications"]],
+            BarStyle::Expressive => [
+                &[
+                    "launcher",
+                    "screenshot",
+                    "clipboard",
+                    "color-picker",
+                    "wallpaper",
+                    "keybinds",
+                ],
+                &["weather", "media", "drives", "pomodoro"],
+                &["tray", "notifications", "session"],
+            ],
+            BarStyle::TileDock => [
+                &["launcher", "screenshot", "clipboard", "color-picker"],
+                &["workspaces", "media"],
+                &["clock", "audio", "notifications", "session"],
+            ],
+            BarStyle::Rail => [
+                &["launcher", "workspaces"],
+                &["clock"],
+                &["audio", "network", "notifications", "session"],
+            ],
+            BarStyle::Segmented => [
+                &["launcher", "workspaces", "active-window"],
+                &["clock", "media"],
+                &["network", "bluetooth", "audio", "notifications", "session"],
+            ],
+            BarStyle::SystemMonitor => [
+                &["launcher", "workspaces", "processes"],
+                &["mini-stats", "resources", "net-speed"],
+                &["drives", "clock", "audio", "session"],
+            ],
+            BarStyle::StanleyBridge => [
+                &["launcher", "workspaces"],
+                &["media", "clock"],
+                &["audio", "network", "bluetooth", "notifications", "session"],
+            ],
+            BarStyle::PharosBeam => [
+                &["launcher", "workspaces"],
+                &["clock", "media"],
+                &["weather", "audio", "notifications", "session"],
+            ],
+            BarStyle::RamlTram => [
+                &["launcher", "active-window"],
+                &["clock", "media"],
+                &["weather", "tray", "bluetooth", "notifications"],
+            ],
             // The launcher opens the centred group, your apps follow it.
-            BarStyle::Taskbar => [&["workspaces", "weather"], &["launcher", TASKBAR], &["tray", "network", "audio", "power", "clock", "notifications"]],
+            BarStyle::Taskbar => [
+                &["workspaces", "weather"],
+                &["launcher", TASKBAR],
+                &[
+                    "tray",
+                    "network",
+                    "audio",
+                    "power",
+                    "clock",
+                    "notifications",
+                ],
+            ],
         }
     }
 
@@ -405,7 +527,11 @@ impl BarStyle {
     /// nowhere else.
     pub const fn rail(self) -> Option<Zones> {
         match self {
-            BarStyle::Expressive => Some([&[], &["clock", "workspaces"], &["audio", "network", "bluetooth"]]),
+            BarStyle::Expressive => Some([
+                &[],
+                &["clock", "workspaces"],
+                &["audio", "network", "bluetooth"],
+            ]),
             BarStyle::RamlTram => Some([&["workspaces"], &[], &["network", "audio", "session"]]),
             _ => None,
         }
@@ -417,7 +543,11 @@ impl BarStyle {
     /// blocks, meters and rates.
     pub const fn signature(self) -> Zones {
         match self {
-            BarStyle::SystemMonitor => [&["processes"], &["mini-stats", "resources", "net-speed"], &["drives"]],
+            BarStyle::SystemMonitor => [
+                &["processes"],
+                &["mini-stats", "resources", "net-speed"],
+                &["drives"],
+            ],
             BarStyle::Taskbar => [&[], &[TASKBAR], &[]],
             _ => [&[], &[], &[]],
         }
@@ -426,8 +556,20 @@ impl BarStyle {
     /// The rail's own look, for the styles that join one ([`Self::rail`]).
     fn rail_look(self) -> Option<RailLook> {
         match self {
-            BarStyle::Expressive => Some(RailLook { width: 42.0, chip_size: 32.0, chip_spacing: 6.0, chip_fill: 1.6, icon_shape: BarIconShape::Cookie }),
-            BarStyle::RamlTram => Some(RailLook { width: 46.0, chip_size: 34.0, chip_spacing: 8.0, chip_fill: 1.4, icon_shape: BarIconShape::Flower }),
+            BarStyle::Expressive => Some(RailLook {
+                width: 42.0,
+                chip_size: 32.0,
+                chip_spacing: 6.0,
+                chip_fill: 1.6,
+                icon_shape: BarIconShape::Cookie,
+            }),
+            BarStyle::RamlTram => Some(RailLook {
+                width: 46.0,
+                chip_size: 34.0,
+                chip_spacing: 8.0,
+                chip_fill: 1.4,
+                icon_shape: BarIconShape::Flower,
+            }),
             _ => None,
         }
     }
@@ -635,7 +777,7 @@ impl BarStyle {
     /// first, so nothing of it lingers.
     pub fn apply(self, cfg: &mut ShellConfig) {
         self.apply_look(cfg);
-        cfg.bar.style_items = self.fit_items(cfg, true);
+        cfg.bar_mut().style_items = self.fit_items(cfg, true);
     }
 
     /// Applies the style's look like [`Self::apply`] but leaves the items
@@ -644,7 +786,7 @@ impl BarStyle {
     pub fn apply_look(self, cfg: &mut ShellConfig) {
         clear(cfg);
         let l = self.look();
-        let bar = &mut cfg.bar;
+        let bar = cfg.bar_mut();
         bar.layout = l.layout;
         bar.position = l.position;
         bar.height = l.height;
@@ -674,7 +816,9 @@ impl BarStyle {
         bar.floating_frame = false;
         bar.style = Some(self);
         if l.mono {
-            cfg.typography.bar_font.clone_from(&cfg.typography.mono_font);
+            cfg.typography
+                .bar_font
+                .clone_from(&cfg.typography.mono_font);
         }
         if let Some(rail) = self.rail_look() {
             let sb = &mut cfg.side_bars;
@@ -690,7 +834,10 @@ impl BarStyle {
             sb.left.pinned = true;
             sb.right.enabled = false;
         }
-        cfg.bar.style_items = StyleItems { settled: true, ..StyleItems::default() };
+        cfg.bar_mut().style_items = StyleItems {
+            settled: true,
+            ..StyleItems::default()
+        };
     }
 
     /// The style's own items as a layout: its bar zones and its rail.
@@ -701,7 +848,13 @@ impl BarStyle {
     /// Switches on the plugins of the style's signature items that `placed`
     /// holds, recorded so [`clear`] switches them off again.
     pub fn switch_on_signature(self, cfg: &mut ShellConfig, placed: &[String]) {
-        let ids: Vec<&str> = self.signature().into_iter().flatten().copied().filter(|id| placed.iter().any(|p| p == id)).collect();
+        let ids: Vec<&str> = self
+            .signature()
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|id| placed.iter().any(|p| p == id))
+            .collect();
         switch_on(cfg, &ids);
     }
 
@@ -718,11 +871,11 @@ fn switch_on(cfg: &mut ShellConfig, ids: &[&str]) {
     for id in ids.iter().copied() {
         if cfg.plugins.disabled.iter().any(|d| d == id) {
             cfg.plugins.disabled.retain(|d| d != id);
-            cfg.bar.style_items.undisabled.push(id.to_string());
+            cfg.bar_mut().style_items.undisabled.push(id.to_string());
         }
         if !cfg.plugins.enabled.iter().any(|e| e == id) {
             cfg.plugins.enabled.push(id.to_string());
-            cfg.bar.style_items.enabled.push(id.to_string());
+            cfg.bar_mut().style_items.enabled.push(id.to_string());
         }
     }
 }
@@ -732,8 +885,13 @@ impl BarStyle {
     /// and item look; sizes may have been tuned since).
     pub fn matches(self, cfg: &ShellConfig) -> bool {
         let l = self.look();
-        let bar = &cfg.bar;
-        bar.layout == l.layout && bar.position == l.position && bar.item_capsules && bar.item_shape == l.item_shape && bar.icon_shape == l.icon_shape && bar.icon_fill == l.icon_fill
+        let bar = cfg.bar();
+        bar.layout == l.layout
+            && bar.position == l.position
+            && bar.item_capsules
+            && bar.item_shape == l.item_shape
+            && bar.icon_shape == l.icon_shape
+            && bar.icon_fill == l.icon_fill
     }
 }
 
@@ -748,18 +906,63 @@ struct SideLook {
 impl BarStyle {
     fn side_look(self) -> SideLook {
         match self {
-            BarStyle::Expressive => SideLook { item_shape: BarItemShape::Tile, icon_shape: BarIconShape::Cookie, icon_fill: BarIconFill::Accent, item_inset: 4.0 },
-            BarStyle::TileDock => SideLook { item_shape: BarItemShape::Squircle, icon_shape: BarIconShape::Squircle, icon_fill: BarIconFill::Accent, item_inset: 3.0 },
-            BarStyle::Rail => SideLook { item_shape: BarItemShape::Tile, icon_shape: BarIconShape::Flower, icon_fill: BarIconFill::Tertiary, item_inset: 4.0 },
+            BarStyle::Expressive => SideLook {
+                item_shape: BarItemShape::Tile,
+                icon_shape: BarIconShape::Cookie,
+                icon_fill: BarIconFill::Accent,
+                item_inset: 4.0,
+            },
+            BarStyle::TileDock => SideLook {
+                item_shape: BarItemShape::Squircle,
+                icon_shape: BarIconShape::Squircle,
+                icon_fill: BarIconFill::Accent,
+                item_inset: 3.0,
+            },
+            BarStyle::Rail => SideLook {
+                item_shape: BarItemShape::Tile,
+                icon_shape: BarIconShape::Flower,
+                icon_fill: BarIconFill::Tertiary,
+                item_inset: 4.0,
+            },
             // Connected groups: icons stay in the group's shape.
-            BarStyle::Segmented => SideLook { item_shape: BarItemShape::Connected, icon_shape: BarIconShape::Match, icon_fill: BarIconFill::Match, item_inset: 5.0 },
+            BarStyle::Segmented => SideLook {
+                item_shape: BarItemShape::Connected,
+                icon_shape: BarIconShape::Match,
+                icon_fill: BarIconFill::Match,
+                item_inset: 5.0,
+            },
             // Not offered for a side bar alone (see `SIDE`), but each has
             // its own item look if a config names it.
-            BarStyle::SystemMonitor => SideLook { item_shape: BarItemShape::Tile, icon_shape: BarIconShape::Match, icon_fill: BarIconFill::Match, item_inset: 3.0 },
-            BarStyle::StanleyBridge => SideLook { item_shape: BarItemShape::Squircle, icon_shape: BarIconShape::Squircle, icon_fill: BarIconFill::Tertiary, item_inset: 3.0 },
-            BarStyle::PharosBeam => SideLook { item_shape: BarItemShape::Tile, icon_shape: BarIconShape::Burst, icon_fill: BarIconFill::Accent, item_inset: 4.0 },
-            BarStyle::RamlTram => SideLook { item_shape: BarItemShape::Tile, icon_shape: BarIconShape::Flower, icon_fill: BarIconFill::Tertiary, item_inset: 5.0 },
-            BarStyle::Taskbar => SideLook { item_shape: BarItemShape::Squircle, icon_shape: BarIconShape::Match, icon_fill: BarIconFill::Match, item_inset: 4.0 },
+            BarStyle::SystemMonitor => SideLook {
+                item_shape: BarItemShape::Tile,
+                icon_shape: BarIconShape::Match,
+                icon_fill: BarIconFill::Match,
+                item_inset: 3.0,
+            },
+            BarStyle::StanleyBridge => SideLook {
+                item_shape: BarItemShape::Squircle,
+                icon_shape: BarIconShape::Squircle,
+                icon_fill: BarIconFill::Tertiary,
+                item_inset: 3.0,
+            },
+            BarStyle::PharosBeam => SideLook {
+                item_shape: BarItemShape::Tile,
+                icon_shape: BarIconShape::Burst,
+                icon_fill: BarIconFill::Accent,
+                item_inset: 4.0,
+            },
+            BarStyle::RamlTram => SideLook {
+                item_shape: BarItemShape::Tile,
+                icon_shape: BarIconShape::Flower,
+                icon_fill: BarIconFill::Tertiary,
+                item_inset: 5.0,
+            },
+            BarStyle::Taskbar => SideLook {
+                item_shape: BarItemShape::Squircle,
+                icon_shape: BarIconShape::Match,
+                icon_fill: BarIconFill::Match,
+                item_inset: 4.0,
+            },
         }
     }
 
@@ -782,7 +985,10 @@ impl BarStyle {
     pub fn side_matches(self, cfg: &ShellConfig, right: bool) -> bool {
         let l = self.side_look();
         let side = cfg.side_bars.side(right);
-        side.chips == Some(SideBarChips::Pills) && side.item_shape == Some(l.item_shape) && side.icon_shape == Some(l.icon_shape) && side.icon_fill == Some(l.icon_fill)
+        side.chips == Some(SideBarChips::Pills)
+            && side.item_shape == Some(l.item_shape)
+            && side.icon_shape == Some(l.icon_shape)
+            && side.icon_fill == Some(l.icon_fill)
     }
 }
 
@@ -801,11 +1007,19 @@ pub fn clear_side(cfg: &mut ShellConfig, right: bool) {
     side.item_inset = None;
 }
 
+/// Whether `id` sits on the primary bar (the one a style clear targets).
+fn on_primary_bar(cfg: &ShellConfig, id: &str) -> bool {
+    let bar = cfg.bar();
+    [&bar.left, &bar.center, &bar.right]
+        .into_iter()
+        .any(|z| z.iter().any(|x| x == id))
+}
+
 /// Undoes what the style did to your items ([`StyleItems`]): what it
 /// added leaves, what it took off the bar comes back where it was, and the
 /// plugins it switched on go off again unless you placed them since.
 fn give_back_items(cfg: &mut ShellConfig) {
-    let items = std::mem::take(&mut cfg.bar.style_items);
+    let items = std::mem::take(&mut cfg.bar_mut().style_items);
     for a in &items.added {
         let list = a.zone.list(cfg);
         if let Some(i) = list.iter().position(|x| *x == a.id) {
@@ -813,23 +1027,52 @@ fn give_back_items(cfg: &mut ShellConfig) {
         }
     }
     // In the order they were taken (zone by zone, by index), so each lands
-    // where it was.
+    // where it was. Only this bar is checked: another bar holding the same
+    // id must not block restoring the item the style took from here.
     for t in &items.taken {
-        if !on_bar(cfg, &t.id) {
+        if !on_primary_bar(cfg, &t.id) {
             let list = t.zone.list(cfg);
             list.insert(t.index.min(list.len()), t.id.clone());
         }
     }
     // An item a Look or preset laid out goes with it: it doesn't keep the
-    // plugin on (yours do).
-    let kept = |cfg: &ShellConfig, id: &str| placed(cfg, id) && (cfg.bar.yours.iter().any(|y| y == id) || !cfg.bar.layout_items.as_ref().is_some_and(|l| l.iter().any(|p| p.id == id)) || cfg.desktop.widgets.items.iter().any(|w| w.kind.plugin() == id));
+    // plugin on (yours do). Every bar is checked, so an item you placed on
+    // another bar keeps its plugin on when this bar's style goes.
+    let yours = |cfg: &ShellConfig, id: &str| {
+        cfg.bars
+            .in_order()
+            .any(|(_, bar)| bar.yours.iter().any(|y| y == id))
+    };
+    // Only this bar's layout-owned list: a duplicate that still carries the
+    // same preset's layout_items is an independent requirement, not a reason
+    // to drop the plugin from `enabled`.
+    let in_this_layout = |cfg: &ShellConfig, id: &str| {
+        cfg.bar()
+            .layout_items
+            .as_ref()
+            .is_some_and(|l| l.iter().any(|p| p.id == id))
+    };
+    let kept = |cfg: &ShellConfig, id: &str| {
+        placed(cfg, id)
+            && (yours(cfg, id)
+                || !in_this_layout(cfg, id)
+                || cfg
+                    .desktop
+                    .widgets
+                    .items
+                    .iter()
+                    .any(|w| w.kind.plugin() == id))
+    };
     for id in &items.enabled {
         if !kept(cfg, id) {
             cfg.plugins.enabled.retain(|e| e != id);
         }
     }
     for id in &items.undisabled {
-        if !kept(cfg, id) && !cfg.plugins.enabled.iter().any(|e| e == id) && !cfg.plugins.disabled.iter().any(|d| d == id) {
+        if !kept(cfg, id)
+            && !cfg.plugins.enabled.iter().any(|e| e == id)
+            && !cfg.plugins.disabled.iter().any(|d| d == id)
+        {
             cfg.plugins.disabled.push(id.clone());
         }
     }
@@ -839,10 +1082,12 @@ fn give_back_items(cfg: &mut ShellConfig) {
 /// default) and forgets the style. Nothing happens without one, so a bar
 /// you shaped yourself is never touched.
 pub fn clear(cfg: &mut ShellConfig) {
-    let Some(style) = cfg.bar.style.take() else { return };
+    let Some(style) = cfg.bar_mut().style.take() else {
+        return;
+    };
     give_back_items(cfg);
     let d = BarConfig::default();
-    let bar = &mut cfg.bar;
+    let bar = cfg.bar_mut();
     bar.item_capsules = d.item_capsules;
     bar.item_shape = d.item_shape;
     bar.icon_shape = d.icon_shape;
@@ -870,7 +1115,14 @@ pub fn clear(cfg: &mut ShellConfig) {
     if style.look().mono {
         cfg.typography.bar_font = crate::TypographyConfig::default().bar_font;
     }
-    if style.rail_look().is_some() {
+    // The rail is global (`side_bars`), so a style that clears its own rail
+    // resets it only when no other bar still claims one. Clearing a copied
+    // bar's style therefore never takes the original bar's rail away.
+    let other_rail = cfg
+        .bars
+        .in_order()
+        .any(|(_, bar)| bar.style.is_some_and(|s| s.rail_look().is_some()));
+    if style.rail_look().is_some() && !other_rail {
         let d = crate::side_bars::SideBarsConfig::default();
         let sb = &mut cfg.side_bars;
         sb.enabled = d.enabled;
@@ -895,8 +1147,11 @@ mod tests {
             let mut cfg = ShellConfig::default();
             style.apply(&mut cfg);
             assert!(style.matches(&cfg), "{style:?}");
-            assert_eq!(cfg.bar.style, Some(style));
-            assert!(crate::surfaces::ranges::BAR_HEIGHT.clamp(style.height(), 0.0) == style.height(), "{style:?}: its height is in range");
+            assert_eq!(cfg.bar().style, Some(style));
+            assert!(
+                crate::surfaces::ranges::BAR_HEIGHT.clamp(style.height(), 0.0) == style.height(),
+                "{style:?}: its height is in range"
+            );
             // No other style claims the same bar.
             for other in BarStyle::ALL.into_iter().filter(|o| *o != style) {
                 assert!(!other.matches(&cfg), "{style:?} is not {other:?}");
@@ -913,46 +1168,59 @@ mod tests {
             style.apply(&mut cfg);
             let text = toml::to_string(&cfg).expect("serializes");
             let value: toml::Value = toml::from_str(&text).expect("parses");
-            assert_eq!(value["bar"]["style"].as_str(), Some(style.id()), "{style:?}");
+            assert_eq!(
+                value["bars"]["main"]["style"].as_str(),
+                Some(style.id()),
+                "{style:?}"
+            );
             let back: ShellConfig = toml::from_str(&text).expect("parses");
-            assert_eq!(back.bar, cfg.bar, "{style:?}: the bar round-trips");
+            assert_eq!(back.bar(), cfg.bar(), "{style:?}: the bar round-trips");
             assert_eq!(back.side_bars, cfg.side_bars);
             assert!(style.matches(&back));
         }
         // A config without the new keys reads as the shipped bar.
-        let plain: ShellConfig = toml::from_str("[bar]\nheight = 30\n").expect("parses");
-        assert_eq!(plain.bar.style, None);
-        assert_eq!(plain.bar.item_shape, BarItemShape::Capsule);
-        assert_eq!(plain.bar.icon_shape, BarIconShape::Match);
-        let value: toml::Value = toml::from_str(&toml::to_string(&ShellConfig::default()).expect("serializes")).expect("parses");
-        assert!(value["bar"].get("style").is_none(), "no style key until one is picked");
+        let mut plain: ShellConfig = toml::from_str("[bar]\nheight = 30\n").expect("parses");
+        plain.migrate_legacy();
+        assert_eq!(plain.bar().style, None);
+        assert_eq!(plain.bar().item_shape, BarItemShape::Capsule);
+        assert_eq!(plain.bar().icon_shape, BarIconShape::Match);
+        let value: toml::Value =
+            toml::from_str(&toml::to_string(&ShellConfig::default()).expect("serializes"))
+                .expect("parses");
+        assert!(
+            value["bars"]["main"].get("style").is_none(),
+            "no style key until one is picked"
+        );
     }
 
     #[test]
     fn clearing_puts_back_what_the_style_changed_and_nothing_else() {
         let mut cfg = ShellConfig::default();
-        cfg.bar.text_scale = 1.2;
-        cfg.bar.left = vec!["clock".into()];
+        cfg.bar_mut().text_scale = 1.2;
+        cfg.bar_mut().left = vec!["clock".into()];
         let before = cfg.clone();
         for style in BarStyle::ALL {
             let mut c = before.clone();
             style.apply(&mut c);
             clear(&mut c);
-            assert_eq!(c.bar.style, None);
+            assert_eq!(c.bar().style, None);
             // Layout, edge, height and items are the next preset's to set.
-            c.bar.layout = before.bar.layout;
-            c.bar.position = before.bar.position;
-            c.bar.height = before.bar.height;
+            c.bar_mut().layout = before.bar().layout;
+            c.bar_mut().position = before.bar().position;
+            c.bar_mut().height = before.bar().height;
             c.side_bars.joined = before.side_bars.joined;
             c.side_bars.left = before.side_bars.left.clone();
             c.side_bars.right = before.side_bars.right.clone();
-            assert_eq!(c.bar, before.bar, "{style:?}");
+            assert_eq!(c.bar(), before.bar(), "{style:?}");
             assert_eq!(c.side_bars, before.side_bars, "{style:?}");
-            assert_eq!(c.typography, before.typography, "{style:?}: the bar font comes back");
+            assert_eq!(
+                c.typography, before.typography,
+                "{style:?}: the bar font comes back"
+            );
         }
         // A bar shaped by hand (no style recorded) is left alone.
         let mut hand = ShellConfig::default();
-        hand.bar.item_shape = BarItemShape::Tile;
+        hand.bar_mut().item_shape = BarItemShape::Tile;
         let kept = hand.clone();
         clear(&mut hand);
         assert_eq!(hand, kept);
@@ -963,17 +1231,27 @@ mod tests {
         for style in BarStyle::SIDE {
             let mut cfg = ShellConfig::default();
             BarStyle::TileDock.apply(&mut cfg);
-            let main = cfg.bar.clone();
+            let main = cfg.bar().clone();
             let before = cfg.side_bars.clone();
             style.apply_to_side(&mut cfg, true);
-            assert!(style.side_matches(&cfg, true) && !style.side_matches(&cfg, false), "{style:?}: the right bar alone");
-            assert_eq!(cfg.side_bars.left, before.left, "the other bar is untouched");
-            assert_eq!(cfg.bar, main, "so is the main bar and its own style");
-            let items = cfg.side_bars.items(true, &cfg.bar);
+            assert!(
+                style.side_matches(&cfg, true) && !style.side_matches(&cfg, false),
+                "{style:?}: the right bar alone"
+            );
+            assert_eq!(
+                cfg.side_bars.left, before.left,
+                "the other bar is untouched"
+            );
+            assert_eq!(*cfg.bar(), main, "so is the main bar and its own style");
+            let items = cfg.side_bars.items(true, cfg.bar());
             assert_eq!(items.chips, SideBarChips::Pills);
-            assert!(items.chip_size <= cfg.side_bars.width() && items.chip_size >= crate::side_bars::ranges::CHIP_SIZE.min);
+            assert!(
+                items.chip_size <= cfg.side_bars.width()
+                    && items.chip_size >= crate::side_bars::ranges::CHIP_SIZE.min
+            );
             // It survives a save and reload.
-            let back: ShellConfig = toml::from_str(&toml::to_string(&cfg).expect("serializes")).expect("parses");
+            let back: ShellConfig =
+                toml::from_str(&toml::to_string(&cfg).expect("serializes")).expect("parses");
             assert_eq!(back.side_bars, cfg.side_bars, "{style:?}");
             // Another style replaces it whole; none puts the shared look back.
             let other = BarStyle::SIDE.into_iter().find(|o| *o != style).unwrap();
@@ -994,12 +1272,26 @@ mod tests {
         assert_eq!(hand, kept);
         // Unset, a side bar follows the shared look and the bar's shapes.
         let mut cfg = ShellConfig::default();
-        cfg.bar.item_shape = BarItemShape::Squircle;
+        cfg.bar_mut().item_shape = BarItemShape::Squircle;
         cfg.side_bars.icon_shape = BarIconShape::Burst;
-        let items = cfg.side_bars.items(false, &cfg.bar);
-        assert_eq!((items.item_shape, items.icon_shape, items.chips, items.chip_size), (BarItemShape::Squircle, BarIconShape::Burst, cfg.side_bars.chips, cfg.side_bars.chip_size()));
+        let items = cfg.side_bars.items(false, cfg.bar());
+        assert_eq!(
+            (
+                items.item_shape,
+                items.icon_shape,
+                items.chips,
+                items.chip_size
+            ),
+            (
+                BarItemShape::Squircle,
+                BarIconShape::Burst,
+                cfg.side_bars.chips,
+                cfg.side_bars.chip_size()
+            )
+        );
         // An old config without the new keys reads unchanged.
-        let old: ShellConfig = toml::from_str("[side_bars.left]\nenabled = true\n").expect("parses");
+        let old: ShellConfig =
+            toml::from_str("[side_bars.left]\nenabled = true\n").expect("parses");
         assert_eq!(old.side_bars.left.style, None);
         assert_eq!(old.side_bars.left.item_shape, None);
     }
@@ -1010,18 +1302,28 @@ mod tests {
         let mut cfg = ShellConfig::default();
         cfg.typography.mono_font = "Iosevka".into();
         BarStyle::SystemMonitor.apply(&mut cfg);
-        assert_eq!((cfg.bar.layout, cfg.bar.position, cfg.bar.item_shape), (BarLayout::MinimalEdge, BarPosition::Bottom, BarItemShape::Tile));
+        assert_eq!(
+            (cfg.bar().layout, cfg.bar().position, cfg.bar().item_shape),
+            (
+                BarLayout::MinimalEdge,
+                BarPosition::Bottom,
+                BarItemShape::Tile
+            )
+        );
         assert_eq!(cfg.typography.bar_font, "Iosevka");
-        assert!(!cfg.side_bars.enabled && !cfg.bar.screen_frame);
+        assert!(!cfg.side_bars.enabled && !cfg.bar().screen_frame);
         // Pharos Beam: a narrower notch than the shipped one.
         BarStyle::PharosBeam.apply(&mut cfg);
-        assert_eq!(cfg.typography.bar_font, "", "the monospace bar went with System monitor");
-        assert_eq!(cfg.bar.layout, BarLayout::Notch);
-        assert!(cfg.bar.notch_width() < BarConfig::default().notch_width());
+        assert_eq!(
+            cfg.typography.bar_font, "",
+            "the monospace bar went with System monitor"
+        );
+        assert_eq!(cfg.bar().layout, BarLayout::Notch);
+        assert!(cfg.bar().notch_width() < BarConfig::default().notch_width());
         // Raml Tram: a top bar joined to a flower rail on the left.
         BarStyle::RamlTram.apply(&mut cfg);
-        assert_eq!(cfg.bar.notch_width, BarConfig::default().notch_width);
-        assert_eq!(cfg.bar.position, BarPosition::Top);
+        assert_eq!(cfg.bar().notch_width, BarConfig::default().notch_width);
+        assert_eq!(cfg.bar().position, BarPosition::Top);
         assert!(cfg.side_bar_on(false) && !cfg.side_bar_on(true) && cfg.side_bars_join());
         assert_eq!(cfg.side_bars.icon_shape, BarIconShape::Flower);
         assert_eq!(cfg.side_bars.chips, SideBarChips::Pills);
@@ -1029,7 +1331,14 @@ mod tests {
         // Stanley Bridge: three floating docks, the rail gone.
         BarStyle::StanleyBridge.apply(&mut cfg);
         assert!(!cfg.side_bars.enabled);
-        assert_eq!((cfg.bar.layout, cfg.bar.position, cfg.bar.icon_fill), (BarLayout::FloatingPills, BarPosition::Bottom, BarIconFill::Tertiary));
+        assert_eq!(
+            (cfg.bar().layout, cfg.bar().position, cfg.bar().icon_fill),
+            (
+                BarLayout::FloatingPills,
+                BarPosition::Bottom,
+                BarIconFill::Tertiary
+            )
+        );
         // A bar font you chose yourself is never cleared without a style.
         let mut hand = ShellConfig::default();
         hand.typography.bar_font = "Cairo".into();
@@ -1037,18 +1346,34 @@ mod tests {
         assert_eq!(hand.typography.bar_font, "Cairo");
         // Only the first four take a side bar on their own.
         for style in BarStyle::ALL {
-            assert_eq!(BarStyle::from_side_id(style.id()).is_some(), BarStyle::SIDE.contains(&style));
+            assert_eq!(
+                BarStyle::from_side_id(style.id()).is_some(),
+                BarStyle::SIDE.contains(&style)
+            );
         }
     }
 
     /// Every item the bar and the shown left rail place, in order.
     fn shown(cfg: &ShellConfig) -> Vec<String> {
-        let rail = cfg.side_bar_on(false).then(|| cfg.side_bars.left.zones()).into_iter().flatten();
-        [&cfg.bar.left, &cfg.bar.center, &cfg.bar.right].into_iter().chain(rail).flatten().cloned().collect()
+        let rail = cfg
+            .side_bar_on(false)
+            .then(|| cfg.side_bars.left.zones())
+            .into_iter()
+            .flatten();
+        [&cfg.bar().left, &cfg.bar().center, &cfg.bar().right]
+            .into_iter()
+            .chain(rail)
+            .flatten()
+            .cloned()
+            .collect()
     }
 
     fn twice(list: &[String]) -> Vec<&String> {
-        list.iter().enumerate().filter(|(i, id)| list[..*i].contains(id)).map(|(_, id)| id).collect()
+        list.iter()
+            .enumerate()
+            .filter(|(i, id)| list[..*i].contains(id))
+            .map(|(_, id)| id)
+            .collect()
     }
 
     fn ids(l: &[&str]) -> Vec<String> {
@@ -1060,18 +1385,45 @@ mod tests {
         for style in BarStyle::ALL {
             // Its own items: the bar's zones and the rail's groups.
             let rail = style.rail().unwrap_or_default();
-            let own: Vec<String> = style.zones().into_iter().chain(rail).flatten().map(|s| s.to_string()).collect();
-            assert!(twice(&own).is_empty(), "{style:?} places {:?} twice", twice(&own));
-            assert!(style.signature().into_iter().flatten().all(|id| own.iter().any(|o| o == id)), "{style:?}: its signature is part of its items");
+            let own: Vec<String> = style
+                .zones()
+                .into_iter()
+                .chain(rail)
+                .flatten()
+                .map(|s| s.to_string())
+                .collect();
+            assert!(
+                twice(&own).is_empty(),
+                "{style:?} places {:?} twice",
+                twice(&own)
+            );
+            assert!(
+                style
+                    .signature()
+                    .into_iter()
+                    .flatten()
+                    .all(|id| own.iter().any(|o| o == id)),
+                "{style:?}: its signature is part of its items"
+            );
             // Kept items: the shipped bar, and one that already has the
             // rail's items and the signature (nothing to add).
             let mut busy = ShellConfig::default();
-            busy.bar.right.extend(ids(&["processes", "mini-stats", "net-speed", "drives", "wallpaper"]));
+            busy.bar_mut().right.extend(ids(&[
+                "processes",
+                "mini-stats",
+                "net-speed",
+                "drives",
+                "wallpaper",
+            ]));
             for start in [ShellConfig::default(), busy] {
                 let mut cfg = start.clone();
                 style.apply(&mut cfg);
                 let list = shown(&cfg);
-                assert!(twice(&list).is_empty(), "{style:?} keeping your items shows {:?} twice", twice(&list));
+                assert!(
+                    twice(&list).is_empty(),
+                    "{style:?} keeping your items shows {:?} twice",
+                    twice(&list)
+                );
                 // Once more over itself: still once each.
                 style.apply(&mut cfg);
                 assert!(twice(&shown(&cfg)).is_empty(), "{style:?} picked again");
@@ -1085,25 +1437,62 @@ mod tests {
             let before = ShellConfig::default();
             let mut cfg = before.clone();
             style.apply(&mut cfg);
-            assert!(on_rail(&cfg, WORKSPACES) && !on_bar(&cfg, WORKSPACES), "{style:?}: the workspaces run down the rail only");
-            assert!(!on_bar(&cfg, "screenshot"), "{style:?}: nor does anything else the rail shows stay on the bar");
-            assert_eq!(cfg.bar.left.first().map(String::as_str), Some("launcher"), "{style:?}: the launcher stays first, in the corner");
+            assert!(
+                on_rail(&cfg, WORKSPACES) && !on_bar(&cfg, WORKSPACES),
+                "{style:?}: the workspaces run down the rail only"
+            );
+            assert!(
+                !on_bar(&cfg, "screenshot"),
+                "{style:?}: nor does anything else the rail shows stay on the bar"
+            );
+            assert_eq!(
+                cfg.bar().left.first().map(String::as_str),
+                Some("launcher"),
+                "{style:?}: the launcher stays first, in the corner"
+            );
             // The freed room: the first of the preset's own start items
             // that is on neither bar, recorded with its plugin.
-            let fill = style.zones()[0].iter().find(|id| **id != LAUNCHER && !on_bar(&before, id) && !on_rail(&before, id)).copied();
-            assert_eq!(cfg.bar.style_items.added.iter().find(|a| a.zone == ItemZone::Start).map(|a| a.id.as_str()), fill, "{style:?}");
+            let fill = style.zones()[0]
+                .iter()
+                .find(|id| **id != LAUNCHER && !on_bar(&before, id) && !on_rail(&before, id))
+                .copied();
+            assert_eq!(
+                cfg.bar()
+                    .style_items
+                    .added
+                    .iter()
+                    .find(|a| a.zone == ItemZone::Start)
+                    .map(|a| a.id.as_str()),
+                fill,
+                "{style:?}"
+            );
             let text = toml::to_string(&cfg).expect("serializes");
             let mut back: ShellConfig = toml::from_str(&text).expect("parses");
-            assert_eq!(back.bar, cfg.bar, "{style:?}: the record survives a reload");
+            assert_eq!(
+                back.bar(),
+                cfg.bar(),
+                "{style:?}: the record survives a reload"
+            );
             // Leaving it gives every item back where it was.
             clear(&mut back);
-            assert_eq!((&back.bar.left, &back.bar.center, &back.bar.right), (&before.bar.left, &before.bar.center, &before.bar.right), "{style:?}");
-            assert_eq!(back.plugins, before.plugins, "{style:?}: the plugins it switched on go off again");
-            assert!(back.bar.style_items.is_empty());
+            assert_eq!(
+                (&back.bar().left, &back.bar().center, &back.bar().right),
+                (
+                    &before.bar().left,
+                    &before.bar().center,
+                    &before.bar().right
+                ),
+                "{style:?}"
+            );
+            assert_eq!(
+                back.plugins, before.plugins,
+                "{style:?}: the plugins it switched on go off again"
+            );
+            assert!(back.bar().style_items.is_empty());
         }
         // A bar you keep without a launcher stays without one.
         let mut bare = ShellConfig::default();
-        bare.bar.left.retain(|id| id != LAUNCHER);
+        bare.bar_mut().left.retain(|id| id != LAUNCHER);
         BarStyle::Expressive.apply(&mut bare);
         assert!(!on_bar(&bare, LAUNCHER) && !on_rail(&bare, LAUNCHER));
         // A rail without the workspaces gets them where the style puts them.
@@ -1114,7 +1503,7 @@ mod tests {
         assert!(!on_bar(&cfg, WORKSPACES) && !on_bar(&cfg, "clock"));
         clear(&mut cfg);
         assert_eq!(cfg.side_bars.left.top, ["clock"]);
-        assert_eq!(cfg.bar.left, ShellConfig::default().bar.left);
+        assert_eq!(cfg.bar().left, ShellConfig::default().bar().left);
     }
 
     #[test]
@@ -1122,19 +1511,48 @@ mod tests {
         let before = ShellConfig::default();
         let mut cfg = before.clone();
         BarStyle::SystemMonitor.apply(&mut cfg);
-        for (zone, ids) in [&cfg.bar.left, &cfg.bar.center, &cfg.bar.right].into_iter().zip(BarStyle::SystemMonitor.signature()) {
+        for (zone, ids) in [&cfg.bar().left, &cfg.bar().center, &cfg.bar().right]
+            .into_iter()
+            .zip(BarStyle::SystemMonitor.signature())
+        {
             for id in ids {
                 // One you have already stays where you put it (the shipped
                 // bar's resources, on its end).
-                assert!(zone.iter().any(|x| x == id) || on_bar(&before, id), "{id} in its zone");
-                assert_eq!(shown(&cfg).iter().filter(|x| *x == id).count(), 1, "{id} once");
+                assert!(
+                    zone.iter().any(|x| x == id) || on_bar(&before, id),
+                    "{id} in its zone"
+                );
+                assert_eq!(
+                    shown(&cfg).iter().filter(|x| *x == id).count(),
+                    1,
+                    "{id} once"
+                );
             }
         }
         // The opt-in meters are switched on; nothing else is.
-        let switched: Vec<&str> = cfg.plugins.enabled.iter().filter(|id| !before.plugins.enabled.contains(id)).map(String::as_str).collect();
-        let meters: Vec<&str> = ["processes", "mini-stats", "resources", "net-speed", "drives"].into_iter().filter(|id| !on_bar(&before, id) && !before.plugins.enabled.iter().any(|e| e == id)).collect();
+        let switched: Vec<&str> = cfg
+            .plugins
+            .enabled
+            .iter()
+            .filter(|id| !before.plugins.enabled.contains(id))
+            .map(String::as_str)
+            .collect();
+        let meters: Vec<&str> = [
+            "processes",
+            "mini-stats",
+            "resources",
+            "net-speed",
+            "drives",
+        ]
+        .into_iter()
+        .filter(|id| !on_bar(&before, id) && !before.plugins.enabled.iter().any(|e| e == id))
+        .collect();
         assert_eq!(switched, meters);
-        assert!(cfg.bar.center.iter().position(|x| x == "mini-stats") < cfg.bar.center.iter().position(|x| x == "net-speed"), "in the preset's order");
+        assert!(
+            cfg.bar().center.iter().position(|x| x == "mini-stats")
+                < cfg.bar().center.iter().position(|x| x == "net-speed"),
+            "in the preset's order"
+        );
         // Picking another style takes them away again.
         BarStyle::PharosBeam.apply(&mut cfg);
         for id in BarStyle::SystemMonitor.signature().into_iter().flatten() {
@@ -1144,20 +1562,34 @@ mod tests {
         // A meter you switched off comes on with it and goes off after; one
         // you removed stays away; one you placed since stays on.
         let mut mine = ShellConfig::default();
-        mine.bar.right.retain(|id| id != "resources");
+        mine.bar_mut().right.retain(|id| id != "resources");
         mine.plugins.disabled.push("resources".into());
         mine.plugins.removed.push("drives".into());
         let kept = mine.clone();
         BarStyle::SystemMonitor.apply(&mut mine);
-        assert!(on_bar(&mine, "resources") && !mine.plugins.disabled.iter().any(|d| d == "resources"));
+        assert!(
+            on_bar(&mine, "resources") && !mine.plugins.disabled.iter().any(|d| d == "resources")
+        );
         assert!(!on_bar(&mine, "drives") && !mine.plugins.enabled.iter().any(|e| e == "drives"));
         mine.side_bars.right.top.push("net-speed".into());
         mine.sidebar.tabs[0].cards.push("mini-stats".into());
         clear(&mut mine);
-        assert!(mine.plugins.disabled.iter().any(|d| d == "resources"), "switched off again");
-        assert!(mine.plugins.enabled.iter().any(|e| e == "net-speed"), "the side bar you put it on keeps it on");
-        assert!(!mine.plugins.enabled.iter().any(|e| e == "mini-stats"), "a sidebar card doesn't");
-        assert_eq!((&mine.bar.left, &mine.bar.center, &mine.bar.right), (&kept.bar.left, &kept.bar.center, &kept.bar.right));
+        assert!(
+            mine.plugins.disabled.iter().any(|d| d == "resources"),
+            "switched off again"
+        );
+        assert!(
+            mine.plugins.enabled.iter().any(|e| e == "net-speed"),
+            "the side bar you put it on keeps it on"
+        );
+        assert!(
+            !mine.plugins.enabled.iter().any(|e| e == "mini-stats"),
+            "a sidebar card doesn't"
+        );
+        assert_eq!(
+            (&mine.bar().left, &mine.bar().center, &mine.bar().right),
+            (&kept.bar().left, &kept.bar().center, &kept.bar().right)
+        );
     }
 
     #[test]
@@ -1167,30 +1599,42 @@ mod tests {
         let mut old = ShellConfig::default();
         BarStyle::Expressive.apply(&mut old);
         give_back_items(&mut old);
-        assert!(on_bar(&old, WORKSPACES) && on_rail(&old, WORKSPACES) && !old.bar.style_items.settled);
+        assert!(
+            on_bar(&old, WORKSPACES) && on_rail(&old, WORKSPACES) && !old.bar().style_items.settled
+        );
         let text = toml::to_string(&old).expect("serializes");
         assert!(!text.contains("style_items"), "nothing recorded yet");
         let mut cfg: ShellConfig = toml::from_str(&text).expect("parses");
         assert!(upgrade(&mut cfg));
-        assert!(twice(&shown(&cfg)).is_empty() && on_rail(&cfg, WORKSPACES) && !on_bar(&cfg, WORKSPACES));
-        assert!(cfg.bar.style_items.added.is_empty(), "no new item on upgrade");
+        assert!(
+            twice(&shown(&cfg)).is_empty()
+                && on_rail(&cfg, WORKSPACES)
+                && !on_bar(&cfg, WORKSPACES)
+        );
+        assert!(
+            cfg.bar().style_items.added.is_empty(),
+            "no new item on upgrade"
+        );
         assert!(!upgrade(&mut cfg), "once");
         // The workspaces you put back on the bar yourself afterwards stay.
-        cfg.bar.left.insert(1, WORKSPACES.into());
+        cfg.bar_mut().left.insert(1, WORKSPACES.into());
         assert!(!upgrade(&mut cfg));
         assert!(on_bar(&cfg, WORKSPACES));
         // Leaving the style puts the bar back as it was.
         let mut fitted: ShellConfig = toml::from_str(&text).expect("parses");
         crate::upgrade::upgrade(&mut fitted);
         clear(&mut fitted);
-        assert_eq!(fitted.bar.left, ShellConfig::default().bar.left);
+        assert_eq!(fitted.bar().left, ShellConfig::default().bar().left);
         // System monitor picked before gets its meters.
         let mut monitor = ShellConfig::default();
         BarStyle::SystemMonitor.apply(&mut monitor);
         give_back_items(&mut monitor);
         assert!(!on_bar(&monitor, "net-speed"));
         assert!(upgrade(&mut monitor));
-        assert!(on_bar(&monitor, "net-speed") && monitor.plugins.enabled.iter().any(|e| e == "net-speed"));
+        assert!(
+            on_bar(&monitor, "net-speed")
+                && monitor.plugins.enabled.iter().any(|e| e == "net-speed")
+        );
         // No style, or a rail switched off: nothing to do.
         assert!(!upgrade(&mut ShellConfig::default()));
         let mut off = ShellConfig::default();
@@ -1204,11 +1648,83 @@ mod tests {
     fn switching_styles_leaves_nothing_of_the_last_one() {
         let mut cfg = ShellConfig::default();
         BarStyle::Expressive.apply(&mut cfg);
-        assert!(cfg.side_bars.enabled && cfg.bar.screen_frame);
+        assert!(cfg.side_bars.enabled && cfg.bar().screen_frame);
         BarStyle::Segmented.apply(&mut cfg);
         assert!(!cfg.side_bars.enabled, "Expressive's rail went with it");
-        assert!(!cfg.bar.screen_frame);
+        assert!(!cfg.bar().screen_frame);
         assert_eq!(cfg.side_bars.icon_shape, BarIconShape::Match);
         assert!(BarStyle::Segmented.matches(&cfg));
+    }
+
+    #[test]
+    fn clearing_restores_taken_items_even_when_another_bar_holds_them() {
+        let mut cfg = ShellConfig::default();
+        let second = cfg
+            .bars
+            .add(crate::BarConfig::default(), None)
+            .expect("second bar");
+        BarStyle::Expressive.apply(&mut cfg);
+        assert!(
+            !on_primary_bar(&cfg, WORKSPACES),
+            "Expressive takes workspaces for the rail"
+        );
+        // Another bar already shows workspaces — that must not block restore.
+        cfg.bars
+            .get_mut(&second)
+            .expect("second")
+            .left
+            .push(WORKSPACES.into());
+        clear(&mut cfg);
+        assert!(
+            on_primary_bar(&cfg, WORKSPACES),
+            "primary gets its workspaces back"
+        );
+    }
+
+    #[test]
+    fn signature_seats_on_primary_even_when_a_secondary_already_holds_it() {
+        let mut cfg = ShellConfig::default();
+        let second = cfg
+            .bars
+            .add(crate::BarConfig::default(), None)
+            .expect("second bar");
+        // A secondary already shows a System Monitor meter.
+        cfg.bars
+            .get_mut(&second)
+            .expect("second")
+            .right
+            .push("net-speed".into());
+        BarStyle::SystemMonitor.apply(&mut cfg);
+        assert!(
+            on_primary_bar(&cfg, "net-speed"),
+            "primary still receives the signature item"
+        );
+    }
+
+    #[test]
+    fn clearing_keeps_plugins_still_required_by_another_bar_layout() {
+        let mut cfg = ShellConfig::default();
+        BarStyle::SystemMonitor.apply(&mut cfg);
+        assert!(cfg.plugins.enabled.iter().any(|e| e == "net-speed"));
+        let copy = cfg.bars.duplicate("main").expect("duplicate");
+        // A Look/preset layout record on the copy alone must keep the plugin.
+        let bar = cfg.bars.get_mut(&copy).expect("copy");
+        if ![&bar.left, &bar.center, &bar.right]
+            .into_iter()
+            .any(|z| z.iter().any(|id| id == "net-speed"))
+        {
+            bar.right.push("net-speed".into());
+        }
+        bar.layout_items = Some(vec![ItemPlace {
+            id: "net-speed".into(),
+            zone: ItemZone::End,
+            index: 0,
+        }]);
+        clear(&mut cfg);
+        assert!(
+            cfg.plugins.enabled.iter().any(|e| e == "net-speed"),
+            "the copy's layout still needs the plugin"
+        );
+        assert!(on_bar(&cfg, "net-speed"), "net-speed stays on the duplicate");
     }
 }

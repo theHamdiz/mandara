@@ -1,5 +1,30 @@
 use super::{has_class, homepage, site_css, text_of};
 
+/// `text` with whitespace outside string literals removed, so source parsed
+/// for names and counts does not depend on how it was wrapped.
+fn squeeze(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut in_string, mut escaped) = (false, false);
+    for c in text.chars() {
+        if in_string {
+            out.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+            out.push(c);
+        } else if !c.is_whitespace() {
+            out.push(c);
+        }
+    }
+    out
+}
+
 #[test]
 fn looks_have_a_bounded_native_browser_and_optional_search() {
     let source = homepage();
@@ -34,15 +59,18 @@ fn looks_have_a_bounded_native_browser_and_optional_search() {
 fn public_counts_follow_studios_presets_and_the_plugin_guide() {
     let designer = std::fs::read_to_string(crate::root().join("crates/mandara-studio/src/app/designer.rs")).unwrap();
     let presets = designer.split("const PRESETS: &[Preset] = &[").nth(1).unwrap().split("\n];").next().unwrap();
-    let count = presets.matches("name: tk(").count() + presets.matches("styled(tk(").count();
+    // `cargo fmt` decides where a call's arguments wrap, so compare the
+    // presets with whitespace outside their strings removed.
+    let presets = squeeze(presets);
+    let count = presets.matches("name:tk(").count() + presets.matches("styled(tk(").count();
     assert_eq!(count, 19);
     let source = homepage();
     let page = roxmltree::Document::parse(&source).unwrap();
     let bars = page.descendants().find(|node| node.attribute("id") == Some("bars")).unwrap();
     assert!(text_of(bars).contains(&format!("{count} presets")));
     assert!(text_of(bars).contains("Nine styles"), "the screenshot gallery is a subset of Studio's presets");
-    for line in presets.lines() {
-        if let Some((_, tail)) = line.split_once("name: tk(\"").or_else(|| line.split_once("styled(tk(\"")) {
+    for marker in ["name:tk(\"", "styled(tk(\""] {
+        for tail in presets.split(marker).skip(1) {
             let name = tail.split('"').next().unwrap();
             assert!(text_of(bars).contains(name), "{name}: every Studio preset is named on the website");
         }

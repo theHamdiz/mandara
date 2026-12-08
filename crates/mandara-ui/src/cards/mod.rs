@@ -27,16 +27,19 @@ use std::time::{Duration, Instant};
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Global, Pixels, Task, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Global, Pixels, Task,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
+    size,
 };
 use mandara_config::ShellConfig;
-use mandara_config::desktop_cards::{self as dc, CALENDAR, FRAMED_BARS, MIRRORED_BARS, NOW_PLAYING, WAVE};
+use mandara_config::desktop_cards::{
+    self as dc, CALENDAR, FRAMED_BARS, MIRRORED_BARS, NOW_PLAYING, WAVE,
+};
 use mandara_config::desktop_widgets::{DesktopWidget, Placement};
 use mandara_core::SurfaceRole;
 use mandara_services::PlaybackStatus;
 
-use crate::bar::layout::{self, Metrics};
+use crate::bar::layout::Metrics;
 use crate::state::config;
 
 /// Layer-shell exclusive zone `-1`: placed against the whole output,
@@ -104,7 +107,13 @@ impl MediaClock {
 }
 
 /// Whether a card is visible now, and when that may next change.
-pub fn visible(card: &str, widget: &DesktopWidget, clock: &MediaClock, cfg: &ShellConfig, now: Instant) -> (bool, Option<Instant>) {
+pub fn visible(
+    card: &str,
+    widget: &DesktopWidget,
+    clock: &MediaClock,
+    cfg: &ShellConfig,
+    now: Instant,
+) -> (bool, Option<Instant>) {
     let within = |since: Option<Instant>, keep: Duration| match since {
         None => (true, None),
         Some(t) if now < t + keep => (true, Some(t + keep)),
@@ -140,7 +149,10 @@ pub fn card_size(card: &str, widget: &DesktopWidget, output: (f32, f32)) -> (f32
         NOW_PLAYING => now_playing::card_size(&card_opts(widget), k),
         CALENDAR => calendar_card::card_size(&card_opts(widget), k),
         WAVE => (output.0, card_opts::<dc::WaveOptions>(widget).height() * k),
-        MIRRORED_BARS => (output.0, card_opts::<dc::MirroredBarsOptions>(widget).height() * k),
+        MIRRORED_BARS => (
+            output.0,
+            card_opts::<dc::MirroredBarsOptions>(widget).height() * k,
+        ),
         FRAMED_BARS => {
             let (w, h) = card_opts::<dc::FramedBarsOptions>(widget).size();
             (w * k, h * k)
@@ -149,8 +161,15 @@ pub fn card_size(card: &str, widget: &DesktopWidget, output: (f32, f32)) -> (f32
             let (w, h) = card_opts::<dc::PluginCardOptions>(widget).size();
             (w * k, h * k)
         }
-        dc::SUDOKU => crate::games::sudoku::view::size(card_opts::<dc::GameCardOptions>(widget).width(card) / crate::games::sudoku::view::REF_W * k),
-        dc::TILES => crate::games::tiles::view::size(card_opts::<dc::GameCardOptions>(widget).width(card) / crate::games::tiles::view::REF_W * k),
+        dc::SUDOKU => crate::games::sudoku::view::size(
+            card_opts::<dc::GameCardOptions>(widget).width(card)
+                / crate::games::sudoku::view::REF_W
+                * k,
+        ),
+        dc::TILES => crate::games::tiles::view::size(
+            card_opts::<dc::GameCardOptions>(widget).width(card) / crate::games::tiles::view::REF_W
+                * k,
+        ),
         _ => (0.0, 0.0),
     }
 }
@@ -160,54 +179,94 @@ fn is_strip(card: &str) -> bool {
     matches!(card, WAVE | MIRRORED_BARS)
 }
 
-/// The output area a card may use: the output less the bar's reserved
-/// band (and a side bar's screen frame) when the bar shows there.
+/// The output area a card may use: the output less every bar stack reserved
+/// on each of its edges (and a side bar's reservation), so a bottom-anchored
+/// card never runs under an extra bar on the bottom edge.
 pub fn usable_area(cfg: &ShellConfig, monitor: &str, output: (f32, f32)) -> Bounds<Pixels> {
-    let full = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(output.0), px(output.1)) };
-    if !cfg.bar_on_output(monitor) || !crate::bar::autohide::reserves_space(cfg, monitor) {
-        return full;
-    }
-    let m = Metrics::of(cfg, crate::style::radius_scale());
-    let band = layout::reserved_rect(&m, output);
-    let (bx, by, bw, bh) = (f32::from(band.origin.x), f32::from(band.origin.y), f32::from(band.size.width), f32::from(band.size.height));
-    let t = m.screen_frame;
-    let (mut x0, mut y0, mut x1, mut y1) = (0.0, 0.0, output.0, output.1);
-    match cfg.bar.position {
-        mandara_config::BarPosition::Top => y0 = by + bh,
-        mandara_config::BarPosition::Bottom => y1 = by,
-        mandara_config::BarPosition::Left => {
-            x0 = bx + bw;
-            (y0, y1, x1) = (t, output.1 - t, output.0 - t);
+    use mandara_config::BarPosition;
+    let (mut x0, mut y0, mut x1, mut y1) = (0.0f32, 0.0f32, output.0, output.1);
+    for position in [
+        BarPosition::Top,
+        BarPosition::Bottom,
+        BarPosition::Left,
+        BarPosition::Right,
+    ] {
+        let zone = crate::shell::ExclusionView::zone_for(position, cfg, monitor);
+        if zone <= 0.0 {
+            continue;
         }
-        mandara_config::BarPosition::Right => {
-            x1 = bx;
-            (y0, y1, x0) = (t, output.1 - t, t);
+        match position {
+            BarPosition::Top => y0 = y0.max(zone),
+            BarPosition::Bottom => y1 = y1.min(output.1 - zone),
+            BarPosition::Left => x0 = x0.max(zone),
+            BarPosition::Right => x1 = x1.min(output.0 - zone),
         }
     }
-    Bounds { origin: point(px(x0), px(y0)), size: size(px((x1 - x0).max(0.0)), px((y1 - y0).max(0.0))) }
+    // A vertical bar's screen frame insets the edges it does not take —
+    // including the opposite vertical edge, so a right-anchored card does
+    // not sit under the frame strip.
+    let frame = Metrics::of(cfg, crate::style::radius_scale()).screen_frame;
+    if frame > 0.0 {
+        y0 = y0.max(frame);
+        y1 = y1.min(output.1 - frame);
+        x0 = x0.max(frame);
+        x1 = x1.min(output.0 - frame);
+    }
+    Bounds {
+        origin: point(px(x0), px(y0)),
+        size: size(px((x1 - x0).max(0.0)), px((y1 - y0).max(0.0))),
+    }
 }
 
 /// The surface rect of a card on an output (logical px, output-relative),
 /// including its shadow pad.
-pub fn surface_rect(card: &str, place: &Placement, area: Bounds<Pixels>, card_size: (f32, f32), rtl: bool) -> Bounds<Pixels> {
-    let (ax, ay, aw, ah) = (f32::from(area.origin.x), f32::from(area.origin.y), f32::from(area.size.width), f32::from(area.size.height));
+pub fn surface_rect(
+    card: &str,
+    place: &Placement,
+    area: Bounds<Pixels>,
+    card_size: (f32, f32),
+    rtl: bool,
+) -> Bounds<Pixels> {
+    let (ax, ay, aw, ah) = (
+        f32::from(area.origin.x),
+        f32::from(area.origin.y),
+        f32::from(area.size.width),
+        f32::from(area.size.height),
+    );
     if is_strip(card) {
         let h = card_size.1.min(ah);
-        let y = if dc::strip_on_top(place.anchor) { ay } else { ay + ah - h };
-        return Bounds { origin: point(px(ax), px(y)), size: size(px(aw), px(h)) };
+        let y = if dc::strip_on_top(place.anchor) {
+            ay
+        } else {
+            ay + ah - h
+        };
+        return Bounds {
+            origin: point(px(ax), px(y)),
+            size: size(px(aw), px(h)),
+        };
     }
     let (x, y) = dc::card_origin(place, (aw, ah), card_size, rtl);
     let pad = SHADOW_PAD_PX;
-    Bounds { origin: point(px(ax + x - pad), px(ay + y - pad)), size: size(px(card_size.0 + pad * 2.0), px(card_size.1 + pad * 2.0)) }
+    Bounds {
+        origin: point(px(ax + x - pad), px(ay + y - pad)),
+        size: size(px(card_size.0 + pad * 2.0), px(card_size.1 + pad * 2.0)),
+    }
 }
 
 /// Layer-surface options of a card surface at `rect` on its output. Games
 /// take the keyboard when clicked (`OnDemand`: the compositor gives it on a
 /// click and takes it back when you click a window); the other cards never.
-fn options(rect: Bounds<Pixels>, display: Option<gpui::DisplayId>, keyboard: KeyboardInteractivity) -> WindowOptions {
+fn options(
+    rect: Bounds<Pixels>,
+    display: Option<gpui::DisplayId>,
+    keyboard: KeyboardInteractivity,
+) -> WindowOptions {
     WindowOptions {
         titlebar: None,
-        window_bounds: Some(WindowBounds::Windowed(Bounds { origin: point(px(0.0), px(0.0)), size: rect.size })),
+        window_bounds: Some(WindowBounds::Windowed(Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: rect.size,
+        })),
         focus: false,
         show: true,
         kind: WindowKind::LayerShell(LayerShellOptions {
@@ -250,14 +309,21 @@ struct Key {
 pub struct Root(gpui::AnyView);
 
 impl gpui::Render for Root {
-    fn render(&mut self, _window: &mut gpui::Window, _cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
         use gpui::{ParentElement as _, Styled as _};
         gpui::div().size_full().child(self.0.clone())
     }
 }
 
 enum Handle {
-    NowPlaying(WindowHandle<Root>, gpui::Entity<now_playing::NowPlayingView>),
+    NowPlaying(
+        WindowHandle<Root>,
+        gpui::Entity<now_playing::NowPlayingView>,
+    ),
     Other(WindowHandle<Root>),
 }
 
@@ -273,7 +339,9 @@ impl Handle {
         match self {
             Handle::NowPlaying(h, view) => {
                 let view = view.clone();
-                let _ = h.update(cx, move |_, window, cx| view.update(cx, |v, cx| v.leave(window, cx)));
+                let _ = h.update(cx, move |_, window, cx| {
+                    view.update(cx, |v, cx| v.leave(window, cx))
+                });
             }
             Handle::Other(h) => {
                 let _ = h.update(cx, |_, window, _| window.remove_window());
@@ -332,9 +400,15 @@ pub fn open_count(cx: &App) -> usize {
 /// Areas that must receive pointer input even when the desktop canvas is
 /// above these cards on the same layer.
 pub(crate) fn input_exclusions(output: &str, cx: &App) -> Vec<mandara_core::shm_canvas::Rect> {
-    let Some(host) = cx.try_global::<Host>() else { return Vec::new() };
-    host.open.iter()
-        .filter(|s| s.key.output == output && !matches!(s.key.card.as_str(), WAVE | FRAMED_BARS | MIRRORED_BARS))
+    let Some(host) = cx.try_global::<Host>() else {
+        return Vec::new();
+    };
+    host.open
+        .iter()
+        .filter(|s| {
+            s.key.output == output
+                && !matches!(s.key.card.as_str(), WAVE | FRAMED_BARS | MIRRORED_BARS)
+        })
         .map(|s| {
             let (x, y, w, h) = s.key.rect;
             mandara_core::shm_canvas::Rect::new(x, y, w as u32, h as u32)
@@ -344,7 +418,13 @@ pub(crate) fn input_exclusions(output: &str, cx: &App) -> Vec<mandara_core::shm_
 
 /// Every wanted surface `(key, output index)` and the next time
 /// visibility may change.
-fn plan(cfg: &ShellConfig, outs: &[mandara_core::OutputGeometry], clock: &MediaClock, rtl: bool, now: Instant) -> (Vec<(Key, usize)>, Option<Instant>) {
+fn plan(
+    cfg: &ShellConfig,
+    outs: &[mandara_core::OutputGeometry],
+    clock: &MediaClock,
+    rtl: bool,
+    now: Instant,
+) -> (Vec<(Key, usize)>, Option<Instant>) {
     let mut want = Vec::new();
     let mut next: Option<Instant> = None;
     for (w, c) in dc::enabled_cards(&cfg.desktop.widgets) {
@@ -366,8 +446,21 @@ fn plan(cfg: &ShellConfig, outs: &[mandara_core::OutputGeometry], clock: &MediaC
                 continue;
             }
             let r = surface_rect(&c.card, &w.place, area, card, rtl);
-            let rect = (f32::from(r.origin.x).round() as i32, f32::from(r.origin.y).round() as i32, f32::from(r.size.width).round() as i32, f32::from(r.size.height).round() as i32);
-            want.push((Key { widget: w.id.clone(), card: c.card.clone(), output: o.name.clone(), rect }, i));
+            let rect = (
+                f32::from(r.origin.x).round() as i32,
+                f32::from(r.origin.y).round() as i32,
+                f32::from(r.size.width).round() as i32,
+                f32::from(r.size.height).round() as i32,
+            );
+            want.push((
+                Key {
+                    widget: w.id.clone(),
+                    card: c.card.clone(),
+                    output: o.name.clone(),
+                    rect,
+                },
+                i,
+            ));
         }
     }
     (want, next)
@@ -384,12 +477,28 @@ pub(crate) fn refresh(cx: &mut App) {
 fn reconcile(cx: &mut App) {
     let mut cfg = config(cx).read(cx).snapshot();
     if cfg.desktop.widgets.hidden && !crate::desktop_edit::active(cx) {
-        std::sync::Arc::make_mut(&mut cfg).desktop.widgets.items.retain(|w| dc::as_card(w).is_none());
+        std::sync::Arc::make_mut(&mut cfg)
+            .desktop
+            .widgets
+            .items
+            .retain(|w| dc::as_card(w).is_none());
     }
     // Cards whose plugin is switched off aren't shown.
-    if cfg.desktop.widgets.items.iter().any(|w| dc::as_card(w).is_some() && !crate::desktop_plugins::shows(w, &cfg, cx)) {
+    if cfg
+        .desktop
+        .widgets
+        .items
+        .iter()
+        .any(|w| dc::as_card(w).is_some() && !crate::desktop_plugins::shows(w, &cfg, cx))
+    {
         let snapshot = cfg.clone();
-        std::sync::Arc::make_mut(&mut cfg).desktop.widgets.items.retain(|w| dc::as_card(w).is_none() || crate::desktop_plugins::shows(w, &snapshot, cx));
+        std::sync::Arc::make_mut(&mut cfg)
+            .desktop
+            .widgets
+            .items
+            .retain(|w| {
+                dc::as_card(w).is_none() || crate::desktop_plugins::shows(w, &snapshot, cx)
+            });
     }
     let now = Instant::now();
     let presence = MediaPresence::of(cx);
@@ -408,7 +517,11 @@ fn reconcile(cx: &mut App) {
         if should_keep_open_surface(live, &entry.key, entry.display, current_display, &want) {
             keep.push(entry);
         } else {
-            tracing::info!("desktop card {} on {}: hidden", entry.key.card, entry.key.output);
+            tracing::info!(
+                "desktop card {} on {}: hidden",
+                entry.key.card,
+                entry.key.output
+            );
             entry.handle.close(cx);
         }
     }
@@ -417,9 +530,16 @@ fn reconcile(cx: &mut App) {
         if host.open.iter().any(|s| s.key == key) {
             continue;
         }
-        let rect = Bounds { origin: point(px(key.rect.0 as f32), px(key.rect.1 as f32)), size: size(px(key.rect.2 as f32), px(key.rect.3 as f32)) };
+        let rect = Bounds {
+            origin: point(px(key.rect.0 as f32), px(key.rect.1 as f32)),
+            size: size(px(key.rect.2 as f32), px(key.rect.3 as f32)),
+        };
         let display = crate::outputs::display_for(&key.output, cx);
-        let keyboard = if dc::GAMES.contains(&key.card.as_str()) { KeyboardInteractivity::OnDemand } else { KeyboardInteractivity::None };
+        let keyboard = if dc::GAMES.contains(&key.card.as_str()) {
+            KeyboardInteractivity::OnDemand
+        } else {
+            KeyboardInteractivity::None
+        };
         let opts = options(rect, display, keyboard);
         let widget = key.widget.clone();
         let opened = match key.card.as_str() {
@@ -431,29 +551,59 @@ fn reconcile(cx: &mut App) {
                     *slot = Some(view.clone());
                     cx.new(|_| Root(view.into()))
                 })
-                .and_then(|h| inner.map(|v| Handle::NowPlaying(h, v)).ok_or_else(|| anyhow::anyhow!("no card view")))
+                .and_then(|h| {
+                    inner
+                        .map(|v| Handle::NowPlaying(h, v))
+                        .ok_or_else(|| anyhow::anyhow!("no card view"))
+                })
             }
-            CALENDAR => cx.open_window(opts, move |window, cx| {
-                let view = cx.new(|cx| calendar_card::CalendarView::new(widget, window, cx));
-                cx.new(|_| Root(view.into()))
-            })
-            .map(Handle::Other),
-            dc::SUDOKU => cx.open_window(opts, move |window, cx| {
-                let model = crate::games::sudoku(cx);
-                let view = cx.new(|cx| crate::games::sudoku::view::SudokuView::new(model, crate::games::sudoku::view::Surface::Desktop { widget }, window, cx));
-                cx.new(|_| Root(view.into()))
-            })
-            .map(Handle::Other),
-            dc::TILES => cx.open_window(opts, move |window, cx| {
-                let model = crate::games::tiles(cx);
-                let view = cx.new(|cx| crate::games::tiles::view::TilesView::new(model, crate::games::sudoku::view::Surface::Desktop { widget }, window, cx));
-                cx.new(|_| Root(view.into()))
-            })
-            .map(Handle::Other),
+            CALENDAR => cx
+                .open_window(opts, move |window, cx| {
+                    let view = cx.new(|cx| calendar_card::CalendarView::new(widget, window, cx));
+                    cx.new(|_| Root(view.into()))
+                })
+                .map(Handle::Other),
+            dc::SUDOKU => cx
+                .open_window(opts, move |window, cx| {
+                    let model = crate::games::sudoku(cx);
+                    let view = cx.new(|cx| {
+                        crate::games::sudoku::view::SudokuView::new(
+                            model,
+                            crate::games::sudoku::view::Surface::Desktop { widget },
+                            window,
+                            cx,
+                        )
+                    });
+                    cx.new(|_| Root(view.into()))
+                })
+                .map(Handle::Other),
+            dc::TILES => cx
+                .open_window(opts, move |window, cx| {
+                    let model = crate::games::tiles(cx);
+                    let view = cx.new(|cx| {
+                        crate::games::tiles::view::TilesView::new(
+                            model,
+                            crate::games::sudoku::view::Surface::Desktop { widget },
+                            window,
+                            cx,
+                        )
+                    });
+                    cx.new(|_| Root(view.into()))
+                })
+                .map(Handle::Other),
             card if dc::parse_plugin_card(card).is_some() => {
-                let (card, size) = (card.to_string(), (key.rect.2 as f32 - 2.0 * SHADOW_PAD_PX, key.rect.3 as f32 - 2.0 * SHADOW_PAD_PX));
+                let (card, size) = (
+                    card.to_string(),
+                    (
+                        key.rect.2 as f32 - 2.0 * SHADOW_PAD_PX,
+                        key.rect.3 as f32 - 2.0 * SHADOW_PAD_PX,
+                    ),
+                );
                 cx.open_window(opts, move |window, cx| {
-                    let view = crate::plugins::external::desktop_card_view(&card, widget, size, window, cx).unwrap_or_else(|| cx.new(|_| gpui::Empty).into());
+                    let view = crate::plugins::external::desktop_card_view(
+                        &card, widget, size, window, cx,
+                    )
+                    .unwrap_or_else(|| cx.new(|_| gpui::Empty).into());
                     cx.new(|_| Root(view))
                 })
                 .map(Handle::Other)
@@ -461,7 +611,8 @@ fn reconcile(cx: &mut App) {
             card => {
                 let kind = visualizer::Kind::of(card);
                 cx.open_window(opts, move |window, cx| {
-                    let view = cx.new(|cx| visualizer::VisualizerView::new(widget, kind, window, cx));
+                    let view =
+                        cx.new(|cx| visualizer::VisualizerView::new(widget, kind, window, cx));
                     cx.new(|_| Root(view.into()))
                 })
                 .map(Handle::Other)
@@ -469,8 +620,18 @@ fn reconcile(cx: &mut App) {
         };
         match opened {
             Ok(h) => {
-                tracing::info!("desktop card {} on {}: {}×{} surface", key.card, key.output, key.rect.2, key.rect.3);
-                host.open.push(OpenSurface { key, display, handle: h });
+                tracing::info!(
+                    "desktop card {} on {}: {}×{} surface",
+                    key.card,
+                    key.output,
+                    key.rect.2,
+                    key.rect.3
+                );
+                host.open.push(OpenSurface {
+                    key,
+                    display,
+                    handle: h,
+                });
             }
             Err(err) => tracing::error!("desktop card surface: {err:#}"),
         }
@@ -478,7 +639,9 @@ fn reconcile(cx: &mut App) {
     // Wake up when the earliest grace period ends.
     host.timer = next.filter(|t| *t > now).map(|t| {
         let task = cx.spawn(async move |cx| {
-            cx.background_executor().timer(t.saturating_duration_since(Instant::now()) + GRACE_SLACK).await;
+            cx.background_executor()
+                .timer(t.saturating_duration_since(Instant::now()) + GRACE_SLACK)
+                .await;
             cx.update(reconcile);
         });
         (t, task)
@@ -495,10 +658,25 @@ const GRACE_SLACK: Duration = Duration::from_millis(30);
 
 /// What of the config a card host re-plans on (cheap to compare); plugins
 /// switched on or off show or hide their cards.
-type ConfigKey = (mandara_config::desktop_widgets::DesktopWidgetsConfig, mandara_config::desktop_cards::VisualizersConfig, mandara_config::BarConfig, mandara_config::outputs::DisplaysConfig, mandara_config::Locale, (Vec<String>, Vec<String>));
+type ConfigKey = (
+    mandara_config::desktop_widgets::DesktopWidgetsConfig,
+    mandara_config::desktop_cards::VisualizersConfig,
+    mandara_config::bars::BarsConfig,
+    mandara_config::outputs::DisplaysConfig,
+    mandara_config::Locale,
+    (Vec<String>, Vec<String>),
+);
 
 fn config_key(cfg: &ShellConfig) -> ConfigKey {
-    (cfg.desktop.widgets.clone(), cfg.visualizers.clone(), cfg.bar.clone(), cfg.displays.clone(), cfg.general.locale, (cfg.plugins.enabled.clone(), cfg.plugins.disabled.clone()))
+    (
+        cfg.desktop.widgets.clone(),
+        cfg.visualizers.clone(),
+        // Every bar, so an edit to any of them moves the cards' usable area.
+        cfg.bars.clone(),
+        cfg.displays.clone(),
+        cfg.general.locale,
+        (cfg.plugins.enabled.clone(), cfg.plugins.disabled.clone()),
+    )
 }
 
 /// Starts the host: it stays idle (no surfaces, no timers) until a card is
@@ -518,20 +696,32 @@ pub fn init(cx: &mut App) {
     let hub = crate::hub::hub(cx);
     cx.observe(&hub, |_, cx| {
         let presence = MediaPresence::of(cx);
-        if cx.try_global::<Host>().is_none_or(|h| h.clock.seen == presence) {
+        if cx
+            .try_global::<Host>()
+            .is_none_or(|h| h.clock.seen == presence)
+        {
             return;
         }
-        if dc::enabled_cards(&config(cx).read(cx).get().desktop.widgets).next().is_some() {
+        if dc::enabled_cards(&config(cx).read(cx).get().desktop.widgets)
+            .next()
+            .is_some()
+        {
             reconcile(cx);
         } else if cx.has_global::<Host>() {
             // Keep the clock in step while no card is placed.
-            cx.global_mut::<Host>().clock.observe(presence, Instant::now());
+            cx.global_mut::<Host>()
+                .clock
+                .observe(presence, Instant::now());
         }
     })
     .detach();
     cx.observe_global::<crate::overlays::Outputs>(|cx| {
         let cfg = config(cx).read(cx).snapshot();
-        if should_reconcile_on_outputs(&cfg.desktop.widgets, crate::desktop_edit::active(cx), open_count(cx)) {
+        if should_reconcile_on_outputs(
+            &cfg.desktop.widgets,
+            crate::desktop_edit::active(cx),
+            open_count(cx),
+        ) {
             reconcile(cx);
         }
     })
@@ -552,27 +742,55 @@ mod tests {
     }
 
     fn out(name: &str, w: i32, h: i32) -> mandara_core::OutputGeometry {
-        mandara_core::OutputGeometry { name: name.into(), x: 0, y: 0, width: w, height: h }
+        mandara_core::OutputGeometry {
+            name: name.into(),
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+        }
     }
 
     #[test]
     fn no_cards_no_surfaces() {
-        let (want, next) = plan(&ShellConfig::default(), &[out("DP-1", 2560, 1440)], &MediaClock::default(), false, Instant::now());
+        let (want, next) = plan(
+            &ShellConfig::default(),
+            &[out("DP-1", 2560, 1440)],
+            &MediaClock::default(),
+            false,
+            Instant::now(),
+        );
         assert!(want.is_empty() && next.is_none());
     }
 
     #[test]
     fn media_cards_exist_only_while_media_is_active_then_for_the_grace() {
-        let cfg = cfg_with(&[(NOW_PLAYING, Anchor::BottomLeft), (WAVE, Anchor::Bottom), (CALENDAR, Anchor::TopRight)]);
+        let cfg = cfg_with(&[
+            (NOW_PLAYING, Anchor::BottomLeft),
+            (WAVE, Anchor::Bottom),
+            (CALENDAR, Anchor::TopRight),
+        ]);
         let outs = [out("DP-1", 2560, 1440)];
         let t0 = Instant::now();
         let mut clock = MediaClock::default();
         clock.observe(MediaPresence::default(), t0);
         // Nothing has played yet: only the calendar.
         let (want, _) = plan(&cfg, &outs, &MediaClock::default(), false, t0);
-        assert_eq!(want.iter().map(|(k, _)| k.card.as_str()).collect::<Vec<_>>(), [CALENDAR]);
+        assert_eq!(
+            want.iter()
+                .map(|(k, _)| k.card.as_str())
+                .collect::<Vec<_>>(),
+            [CALENDAR]
+        );
         // Playing: all three.
-        clock.observe(MediaPresence { active: true, playing: true, audio: false }, t0);
+        clock.observe(
+            MediaPresence {
+                active: true,
+                playing: true,
+                audio: false,
+            },
+            t0,
+        );
         let (want, _) = plan(&cfg, &outs, &clock, false, t0);
         assert_eq!(want.len(), 3);
         // Stopped: both media cards linger, the visualizer for the silence
@@ -582,62 +800,151 @@ mod tests {
         let (want, next) = plan(&cfg, &outs, &clock, false, t1);
         assert_eq!(want.len(), 3);
         assert_eq!(next, Some(t1 + cfg.visualizers.silence()));
-        let (want, _) = plan(&cfg, &outs, &clock, false, t1 + cfg.visualizers.silence() + Duration::from_millis(1));
-        assert_eq!(want.iter().map(|(k, _)| k.card.as_str()).collect::<Vec<_>>(), [NOW_PLAYING, CALENDAR]);
+        let (want, _) = plan(
+            &cfg,
+            &outs,
+            &clock,
+            false,
+            t1 + cfg.visualizers.silence() + Duration::from_millis(1),
+        );
+        assert_eq!(
+            want.iter()
+                .map(|(k, _)| k.card.as_str())
+                .collect::<Vec<_>>(),
+            [NOW_PLAYING, CALENDAR]
+        );
         let grace = dc::NowPlayingOptions::default().grace();
-        let (want, _) = plan(&cfg, &outs, &clock, false, t1 + grace + Duration::from_millis(1));
-        assert_eq!(want.iter().map(|(k, _)| k.card.as_str()).collect::<Vec<_>>(), [CALENDAR]);
+        let (want, _) = plan(
+            &cfg,
+            &outs,
+            &clock,
+            false,
+            t1 + grace + Duration::from_millis(1),
+        );
+        assert_eq!(
+            want.iter()
+                .map(|(k, _)| k.card.as_str())
+                .collect::<Vec<_>>(),
+            [CALENDAR]
+        );
     }
 
     #[test]
     fn game_or_browser_audio_opens_visualizers_without_mpris() {
-        let cfg = cfg_with(&[(NOW_PLAYING, Anchor::BottomLeft), (WAVE, Anchor::Bottom), (FRAMED_BARS, Anchor::BottomRight)]);
+        let cfg = cfg_with(&[
+            (NOW_PLAYING, Anchor::BottomLeft),
+            (WAVE, Anchor::Bottom),
+            (FRAMED_BARS, Anchor::BottomRight),
+        ]);
         let outs = [out("DP-1", 2560, 1440)];
         let t0 = Instant::now();
         let mut clock = MediaClock::default();
-        clock.observe(MediaPresence { active: false, playing: false, audio: true }, t0);
+        clock.observe(
+            MediaPresence {
+                active: false,
+                playing: false,
+                audio: true,
+            },
+            t0,
+        );
         let (want, _) = plan(&cfg, &outs, &clock, false, t0);
-        assert_eq!(want.iter().map(|(k, _)| k.card.as_str()).collect::<Vec<_>>(), [WAVE, FRAMED_BARS]);
+        assert_eq!(
+            want.iter()
+                .map(|(k, _)| k.card.as_str())
+                .collect::<Vec<_>>(),
+            [WAVE, FRAMED_BARS]
+        );
         let t1 = t0 + Duration::from_secs(1);
         clock.observe(MediaPresence::default(), t1);
-        let (want, _) = plan(&cfg, &outs, &clock, false, t1 + cfg.visualizers.silence() + Duration::from_millis(1));
+        let (want, _) = plan(
+            &cfg,
+            &outs,
+            &clock,
+            false,
+            t1 + cfg.visualizers.silence() + Duration::from_millis(1),
+        );
         assert!(want.is_empty());
     }
 
     #[test]
     fn surfaces_are_sized_to_the_card_never_the_output() {
-        let cfg = cfg_with(&[(NOW_PLAYING, Anchor::BottomLeft), (FRAMED_BARS, Anchor::BottomRight), (WAVE, Anchor::Bottom), (CALENDAR, Anchor::TopRight)]);
+        let cfg = cfg_with(&[
+            (NOW_PLAYING, Anchor::BottomLeft),
+            (FRAMED_BARS, Anchor::BottomRight),
+            (WAVE, Anchor::Bottom),
+            (CALENDAR, Anchor::TopRight),
+        ]);
         let mut clock = MediaClock::default();
-        clock.observe(MediaPresence { active: true, playing: true, audio: false }, Instant::now());
-        let (want, _) = plan(&cfg, &[out("DP-1", 2560, 1440)], &clock, false, Instant::now());
+        clock.observe(
+            MediaPresence {
+                active: true,
+                playing: true,
+                audio: false,
+            },
+            Instant::now(),
+        );
+        let (want, _) = plan(
+            &cfg,
+            &[out("DP-1", 2560, 1440)],
+            &clock,
+            false,
+            Instant::now(),
+        );
         for (k, _) in &want {
             let (w, h) = (k.rect.2, k.rect.3);
-            assert!(w as i64 * h as i64 <= 2560 * 1440 / 8, "{} is {w}×{h}", k.card);
-            assert!(k.rect.0 >= -(SHADOW_PAD_PX as i32) && k.rect.1 >= 0, "{k:?}");
+            assert!(
+                w as i64 * h as i64 <= 2560 * 1440 / 8,
+                "{} is {w}×{h}",
+                k.card
+            );
+            assert!(
+                k.rect.0 >= -(SHADOW_PAD_PX as i32) && k.rect.1 >= 0,
+                "{k:?}"
+            );
         }
         let wave = want.iter().find(|(k, _)| k.card == WAVE).unwrap();
         assert_eq!(wave.0.rect.2, 2560, "the wave spans the output");
         assert_eq!(wave.0.rect.1 + wave.0.rect.3, 1440, "on the bottom edge");
         // Below a top bar: the calendar keeps clear of it.
         let cal = want.iter().find(|(k, _)| k.card == CALENDAR).unwrap();
-        let zone = layout::exclusive_zone(&Metrics::of(&cfg, 1.0));
-        assert!(cal.0.rect.1 as f32 + SHADOW_PAD_PX >= zone, "{:?}", cal.0.rect);
+        let zone = crate::bar::layout::exclusive_zone(&Metrics::of(&cfg, 1.0));
+        assert!(
+            cal.0.rect.1 as f32 + SHADOW_PAD_PX >= zone,
+            "{:?}",
+            cal.0.rect
+        );
     }
 
     #[test]
     fn side_bar_keeps_cards_beside_it() {
         let mut cfg = cfg_with(&[(CALENDAR, Anchor::TopLeft)]);
-        cfg.bar.position = mandara_config::BarPosition::Left;
+        cfg.bar_mut().position = mandara_config::BarPosition::Left;
         let area = usable_area(&cfg, "DP-1", (2560.0, 1440.0));
-        assert_eq!(f32::from(area.origin.x), cfg.bar.vertical_width());
-        let (want, _) = plan(&cfg, &[out("DP-1", 2560, 1440)], &MediaClock::default(), false, Instant::now());
-        assert!(want[0].0.rect.0 as f32 + SHADOW_PAD_PX > cfg.bar.vertical_width());
+        assert_eq!(f32::from(area.origin.x), cfg.bar().vertical_width());
+        let (want, _) = plan(
+            &cfg,
+            &[out("DP-1", 2560, 1440)],
+            &MediaClock::default(),
+            false,
+            Instant::now(),
+        );
+        assert!(want[0].0.rect.0 as f32 + SHADOW_PAD_PX > cfg.bar().vertical_width());
     }
 
     #[test]
     fn plan_ignores_zero_sized_outputs_and_reconcile_tracks_display_ids() {
         let cfg = cfg_with(&[(CALENDAR, Anchor::TopRight)]);
-        let (want, _) = plan(&cfg, &[out("HDMI-A-1", 0, 1080), out("HDMI-A-2", 2560, 0), out("DP-1", 1920, 1080)], &MediaClock::default(), false, Instant::now());
+        let (want, _) = plan(
+            &cfg,
+            &[
+                out("HDMI-A-1", 0, 1080),
+                out("HDMI-A-2", 2560, 0),
+                out("DP-1", 1920, 1080),
+            ],
+            &MediaClock::default(),
+            false,
+            Instant::now(),
+        );
         assert_eq!(want.len(), 1);
         assert_eq!(want[0].0.output, "DP-1");
 
@@ -645,17 +952,36 @@ mod tests {
         let d1 = Some(gpui::DisplayId::new(1));
         let d2 = Some(gpui::DisplayId::new(2));
         assert!(should_keep_open_surface(true, key, d1, d1, &want));
-        assert!(!should_keep_open_surface(true, key, d1, d2, &want), "recreated wl_output replaces card surface");
+        assert!(
+            !should_keep_open_surface(true, key, d1, d2, &want),
+            "recreated wl_output replaces card surface"
+        );
         assert!(!should_keep_open_surface(false, key, d1, d1, &want));
         assert!(!should_keep_open_surface(true, key, d1, d1, &[]));
 
         let empty_cfg = ShellConfig::default();
-        assert!(!should_reconcile_on_outputs(&empty_cfg.desktop.widgets, false, 0));
-        assert!(should_reconcile_on_outputs(&empty_cfg.desktop.widgets, false, 1));
+        assert!(!should_reconcile_on_outputs(
+            &empty_cfg.desktop.widgets,
+            false,
+            0
+        ));
+        assert!(should_reconcile_on_outputs(
+            &empty_cfg.desktop.widgets,
+            false,
+            1
+        ));
         assert!(should_reconcile_on_outputs(&cfg.desktop.widgets, false, 0));
         let mut hidden_cfg = cfg.clone();
         hidden_cfg.desktop.widgets.hidden = true;
-        assert!(!should_reconcile_on_outputs(&hidden_cfg.desktop.widgets, false, 0));
-        assert!(should_reconcile_on_outputs(&hidden_cfg.desktop.widgets, true, 0));
+        assert!(!should_reconcile_on_outputs(
+            &hidden_cfg.desktop.widgets,
+            false,
+            0
+        ));
+        assert!(should_reconcile_on_outputs(
+            &hidden_cfg.desktop.widgets,
+            true,
+            0
+        ));
     }
 }

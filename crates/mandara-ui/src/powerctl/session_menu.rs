@@ -16,11 +16,16 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, ClickEvent, Context, DispatchPhase, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window, canvas, div, prelude::FluentBuilder as _, px,
+    App, ClickEvent, Context, DispatchPhase, Entity, FocusHandle, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 use mandara_config::ShellConfig;
-use mandara_config::power::{HookEvent, SessionEntry, SessionEntryKind, SessionMenuConfig, SessionMenuPosition, SessionMenuStyle, SuspendMode};
+use mandara_config::power::{
+    HookEvent, SessionEntry, SessionEntryKind, SessionMenuConfig, SessionMenuPosition,
+    SessionMenuStyle, SuspendMode,
+};
 
 use super::session_cards::{self, CardsGrid, Nav};
 use mandara_config::workflow::{LauncherEdge, LauncherPosition};
@@ -33,14 +38,14 @@ use serde_json::json;
 
 use crate::bar::layout::Metrics;
 use crate::components::surfaces::{CardSurface as _, Fill, Surface as _};
-use crate::style::ClipRounded as _;
 use crate::first_frame::{self, FirstFrame, Settle};
-use crate::launcher_place::{self, Join, Placement, Rect};
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::any_icon;
 use crate::kit::text;
+use crate::launcher_place::{self, Join, Placement, Rect};
 use crate::shell::frame_color;
 use crate::state::{ShellState, config, shell};
+use crate::style::ClipRounded as _;
 
 /// Owner id of the session commands.
 const OWNER: &str = "session";
@@ -162,7 +167,9 @@ pub fn entry_label(e: &SessionEntry) -> String {
         return mandara_i18n::tr(e.label.trim());
     }
     match e.kind {
-        SessionEntryKind::BootEntry if !e.boot_entry.is_empty() => tf("Restart into {entry}", &[("entry", &e.boot_entry)]),
+        SessionEntryKind::BootEntry if !e.boot_entry.is_empty() => {
+            tf("Restart into {entry}", &[("entry", &e.boot_entry)])
+        }
         SessionEntryKind::Custom if !e.command.is_empty() => e.command.clone(),
         kind => t(kind_label(kind)).to_string(),
     }
@@ -170,14 +177,21 @@ pub fn entry_label(e: &SessionEntry) -> String {
 
 /// The icon shown for an entry (a bundled name).
 pub fn entry_icon(e: &SessionEntry) -> String {
-    if e.icon.trim().is_empty() { kind_icon(e.kind).to_string() } else { e.icon.trim().to_string() }
+    if e.icon.trim().is_empty() {
+        kind_icon(e.kind).to_string()
+    } else {
+        e.icon.trim().to_string()
+    }
 }
 
 /// Before-hook of an entry, if it ends the session.
 fn before_hook(kind: SessionEntryKind) -> Option<HookEvent> {
     match kind {
         SessionEntryKind::Logout => Some(HookEvent::BeforeLogout),
-        SessionEntryKind::Reboot | SessionEntryKind::SoftReboot | SessionEntryKind::Firmware | SessionEntryKind::BootEntry => Some(HookEvent::BeforeReboot),
+        SessionEntryKind::Reboot
+        | SessionEntryKind::SoftReboot
+        | SessionEntryKind::Firmware
+        | SessionEntryKind::BootEntry => Some(HookEvent::BeforeReboot),
         SessionEntryKind::Shutdown => Some(HookEvent::BeforeShutdown),
         _ => None,
     }
@@ -216,7 +230,13 @@ pub fn run(entry: &SessionEntry, cfg: &ShellConfig, cx: &mut App) -> Result<(), 
             let result = match entry.kind {
                 // logind tells every locker, Mandara's included; when it
                 // can't be reached, Mandara's own lock screen locks anyway.
-                SessionEntryKind::Lock => SessionAction::Lock.run().or_else(|e| if own_lock_screen { crate::lock::lock_now().map(|_| ()) } else { Err(e) }),
+                SessionEntryKind::Lock => SessionAction::Lock.run().or_else(|e| {
+                    if own_lock_screen {
+                        crate::lock::lock_now().map(|_| ())
+                    } else {
+                        Err(e)
+                    }
+                }),
                 SessionEntryKind::Logout => SessionAction::Logout.run(),
                 SessionEntryKind::Suspend => sleep::sleep(suspend_mode),
                 SessionEntryKind::Hibernate => sleep::sleep(SuspendMode::Hibernate),
@@ -247,20 +267,37 @@ pub fn run(entry: &SessionEntry, cfg: &ShellConfig, cx: &mut App) -> Result<(), 
 /// Tells the user that a session action didn't happen, and why.
 fn failed(label: &str, icon: &str, error: String, cx: &mut App) {
     let summary = tf("{action} didn't work", &[("action", &label)]);
-    crate::plugins::notifications::send(cx, mandara_services::NotificationCommand::Post { app: t("Session").into(), icon: icon.into(), summary, body: error });
+    crate::plugins::notifications::send(
+        cx,
+        mandara_services::NotificationCommand::Post {
+            app: t("Session").into(),
+            icon: icon.into(),
+            summary,
+            body: error,
+        },
+    );
 }
 
 /// Visible entries and the index selected on opening.
 fn visible(menu: &SessionMenuConfig) -> (Vec<SessionEntry>, usize) {
     let entries: Vec<SessionEntry> = menu.visible().cloned().collect();
-    let entries = if entries.is_empty() { vec![SessionEntry::new(SessionEntryKind::Lock, true)] } else { entries };
-    let selected = entries.iter().position(|e| e.kind.id() == menu.default_action).unwrap_or(0);
+    let entries = if entries.is_empty() {
+        vec![SessionEntry::new(SessionEntryKind::Lock, true)]
+    } else {
+        entries
+    };
+    let selected = entries
+        .iter()
+        .position(|e| e.kind.id() == menu.default_action)
+        .unwrap_or(0);
     (entries, selected)
 }
 
 /// Grid columns for `count` entries (never more than entries).
 fn grid_columns(menu: &SessionMenuConfig, count: usize) -> usize {
-    usize::from(menu.grid_columns).clamp(1, GRID_COLUMNS_MAX).min(count.max(1))
+    usize::from(menu.grid_columns)
+        .clamp(1, GRID_COLUMNS_MAX)
+        .min(count.max(1))
 }
 
 /// Where the dock style opens.
@@ -279,10 +316,24 @@ enum DockPlace {
 /// `position`, with the bar `bar` (shown on this output when `bar_here`),
 /// the sidebar on the right when `sidebar_right` and a bottom dock keeping
 /// `dock_clearance` free.
-fn dock_place(position: SessionMenuPosition, sidebar_right: bool, bar: Metrics, bar_here: bool, dock_clearance: Option<f32>, screen: (f32, f32), size: (f32, f32)) -> DockPlace {
+fn dock_place(
+    position: SessionMenuPosition,
+    sidebar_right: bool,
+    bar: Metrics,
+    bar_here: bool,
+    dock_clearance: Option<f32>,
+    screen: (f32, f32),
+    size: (f32, f32),
+    edge_depths: (f32, f32),
+    side_depths: (f32, f32),
+) -> DockPlace {
     let at = match position {
         // The edge opposite the sidebar.
-        SessionMenuPosition::Side => return DockPlace::Side { on_left: sidebar_right },
+        SessionMenuPosition::Side => {
+            return DockPlace::Side {
+                on_left: sidebar_right,
+            };
+        }
         SessionMenuPosition::Left => return DockPlace::Side { on_left: true },
         SessionMenuPosition::Right => return DockPlace::Side { on_left: false },
         SessionMenuPosition::Top => LauncherPosition::TopCenter,
@@ -299,6 +350,10 @@ fn dock_place(position: SessionMenuPosition, sidebar_right: bool, bar: Metrics, 
         dock_clearance,
         button: None,
         animation: mandara_config::surfaces::PanelAnimation::Slide,
+        edge_depths,
+        // Top/Bottom hang through the shared launcher placer, so they need
+        // the same output-scoped side clearance as launchers do.
+        side_depths,
     }))
 }
 
@@ -311,19 +366,31 @@ fn hang_frame(rect: Rect, edge: LauncherEdge, p: f32) -> (Rect, f32) {
     let content = rect.y + rect.h * (p - 1.0) * if edge == LauncherEdge::Top { 1.0 } else { -1.0 };
     match edge {
         LauncherEdge::Top => (Rect::new(rect.x, rect.y, rect.w, visible), content),
-        LauncherEdge::Bottom => (Rect::new(rect.x, rect.bottom() - visible, rect.w, visible), content),
+        LauncherEdge::Bottom => (
+            Rect::new(rect.x, rect.bottom() - visible, rect.w, visible),
+            content,
+        ),
     }
 }
 
 /// Uses the connector selected when the overlay opened before a size fallback.
 fn bar_shows_here(output: Option<&str>, vp: (f32, f32), cx: &App) -> bool {
-    let outputs = cx.try_global::<crate::overlays::Outputs>().map(|o| o.0.as_slice()).unwrap_or_default();
+    let outputs = cx
+        .try_global::<crate::overlays::Outputs>()
+        .map(|o| o.0.as_slice())
+        .unwrap_or_default();
     let cfg = config(cx).read(cx).snapshot();
     bar_on_target(&cfg, outputs, output, vp)
 }
 
-fn bar_on_target(cfg: &mandara_config::ShellConfig, outputs: &[mandara_core::OutputGeometry], output: Option<&str>, vp: (f32, f32)) -> bool {
-    let target = output.and_then(|name| outputs.iter().find(|o| o.name == name))
+fn bar_on_target(
+    cfg: &mandara_config::ShellConfig,
+    outputs: &[mandara_core::OutputGeometry],
+    output: Option<&str>,
+    vp: (f32, f32),
+) -> bool {
+    let target = output
+        .and_then(|name| outputs.iter().find(|o| o.name == name))
         .or_else(|| outputs.iter().find(|o| crate::overlays::is_output(vp, o)));
     target.is_none_or(|o| cfg.bar_on_output(&o.name))
 }
@@ -334,7 +401,11 @@ fn bar_on_target(cfg: &mandara_config::ShellConfig, outputs: &[mandara_core::Out
 fn edge_attached(on_left: bool, x: f32, w: f32, screen_w: f32) -> (f32, f32) {
     if on_left {
         let edge = -2.0;
-        if x > edge { (edge, w + x - edge) } else { (x, w) }
+        if x > edge {
+            (edge, w + x - edge)
+        } else {
+            (x, w)
+        }
     } else {
         let edge = screen_w + 2.0;
         (x, w.max(edge - x))
@@ -346,11 +417,24 @@ fn edge_attached(on_left: bool, x: f32, w: f32, screen_w: f32) -> (f32, f32) {
 fn free_area(cfg: &ShellConfig, bar_here: bool, screen: (f32, f32)) -> Rect {
     use mandara_config::BarPosition;
     let m = Metrics::of(cfg, crate::style::radius_scale());
-    let band = if bar_here { crate::bar::layout::exclusive_zone(&m) } else { 0.0 };
+    let band = if bar_here {
+        crate::bar::layout::exclusive_zone(&m)
+    } else {
+        0.0
+    };
     let edge = |at: BarPosition| if m.position == at { band } else { 0.0 };
-    let (top, left, right) = (edge(BarPosition::Top), edge(BarPosition::Left), edge(BarPosition::Right));
+    let (top, left, right) = (
+        edge(BarPosition::Top),
+        edge(BarPosition::Left),
+        edge(BarPosition::Right),
+    );
     let bottom = edge(BarPosition::Bottom).max(cfg.dock_bottom_clearance().unwrap_or(0.0));
-    Rect::new(left, top, (screen.0 - left - right).max(1.0), (screen.1 - top - bottom).max(1.0))
+    Rect::new(
+        left,
+        top,
+        (screen.0 - left - right).max(1.0),
+        (screen.1 - top - bottom).max(1.0),
+    )
 }
 
 /// The number-key hint `inset` into an entry's top trailing corner (top
@@ -382,7 +466,11 @@ const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 /// button is held on it, so that alone never ends the hold (a mouse that
 /// moved a pixel used to give up); moving onto another entry or letting go
 /// anywhere does.
-fn wire(el: gpui::Stateful<gpui::Div>, i: usize, cx: &mut Context<SessionView>) -> gpui::Stateful<gpui::Div> {
+fn wire(
+    el: gpui::Stateful<gpui::Div>,
+    i: usize,
+    cx: &mut Context<SessionView>,
+) -> gpui::Stateful<gpui::Div> {
     el.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
         let held = this.holding.map(|(h, _)| h);
         if *hovered {
@@ -396,23 +484,32 @@ fn wire(el: gpui::Stateful<gpui::Div>, i: usize, cx: &mut Context<SessionView>) 
             this.release(cx);
         }
     }))
-    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
-        if this.pressed.is_some() && !this.touch_hold {
+    .on_mouse_up_out(
+        MouseButton::Left,
+        cx.listener(|this, _, _, cx| {
+            if this.pressed.is_some() && !this.touch_hold {
+                this.pressed = None;
+                this.release(cx);
+            }
+        }),
+    )
+    .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |this, _, _, cx| {
+            this.pressed = Some(i);
+            if this.needs_hold(i, cx) {
+                this.activate(i, cx);
+            }
+            cx.notify();
+        }),
+    )
+    .on_mouse_up(
+        MouseButton::Left,
+        cx.listener(move |this, _, _, cx| {
             this.pressed = None;
             this.release(cx);
-        }
-    }))
-    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-        this.pressed = Some(i);
-        if this.needs_hold(i, cx) {
-            this.activate(i, cx);
-        }
-        cx.notify();
-    }))
-    .on_mouse_up(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-        this.pressed = None;
-        this.release(cx);
-    }))
+        }),
+    )
     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
         this.pressed = None;
         if !this.needs_hold(i, cx) {
@@ -462,7 +559,12 @@ pub struct SessionView {
 impl SessionView {
     /// A menu on a surface opened for an output of logical size `expected`
     /// ([`crate::outputs::overlay_target`]).
-    pub fn new(expected: (f32, f32), output: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        expected: (f32, f32),
+        output: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let shell = shell(cx);
         cx.observe(&shell, |this: &mut Self, shell, cx| {
             this.closing = !shell.read(cx).session_open;
@@ -483,7 +585,9 @@ impl SessionView {
             this.deactivate_task = Some(cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(DEACTIVATE_SETTLE).await;
                 let _ = this.update_in(cx, |this, window, cx| {
-                    if !window.is_window_active() && crate::dismiss::focus_loss_dismisses(this.last_press, Instant::now()) {
+                    if !window.is_window_active()
+                        && crate::dismiss::focus_loss_dismisses(this.last_press, Instant::now())
+                    {
                         this.close(cx);
                     }
                 });
@@ -492,19 +596,41 @@ impl SessionView {
         .detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        first_frame::guard("session menu", window, cx, |this| this.first.drawn(), |this, cx| this.close(cx));
+        first_frame::guard(
+            "session menu",
+            window,
+            cx,
+            |this| this.first.drawn(),
+            |this, cx| this.close(cx),
+        );
         let (entries, selected) = visible(&config(cx).read(cx).get().session_menu);
-        let rest = if config(cx).read(cx).get().session_menu.style == SessionMenuStyle::Cards { CARD_RADIUS_REST_PX } else { RADIUS_REST_PX };
+        let rest = if config(cx).read(cx).get().session_menu.style == SessionMenuStyle::Cards {
+            CARD_RADIUS_REST_PX
+        } else {
+            RADIUS_REST_PX
+        };
         Self {
             last_press: None,
             deactivate_task: None,
             shell,
             focus,
-            radii: entries.iter().map(|_| SpringValue::new(rest, RADIUS_SPRING)).collect(),
-            appear: entries.iter().map(|_| SpringValue::new(0.0, CARD_SPRING)).collect(),
+            radii: entries
+                .iter()
+                .map(|_| SpringValue::new(rest, RADIUS_SPRING))
+                .collect(),
+            appear: entries
+                .iter()
+                .map(|_| SpringValue::new(0.0, CARD_SPRING))
+                .collect(),
             shown_at: None,
-            labels: entries.iter().map(|e| SharedString::from(entry_label(e))).collect(),
-            icons: entries.iter().map(|e| SharedString::from(entry_icon(e))).collect(),
+            labels: entries
+                .iter()
+                .map(|e| SharedString::from(entry_label(e)))
+                .collect(),
+            icons: entries
+                .iter()
+                .map(|e| SharedString::from(entry_icon(e)))
+                .collect(),
             entries,
             selected,
             pressed: None,
@@ -529,7 +655,8 @@ impl SessionView {
     }
 
     fn needs_hold(&self, i: usize, cx: &App) -> bool {
-        config(cx).read(cx).get().session_menu.hold_to_confirm && self.entries.get(i).is_some_and(|e| e.kind.is_destructive())
+        config(cx).read(cx).get().session_menu.hold_to_confirm
+            && self.entries.get(i).is_some_and(|e| e.kind.is_destructive())
     }
 
     /// Activates entry `i` (click, Enter, number key): runs it, or starts
@@ -551,7 +678,9 @@ impl SessionView {
 
     fn fire(&mut self, i: usize, cx: &mut Context<Self>) {
         self.holding = None;
-        let Some(entry) = self.entries.get(i).cloned() else { return };
+        let Some(entry) = self.entries.get(i).cloned() else {
+            return;
+        };
         let cfg = config(cx).read(cx).snapshot();
         match run(&entry, &cfg, cx) {
             Ok(()) => self.close(cx),
@@ -584,18 +713,28 @@ impl SessionView {
     /// claims the touch and holds it until the finger lifts or slides off
     /// (a tap on any other entry stays a tap, which clicks it). Returns
     /// whether the touch was claimed.
-    fn touch(&mut self, e: &TouchDragEvent, grid: &CardsGrid, rtl: bool, cx: &mut Context<Self>) -> bool {
+    fn touch(
+        &mut self,
+        e: &TouchDragEvent,
+        grid: &CardsGrid,
+        rtl: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let at = |p: gpui::Point<gpui::Pixels>| grid.hit(f32::from(p.x), f32::from(p.y), rtl);
         match e.phase {
             TouchPhase::Started => {
-                let Some(i) = at(e.start_position).filter(|&i| self.needs_hold(i, cx)) else { return false };
+                let Some(i) = at(e.start_position).filter(|&i| self.needs_hold(i, cx)) else {
+                    return false;
+                };
                 self.last_press = Some(Instant::now());
                 self.pressed = Some(i);
                 self.touch_hold = true;
                 self.activate(i, cx);
                 true
             }
-            TouchPhase::Moved if self.touch_hold && at(e.position) != self.holding.map(|(i, _)| i) => {
+            TouchPhase::Moved
+                if self.touch_hold && at(e.position) != self.holding.map(|(i, _)| i) =>
+            {
                 self.pressed = None;
                 self.release(cx);
                 true
@@ -612,7 +751,9 @@ impl SessionView {
     /// Hold progress 0–1 of entry `i`.
     fn hold_progress(&self, i: usize, hold: Duration) -> f32 {
         match self.holding {
-            Some((h, since)) if h == i => (since.elapsed().as_secs_f32() / hold.as_secs_f32().max(f32::EPSILON)).min(HOLD_DONE),
+            Some((h, since)) if h == i => (since.elapsed().as_secs_f32()
+                / hold.as_secs_f32().max(f32::EPSILON))
+            .min(HOLD_DONE),
             _ => 0.0,
         }
     }
@@ -624,9 +765,15 @@ impl Render for SessionView {
         match self.first.settle((sw, sh)) {
             Settle::Waiting if !self.closing => {
                 window.request_animation_frame();
-                return div().id("session-root").size_full().track_focus(&self.focus).into_any_element();
+                return div()
+                    .id("session-root")
+                    .size_full()
+                    .track_focus(&self.focus)
+                    .into_any_element();
             }
-            Settle::First { .. } => self.bar_here = bar_shows_here(self.output.as_deref(), (sw, sh), cx),
+            Settle::First { .. } => {
+                self.bar_here = bar_shows_here(self.output.as_deref(), (sw, sh), cx)
+            }
             _ => {}
         }
         let palette = mandara_core::frame_palette(window, cx);
@@ -638,17 +785,31 @@ impl Render for SessionView {
         let cards = menu.style == SessionMenuStyle::Cards;
 
         // Springs.
-        self.slide.set_config(if self.closing { SpringConfig::critical(CLOSE_STIFFNESS) } else { OPEN_SPRING });
+        self.slide.set_config(if self.closing {
+            SpringConfig::critical(CLOSE_STIFFNESS)
+        } else {
+            OPEN_SPRING
+        });
         self.slide.set_target(if self.closing { 0.0 } else { 1.0 });
-        let (pressed_r, rest_r, focused_r) = if cards { (CARD_RADIUS_PRESSED_PX, CARD_RADIUS_REST_PX, CARD_RADIUS_FOCUSED_PX) } else { (RADIUS_PRESSED_PX, RADIUS_REST_PX, RADIUS_FOCUSED_PX) };
+        let (pressed_r, rest_r, focused_r) = if cards {
+            (
+                CARD_RADIUS_PRESSED_PX,
+                CARD_RADIUS_REST_PX,
+                CARD_RADIUS_FOCUSED_PX,
+            )
+        } else {
+            (RADIUS_PRESSED_PX, RADIUS_REST_PX, RADIUS_FOCUSED_PX)
+        };
         for (i, r) in self.radii.iter_mut().enumerate() {
-            r.set_target(if self.pressed == Some(i) || self.holding.is_some_and(|(h, _)| h == i) {
-                pressed_r
-            } else if self.selected == i {
-                focused_r
-            } else {
-                rest_r
-            });
+            r.set_target(
+                if self.pressed == Some(i) || self.holding.is_some_and(|(h, _)| h == i) {
+                    pressed_r
+                } else if self.selected == i {
+                    focused_r
+                } else {
+                    rest_r
+                },
+            );
         }
         let now = Instant::now();
         let dt = self.clock.tick(now);
@@ -660,13 +821,16 @@ impl Render for SessionView {
             // One after another from the first frame drawn; all at once
             // with reduced motion, and together on the way out.
             let shown = *self.shown_at.get_or_insert(now);
-            let since = now.saturating_duration_since(shown).as_secs_f32() * mandara_core::spring::time_scale();
+            let since = now.saturating_duration_since(shown).as_secs_f32()
+                * mandara_core::spring::time_scale();
             let reduce = mandara_core::spring::motion_profile().reduce;
             for (i, a) in self.appear.iter_mut().enumerate() {
                 if self.closing {
                     a.set_config(SpringConfig::critical(CLOSE_STIFFNESS));
                     a.set_target(0.0);
-                } else if since >= session_cards::entrance_delay(i, CARD_STAGGER_S, CARD_STAGGER_MAX_S, reduce) {
+                } else if since
+                    >= session_cards::entrance_delay(i, CARD_STAGGER_S, CARD_STAGGER_MAX_S, reduce)
+                {
                     a.set_config(CARD_SPRING);
                     a.set_target(1.0);
                 } else {
@@ -701,13 +865,26 @@ impl Render for SessionView {
             let focused = this.selected == i;
             let destructive = entry.kind.is_destructive();
             let (bg, fg) = if focused {
-                if destructive { (palette.urgent_coral, palette.urgent_coral.best_on(Color::hex("#ffffff"), Color::hex("#1a0d0b"))) } else { (palette.primary, palette.on_primary) }
+                if destructive {
+                    (
+                        palette.urgent_coral,
+                        palette
+                            .urgent_coral
+                            .best_on(Color::hex("#ffffff"), Color::hex("#1a0d0b")),
+                    )
+                } else {
+                    (palette.primary, palette.on_primary)
+                }
             } else {
                 (palette.surface_container_high, palette.on_surface)
             };
             let progress = this.hold_progress(i, hold);
             let side = if grid { TILE_PX } else { BTN_PX };
-            let radius = this.radii.get(i).map(|r| r.value()).unwrap_or(RADIUS_REST_PX);
+            let radius = this
+                .radii
+                .get(i)
+                .map(|r| r.value())
+                .unwrap_or(RADIUS_REST_PX);
             div()
                 .id(("session-entry", i))
                 .relative()
@@ -724,36 +901,92 @@ impl Render for SessionView {
                 .cursor_pointer()
                 // Hold-to-confirm: a tide rising from the bottom.
                 .when(progress > 0.0, |el| {
-                    el.child(div().absolute().left_0().bottom_0().w_full().h(px(side * progress)).bg(fg.with_alpha(HOLD_FILL_ALPHA).hsla()))
+                    el.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .bottom_0()
+                            .w_full()
+                            .h(px(side * progress))
+                            .bg(fg.with_alpha(HOLD_FILL_ALPHA).hsla()),
+                    )
                 })
-                .child(any_icon(&this.icons[i], if grid { TILE_ICON_PX } else { DOCK_ICON_PX }, fg))
+                .child(any_icon(
+                    &this.icons[i],
+                    if grid { TILE_ICON_PX } else { DOCK_ICON_PX },
+                    fg,
+                ))
                 .when(grid, |el| {
-                    el.child(div().px(px(BADGE_INSET_PX)).text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(fg.hsla()).truncate().max_w(px(side - 2.0 * BADGE_INSET_PX)).child(this.labels[i].clone()))
+                    el.child(
+                        div()
+                            .px(px(BADGE_INSET_PX))
+                            .text_size(px(text::BODY_S))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(fg.hsla())
+                            .truncate()
+                            .max_w(px(side - 2.0 * BADGE_INSET_PX))
+                            .child(this.labels[i].clone()),
+                    )
                 })
-                .when(shortcuts && i < 9, |el| el.child(badge(i, fg, BADGE_INSET_PX, false)))
+                .when(shortcuts && i < 9, |el| {
+                    el.child(badge(i, fg, BADGE_INSET_PX, false))
+                })
         };
-        let buttons: Vec<_> = if cards { Vec::new() } else { self.entries.iter().enumerate().map(|(i, e)| wire(button(i, e, self), i, cx).into_any_element()).collect() };
+        let buttons: Vec<_> = if cards {
+            Vec::new()
+        } else {
+            self.entries
+                .iter()
+                .enumerate()
+                .map(|(i, e)| wire(button(i, e, self), i, cx).into_any_element())
+                .collect()
+        };
         let label = self.labels.get(self.selected).cloned().unwrap_or_default();
         let hint: SharedString = match (&self.error, self.holding) {
             (Some(e), _) => e.clone().into(),
             (None, Some(_)) => t("Keep holding to confirm").into(),
-            (None, None) if self.needs_hold(self.selected, cx) => tf("{action} — press and hold", &[("action", &label)]).into(),
+            (None, None) if self.needs_hold(self.selected, cx) => {
+                tf("{action} — press and hold", &[("action", &label)]).into()
+            }
             _ => label,
         };
         let rtl = crate::bidi::rtl();
-        let cards_grid = cards.then(|| CardsGrid::within(menu.cards_layout, n, free_area(&cfg, self.bar_here, (sw, sh))));
+        let cards_grid = cards.then(|| {
+            CardsGrid::within(
+                menu.cards_layout,
+                n,
+                free_area(&cfg, self.bar_here, (sw, sh)),
+            )
+        });
 
         // The dock's place (the grid always opens in the middle).
         let dock_w = BTN_PX + DOCK_PAD_PX * 2.0;
         let dock_h = n as f32 * (BTN_PX + DOCK_GAP_PX) - DOCK_GAP_PX + DOCK_PAD_PX * 2.0;
-        let place = dock_place(menu.position, cfg.sidebar_on_right(), Metrics::of(&cfg, crate::style::radius_scale()), self.bar_here, cfg.dock_bottom_clearance(), (sw, sh), (dock_w, dock_h));
+        let scale = crate::style::radius_scale();
+        let place = dock_place(
+            menu.position,
+            cfg.sidebar_on_right(),
+            Metrics::of(&cfg, scale),
+            self.bar_here,
+            cfg.dock_bottom_clearance(),
+            (sw, sh),
+            (dock_w, dock_h),
+            launcher_place::edge_depths_for(&cfg, self.output.as_deref(), scale),
+            launcher_place::side_depths_for(&cfg, self.output.as_deref(), scale),
+        );
         // Hanging from the bar, the scrim leaves the bar bright (it
         // still closes the menu when clicked).
         let keep_bright = match place {
             DockPlace::Hang(pl) if !grid && !cards => pl.keep_bright,
             _ => None,
         };
-        let dim = crate::bar::scrim::element((sw, sh), &Metrics::of(&cfg, crate::style::radius_scale()), keep_bright, gpui::black().opacity(SCRIM_ALPHA * p.min(1.0)), window.scale_factor());
+        let dim = crate::bar::scrim::element(
+            (sw, sh),
+            &Metrics::of(&cfg, crate::style::radius_scale()),
+            keep_bright,
+            gpui::black().opacity(SCRIM_ALPHA * p.min(1.0)),
+            window.scale_factor(),
+        );
 
         let root = div()
             .id("session-root")
@@ -763,13 +996,19 @@ impl Render for SessionView {
             // Capture phase sees every press, even over the occluding menu.
             // Outside presses land on the scrim below (the menu, its label
             // pill and flares occlude it; see `crate::dismiss`).
-            .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, _| this.last_press = Some(Instant::now())))
+            .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, _| {
+                this.last_press = Some(Instant::now())
+            }))
             .font_family(f.ui.clone())
             .font_weight(crate::style::body_weight())
             .text_color(palette.on_surface.hsla())
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
                 let n = this.entries.len().max(1);
-                let cols = if grid { grid_columns(&config(cx).read(cx).get().session_menu, n) } else { 1 };
+                let cols = if grid {
+                    grid_columns(&config(cx).read(cx).get().session_menu, n)
+                } else {
+                    1
+                };
                 let key = e.keystroke.key.as_str();
                 // Cards: the arrows move the way they point over the
                 // rows (or columns) as laid out, in either reading direction.
@@ -788,7 +1027,12 @@ impl Render for SessionView {
                     "left" | "h" => this.selected = (this.selected + n - 1) % n,
                     "enter" | "space" if !e.is_held => this.activate(this.selected, cx),
                     digit if digit.len() == 1 && !e.is_held => {
-                        if let Some(d) = digit.chars().next().and_then(|c| c.to_digit(10)).filter(|d| *d >= 1) {
+                        if let Some(d) = digit
+                            .chars()
+                            .next()
+                            .and_then(|c| c.to_digit(10))
+                            .filter(|d| *d >= 1)
+                        {
                             this.activate(d as usize - 1, cx);
                         }
                     }
@@ -805,8 +1049,14 @@ impl Render for SessionView {
                     .left_0()
                     .size_full()
                     .child(dim)
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close(cx)))
-                    .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.close(cx))),
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.close(cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, _, _, cx| this.close(cx)),
+                    ),
             );
 
         if let Some(g) = cards_grid {
@@ -817,25 +1067,36 @@ impl Render for SessionView {
             let mut root = root.child(
                 // A finger on an entry that needs holding claims the touch
                 // (taps on the others click them as usual).
-                canvas(|_, _, _| {}, move |_, _, window, _| {
-                    // A held mouse button that slides off its card lets go.
-                    let slid = view.clone();
-                    window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
-                        if phase == DispatchPhase::Bubble && e.pressed_button == Some(MouseButton::Left) {
-                            let at = g.hit(f32::from(e.position.x), f32::from(e.position.y), rtl);
-                            let _ = slid.update(cx, |this, cx| this.slid_to(at, cx));
-                        }
-                    });
-                    window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Bubble || (e.phase == TouchPhase::Started && window.default_prevented()) {
-                            return;
-                        }
-                        if view.update(cx, |this, cx| this.touch(e, &g, rtl, cx)).unwrap_or(false) {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    });
-                })
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        // A held mouse button that slides off its card lets go.
+                        let slid = view.clone();
+                        window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Bubble
+                                && e.pressed_button == Some(MouseButton::Left)
+                            {
+                                let at =
+                                    g.hit(f32::from(e.position.x), f32::from(e.position.y), rtl);
+                                let _ = slid.update(cx, |this, cx| this.slid_to(at, cx));
+                            }
+                        });
+                        window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
+                            if phase != DispatchPhase::Bubble
+                                || (e.phase == TouchPhase::Started && window.default_prevented())
+                            {
+                                return;
+                            }
+                            if view
+                                .update(cx, |this, cx| this.touch(e, &g, rtl, cx))
+                                .unwrap_or(false)
+                            {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        });
+                    },
+                )
                 .absolute()
                 .size_full(),
             );
@@ -844,21 +1105,48 @@ impl Render for SessionView {
                 let focused = self.selected == i;
                 let destructive = entry.kind.is_destructive();
                 let (bg, fg) = if focused {
-                    if destructive { (palette.urgent_coral, palette.urgent_coral.best_on(Color::hex("#ffffff"), Color::hex("#1a0d0b"))) } else { (palette.primary, palette.on_primary) }
+                    if destructive {
+                        (
+                            palette.urgent_coral,
+                            palette
+                                .urgent_coral
+                                .best_on(Color::hex("#ffffff"), Color::hex("#1a0d0b")),
+                        )
+                    } else {
+                        (palette.primary, palette.on_primary)
+                    }
                 } else {
                     (frame_color(&palette), palette.on_surface)
                 };
                 // The icon in a tonal plate: the entry's accent at rest.
-                let (plate, tint) = if focused { (fg.with_alpha(CARD_PLATE_ALPHA), fg) } else { (palette.surface_container_high, if destructive { palette.urgent_coral } else { palette.primary }) };
+                let (plate, tint) = if focused {
+                    (fg.with_alpha(CARD_PLATE_ALPHA), fg)
+                } else {
+                    (
+                        palette.surface_container_high,
+                        if destructive {
+                            palette.urgent_coral
+                        } else {
+                            palette.primary
+                        },
+                    )
+                };
                 let a = self.appear.get(i).map_or(1.0, |s| s.value());
                 let radius = self.radii.get(i).map_or(CARD_RADIUS_REST_PX, |s| s.value());
                 // Selected cards rise, pressed ones sink, following the corner morph.
-                let lift = ((radius - CARD_RADIUS_REST_PX) / (CARD_RADIUS_FOCUSED_PX - CARD_RADIUS_REST_PX)).clamp(-1.0, 1.0) * CARD_LIFT_PX;
+                let lift = ((radius - CARD_RADIUS_REST_PX)
+                    / (CARD_RADIUS_FOCUSED_PX - CARD_RADIUS_REST_PX))
+                    .clamp(-1.0, 1.0)
+                    * CARD_LIFT_PX;
                 let y = r.y + (1.0 - a) * CARD_RISE_PX - lift;
                 let progress = self.hold_progress(i, hold);
                 let mut rim = crate::plugins::panel_fx::rim(&palette);
                 if crate::components::CardStyle::Raised != crate::style::card_style() {
-                    rim.extend(crate::plugins::panel_fx::elevation_scaled(&palette, a.clamp(0.0, 1.0), CARD_ELEVATION));
+                    rim.extend(crate::plugins::panel_fx::elevation_scaled(
+                        &palette,
+                        a.clamp(0.0, 1.0),
+                        CARD_ELEVATION,
+                    ));
                 }
                 let corner = crate::style::radius(radius).max(0.0) * fit;
                 let card = div()
@@ -889,10 +1177,28 @@ impl Render for SessionView {
                                 .inset_0()
                                 .surface_corners(corner)
                                 .clip_rounded()
-                                .child(div().absolute().left_0().bottom_0().w_full().h(px(r.h * progress)).bg(fg.with_alpha(HOLD_FILL_ALPHA).hsla())),
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .bottom_0()
+                                        .w_full()
+                                        .h(px(r.h * progress))
+                                        .bg(fg.with_alpha(HOLD_FILL_ALPHA).hsla()),
+                                ),
                         )
                     })
-                    .child(div().size(px(CARD_PLATE_PX * fit)).flex_none().rounded_full().bg(plate.hsla()).flex().items_center().justify_center().child(any_icon(&self.icons[i], CARD_ICON_PX * fit, tint)))
+                    .child(
+                        div()
+                            .size(px(CARD_PLATE_PX * fit))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(plate.hsla())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(any_icon(&self.icons[i], CARD_ICON_PX * fit, tint)),
+                    )
                     .child(
                         div()
                             .max_w(px((r.w - 2.0 * CARD_LABEL_PAD_PX * fit).max(0.0)))
@@ -902,7 +1208,9 @@ impl Render for SessionView {
                             .text_color(fg.hsla())
                             .child(self.labels[i].clone()),
                     )
-                    .when(shortcuts && i < 9, |el| el.child(badge(i, fg, CARD_BADGE_INSET_PX * fit, rtl)));
+                    .when(shortcuts && i < 9, |el| {
+                        el.child(badge(i, fg, CARD_BADGE_INSET_PX * fit, rtl))
+                    });
                 root = root.child(wire(card, i, cx));
             }
             let error = self.error.is_some();
@@ -939,7 +1247,11 @@ impl Render for SessionView {
             let rows = n.div_ceil(cols);
             let inner_w = cols as f32 * TILE_PX + (cols.saturating_sub(1)) as f32 * GRID_GAP_PX;
             let w = inner_w + GRID_PAD_PX * 2.0;
-            let h = rows as f32 * TILE_PX + rows.saturating_sub(1) as f32 * GRID_GAP_PX + GRID_PAD_PX * 2.0 + LABEL_H_PX + GRID_TITLE_GAP_PX;
+            let h = rows as f32 * TILE_PX
+                + rows.saturating_sub(1) as f32 * GRID_GAP_PX
+                + GRID_PAD_PX * 2.0
+                + LABEL_H_PX
+                + GRID_TITLE_GAP_PX;
             let (x, y) = ((sw - w) / 2.0, (sh - h) / 2.0);
             let scale = 0.92 + 0.08 * p.min(1.0);
             return root
@@ -970,7 +1282,19 @@ impl Render for SessionView {
                                 .gap(px(GRID_GAP_PX))
                                 .children(buttons),
                         )
-                        .child(div().h(px(LABEL_H_PX)).flex().items_center().font_weight(FontWeight::MEDIUM).text_color(if self.error.is_some() { palette.urgent_coral.hsla() } else { palette.on_surface.hsla() }).child(hint)),
+                        .child(
+                            div()
+                                .h(px(LABEL_H_PX))
+                                .flex()
+                                .items_center()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if self.error.is_some() {
+                                    palette.urgent_coral.hsla()
+                                } else {
+                                    palette.on_surface.hsla()
+                                })
+                                .child(hint),
+                        ),
                 )
                 .into_any_element();
         }
@@ -986,26 +1310,85 @@ impl Render for SessionView {
                 // The side-panel look (`[sidebar.look]`): flush with flares, or a
                 // floating rounded slab `inset` clear of the edge.
                 let look = &cfg.sidebar.look;
-                let inset = look.inset_with(&cfg.bar);
+                let inset = look.inset_with(cfg.bar());
                 let travel = dock_w + inset;
-                let x = if on_left { travel * p.min(SLIDE_OVERSHOOT) - dock_w - 2.0 } else { sw - travel * p.min(SLIDE_OVERSHOOT) };
-                let floats = look.floats_with(&cfg.bar);
-                let (radius, flare) = (crate::style::side_panel_radius(look), if floats { 0.0 } else { crate::style::flare_radius(&cfg.bar) });
-                let fill = fill.opacity(mandara_config::surfaces::ranges::OPACITY.clamp(look.opacity, 1.0));
+                let x = if on_left {
+                    travel * p.min(SLIDE_OVERSHOOT) - dock_w - 2.0
+                } else {
+                    sw - travel * p.min(SLIDE_OVERSHOOT)
+                };
+                let floats = look.floats_with(cfg.bar());
+                let (radius, flare) = (
+                    crate::style::side_panel_radius(look),
+                    if floats {
+                        0.0
+                    } else {
+                        crate::style::flare_radius(cfg.bar())
+                    },
+                );
+                let fill = fill
+                    .opacity(mandara_config::surfaces::ranges::OPACITY.clamp(look.opacity, 1.0));
                 let y = (sh - dock_h) / 2.0;
                 // A flush drawer stretches through the overshoot instead of leaving the edge.
-                let (drawer_x, drawer_w) = if floats { (x, dock_w + 2.0) } else { edge_attached(on_left, x, dock_w + 2.0, sw) };
-                let drawer = if floats {
-                    div().absolute().left(px(x)).top(px(y)).w(px(dock_w + 2.0)).h(px(dock_h)).rounded(px(radius)).bg(fill).into_any_element()
+                let (drawer_x, drawer_w) = if floats {
+                    (x, dock_w + 2.0)
                 } else {
-                    edge_drawer_snapped(if on_left { Edge::Left } else { Edge::Right }, drawer_x, y, drawer_w, dock_h, radius, flare, fill, scale)
+                    edge_attached(on_left, x, dock_w + 2.0, sw)
                 };
-                let column = div().absolute().left(px(x + DOCK_PAD_PX)).top(px(y + DOCK_PAD_PX)).flex().flex_col().gap(px(DOCK_GAP_PX)).opacity(ramp(BUTTONS_FADE)).children(buttons).into_any_element();
-                let label_x = if on_left { x + dock_w + LABEL_GAP_PX } else { x - LABEL_W_PX - LABEL_GAP_PX };
+                let drawer = if floats {
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .w(px(dock_w + 2.0))
+                        .h(px(dock_h))
+                        .rounded(px(radius))
+                        .bg(fill)
+                        .into_any_element()
+                } else {
+                    edge_drawer_snapped(
+                        if on_left { Edge::Left } else { Edge::Right },
+                        drawer_x,
+                        y,
+                        drawer_w,
+                        dock_h,
+                        radius,
+                        flare,
+                        fill,
+                        scale,
+                    )
+                };
+                let column = div()
+                    .absolute()
+                    .left(px(x + DOCK_PAD_PX))
+                    .top(px(y + DOCK_PAD_PX))
+                    .flex()
+                    .flex_col()
+                    .gap(px(DOCK_GAP_PX))
+                    .opacity(ramp(BUTTONS_FADE))
+                    .children(buttons)
+                    .into_any_element();
+                let label_x = if on_left {
+                    x + dock_w + LABEL_GAP_PX
+                } else {
+                    x - LABEL_W_PX - LABEL_GAP_PX
+                };
                 // From the screen side out to the reach (past the side too).
                 let reach = dock_w + DOCK_REACH_PX;
-                let zone = Rect::new(if on_left { -sw } else { sw - reach }, y - DOCK_REACH_Y_PX, sw + reach, dock_h + 2.0 * DOCK_REACH_Y_PX);
-                (drawer, Rect::new(drawer_x, y - flare, drawer_w, dock_h + 2.0 * flare), column, (label_x, y), on_left, zone)
+                let zone = Rect::new(
+                    if on_left { -sw } else { sw - reach },
+                    y - DOCK_REACH_Y_PX,
+                    sw + reach,
+                    dock_h + 2.0 * DOCK_REACH_Y_PX,
+                );
+                (
+                    drawer,
+                    Rect::new(drawer_x, y - flare, drawer_w, dock_h + 2.0 * flare),
+                    column,
+                    (label_x, y),
+                    on_left,
+                    zone,
+                )
             }
             DockPlace::Hang(pl) => {
                 let rect = pl.rect;
@@ -1013,13 +1396,26 @@ impl Render for SessionView {
                 let top = edge == LauncherEdge::Top;
                 let joined = pl.keep_bright.is_some() && pl.join == Join::Flares;
                 let (fill, seam) = crate::overlays::panel_fill(&cfg, &palette, joined);
-                let radius = crate::style::panel_radius(&cfg.bar);
-                let buttons_col = |x: f32, y: f32| div().absolute().left(px(x)).top(px(y)).flex().flex_col().gap(px(DOCK_GAP_PX)).opacity(ramp(BUTTONS_FADE)).children(buttons);
+                let radius = crate::style::panel_radius(cfg.bar());
+                let buttons_col = |x: f32, y: f32| {
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .flex()
+                        .flex_col()
+                        .gap(px(DOCK_GAP_PX))
+                        .opacity(ramp(BUTTONS_FADE))
+                        .children(buttons)
+                };
                 let (drawer, occluder, column, content_y) = if pl.join == Join::Card {
                     // Under a floating bar: a card the panels' gap away
                     // that slides in and fades, like a drop-down panel.
                     let open = p.min(1.0);
-                    let y = rect.y + (1.0 - open) * crate::bar::layout::PANEL_SLIDE_PX * if top { -1.0 } else { 1.0 };
+                    let y = rect.y
+                        + (1.0 - open)
+                            * crate::bar::layout::PANEL_SLIDE_PX
+                            * if top { -1.0 } else { 1.0 };
                     let card = div()
                         .absolute()
                         .left(px(rect.x))
@@ -1029,11 +1425,26 @@ impl Render for SessionView {
                         .rounded(px(radius))
                         .bg(fill)
                         .border(px(crate::plugins::panel_fx::edge_px()))
-                        .border_color(crate::plugins::panel_fx::surface_edge(&palette, cfg.theme.adjustments.rim_intensity).hsla())
-                        .shadow(crate::plugins::panel_fx::elevation_scaled(&palette, open, cfg.panels.shadow_strength))
+                        .border_color(
+                            crate::plugins::panel_fx::surface_edge(
+                                &palette,
+                                cfg.theme.adjustments.rim_intensity,
+                            )
+                            .hsla(),
+                        )
+                        .shadow(crate::plugins::panel_fx::elevation_scaled(
+                            &palette,
+                            open,
+                            cfg.panels.shadow_strength,
+                        ))
                         .opacity(open)
                         .into_any_element();
-                    (card, Rect::new(rect.x, y, rect.w, rect.h), buttons_col(rect.x + DOCK_PAD_PX, y + DOCK_PAD_PX).into_any_element(), y)
+                    (
+                        card,
+                        Rect::new(rect.x, y, rect.w, rect.h),
+                        buttons_col(rect.x + DOCK_PAD_PX, y + DOCK_PAD_PX).into_any_element(),
+                        y,
+                    )
                 } else {
                     // Out of the bar (or the bare edge) with its flares:
                     // the drawer grows from the edge, the buttons slide out
@@ -1041,9 +1452,29 @@ impl Render for SessionView {
                     let (shown, content_y) = hang_frame(rect, edge, p);
                     let flare = pl.flare;
                     let drawer = if top {
-                        edge_drawer_snapped(Edge::Top, shown.x, shown.y - seam, shown.w, shown.h + seam, radius, flare, fill, scale)
+                        edge_drawer_snapped(
+                            Edge::Top,
+                            shown.x,
+                            shown.y - seam,
+                            shown.w,
+                            shown.h + seam,
+                            radius,
+                            flare,
+                            fill,
+                            scale,
+                        )
                     } else {
-                        edge_drawer_snapped(Edge::Bottom, shown.x, shown.y, shown.w, shown.h + seam, radius, flare, fill, scale)
+                        edge_drawer_snapped(
+                            Edge::Bottom,
+                            shown.x,
+                            shown.y,
+                            shown.w,
+                            shown.h + seam,
+                            radius,
+                            flare,
+                            fill,
+                            scale,
+                        )
                     };
                     let column = div()
                         .absolute()
@@ -1054,28 +1485,51 @@ impl Render for SessionView {
                         .overflow_hidden()
                         .child(buttons_col(DOCK_PAD_PX, content_y - shown.y + DOCK_PAD_PX))
                         .into_any_element();
-                    (drawer, Rect::new(shown.x - flare, shown.y, shown.w + 2.0 * flare, shown.h), column, content_y)
+                    (
+                        drawer,
+                        Rect::new(shown.x - flare, shown.y, shown.w + 2.0 * flare, shown.h),
+                        column,
+                        content_y,
+                    )
                 };
                 // The label beside the column, on the reading side.
                 let right = !crate::bidi::rtl();
-                let label_x = if right { rect.right() + LABEL_GAP_PX } else { rect.x - LABEL_W_PX - LABEL_GAP_PX };
+                let label_x = if right {
+                    rect.right() + LABEL_GAP_PX
+                } else {
+                    rect.x - LABEL_W_PX - LABEL_GAP_PX
+                };
                 // Roaming room: around the column and its label, and the
                 // bar it hangs from.
-                let (y0, y1) = if top { (0.0, rect.bottom() + DOCK_REACH_Y_PX) } else { (rect.y - DOCK_REACH_Y_PX, sh) };
-                let zone = Rect::new(rect.x - DOCK_REACH_PX - LABEL_W_PX, y0, rect.w + 2.0 * (DOCK_REACH_PX + LABEL_W_PX), y1 - y0);
+                let (y0, y1) = if top {
+                    (0.0, rect.bottom() + DOCK_REACH_Y_PX)
+                } else {
+                    (rect.y - DOCK_REACH_Y_PX, sh)
+                };
+                let zone = Rect::new(
+                    rect.x - DOCK_REACH_PX - LABEL_W_PX,
+                    y0,
+                    rect.w + 2.0 * (DOCK_REACH_PX + LABEL_W_PX),
+                    y1 - y0,
+                );
                 (drawer, occluder, column, (label_x, content_y), right, zone)
             }
         };
         let (label_x, dock_y) = label_at;
         root.on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
             let (mx, my) = (f32::from(e.position.x), f32::from(e.position.y));
-            let inside = mx >= zone.x && mx <= zone.x + zone.w && my >= zone.y && my <= zone.y + zone.h;
+            let inside =
+                mx >= zone.x && mx <= zone.x + zone.w && my >= zone.y && my <= zone.y + zone.h;
             if inside {
                 this.entered = true;
                 this.leave_task = None;
             } else if this.entered && this.leave_task.is_none() && this.holding.is_none() {
                 // Grace before closing (`panels.leave_delay_ms`).
-                let delay = crate::state::config(cx).read(cx).snapshot().panels.leave_delay();
+                let delay = crate::state::config(cx)
+                    .read(cx)
+                    .snapshot()
+                    .panels
+                    .leave_delay();
                 this.leave_task = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(delay).await;
                     let _ = this.update(cx, |this, cx| this.close(cx));
@@ -1084,12 +1538,25 @@ impl Render for SessionView {
         }))
         .child(drawer)
         // Occludes the scrim over the drawer and its edge flares.
-        .child(div().id("dock-body").absolute().left(px(occluder.x)).top(px(occluder.y)).w(px(occluder.w)).h(px(occluder.h)).occlude())
+        .child(
+            div()
+                .id("dock-body")
+                .absolute()
+                .left(px(occluder.x))
+                .top(px(occluder.y))
+                .w(px(occluder.w))
+                .h(px(occluder.h))
+                .occlude(),
+        )
         .child(column)
         .child(
             div()
                 .absolute()
-                .top(px(dock_y + DOCK_PAD_PX + self.selected as f32 * (BTN_PX + DOCK_GAP_PX) + BTN_PX / 2.0 - LABEL_H_PX / 2.0))
+                .top(px(dock_y
+                    + DOCK_PAD_PX
+                    + self.selected as f32 * (BTN_PX + DOCK_GAP_PX)
+                    + BTN_PX / 2.0
+                    - LABEL_H_PX / 2.0))
                 .left(px(label_x))
                 .w(px(LABEL_W_PX))
                 .h(px(LABEL_H_PX))
@@ -1107,7 +1574,9 @@ impl Render for SessionView {
                         .flex()
                         .items_center()
                         .font_weight(FontWeight::MEDIUM)
-                        .when(self.error.is_some(), |el| el.text_color(palette.urgent_coral.hsla()))
+                        .when(self.error.is_some(), |el| {
+                            el.text_color(palette.urgent_coral.hsla())
+                        })
                         .child(hint),
                 ),
         )
@@ -1116,7 +1585,17 @@ impl Render for SessionView {
 }
 
 /// Entry kinds `session run` accepts.
-const RUN_CHOICES: &[&str] = &["lock", "logout", "suspend", "hibernate", "reboot", "shutdown", "soft-reboot", "firmware", "restart-shell"];
+const RUN_CHOICES: &[&str] = &[
+    "lock",
+    "logout",
+    "suspend",
+    "hibernate",
+    "reboot",
+    "shutdown",
+    "soft-reboot",
+    "firmware",
+    "restart-shell",
+];
 
 pub fn register(r: &mut PluginRegistry) {
     r.command(
@@ -1135,8 +1614,12 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         OWNER,
-        CommandSpec::new_output("session boot-entries", tk("Restart targets: firmware setup support and boot-loader entries (JSON)"), |_, _| Ok(super::pending(|| Ok(json!(sleep::reboot_targets())))))
-            .example("session boot-entries"),
+        CommandSpec::new_output(
+            "session boot-entries",
+            tk("Restart targets: firmware setup support and boot-loader entries (JSON)"),
+            |_, _| Ok(super::pending(|| Ok(json!(sleep::reboot_targets())))),
+        )
+        .example("session boot-entries"),
     );
     r.command(
         OWNER,
@@ -1180,11 +1663,30 @@ mod tests {
     #[test]
     fn same_size_outputs_keep_the_selected_connectors_bar_assignment() {
         use mandara_core::OutputGeometry;
-        let outputs: Vec<_> = ["DP-1", "DP-2"].into_iter().map(|name| OutputGeometry { name: name.into(), x: 0, y: 0, width: 1920, height: 1080 }).collect();
+        let outputs: Vec<_> = ["DP-1", "DP-2"]
+            .into_iter()
+            .map(|name| OutputGeometry {
+                name: name.into(),
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            })
+            .collect();
         let mut cfg = mandara_config::ShellConfig::default();
-        cfg.bar.monitors = "DP-2".into();
-        assert!(bar_on_target(&cfg, &outputs, Some("DP-2"), (1920.0, 1080.0)));
-        assert!(!bar_on_target(&cfg, &outputs, Some("DP-1"), (1920.0, 1080.0)));
+        cfg.bar_mut().monitors = "DP-2".into();
+        assert!(bar_on_target(
+            &cfg,
+            &outputs,
+            Some("DP-2"),
+            (1920.0, 1080.0)
+        ));
+        assert!(!bar_on_target(
+            &cfg,
+            &outputs,
+            Some("DP-1"),
+            (1920.0, 1080.0)
+        ));
         assert!(!bar_on_target(&cfg, &outputs, None, (1920.0, 1080.0)));
     }
 
@@ -1196,15 +1698,32 @@ mod tests {
         use mandara_core::OutputGeometry;
         // Issue #55: the main display on the left, a smaller one on the
         // right (1920x1080 at 1.25: 1536x864 logical, offset by the first).
-        let main = OutputGeometry { name: "DP-1".into(), x: 0, y: 0, width: 2560, height: 1440 };
-        let side = OutputGeometry { name: "HDMI-A-1".into(), x: 2560, y: 0, width: 1536, height: 864 };
+        let main = OutputGeometry {
+            name: "DP-1".into(),
+            x: 0,
+            y: 0,
+            width: 2560,
+            height: 1440,
+        };
+        let side = OutputGeometry {
+            name: "HDMI-A-1".into(),
+            x: 2560,
+            y: 0,
+            width: 1536,
+            height: 864,
+        };
         let displays = DisplaysConfig::default();
         // Either listing order: the menu waits for the display it opens on.
         for outputs in [[main.clone(), side.clone()], [side.clone(), main.clone()]] {
             for (focused, viewport) in [("HDMI-A-1", (1536.0, 864.0)), ("DP-1", (2560.0, 1440.0))] {
-                let target = pick_output(&outputs, Some(focused), &displays, SurfaceKind::Overlays).expect("an output");
+                let target = pick_output(&outputs, Some(focused), &displays, SurfaceKind::Overlays)
+                    .expect("an output");
                 assert_eq!(target.name, focused);
-                assert_eq!(logical_size(target), viewport, "logical, not the layout offset or physical pixels");
+                assert_eq!(
+                    logical_size(target),
+                    viewport,
+                    "logical, not the layout offset or physical pixels"
+                );
                 let mut first = FirstFrame::new(logical_size(target));
                 assert!(first.ready(viewport), "{focused}: draws on its first frame");
             }
@@ -1221,7 +1740,10 @@ mod tests {
         // coordinates), however far right the display is in the layout.
         let dock_w = BTN_PX + DOCK_PAD_PX * 2.0;
         let (x, w) = edge_attached(false, 1536.0 - dock_w, dock_w, 1536.0);
-        assert!(x >= 0.0 && x + w <= 1536.0 + 2.0 + f32::EPSILON, "{x} + {w} stays on the 1536 px display");
+        assert!(
+            x >= 0.0 && x + w <= 1536.0 + 2.0 + f32::EPSILON,
+            "{x} + {w} stays on the 1536 px display"
+        );
     }
 
     /// Issue #57: the dock at the top centre, under the bar and joined
@@ -1229,14 +1751,30 @@ mod tests {
     #[test]
     fn the_dock_hangs_from_the_bar_at_the_top_centre() {
         use mandara_config::{BarLayout, BarPosition, ShellConfig};
-        let (screen, size) = ((1536.0, 864.0), (BTN_PX + DOCK_PAD_PX * 2.0, 5.0 * (BTN_PX + DOCK_GAP_PX) - DOCK_GAP_PX + DOCK_PAD_PX * 2.0));
+        let (screen, size) = (
+            (1536.0, 864.0),
+            (
+                BTN_PX + DOCK_PAD_PX * 2.0,
+                5.0 * (BTN_PX + DOCK_GAP_PX) - DOCK_GAP_PX + DOCK_PAD_PX * 2.0,
+            ),
+        );
         let bar = |layout: BarLayout, position: BarPosition| {
             let mut cfg = ShellConfig::default();
-            cfg.bar.layout = layout;
-            cfg.bar.position = position;
+            cfg.bar_mut().layout = layout;
+            cfg.bar_mut().position = position;
             Metrics::of(&cfg, 1.0)
         };
-        let hang = |position, m: Metrics, bar_here| match dock_place(position, false, m, bar_here, None, screen, size) {
+        let hang = |position, m: Metrics, bar_here| match dock_place(
+            position,
+            false,
+            m,
+            bar_here,
+            None,
+            screen,
+            size,
+            (0.0, 0.0),
+            (0.0, 0.0),
+        ) {
             DockPlace::Hang(pl) => pl,
             side => panic!("{side:?}"),
         };
@@ -1247,31 +1785,124 @@ mod tests {
         assert_eq!((pl.join, pl.edge), (Join::Flares, Some(LauncherEdge::Top)));
         assert_eq!(pl.rect.y, m.bar_far_edge(), "it starts where the bar ends");
         assert_eq!(pl.flare, m.flare);
-        assert!((pl.rect.x + pl.rect.w / 2.0 - screen.0 / 2.0).abs() < 0.5, "centred: {:?}", pl.rect);
+        assert!(
+            (pl.rect.x + pl.rect.w / 2.0 - screen.0 / 2.0).abs() < 0.5,
+            "centred: {:?}",
+            pl.rect
+        );
         assert_eq!((pl.rect.w, pl.rect.h), size);
         assert!(pl.rect.bottom() <= screen.1, "on the display it opened on");
-        assert_eq!(pl.keep_bright, Some((0.0, crate::bar::layout::exclusive_zone(&m))));
+        assert_eq!(
+            pl.keep_bright,
+            Some((0.0, crate::bar::layout::exclusive_zone(&m)))
+        );
         // Floating glass pills: a card a gap under the bar.
         let m = bar(BarLayout::FloatingPills, BarPosition::Top);
         let pl = hang(SessionMenuPosition::Top, m, true);
         assert_eq!(pl.join, Join::Card);
         assert_eq!(pl.rect.y, m.bar_far_edge() + m.panel_gap);
         // The bar elsewhere (or not on this display): from the bare top edge.
-        for (m, here) in [(bar(BarLayout::MinimalEdge, BarPosition::Bottom), true), (bar(BarLayout::MinimalEdge, BarPosition::Top), false)] {
+        for (m, here) in [
+            (bar(BarLayout::MinimalEdge, BarPosition::Bottom), true),
+            (bar(BarLayout::MinimalEdge, BarPosition::Top), false),
+        ] {
             let pl = hang(SessionMenuPosition::Top, m, here);
-            assert_eq!((pl.join, pl.rect.y, pl.keep_bright), (Join::Flares, 0.0, None));
+            assert_eq!(
+                (pl.join, pl.rect.y, pl.keep_bright),
+                (Join::Flares, 0.0, None)
+            );
         }
         // Bottom centre rises from a bottom bar.
         let m = bar(BarLayout::MinimalEdge, BarPosition::Bottom);
         let pl = hang(SessionMenuPosition::Bottom, m, true);
         assert_eq!(pl.edge, Some(LauncherEdge::Bottom));
-        assert!((pl.rect.bottom() - (screen.1 - m.bar_far_edge())).abs() < 0.5, "{:?}", pl.rect);
+        assert!(
+            (pl.rect.bottom() - (screen.1 - m.bar_far_edge())).abs() < 0.5,
+            "{:?}",
+            pl.rect
+        );
         // The sides, as before: by default the one opposite the sidebar.
         let m = bar(BarLayout::MinimalEdge, BarPosition::Top);
-        assert_eq!(dock_place(SessionMenuPosition::Side, false, m, true, None, screen, size), DockPlace::Side { on_left: false });
-        assert_eq!(dock_place(SessionMenuPosition::Side, true, m, true, None, screen, size), DockPlace::Side { on_left: true });
-        assert_eq!(dock_place(SessionMenuPosition::Left, false, m, true, None, screen, size), DockPlace::Side { on_left: true });
-        assert_eq!(dock_place(SessionMenuPosition::Right, true, m, true, None, screen, size), DockPlace::Side { on_left: false });
+        assert_eq!(
+            dock_place(
+                SessionMenuPosition::Side,
+                false,
+                m,
+                true,
+                None,
+                screen,
+                size,
+                (0.0, 0.0),
+                (0.0, 0.0),
+            ),
+            DockPlace::Side { on_left: false }
+        );
+        assert_eq!(
+            dock_place(
+                SessionMenuPosition::Side,
+                true,
+                m,
+                true,
+                None,
+                screen,
+                size,
+                (0.0, 0.0),
+                (0.0, 0.0),
+            ),
+            DockPlace::Side { on_left: true }
+        );
+        assert_eq!(
+            dock_place(
+                SessionMenuPosition::Left,
+                false,
+                m,
+                true,
+                None,
+                screen,
+                size,
+                (0.0, 0.0),
+                (0.0, 0.0),
+            ),
+            DockPlace::Side { on_left: true }
+        );
+        assert_eq!(
+            dock_place(
+                SessionMenuPosition::Right,
+                true,
+                m,
+                true,
+                None,
+                screen,
+                size,
+                (0.0, 0.0),
+                (0.0, 0.0),
+            ),
+            DockPlace::Side { on_left: false }
+        );
+        // A Top hang clears stacked left bars the same way launchers do.
+        let m = bar(BarLayout::MinimalEdge, BarPosition::Top);
+        let side_left = 5.0 * 64.0;
+        let narrow = (700.0, 900.0);
+        let dock = (100.0, 100.0);
+        let cleared = match dock_place(
+            SessionMenuPosition::Top,
+            false,
+            m,
+            false,
+            None,
+            narrow,
+            dock,
+            (0.0, 0.0),
+            (side_left, 0.0),
+        ) {
+            DockPlace::Hang(pl) => pl,
+            side => panic!("{side:?}"),
+        };
+        assert!(
+            cleared.rect.x >= side_left - 0.01,
+            "top hang clears a 320 px left stack: {:?}",
+            cleared.rect
+        );
     }
 
     #[test]
@@ -1279,16 +1910,21 @@ mod tests {
         use mandara_config::{BarPosition, ShellConfig};
         let screen = (1920.0, 1080.0);
         let mut cfg = ShellConfig::default();
-        cfg.bar.position = BarPosition::Top;
-        let band = crate::bar::layout::exclusive_zone(&Metrics::of(&cfg, crate::style::radius_scale()));
+        cfg.bar_mut().position = BarPosition::Top;
+        let band =
+            crate::bar::layout::exclusive_zone(&Metrics::of(&cfg, crate::style::radius_scale()));
         let area = free_area(&cfg, true, screen);
         assert_eq!((area.x, area.y, area.w), (0.0, band, screen.0));
-        assert_eq!(area.bottom(), screen.1 - cfg.dock_bottom_clearance().unwrap_or(0.0));
+        assert_eq!(
+            area.bottom(),
+            screen.1 - cfg.dock_bottom_clearance().unwrap_or(0.0)
+        );
         // The bar on another display: the whole height.
         assert_eq!(free_area(&cfg, false, screen).y, 0.0);
         // A side bar narrows it instead.
-        cfg.bar.position = BarPosition::Left;
-        let band = crate::bar::layout::exclusive_zone(&Metrics::of(&cfg, crate::style::radius_scale()));
+        cfg.bar_mut().position = BarPosition::Left;
+        let band =
+            crate::bar::layout::exclusive_zone(&Metrics::of(&cfg, crate::style::radius_scale()));
         let side = free_area(&cfg, true, screen);
         assert_eq!((side.x, side.y), (band, 0.0));
         let g = CardsGrid::within(mandara_config::power::SessionCardsLayout::Row, 9, side);
@@ -1314,7 +1950,10 @@ mod tests {
 
     #[test]
     fn visible_entries_and_default_selection() {
-        let mut menu = SessionMenuConfig { default_action: "reboot".into(), ..Default::default() };
+        let mut menu = SessionMenuConfig {
+            default_action: "reboot".into(),
+            ..Default::default()
+        };
         let (entries, selected) = visible(&menu);
         assert_eq!(entries[selected].kind, SessionEntryKind::Reboot);
         // Nothing enabled still leaves Lock.
@@ -1322,7 +1961,16 @@ mod tests {
             e.enabled = false;
         }
         assert_eq!(visible(&menu).0.len(), 1);
-        assert_eq!(grid_columns(&SessionMenuConfig { grid_columns: 9, ..Default::default() }, 4), 4);
+        assert_eq!(
+            grid_columns(
+                &SessionMenuConfig {
+                    grid_columns: 9,
+                    ..Default::default()
+                },
+                4
+            ),
+            4
+        );
     }
 
     #[test]
@@ -1340,15 +1988,33 @@ mod tests {
 
     #[test]
     fn labels_icons_and_hooks() {
-        let custom = SessionEntry { kind: SessionEntryKind::Custom, command: "systemctl --user restart pipewire".into(), ..Default::default() };
+        let custom = SessionEntry {
+            kind: SessionEntryKind::Custom,
+            command: "systemctl --user restart pipewire".into(),
+            ..Default::default()
+        };
         assert_eq!(entry_label(&custom), "systemctl --user restart pipewire");
         assert_eq!(entry_icon(&custom), "terminal");
-        let named = SessionEntry { label: "Windows".into(), icon: "monitor".into(), boot_entry: "windows.conf".into(), ..SessionEntry::new(SessionEntryKind::BootEntry, true) };
-        assert_eq!((entry_label(&named).as_str(), entry_icon(&named).as_str()), ("Windows", "monitor"));
-        assert_eq!(before_hook(SessionEntryKind::Firmware), Some(HookEvent::BeforeReboot));
+        let named = SessionEntry {
+            label: "Windows".into(),
+            icon: "monitor".into(),
+            boot_entry: "windows.conf".into(),
+            ..SessionEntry::new(SessionEntryKind::BootEntry, true)
+        };
+        assert_eq!(
+            (entry_label(&named).as_str(), entry_icon(&named).as_str()),
+            ("Windows", "monitor")
+        );
+        assert_eq!(
+            before_hook(SessionEntryKind::Firmware),
+            Some(HookEvent::BeforeReboot)
+        );
         assert_eq!(before_hook(SessionEntryKind::Lock), None);
         for kind in SessionEntryKind::ALL {
-            assert!(crate::icons::ICON_NAMES.contains(&kind_icon(kind)), "{kind:?} icon");
+            assert!(
+                crate::icons::ICON_NAMES.contains(&kind_icon(kind)),
+                "{kind:?} icon"
+            );
         }
     }
 }

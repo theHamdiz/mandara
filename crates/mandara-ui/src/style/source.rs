@@ -38,7 +38,7 @@ impl StyleSource for Desktop {
         (c.sidebar.look.card_radius, c.sidebar.look.card_padding)
     }
     fn icon_scale(c: &ShellConfig) -> f32 {
-        c.bar.icon_scale()
+        c.bar().icon_scale()
     }
     fn key(c: &ShellConfig) -> Self::Key {
         LookKey::of(c)

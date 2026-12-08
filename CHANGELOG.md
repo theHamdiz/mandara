@@ -6,6 +6,47 @@ About → What's new shows it too.
 
 ## Unreleased
 
+This release turns the single bar into a set of bars you can arrange yourself,
+with a manager in Studio and automatic migration for existing configurations.
+
+### New
+
+- **As many bars as you need.** Studio → Bars now has a bar manager: add a
+  bar, name it, put it on any edge, give it its own style, size, widgets,
+  displays and auto-hide, reorder it, duplicate it, or switch it off without
+  deleting it. Bars on the same edge stack; bars on different edges tile
+  without overlapping, and the side bars span between them. The
+  first bar is the primary one the launcher and `/bar` settings use, and
+  Looks keep changing only that bar. Existing configurations are moved over
+  automatically, and `/bar/…` keeps working as an alias for the primary.
+
+### Fixed
+
+- **Multi-bar cleanup and stacking edge cases.** Clearing a style restores
+  that bar's items even when another bar still shows them, and keeps plugins
+  another bar's layout still needs. Stacked bars clear the launcher, session
+  menu, panels and auto-hide travel correctly; badges and workspace buttons
+  follow the bar they sit on; `bars add` starts empty; and bar commands
+  reject unknown targets instead of reporting success.
+- **More multi-bar edge cases.** Style signatures seat on the primary even
+  when a secondary already shows the same item; Studio's bar manager no
+  longer re-selects a removed row or refuse Duplicate before a row is
+  clicked; launcher and Beacon clearance follow the launcher's edge and
+  output; panels stay inside the surface with stacked floating bars; icon
+  scale updates without rebuilding plugins; and joined notifications stay
+  cards when a secondary occupies their edge.
+- **Stale bar selection, side clearance and panel morph.** Duplicate falls
+  back to the primary after Profiles undo removes the selected bar;
+  launchers clear secondary left/right bars even when the primary floats on
+  another output; vertical-bar panels morph from their chip instead of an
+  offset-shifted origin; and Beacon keyboard tests sample the fixture
+  output's bars only.
+- **Beacon width, hanging session menus and stacked Morph origins.** Beacon
+  shrinks below its usual minimum when side bars leave too little room for
+  the search bar and mode buttons; Top/Bottom session docks clear stacked
+  side bars; and an attached Morph panel on a stacked bar starts at that
+  bar's far edge instead of the screen edge.
+
 ## 0.46.1 — 2026-12-04
 
 The VPN switches in the Network panel now work instead of restarting the shell.

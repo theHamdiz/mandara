@@ -14,9 +14,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeDelta, Timelike};
-use gpui::{FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _, px, size};
+use gpui::{
+    FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _,
+    px, size,
+};
 use mandara_core::ToGpui;
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
+use mandara_plugins::{
+    ArgKind, ArgSpec, CommandSpec, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone,
+};
 use serde_json::json;
 
 use super::fn_view;
@@ -54,11 +59,19 @@ pub const AGENDA_ROWS_RANGE: (i64, i64) = (1, 12);
 /// (days from Monday: 0 = Monday, 6 = Sunday, 5 = Saturday). An invalid
 /// month yields no rows.
 pub fn month_grid(year: i32, month: u32, first_weekday: u32) -> Vec<[Option<u32>; WEEK]> {
-    let Some(first) = NaiveDate::from_ymd_opt(year, month, 1) else { return Vec::new() };
-    let next = if month == DECEMBER { NaiveDate::from_ymd_opt(year + 1, 1, 1) } else { NaiveDate::from_ymd_opt(year, month + 1, 1) };
+    let Some(first) = NaiveDate::from_ymd_opt(year, month, 1) else {
+        return Vec::new();
+    };
+    let next = if month == DECEMBER {
+        NaiveDate::from_ymd_opt(year + 1, 1, 1)
+    } else {
+        NaiveDate::from_ymd_opt(year, month + 1, 1)
+    };
     let Some(next) = next else { return Vec::new() };
     let days = u32::try_from(next.signed_duration_since(first).num_days()).unwrap_or(0);
-    let offset = ((first.weekday().num_days_from_monday() + DAYS_PER_WEEK - first_weekday % DAYS_PER_WEEK) % DAYS_PER_WEEK) as usize;
+    let offset = ((first.weekday().num_days_from_monday() + DAYS_PER_WEEK
+        - first_weekday % DAYS_PER_WEEK)
+        % DAYS_PER_WEEK) as usize;
     let mut rows = Vec::with_capacity(WEEK - 1);
     let mut row = [None; WEEK];
     let mut col = offset;
@@ -80,7 +93,11 @@ pub fn month_grid(year: i32, month: u32, first_weekday: u32) -> Vec<[Option<u32>
 /// Delay until just past the next whole second (or minute) of `now`.
 fn until_next_tick(now: &DateTime<Local>, seconds: bool) -> Duration {
     let into_second = u64::from(now.timestamp_subsec_millis()).min(MS_PER_S - 1);
-    let (period, into) = if seconds { (MS_PER_S, into_second) } else { (MS_PER_MIN, u64::from(now.second()) * MS_PER_S + into_second) };
+    let (period, into) = if seconds {
+        (MS_PER_S, into_second)
+    } else {
+        (MS_PER_MIN, u64::from(now.second()) * MS_PER_S + into_second)
+    };
     Duration::from_millis(period.saturating_sub(into)) + EXPIRY_MARGIN
 }
 
@@ -100,7 +117,14 @@ const STACKED_DATE_REM: f32 = 0.82;
 #[derive(Default)]
 struct BarText {
     /// (tick stamp, language, date language, time pattern, date pattern, show date)
-    key: Option<(i64, mandara_i18n::Lang, chrono::Locale, String, String, bool)>,
+    key: Option<(
+        i64,
+        mandara_i18n::Lang,
+        chrono::Locale,
+        String,
+        String,
+        bool,
+    )>,
     time: SharedString,
     date: SharedString,
 }
@@ -108,11 +132,25 @@ struct BarText {
 /// `calendar day`: one day as JSON (week, Hijri date, events).
 fn day_json(day: NaiveDate, cx: &gpui::App) -> serde_json::Value {
     let cfg = crate::state::config(cx).read(cx).snapshot();
-    let offset: i64 = cfg.plugins.setting(super::prayer::ID, "hijri_offset", 0_i64);
+    let offset: i64 = cfg
+        .plugins
+        .setting(super::prayer::ID, "hijri_offset", 0_i64);
     let (hy, hm, hd) = days::hijri_of(day, offset);
-    let midnight = |d: NaiveDate| d.and_hms_opt(0, 0, 0).and_then(|t| t.and_local_timezone(Local).earliest());
-    let events: Vec<serde_json::Value> = match (crate::calendar::store(cx), midnight(day), midnight(day + TimeDelta::days(1))) {
-        (Some(store), Some(from), Some(to)) if cfg.calendar.enabled => store.read(cx).between(from, to).iter().map(mandara_services::calendar::Occurrence::to_json).collect(),
+    let midnight = |d: NaiveDate| {
+        d.and_hms_opt(0, 0, 0)
+            .and_then(|t| t.and_local_timezone(Local).earliest())
+    };
+    let events: Vec<serde_json::Value> = match (
+        crate::calendar::store(cx),
+        midnight(day),
+        midnight(day + TimeDelta::days(1)),
+    ) {
+        (Some(store), Some(from), Some(to)) if cfg.calendar.enabled => store
+            .read(cx)
+            .between(from, to)
+            .iter()
+            .map(mandara_services::calendar::Occurrence::to_json)
+            .collect(),
         _ => Vec::new(),
     };
     let today = Local::now().date_naive();
@@ -129,123 +167,220 @@ fn day_json(day: NaiveDate, cx: &gpui::App) -> serde_json::Value {
 
 /// Register clock views and calendar actions without loading a calendar source.
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Clock"), mandara_i18n::tk("Time, date and calendar"), Some(Zone::Center)), |window, cx, panel_cx| {
-        let bar_text = RefCell::new(BarText::default());
-        let bar = fn_view(
-            None,
-            move |palette, window, cx| {
-                let now = Local::now();
-                let cfg = crate::state::config(cx).read(cx).get();
-                let dt = &cfg.datetime;
-                let time_pattern = dt.bar_time_pattern(cfg.general.clock_24h, cfg.bar.show_seconds);
-                let fallback = dt.automatic_time(cfg.general.clock_24h, cfg.bar.show_seconds);
-                let seconds = fmt::shows_seconds(&time_pattern) || (!fmt::valid_pattern(&time_pattern) && fmt::shows_seconds(&fallback));
-                let show_date = dt.bar_show_date;
-                let date_pattern = dt.bar_date_format.trim().to_string();
-                let clock_24h = cfg.general.clock_24h;
-                // A taskbar stacks the time over the date.
-                let stacked = cfg.bar.style == Some(mandara_config::bar_styles::BarStyle::Taskbar) && show_date;
-                let vertical = crate::bar::vertical(cx);
-                redraw_in(until_next_tick(&now, seconds), window, cx);
-                let mut cache = bar_text.borrow_mut();
-                let stamp = crate::widgets::clock::local_stamp(&now, seconds);
-                let key = (stamp, mandara_i18n::language(), fmt::locale(), time_pattern, date_pattern, show_date);
-                if cache.key.as_ref() != Some(&key) {
-                    cache.time = fmt::format_with(&now, &key.3, &fallback).into();
-                    cache.date = if key.4.is_empty() { fmt::short_date(&now) } else { fmt::format_with(&now, &key.4, mandara_i18n::t("%a %-d %b")) }.into();
-                    cache.key = Some(key);
-                }
-                if vertical {
-                    // A side bar: hours over minutes.
-                    let hours = now.format(if clock_24h { "%H" } else { "%I" }).to_string();
-                    return div()
+    r.register(
+        PluginManifest::builtin(
+            ID,
+            mandara_i18n::tk("Clock"),
+            mandara_i18n::tk("Time, date and calendar"),
+            Some(Zone::Center),
+        ),
+        |window, cx, panel_cx| {
+            let bar_text = RefCell::new(BarText::default());
+            let bar = fn_view(
+                None,
+                move |palette, window, cx| {
+                    let now = Local::now();
+                    let cfg = crate::state::config(cx).read(cx).get();
+                    let dt = &cfg.datetime;
+                    let time_pattern =
+                        dt.bar_time_pattern(cfg.general.clock_24h, cfg.bar().show_seconds);
+                    let fallback = dt.automatic_time(cfg.general.clock_24h, cfg.bar().show_seconds);
+                    let seconds = fmt::shows_seconds(&time_pattern)
+                        || (!fmt::valid_pattern(&time_pattern) && fmt::shows_seconds(&fallback));
+                    let show_date = dt.bar_show_date;
+                    let date_pattern = dt.bar_date_format.trim().to_string();
+                    let clock_24h = cfg.general.clock_24h;
+                    // A taskbar stacks the time over the date.
+                    let stacked = cfg.bar().style
+                        == Some(mandara_config::bar_styles::BarStyle::Taskbar)
+                        && show_date;
+                    let vertical = crate::bar::vertical(cx);
+                    redraw_in(until_next_tick(&now, seconds), window, cx);
+                    let mut cache = bar_text.borrow_mut();
+                    let stamp = crate::widgets::clock::local_stamp(&now, seconds);
+                    let key = (
+                        stamp,
+                        mandara_i18n::language(),
+                        fmt::locale(),
+                        time_pattern,
+                        date_pattern,
+                        show_date,
+                    );
+                    if cache.key.as_ref() != Some(&key) {
+                        cache.time = fmt::format_with(&now, &key.3, &fallback).into();
+                        cache.date = if key.4.is_empty() {
+                            fmt::short_date(&now)
+                        } else {
+                            fmt::format_with(&now, &key.4, mandara_i18n::t("%a %-d %b"))
+                        }
+                        .into();
+                        cache.key = Some(key);
+                    }
+                    if vertical {
+                        // A side bar: hours over minutes.
+                        let hours = now.format(if clock_24h { "%H" } else { "%I" }).to_string();
+                        return div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .font_features(tabular_nums())
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(hours))
+                            .child(
+                                div()
+                                    .text_color(palette.on_surface_variant.hsla())
+                                    .child(now.format("%M").to_string()),
+                            )
+                            .into_any_element();
+                    }
+                    if stacked {
+                        return div()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .font_features(tabular_nums())
+                            .line_height(gpui::relative(STACKED_LINE))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(cache.time.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(gpui::rems(STACKED_DATE_REM))
+                                    .text_color(palette.on_surface_variant.hsla())
+                                    .child(cache.date.clone()),
+                            )
+                            .into_any_element();
+                    }
+                    div()
                         .flex()
-                        .flex_col()
                         .items_center()
+                        .gap(px(BAR_GAP_PX))
                         .font_features(tabular_nums())
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(hours))
-                        .child(div().text_color(palette.on_surface_variant.hsla()).child(now.format("%M").to_string()))
-                        .into_any_element();
-                }
-                if stacked {
-                    return div()
-                        .flex()
-                        .flex_col()
-                        .items_end()
-                        .font_features(tabular_nums())
-                        .line_height(gpui::relative(STACKED_LINE))
-                        .child(div().font_weight(FontWeight::MEDIUM).child(cache.time.clone()))
-                        .child(div().text_size(gpui::rems(STACKED_DATE_REM)).text_color(palette.on_surface_variant.hsla()).child(cache.date.clone()))
-                        .into_any_element();
-                }
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(BAR_GAP_PX))
-                    .font_features(tabular_nums())
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(cache.time.clone()))
-                    .when(show_date, |el| {
-                        el.child(dot(palette.on_surface_variant.with_alpha(BAR_DOT_ALPHA), BAR_DOT_PX))
-                            .child(div().text_color(palette.on_surface_variant.hsla()).child(cache.date.clone()))
-                    })
-                    .into_any_element()
-            },
-            window,
-            cx,
-        );
-        // The panel reports the height it needs on its first frame.
-        let panel_size = Rc::new(Cell::new(size(px(panel::PANEL_W_PX), px(panel::PANEL_MIN_H_PX))));
-        let panel = fn_view(None, panel::view(panel_cx.clone(), panel_size.clone(), cx.focus_handle()), window, cx);
-        PluginInstance {
-            bar: Some(bar),
-            panel: Some(PanelSpec { view: panel, size: panel_size }),
-            on_secondary_click: Some(Rc::new(|_, cx| {
-                let shell = crate::state::shell(cx);
-                let open = !shell.read(cx).sidebar_visible();
-                shell.update(cx, |s, cx| s.set_sidebar(open, cx));
-            })),
-            ..PluginInstance::empty()
-        }
-    });
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(cache.time.clone()),
+                        )
+                        .when(show_date, |el| {
+                            el.child(dot(
+                                palette.on_surface_variant.with_alpha(BAR_DOT_ALPHA),
+                                BAR_DOT_PX,
+                            ))
+                            .child(
+                                div()
+                                    .text_color(palette.on_surface_variant.hsla())
+                                    .child(cache.date.clone()),
+                            )
+                        })
+                        .into_any_element()
+                },
+                window,
+                cx,
+            );
+            // The panel reports the height it needs on its first frame.
+            let panel_size = Rc::new(Cell::new(size(
+                px(panel::PANEL_W_PX),
+                px(panel::PANEL_MIN_H_PX),
+            )));
+            let panel = fn_view(
+                None,
+                panel::view(panel_cx.clone(), panel_size.clone(), cx.focus_handle()),
+                window,
+                cx,
+            );
+            PluginInstance {
+                bar: Some(bar),
+                panel: Some(PanelSpec {
+                    view: panel,
+                    size: panel_size,
+                }),
+                on_secondary_click: Some(Rc::new(|_, cx| {
+                    let shell = crate::state::shell(cx);
+                    let open = !shell.read(cx).sidebar_visible();
+                    shell.update(cx, |s, cx| s.set_sidebar(open, cx));
+                })),
+                ..PluginInstance::empty()
+            }
+        },
+    );
     r.command(ID, CommandSpec::new("clock now", mandara_i18n::tk("Current local date and time"), |_, _| {
         let now = Local::now();
         Ok(json!({ "iso": now.to_rfc3339(), "time": fmt::hh_mm(&now), "date": fmt::long_date(&now), "weekday": now.format("%A").to_string() }))
     }));
-    r.command(ID, CommandSpec::new("calendar open", mandara_i18n::tk("Open the calendar"), |_, cx| {
-        crate::state::shell(cx).update(cx, |s, cx| s.set_panel(Some(ID.into()), cx));
-        Ok(json!({"panel": ID}))
-    }).example("calendar open"));
     r.command(
         ID,
-        CommandSpec::new("calendar goto", mandara_i18n::tk("Open the clock panel's calendar on a day or month"), |a, cx| {
-            let arg = a.rest(0);
-            let today = Local::now().date_naive();
-            let day = days::parse_target(if arg.trim().is_empty() { "today" } else { &arg }, panel::selected(), today)
-                .ok_or_else(|| mandara_i18n::t("Use today, next, prev, +N / -N days, YYYY-MM or YYYY-MM-DD").to_string())?;
-            let shell = crate::state::shell(cx);
-            if shell.read(cx).panel.as_deref() == Some(ID) {
-                panel::go_to(day, cx);
-            } else {
-                panel::hold(day, cx);
-                shell.update(cx, |s, cx| s.set_panel(Some(ID.to_string()), cx));
-            }
-            Ok(json!({ "month": day.format("%Y-%m").to_string(), "selected": day.to_string() }))
-        })
-        .arg(ArgSpec::optional("date", ArgKind::String, mandara_i18n::tk("today, next, prev, +N / -N days, YYYY-MM or YYYY-MM-DD")))
+        CommandSpec::new(
+            "calendar open",
+            mandara_i18n::tk("Open the calendar"),
+            |_, cx| {
+                crate::state::shell(cx).update(cx, |s, cx| s.set_panel(Some(ID.into()), cx));
+                Ok(json!({"panel": ID}))
+            },
+        )
+        .example("calendar open"),
+    );
+    r.command(
+        ID,
+        CommandSpec::new(
+            "calendar goto",
+            mandara_i18n::tk("Open the clock panel's calendar on a day or month"),
+            |a, cx| {
+                let arg = a.rest(0);
+                let today = Local::now().date_naive();
+                let day = days::parse_target(
+                    if arg.trim().is_empty() { "today" } else { &arg },
+                    panel::selected(),
+                    today,
+                )
+                .ok_or_else(|| {
+                    mandara_i18n::t("Use today, next, prev, +N / -N days, YYYY-MM or YYYY-MM-DD")
+                        .to_string()
+                })?;
+                let shell = crate::state::shell(cx);
+                if shell.read(cx).panel.as_deref() == Some(ID) {
+                    panel::go_to(day, cx);
+                } else {
+                    panel::hold(day, cx);
+                    shell.update(cx, |s, cx| s.set_panel(Some(ID.to_string()), cx));
+                }
+                Ok(json!({ "month": day.format("%Y-%m").to_string(), "selected": day.to_string() }))
+            },
+        )
+        .arg(ArgSpec::optional(
+            "date",
+            ArgKind::String,
+            mandara_i18n::tk("today, next, prev, +N / -N days, YYYY-MM or YYYY-MM-DD"),
+        ))
         .example("calendar goto 2026-12")
         .example("calendar goto next")
         .example("calendar goto +7"),
     );
     r.command(
         ID,
-        CommandSpec::new("calendar day", mandara_i18n::tk("A day's events, ISO week and Hijri date as JSON"), |a, cx| {
-            let arg = a.rest(0);
-            let today = Local::now().date_naive();
-            let day = days::parse_target(if arg.trim().is_empty() { "today" } else { &arg }, today, today)
-                .ok_or_else(|| mandara_i18n::t("Use today, next, prev, +N / -N days, YYYY-MM or YYYY-MM-DD").to_string())?;
-            Ok(day_json(day, cx))
-        })
-        .arg(ArgSpec::optional("date", ArgKind::String, mandara_i18n::tk("today, +N / -N days or YYYY-MM-DD")))
+        CommandSpec::new(
+            "calendar day",
+            mandara_i18n::tk("A day's events, ISO week and Hijri date as JSON"),
+            |a, cx| {
+                let arg = a.rest(0);
+                let today = Local::now().date_naive();
+                let day = days::parse_target(
+                    if arg.trim().is_empty() { "today" } else { &arg },
+                    today,
+                    today,
+                )
+                .ok_or_else(|| {
+                    mandara_i18n::t("Use today, next, prev, +N / -N days, YYYY-MM or YYYY-MM-DD")
+                        .to_string()
+                })?;
+                Ok(day_json(day, cx))
+            },
+        )
+        .arg(ArgSpec::optional(
+            "date",
+            ArgKind::String,
+            mandara_i18n::tk("today, +N / -N days or YYYY-MM-DD"),
+        ))
         .example("calendar day")
         .example("calendar day 2026-12-25"),
     );
@@ -259,7 +394,10 @@ mod tests {
     fn october_2026_grid() {
         // 1 Oct 2026 is a Thursday.
         let grid = month_grid(2026, 10, 0);
-        assert_eq!(grid[0], [None, None, None, Some(1), Some(2), Some(3), Some(4)]);
+        assert_eq!(
+            grid[0],
+            [None, None, None, Some(1), Some(2), Some(3), Some(4)]
+        );
         assert_eq!(grid.last().unwrap()[5], Some(31));
         // Sunday-first: Thursday the 1st sits in column 4.
         assert_eq!(month_grid(2026, 10, 6)[0][4], Some(1));
@@ -273,8 +411,17 @@ mod tests {
     #[test]
     fn ticks_align_to_the_displayed_unit() {
         use chrono::TimeZone as _;
-        let t = Local.with_ymd_and_hms(2026, 10, 27, 12, 30, 45).single().unwrap();
-        assert_eq!(until_next_tick(&t, false), Duration::from_secs(15) + EXPIRY_MARGIN);
-        assert_eq!(until_next_tick(&t, true), Duration::from_secs(1) + EXPIRY_MARGIN);
+        let t = Local
+            .with_ymd_and_hms(2026, 10, 27, 12, 30, 45)
+            .single()
+            .unwrap();
+        assert_eq!(
+            until_next_tick(&t, false),
+            Duration::from_secs(15) + EXPIRY_MARGIN
+        );
+        assert_eq!(
+            until_next_tick(&t, true),
+            Duration::from_secs(1) + EXPIRY_MARGIN
+        );
     }
 }

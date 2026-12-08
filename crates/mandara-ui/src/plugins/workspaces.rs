@@ -18,21 +18,24 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, Background, Bounds, ColorSpace, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement, Pixels, Point, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage as _, Window, div, fill, img, linear_color_stop, linear_gradient, point, px, size,
+    AnyElement, Background, Bounds, ColorSpace, InteractiveElement, IntoElement, MouseButton,
+    ObjectFit, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled,
+    StyledImage as _, Window, div, fill, img, linear_color_stop, linear_gradient, point, px, size,
 };
 use mandara_compositor::{ClientInfo, NavigationModel};
 use mandara_core::liquid::{self, Axis, Capsule, Outline};
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
+use mandara_plugins::{
+    ArgKind, ArgSpec, CommandSpec, PluginInstance, PluginManifest, PluginRegistry, Zone,
+};
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 use smallvec::SmallVec;
 
 use super::domain_view;
-use crate::hub::Domains;
 use super::panel_fx::{SMALL_ICON_PX, TINT_FILL, TINT_HOVER, WASH_TRACK, alpha};
 use crate::fonts::tabular_nums;
+use crate::hub::Domains;
 use crate::hub::hub;
 use crate::icons::icon;
 use crate::kit::text;
@@ -148,7 +151,11 @@ struct Blob {
 impl Blob {
     /// A dot at `at`, about to grow.
     fn seed(pill: usize, at: f32) -> Self {
-        Self { pill: Some(pill), start: SpringValue::new(at, FAST), end: SpringValue::new(at, FAST) }
+        Self {
+            pill: Some(pill),
+            start: SpringValue::new(at, FAST),
+            end: SpringValue::new(at, FAST),
+        }
     }
 
     fn span(&self) -> (f32, f32) {
@@ -242,7 +249,9 @@ impl Liquid {
         }
         let centre = |(s, e): (f32, f32)| (s + e) * 0.5;
         for b in &mut self.blobs {
-            if b.pill.is_some_and(|i| !active.contains(&i) || i >= pills.len()) {
+            if b.pill
+                .is_some_and(|i| !active.contains(&i) || i >= pills.len())
+            {
                 b.pill = None;
                 let c = centre((b.start.target(), b.end.target()));
                 b.set_targets((c, c));
@@ -254,7 +263,15 @@ impl Liquid {
                 b.set_targets(span);
                 continue;
             }
-            let free = self.blobs.iter_mut().filter(|b| b.pill.is_none()).min_by(|a, b| (a.centre() - centre(span)).abs().total_cmp(&(b.centre() - centre(span)).abs()));
+            let free = self
+                .blobs
+                .iter_mut()
+                .filter(|b| b.pill.is_none())
+                .min_by(|a, b| {
+                    (a.centre() - centre(span))
+                        .abs()
+                        .total_cmp(&(b.centre() - centre(span)).abs())
+                });
             match free {
                 Some(b) => {
                     b.pill = Some(i);
@@ -275,7 +292,8 @@ impl Liquid {
         let mut moving = false;
         for b in &mut self.blobs {
             b.choose_springs();
-            moving |= step_visible(&mut b.start, dt, WORM_REST_PX) | step_visible(&mut b.end, dt, WORM_REST_PX);
+            moving |= step_visible(&mut b.start, dt, WORM_REST_PX)
+                | step_visible(&mut b.end, dt, WORM_REST_PX);
         }
         self.blobs.retain(|b| b.pill.is_some() || b.animating());
         moving
@@ -299,7 +317,8 @@ impl Liquid {
     /// Rebuilds the drawn shapes for a strip `2 × half` thick, if any blob
     /// moved since the last build.
     fn rebuild(&mut self, half: f32) {
-        let mut spans: SmallVec<[(f32, f32); BLOBS_INLINE]> = self.blobs.iter().map(Blob::span).collect();
+        let mut spans: SmallVec<[(f32, f32); BLOBS_INLINE]> =
+            self.blobs.iter().map(Blob::span).collect();
         spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         if spans == self.spans && half == self.half {
             return;
@@ -307,17 +326,27 @@ impl Liquid {
         self.spans = spans;
         self.half = half;
         self.caps.clear();
-        self.caps.extend(self.spans.iter().map(|&(s, e)| Capsule::from_span(s, e, half)));
+        self.caps.extend(
+            self.spans
+                .iter()
+                .map(|&(s, e)| Capsule::from_span(s, e, half)),
+        );
         self.quads.clear();
         self.outline.clear();
         for group in liquid::groups(&self.caps, LIQUID_K_PX) {
             if group.len() == 1 {
                 self.quads.push(self.spans[group.start]);
             } else {
-                self.outline.trace(&self.caps[group], LIQUID_K_PX, half, LIQUID_SPACING_PX);
+                self.outline
+                    .trace(&self.caps[group], LIQUID_K_PX, half, LIQUID_SPACING_PX);
             }
         }
-        self.gradient = self.spans.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &(s, e)| (lo.min(s), hi.max(e)));
+        self.gradient = self
+            .spans
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), &(s, e)| {
+                (lo.min(s), hi.max(e))
+            });
     }
 
     /// Whether `u` (along the strip) lies inside a blob.
@@ -332,12 +361,28 @@ impl Liquid {
         if len < MIN_GRADIENT_PX || g1 - g0 < MIN_GRADIENT_PX {
             return from.hsla().into();
         }
-        linear_gradient(angle, linear_color_stop(from.hsla(), (g0 - a) / len), linear_color_stop(to.hsla(), (g1 - a) / len)).color_space(ColorSpace::Oklab)
+        linear_gradient(
+            angle,
+            linear_color_stop(from.hsla(), (g0 - a) / len),
+            linear_color_stop(to.hsla(), (g1 - a) / len),
+        )
+        .color_space(ColorSpace::Oklab)
     }
 
     /// Paints the shapes with the strip's top-left at `origin`.
-    fn paint(&self, window: &mut Window, origin: Point<Pixels>, axis: Axis, from: Color, to: Color) {
-        let angle = if axis == Axis::Vertical { ALONG_Y_DEG } else { ALONG_X_DEG };
+    fn paint(
+        &self,
+        window: &mut Window,
+        origin: Point<Pixels>,
+        axis: Axis,
+        from: Color,
+        to: Color,
+    ) {
+        let angle = if axis == Axis::Vertical {
+            ALONG_Y_DEG
+        } else {
+            ALONG_X_DEG
+        };
         let o = [f32::from(origin.x), f32::from(origin.y)];
         let half = self.half;
         let at = |p: [f32; 2]| {
@@ -347,8 +392,18 @@ impl Liquid {
         for &(a, b) in &self.quads {
             let r = ((b - a) * 0.5).min(half);
             let (along, across) = (b - a, r * 2.0);
-            let size = if axis == Axis::Vertical { size(px(across), px(along)) } else { size(px(along), px(across)) };
-            window.paint_quad(fill(Bounds::new(at([a, -r]), size), self.fill_between(a, b, from, to, angle)).corner_radii(px(r)));
+            let size = if axis == Axis::Vertical {
+                size(px(across), px(along))
+            } else {
+                size(px(along), px(across))
+            };
+            window.paint_quad(
+                fill(
+                    Bounds::new(at([a, -r]), size),
+                    self.fill_between(a, b, from, to, angle),
+                )
+                .corner_radii(px(r)),
+            );
         }
         // Each merged piece is a band |v| < e(u), built from raw triangles
         // (no tessellator, no overlap): a solid strip between its edges inset
@@ -358,7 +413,9 @@ impl Liquid {
         let solid = (point(0.0, 1.0), point(0.0, 1.0), point(0.0, 1.0));
         for contour in self.outline.contours() {
             let top = liquid::top_edge(contour);
-            let (Some(first), Some(last)) = (top.first(), top.last()) else { continue };
+            let (Some(first), Some(last)) = (top.first(), top.last()) else {
+                continue;
+            };
             let thickness = top.iter().map(|p| p[1].abs()).fold(0.0, f32::max);
             let d = FRINGE_PX.min(thickness * 0.5);
             let offset = |i: usize, by: f32| {
@@ -375,17 +432,32 @@ impl Liquid {
             let (inner, outer) = (point(FRINGE_S * d, d), point(-FRINGE_S * d, -d));
             for i in 0..contour.len() {
                 let j = (i + 1) % contour.len();
-                let (i0, i1, o0, o1) = (at(offset(i, -d)), at(offset(j, -d)), at(offset(i, d)), at(offset(j, d)));
+                let (i0, i1, o0, o1) = (
+                    at(offset(i, -d)),
+                    at(offset(j, -d)),
+                    at(offset(i, d)),
+                    at(offset(j, d)),
+                );
                 path.push_triangle((i0, o0, o1), (inner, outer, outer));
                 path.push_triangle((i0, o1, i1), (inner, outer, inner));
             }
-            window.paint_path(path, self.fill_between(first[0] - d, last[0] + d, from, to, angle));
+            window.paint_path(
+                path,
+                self.fill_between(first[0] - d, last[0] + d, from, to, angle),
+            );
         }
     }
 }
 
-fn dispatch(cx: &mut gpui::App, f: impl FnOnce(&dyn mandara_compositor::CompositorBackend) -> anyhow::Result<()>) -> Result<(), String> {
-    let backend = hub(cx).read(cx).compositor.clone().ok_or("no supported compositor is running")?;
+fn dispatch(
+    cx: &mut gpui::App,
+    f: impl FnOnce(&dyn mandara_compositor::CompositorBackend) -> anyhow::Result<()>,
+) -> Result<(), String> {
+    let backend = hub(cx)
+        .read(cx)
+        .compositor
+        .clone()
+        .ok_or("no supported compositor is running")?;
     f(backend.as_ref()).map_err(|e| format!("{e:#}"))
 }
 
@@ -393,18 +465,30 @@ fn dispatch(cx: &mut gpui::App, f: impl FnOnce(&dyn mandara_compositor::Composit
 /// `monitor`, in bar order; `None` at either end (it doesn't wrap).
 pub fn neighbour(model: &NavigationModel, forward: bool) -> Option<u32> {
     let ids: Vec<(u32, bool)> = match model {
-        NavigationModel::BitmaskTags { tags, .. } => tags.iter().map(|t| (t.id, t.active)).collect(),
-        NavigationModel::Workspaces { workspaces } => workspaces.iter().map(|w| (w.id, w.active)).collect(),
+        NavigationModel::BitmaskTags { tags, .. } => {
+            tags.iter().map(|t| (t.id, t.active)).collect()
+        }
+        NavigationModel::Workspaces { workspaces } => {
+            workspaces.iter().map(|w| (w.id, w.active)).collect()
+        }
     };
     let at = ids.iter().position(|(_, active)| *active)?;
-    let next = if forward { at.checked_add(1)? } else { at.checked_sub(1)? };
+    let next = if forward {
+        at.checked_add(1)?
+    } else {
+        at.checked_sub(1)?
+    };
     ids.get(next).map(|(id, _)| *id)
 }
 
 /// Views the next (`forward`) or previous tag / workspace of `monitor`
 /// (scrolling over empty bar space).
 pub fn step(monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<(), String> {
-    let next = hub(cx).read(cx).navigation.get(monitor).and_then(|m| neighbour(m, forward));
+    let next = hub(cx)
+        .read(cx)
+        .navigation
+        .get(monitor)
+        .and_then(|m| neighbour(m, forward));
     match next {
         Some(id) => dispatch(cx, |b| b.select_primary(monitor, id)),
         None => Ok(()),
@@ -416,7 +500,12 @@ fn number_label(id: u32) -> SharedString {
     thread_local! {
         static LABELS: RefCell<HashMap<u32, SharedString>> = RefCell::new(HashMap::new());
     }
-    LABELS.with(|l| l.borrow_mut().entry(id).or_insert_with(|| id.to_string().into()).clone())
+    LABELS.with(|l| {
+        l.borrow_mut()
+            .entry(id)
+            .or_insert_with(|| id.to_string().into())
+            .clone()
+    })
 }
 
 /// One pill, normalized from either navigation model. Borrows the hub's
@@ -439,7 +528,11 @@ impl Pill<'_> {
         } else {
             let n = self.apps.len() as f32;
             let extra = if self.extra > 0 { OVERFLOW_W_PX } else { 0.0 };
-            NUMBER_W - NUMBER_TUCK_PX + n * crate::style::bar_icon(ICON) + (n - 1.0) * ICON_GAP + extra + APPS_PAD_PX
+            NUMBER_W - NUMBER_TUCK_PX
+                + n * crate::style::bar_icon(ICON)
+                + (n - 1.0) * ICON_GAP
+                + extra
+                + APPS_PAD_PX
         }
     }
 }
@@ -457,7 +550,11 @@ pub struct Look {
 
 impl Default for Look {
     fn default() -> Self {
-        Self { labels: Labels::Auto, hide_empty: false, app_icons: true }
+        Self {
+            labels: Labels::Auto,
+            hide_empty: false,
+            app_icons: true,
+        }
     }
 }
 
@@ -482,7 +579,11 @@ impl Look {
             "dots" => Labels::Dots,
             _ => Labels::Auto,
         };
-        Self { labels, hide_empty: cfg.plugins.setting(ID, "hide_empty", false), app_icons: cfg.plugins.setting(ID, "app_icons", true) }
+        Self {
+            labels,
+            hide_empty: cfg.plugins.setting(ID, "hide_empty", false),
+            app_icons: cfg.plugins.setting(ID, "app_icons", true),
+        }
     }
 }
 
@@ -491,10 +592,18 @@ const APPS_INLINE: usize = 8;
 /// Workspace names this short are shown instead of their number.
 const SHORT_NAME_CHARS: usize = 2;
 
-fn pills<'a>(model: &'a NavigationModel, clients: &'a [ClientInfo], monitor: &str, look: Look) -> Vec<Pill<'a>> {
+fn pills<'a>(
+    model: &'a NavigationModel,
+    clients: &'a [ClientInfo],
+    monitor: &str,
+    look: Look,
+) -> Vec<Pill<'a>> {
     let apps_on = |id: u32| -> (SmallVec<[&'a str; MAX_ICONS]>, usize) {
         let mut seen: SmallVec<[&'a str; APPS_INLINE]> = SmallVec::new();
-        for c in clients.iter().filter(|c| (monitor.is_empty() || c.monitor.is_empty() || c.monitor == monitor) && c.tags.contains(&id)) {
+        for c in clients.iter().filter(|c| {
+            (monitor.is_empty() || c.monitor.is_empty() || c.monitor == monitor)
+                && c.tags.contains(&id)
+        }) {
             if !c.app_id.is_empty() && !seen.contains(&c.app_id.as_str()) {
                 seen.push(c.app_id.as_str());
             }
@@ -505,10 +614,14 @@ fn pills<'a>(model: &'a NavigationModel, clients: &'a [ClientInfo], monitor: &st
     let label = |id: u32, name: Option<&str>| -> SharedString {
         match (look.labels, name) {
             (Labels::Dots, _) => DOT_LABEL.into(),
-            (Labels::Auto, Some(n)) if !n.is_empty() && n.chars().count() <= SHORT_NAME_CHARS => n.to_string().into(),
+            (Labels::Auto, Some(n)) if !n.is_empty() && n.chars().count() <= SHORT_NAME_CHARS => {
+                n.to_string().into()
+            }
             // A workspace without a number (Sway's `web`): its id is made
             // up, so the start of its name stands in for the number.
-            (_, Some(n)) if mandara_compositor::is_unnumbered(id) && !n.is_empty() => n.chars().take(SHORT_NAME_CHARS).collect::<String>().into(),
+            (_, Some(n)) if mandara_compositor::is_unnumbered(id) && !n.is_empty() => {
+                n.chars().take(SHORT_NAME_CHARS).collect::<String>().into()
+            }
             _ => number_label(id),
         }
     };
@@ -519,12 +632,38 @@ fn pills<'a>(model: &'a NavigationModel, clients: &'a [ClientInfo], monitor: &st
             return None;
         }
         let occupied = occupied || !apps.is_empty();
-        let (apps, extra) = if look.app_icons { (apps, extra) } else { (SmallVec::new(), 0) };
-        Some(Pill { id, label, active, urgent, occupied, apps, extra })
+        let (apps, extra) = if look.app_icons {
+            (apps, extra)
+        } else {
+            (SmallVec::new(), 0)
+        };
+        Some(Pill {
+            id,
+            label,
+            active,
+            urgent,
+            occupied,
+            apps,
+            extra,
+        })
     };
     match model {
-        NavigationModel::BitmaskTags { tags, .. } => tags.iter().filter_map(|t| mk(t.id, label(t.id, None), t.active, t.urgent, t.occupied)).collect(),
-        NavigationModel::Workspaces { workspaces } => workspaces.iter().filter_map(|w| mk(w.id, label(w.id, Some(&w.name)), w.active, w.urgent, w.occupied)).collect(),
+        NavigationModel::BitmaskTags { tags, .. } => tags
+            .iter()
+            .filter_map(|t| mk(t.id, label(t.id, None), t.active, t.urgent, t.occupied))
+            .collect(),
+        NavigationModel::Workspaces { workspaces } => workspaces
+            .iter()
+            .filter_map(|w| {
+                mk(
+                    w.id,
+                    label(w.id, Some(&w.name)),
+                    w.active,
+                    w.urgent,
+                    w.occupied,
+                )
+            })
+            .collect(),
     }
 }
 
@@ -546,7 +685,9 @@ const MONO_CACHE_CAP: usize = 256;
 
 /// A stable hue (degrees) for `name`.
 pub fn name_hue(name: &str) -> f32 {
-    (name.bytes().fold(HASH_SEED, |h, b| h.wrapping_mul(HASH_MUL).wrapping_add(u32::from(b))) % HUE_DEGREES) as f32
+    (name.bytes().fold(HASH_SEED, |h, b| {
+        h.wrapping_mul(HASH_MUL).wrapping_add(u32::from(b))
+    }) % HUE_DEGREES) as f32
 }
 
 /// A generated icon for apps without a themed one: a soft rounded tile with
@@ -566,23 +707,39 @@ pub fn monogram(app_id: &str, size: f32, palette: &MandaraPalette) -> AnyElement
             m.clear();
         }
         let name = crate::plugins::window::app_name(app_id);
-        let letter: SharedString = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "•".into()).into();
+        let letter: SharedString = name
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "•".into())
+            .into();
         let hit = (letter, name_hue(app_id));
         m.insert(app_id.to_string(), hit.clone());
         hit
     });
-    let bg = Color::oklch(if palette.is_dark { MONO_L.0 } else { MONO_L.1 }, MONO_CHROMA, hue);
+    let bg = Color::oklch(
+        if palette.is_dark { MONO_L.0 } else { MONO_L.1 },
+        MONO_CHROMA,
+        hue,
+    );
     div()
         .size(px(size))
         .flex_none()
         .rounded(px(crate::style::radius(size * MONO_RADIUS_FRAC)))
-        .bg(mandara_core::oklab_gradient(MONO_ANGLE_DEG, bg.lighten(MONO_SHADE), bg.lighten(-MONO_SHADE)))
+        .bg(mandara_core::oklab_gradient(
+            MONO_ANGLE_DEG,
+            bg.lighten(MONO_SHADE),
+            bg.lighten(-MONO_SHADE),
+        ))
         .flex()
         .items_center()
         .justify_center()
         .text_size(px(size * MONO_TEXT_FRAC))
         .font_weight(gpui::FontWeight::BOLD)
-        .text_color(bg.best_on(Color::hex("#ffffff"), Color::hex("#14110f")).hsla())
+        .text_color(
+            bg.best_on(Color::hex("#ffffff"), Color::hex("#14110f"))
+                .hsla(),
+        )
         .child(letter)
         .into_any_element()
 }
@@ -637,10 +794,17 @@ fn resolve_icon(app_id: &str, monochrome: bool) -> AppIcon {
         }
         // A symbolic icon that draws nothing (unreadable, or no shapes)
         // would leave a blank where the icon goes: use the colour one.
-        let found = crate::apps::icon_for_app_id(app_id, monochrome).filter(|i| !i.symbolic || crate::icon_raster::svg_draws(&i.path));
-        let found = if found.is_none() && monochrome { crate::apps::icon_for_app_id(app_id, false).filter(|i| !i.symbolic) } else { found };
+        let found = crate::apps::icon_for_app_id(app_id, monochrome)
+            .filter(|i| !i.symbolic || crate::icon_raster::svg_draws(&i.path));
+        let found = if found.is_none() && monochrome {
+            crate::apps::icon_for_app_id(app_id, false).filter(|i| !i.symbolic)
+        } else {
+            found
+        };
         let icon = match found {
-            Some(i) if i.symbolic => AppIcon::Symbolic(i.path.to_string_lossy().into_owned().into()),
+            Some(i) if i.symbolic => {
+                AppIcon::Symbolic(i.path.to_string_lossy().into_owned().into())
+            }
             Some(i) => AppIcon::Raster(i.path.into()),
             None => AppIcon::Missing,
         };
@@ -652,7 +816,13 @@ fn resolve_icon(app_id: &str, monochrome: bool) -> AppIcon {
 /// The app's icon from the installed theme — monochrome symbolic (tinted
 /// with `tint`) when preferred and available, else full color — or a
 /// generated monogram.
-pub fn app_icon(app_id: &str, size: f32, tint: Color, monochrome: bool, palette: &MandaraPalette) -> AnyElement {
+pub fn app_icon(
+    app_id: &str,
+    size: f32,
+    tint: Color,
+    monochrome: bool,
+    palette: &MandaraPalette,
+) -> AnyElement {
     app_icon_at(app_id, size, size, tint, monochrome, palette)
 }
 
@@ -663,19 +833,45 @@ pub fn app_icon(app_id: &str, size: f32, tint: Color, monochrome: bool, palette:
 /// An icon file that fails to decode shows the app's monogram instead of
 /// a blank (a workspace pill kept room for an icon that never drew, its
 /// number pushed aside: issue #20).
-pub fn app_icon_at(app_id: &str, size: f32, decode_size: f32, tint: Color, monochrome: bool, palette: &MandaraPalette) -> AnyElement {
+pub fn app_icon_at(
+    app_id: &str,
+    size: f32,
+    decode_size: f32,
+    tint: Color,
+    monochrome: bool,
+    palette: &MandaraPalette,
+) -> AnyElement {
     let fallback = || {
         let (app_id, palette) = (app_id.to_string(), palette.clone());
         move || monogram(&app_id, size, &palette)
     };
     match resolve_icon(app_id, monochrome) {
-        AppIcon::Symbolic(path) => gpui::svg().external_path(path).size(px(size)).flex_none().text_color(tint.hsla()).into_any_element(),
+        AppIcon::Symbolic(path) => gpui::svg()
+            .external_path(path)
+            .size(px(size))
+            .flex_none()
+            .text_color(tint.hsla())
+            .into_any_element(),
         AppIcon::Raster(path) if crate::icon_raster::handles(&path) => div()
             .size(px(size))
             .flex_none()
-            .child(img(crate::icon_raster::source(&path, decode_size.max(size))).size_full().object_fit(ObjectFit::Contain).with_fallback(fallback()))
+            .child(
+                img(crate::icon_raster::source(&path, decode_size.max(size)))
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .with_fallback(fallback()),
+            )
             .into_any_element(),
-        AppIcon::Raster(path) => div().size(px(size)).flex_none().child(img(path).size_full().object_fit(ObjectFit::Contain).with_fallback(fallback())).into_any_element(),
+        AppIcon::Raster(path) => div()
+            .size(px(size))
+            .flex_none()
+            .child(
+                img(path)
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .with_fallback(fallback()),
+            )
+            .into_any_element(),
         AppIcon::Missing => monogram(app_id, size, palette),
     }
 }
@@ -715,21 +911,35 @@ fn layout_label(code: &str) -> (&'static str, &'static str) {
         ("stacked", "window", mandara_i18n::tk("Stacked")),
     ];
     // River's layout generator names itself (`rivertile - left`).
-    let code = if code.trim().starts_with("rivertile") { "T" } else { code.trim() };
+    let code = if code.trim().starts_with("rivertile") {
+        "T"
+    } else {
+        code.trim()
+    };
     LAYOUTS
         .iter()
         .find(|(c, ..)| c.eq_ignore_ascii_case(code))
-        .map_or(("grid", mandara_i18n::tk("Layout")), |&(_, glyph, name)| (glyph, name))
+        .map_or(("grid", mandara_i18n::tk("Layout")), |&(_, glyph, name)| {
+            (glyph, name)
+        })
 }
 
 /// A tag's `+N` label for apps past the icons shown.
 fn overflow(extra: usize, fg: Color) -> AnyElement {
-    div().text_size(px(OVERFLOW_TEXT_PX)).text_color(fg.with_alpha(OVERFLOW_ALPHA).hsla()).child(format!("+{extra}")).into_any_element()
+    div()
+        .text_size(px(OVERFLOW_TEXT_PX))
+        .text_color(fg.with_alpha(OVERFLOW_ALPHA).hsla())
+        .child(format!("+{extra}"))
+        .into_any_element()
 }
 
 /// A tag's clicks: left views it, right toggles it into the composite
 /// view, middle toggles the focused window onto it.
-fn tag_actions(el: gpui::Stateful<gpui::Div>, monitor: &SharedString, id: u32) -> gpui::Stateful<gpui::Div> {
+fn tag_actions(
+    el: gpui::Stateful<gpui::Div>,
+    monitor: &SharedString,
+    id: u32,
+) -> gpui::Stateful<gpui::Div> {
     let (m1, m2) = (monitor.clone(), monitor.clone());
     el.on_click(move |_, _, cx| {
         let _ = dispatch(cx, |b| b.select_primary(&m1, id));
@@ -779,19 +989,33 @@ fn face<'a>(p: &Pill<'a>, square: bool) -> Face<'a> {
 /// tags with windows in the bar's icon colour (with app icons off too),
 /// empty ones in the raised surface, each with its app icon (or icons) as the shipped pills show
 /// them.
-fn shaped_strip(list: &[Pill], b: crate::bar::items::TagButtons, monitor: &SharedString, monochrome: bool, palette: &MandaraPalette) -> AnyElement {
+fn shaped_strip(
+    list: &[Pill],
+    b: crate::bar::items::TagButtons,
+    monitor: &SharedString,
+    monochrome: bool,
+    palette: &MandaraPalette,
+) -> AnyElement {
     use mandara_config::surfaces::{BarIconFill, BarItemShape};
     let count = list.len();
     let square = b.square();
-    let empty = palette.surface_container_high.mix(palette.on_surface, EMPTY_MIX);
+    let empty = palette
+        .surface_container_high
+        .mix(palette.on_surface, EMPTY_MIX);
     // Tags with windows wear the bar's icon colour, like its other round
     // buttons; with no icon colour of its own, a tone of the accent.
     let busy = match b.fill {
-        BarIconFill::Match => palette.primary_container.mix(palette.surface_container_high, BUSY_MIX),
+        BarIconFill::Match => palette
+            .primary_container
+            .mix(palette.surface_container_high, BUSY_MIX),
         fill => crate::bar::items::icon_color(fill, palette.primary_container, palette),
     };
     let icon_px = (b.thick * SHAPED_ICON_SHARE).max(crate::style::bar_icon(ICON));
-    let gap = if b.look.item == BarItemShape::Connected && !square { CONNECTED_GAP_PX } else { SHAPED_GAP_PX };
+    let gap = if b.look.item == BarItemShape::Connected && !square {
+        CONNECTED_GAP_PX
+    } else {
+        SHAPED_GAP_PX
+    };
     let children = list.iter().enumerate().map(|(i, p)| {
         let placed = b.place(p.width(), i, count);
         let (fill, fg) = if p.active {
@@ -815,17 +1039,40 @@ fn shaped_strip(list: &[Pill], b: crate::bar::items::TagButtons, monitor: &Share
             .gap(px(ICON_GAP))
             .cursor_pointer()
             .text_size(px(text::LABEL))
-            .font_weight(if p.active || p.occupied { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL })
+            .font_weight(if p.active || p.occupied {
+                gpui::FontWeight::SEMIBOLD
+            } else {
+                gpui::FontWeight::NORMAL
+            })
             .text_color(fg.hsla())
             .hover(|s| s.opacity(SHAPED_HOVER_OPACITY))
-            .child(crate::shell::item_tile(&placed, fill, palette.surface_base, None));
+            .child(crate::shell::item_tile(
+                &placed,
+                fill,
+                palette.surface_base,
+                None,
+            ));
         let button = match face(p, square) {
             Face::Icon(app) => button.child(app_icon(app, icon_px, fg, monochrome, palette)),
             Face::Label if square => button.child(p.label.clone()),
             Face::Label => {
-                let mut button = button.child(div().px(px(if p.apps.is_empty() { 0.0 } else { NUMBER_PAD_PX })).child(p.label.clone()));
+                let mut button = button.child(
+                    div()
+                        .px(px(if p.apps.is_empty() {
+                            0.0
+                        } else {
+                            NUMBER_PAD_PX
+                        }))
+                        .child(p.label.clone()),
+                );
                 for app in &p.apps {
-                    button = button.child(app_icon(app, crate::style::bar_icon(ICON), fg, monochrome, palette));
+                    button = button.child(app_icon(
+                        app,
+                        crate::style::bar_icon(ICON),
+                        fg,
+                        monochrome,
+                        palette,
+                    ));
                 }
                 if p.extra > 0 {
                     button = button.child(overflow(p.extra, fg));
@@ -835,187 +1082,320 @@ fn shaped_strip(list: &[Pill], b: crate::bar::items::TagButtons, monitor: &Share
         };
         tag_actions(button, monitor, p.id)
     });
-    gpui::prelude::FluentBuilder::when(div().flex().items_center(), b.look.vertical, |el| el.flex_col()).gap(px(gap)).font_features(tabular_nums()).children(children).into_any_element()
+    gpui::prelude::FluentBuilder::when(div().flex().items_center(), b.look.vertical, |el| {
+        el.flex_col()
+    })
+    .gap(px(gap))
+    .font_features(tabular_nums())
+    .children(children)
+    .into_any_element()
 }
 
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Workspaces"), mandara_i18n::tk("Tags / workspaces with their apps"),Some(Zone::Left)), |window, cx, panel_cx| {
-        let liquid = Rc::new(RefCell::new(Liquid::new()));
-        // MangoWM layout pill: (layout shown, pop spring, clock).
-        let layout_anim = Rc::new(RefCell::new((String::new(), SpringValue::new(1.0, FAST), FrameClock::new())));
-        let monitor: SharedString = panel_cx.monitor().to_string().into();
-        let bar = domain_view(Domains::NAVIGATION.union(Domains::CLIENTS).union(Domains::KEYBOARD),
-            None,
-            move |palette, window, cx| {
-                sync_icon_cache(cx);
-                let cx_ref: &gpui::App = cx;
-                let h = hub(cx_ref).read(cx_ref);
-                let Some(model) = h.navigation.get(monitor.as_ref()).or_else(|| h.navigation.values().next()) else { return div().into_any_element() };
-                let cfg = crate::state::config(cx_ref).read(cx_ref).snapshot();
-                let list = pills(model, &h.clients, &monitor, Look::of(&cfg));
-                let monochrome = cfg.appearance.bar_icons == mandara_config::IconStyle::Monochrome;
-                // A side bar stacks number-only pills in a column.
-                let vertical = crate::bar::vertical(cx_ref);
-                let along = |p: &Pill| if vertical { PILL_H } else { p.width() };
-
-                // A bar that shapes its items gives every tag a button in
-                // its own shapes; otherwise the shipped pills and liquid.
-                let strip = if let Some(buttons) = crate::bar::items::tag_buttons(&cfg, vertical, ID) {
-                    shaped_strip(&list, buttons, &monitor, monochrome, palette)
-                } else {
-                // Pixel layout of every pill (along the strip).
-                let mut xs: SmallVec<[(f32, f32); APPS_INLINE * 2]> = SmallVec::with_capacity(list.len());
-                let mut x = 0.0;
-                for p in &list {
-                    xs.push((x, along(p)));
-                    x += along(p) + GAP;
-                }
-                // One liquid blob per active tag; neighbours fuse.
-                let spans: SmallVec<[(f32, f32); APPS_INLINE * 2]> = xs.iter().map(|&(x, w)| (x, x + w)).collect();
-                let active: SmallVec<[usize; BLOBS_INLINE]> = list.iter().enumerate().filter(|(_, p)| p.active).map(|(i, _)| i).collect();
-                let strip_len = (x - GAP).max(0.0);
-                let (axis, half) = if vertical { (Axis::Vertical, NUMBER_W / 2.0) } else { (Axis::Horizontal, PILL_H / 2.0) };
-                let mut blobs = liquid.borrow_mut();
-                blobs.reconcile(&active, &spans);
-                if blobs.advance(Instant::now()) {
-                    window.request_animation_frame();
-                }
-                blobs.rebuild(half);
-                let indicator = {
-                    let liquid = liquid.clone();
-                    let (from, to) = (palette.accent_gradient_start, palette.accent_gradient_end);
-                    gpui::canvas(|_, _, _| {}, move |bounds: Bounds<Pixels>, (), window, _| liquid.borrow().paint(window, bounds.origin, axis, from, to))
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .w(px(if vertical { NUMBER_W } else { strip_len }))
-                        .h(px(if vertical { strip_len } else { PILL_H }))
-                };
-
-                let hover = palette.on_surface.with_alpha(alpha(WASH_TRACK, palette)).hsla();
-                let children = list.iter().enumerate().map(|(i, p)| {
-                    let (px0, pw) = xs[i];
-                    let centre = px0 + pw / 2.0;
-                    let under = blobs.covers(centre);
-                    let fg = if under {
-                        palette.on_primary
-                    } else if p.urgent {
-                        palette.urgent_coral
-                    } else if p.apps.is_empty() {
-                        palette.on_surface_variant.with_alpha(EMPTY_ALPHA)
-                    } else {
-                        palette.on_surface
+    r.register(
+        PluginManifest::builtin(
+            ID,
+            mandara_i18n::tk("Workspaces"),
+            mandara_i18n::tk("Tags / workspaces with their apps"),
+            Some(Zone::Left),
+        ),
+        |window, cx, panel_cx| {
+            let liquid = Rc::new(RefCell::new(Liquid::new()));
+            // MangoWM layout pill: (layout shown, pop spring, clock).
+            let layout_anim = Rc::new(RefCell::new((
+                String::new(),
+                SpringValue::new(1.0, FAST),
+                FrameClock::new(),
+            )));
+            let monitor: SharedString = panel_cx.monitor().to_string().into();
+            let bar = domain_view(
+                Domains::NAVIGATION
+                    .union(Domains::CLIENTS)
+                    .union(Domains::KEYBOARD),
+                None,
+                move |palette, window, cx| {
+                    sync_icon_cache(cx);
+                    let cx_ref: &gpui::App = cx;
+                    let h = hub(cx_ref).read(cx_ref);
+                    let Some(model) = h
+                        .navigation
+                        .get(monitor.as_ref())
+                        .or_else(|| h.navigation.values().next())
+                    else {
+                        return div().into_any_element();
                     };
-                    let mut pill = div()
-                        .id(("tag", i))
-                        .h(px(PILL_H))
-                        .w(px(if vertical { NUMBER_W } else { pw }))
-                        .flex_none()
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(ICON_GAP))
-                        .cursor_pointer()
-                        .text_size(px(text::LABEL))
-                        .font_weight(if under || !p.apps.is_empty() { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL })
-                        .text_color(fg.hsla())
-                        .hover(move |s| s.bg(hover))
-                        .child(div().px(px(if p.apps.is_empty() { 0.0 } else { NUMBER_PAD_PX })).child(p.label.clone()));
-                    for app in p.apps.iter().filter(|_| !vertical) {
-                        pill = pill.child(app_icon(app, crate::style::bar_icon(ICON), fg, monochrome, palette));
-                    }
-                    if p.extra > 0 && !vertical {
-                        pill = pill.child(overflow(p.extra, fg));
-                    }
-                    tag_actions(pill, &monitor, p.id)
-                });
-                gpui::prelude::FluentBuilder::when(div().relative().flex(), vertical, |el| el.flex_col()).gap(px(GAP)).font_features(tabular_nums()).child(indicator).children(children).into_any_element()
-                };
-                if vertical {
-                    return strip;
-                }
-                // MangoWM: the active tag's layout; Umbriel: the active
-                // workspace's own layout (click cycles either), and a badge
-                // for non-default keymodes / submaps.
-                let active_layout = match model {
-                    NavigationModel::BitmaskTags { active_layout, .. } => active_layout,
-                    NavigationModel::Workspaces { workspaces } => match workspaces.iter().find(|w| w.active).map(|w| &w.layout).filter(|l| !l.is_empty()) {
-                        Some(layout) => layout,
-                        None => return strip,
-                    },
-                };
-                let keymode = h.keymode.as_str();
-                let (glyph, name) = layout_label(active_layout);
-                let pop = {
-                    let mut l = layout_anim.borrow_mut();
-                    if l.0 != *active_layout {
-                        l.0.clone_from(active_layout);
-                        l.1.snap_to(0.0);
-                        l.1.set_target(1.0);
-                    }
-                    if l.1.is_animating() {
-                        let dt = l.2.tick(Instant::now());
-                        if step_visible(&mut l.1, dt, POP_REST) {
-                            window.request_animation_frame();
-                        } else {
-                            l.2.idle();
-                        }
-                    }
-                    l.1.value().clamp(0.0, POP_MAX)
-                };
-                let secondary = palette.secondary;
-                // The layout pill is a button: it follows the button design
-                // picked under Themes → Components.
-                let ink = crate::components::buttons::Ink { bg: Some(secondary.with_alpha(TINT_FILL.0)), hover: secondary.with_alpha(TINT_HOVER.0), outline: None };
-                let layout_pill = div().id("mango-layout").h(px(PILL_H)).px(px(LAYOUT_PAD_X_PX));
-                let layout_pill = crate::components::buttons::designed(layout_pill, "mango-layout", PILL_H, false, ink, Some(palette), |el| {
-                    el.rounded_full().bg(secondary.with_alpha(TINT_FILL.0).hsla()).hover(move |s| s.bg(secondary.with_alpha(TINT_HOVER.0).hsla()))
-                });
-                let layout_pill = layout_pill
-                    .flex()
-                    .items_center()
-                    .gap(px(LAYOUT_GAP_PX))
-                    .cursor_pointer()
-                    .text_color(secondary.hsla())
-                    .text_size(px(LAYOUT_TEXT_PX))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .opacity(LAYOUT_MIN_OPACITY + (1.0 - LAYOUT_MIN_OPACITY) * pop.min(1.0))
-                    .child(icon(glyph, SMALL_ICON_PX * (LAYOUT_GLYPH_MIN + (1.0 - LAYOUT_GLYPH_MIN) * pop), secondary))
-                    .child(mandara_i18n::tr(name))
-                    .on_click(|_, _, cx| {
-                        let _ = dispatch(cx, |b| b.cycle_layout(""));
-                    });
-                let mode = (!keymode.is_empty() && keymode != "default").then(|| {
-                    // A badge: shaped like the chips of the current design.
-                    let chip = crate::style::chip_design();
-                    div()
-                        .h(px(PILL_H))
-                        .px(px(KEYMODE_PAD_X_PX))
-                        .rounded(px(crate::components::chips::chip_radius(chip, PILL_H)))
-                        .flex()
-                        .items_center()
-                        .bg(palette.tertiary.hsla())
-                        .text_color(palette.on_primary.hsla())
-                        .text_size(px(KEYMODE_TEXT_PX))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .child(keymode.to_uppercase())
-                });
-                div().flex().items_center().gap(px(STRIP_GAP_PX)).child(strip).child(layout_pill).children(mode).into_any_element()
-            },
-            window,
-            cx,
-        );
-        PluginInstance { bar: Some(bar), ..PluginInstance::empty() }
-    });
+                    let cfg = crate::state::config(cx_ref).read(cx_ref).snapshot();
+                    let list = pills(model, &h.clients, &monitor, Look::of(&cfg));
+                    let monochrome =
+                        cfg.appearance.bar_icons == mandara_config::IconStyle::Monochrome;
+                    // A side bar stacks number-only pills in a column.
+                    let vertical = crate::bar::vertical(cx_ref);
+                    let along = |p: &Pill| if vertical { PILL_H } else { p.width() };
 
-    r.command(ID, CommandSpec::new("workspace list", mandara_i18n::tk("Tags / workspaces per monitor"), |_, cx| {
-        Ok(serde_json::to_value(&hub(cx).read(cx).navigation).unwrap_or_default())
-    }));
+                    // A bar that shapes its items gives every tag a button in
+                    // its own shapes; otherwise the shipped pills and liquid.
+                    let strip =
+                        if let Some(buttons) = crate::bar::items::tag_buttons(&cfg, vertical, ID) {
+                            shaped_strip(&list, buttons, &monitor, monochrome, palette)
+                        } else {
+                            // Pixel layout of every pill (along the strip).
+                            let mut xs: SmallVec<[(f32, f32); APPS_INLINE * 2]> =
+                                SmallVec::with_capacity(list.len());
+                            let mut x = 0.0;
+                            for p in &list {
+                                xs.push((x, along(p)));
+                                x += along(p) + GAP;
+                            }
+                            // One liquid blob per active tag; neighbours fuse.
+                            let spans: SmallVec<[(f32, f32); APPS_INLINE * 2]> =
+                                xs.iter().map(|&(x, w)| (x, x + w)).collect();
+                            let active: SmallVec<[usize; BLOBS_INLINE]> = list
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, p)| p.active)
+                                .map(|(i, _)| i)
+                                .collect();
+                            let strip_len = (x - GAP).max(0.0);
+                            let (axis, half) = if vertical {
+                                (Axis::Vertical, NUMBER_W / 2.0)
+                            } else {
+                                (Axis::Horizontal, PILL_H / 2.0)
+                            };
+                            let mut blobs = liquid.borrow_mut();
+                            blobs.reconcile(&active, &spans);
+                            if blobs.advance(Instant::now()) {
+                                window.request_animation_frame();
+                            }
+                            blobs.rebuild(half);
+                            let indicator = {
+                                let liquid = liquid.clone();
+                                let (from, to) =
+                                    (palette.accent_gradient_start, palette.accent_gradient_end);
+                                gpui::canvas(
+                                    |_, _, _| {},
+                                    move |bounds: Bounds<Pixels>, (), window, _| {
+                                        liquid.borrow().paint(window, bounds.origin, axis, from, to)
+                                    },
+                                )
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .w(px(if vertical { NUMBER_W } else { strip_len }))
+                                .h(px(if vertical {
+                                    strip_len
+                                } else {
+                                    PILL_H
+                                }))
+                            };
+
+                            let hover = palette
+                                .on_surface
+                                .with_alpha(alpha(WASH_TRACK, palette))
+                                .hsla();
+                            let children = list.iter().enumerate().map(|(i, p)| {
+                                let (px0, pw) = xs[i];
+                                let centre = px0 + pw / 2.0;
+                                let under = blobs.covers(centre);
+                                let fg = if under {
+                                    palette.on_primary
+                                } else if p.urgent {
+                                    palette.urgent_coral
+                                } else if p.apps.is_empty() {
+                                    palette.on_surface_variant.with_alpha(EMPTY_ALPHA)
+                                } else {
+                                    palette.on_surface
+                                };
+                                let mut pill = div()
+                                    .id(("tag", i))
+                                    .h(px(PILL_H))
+                                    .w(px(if vertical { NUMBER_W } else { pw }))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(ICON_GAP))
+                                    .cursor_pointer()
+                                    .text_size(px(text::LABEL))
+                                    .font_weight(if under || !p.apps.is_empty() {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .text_color(fg.hsla())
+                                    .hover(move |s| s.bg(hover))
+                                    .child(
+                                        div()
+                                            .px(px(if p.apps.is_empty() {
+                                                0.0
+                                            } else {
+                                                NUMBER_PAD_PX
+                                            }))
+                                            .child(p.label.clone()),
+                                    );
+                                for app in p.apps.iter().filter(|_| !vertical) {
+                                    pill = pill.child(app_icon(
+                                        app,
+                                        crate::style::bar_icon(ICON),
+                                        fg,
+                                        monochrome,
+                                        palette,
+                                    ));
+                                }
+                                if p.extra > 0 && !vertical {
+                                    pill = pill.child(overflow(p.extra, fg));
+                                }
+                                tag_actions(pill, &monitor, p.id)
+                            });
+                            gpui::prelude::FluentBuilder::when(
+                                div().relative().flex(),
+                                vertical,
+                                |el| el.flex_col(),
+                            )
+                            .gap(px(GAP))
+                            .font_features(tabular_nums())
+                            .child(indicator)
+                            .children(children)
+                            .into_any_element()
+                        };
+                    if vertical {
+                        return strip;
+                    }
+                    // MangoWM: the active tag's layout; Umbriel: the active
+                    // workspace's own layout (click cycles either), and a badge
+                    // for non-default keymodes / submaps.
+                    let active_layout = match model {
+                        NavigationModel::BitmaskTags { active_layout, .. } => active_layout,
+                        NavigationModel::Workspaces { workspaces } => match workspaces
+                            .iter()
+                            .find(|w| w.active)
+                            .map(|w| &w.layout)
+                            .filter(|l| !l.is_empty())
+                        {
+                            Some(layout) => layout,
+                            None => return strip,
+                        },
+                    };
+                    let keymode = h.keymode.as_str();
+                    let (glyph, name) = layout_label(active_layout);
+                    let pop = {
+                        let mut l = layout_anim.borrow_mut();
+                        if l.0 != *active_layout {
+                            l.0.clone_from(active_layout);
+                            l.1.snap_to(0.0);
+                            l.1.set_target(1.0);
+                        }
+                        if l.1.is_animating() {
+                            let dt = l.2.tick(Instant::now());
+                            if step_visible(&mut l.1, dt, POP_REST) {
+                                window.request_animation_frame();
+                            } else {
+                                l.2.idle();
+                            }
+                        }
+                        l.1.value().clamp(0.0, POP_MAX)
+                    };
+                    let secondary = palette.secondary;
+                    // The layout pill is a button: it follows the button design
+                    // picked under Themes → Components.
+                    let ink = crate::components::buttons::Ink {
+                        bg: Some(secondary.with_alpha(TINT_FILL.0)),
+                        hover: secondary.with_alpha(TINT_HOVER.0),
+                        outline: None,
+                    };
+                    let layout_pill = div()
+                        .id("mango-layout")
+                        .h(px(PILL_H))
+                        .px(px(LAYOUT_PAD_X_PX));
+                    let layout_pill = crate::components::buttons::designed(
+                        layout_pill,
+                        "mango-layout",
+                        PILL_H,
+                        false,
+                        ink,
+                        Some(palette),
+                        |el| {
+                            el.rounded_full()
+                                .bg(secondary.with_alpha(TINT_FILL.0).hsla())
+                                .hover(move |s| s.bg(secondary.with_alpha(TINT_HOVER.0).hsla()))
+                        },
+                    );
+                    let layout_pill = layout_pill
+                        .flex()
+                        .items_center()
+                        .gap(px(LAYOUT_GAP_PX))
+                        .cursor_pointer()
+                        .text_color(secondary.hsla())
+                        .text_size(px(LAYOUT_TEXT_PX))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .opacity(LAYOUT_MIN_OPACITY + (1.0 - LAYOUT_MIN_OPACITY) * pop.min(1.0))
+                        .child(icon(
+                            glyph,
+                            SMALL_ICON_PX * (LAYOUT_GLYPH_MIN + (1.0 - LAYOUT_GLYPH_MIN) * pop),
+                            secondary,
+                        ))
+                        .child(mandara_i18n::tr(name))
+                        .on_click(|_, _, cx| {
+                            let _ = dispatch(cx, |b| b.cycle_layout(""));
+                        });
+                    let mode = (!keymode.is_empty() && keymode != "default").then(|| {
+                        // A badge: shaped like the chips of the current design.
+                        let chip = crate::style::chip_design();
+                        div()
+                            .h(px(PILL_H))
+                            .px(px(KEYMODE_PAD_X_PX))
+                            .rounded(px(crate::components::chips::chip_radius(chip, PILL_H)))
+                            .flex()
+                            .items_center()
+                            .bg(palette.tertiary.hsla())
+                            .text_color(palette.on_primary.hsla())
+                            .text_size(px(KEYMODE_TEXT_PX))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(keymode.to_uppercase())
+                    });
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(STRIP_GAP_PX))
+                        .child(strip)
+                        .child(layout_pill)
+                        .children(mode)
+                        .into_any_element()
+                },
+                window,
+                cx,
+            );
+            PluginInstance {
+                bar: Some(bar),
+                ..PluginInstance::empty()
+            }
+        },
+    );
+
+    r.command(
+        ID,
+        CommandSpec::new(
+            "workspace list",
+            mandara_i18n::tk("Tags / workspaces per monitor"),
+            |_, cx| Ok(serde_json::to_value(&hub(cx).read(cx).navigation).unwrap_or_default()),
+        ),
+    );
     for (path, summary, action) in [
-        ("workspace view", mandara_i18n::tk("Show only this tag / focus this workspace"), 0u8),
-        ("workspace toggle", mandara_i18n::tk("Toggle tag into the composite view (MangoWM `toggleview`)"), 1),
-        ("workspace tag-window", mandara_i18n::tk("Toggle the focused window onto a tag (`toggletag`)"), 2),
+        (
+            "workspace view",
+            mandara_i18n::tk("Show only this tag / focus this workspace"),
+            0u8,
+        ),
+        (
+            "workspace toggle",
+            mandara_i18n::tk("Toggle tag into the composite view (MangoWM `toggleview`)"),
+            1,
+        ),
+        (
+            "workspace tag-window",
+            mandara_i18n::tk("Toggle the focused window onto a tag (`toggletag`)"),
+            2,
+        ),
     ] {
         r.command(
             ID,
@@ -1028,14 +1408,25 @@ pub fn register(r: &mut PluginRegistry) {
                 })?;
                 Ok(json!({ "tag": tag }))
             })
-            .arg(ArgSpec::required("tag", ArgKind::Integer, mandara_i18n::tk("tag / workspace number")))
+            .arg(ArgSpec::required(
+                "tag",
+                ArgKind::Integer,
+                mandara_i18n::tk("tag / workspace number"),
+            ))
             .example("workspace view 3"),
         );
     }
-    r.command(ID, CommandSpec::new("workspace cycle-layout", mandara_i18n::tk("Switch to the next tiling layout"), |_, cx| {
-        dispatch(cx, |b| b.cycle_layout(""))?;
-        Ok(json!("ok"))
-    }));
+    r.command(
+        ID,
+        CommandSpec::new(
+            "workspace cycle-layout",
+            mandara_i18n::tk("Switch to the next tiling layout"),
+            |_, cx| {
+                dispatch(cx, |b| b.cycle_layout(""))?;
+                Ok(json!("ok"))
+            },
+        ),
+    );
 }
 
 #[cfg(test)]
@@ -1047,11 +1438,25 @@ mod tests {
     fn label_modes_read_borrowed_settings() {
         let mut config = mandara_config::ShellConfig::default();
         assert_eq!(Look::of(&config).labels, Labels::Auto);
-        for (value, expected) in [("dots", Labels::Dots), ("number", Labels::Number), ("unknown", Labels::Auto)] {
-            config.plugins.settings.entry(ID.into()).or_default().insert("labels".into(), toml::Value::String(value.into()));
+        for (value, expected) in [
+            ("dots", Labels::Dots),
+            ("number", Labels::Number),
+            ("unknown", Labels::Auto),
+        ] {
+            config
+                .plugins
+                .settings
+                .entry(ID.into())
+                .or_default()
+                .insert("labels".into(), toml::Value::String(value.into()));
             assert_eq!(Look::of(&config).labels, expected);
         }
-        config.plugins.settings.get_mut(ID).unwrap().insert("labels".into(), toml::Value::Integer(2));
+        config
+            .plugins
+            .settings
+            .get_mut(ID)
+            .unwrap()
+            .insert("labels".into(), toml::Value::Integer(2));
         assert_eq!(Look::of(&config).labels, Labels::Auto);
     }
 
@@ -1066,29 +1471,73 @@ mod tests {
         assert_eq!(layout_label("master").1, "Master");
         assert_eq!(layout_label("stacking").1, "Stacking");
         assert_eq!(layout_label("S").1, "Scroller", "MangoWM's codes still win");
-        assert_eq!(layout_label("splith").1, "Split horizontally", "Sway's container layouts");
+        assert_eq!(
+            layout_label("splith").1,
+            "Split horizontally",
+            "Sway's container layouts"
+        );
         assert_eq!(layout_label("tabbed").1, "Tabbed");
-        assert_eq!(layout_label("rivertile - left").1, "Tile", "River's rivertile");
+        assert_eq!(
+            layout_label("rivertile - left").1,
+            "Tile",
+            "River's rivertile"
+        );
         assert_eq!(layout_label("spiral").1, "Layout");
     }
 
     fn tag(id: u32, active: bool) -> TagStatus {
-        TagStatus { id, active, occupied: false, urgent: false, client_count: 0, layout: "T".into() }
+        TagStatus {
+            id,
+            active,
+            occupied: false,
+            urgent: false,
+            client_count: 0,
+            layout: "T".into(),
+        }
     }
 
     fn client(app: &str, tag: u32) -> ClientInfo {
-        ClientInfo { id: tag as u64, app_id: app.into(), monitor: "M".into(), tags: vec![tag], ..Default::default() }
+        ClientInfo {
+            id: tag as u64,
+            app_id: app.into(),
+            monitor: "M".into(),
+            tags: vec![tag],
+            ..Default::default()
+        }
     }
 
     #[test]
     fn scrolling_steps_to_the_neighbour_without_wrapping() {
-        let tags = NavigationModel::BitmaskTags { tags: vec![tag(1, false), tag(2, true), tag(3, false)], active_layout: "T".into(), keymode: String::new() };
-        assert_eq!((neighbour(&tags, true), neighbour(&tags, false)), (Some(3), Some(1)));
-        let first = NavigationModel::BitmaskTags { tags: vec![tag(1, true), tag(2, false)], active_layout: "T".into(), keymode: String::new() };
+        let tags = NavigationModel::BitmaskTags {
+            tags: vec![tag(1, false), tag(2, true), tag(3, false)],
+            active_layout: "T".into(),
+            keymode: String::new(),
+        };
+        assert_eq!(
+            (neighbour(&tags, true), neighbour(&tags, false)),
+            (Some(3), Some(1))
+        );
+        let first = NavigationModel::BitmaskTags {
+            tags: vec![tag(1, true), tag(2, false)],
+            active_layout: "T".into(),
+            keymode: String::new(),
+        };
         assert_eq!(neighbour(&first, false), None, "no wrap past the first tag");
-        let ws = |id: u32, active: bool| mandara_compositor::WorkspaceStatus { id, name: String::new(), active, occupied: false, urgent: false, layout: String::new() };
-        let spaces = NavigationModel::Workspaces { workspaces: vec![ws(4, false), ws(7, true)] };
-        assert_eq!((neighbour(&spaces, false), neighbour(&spaces, true)), (Some(4), None));
+        let ws = |id: u32, active: bool| mandara_compositor::WorkspaceStatus {
+            id,
+            name: String::new(),
+            active,
+            occupied: false,
+            urgent: false,
+            layout: String::new(),
+        };
+        let spaces = NavigationModel::Workspaces {
+            workspaces: vec![ws(4, false), ws(7, true)],
+        };
+        assert_eq!(
+            (neighbour(&spaces, false), neighbour(&spaces, true)),
+            (Some(4), None)
+        );
     }
 
     /// `cfg` with `style` and its preset's items: the bar's zones and,
@@ -1098,9 +1547,14 @@ mod tests {
         style.apply(&mut cfg);
         let ids = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let [l, c, r] = style.zones();
-        (cfg.bar.left, cfg.bar.center, cfg.bar.right) = (ids(l), ids(c), ids(r));
+        let bar = cfg.bar_mut();
+        (bar.left, bar.center, bar.right) = (ids(l), ids(c), ids(r));
         if let Some([t, m, b]) = style.rail() {
-            (cfg.side_bars.left.top, cfg.side_bars.left.middle, cfg.side_bars.left.bottom) = (ids(t), ids(m), ids(b));
+            (
+                cfg.side_bars.left.top,
+                cfg.side_bars.left.middle,
+                cfg.side_bars.left.bottom,
+            ) = (ids(t), ids(m), ids(b));
         }
         cfg
     }
@@ -1108,73 +1562,199 @@ mod tests {
     #[test]
     fn every_bar_style_shows_app_icons_in_its_own_tag_buttons() {
         use mandara_config::bar_styles::BarStyle;
-        let ws = |id: u32| mandara_compositor::WorkspaceStatus { id, name: id.to_string(), active: id == 1, occupied: id == 2, urgent: false, layout: String::new() };
+        let ws = |id: u32| mandara_compositor::WorkspaceStatus {
+            id,
+            name: id.to_string(),
+            active: id == 1,
+            occupied: id == 2,
+            urgent: false,
+            layout: String::new(),
+        };
         let models = [
-            NavigationModel::BitmaskTags { tags: vec![tag(1, true), tag(2, false), tag(3, false)], active_layout: "T".into(), keymode: String::new() },
-            NavigationModel::Workspaces { workspaces: vec![ws(1), ws(2), ws(3)] },
+            NavigationModel::BitmaskTags {
+                tags: vec![tag(1, true), tag(2, false), tag(3, false)],
+                active_layout: "T".into(),
+                keymode: String::new(),
+            },
+            NavigationModel::Workspaces {
+                workspaces: vec![ws(1), ws(2), ws(3)],
+            },
         ];
         let clients = vec![client("zed", 2)];
         for style in BarStyle::ALL {
             let mut cfg = styled(style);
             // Where the preset puts the tags: its rail, or the bar itself.
-            let on_rail = cfg.side_bar_on(false) && cfg.side_bars.left.zones().iter().any(|z| z.iter().any(|id| id == ID));
-            assert!(on_rail || cfg.bar.left.iter().chain(&cfg.bar.center).any(|id| id == ID), "{style:?} places the tags");
-            let vertical = on_rail || cfg.bar.position.is_vertical();
-            let buttons = crate::bar::items::tag_buttons(&cfg, vertical, ID).unwrap_or_else(|| panic!("{style:?}: tags take the bar's shapes"));
+            let on_rail = cfg.side_bar_on(false)
+                && cfg
+                    .side_bars
+                    .left
+                    .zones()
+                    .iter()
+                    .any(|z| z.iter().any(|id| id == ID));
+            assert!(
+                on_rail
+                    || cfg
+                        .bar()
+                        .left
+                        .iter()
+                        .chain(&cfg.bar().center)
+                        .any(|id| id == ID),
+                "{style:?} places the tags"
+            );
+            let vertical = on_rail || cfg.bar().position.is_vertical();
+            let buttons = crate::bar::items::tag_buttons(&cfg, vertical, ID)
+                .unwrap_or_else(|| panic!("{style:?}: tags take the bar's shapes"));
             assert_eq!(buttons.look.vertical, vertical);
-            assert!((crate::bar::items::TAG_MIN_PX..=crate::bar::items::TAG_MAX_PX).contains(&buttons.thick), "{style:?}");
+            assert!(
+                (crate::bar::items::TAG_MIN_PX..=crate::bar::items::TAG_MAX_PX)
+                    .contains(&buttons.thick),
+                "{style:?}"
+            );
             for model in &models {
                 // App icons on (the default): the tag with an app shows it.
                 let list = pills(model, &clients, "M", Look::of(&cfg));
                 let busy = list.iter().find(|p| p.id == 2).unwrap();
                 match face(busy, buttons.square()) {
                     Face::Icon(app) => assert_eq!(app, "zed", "{style:?}"),
-                    Face::Label => assert!(!buttons.square() && busy.apps.as_slice() == ["zed"], "{style:?}: a wide button shows the icons beside the number"),
+                    Face::Label => assert!(
+                        !buttons.square() && busy.apps.as_slice() == ["zed"],
+                        "{style:?}: a wide button shows the icons beside the number"
+                    ),
                 }
-                assert_eq!(face(list.iter().find(|p| p.id == 3).unwrap(), buttons.square()), Face::Label, "an empty tag shows its number");
+                assert_eq!(
+                    face(list.iter().find(|p| p.id == 3).unwrap(), buttons.square()),
+                    Face::Label,
+                    "an empty tag shows its number"
+                );
                 // Off: numbers only, in every style.
-                cfg.plugins.settings.entry(ID.into()).or_default().insert("app_icons".into(), false.into());
+                cfg.plugins
+                    .settings
+                    .entry(ID.into())
+                    .or_default()
+                    .insert("app_icons".into(), false.into());
                 let list = pills(model, &clients, "M", Look::of(&cfg));
-                assert!(list.iter().all(|p| p.apps.is_empty() && face(p, buttons.square()) == Face::Label), "{style:?}");
-                assert!(list.iter().find(|p| p.id == 2).is_some_and(|p| p.occupied), "{style:?}: a tag with windows still reads as busy");
+                assert!(
+                    list.iter()
+                        .all(|p| p.apps.is_empty() && face(p, buttons.square()) == Face::Label),
+                    "{style:?}"
+                );
+                assert!(
+                    list.iter().find(|p| p.id == 2).is_some_and(|p| p.occupied),
+                    "{style:?}: a tag with windows still reads as busy"
+                );
                 cfg.plugins.settings.remove(ID);
             }
             // Every button sits inside the bar's thickness, in its shapes.
             for i in 0..3 {
                 let placed = buttons.place(NUMBER_W, i, 3);
-                let across = if vertical { placed.bounds.size.width } else { placed.bounds.size.height };
+                let across = if vertical {
+                    placed.bounds.size.width
+                } else {
+                    placed.bounds.size.height
+                };
                 assert!(f32::from(across) <= buttons.thick + 1e-3, "{style:?}");
             }
         }
         // The shipped bar keeps its liquid pills (and their icons).
-        assert!(crate::bar::items::tag_buttons(&mandara_config::ShellConfig::default(), false, ID).is_none());
+        assert!(
+            crate::bar::items::tag_buttons(&mandara_config::ShellConfig::default(), false, ID)
+                .is_none()
+        );
     }
 
     #[test]
     fn pill_looks_hide_empty_tags_drop_icons_and_relabel() {
         let mut t3 = tag(3, false);
         t3.urgent = true;
-        let model = NavigationModel::BitmaskTags { tags: vec![tag(1, false), tag(2, true), t3, tag(4, false)], active_layout: "T".into(), keymode: String::new() };
+        let model = NavigationModel::BitmaskTags {
+            tags: vec![tag(1, false), tag(2, true), t3, tag(4, false)],
+            active_layout: "T".into(),
+            keymode: String::new(),
+        };
         let clients = vec![client("zed", 1)];
-        let hide = Look { hide_empty: true, ..Look::default() };
-        let ids: Vec<u32> = pills(&model, &clients, "M", hide).iter().map(|p| p.id).collect();
-        assert_eq!(ids, [1, 2, 3], "empty tag 4 hides; the active and the urgent one stay");
-        let bare = pills(&model, &clients, "M", Look { app_icons: false, ..Look::default() });
+        let hide = Look {
+            hide_empty: true,
+            ..Look::default()
+        };
+        let ids: Vec<u32> = pills(&model, &clients, "M", hide)
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(
+            ids,
+            [1, 2, 3],
+            "empty tag 4 hides; the active and the urgent one stay"
+        );
+        let bare = pills(
+            &model,
+            &clients,
+            "M",
+            Look {
+                app_icons: false,
+                ..Look::default()
+            },
+        );
         assert!(bare[0].apps.is_empty() && bare[0].width() == NUMBER_W);
-        let dots = pills(&model, &clients, "M", Look { labels: Labels::Dots, ..Look::default() });
+        let dots = pills(
+            &model,
+            &clients,
+            "M",
+            Look {
+                labels: Labels::Dots,
+                ..Look::default()
+            },
+        );
         assert!(dots.iter().all(|p| p.label.as_ref() == DOT_LABEL));
-        let ws = |id: u32, name: &str| mandara_compositor::WorkspaceStatus { id, name: name.into(), active: id == 1, occupied: false, urgent: false, layout: String::new() };
-        let named = NavigationModel::Workspaces { workspaces: vec![ws(1, "ω"), ws(2, "browser")] };
-        let auto: Vec<String> = pills(&named, &[], "M", Look::default()).iter().map(|p| p.label.to_string()).collect();
-        assert_eq!(auto, ["ω", "2"], "short names show, long ones fall back to the number");
-        let numbers: Vec<String> = pills(&named, &[], "M", Look { labels: Labels::Number, ..Look::default() }).iter().map(|p| p.label.to_string()).collect();
+        let ws = |id: u32, name: &str| mandara_compositor::WorkspaceStatus {
+            id,
+            name: name.into(),
+            active: id == 1,
+            occupied: false,
+            urgent: false,
+            layout: String::new(),
+        };
+        let named = NavigationModel::Workspaces {
+            workspaces: vec![ws(1, "ω"), ws(2, "browser")],
+        };
+        let auto: Vec<String> = pills(&named, &[], "M", Look::default())
+            .iter()
+            .map(|p| p.label.to_string())
+            .collect();
+        assert_eq!(
+            auto,
+            ["ω", "2"],
+            "short names show, long ones fall back to the number"
+        );
+        let numbers: Vec<String> = pills(
+            &named,
+            &[],
+            "M",
+            Look {
+                labels: Labels::Number,
+                ..Look::default()
+            },
+        )
+        .iter()
+        .map(|p| p.label.to_string())
+        .collect();
         assert_eq!(numbers, ["1", "2"]);
     }
 
     #[test]
     fn pills_carry_unique_apps_capped_at_three() {
-        let model = NavigationModel::BitmaskTags { tags: vec![tag(1, true), tag(2, false)], active_layout: "T".into(), keymode: String::new() };
-        let clients = vec![client("zed", 1), client("zed", 1), client("firefox", 1), client("a", 1), client("b", 1), client("c", 1)];
+        let model = NavigationModel::BitmaskTags {
+            tags: vec![tag(1, true), tag(2, false)],
+            active_layout: "T".into(),
+            keymode: String::new(),
+        };
+        let clients = vec![
+            client("zed", 1),
+            client("zed", 1),
+            client("firefox", 1),
+            client("a", 1),
+            client("b", 1),
+            client("c", 1),
+        ];
         let p = pills(&model, &clients, "M", Look::default());
         assert_eq!(p[0].apps.as_slice(), ["zed", "firefox", "a"]);
         assert_eq!(p[0].extra, 2);
@@ -1185,7 +1765,10 @@ mod tests {
 
     /// Five number-only pills laid out like the bar does.
     fn strip() -> Vec<(f32, f32)> {
-        (0..5).map(|i| i as f32 * (NUMBER_W + GAP)).map(|x| (x, x + NUMBER_W)).collect()
+        (0..5)
+            .map(|i| i as f32 * (NUMBER_W + GAP))
+            .map(|x| (x, x + NUMBER_W))
+            .collect()
     }
 
     /// Runs the blobs to rest at 144 Hz.
@@ -1222,7 +1805,10 @@ mod tests {
         l.rebuild(half);
         assert_eq!(l.quads.as_slice(), [s[0], s[2]]);
         assert!(l.outline.is_empty());
-        assert!(!l.covers(s[1].0 + NUMBER_W / 2.0), "the tag between stays uncovered");
+        assert!(
+            !l.covers(s[1].0 + NUMBER_W / 2.0),
+            "the tag between stays uncovered"
+        );
         // Empty: nothing drawn.
         let mut l = Liquid::new();
         l.reconcile(&[], &s);
@@ -1236,8 +1822,16 @@ mod tests {
         let mut l = Liquid::new();
         l.reconcile(&[0], &s);
         l.reconcile(&[3], &s);
-        assert_eq!(pills_of(&l), [Some(3)], "the indicator travels, it doesn't respawn");
-        assert_eq!(l.blobs[0].start.value(), s[0].0, "starting from where it was");
+        assert_eq!(
+            pills_of(&l),
+            [Some(3)],
+            "the indicator travels, it doesn't respawn"
+        );
+        assert_eq!(
+            l.blobs[0].start.value(),
+            s[0].0,
+            "starting from where it was"
+        );
         l.step(1.0 / 144.0);
         let (a, b) = l.blobs[0].span();
         assert!(b - a > NUMBER_W, "it stretches as it travels");
@@ -1254,9 +1848,16 @@ mod tests {
         assert_eq!(pills_of(&l), [Some(0), Some(2)]);
         let grown = l.blobs.iter().find(|b| b.pill == Some(2)).unwrap();
         let centre = (s[2].0 + s[2].1) / 2.0;
-        assert_eq!(grown.span(), (centre, centre), "a new blob grows from its pill's centre");
+        assert_eq!(
+            grown.span(),
+            (centre, centre),
+            "a new blob grows from its pill's centre"
+        );
         settle(&mut l);
-        assert_eq!(l.blobs.iter().find(|b| b.pill == Some(2)).unwrap().span(), s[2]);
+        assert_eq!(
+            l.blobs.iter().find(|b| b.pill == Some(2)).unwrap().span(),
+            s[2]
+        );
         // Toggling it off shrinks it into its centre, then drops it.
         l.reconcile(&[0], &s);
         assert_eq!(pills_of(&l), [None, Some(0)]);

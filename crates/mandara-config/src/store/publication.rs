@@ -72,7 +72,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("config.toml");
         let mut store = ConfigStore::open(&path).unwrap();
-        store.update(|config| config.bar.height = 41.0);
+        store.update(|config| config.bar_mut().height = 41.0);
         assert!(store.flush_using(|| Ok(()), fail_sync).is_err());
         let inode = std::fs::metadata(&path).unwrap().ino();
         assert!(store.is_dirty());
@@ -110,7 +110,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("config.toml");
         let mut store = ConfigStore::open(&path).unwrap();
-        store.update(|config| config.bar.height = 41.0);
+        store.update(|config| config.bar_mut().height = 41.0);
         let mut failed = store.save_request().unwrap();
         assert!(failed.store.flush_using(|| Ok(()), fail_sync).is_err());
         drop(failed);
@@ -123,7 +123,7 @@ mod tests {
         store.finish_save(saved).unwrap();
         assert!(!store.is_dirty());
         assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode);
-        assert_eq!(ConfigStore::open(&path).unwrap().get().bar.height, 41.0);
+        assert_eq!(ConfigStore::open(&path).unwrap().get().bar().height, 41.0);
     }
 
     #[test]
@@ -133,12 +133,12 @@ mod tests {
         let path = root.path().join("config.toml");
         let mut reader = ConfigStore::open(&path).unwrap();
         let mut writer = ConfigStore::open(&path).unwrap();
-        writer.update(|config| config.bar.height = 41.0);
+        writer.update(|config| config.bar_mut().height = 41.0);
         writer.flush().unwrap();
         reader
             .reload_using(|_| panic!("a clean reader has no failed save to confirm"))
             .unwrap();
-        assert_eq!(reader.get().bar.height, 41.0);
+        assert_eq!(reader.get().bar().height, 41.0);
         assert!(!reader.is_dirty());
     }
 
@@ -150,13 +150,13 @@ mod tests {
         let path = root.path().join("config.toml");
         let mut store = ConfigStore::open(&path).unwrap();
         let reload = store.reload_request();
-        store.update(|config| config.bar.height = 41.0);
+        store.update(|config| config.bar_mut().height = 41.0);
         let mut failed = store.save_request().unwrap();
         assert!(failed.store.flush_using(|| Ok(()), fail_sync).is_err());
         drop(failed);
         let inode = std::fs::metadata(&path).unwrap().ino();
         store.finish_reload(reload.read().unwrap()).unwrap();
-        assert_eq!(store.get().bar.height, 41.0);
+        assert_eq!(store.get().bar().height, 41.0);
         assert!(store.is_dirty());
         let mut retry = store
             .save_request()
@@ -180,7 +180,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("config.toml");
         let mut store = ConfigStore::open(&path).unwrap();
-        store.update(|config| config.bar.height = 41.0);
+        store.update(|config| config.bar_mut().height = 41.0);
         let mut failed = store.save_request().unwrap();
         assert!(failed.store.flush_using(|| Ok(()), fail_sync).is_err());
         let reloaded = store.reload_request().read().unwrap();

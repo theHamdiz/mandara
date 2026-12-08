@@ -20,24 +20,27 @@ use mandara_ui::bidi::Bidi as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use gpui::{
-    AnyElement, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
-};
-use mandara_config::ShellConfig;
-use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
-use mandara_i18n::{t, tf, tk, tr};
-use mandara_plugins::{ManifestSetting, PluginManifest, PluginOrigin, PluginRegistry, SettingKind, Zone};
-use mandara_theme::{Color, MandaraPalette};
-use mandara_ui::icons::icon;
-use mandara_ui::state::update_config;
 use super::designer::{Lane, bar_capable, place};
-use mandara_ui::plugins::lifecycle::Action;
 use super::market_page::reload_plugins;
 use super::store_page as store;
 use super::{PLUGIN_CATEGORIES, StudioView, grid, plugin_icon, plugin_tile};
 use crate::registry::{self, Control, Section, Setting};
 use crate::tokens::*;
+use gpui::{
+    AnyElement, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use mandara_config::ShellConfig;
+use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
+use mandara_i18n::{t, tf, tk, tr};
+use mandara_plugins::{
+    ManifestSetting, PluginManifest, PluginOrigin, PluginRegistry, SettingKind, Zone,
+};
+use mandara_theme::{Color, MandaraPalette};
+use mandara_ui::icons::icon;
+use mandara_ui::plugins::lifecycle::Action;
+use mandara_ui::state::update_config;
 
 /// Which modal a plugin is shown in.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -93,10 +96,18 @@ impl Default for PluginModal {
 }
 
 impl PluginModal {
-    pub(super) fn show_error(&mut self, error: String) { self.message = Some((false, error)); }
-    pub(super) fn clear_message(&mut self) { self.message = None; }
+    pub(super) fn show_error(&mut self, error: String) {
+        self.message = Some((false, error));
+    }
+    pub(super) fn clear_message(&mut self) {
+        self.message = None;
+    }
     pub(super) fn showing_plugin(&self, id: &str) -> bool {
-        self.open && self.target.as_ref().is_some_and(|(current, _)| current == id)
+        self.open
+            && self
+                .target
+                .as_ref()
+                .is_some_and(|(current, _)| current == id)
     }
     /// Whether the modal is on screen (open, or still animating out).
     pub(super) fn showing(&self) -> bool {
@@ -157,8 +168,16 @@ const HERO_RING: f32 = 5.0;
 const PRODUCT_TITLE_PX: f32 = 30.0;
 const HERO_WASH_TOP_ALPHA: f32 = 0.1;
 /// Info strip cells, permission cards.
-const INFO_GRID: CardGrid = CardGrid { min_w: 140.0, max_w: 1000.0, gap: SPACE_8_PX };
-const PERMISSION_GRID: CardGrid = CardGrid { min_w: 300.0, max_w: 1000.0, gap: SPACE_8_PX };
+const INFO_GRID: CardGrid = CardGrid {
+    min_w: 140.0,
+    max_w: 1000.0,
+    gap: SPACE_8_PX,
+};
+const PERMISSION_GRID: CardGrid = CardGrid {
+    min_w: 300.0,
+    max_w: 1000.0,
+    gap: SPACE_8_PX,
+};
 /// Art band: the cover's share beside "more like this", the width below
 /// which they stack, corner radius, and the related tiles.
 const PREVIEW_MAIN_SHARE: f32 = 0.66;
@@ -176,24 +195,58 @@ const PERMISSION_TILE: f32 = 34.0;
 /// Shell settings each built-in plugin owns besides its own
 /// `/plugins/settings/<id>/` table: exact paths, or prefixes ending in `/`.
 const OWNED_SETTINGS: &[(&str, &[&str])] = &[
-    ("weather", &["/general/units", "/weather/", "/location/shared"]),
+    (
+        "weather",
+        &["/general/units", "/weather/", "/location/shared"],
+    ),
     // With one shared location on, the plugins' own coordinates are unused:
     // the switch sits next to them.
     ("prayer-times", &["/location/shared"]),
     ("privacy", &["/privacy/"]),
-    ("clock", &["/general/clock_24h", "/general/week_start", "/bar/show_seconds", "/datetime/week_numbers", "/datetime/weekend", "/datetime/hijri_dates", "/datetime/eastern_numerals"]),
+    (
+        "clock",
+        &[
+            "/general/clock_24h",
+            "/general/week_start",
+            "/bar/show_seconds",
+            "/datetime/week_numbers",
+            "/datetime/weekend",
+            "/datetime/hijri_dates",
+            "/datetime/eastern_numerals",
+        ],
+    ),
     ("wallpaper", &["/wallpaper/"]),
-    ("launcher", &["/launcher/", "/appearance/launcher_icon", "/appearance/launcher_icons", "/edges/launcher_bottom"]),
+    (
+        "launcher",
+        &[
+            "/launcher/",
+            "/appearance/launcher_icon",
+            "/appearance/launcher_icons",
+            "/edges/launcher_bottom",
+        ],
+    ),
     ("clipboard", &["/clipboard/"]),
     ("dock", &["/dock/"]),
     ("screen-time", &["/screen_time/"]),
     ("notifications", &["/sidebar/notifications_tab"]),
     ("session", &["/edges/session_right", "/session_menu/"]),
-    ("workspaces", &["/appearance/bar_icons", "/appearance/icon_theme"]),
+    (
+        "workspaces",
+        &["/appearance/bar_icons", "/appearance/icon_theme"],
+    ),
     ("language", &["/general/locale"]),
     ("audio", &["/general/osd", "/general/osd_position"]),
     ("keyboard-layout", &["/general/osd"]),
-    ("quick-settings", &["/sidebar/enabled", "/sidebar/side", "/sidebar/hover_reveal", "/sidebar/mode", "/sidebar/width"]),
+    (
+        "quick-settings",
+        &[
+            "/sidebar/enabled",
+            "/sidebar/side",
+            "/sidebar/hover_reveal",
+            "/sidebar/mode",
+            "/sidebar/width",
+        ],
+    ),
 ];
 
 /// What a built-in plugin touches on the system.
@@ -257,96 +310,353 @@ impl Access {
 
 /// Built-ins' system access, each with what it is used for (`tk`).
 const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
-    ("weather", &[(Access::Network, tk("Fetches forecasts from open-meteo.com")), (Access::Location, tk("Uses the coordinates you set — never GPS"))]),
-    ("prayer-times", &[(Access::Location, tk("Computes times offline from the coordinates you set"))]),
+    (
+        "weather",
+        &[
+            (Access::Network, tk("Fetches forecasts from open-meteo.com")),
+            (
+                Access::Location,
+                tk("Uses the coordinates you set — never GPS"),
+            ),
+        ],
+    ),
+    (
+        "prayer-times",
+        &[(
+            Access::Location,
+            tk("Computes times offline from the coordinates you set"),
+        )],
+    ),
     (
         "media",
         &[
             (Access::DBus, tk("Reads and controls players over MPRIS")),
-            (Access::Network, tk("Fetches synced lyrics from lrclib.net while the panel is open")),
-            (Access::Audio, tk("Reads the output level for the spectrum (PipeWire / PulseAudio)")),
+            (
+                Access::Network,
+                tk("Fetches synced lyrics from lrclib.net while the panel is open"),
+            ),
+            (
+                Access::Audio,
+                tk("Reads the output level for the spectrum (PipeWire / PulseAudio)"),
+            ),
         ],
     ),
-    ("audio", &[(Access::Audio, tk("Changes volumes and devices (PipeWire / PulseAudio)"))]),
+    (
+        "audio",
+        &[(
+            Access::Audio,
+            tk("Changes volumes and devices (PipeWire / PulseAudio)"),
+        )],
+    ),
     (
         "radio",
         &[
-            (Access::Network, tk("Streams the stations you play; searches radio-browser.info only when you ask")),
-            (Access::Audio, tk("Plays the stream (PipeWire / PulseAudio)")),
-            (Access::DBus, tk("Offers itself to media keys and controls over MPRIS")),
-            (Access::Files, tk("Keeps your stations and favourites in Mandara's state folder")),
+            (
+                Access::Network,
+                tk("Streams the stations you play; searches radio-browser.info only when you ask"),
+            ),
+            (
+                Access::Audio,
+                tk("Plays the stream (PipeWire / PulseAudio)"),
+            ),
+            (
+                Access::DBus,
+                tk("Offers itself to media keys and controls over MPRIS"),
+            ),
+            (
+                Access::Files,
+                tk("Keeps your stations and favourites in Mandara's state folder"),
+            ),
         ],
     ),
     (
         "feeds",
         &[
-            (Access::Network, tk("Downloads the feeds you follow and their pictures")),
-            (Access::Files, tk("Keeps your feeds and saved articles in Mandara's state folder")),
+            (
+                Access::Network,
+                tk("Downloads the feeds you follow and their pictures"),
+            ),
+            (
+                Access::Files,
+                tk("Keeps your feeds and saved articles in Mandara's state folder"),
+            ),
         ],
     ),
-    ("reddit", &[(Access::Network, tk("Reads communities, threads and their pictures from reddit.com"))]),
+    (
+        "reddit",
+        &[(
+            Access::Network,
+            tk("Reads communities, threads and their pictures from reddit.com"),
+        )],
+    ),
     (
         "stash",
         &[
-            (Access::Files, tk("Keeps your shelves in Mandara's state folder and what you drop on them in its cache")),
+            (
+                Access::Files,
+                tk(
+                    "Keeps your shelves in Mandara's state folder and what you drop on them in its cache",
+                ),
+            ),
             (Access::Clipboard, tk("Copies items when you ask")),
-            (Access::Network, tk("Fetches a linked picture or a site's icon only when you click it (HTTPS)")),
+            (
+                Access::Network,
+                tk("Fetches a linked picture or a site's icon only when you click it (HTTPS)"),
+            ),
         ],
     ),
-    ("sudoku", &[(Access::Files, tk("Saves your game and best scores in Mandara's state folder"))]),
-    ("2048", &[(Access::Files, tk("Saves your game and best scores in Mandara's state folder"))]),
-    ("network", &[(Access::DBus, tk("Lists and joins networks through NetworkManager"))]),
-    ("bluetooth", &[(Access::DBus, tk("Pairs and connects devices through BlueZ"))]),
-    ("notifications", &[(Access::DBus, tk("Receives notifications as the desktop notification server"))]),
-    ("tray", &[(Access::DBus, tk("Hosts status icons and their menus (StatusNotifier)"))]),
-    ("quick-settings", &[(Access::DBus, tk("Toggles Wi-Fi, Bluetooth, power profiles and do-not-disturb"))]),
-    ("session", &[(Access::DBus, tk("Locks, suspends, restarts and powers off through logind"))]),
-    ("clipboard", &[(Access::Clipboard, tk("Keeps a history of what you copy")), (Access::Files, tk("Saves the history in Mandara's data folder"))]),
-    ("dock", &[(Access::Compositor, tk("Lists, focuses and closes windows (foreign-toplevel)")), (Access::Processes, tk("Starts the apps you click"))]),
-    ("screen-time", &[(Access::Compositor, tk("Follows which window has focus")), (Access::Files, tk("Keeps daily totals in Mandara's state folder"))]),
+    (
+        "sudoku",
+        &[(
+            Access::Files,
+            tk("Saves your game and best scores in Mandara's state folder"),
+        )],
+    ),
+    (
+        "2048",
+        &[(
+            Access::Files,
+            tk("Saves your game and best scores in Mandara's state folder"),
+        )],
+    ),
+    (
+        "network",
+        &[(
+            Access::DBus,
+            tk("Lists and joins networks through NetworkManager"),
+        )],
+    ),
+    (
+        "bluetooth",
+        &[(Access::DBus, tk("Pairs and connects devices through BlueZ"))],
+    ),
+    (
+        "notifications",
+        &[(
+            Access::DBus,
+            tk("Receives notifications as the desktop notification server"),
+        )],
+    ),
+    (
+        "tray",
+        &[(
+            Access::DBus,
+            tk("Hosts status icons and their menus (StatusNotifier)"),
+        )],
+    ),
+    (
+        "quick-settings",
+        &[(
+            Access::DBus,
+            tk("Toggles Wi-Fi, Bluetooth, power profiles and do-not-disturb"),
+        )],
+    ),
+    (
+        "session",
+        &[(
+            Access::DBus,
+            tk("Locks, suspends, restarts and powers off through logind"),
+        )],
+    ),
+    (
+        "clipboard",
+        &[
+            (Access::Clipboard, tk("Keeps a history of what you copy")),
+            (
+                Access::Files,
+                tk("Saves the history in Mandara's data folder"),
+            ),
+        ],
+    ),
+    (
+        "dock",
+        &[
+            (
+                Access::Compositor,
+                tk("Lists, focuses and closes windows (foreign-toplevel)"),
+            ),
+            (Access::Processes, tk("Starts the apps you click")),
+        ],
+    ),
+    (
+        "screen-time",
+        &[
+            (Access::Compositor, tk("Follows which window has focus")),
+            (
+                Access::Files,
+                tk("Keeps daily totals in Mandara's state folder"),
+            ),
+        ],
+    ),
     (
         "screenshot",
         &[
             (Access::Screen, tk("Captures screens, windows and regions")),
             (Access::Clipboard, tk("Copies captures")),
-            (Access::Files, tk("Saves captures to ~/Pictures/Screenshots")),
+            (
+                Access::Files,
+                tk("Saves captures to ~/Pictures/Screenshots"),
+            ),
         ],
     ),
-    ("wallpaper", &[(Access::Files, tk("Reads images from your wallpaper folder"))]),
+    (
+        "wallpaper",
+        &[(Access::Files, tk("Reads images from your wallpaper folder"))],
+    ),
     (
         "wallpaper-depth",
         &[
-            (Access::Files, tk("Reads your wallpaper and caches its subject mask in Mandara's cache folder")),
-            (Access::Network, tk("Model mode only: downloads the depth model once from Hugging Face")),
-            (Access::Processes, tk("Model mode only: runs the model once per wallpaper in a low-priority helper")),
+            (
+                Access::Files,
+                tk("Reads your wallpaper and caches its subject mask in Mandara's cache folder"),
+            ),
+            (
+                Access::Network,
+                tk("Model mode only: downloads the depth model once from Hugging Face"),
+            ),
+            (
+                Access::Processes,
+                tk("Model mode only: runs the model once per wallpaper in a low-priority helper"),
+            ),
         ],
     ),
-    ("wallhaven", &[(Access::Network, tk("Searches wallhaven.cc and downloads the wallpapers you pick")), (Access::Files, tk("Saves the wallpapers you pick in Mandara's data folder"))]),
-    ("cursors", &[(Access::Network, tk("Downloads the cursor themes you pick from their GitHub releases")), (Access::Files, tk("Installs them to ~/.local/share/icons")), (Access::Compositor, tk("Sets the cursor in Mandara's compositor drop-in and live"))]),
+    (
+        "wallhaven",
+        &[
+            (
+                Access::Network,
+                tk("Searches wallhaven.cc and downloads the wallpapers you pick"),
+            ),
+            (
+                Access::Files,
+                tk("Saves the wallpapers you pick in Mandara's data folder"),
+            ),
+        ],
+    ),
+    (
+        "cursors",
+        &[
+            (
+                Access::Network,
+                tk("Downloads the cursor themes you pick from their GitHub releases"),
+            ),
+            (Access::Files, tk("Installs them to ~/.local/share/icons")),
+            (
+                Access::Compositor,
+                tk("Sets the cursor in Mandara's compositor drop-in and live"),
+            ),
+        ],
+    ),
     (
         "icon-themes",
         &[
-            (Access::Network, tk("Downloads the icon themes you pick from their projects' GitHub releases, or a link you paste")),
-            (Access::Files, tk("Installs them to ~/.local/share/icons and sets the icon theme in your GTK, Qt and KDE settings")),
-            (Access::Processes, tk("Runs gsettings and gtk-update-icon-cache when they are installed")),
+            (
+                Access::Network,
+                tk(
+                    "Downloads the icon themes you pick from their projects' GitHub releases, or a link you paste",
+                ),
+            ),
+            (
+                Access::Files,
+                tk(
+                    "Installs them to ~/.local/share/icons and sets the icon theme in your GTK, Qt and KDE settings",
+                ),
+            ),
+            (
+                Access::Processes,
+                tk("Runs gsettings and gtk-update-icon-cache when they are installed"),
+            ),
         ],
     ),
-    ("boot-look", &[(Access::Network, tk("Downloads the boot themes you pick from their authors' GitHub archives, checked against a pinned checksum")), (Access::Files, tk("Prepares themes and your image in Mandara's cache folder")), (Access::Commands, tk("With your approval each time: backs up and changes the boot menu and splash files, then runs the bootloader's and initramfs tools"))]),
-    ("workspaces", &[(Access::Compositor, tk("Reads and switches tags or workspaces"))]),
-    ("active-window", &[(Access::Compositor, tk("Reads the focused window's title"))]),
-    ("keyboard-layout", &[(Access::Compositor, tk("Reads and switches keyboard layouts"))]),
-    ("launcher", &[(Access::Files, tk("Reads installed applications")), (Access::Processes, tk("Starts the apps and commands you pick"))]),
-    ("resources", &[(Access::Processes, tk("Reads CPU, memory and disk usage"))]),
-    ("processes", &[(Access::Processes, tk("Lists running processes and ends the ones you choose"))]),
-    ("todo", &[(Access::Files, tk("Saves your tasks in Mandara's data folder"))]),
-    ("notes", &[(Access::Files, tk("Saves your notes in Mandara's data folder"))]),
+    (
+        "boot-look",
+        &[
+            (
+                Access::Network,
+                tk(
+                    "Downloads the boot themes you pick from their authors' GitHub archives, checked against a pinned checksum",
+                ),
+            ),
+            (
+                Access::Files,
+                tk("Prepares themes and your image in Mandara's cache folder"),
+            ),
+            (
+                Access::Commands,
+                tk(
+                    "With your approval each time: backs up and changes the boot menu and splash files, then runs the bootloader's and initramfs tools",
+                ),
+            ),
+        ],
+    ),
+    (
+        "workspaces",
+        &[(
+            Access::Compositor,
+            tk("Reads and switches tags or workspaces"),
+        )],
+    ),
+    (
+        "active-window",
+        &[(Access::Compositor, tk("Reads the focused window's title"))],
+    ),
+    (
+        "keyboard-layout",
+        &[(
+            Access::Compositor,
+            tk("Reads and switches keyboard layouts"),
+        )],
+    ),
+    (
+        "launcher",
+        &[
+            (Access::Files, tk("Reads installed applications")),
+            (
+                Access::Processes,
+                tk("Starts the apps and commands you pick"),
+            ),
+        ],
+    ),
+    (
+        "resources",
+        &[(Access::Processes, tk("Reads CPU, memory and disk usage"))],
+    ),
+    (
+        "processes",
+        &[(
+            Access::Processes,
+            tk("Lists running processes and ends the ones you choose"),
+        )],
+    ),
+    (
+        "todo",
+        &[(
+            Access::Files,
+            tk("Saves your tasks in Mandara's data folder"),
+        )],
+    ),
+    (
+        "notes",
+        &[(
+            Access::Files,
+            tk("Saves your notes in Mandara's data folder"),
+        )],
+    ),
 ];
 
 /// Third-party permission → what it allows (`tk`).
 fn permission_text(name: &str) -> (Access, &'static str) {
     match name {
-        "commands" => (Access::Commands, tk("Can use Mandara's interface: open panels, control media and volume, post notifications, add notes and to-dos. It can't run programs or change your settings")),
-        _ => (Access::Commands, tk("A permission this version of Mandara doesn't know; it has no effect")),
+        "commands" => (
+            Access::Commands,
+            tk(
+                "Can use Mandara's interface: open panels, control media and volume, post notifications, add notes and to-dos. It can't run programs or change your settings",
+            ),
+        ),
+        _ => (
+            Access::Commands,
+            tk("A permission this version of Mandara doesn't know; it has no effect"),
+        ),
     }
 }
 
@@ -362,12 +672,19 @@ fn leak(s: String) -> &'static str {
 
 /// Registry settings for a third-party plugin's declarations.
 fn declared_settings(m: &PluginManifest) -> Vec<Setting> {
-    let PluginOrigin::ThirdParty { path } = &m.origin else { return Vec::new() };
+    let PluginOrigin::ThirdParty { path } = &m.origin else {
+        return Vec::new();
+    };
     if m.settings.is_empty() {
         return Vec::new();
     }
     let lang = mandara_i18n::language();
-    let key = format!("{}\u{1f}{}\u{1f}{}", m.id, lang.code(), serde_json::to_string(&m.settings).unwrap_or_default());
+    let key = format!(
+        "{}\u{1f}{}\u{1f}{}",
+        m.id,
+        lang.code(),
+        serde_json::to_string(&m.settings).unwrap_or_default()
+    );
     if let Some(hit) = DECLARED.with(|d| d.borrow().get(&key).cloned()) {
         return hit;
     }
@@ -381,12 +698,34 @@ fn declared_settings(m: &PluginManifest) -> Vec<Setting> {
             let control = match s.kind {
                 SettingKind::Bool => Control::Toggle,
                 SettingKind::Number => match (s.min, s.max) {
-                    (Some(min), Some(max)) => Control::Slider { min, max, step: s.step.unwrap_or(((max - min) / DEFAULT_SLIDER_STEPS).max(f64::EPSILON)), unit: leak(s.unit.clone()) },
-                    (min, max) => Control::Number { min: min.unwrap_or(f64::MIN), max: max.unwrap_or(f64::MAX) },
+                    (Some(min), Some(max)) => Control::Slider {
+                        min,
+                        max,
+                        step: s
+                            .step
+                            .unwrap_or(((max - min) / DEFAULT_SLIDER_STEPS).max(f64::EPSILON)),
+                        unit: leak(s.unit.clone()),
+                    },
+                    (min, max) => Control::Number {
+                        min: min.unwrap_or(f64::MIN),
+                        max: max.unwrap_or(f64::MAX),
+                    },
                 },
-                SettingKind::Text => Control::Text { placeholder: leak(s.default.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_string()) },
+                SettingKind::Text => Control::Text {
+                    placeholder: leak(
+                        s.default
+                            .as_ref()
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                    ),
+                },
                 SettingKind::Choice => {
-                    let choices: Vec<(&'static str, &'static str)> = s.choices.iter().map(|c| (leak(c.value().to_string()), tr_plugin(c.label()))).collect();
+                    let choices: Vec<(&'static str, &'static str)> = s
+                        .choices
+                        .iter()
+                        .map(|c| (leak(c.value().to_string()), tr_plugin(c.label())))
+                        .collect();
                     Control::Choice(Box::leak(choices.into_boxed_slice()))
                 }
             };
@@ -394,8 +733,16 @@ fn declared_settings(m: &PluginManifest) -> Vec<Setting> {
                 section: Section::Plugins,
                 group,
                 path: leak(format!("/plugins/settings/{}/{}", m.id, s.key)),
-                label: if s.label.is_empty() { leak(s.key.clone()) } else { tr_plugin(&s.label) },
-                help: if s.help.is_empty() { "" } else { tr_plugin(&s.help) },
+                label: if s.label.is_empty() {
+                    leak(s.key.clone())
+                } else {
+                    tr_plugin(&s.label)
+                },
+                help: if s.help.is_empty() {
+                    ""
+                } else {
+                    tr_plugin(&s.help)
+                },
                 control,
                 default: Some(Box::new(s.default_json())),
             }
@@ -417,12 +764,20 @@ fn owns(id: &str, path: &str) -> bool {
             .iter()
             .filter(|(owner, _)| *owner == id)
             .flat_map(|(_, paths)| paths.iter())
-            .any(|p| if p.ends_with('/') { path.starts_with(p) } else { path == *p })
+            .any(|p| {
+                if p.ends_with('/') {
+                    path.starts_with(p)
+                } else {
+                    path == *p
+                }
+            })
 }
 
 /// Whether `path` is in plugin `id`'s own `[plugins.settings.<id>]` table.
 fn in_own_table(id: &str, path: &str) -> bool {
-    path.strip_prefix("/plugins/settings/").and_then(|rest| rest.split_once('/')).is_some_and(|(owner, _)| owner == id)
+    path.strip_prefix("/plugins/settings/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(owner, _)| owner == id)
 }
 
 /// Every setting that belongs to `m`: its own table first, then the shell
@@ -430,7 +785,11 @@ fn in_own_table(id: &str, path: &str) -> bool {
 pub(super) fn plugin_settings(m: &PluginManifest) -> Vec<Setting> {
     let mut list: Vec<Setting> = match m.origin {
         PluginOrigin::Builtin => {
-            let mut owned: Vec<Setting> = registry::settings().iter().filter(|s| owns(&m.id, s.path)).cloned().collect();
+            let mut owned: Vec<Setting> = registry::settings()
+                .iter()
+                .filter(|s| owns(&m.id, s.path))
+                .cloned()
+                .collect();
             owned.sort_by_key(|s| !in_own_table(&m.id, s.path));
             owned
         }
@@ -472,18 +831,22 @@ fn origin(m: &PluginManifest, p: &MandaraPalette) -> (&'static str, Color) {
 pub(super) fn category(m: &PluginManifest) -> &'static str {
     match m.origin {
         PluginOrigin::ThirdParty { .. } => tk("Third-party"),
-        PluginOrigin::Builtin => PLUGIN_CATEGORIES.iter().find(|(_, ids)| ids.contains(&m.id.as_str())).map(|(t, _)| *t).unwrap_or(tk("More")),
+        PluginOrigin::Builtin => PLUGIN_CATEGORIES
+            .iter()
+            .find(|(_, ids)| ids.contains(&m.id.as_str()))
+            .map(|(t, _)| *t)
+            .unwrap_or(tk("More")),
     }
 }
 
 /// Where `id` currently sits in the bar, if anywhere.
 fn bar_lane(cfg: &ShellConfig, id: &str) -> Option<Lane> {
     let has = |v: &[String]| v.iter().any(|x| x == id);
-    if has(&cfg.bar.left) {
+    if has(&cfg.bar().left) {
         Some(Lane::Left)
-    } else if has(&cfg.bar.center) {
+    } else if has(&cfg.bar().center) {
         Some(Lane::Center)
-    } else if has(&cfg.bar.right) {
+    } else if has(&cfg.bar().right) {
         Some(Lane::Right)
     } else {
         None
@@ -511,23 +874,61 @@ fn zone_lane(zone: Option<Zone>) -> Lane {
 }
 
 /// A rounded action button.
-pub(super) fn action(id: impl Into<SharedString>, icon_name: &'static str, label: String, primary: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+pub(super) fn action(
+    id: impl Into<SharedString>,
+    icon_name: &'static str,
+    label: String,
+    primary: bool,
+    p: &MandaraPalette,
+) -> gpui::Stateful<gpui::Div> {
     use mandara_ui::components::buttons::{Ink, designed};
-    let (bg, fg) = if primary { (p.primary, p.on_primary) } else { (p.surface_container_high, p.on_surface) };
-    let hover = if primary { bg.lighten(BUTTON_HOVER_LIGHTEN) } else { p.primary.with_alpha(ALPHA_14) };
+    let (bg, fg) = if primary {
+        (p.primary, p.on_primary)
+    } else {
+        (p.surface_container_high, p.on_surface)
+    };
+    let hover = if primary {
+        bg.lighten(BUTTON_HOVER_LIGHTEN)
+    } else {
+        p.primary.with_alpha(ALPHA_14)
+    };
     let id = gpui::ElementId::from(id.into());
     let el = div().id(id.clone()).h(px(DIM_36_PX)).px(px(SPACE_16_PX));
-    designed(el, id, DIM_36_PX, false, Ink { bg: Some(bg), hover, outline: None }, Some(p), |el| el.rounded_full().bg(bg.hsla()).hover(move |s| s.bg(hover.hsla())))
-        .row()
-        .flex_none()
-        .items_center()
-        .gap(px(SPACE_8_PX))
-        .cursor_pointer()
-        .text_color(fg.hsla())
-        .text_size(px(TEXT_12_5_PX))
-        .font_weight(FontWeight::MEDIUM)
-        .child(icon(icon_name, ICON_14_PX, if primary { p.on_primary } else { p.on_surface_variant }))
-        .child(label)
+    designed(
+        el,
+        id,
+        DIM_36_PX,
+        false,
+        Ink {
+            bg: Some(bg),
+            hover,
+            outline: None,
+        },
+        Some(p),
+        |el| {
+            el.rounded_full()
+                .bg(bg.hsla())
+                .hover(move |s| s.bg(hover.hsla()))
+        },
+    )
+    .row()
+    .flex_none()
+    .items_center()
+    .gap(px(SPACE_8_PX))
+    .cursor_pointer()
+    .text_color(fg.hsla())
+    .text_size(px(TEXT_12_5_PX))
+    .font_weight(FontWeight::MEDIUM)
+    .child(icon(
+        icon_name,
+        ICON_14_PX,
+        if primary {
+            p.on_primary
+        } else {
+            p.on_surface_variant
+        },
+    ))
+    .child(label)
 }
 
 fn chip(text: String, color: Color) -> gpui::Div {
@@ -547,27 +948,68 @@ fn chip(text: String, color: Color) -> gpui::Div {
 
 /// A product-page section: its title, then the caller's content.
 pub(super) fn section(title: &'static str, p: &MandaraPalette) -> gpui::Div {
-    div().row().flex_col().gap(px(SPACE_10_PX)).child(div().text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface.hsla()).child(title))
+    div().row().flex_col().gap(px(SPACE_10_PX)).child(
+        div()
+            .text_size(px(TEXT_15_PX))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.on_surface.hsla())
+            .child(title),
+    )
 }
 
 /// A destructive action (remove, uninstall), filled once it asks to confirm.
-fn danger(id: &'static str, label: &'static str, confirming: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+fn danger(
+    id: &'static str,
+    label: &'static str,
+    confirming: bool,
+    p: &MandaraPalette,
+) -> gpui::Stateful<gpui::Div> {
     use mandara_ui::components::buttons::{Ink, designed};
-    let bg = p.urgent_coral.with_alpha(if confirming { ALPHA_90 } else { ALPHA_12 });
-    let fg = if confirming { p.on_primary } else { p.urgent_coral };
+    let bg = p
+        .urgent_coral
+        .with_alpha(if confirming { ALPHA_90 } else { ALPHA_12 });
+    let fg = if confirming {
+        p.on_primary
+    } else {
+        p.urgent_coral
+    };
     let el = div().id(id).h(px(DIM_36_PX)).px(px(SPACE_16_PX));
     // The classic button fades on hover; the designs deepen its fill.
-    designed(el, id, DIM_36_PX, false, Ink { bg: Some(bg), hover: bg.mix(fg, ALPHA_8), outline: None }, Some(p), |el| el.rounded_full().bg(bg.hsla()).hover(|s| s.opacity(ALPHA_88)))
-        .row()
-        .flex_none()
-        .items_center()
-        .gap(px(SPACE_8_PX))
-        .cursor_pointer()
-        .text_color(fg.hsla())
-        .text_size(px(TEXT_12_5_PX))
-        .font_weight(FontWeight::MEDIUM)
-        .child(icon("trash", ICON_14_PX, if confirming { p.on_primary } else { p.urgent_coral }))
-        .child(label)
+    designed(
+        el,
+        id,
+        DIM_36_PX,
+        false,
+        Ink {
+            bg: Some(bg),
+            hover: bg.mix(fg, ALPHA_8),
+            outline: None,
+        },
+        Some(p),
+        |el| {
+            el.rounded_full()
+                .bg(bg.hsla())
+                .hover(|s| s.opacity(ALPHA_88))
+        },
+    )
+    .row()
+    .flex_none()
+    .items_center()
+    .gap(px(SPACE_8_PX))
+    .cursor_pointer()
+    .text_color(fg.hsla())
+    .text_size(px(TEXT_12_5_PX))
+    .font_weight(FontWeight::MEDIUM)
+    .child(icon(
+        "trash",
+        ICON_14_PX,
+        if confirming {
+            p.on_primary
+        } else {
+            p.urgent_coral
+        },
+    ))
+    .child(label)
 }
 
 /// Stands in for the on / off switch of an essential plugin.
@@ -608,7 +1050,13 @@ pub(super) fn unsupported_chip(p: &MandaraPalette) -> gpui::Div {
 
 impl StudioView {
     /// Opens `id`'s detail or settings modal (Plugins page underneath).
-    pub fn open_plugin(&mut self, id: &str, view: ModalView, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_plugin(
+        &mut self,
+        id: &str,
+        view: ModalView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(manifest) = cx.global::<PluginRegistry>().manifest(id).cloned() else {
             tracing::warn!("Studio: no plugin `{id}`");
             return;
@@ -619,13 +1067,22 @@ impl StudioView {
             return;
         }
         // A settings deep link to a plugin without settings shows its details.
-        let view = if view == ModalView::Settings && plugin_settings(&manifest).is_empty() { ModalView::Detail } else { view };
+        let view = if view == ModalView::Settings && plugin_settings(&manifest).is_empty() {
+            ModalView::Detail
+        } else {
+            view
+        };
         // From elsewhere (a deep link): the store front underneath.
         if self.section != Section::Plugins {
             self.plugins_tab = super::plugins_local::PluginsTab::default();
         }
         self.section = Section::Plugins;
-        let reopening = self.modal.open && self.modal.target.as_ref().is_some_and(|(open_id, _)| open_id == id);
+        let reopening = self.modal.open
+            && self
+                .modal
+                .target
+                .as_ref()
+                .is_some_and(|(open_id, _)| open_id == id);
         self.modal.target = Some((id.to_string(), view));
         if !reopening {
             self.modal.folder_discovery.close();
@@ -638,7 +1095,11 @@ impl StudioView {
         self.modal.open = true;
         self.modal.appear.set_config(APPEAR_SPRING);
         self.error = None;
-        let focus = self.modal.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        let focus = self
+            .modal
+            .focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
         focus.focus(window, cx);
         cx.notify();
     }
@@ -675,17 +1136,27 @@ impl StudioView {
         self.modal.open = false;
         self.modal.confirm_uninstall = false;
         self.modal.confirm_remove = false;
-        self.modal.appear.set_config(SpringConfig::critical(EXIT_STIFFNESS));
+        self.modal
+            .appear
+            .set_config(SpringConfig::critical(EXIT_STIFFNESS));
         cx.notify();
     }
 
     /// The modal layer (scrim + card), while one is open or animating out.
-    pub(super) fn plugin_modal_layer(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn plugin_modal_layer(
+        &mut self,
+        cfg: &ShellConfig,
+        p: &MandaraPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.modal.scale = window.scale_factor();
         let (id, view) = self.modal.target.clone()?;
         let reduce = cfg.motion.reduce_motion;
         self.modal.appear.set_instant(reduce);
-        self.modal.appear.set_target(if self.modal.open { 1.0 } else { 0.0 });
+        self.modal
+            .appear
+            .set_target(if self.modal.open { 1.0 } else { 0.0 });
         let dt = self.modal.clock.tick(std::time::Instant::now());
         if self.modal.appear.step(dt) {
             window.request_animation_frame();
@@ -698,7 +1169,12 @@ impl StudioView {
             return None;
         }
         let generation = cx.global::<PluginRegistry>().generation;
-        let cached = self.modal.manifest.as_ref().filter(|(g, m)| *g == generation && m.id == id).map(|(_, m)| m.clone());
+        let cached = self
+            .modal
+            .manifest
+            .as_ref()
+            .filter(|(g, m)| *g == generation && m.id == id)
+            .map(|(_, m)| m.clone());
         let m = match cached {
             Some(m) => m,
             None => {
@@ -714,7 +1190,12 @@ impl StudioView {
         };
         let viewport = window.viewport_size();
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
-        let full_w = (if view == ModalView::Detail { DETAIL_WIDTH } else { SETTINGS_WIDTH }).min(vw - EDGE_MARGIN * 2.0);
+        let full_w = (if view == ModalView::Detail {
+            DETAIL_WIDTH
+        } else {
+            SETTINGS_WIDTH
+        })
+        .min(vw - EDGE_MARGIN * 2.0);
         let max_h = vh - EDGE_MARGIN * 2.0;
         let fade = a.clamp(0.0, 1.0);
         let grow = START_WIDTH + (1.0 - START_WIDTH) * a;
@@ -722,12 +1203,34 @@ impl StudioView {
             ModalView::Detail => self.plugin_detail_body(&m, full_w, cfg, p, cx),
             ModalView::Settings => self.plugin_settings_body(&m, full_w, cfg, p, cx),
             ModalView::Permissions => div()
-                .p(px(BODY_PAD)).row().flex_col().gap(px(SPACE_16_PX))
-                .child(div().text_size(px(TEXT_20_PX)).font_weight(FontWeight::SEMIBOLD).child(t("Permissions")))
+                .p(px(BODY_PAD))
+                .row()
+                .flex_col()
+                .gap(px(SPACE_16_PX))
+                .child(
+                    div()
+                        .text_size(px(TEXT_20_PX))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t("Permissions")),
+                )
                 .child(div().text_size(px(TEXT_14_PX)).child(m.display_name()))
                 .children(self.plugin_grants(&m, cfg, p, cx))
-                .children(self.modal.message.as_ref().map(|(ok, message)| super::form::note(message, !ok, p)))
-                .child(action("plugin-permissions-done", "check", t("Done").into(), true, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_plugin(cx))))
+                .children(
+                    self.modal
+                        .message
+                        .as_ref()
+                        .map(|(ok, message)| super::form::note(message, !ok, p)),
+                )
+                .child(
+                    action(
+                        "plugin-permissions-done",
+                        "check",
+                        t("Done").into(),
+                        true,
+                        p,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_plugin(cx))),
+                )
                 .into_any_element(),
         };
         let rtl = mandara_i18n::language().is_rtl();
@@ -744,7 +1247,10 @@ impl StudioView {
             .justify_center()
             .cursor_pointer()
             .bg(p.surface_base.with_alpha(ALPHA_72).hsla())
-            .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
+            .shadow(mandara_core::glass_rim(
+                p.specular_rim_light,
+                p.specular_rim_shadow,
+            ))
             .hover(|s| s.bg(p.surface_container_high.hsla()))
             .child(icon("close", ICON_15_PX, p.on_surface))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_plugin(cx)));
@@ -763,7 +1269,13 @@ impl StudioView {
             .opacity(fade)
             .shadow({
                 let mut s = mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow);
-                s.push(gpui::BoxShadow { color: gpui::black().opacity(CARD_SHADOW_ALPHA * fade), offset: gpui::point(px(0.0), px(CARD_SHADOW_Y)), blur_radius: px(CARD_SHADOW_BLUR), spread_radius: px(-CARD_SHADOW_INSET), inset: false });
+                s.push(gpui::BoxShadow {
+                    color: gpui::black().opacity(CARD_SHADOW_ALPHA * fade),
+                    offset: gpui::point(px(0.0), px(CARD_SHADOW_Y)),
+                    blur_radius: px(CARD_SHADOW_BLUR),
+                    spread_radius: px(-CARD_SHADOW_INSET),
+                    inset: false,
+                });
                 s
             })
             .occlude()
@@ -777,8 +1289,17 @@ impl StudioView {
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
                     // Content keeps its final width while the card grows (no reflow).
-                    .child(div().w(px(full_w)).mx(px(-(full_w * (1.0 - grow)) / 2.0)).child(body));
-                mandara_ui::scrollbar::with_scrollbar(body, &scroll, &bar, p).flex_1().min_h(px(0.0)).flex().flex_col()
+                    .child(
+                        div()
+                            .w(px(full_w))
+                            .mx(px(-(full_w * (1.0 - grow)) / 2.0))
+                            .child(body),
+                    );
+                mandara_ui::scrollbar::with_scrollbar(body, &scroll, &bar, p)
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
             })
             .child(close);
         let focus = self.modal.focus.clone();
@@ -795,19 +1316,33 @@ impl StudioView {
                 .when_some(focus, |el, f| el.track_focus(&f))
                 // A heavy, tinted dim stands in for backdrop blur.
                 .bg({
-                    let shade = |l: f32| p.primary.with_lightness(l).scale_chroma(SCRIM_CHROMA).with_alpha(scrim_alpha);
-                    mandara_core::oklab_gradient(GRADIENT_VERTICAL_DEG, shade(SCRIM_TOP_LIGHTNESS), shade(SCRIM_BOTTOM_LIGHTNESS))
+                    let shade = |l: f32| {
+                        p.primary
+                            .with_lightness(l)
+                            .scale_chroma(SCRIM_CHROMA)
+                            .with_alpha(scrim_alpha)
+                    };
+                    mandara_core::oklab_gradient(
+                        GRADIENT_VERTICAL_DEG,
+                        shade(SCRIM_TOP_LIGHTNESS),
+                        shade(SCRIM_BOTTOM_LIGHTNESS),
+                    )
                 })
                 .occlude()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_plugin(cx)))
-                .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| match e.keystroke.key.as_str() {
-                    "escape" => {
-                        this.close_plugin(cx);
-                        cx.stop_propagation();
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.close_plugin(cx)),
+                )
+                .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| {
+                    match e.keystroke.key.as_str() {
+                        "escape" => {
+                            this.close_plugin(cx);
+                            cx.stop_propagation();
+                        }
+                        // Focus stays in the modal.
+                        "tab" => cx.stop_propagation(),
+                        _ => {}
                     }
-                    // Focus stays in the modal.
-                    "tab" => cx.stop_propagation(),
-                    _ => {}
                 }))
                 .child(card)
                 .into_any_element(),
@@ -818,37 +1353,97 @@ impl StudioView {
     /// icon, name, maker and Get / On; an info strip; the cover art band
     /// with "more like this"; the description; what's new; privacy and
     /// system access; settings; where it fits; and managing it.
-    fn plugin_detail_body(&mut self, m: &PluginManifest, width: f32, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    fn plugin_detail_body(
+        &mut self,
+        m: &PluginManifest,
+        width: f32,
+        cfg: &ShellConfig,
+        p: &MandaraPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         store::covers_begin(cx.entity().downgrade());
-        let enabled = cx.global::<PluginRegistry>().is_enabled(&m.id, &cfg.plugins);
+        let enabled = cx
+            .global::<PluginRegistry>()
+            .is_enabled(&m.id, &cfg.plugins);
         let rtl = mandara_i18n::language().is_rtl();
         let fonts = mandara_ui::fonts::fonts(cx);
         let scale = self.modal.scale;
         let inner_w = width - BODY_PAD * 2.0;
         let art = store::art_of(m);
         let builtin = m.origin == PluginOrigin::Builtin;
-        let essential = if builtin { mandara_plugins::lifecycle::essential_reason(&m.id) } else { None };
-        let unsupported = if builtin { mandara_plugins::lifecycle::platform_reason(&m.id) } else { None };
+        let essential = if builtin {
+            mandara_plugins::lifecycle::essential_reason(&m.id)
+        } else {
+            None
+        };
+        let unsupported = if builtin {
+            mandara_plugins::lifecycle::platform_reason(&m.id)
+        } else {
+            None
+        };
         let removed = builtin && cfg.plugins.is_removed(&m.id);
         let (origin_label, origin_color) = origin(m, p);
-        let author = if m.author.is_empty() { t("Unknown author").to_string() } else { m.author.clone() };
-        let byline = if m.version.is_empty() { tf("by {author}", &[("author", &author)]) } else { tf("by {author} · v{version}", &[("author", &author), ("version", &m.version)]) };
+        let author = if m.author.is_empty() {
+            t("Unknown author").to_string()
+        } else {
+            m.author.clone()
+        };
+        let byline = if m.version.is_empty() {
+            tf("by {author}", &[("author", &author)])
+        } else {
+            tf(
+                "by {author} · v{version}",
+                &[("author", &author), ("version", &m.version)],
+            )
+        };
         let has_settings = has_settings(m);
 
         // ── Hero ────────────────────────────────────────────────────────
-        let wash = || div().size_full().bg(mandara_core::oklab_gradient(GRADIENT_DIAGONAL_DEG, p.primary.with_alpha(ALPHA_45), p.tertiary.with_alpha(ALPHA_30))).into_any_element();
-        let backdrop = store::art_box(art.clone(), width, PRODUCT_HERO_H, scale, store::Detail::Ambient, wash());
+        let wash = || {
+            div()
+                .size_full()
+                .bg(mandara_core::oklab_gradient(
+                    GRADIENT_DIAGONAL_DEG,
+                    p.primary.with_alpha(ALPHA_45),
+                    p.tertiary.with_alpha(ALPHA_30),
+                ))
+                .into_any_element()
+        };
+        let backdrop = store::art_box(
+            art.clone(),
+            width,
+            PRODUCT_HERO_H,
+            scale,
+            store::Detail::Ambient,
+            wash(),
+        );
         let get = self.get_button("modal", m, enabled, store::ButtonSize::Large, cfg, p, cx);
         let settings_btn = has_settings.then(|| {
             let id = m.id.clone();
-            store::pill("plugin-modal-settings", Some("sliders"), t("Settings"), store::Tone::Glass, store::ButtonSize::Large, p).on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.open_plugin(&id, ModalView::Settings, window, cx)))
+            store::pill(
+                "plugin-modal-settings",
+                Some("sliders"),
+                t("Settings"),
+                store::Tone::Glass,
+                store::ButtonSize::Large,
+                p,
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.open_plugin(&id, ModalView::Settings, window, cx)
+            }))
         });
         let tile = div()
             .flex_none()
             .p(px(HERO_RING))
             .rounded(px((PRODUCT_TILE + HERO_RING * 2.0) * TILE_RADIUS))
             .bg(p.surface_container_low.hsla())
-            .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(ALPHA_28), offset: gpui::point(px(0.0), px(HERO_SHADOW_Y)), blur_radius: px(HERO_SHADOW_BLUR), spread_radius: px(-HERO_SHADOW_INSET), inset: false }])
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::black().opacity(ALPHA_28),
+                offset: gpui::point(px(0.0), px(HERO_SHADOW_Y)),
+                blur_radius: px(HERO_SHADOW_BLUR),
+                spread_radius: px(-HERO_SHADOW_INSET),
+                inset: false,
+            }])
             .child(plugin_tile(m, PRODUCT_TILE, true, scale, p));
         let chips = div()
             .row()
@@ -856,53 +1451,96 @@ impl StudioView {
             .gap(px(SPACE_6_PX))
             .child(chip(tr(origin_label), origin_color))
             .child(chip(tr(category(m)), p.secondary))
-            .when(removed, |el| el.child(chip(t("Removed").to_string(), p.urgent_coral)))
-            .when(!enabled && !removed, |el| el.child(chip(t("Off").to_string(), p.on_surface_variant)));
-        let hero = div()
-            .relative()
-            .w(px(width))
-            .h(px(PRODUCT_HERO_H))
-            .overflow_hidden()
-            .child(backdrop)
-            // The art melts into the page below it.
-            .child(div().absolute().top_0().left_0().size_full().bg(mandara_core::oklab_gradient(GRADIENT_VERTICAL_DEG, p.surface_container_low.with_alpha(HERO_WASH_TOP_ALPHA), p.surface_container_low)))
-            .child(mandara_core::grain_overlay())
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom(px(SPACE_4_PX))
-                    .px(px(BODY_PAD))
-                    .row()
-                    .flex_wrap()
-                    .items_end()
-                    .gap(px(SPACE_18_PX))
-                    .child(tile)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(DIM_200_PX))
-                            .row()
-                            .flex_col()
-                            .gap(px(SPACE_6_PX))
-                            .child(chips)
-                            .child(div().font_family(fonts.display.clone()).text_size(px(PRODUCT_TITLE_PX)).font_weight(FontWeight::SEMIBOLD).truncate().child(m.display_name()))
-                            .child(div().text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(byline)),
-                    )
-                    .child(div().row().items_center().gap(px(SPACE_8_PX)).pb(px(SPACE_6_PX)).children(settings_btn).child(get)),
-            );
+            .when(removed, |el| {
+                el.child(chip(t("Removed").to_string(), p.urgent_coral))
+            })
+            .when(!enabled && !removed, |el| {
+                el.child(chip(t("Off").to_string(), p.on_surface_variant))
+            });
+        let hero =
+            div()
+                .relative()
+                .w(px(width))
+                .h(px(PRODUCT_HERO_H))
+                .overflow_hidden()
+                .child(backdrop)
+                // The art melts into the page below it.
+                .child(div().absolute().top_0().left_0().size_full().bg(
+                    mandara_core::oklab_gradient(
+                        GRADIENT_VERTICAL_DEG,
+                        p.surface_container_low.with_alpha(HERO_WASH_TOP_ALPHA),
+                        p.surface_container_low,
+                    ),
+                ))
+                .child(mandara_core::grain_overlay())
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(SPACE_4_PX))
+                        .px(px(BODY_PAD))
+                        .row()
+                        .flex_wrap()
+                        .items_end()
+                        .gap(px(SPACE_18_PX))
+                        .child(tile)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(DIM_200_PX))
+                                .row()
+                                .flex_col()
+                                .gap(px(SPACE_6_PX))
+                                .child(chips)
+                                .child(
+                                    div()
+                                        .font_family(fonts.display.clone())
+                                        .text_size(px(PRODUCT_TITLE_PX))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .truncate()
+                                        .child(m.display_name()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(TEXT_12_5_PX))
+                                        .text_color(p.on_surface_variant.hsla())
+                                        .font_features(mandara_ui::fonts::tabular_nums())
+                                        .child(byline),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .row()
+                                .items_center()
+                                .gap(px(SPACE_8_PX))
+                                .pb(px(SPACE_6_PX))
+                                .children(settings_btn)
+                                .child(get),
+                        ),
+                );
 
         // ── Info strip ──────────────────────────────────────────────────
         let bar_capable = bar_capable(&m.id);
         let sidebar_capable = mandara_ui::sidebar_tabs::offers_card(m);
         let access: Vec<(Access, &'static str)> = match &m.origin {
-            PluginOrigin::Builtin => BUILTIN_ACCESS.iter().find(|(id, _)| *id == m.id).map(|(_, a)| a.to_vec()).unwrap_or_default(),
+            PluginOrigin::Builtin => BUILTIN_ACCESS
+                .iter()
+                .find(|(id, _)| *id == m.id)
+                .map(|(_, a)| a.to_vec())
+                .unwrap_or_default(),
             PluginOrigin::ThirdParty { .. } => {
                 // Capabilities the person grants are listed with their
                 // switches under Permissions (plugin_grants.rs).
-                let granted_later = |n: &str| mandara_plugins::extension::Capability::parse(n).is_ok_and(|c| c.needs_grant());
-                let mut list: Vec<(Access, &'static str)> = m.permissions.iter().filter(|n| !granted_later(n)).map(|n| permission_text(n)).collect();
+                let granted_later = |n: &str| {
+                    mandara_plugins::extension::Capability::parse(n).is_ok_and(|c| c.needs_grant())
+                };
+                let mut list: Vec<(Access, &'static str)> = m
+                    .permissions
+                    .iter()
+                    .filter(|n| !granted_later(n))
+                    .map(|n| permission_text(n))
+                    .collect();
                 list.push((Access::Sandboxed, tk("Runs sandboxed: no files, network or devices, with a time limit on every call")));
                 list
             }
@@ -910,10 +1548,21 @@ impl StudioView {
         // Capabilities moved to the Permissions switches still count as
         // areas it may reach (when granted).
         let granted_caps = match &m.origin {
-            PluginOrigin::ThirdParty { .. } => mandara_plugins::extension::Access::from_grant(&m.permissions, cfg.plugins.grants.get(&m.id)).granted.iter().filter(|c| c.needs_grant()).count(),
+            PluginOrigin::ThirdParty { .. } => mandara_plugins::extension::Access::from_grant(
+                &m.permissions,
+                cfg.plugins.grants.get(&m.id),
+            )
+            .granted
+            .iter()
+            .filter(|c| c.needs_grant())
+            .count(),
             PluginOrigin::Builtin => 0,
         };
-        let areas = access.iter().filter(|(a, _)| *a != Access::Sandboxed).count() + granted_caps;
+        let areas = access
+            .iter()
+            .filter(|(a, _)| *a != Access::Sandboxed)
+            .count()
+            + granted_caps;
         let fits_value = match (bar_capable, sidebar_capable) {
             (true, true) => t("Bar and sidebar"),
             (true, false) => t("Bar"),
@@ -931,39 +1580,111 @@ impl StudioView {
                 .row()
                 .flex_col()
                 .gap(px(SPACE_4_PX))
-                .child(div().text_size(px(TEXT_10_5_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface_variant.hsla()).child(label))
-                .child(div().row().items_center().gap(px(SPACE_6_PX)).child(icon(glyph, ICON_14_PX, p.primary)).child(div().min_w(px(0.0)).text_size(px(TEXT_13_5_PX)).font_weight(FontWeight::SEMIBOLD).font_features(mandara_ui::fonts::tabular_nums()).truncate().child(value)))
+                .child(
+                    div()
+                        .text_size(px(TEXT_10_5_PX))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.on_surface_variant.hsla())
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .row()
+                        .items_center()
+                        .gap(px(SPACE_6_PX))
+                        .child(icon(glyph, ICON_14_PX, p.primary))
+                        .child(
+                            div()
+                                .min_w(px(0.0))
+                                .text_size(px(TEXT_13_5_PX))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_features(mandara_ui::fonts::tabular_nums())
+                                .truncate()
+                                .child(value),
+                        ),
+                )
                 .into_any_element()
         };
         let cells = vec![
             info(t("Category"), tr(category(m)), plugin_icon(&m.id)),
-            info(t("Version"), if m.version.is_empty() { t("Built in").to_string() } else { format!("v{}", m.version) }, "package"),
-            info(t("Access"), if areas == 0 { t("Sandboxed").to_string() } else { tf("{count} areas", &[("count", &areas)]) }, if areas == 0 { "shield" } else { "key" }),
+            info(
+                t("Version"),
+                if m.version.is_empty() {
+                    t("Built in").to_string()
+                } else {
+                    format!("v{}", m.version)
+                },
+                "package",
+            ),
+            info(
+                t("Access"),
+                if areas == 0 {
+                    t("Sandboxed").to_string()
+                } else {
+                    tf("{count} areas", &[("count", &areas)])
+                },
+                if areas == 0 { "shield" } else { "key" },
+            ),
             info(t("Fits in"), fits_value.to_string(), "sidebar"),
         ];
-        let info_strip = grid::fit(inner_w, INFO_GRID).balanced(cells.len()).render(cells);
+        let info_strip = grid::fit(inner_w, INFO_GRID)
+            .balanced(cells.len())
+            .render(cells);
 
         // ── Art band: the cover, and more like this ─────────────────────
         let related: Vec<PluginManifest> = if builtin {
             let mine = category(m);
-            cx.global::<PluginRegistry>().manifests().filter(|o| o.id != m.id && o.origin == PluginOrigin::Builtin && category(o) == mine && store::art_of(o).is_some()).take(RELATED_MAX).cloned().collect()
+            cx.global::<PluginRegistry>()
+                .manifests()
+                .filter(|o| {
+                    o.id != m.id
+                        && o.origin == PluginOrigin::Builtin
+                        && category(o) == mine
+                        && store::art_of(o).is_some()
+                })
+                .take(RELATED_MAX)
+                .cloned()
+                .collect()
         } else {
             Vec::new()
         };
         let side_by_side = !related.is_empty() && inner_w >= PREVIEW_STACK_BELOW_PX;
-        let main_w = if side_by_side { ((inner_w - SPACE_10_PX) * PREVIEW_MAIN_SHARE).floor() } else { inner_w };
+        let main_w = if side_by_side {
+            ((inner_w - SPACE_10_PX) * PREVIEW_MAIN_SHARE).floor()
+        } else {
+            inner_w
+        };
         let main_h = (main_w * STORE_COVER_ASPECT).floor();
         let preview = div()
             .relative()
             .flex_none()
             .rounded(px(PREVIEW_RADIUS))
             .overflow_hidden()
-            .child(store::art_box(art, main_w, main_h, scale, store::Detail::Sharp, store::plugin_placeholder(m, main_w, main_h, p)))
+            .child(store::art_box(
+                art,
+                main_w,
+                main_h,
+                scale,
+                store::Detail::Sharp,
+                store::plugin_placeholder(m, main_w, main_h, p),
+            ))
             .child(store::rim_overlay(PREVIEW_RADIUS, p));
-        let mut band = div().row().gap(px(SPACE_10_PX)).when(!side_by_side, |el| el.flex_col()).child(preview);
+        let mut band = div()
+            .row()
+            .gap(px(SPACE_10_PX))
+            .when(!side_by_side, |el| el.flex_col())
+            .child(preview);
         if !related.is_empty() {
-            let side_w = if side_by_side { inner_w - SPACE_10_PX - main_w } else { inner_w };
-            let tile_h = if side_by_side { ((main_h - SPACE_10_PX * (related.len() - 1) as f32) / related.len() as f32).floor() } else { (side_w * RELATED_STACKED_ASPECT).floor() };
+            let side_w = if side_by_side {
+                inner_w - SPACE_10_PX - main_w
+            } else {
+                inner_w
+            };
+            let tile_h = if side_by_side {
+                ((main_h - SPACE_10_PX * (related.len() - 1) as f32) / related.len() as f32).floor()
+            } else {
+                (side_w * RELATED_STACKED_ASPECT).floor()
+            };
             let mut side = div().row().flex_col().gap(px(SPACE_10_PX));
             for o in &related {
                 let id = o.id.clone();
@@ -974,8 +1695,21 @@ impl StudioView {
                         .rounded(px(PREVIEW_RADIUS))
                         .overflow_hidden()
                         .cursor_pointer()
-                        .child(store::art_box(store::art_of(o), side_w, tile_h, scale, store::Detail::Sharp, store::plugin_placeholder(o, side_w, tile_h, p)))
-                        .child(div().absolute().top_0().left_0().size_full().bg(mandara_core::oklab_gradient(GRADIENT_VERTICAL_DEG, p.surface_dim.with_alpha(0.0), p.surface_dim.with_alpha(ALPHA_85))))
+                        .child(store::art_box(
+                            store::art_of(o),
+                            side_w,
+                            tile_h,
+                            scale,
+                            store::Detail::Sharp,
+                            store::plugin_placeholder(o, side_w, tile_h, p),
+                        ))
+                        .child(div().absolute().top_0().left_0().size_full().bg(
+                            mandara_core::oklab_gradient(
+                                GRADIENT_VERTICAL_DEG,
+                                p.surface_dim.with_alpha(0.0),
+                                p.surface_dim.with_alpha(ALPHA_85),
+                            ),
+                        ))
                         .child(
                             div()
                                 .absolute()
@@ -985,19 +1719,40 @@ impl StudioView {
                                 .p(px(SPACE_12_PX))
                                 .row()
                                 .flex_col()
-                                .child(div().text_size(px(TEXT_10_5_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface_variant.hsla()).child(t("More like this")))
-                                .child(div().text_size(px(TEXT_13_5_PX)).font_weight(FontWeight::SEMIBOLD).truncate().child(o.display_name())),
+                                .child(
+                                    div()
+                                        .text_size(px(TEXT_10_5_PX))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.on_surface_variant.hsla())
+                                        .child(t("More like this")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(TEXT_13_5_PX))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .truncate()
+                                        .child(o.display_name()),
+                                ),
                         )
                         .child(store::rim_overlay(PREVIEW_RADIUS, p))
                         .hover(|s| s.opacity(ALPHA_90))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.open_plugin(&id, ModalView::Detail, window, cx))),
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.open_plugin(&id, ModalView::Detail, window, cx)
+                        })),
                 );
             }
             band = band.child(side);
         }
 
         // ── Privacy & system access ─────────────────────────────────────
-        let access_rows = if access.is_empty() { vec![(Access::Sandboxed, tk("Needs no system access beyond drawing its own view"))] } else { access };
+        let access_rows = if access.is_empty() {
+            vec![(
+                Access::Sandboxed,
+                tk("Needs no system access beyond drawing its own view"),
+            )]
+        } else {
+            access
+        };
         let permission_cards: Vec<AnyElement> = access_rows
             .into_iter()
             .map(|(kind, what)| {
@@ -1012,7 +1767,17 @@ impl StudioView {
                     .row()
                     .items_start()
                     .gap(px(SPACE_12_PX))
-                    .child(div().size(px(PERMISSION_TILE)).flex_none().rounded(px(RADIUS_11_PX)).row().items_center().justify_center().bg(tone.with_alpha(ALPHA_14).hsla()).child(icon(kind.icon(), ICON_16_PX, tone)))
+                    .child(
+                        div()
+                            .size(px(PERMISSION_TILE))
+                            .flex_none()
+                            .rounded(px(RADIUS_11_PX))
+                            .row()
+                            .items_center()
+                            .justify_center()
+                            .bg(tone.with_alpha(ALPHA_14).hsla())
+                            .child(icon(kind.icon(), ICON_16_PX, tone)),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -1021,8 +1786,19 @@ impl StudioView {
                             .flex_col()
                             .gap(px(SPACE_3_PX))
                             .when(rtl, |el| el.items_end())
-                            .child(div().text_size(px(TEXT_13_PX)).font_weight(FontWeight::MEDIUM).child(mandara_ui::bidi::paragraph(tr(kind.title()))))
-                            .child(div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(tr(what)))),
+                            .child(
+                                div()
+                                    .text_size(px(TEXT_13_PX))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(mandara_ui::bidi::paragraph(tr(kind.title()))),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(TEXT_12_PX))
+                                    .line_height(px(LEADING_17_PX))
+                                    .text_color(p.on_surface_variant.hsla())
+                                    .child(mandara_ui::bidi::paragraph(tr(what))),
+                            ),
                     )
                     .into_any_element()
             })
@@ -1032,7 +1808,11 @@ impl StudioView {
 
         // ── Settings ────────────────────────────────────────────────────
         let settings_card = {
-            let list = if has_settings { plugin_settings(m) } else { Vec::new() };
+            let list = if has_settings {
+                plugin_settings(m)
+            } else {
+                Vec::new()
+            };
             let id = m.id.clone();
             let mut card = div()
                 .px(px(SPACE_16_PX))
@@ -1043,11 +1823,44 @@ impl StudioView {
                 .flex_wrap()
                 .items_center()
                 .gap(px(SPACE_12_PX))
-                .child(div().size(px(PERMISSION_TILE)).flex_none().rounded(px(RADIUS_11_PX)).row().items_center().justify_center().bg(p.primary.with_alpha(ALPHA_14).hsla()).child(icon("sliders", ICON_16_PX, p.primary)));
+                .child(
+                    div()
+                        .size(px(PERMISSION_TILE))
+                        .flex_none()
+                        .rounded(px(RADIUS_11_PX))
+                        .row()
+                        .items_center()
+                        .justify_center()
+                        .bg(p.primary.with_alpha(ALPHA_14).hsla())
+                        .child(icon("sliders", ICON_16_PX, p.primary)),
+                );
             if list.is_empty() {
-                card = card.child(div().flex_1().min_w(px(DIM_200_PX)).row().flex_col().gap(px(SPACE_3_PX)).child(div().text_size(px(TEXT_13_PX)).font_weight(FontWeight::MEDIUM).child(t("Nothing to set up"))).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("This plugin works without settings."))));
+                card = card.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(DIM_200_PX))
+                        .row()
+                        .flex_col()
+                        .gap(px(SPACE_3_PX))
+                        .child(
+                            div()
+                                .text_size(px(TEXT_13_PX))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(t("Nothing to set up")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(TEXT_12_PX))
+                                .text_color(p.on_surface_variant.hsla())
+                                .child(t("This plugin works without settings.")),
+                        ),
+                );
             } else {
-                let names = div().row().flex_wrap().gap(px(SPACE_6_PX)).children(list.iter().take(SETTINGS_PREVIEW_MAX).map(|s| chip(tr(s.label), p.on_surface_variant)));
+                let names = div().row().flex_wrap().gap(px(SPACE_6_PX)).children(
+                    list.iter()
+                        .take(SETTINGS_PREVIEW_MAX)
+                        .map(|s| chip(tr(s.label), p.on_surface_variant)),
+                );
                 card = card
                     .child(
                         div()
@@ -1056,10 +1869,32 @@ impl StudioView {
                             .row()
                             .flex_col()
                             .gap(px(SPACE_6_PX))
-                            .child(div().text_size(px(TEXT_13_PX)).font_weight(FontWeight::MEDIUM).font_features(mandara_ui::fonts::tabular_nums()).child(tf("{n} settings · changes apply live", &[("n", &list.len())])))
+                            .child(
+                                div()
+                                    .text_size(px(TEXT_13_PX))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .font_features(mandara_ui::fonts::tabular_nums())
+                                    .child(tf(
+                                        "{n} settings · changes apply live",
+                                        &[("n", &list.len())],
+                                    )),
+                            )
                             .child(names),
                     )
-                    .child(action("plugin-modal-open-settings", "sliders", t("Open settings").into(), true, p).on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.open_plugin(&id, ModalView::Settings, window, cx))));
+                    .child(
+                        action(
+                            "plugin-modal-open-settings",
+                            "sliders",
+                            t("Open settings").into(),
+                            true,
+                            p,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, window, cx| {
+                                this.open_plugin(&id, ModalView::Settings, window, cx)
+                            },
+                        )),
+                    );
             }
             card
         };
@@ -1072,16 +1907,36 @@ impl StudioView {
             let default = zone_lane(m.zone);
             for l in [Lane::Left, Lane::Center, Lane::Right] {
                 let here = lane == Some(l);
-                let color = if here { p.primary } else if l == default { p.secondary } else { p.on_surface_variant };
-                let label = if l == default && !here { tf("{zone} · default", &[("zone", &tr(lane_label(l)))]) } else { tr(lane_label(l)) };
+                let color = if here {
+                    p.primary
+                } else if l == default {
+                    p.secondary
+                } else {
+                    p.on_surface_variant
+                };
+                let label = if l == default && !here {
+                    tf("{zone} · default", &[("zone", &tr(lane_label(l)))])
+                } else {
+                    tr(lane_label(l))
+                };
                 fits = fits.child(chip(label, color));
             }
         }
         if sidebar_capable {
-            fits = fits.child(chip(tr(lane_label(Lane::Sidebar)), if in_sidebar { p.primary } else { p.on_surface_variant }));
+            fits = fits.child(chip(
+                tr(lane_label(Lane::Sidebar)),
+                if in_sidebar {
+                    p.primary
+                } else {
+                    p.on_surface_variant
+                },
+            ));
         }
         if !bar_capable && !sidebar_capable {
-            fits = fits.child(chip(t("Works in the background").to_string(), p.on_surface_variant));
+            fits = fits.child(chip(
+                t("Works in the background").to_string(),
+                p.on_surface_variant,
+            ));
         }
         let mut placement = div().row().flex_wrap().items_center().gap(px(SPACE_8_PX));
         if bar_capable {
@@ -1089,20 +1944,64 @@ impl StudioView {
             placement = match lane {
                 None => {
                     let to = zone_lane(m.zone);
-                    placement.child(action("plugin-modal-add-bar", "plus", t("Add to bar").into(), true, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| place(&id, Lane::Tray, to, None, cx))))
+                    placement.child(
+                        action(
+                            "plugin-modal-add-bar",
+                            "plus",
+                            t("Add to bar").into(),
+                            true,
+                            p,
+                        )
+                        .on_click(cx.listener(
+                            move |_, _: &ClickEvent, _, cx| place(&id, Lane::Tray, to, None, cx),
+                        )),
+                    )
                 }
                 Some(from) => placement.child(
-                    action("plugin-modal-remove-bar", "minus", tf("Remove from bar ({zone})", &[("zone", &tr(lane_label(from)))]), false, p)
-                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| place(&id, from, Lane::Tray, None, cx))),
+                    action(
+                        "plugin-modal-remove-bar",
+                        "minus",
+                        tf(
+                            "Remove from bar ({zone})",
+                            &[("zone", &tr(lane_label(from)))],
+                        ),
+                        false,
+                        p,
+                    )
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        place(&id, from, Lane::Tray, None, cx)
+                    })),
                 ),
             };
         }
         if sidebar_capable && cfg.sidebar.enabled {
             let id = m.id.clone();
             placement = if in_sidebar {
-                placement.child(action("plugin-modal-remove-sidebar", "sidebar", t("Remove from sidebar").into(), false, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| place(&id, Lane::Sidebar, Lane::Tray, None, cx))))
+                placement.child(
+                    action(
+                        "plugin-modal-remove-sidebar",
+                        "sidebar",
+                        t("Remove from sidebar").into(),
+                        false,
+                        p,
+                    )
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        place(&id, Lane::Sidebar, Lane::Tray, None, cx)
+                    })),
+                )
             } else {
-                placement.child(action("plugin-modal-add-sidebar", "sidebar", t("Add to sidebar").into(), false, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| place(&id, Lane::Tray, Lane::Sidebar, None, cx))))
+                placement.child(
+                    action(
+                        "plugin-modal-add-sidebar",
+                        "sidebar",
+                        t("Add to sidebar").into(),
+                        false,
+                        p,
+                    )
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        place(&id, Lane::Tray, Lane::Sidebar, None, cx)
+                    })),
+                )
             };
         }
 
@@ -1110,7 +2009,13 @@ impl StudioView {
         let mut manage = div().row().flex_wrap().items_center().gap(px(SPACE_8_PX));
         if removed {
             let id = m.id.clone();
-            manage = manage.child(action("plugin-modal-restore", "undo", t("Restore").into(), true, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.plugin_lifecycle(&id, Action::Restore, cx))));
+            manage = manage.child(
+                action("plugin-modal-restore", "undo", t("Restore").into(), true, p).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.plugin_lifecycle(&id, Action::Restore, cx)
+                    }),
+                ),
+            );
         } else if builtin && essential.is_none() {
             let (id, confirming) = (m.id.clone(), self.modal.confirm_remove);
             manage = manage.child(danger("plugin-modal-remove", if confirming { t("Confirm remove") } else { t("Remove from Mandara") }, confirming, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1127,26 +2032,62 @@ impl StudioView {
             manage = manage.children(self.plugin_links(m, path, p));
             if !m.homepage.is_empty() {
                 let url = m.homepage.clone();
-                manage = manage.child(action("plugin-modal-homepage", "globe", t("Homepage").into(), false, p).on_click(move |_, _, _| {
-                    let _ = mandara_services::session::open_uri(&url);
-                }));
+                manage = manage.child(
+                    action(
+                        "plugin-modal-homepage",
+                        "globe",
+                        t("Homepage").into(),
+                        false,
+                        p,
+                    )
+                    .on_click(move |_, _, _| {
+                        let _ = mandara_services::session::open_uri(&url);
+                    }),
+                );
             }
             let dir = path.clone();
-            manage = manage.child(action("plugin-modal-folder", "folder", t("Show folder").into(), false, p).on_click(move |_, _, _| {
-                let _ = mandara_services::session::open_uri(&format!("file://{}", mandara_services::app_uninstall::percent_encode(&dir)));
-            }));
+            manage = manage.child(
+                action(
+                    "plugin-modal-folder",
+                    "folder",
+                    t("Show folder").into(),
+                    false,
+                    p,
+                )
+                .on_click(move |_, _, _| {
+                    let _ = mandara_services::session::open_uri(&format!(
+                        "file://{}",
+                        mandara_services::app_uninstall::percent_encode(&dir)
+                    ));
+                }),
+            );
             // Only Mandara-managed installs are removed here: development
             // folders hold your source, system ones belong to the package manager.
             if matches!(origin_label, "Installed" | "Marketplace") {
-                let (id, dir, confirming) = (m.id.clone(), path.clone(), self.modal.confirm_uninstall);
-                manage = manage.child(danger("plugin-modal-uninstall", if confirming { t("Confirm uninstall") } else { t("Uninstall") }, confirming, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if !this.modal.confirm_uninstall {
-                        this.modal.confirm_uninstall = true;
-                        cx.notify();
-                        return;
-                    }
-                    this.uninstall_plugin(&id, &dir, cx);
-                })));
+                let (id, dir, confirming) =
+                    (m.id.clone(), path.clone(), self.modal.confirm_uninstall);
+                manage = manage.child(
+                    danger(
+                        "plugin-modal-uninstall",
+                        if confirming {
+                            t("Confirm uninstall")
+                        } else {
+                            t("Uninstall")
+                        },
+                        confirming,
+                        p,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            if !this.modal.confirm_uninstall {
+                                this.modal.confirm_uninstall = true;
+                                cx.notify();
+                                return;
+                            }
+                            this.uninstall_plugin(&id, &dir, cx);
+                        },
+                    )),
+                );
             }
         }
         let message = self.modal.message.clone().map(|(ok, text)| {
@@ -1155,8 +2096,16 @@ impl StudioView {
                 .py(px(SPACE_10_PX))
                 .rounded(px(RADIUS_12_PX))
                 .text_size(px(TEXT_12_5_PX))
-                .bg(if ok { p.success_emerald.with_alpha(ALPHA_12).hsla() } else { p.urgent_coral.with_alpha(ALPHA_12).hsla() })
-                .text_color(if ok { p.success_emerald.hsla() } else { p.urgent_coral.hsla() })
+                .bg(if ok {
+                    p.success_emerald.with_alpha(ALPHA_12).hsla()
+                } else {
+                    p.urgent_coral.with_alpha(ALPHA_12).hsla()
+                })
+                .text_color(if ok {
+                    p.success_emerald.hsla()
+                } else {
+                    p.urgent_coral.hsla()
+                })
                 .child(text)
         });
         let whats_new = self.plugin_update_action(&m.id, p, cx).map(|update| {
@@ -1176,7 +2125,9 @@ impl StudioView {
         });
         // Installed although this release failed the compliance check.
         self.market_local_prime(cx);
-        let flag_note = self.installed_flag(&m.id).map(|f| super::market_page::flag_note(&f, p));
+        let flag_note = self
+            .installed_flag(&m.id)
+            .map(|f| super::market_page::flag_note(&f, p));
         let essential_note = essential.map(|why| {
             div()
                 .px(px(SPACE_14_PX))
@@ -1189,7 +2140,15 @@ impl StudioView {
                 .text_size(px(TEXT_12_5_PX))
                 .text_color(p.on_surface.hsla())
                 .child(icon("lock", ICON_14_PX, p.primary))
-                .child(div().flex_1().min_w(px(0.0)).child(mandara_ui::bidi::paragraph(tf("Part of Mandara's core, so it is always on. {reason}", &[("reason", &tr(why))]))))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(mandara_ui::bidi::paragraph(tf(
+                            "Part of Mandara's core, so it is always on. {reason}",
+                            &[("reason", &tr(why))],
+                        ))),
+                )
         });
         // A plugin this system can't run says why in place of its switch.
         let unsupported_note = unsupported.map(|why| {
@@ -1204,7 +2163,12 @@ impl StudioView {
                 .text_size(px(TEXT_12_5_PX))
                 .text_color(p.on_surface.hsla())
                 .child(icon("lock", ICON_14_PX, p.on_surface_variant))
-                .child(div().flex_1().min_w(px(0.0)).child(mandara_ui::bidi::paragraph(tr(why))))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(mandara_ui::bidi::paragraph(tr(why))),
+                )
         });
 
         div()
@@ -1225,9 +2189,29 @@ impl StudioView {
                     .children(flag_note)
                     .children(message)
                     .child(band)
-                    .child(section(t("About"), p).child(div().text_size(px(TEXT_13_5_PX)).line_height(px(LEADING_21_PX)).text_color(p.on_surface.with_alpha(ALPHA_86).hsla()).when(rtl, |el| el.text_right()).child(mandara_ui::bidi::paragraph(m.display_description()))))
+                    .child(
+                        section(t("About"), p).child(
+                            div()
+                                .text_size(px(TEXT_13_5_PX))
+                                .line_height(px(LEADING_21_PX))
+                                .text_color(p.on_surface.with_alpha(ALPHA_86).hsla())
+                                .when(rtl, |el| el.text_right())
+                                .child(mandara_ui::bidi::paragraph(m.display_description())),
+                        ),
+                    )
                     .children(whats_new)
-                    .child(section(if builtin { t("System access") } else { t("Permissions") }, p).child(permissions).children(grants))
+                    .child(
+                        section(
+                            if builtin {
+                                t("System access")
+                            } else {
+                                t("Permissions")
+                            },
+                            p,
+                        )
+                        .child(permissions)
+                        .children(grants),
+                    )
                     .child(section(t("Settings"), p).child(settings_card))
                     .child(section(t("Fits in"), p).child(fits).child(placement))
                     .child(section(t("Manage"), p).child(manage)),
@@ -1236,7 +2220,14 @@ impl StudioView {
     }
 
     /// Keep credentials outside config-backed controls and omit inapplicable settings.
-    fn plugin_settings_body(&mut self, m: &PluginManifest, width: f32, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    fn plugin_settings_body(
+        &mut self,
+        m: &PluginManifest,
+        width: f32,
+        cfg: &ShellConfig,
+        p: &MandaraPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let list = plugin_settings(m);
         let rtl = mandara_i18n::language().is_rtl();
         let fonts = mandara_ui::fonts::fonts(cx);
@@ -1257,10 +2248,36 @@ impl StudioView {
                     .flex_col()
                     .gap(px(2.0))
                     .when(rtl, |el| el.items_end())
-                    .child(div().font_family(fonts.display.clone()).text_size(px(TEXT_20_PX)).font_weight(FontWeight::SEMIBOLD).child(tf("{plugin} settings", &[("plugin", &m.display_name())])))
-                    .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(tf("{n} settings · changes apply live", &[("n", &list.len())]))),
+                    .child(
+                        div()
+                            .font_family(fonts.display.clone())
+                            .text_size(px(TEXT_20_PX))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tf("{plugin} settings", &[("plugin", &m.display_name())])),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TEXT_12_PX))
+                            .text_color(p.on_surface_variant.hsla())
+                            .font_features(mandara_ui::fonts::tabular_nums())
+                            .child(tf(
+                                "{n} settings · changes apply live",
+                                &[("n", &list.len())],
+                            )),
+                    ),
             )
-            .child(action("plugin-modal-about", mandara_ui::bidi::dir_icon("chevron-right"), t("About").into(), false, p).on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.open_plugin(&id, ModalView::Detail, window, cx))));
+            .child(
+                action(
+                    "plugin-modal-about",
+                    mandara_ui::bidi::dir_icon("chevron-right"),
+                    t("About").into(),
+                    false,
+                    p,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_plugin(&id, ModalView::Detail, window, cx)
+                })),
+            );
         let mut body = if list.is_empty() {
             div()
                 .py(px(SPACE_30_PX))
@@ -1268,9 +2285,22 @@ impl StudioView {
                 .flex_col()
                 .items_center()
                 .gap(px(SPACE_8_PX))
-                .child(icon("sliders", ICON_26_PX, p.on_surface_variant.with_alpha(ALPHA_60)))
-                .child(div().font_weight(FontWeight::MEDIUM).child(t("Nothing to set up")))
-                .child(div().text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(t("This plugin works without settings.")))
+                .child(icon(
+                    "sliders",
+                    ICON_26_PX,
+                    p.on_surface_variant.with_alpha(ALPHA_60),
+                ))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(t("Nothing to set up")),
+                )
+                .child(
+                    div()
+                        .text_size(px(TEXT_12_5_PX))
+                        .text_color(p.on_surface_variant.hsla())
+                        .child(t("This plugin works without settings.")),
+                )
                 .into_any_element()
         } else {
             self.rows_plain(&list, width - 2.0 * BODY_PAD, cfg, p, cx)
@@ -1282,13 +2312,29 @@ impl StudioView {
             mandara_ui::plugins::translator::credential_key(cfg)
         } else if m.id == mandara_ui::plugins::local_ai::ID {
             mandara_ui::plugins::local_ai::credential_key(cfg)
-        } else { Ok(None) };
-        if let Ok(Some(key)) = key && let Some(editor) = self.plugin_key_editor(key, self.modal.open, p, cx) {
-            body = div().row().flex_col().gap(px(SPACE_22_PX)).child(body).child(editor).into_any_element();
+        } else {
+            Ok(None)
+        };
+        if let Ok(Some(key)) = key
+            && let Some(editor) = self.plugin_key_editor(key, self.modal.open, p, cx)
+        {
+            body = div()
+                .row()
+                .flex_col()
+                .gap(px(SPACE_22_PX))
+                .child(body)
+                .child(editor)
+                .into_any_element();
         }
         // Feeds: the subscriptions come first, then how they are read.
         if m.id == mandara_ui::plugins::feeds::ID {
-            body = div().row().flex_col().gap(px(SPACE_22_PX)).child(self.feeds_editor(cfg, p, cx)).child(body).into_any_element();
+            body = div()
+                .row()
+                .flex_col()
+                .gap(px(SPACE_22_PX))
+                .child(self.feeds_editor(cfg, p, cx))
+                .child(body)
+                .into_any_element();
         }
         div()
             .p(px(BODY_PAD))
@@ -1296,7 +2342,17 @@ impl StudioView {
             .flex_col()
             .gap(px(SPACE_22_PX))
             .child(header)
-            .when_some(self.error.clone(), |el, e| el.child(div().px(px(SPACE_14_PX)).py(px(SPACE_10_PX)).rounded(px(RADIUS_12_PX)).bg(p.urgent_coral.with_alpha(ALPHA_15).hsla()).text_color(p.urgent_coral.hsla()).child(e)))
+            .when_some(self.error.clone(), |el, e| {
+                el.child(
+                    div()
+                        .px(px(SPACE_14_PX))
+                        .py(px(SPACE_10_PX))
+                        .rounded(px(RADIUS_12_PX))
+                        .bg(p.urgent_coral.with_alpha(ALPHA_15).hsla())
+                        .text_color(p.urgent_coral.hsla())
+                        .child(e),
+                )
+            })
             .child(body)
             .into_any_element()
     }
@@ -1309,7 +2365,9 @@ impl StudioView {
         }
         let (id, dir) = (id.to_string(), dir.to_path_buf());
         let task = cx.background_executor().spawn(async move {
-            let source = std::fs::read_to_string(dir.join(".source")).ok().and_then(|s| s.lines().next().map(str::to_string));
+            let source = std::fs::read_to_string(dir.join(".source"))
+                .ok()
+                .and_then(|s| s.lines().next().map(str::to_string));
             match source {
                 Some(repo) => mandara_services::marketplace::uninstall(&repo).map(|_| ()),
                 None => std::fs::remove_dir_all(&dir).map_err(|e| e.to_string()),
@@ -1326,12 +2384,18 @@ impl StudioView {
     }
 
     /// The outcome of [`Self::uninstall_plugin`].
-    fn uninstalled_plugin(&mut self, id: String, result: Result<(), String>, cx: &mut Context<Self>) {
+    fn uninstalled_plugin(
+        &mut self,
+        id: String,
+        result: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
         match result {
             Ok(()) => {
                 update_config(cx, |c| {
                     c.plugins.enabled.retain(|x| x != &id);
-                    for lane in [&mut c.bar.left, &mut c.bar.center, &mut c.bar.right] {
+                    let bar = c.bar_mut();
+                    for lane in [&mut bar.left, &mut bar.center, &mut bar.right] {
                         lane.retain(|x| x != &id);
                     }
                     for tab in &mut c.sidebar.tabs {
@@ -1343,7 +2407,8 @@ impl StudioView {
             }
             Err(e) => {
                 self.modal.confirm_uninstall = false;
-                self.modal.message = Some((false, tf("Couldn't uninstall: {error}", &[("error", &e)])));
+                self.modal.message =
+                    Some((false, tf("Couldn't uninstall: {error}", &[("error", &e)])));
                 cx.notify();
             }
         }
@@ -1375,8 +2440,16 @@ mod tests {
         assert!(count("wallpaper") >= 20);
         assert!(count("pomodoro") >= 5);
         // Every plugin table in the registry has an owner (no orphans).
-        for s in all.iter().filter(|s| s.path.starts_with("/plugins/settings/")) {
-            let owner = s.path.trim_start_matches("/plugins/settings/").split('/').next().unwrap();
+        for s in all
+            .iter()
+            .filter(|s| s.path.starts_with("/plugins/settings/"))
+        {
+            let owner = s
+                .path
+                .trim_start_matches("/plugins/settings/")
+                .split('/')
+                .next()
+                .unwrap();
             assert!(owns(owner, s.path), "{}", s.path);
         }
     }
@@ -1386,7 +2459,13 @@ mod tests {
         let all = registry::settings();
         for (id, paths) in OWNED_SETTINGS {
             for path in *paths {
-                let found = all.iter().any(|s| if path.ends_with('/') { s.path.starts_with(path) } else { s.path == *path });
+                let found = all.iter().any(|s| {
+                    if path.ends_with('/') {
+                        s.path.starts_with(path)
+                    } else {
+                        s.path == *path
+                    }
+                });
                 assert!(found, "{id}: {path} isn't a registry setting");
             }
         }
@@ -1419,19 +2498,29 @@ mod tests {
         }
         let raw: Raw = toml::from_str(toml_text).unwrap();
         let mut m = PluginManifest::builtin("moon-test", "Moon test", "", None);
-        m.origin = PluginOrigin::ThirdParty { path: std::env::temp_dir() };
+        m.origin = PluginOrigin::ThirdParty {
+            path: std::env::temp_dir(),
+        };
         m.settings = mandara_plugins::valid_settings("moon-test", raw.settings);
         let list = plugin_settings(&m);
         assert_eq!(list.len(), 3);
         assert_eq!(list[0].path, "/plugins/settings/moon-test/hemisphere");
-        assert!(matches!(list[0].control, Control::Choice(c) if c.len() == 2 && c[1] == ("south", "south")));
-        assert!(matches!(list[1].control, Control::Slider { min, max, .. } if min == 1.0 && max == 10.0));
+        assert!(
+            matches!(list[0].control, Control::Choice(c) if c.len() == 2 && c[1] == ("south", "south"))
+        );
+        assert!(
+            matches!(list[1].control, Control::Slider { min, max, .. } if min == 1.0 && max == 10.0)
+        );
         assert_eq!(list[2].control, Control::Toggle);
         // Values round-trip through the config like any registry setting.
         let cfg = ShellConfig::default();
         assert_eq!(registry::get(&cfg, &list[0]), Value::from("north"));
         let next = registry::set(&cfg, &list[0], Value::from("south")).unwrap();
-        assert_eq!(next.plugins.setting("moon-test", "hemisphere", String::new()), "south");
+        assert_eq!(
+            next.plugins
+                .setting("moon-test", "hemisphere", String::new()),
+            "south"
+        );
         // Cached: the same leaked settings come back.
         assert_eq!(plugin_settings(&m)[0].path.as_ptr(), list[0].path.as_ptr());
     }
@@ -1440,8 +2529,15 @@ mod tests {
     #[test]
     fn the_games_declare_their_save_files() {
         for id in ["sudoku", "2048"] {
-            let access = BUILTIN_ACCESS.iter().find(|(entry, _)| *entry == id).map(|(_, access)| *access).unwrap_or_default();
-            assert!(access.iter().any(|(kind, _)| *kind == Access::Files), "{id}");
+            let access = BUILTIN_ACCESS
+                .iter()
+                .find(|(entry, _)| *entry == id)
+                .map(|(_, access)| *access)
+                .unwrap_or_default();
+            assert!(
+                access.iter().any(|(kind, _)| *kind == Access::Files),
+                "{id}"
+            );
         }
     }
 
@@ -1449,14 +2545,25 @@ mod tests {
     #[test]
     fn online_builtins_declare_network_access() {
         for id in ["radio", "feeds", "reddit"] {
-            let access = BUILTIN_ACCESS.iter().find(|(entry, _)| *entry == id).map(|(_, access)| *access).unwrap_or_default();
-            assert!(access.iter().any(|(kind, _)| *kind == Access::Network), "{id}");
+            let access = BUILTIN_ACCESS
+                .iter()
+                .find(|(entry, _)| *entry == id)
+                .map(|(_, access)| *access)
+                .unwrap_or_default();
+            assert!(
+                access.iter().any(|(kind, _)| *kind == Access::Network),
+                "{id}"
+            );
         }
     }
 
     #[test]
     fn every_builtin_access_entry_names_a_category_plugin() {
-        let known: Vec<&str> = PLUGIN_CATEGORIES.iter().flat_map(|(_, ids)| ids.iter().copied()).chain(["launcher", "tray"]).collect();
+        let known: Vec<&str> = PLUGIN_CATEGORIES
+            .iter()
+            .flat_map(|(_, ids)| ids.iter().copied())
+            .chain(["launcher", "tray"])
+            .collect();
         for (id, _) in BUILTIN_ACCESS {
             assert!(known.contains(id), "{id}");
         }

@@ -62,16 +62,31 @@ impl ShellConfig {
     /// The bar preset whose rail is this edge's side bar: only the left
     /// one, while it shows.
     pub fn edge_rail(&self, right: bool) -> Option<BarStyle> {
-        self.bar.style.filter(|style| !right && style.rail().is_some() && self.side_bar_on(false))
+        self.bar()
+            .style
+            .filter(|style| !right && style.rail().is_some() && self.side_bar_on(false))
     }
 
     /// Whether the edge can take `choice` now, and if not, why.
     pub fn edge_allows(&self, right: bool, choice: EdgeUse) -> Result<(), EdgeBlock> {
         if let Some(style) = self.edge_rail(right) {
-            return if choice == EdgeUse::SideBar { Ok(()) } else { Err(EdgeBlock::Rail(style)) };
+            return if choice == EdgeUse::SideBar {
+                Ok(())
+            } else {
+                Err(EdgeBlock::Rail(style))
+            };
         }
-        let edge = if right { BarPosition::Right } else { BarPosition::Left };
-        if choice == EdgeUse::SideBar && self.bar.position == edge {
+        let edge = if right {
+            BarPosition::Right
+        } else {
+            BarPosition::Left
+        };
+        if choice == EdgeUse::SideBar
+            && self
+                .bars
+                .in_order()
+                .any(|(_, bar)| bar.enabled && bar.position == edge)
+        {
             return Err(EdgeBlock::BarHere);
         }
         Ok(())
@@ -112,7 +127,11 @@ impl ShellConfig {
                 self.sidebar.enabled = true;
                 // Auto stays while it already lands here.
                 if self.sidebar_on_right() != right {
-                    self.sidebar.side = if right { SidebarSide::Right } else { SidebarSide::Left };
+                    self.sidebar.side = if right {
+                        SidebarSide::Right
+                    } else {
+                        SidebarSide::Left
+                    };
                 }
             }
         }
@@ -142,7 +161,12 @@ mod tests {
         let mut out = Vec::new();
         for side_bars in [false, true] {
             for (left, right) in [(false, false), (true, false), (false, true), (true, true)] {
-                for sidebar in [None, Some(SidebarSide::Auto), Some(SidebarSide::Left), Some(SidebarSide::Right)] {
+                for sidebar in [
+                    None,
+                    Some(SidebarSide::Auto),
+                    Some(SidebarSide::Left),
+                    Some(SidebarSide::Right),
+                ] {
                     for position in [BarPosition::Top, BarPosition::Left, BarPosition::Right] {
                         let mut cfg = ShellConfig::default();
                         cfg.side_bars.enabled = side_bars;
@@ -150,7 +174,7 @@ mod tests {
                         cfg.side_bars.right.enabled = right;
                         cfg.sidebar.enabled = sidebar.is_some();
                         cfg.sidebar.side = sidebar.unwrap_or_default();
-                        cfg.bar.position = position;
+                        cfg.bar_mut().position = position;
                         out.push(cfg);
                     }
                 }
@@ -167,23 +191,50 @@ mod tests {
                     let mut cfg = start.clone();
                     let before_other = start.edge_use(!right);
                     let result = cfg.set_edge_use(right, choice);
-                    assert_eq!(result, start.edge_allows(right, choice), "{choice:?} on right={right}");
+                    assert_eq!(
+                        result,
+                        start.edge_allows(right, choice),
+                        "{choice:?} on right={right}"
+                    );
                     if result.is_err() {
                         assert_eq!(cfg, start, "a refused choice changes nothing");
                         continue;
                     }
-                    assert_eq!(cfg.edge_use(right), choice, "{choice:?} on right={right} from {:?}/{:?}", start.edge_use(false), start.edge_use(true));
+                    assert_eq!(
+                        cfg.edge_use(right),
+                        choice,
+                        "{choice:?} on right={right} from {:?}/{:?}",
+                        start.edge_use(false),
+                        start.edge_use(true)
+                    );
                     // The other edge keeps what it showed, unless the one
                     // sidebar moved from there.
                     let other = cfg.edge_use(!right);
                     let moved = choice == EdgeUse::Sidebar && before_other == EdgeUse::Sidebar;
-                    assert_eq!(other, if moved { EdgeUse::Nothing } else { before_other });
+                    assert_eq!(
+                        other,
+                        if moved {
+                            EdgeUse::Nothing
+                        } else {
+                            before_other
+                        }
+                    );
                     // No sidebar is left hidden behind a side bar.
                     assert!(!cfg.sidebar.enabled || cfg.sidebar_active());
-                    assert_eq!(cfg.sidebar_active(), [false, true].into_iter().any(|r| cfg.edge_use(r) == EdgeUse::Sidebar));
+                    assert_eq!(
+                        cfg.sidebar_active(),
+                        [false, true]
+                            .into_iter()
+                            .any(|r| cfg.edge_use(r) == EdgeUse::Sidebar)
+                    );
                     // Side bars are on exactly while one shows, and no
                     // side bar waits hidden to reappear on its own.
-                    assert_eq!(cfg.side_bars.enabled, [false, true].into_iter().any(|r| cfg.edge_use(r) == EdgeUse::SideBar));
+                    assert_eq!(
+                        cfg.side_bars.enabled,
+                        [false, true]
+                            .into_iter()
+                            .any(|r| cfg.edge_use(r) == EdgeUse::SideBar)
+                    );
                     if choice == EdgeUse::SideBar {
                         assert!(cfg.side_bars.side(!right).enabled == cfg.side_bar_on(!right));
                     }
@@ -195,12 +246,18 @@ mod tests {
     #[test]
     fn the_main_bars_edge_takes_the_sidebar_but_never_a_side_bar() {
         let mut cfg = ShellConfig::default();
-        cfg.bar.position = BarPosition::Left;
-        assert_eq!(cfg.set_edge_use(false, EdgeUse::SideBar), Err(EdgeBlock::BarHere));
+        cfg.bar_mut().position = BarPosition::Left;
+        assert_eq!(
+            cfg.set_edge_use(false, EdgeUse::SideBar),
+            Err(EdgeBlock::BarHere)
+        );
         assert_eq!(cfg.set_edge_use(false, EdgeUse::Sidebar), Ok(()));
         assert_eq!(cfg.edge_use(false), EdgeUse::Sidebar);
         assert_eq!(cfg.set_edge_use(true, EdgeUse::SideBar), Ok(()));
-        assert_eq!((cfg.edge_use(false), cfg.edge_use(true)), (EdgeUse::Sidebar, EdgeUse::SideBar));
+        assert_eq!(
+            (cfg.edge_use(false), cfg.edge_use(true)),
+            (EdgeUse::Sidebar, EdgeUse::SideBar)
+        );
     }
 
     #[test]
@@ -225,7 +282,10 @@ mod tests {
         let mut cfg = ShellConfig::default();
         BarStyle::Rail.apply(&mut cfg);
         assert_eq!(cfg.edge_rail(false), None);
-        assert_eq!(cfg.edge_allows(false, EdgeUse::SideBar), Err(EdgeBlock::BarHere));
+        assert_eq!(
+            cfg.edge_allows(false, EdgeUse::SideBar),
+            Err(EdgeBlock::BarHere)
+        );
     }
 
     #[test]
@@ -233,12 +293,20 @@ mod tests {
         let mut cfg = ShellConfig::default();
         cfg.sidebar.width = 420.0;
         cfg.side_bars.width = 50.0;
-        assert_eq!(cfg.edge_use(false), EdgeUse::Sidebar, "Auto is the left edge in English");
+        assert_eq!(
+            cfg.edge_use(false),
+            EdgeUse::Sidebar,
+            "Auto is the left edge in English"
+        );
         cfg.set_edge_use(false, EdgeUse::Sidebar).unwrap();
         assert_eq!(cfg.sidebar.side, SidebarSide::Auto);
         cfg.set_edge_use(true, EdgeUse::Sidebar).unwrap();
         assert_eq!(cfg.sidebar.side, SidebarSide::Right);
-        assert_eq!(cfg.edge_use(false), EdgeUse::Nothing, "the one sidebar moved");
+        assert_eq!(
+            cfg.edge_use(false),
+            EdgeUse::Nothing,
+            "the one sidebar moved"
+        );
         cfg.set_edge_use(true, EdgeUse::SideBar).unwrap();
         assert!(!cfg.sidebar.enabled && cfg.side_bar_on(true) && !cfg.side_bar_on(false));
         cfg.set_edge_use(true, EdgeUse::Nothing).unwrap();

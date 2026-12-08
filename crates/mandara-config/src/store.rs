@@ -140,12 +140,19 @@ impl ConfigStore {
         let mut store = Self {
             path,
             saved: current.clone(),
-            current, dirty: false, disk_hash: None, load_error: None, repaired: None };
+            current,
+            dirty: false,
+            disk_hash: None,
+            load_error: None,
+            repaired: None,
+        };
         // No `exists()` first: one read tells a missing file from a failing one.
         let bytes = match fs::read(&store.path) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error).with_context(|| format!("reading {}", store.path.display())),
+            Err(error) => {
+                return Err(error).with_context(|| format!("reading {}", store.path.display()));
+            }
         };
         if let Some(bytes) = bytes {
             store.disk_hash = Some(hash_bytes(&bytes));
@@ -156,12 +163,20 @@ impl ConfigStore {
                 }
                 Err(err) => match store.salvage(&bytes) {
                     Some(repaired) => {
-                        tracing::warn!("{}: {err:#}; kept what parses, reset {} to defaults (original in {})", store.path.display(), repaired.dropped.join(", "), repaired.backup.display());
+                        tracing::warn!(
+                            "{}: {err:#}; kept what parses, reset {} to defaults (original in {})",
+                            store.path.display(),
+                            repaired.dropped.join(", "),
+                            repaired.backup.display()
+                        );
                         store.repaired = Some(repaired);
                     }
                     None => {
                         store.load_error = Some(format!("{err:#}"));
-                        tracing::error!("{}: {err:#}; using defaults in memory without saving", store.path.display());
+                        tracing::error!(
+                            "{}: {err:#}; using defaults in memory without saving",
+                            store.path.display()
+                        );
                     }
                 },
             }
@@ -205,15 +220,28 @@ impl ConfigStore {
     /// private like the config; one copy per distinct content).
     fn keep_damaged_copy(&self, bytes: &[u8]) -> Result<PathBuf> {
         use std::os::unix::fs::OpenOptionsExt as _;
-        let name = self.path.file_name().and_then(|n| n.to_str()).unwrap_or("config.toml");
-        let copy = self.path.with_file_name(format!("{name}.invalid-{:016x}", hash_bytes(bytes)));
-        match fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&copy) {
+        let name = self
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config.toml");
+        let copy = self
+            .path
+            .with_file_name(format!("{name}.invalid-{:016x}", hash_bytes(bytes)));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&copy)
+        {
             Ok(mut file) => {
                 file.write_all(bytes)?;
                 file.sync_all()?;
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error).with_context(|| format!("creating {}", copy.display())),
+            Err(error) => {
+                return Err(error).with_context(|| format!("creating {}", copy.display()));
+            }
         }
         Ok(copy)
     }
@@ -307,14 +335,21 @@ impl ConfigStore {
     /// case: a save finishing after the sliders stopped) there is nothing to
     /// replay, so the two whole-config JSON conversions of a patch, which run
     /// on the UI thread, are skipped.
-    fn merge_local_edits(&self, queued: &Arc<ShellConfig>, disk: &Arc<ShellConfig>) -> Result<Arc<ShellConfig>> {
+    fn merge_local_edits(
+        &self,
+        queued: &Arc<ShellConfig>,
+        disk: &Arc<ShellConfig>,
+    ) -> Result<Arc<ShellConfig>> {
         let mut merged = if Arc::ptr_eq(queued, &self.current) {
             disk.clone()
         } else {
             Arc::new(crate::patch::ConfigPatch::between(queued, &self.current)?.apply(disk)?)
         };
         if crate::plugin_grants::changed(&self.current.plugins, &merged.plugins) {
-            crate::plugin_grants::reconcile(&self.current.plugins, &mut Arc::make_mut(&mut merged).plugins);
+            crate::plugin_grants::reconcile(
+                &self.current.plugins,
+                &mut Arc::make_mut(&mut merged).plugins,
+            );
         }
         Ok(merged)
     }
@@ -340,18 +375,27 @@ impl ConfigStore {
 
     /// Atomically persists the config if it is dirty (write to a temp file in
     /// the same directory, fsync, rename).
-    pub fn flush(&mut self) -> Result<()> { self.flush_with(|| Ok(())) }
+    pub fn flush(&mut self) -> Result<()> {
+        self.flush_with(|| Ok(()))
+    }
 
     fn flush_with(&mut self, before_publish: impl FnOnce() -> Result<()>) -> Result<()> {
         self.flush_using(before_publish, publication::sync_directory)
     }
 
-    fn flush_using(&mut self, before_publish: impl FnOnce() -> Result<()>, mut sync_directory: impl FnMut(&Path) -> std::io::Result<()>) -> Result<()> {
+    fn flush_using(
+        &mut self,
+        before_publish: impl FnOnce() -> Result<()>,
+        mut sync_directory: impl FnMut(&Path) -> std::io::Result<()>,
+    ) -> Result<()> {
         if !self.dirty {
             return Ok(());
         }
         if let Some(error) = &self.load_error {
-            anyhow::bail!("refusing to replace invalid config {}: {error}", self.path.display());
+            anyhow::bail!(
+                "refusing to replace invalid config {}: {error}",
+                self.path.display()
+            );
         }
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
@@ -370,10 +414,14 @@ impl ConfigStore {
         let on_disk = match fs::read(&target) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error).with_context(|| format!("reading {}", target.display())),
+            Err(error) => {
+                return Err(error).with_context(|| format!("reading {}", target.display()));
+            }
         };
         if let Some(bytes) = &on_disk {
-            self.reload_bytes(bytes, |_| publication::confirm(&directory, bytes, &mut sync_directory))?;
+            self.reload_bytes(bytes, |_| {
+                publication::confirm(&directory, bytes, &mut sync_directory)
+            })?;
         }
         if !self.dirty {
             return Ok(());
@@ -392,7 +440,9 @@ impl ConfigStore {
     /// doesn't know (written by a newer one before a downgrade) are carried
     /// over instead of being dropped by the save.
     fn serialize(&self, on_disk: Option<&[u8]>) -> Result<String> {
-        let unknown = on_disk.and_then(|bytes| std::str::from_utf8(bytes).ok()).and_then(unknown_settings);
+        let unknown = on_disk
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(unknown_settings);
         let Some(unknown) = unknown else {
             return toml::to_string_pretty(&*self.current).context("serializing config");
         };
@@ -407,15 +457,23 @@ impl ConfigStore {
         self.reload_using(publication::sync_directory)
     }
 
-    fn reload_using(&mut self, sync_directory: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<ReloadOutcome> {
-        let bytes = fs::read(&self.path).with_context(|| format!("reading {}", self.path.display()))?;
+    fn reload_using(
+        &mut self,
+        sync_directory: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> Result<ReloadOutcome> {
+        let bytes =
+            fs::read(&self.path).with_context(|| format!("reading {}", self.path.display()))?;
         self.reload_bytes(&bytes, |path| {
             let lock = mandara_theme::templates::WriteLock::new(path)?;
             publication::confirm(&lock, &bytes, sync_directory)
         })
     }
 
-    fn reload_bytes(&mut self,bytes: &[u8], confirm_saved: impl FnOnce(&Path) -> Result<()>) -> Result<ReloadOutcome> {
+    fn reload_bytes(
+        &mut self,
+        bytes: &[u8],
+        confirm_saved: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<ReloadOutcome> {
         let hash = hash_bytes(bytes);
         if Some(hash) == self.disk_hash {
             if self.dirty && self.current == self.saved {
@@ -431,10 +489,15 @@ impl ConfigStore {
             cfg.clone()
         };
         if crate::plugin_grants::changed(&self.current.plugins, &next.plugins) {
-            crate::plugin_grants::reconcile(&self.current.plugins, &mut Arc::make_mut(&mut next).plugins);
+            crate::plugin_grants::reconcile(
+                &self.current.plugins,
+                &mut Arc::make_mut(&mut next).plugins,
+            );
         }
         // A previous rename may have published these edits before its sync failed.
-        if self.dirty && next == cfg { confirm_saved(&self.path)?; }
+        if self.dirty && next == cfg {
+            confirm_saved(&self.path)?;
+        }
         self.load_error = None;
         self.disk_hash = Some(hash);
         self.dirty = next != cfg;
@@ -467,7 +530,10 @@ pub fn parse_text(text: &str) -> Result<ShellConfig> {
 /// written under the same directory lock and stale-write check as a save,
 /// so it can't interleave with one.
 pub fn replace_file(path: &Path, config: &ShellConfig) -> Result<()> {
-    let contents = format!("{HEADER}{}", toml::to_string_pretty(config).context("serializing config")?);
+    let contents = format!(
+        "{HEADER}{}",
+        toml::to_string_pretty(config).context("serializing config")?
+    );
     parse_text(&contents).context("the new config would not load")?;
     let target = symlink_target(path);
     let target = target.canonicalize().unwrap_or(target);
@@ -542,9 +608,14 @@ pub fn read_to_string_capped(path: &Path, limit: u64) -> std::io::Result<String>
     use std::io::Read as _;
     let mut text = String::new();
     // One byte past the limit tells "exactly the limit" from "too large".
-    fs::File::open(path)?.take(limit.saturating_add(1)).read_to_string(&mut text)?;
+    fs::File::open(path)?
+        .take(limit.saturating_add(1))
+        .read_to_string(&mut text)?;
     if text.len() as u64 > limit {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{} is larger than {limit} bytes", path.display())));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{} is larger than {limit} bytes", path.display()),
+        ));
     }
     Ok(text)
 }
@@ -562,41 +633,71 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
 
 /// Publish under an existing read-modify-write lock and return the written inode.
 /// The receipt comes from the temporary file, before another writer can replace it.
-pub fn write_atomic_locked(lock: &mandara_theme::templates::WriteLock, contents: &[u8]) -> Result<mandara_theme::templates::FileStamp> {
+pub fn write_atomic_locked(
+    lock: &mandara_theme::templates::WriteLock,
+    contents: &[u8],
+) -> Result<mandara_theme::templates::FileStamp> {
     let before = mandara_theme::templates::FileStamp::at(lock.target())?;
     write_atomic_checked(lock, before, contents)
 }
 
 /// Refuse a stale merge, including replacement with identical bytes.
-pub fn write_atomic_checked(lock: &mandara_theme::templates::WriteLock, before: Option<mandara_theme::templates::FileStamp>, contents: &[u8]) -> Result<mandara_theme::templates::FileStamp> {
+pub fn write_atomic_checked(
+    lock: &mandara_theme::templates::WriteLock,
+    before: Option<mandara_theme::templates::FileStamp>,
+    contents: &[u8],
+) -> Result<mandara_theme::templates::FileStamp> {
     write_atomic_checked_using(lock, before, contents, publication::sync_directory)
 }
 
-fn write_atomic_checked_using(lock: &mandara_theme::templates::WriteLock, before: Option<mandara_theme::templates::FileStamp>, contents: &[u8], sync_directory: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<mandara_theme::templates::FileStamp> {
+fn write_atomic_checked_using(
+    lock: &mandara_theme::templates::WriteLock,
+    before: Option<mandara_theme::templates::FileStamp>,
+    contents: &[u8],
+    sync_directory: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<mandara_theme::templates::FileStamp> {
     lock.check_stamp(before)?;
     let path = lock.target();
-    let permissions = fs::metadata(path).ok().map(|metadata| metadata.permissions());
-    let dir = path.parent().context("config path has no parent directory")?;
-    let file_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("config");
+    let permissions = fs::metadata(path)
+        .ok()
+        .map(|metadata| metadata.permissions());
+    let dir = path
+        .parent()
+        .context("config path has no parent directory")?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("config");
     static NEXT_WRITE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let revision = NEXT_WRITE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
-    let tmp = dir.join(format!(".{file_name}.{}.{stamp}.{revision}.tmp", std::process::id()));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let tmp = dir.join(format!(
+        ".{file_name}.{}.{stamp}.{revision}.tmp",
+        std::process::id()
+    ));
     let mut temporary_created = false;
     let result = (|| {
-        let mut file = private_temporary(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+        let mut file =
+            private_temporary(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
         temporary_created = true;
         file.write_all(contents)?;
-        if let Some(permissions) = permissions { file.set_permissions(permissions)?; }
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
         file.sync_all()?;
         let written = mandara_theme::templates::FileStamp::of(&file)?;
         lock.check_stamp(before)?;
         fs::rename(&tmp, path).with_context(|| format!("renaming into {}", path.display()))?;
         temporary_created = false;
-        sync_directory(dir).map_err(|error| PublishedWriteError::new(path, written, error)).with_context(|| format!("syncing {}", dir.display()))?;
+        sync_directory(dir)
+            .map_err(|error| PublishedWriteError::new(path, written, error))
+            .with_context(|| format!("syncing {}", dir.display()))?;
         Ok(written)
     })();
-    if result.is_err() && temporary_created
+    if result.is_err()
+        && temporary_created
         && let Err(error) = fs::remove_file(&tmp)
     {
         // The write's own error is the one to report.
@@ -617,7 +718,9 @@ const STALE_TEMPORARY: Duration = Duration::from_secs(10 * 60);
 /// one is nobody's.
 fn remove_stale_temporaries(dir: &Path, file_name: &str, current: &Path) {
     let prefix = format!(".{file_name}.");
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name();
@@ -625,7 +728,12 @@ fn remove_stale_temporaries(dir: &Path, file_name: &str, current: &Path) {
         if path == current || !name.starts_with(&prefix) || !name.ends_with(".tmp") {
             continue;
         }
-        let stale = entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age >= STALE_TEMPORARY);
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age >= STALE_TEMPORARY);
         if stale && let Err(error) = fs::remove_file(&path) {
             tracing::debug!("removing stale temporary {}: {error}", path.display());
         }
@@ -635,7 +743,11 @@ fn remove_stale_temporaries(dir: &Path, file_name: &str, current: &Path) {
 /// Unpublished config bytes stay private before final permissions are restored.
 fn private_temporary(path: &Path) -> std::io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt as _;
-    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
 }
 
 /// The file a chain of symlinks at `path` ends at (even when it doesn't
@@ -644,14 +756,20 @@ pub(crate) fn symlink_target(path: &Path) -> std::path::PathBuf {
     let mut current = path.to_path_buf();
     // A cycle never ends: give up after as many hops as Linux allows.
     for _ in 0..MAX_SYMLINK_HOPS {
-        let Ok(meta) = fs::symlink_metadata(&current) else { break;
+        let Ok(meta) = fs::symlink_metadata(&current) else {
+            break;
         };
         if !meta.file_type().is_symlink() {
             break;
         }
-        let Ok(next) = fs::read_link(&current) else { break;
+        let Ok(next) = fs::read_link(&current) else {
+            break;
         };
-        current = if next.is_absolute() { next } else { current.parent().map(|d| d.join(&next)).unwrap_or(next) };
+        current = if next.is_absolute() {
+            next
+        } else {
+            current.parent().map(|d| d.join(&next)).unwrap_or(next)
+        };
     }
     current
 }
@@ -687,18 +805,25 @@ impl ConfigWatcher {
         let target = path.to_path_buf();
         let names = Arc::new(std::sync::Mutex::new(Vec::<PathBuf>::new()));
         let matching = names.clone();
-        let burst = std::sync::Arc::new(Burst { pending: false.into(), last: std::sync::Mutex::new(std::time::Instant::now()) });
+        let burst = std::sync::Arc::new(Burst {
+            pending: false.into(),
+            last: std::sync::Mutex::new(std::time::Instant::now()),
+        });
 
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(event) = res else { return };
-            if !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)) {
+            if !matches!(
+                event.kind,
+                EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+            ) {
                 return;
             }
             // Editors and our own atomic writes replace the file via rename,
             // so watch the directory and match on file name.
             if !event.paths.iter().any(|path| {
                 matching
-                    .lock().unwrap_or_else(|error| error.into_inner())
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
                     .contains(path)
             }) {
                 return;
@@ -708,19 +833,26 @@ impl ConfigWatcher {
                 return;
             }
             let (timer_burst, timer_tx) = (burst.clone(), tx.clone());
-            let spawned = std::thread::Builder::new().name("mandara-config-debounce".into()).spawn(move || {
-                let (burst, tx) = (timer_burst, timer_tx);
-                // Coalesce bursts (editors write several events per save).
-                loop {
-                    std::thread::sleep(debounce);
-                    let quiet = burst.last.lock().unwrap_or_else(|e| e.into_inner()).elapsed() >= debounce;
-                    if quiet {
-                        break;
+            let spawned = std::thread::Builder::new()
+                .name("mandara-config-debounce".into())
+                .spawn(move || {
+                    let (burst, tx) = (timer_burst, timer_tx);
+                    // Coalesce bursts (editors write several events per save).
+                    loop {
+                        std::thread::sleep(debounce);
+                        let quiet = burst
+                            .last
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .elapsed()
+                            >= debounce;
+                        if quiet {
+                            break;
+                        }
                     }
-                }
-                burst.pending.store(false, Ordering::Release);
-                let _ = tx.try_send(());
-            });
+                    burst.pending.store(false, Ordering::Release);
+                    let _ = tx.try_send(());
+                });
             if spawned.is_err() {
                 burst.pending.store(false, Ordering::Release);
                 let _ = tx.try_send(());
@@ -742,7 +874,10 @@ impl ConfigWatcher {
         self.refresh_with(|watcher, path| watcher.unwatch(path).map_err(Into::into))
     }
 
-    fn refresh_with(&mut self, mut unwatch: impl FnMut(&mut notify::RecommendedWatcher, &Path) -> Result<()>) -> Result<()> {
+    fn refresh_with(
+        &mut self,
+        mut unwatch: impl FnMut(&mut notify::RecommendedWatcher, &Path) -> Result<()>,
+    ) -> Result<()> {
         let mut paths = Vec::new();
         let mut path = self.target.clone();
         for _ in 0..MAX_SYMLINK_HOPS {
@@ -761,7 +896,8 @@ impl ConfigWatcher {
         let mut parents = Vec::new();
         for path in &paths {
             let parent = path
-                .parent().context("config path has no parent")?
+                .parent()
+                .context("config path has no parent")?
                 .to_path_buf();
             if !parents.contains(&parent) {
                 parents.push(parent);
@@ -797,8 +933,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("private.tmp");
         let temporary = super::private_temporary(&path).unwrap();
-        assert_eq!(temporary.metadata().unwrap().permissions().mode() & 0o077, 0);
-        assert!(super::private_temporary(&path).is_err(), "an existing temporary is never followed or truncated");
+        assert_eq!(
+            temporary.metadata().unwrap().permissions().mode() & 0o077,
+            0
+        );
+        assert!(
+            super::private_temporary(&path).is_err(),
+            "an existing temporary is never followed or truncated"
+        );
     }
 
     #[test]
@@ -806,26 +948,34 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("config.toml");
         // A bad enum value, as after a downgrade, next to settings that still fit.
-        let damaged = "[bar]\nheight = 31.0\nlayout = \"from-the-future\"\n[general]\nclock_24h = false\n";
+        let damaged =
+            "[bar]\nheight = 31.0\nlayout = \"from-the-future\"\n[general]\nclock_24h = false\n";
         fs::write(&path, damaged).unwrap();
         let mut store = ConfigStore::open(&path).unwrap();
-        let repaired = store.repaired().expect("the store says it repaired the file").clone();
+        let repaired = store
+            .repaired()
+            .expect("the store says it repaired the file")
+            .clone();
         assert_eq!(repaired.dropped, ["bar.layout"]);
-        assert_eq!(fs::read_to_string(&repaired.backup).unwrap(), damaged, "the original is kept as it was");
-        assert_eq!(store.get().bar.height, 31.0);
+        assert_eq!(
+            fs::read_to_string(&repaired.backup).unwrap(),
+            damaged,
+            "the original is kept as it was"
+        );
+        assert_eq!(store.get().bar().height, 31.0);
         assert!(!store.get().general.clock_24h);
         // Saving is not disabled any more.
-        store.update(|c| c.bar.height = 33.0);
+        store.update(|c| c.bar_mut().height = 33.0);
         store.flush().unwrap();
         let saved = ConfigStore::open(&path).unwrap();
         assert!(saved.repaired().is_none());
-        assert_eq!(saved.get().bar.height, 33.0);
+        assert_eq!(saved.get().bar().height, 33.0);
         assert_eq!(fs::read_to_string(&repaired.backup).unwrap(), damaged);
         // Text that isn't TOML still can't be loaded: defaults, never saved over the file.
         fs::write(&path, "not = [toml").unwrap();
         let mut broken = ConfigStore::open(&path).unwrap();
         assert!(broken.repaired().is_none());
-        broken.update(|c| c.bar.height = 40.0);
+        broken.update(|c| c.bar_mut().height = 40.0);
         assert!(broken.flush().is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "not = [toml");
     }
@@ -835,21 +985,28 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("config.toml");
         let mut store = ConfigStore::open(&path).unwrap();
-        store.update(|c| c.bar.height = 30.0);
+        store.update(|c| c.bar_mut().height = 30.0);
         store.flush().unwrap();
         // A newer version added a section, and a key inside a known one.
         let text = fs::read_to_string(&path).unwrap();
-        let text = text.replacen("[bar]\n", "[bar]\nfuture_option = \"kept\"\n", 1) + "\n[holograms]\nbrightness = 7\n[holograms.deep]\nflag = true\n";
+        let text = text.replacen(
+            "[bars.main]\n",
+            "[bars.main]\nfuture_option = \"kept\"\n",
+            1,
+        ) + "\n[holograms]\nbrightness = 7\n[holograms.deep]\nflag = true\n";
         fs::write(&path, text).unwrap();
         store.reload_from_disk().unwrap();
-        store.update(|c| c.bar.height = 32.0);
+        store.update(|c| c.bar_mut().height = 32.0);
         store.flush().unwrap();
         let after: toml::Table = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(after["bar"]["height"].as_float(), Some(32.0));
-        assert_eq!(after["bar"]["future_option"].as_str(), Some("kept"));
+        assert_eq!(after["bars"]["main"]["height"].as_float(), Some(32.0));
+        assert_eq!(
+            after["bars"]["main"]["future_option"].as_str(),
+            Some("kept")
+        );
         assert_eq!(after["holograms"]["brightness"].as_integer(), Some(7));
         assert_eq!(after["holograms"]["deep"]["flag"].as_bool(), Some(true));
-        assert_eq!(ConfigStore::open(&path).unwrap().get().bar.height, 32.0);
+        assert_eq!(ConfigStore::open(&path).unwrap().get().bar().height, 32.0);
     }
 
     #[test]
@@ -865,14 +1022,22 @@ mod tests {
         }
         let old = std::time::SystemTime::now() - STALE_TEMPORARY - Duration::from_secs(60);
         for file in [&stale, &unrelated] {
-            fs::File::options().write(true).open(file).unwrap().set_modified(old).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(file)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
         }
         // A real change: setting the default value again would leave the store clean and skip the write.
-        store.update(|c| c.bar.height = 34.0);
+        store.update(|c| c.bar_mut().height = 34.0);
         store.flush().unwrap();
         assert!(!root.path().join("config.toml.lock").exists());
         assert!(!stale.exists(), "a temporary left by a crash goes");
-        assert!(fresh.exists(), "a recent one may belong to a writer in flight");
+        assert!(
+            fresh.exists(),
+            "a recent one may belong to a writer in flight"
+        );
         assert!(unrelated.exists(), "other files' temporaries are not ours");
     }
 
@@ -882,22 +1047,34 @@ mod tests {
         let path = root.path().join("big.toml");
         fs::write(&path, "x".repeat(100)).unwrap();
         assert_eq!(read_to_string_capped(&path, 100).unwrap().len(), 100);
-        assert_eq!(read_to_string_capped(&path, 99).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(
+            read_to_string_capped(&path, 99).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
     }
 
     #[test]
     fn a_file_changed_after_merging_is_kept_then_merged_on_retry() {
-        let root = tempfile::tempdir().unwrap(); let path = root.path().join("config.toml");
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
         let mut store = ConfigStore::open(&path).unwrap();
-        store.update(|config| config.bar.height = 30.0); store.flush().unwrap();
-        store.update(|config| config.bar.height = 32.0);
-        let mut edited = store.get().clone(); edited.bar.height = 34.0; edited.compositor.manage = !edited.compositor.manage;
+        store.update(|config| config.bar_mut().height = 30.0);
+        store.flush().unwrap();
+        store.update(|config| config.bar_mut().height = 32.0);
+        let mut edited = store.get().clone();
+        edited.bar_mut().height = 34.0;
+        edited.compositor.manage = !edited.compositor.manage;
         let bytes = toml::to_string_pretty(&edited).unwrap();
-        assert!(store.flush_with(|| fs::write(&path, &bytes).map_err(Into::into)).is_err());
-        assert_eq!(ConfigStore::open(&path).unwrap().get().bar.height, 34.0);
-        assert!(store.is_dirty()); store.flush().unwrap();
+        assert!(
+            store
+                .flush_with(|| fs::write(&path, &bytes).map_err(Into::into))
+                .is_err()
+        );
+        assert_eq!(ConfigStore::open(&path).unwrap().get().bar().height, 34.0);
+        assert!(store.is_dirty());
+        store.flush().unwrap();
         let saved = ConfigStore::open(&path).unwrap();
-        assert_eq!(saved.get().bar.height, 32.0);
+        assert_eq!(saved.get().bar().height, 32.0);
         assert_eq!(saved.get().compositor.manage, edited.compositor.manage);
     }
 
@@ -921,9 +1098,21 @@ mod tests {
         let link = config.join("mimeapps.list");
         std::os::unix::fs::symlink("../dotfiles/mimeapps.list", &link).unwrap();
         write_atomic(&link, b"[Default Applications]\ntext/plain=gedit.desktop\n").unwrap();
-        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link survives");
-        assert!(fs::read_to_string(&real).unwrap().contains("gedit"), "the target has the new contents");
-        assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link survives"
+        );
+        assert!(
+            fs::read_to_string(&real).unwrap().contains("gedit"),
+            "the target has the new contents"
+        );
+        assert_eq!(
+            fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         // A dangling link creates its target; a plain new file still works.
         let dangling = config.join("new.list");
         std::os::unix::fs::symlink(repo.join("new.list"), &dangling).unwrap();
@@ -946,19 +1135,20 @@ mod tests {
         let new = dir.path().join("new.toml");
         ConfigStore::open(&old).unwrap();
         let mut other = ConfigStore::open(&new).unwrap();
-        other.update(|config|config.bar.height = 37.0);other.flush().unwrap();
+        other.update(|config| config.bar_mut().height = 37.0);
+        other.flush().unwrap();
         let link = dir.path().join("config.toml");
-        std::os::unix::fs::symlink(&old,&link).unwrap();
+        std::os::unix::fs::symlink(&old, &link).unwrap();
         let mut store = ConfigStore::open(&link).unwrap();
-        store.update(|config|config.bar.opacity = 0.7);
+        store.update(|config| config.bar_mut().opacity = 0.7);
         let request = store.save_request().unwrap();
         std::fs::remove_file(&link).unwrap();
-        std::os::unix::fs::symlink(&new,&link).unwrap();
+        std::os::unix::fs::symlink(&new, &link).unwrap();
         request.write().unwrap();
-        assert_eq!(ConfigStore::open(&new).unwrap().get().bar.height,37.0);
-        assert_eq!(ConfigStore::open(&new).unwrap().get().bar.opacity,0.7);
-        assert_ne!(ConfigStore::open(&old).unwrap().get().bar.opacity,0.7);
-        assert_eq!(std::fs::read_link(link).unwrap(),new);
+        assert_eq!(ConfigStore::open(&new).unwrap().get().bar().height, 37.0);
+        assert_eq!(ConfigStore::open(&new).unwrap().get().bar().opacity, 0.7);
+        assert_ne!(ConfigStore::open(&old).unwrap().get().bar().opacity, 0.7);
+        assert_eq!(std::fs::read_link(link).unwrap(), new);
     }
 
     #[test]
@@ -980,13 +1170,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         let mut store = ConfigStore::open(&path).unwrap();
-        assert!(store.update(|c| c.bar.layout = BarLayout::ContiguousIsland));
+        assert!(store.update(|c| c.bar_mut().layout = BarLayout::ContiguousIsland));
         assert!(store.is_dirty());
-        assert!(!store.update(|c| c.bar.layout = BarLayout::ContiguousIsland), "no-op update reports unchanged");
-        assert_eq!(ConfigStore::open(&path).unwrap().get().bar.layout, BarLayout::MinimalEdge);
+        assert!(
+            !store.update(|c| c.bar_mut().layout = BarLayout::ContiguousIsland),
+            "no-op update reports unchanged"
+        );
+        assert_eq!(
+            ConfigStore::open(&path).unwrap().get().bar().layout,
+            BarLayout::MinimalEdge
+        );
         store.flush().unwrap();
         assert!(!store.is_dirty());
-        assert_eq!(ConfigStore::open(&path).unwrap().get().bar.layout, BarLayout::ContiguousIsland);
+        assert_eq!(
+            ConfigStore::open(&path).unwrap().get().bar().layout,
+            BarLayout::ContiguousIsland
+        );
     }
 
     #[test]
@@ -996,10 +1195,12 @@ mod tests {
         let mut store = ConfigStore::open(&path).unwrap();
         store.update(|cfg| {
             cfg.theme.mode = crate::ThemeMode::Light;
-            cfg.theme.source = ThemeSource::Preset { preset: "pharos-night".into() };
+            cfg.theme.source = ThemeSource::Preset {
+                preset: "pharos-night".into(),
+            };
             cfg.theme.adjustments.hue_shift = 11.0;
-            cfg.bar.height = 37.0;
-            cfg.bar.left = vec!["workspaces".into(), "launcher".into()];
+            cfg.bar_mut().height = 37.0;
+            cfg.bar_mut().left = vec!["workspaces".into(), "launcher".into()];
             cfg.sidebar.width = 431.0;
             cfg.sidebar.look.card_padding = 19.0;
             cfg.side_bars.enabled = true;
@@ -1007,7 +1208,15 @@ mod tests {
             cfg.typography.scale = 1.15;
             cfg.plugins.enabled = vec!["notes".into(), "todo".into()];
             cfg.plugins.disabled = vec!["weather".into()];
-            cfg.plugins.settings.insert("notes".into(), [("text".into(), toml::Value::String("Keep this preference".into()))].into_iter().collect());
+            cfg.plugins.settings.insert(
+                "notes".into(),
+                [(
+                    "text".into(),
+                    toml::Value::String("Keep this preference".into()),
+                )]
+                .into_iter()
+                .collect(),
+            );
             cfg.audio.overamplify = false;
             cfg.notifications.compact = true;
             let place = &mut cfg.desktop.widgets.items[0].place;
@@ -1038,11 +1247,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(store.reload_from_disk().unwrap(), ReloadOutcome::Changed);
-        assert_eq!(store.get().theme.source, ThemeSource::Preset { preset: "montaza-twilight".into() });
+        assert_eq!(
+            store.get().theme.source,
+            ThemeSource::Preset {
+                preset: "montaza-twilight".into()
+            }
+        );
         assert_eq!(store.get().motion.stiffness, 400.0);
         // Untouched sections keep defaults.
         assert_eq!(store.get().motion.damping, 24.0);
-        assert_eq!(store.get().bar.center, vec!["clock".to_string(), "media".to_string()]);
+        assert_eq!(
+            store.get().bar().center,
+            vec!["clock".to_string(), "media".to_string()]
+        );
     }
 
     #[test]
@@ -1051,14 +1268,14 @@ mod tests {
         let path = dir.path().join("config.toml");
         let mut shell = ConfigStore::open(&path).unwrap();
         let mut studio = ConfigStore::open(&path).unwrap();
-        shell.update(|c| c.bar.height = 35.0);
-        studio.update(|c| c.bar.height = 41.0);
+        shell.update(|c| c.bar_mut().height = 35.0);
+        studio.update(|c| c.bar_mut().height = 41.0);
         shell.flush().unwrap();
         studio.reload_from_disk().unwrap();
-        assert_eq!(studio.get().bar.height, 41.0);
+        assert_eq!(studio.get().bar().height, 41.0);
         assert!(studio.is_dirty(), "the latest edit still needs saving");
         studio.flush().unwrap();
-        assert_eq!(ConfigStore::open(&path).unwrap().get().bar.height, 41.0);
+        assert_eq!(ConfigStore::open(&path).unwrap().get().bar().height, 41.0);
     }
 
     #[test]
@@ -1088,7 +1305,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         let mut first = ConfigStore::open(&path).unwrap();
         let mut second = ConfigStore::open(&path).unwrap();
-        first.update(|config| config.bar.height = 41.0);
+        first.update(|config| config.bar_mut().height = 41.0);
         second.update(|config| config.motion.mass = 2.0);
         let barrier = Arc::new(std::sync::Barrier::new(2));
         std::thread::scope(|scope| {
@@ -1103,7 +1320,7 @@ mod tests {
             });
         });
         let reopened = ConfigStore::open(path).unwrap();
-        assert_eq!(reopened.get().bar.height, 41.0);
+        assert_eq!(reopened.get().bar().height, 41.0);
         assert_eq!(reopened.get().motion.mass, 2.0);
     }
 
@@ -1113,13 +1330,13 @@ mod tests {
         let path = dir.path().join("config.toml");
         let mut studio = ConfigStore::open(&path).unwrap();
         let mut shell = ConfigStore::open(&path).unwrap();
-        studio.update(|config| config.bar.height = 40.0);
+        studio.update(|config| config.bar_mut().height = 40.0);
         let queued = studio.save_request().unwrap();
-        studio.update(|config| config.bar.height = 43.0);
+        studio.update(|config| config.bar_mut().height = 43.0);
         shell.update(|config| config.motion.mass = 2.0);
         shell.flush().unwrap();
         assert!(studio.finish_save(queued.write().unwrap()).unwrap());
-        assert_eq!(studio.get().bar.height, 43.0);
+        assert_eq!(studio.get().bar().height, 43.0);
         assert_eq!(studio.get().motion.mass, 2.0);
         assert!(studio.is_dirty());
         studio.flush().unwrap();
@@ -1140,16 +1357,19 @@ mod tests {
         let mut reopened = ConfigStore::open(&path).unwrap();
         assert_eq!(*reopened.get(), ShellConfig::default());
         reopened.update(|c| c.theme.mode = crate::ThemeMode::Light);
-        assert!(reopened.flush().is_err(), "an edit must not save defaults over the original preferences");
+        assert!(
+            reopened.flush().is_err(),
+            "an edit must not save defaults over the original preferences"
+        );
         assert_eq!(fs::read_to_string(&path).unwrap(), "this is = = not toml");
         fs::write(&path, "[theme]\nmode = \"light\"\n\n[motion]\nmass = 3.0\n").unwrap();
         reopened.reload_from_disk().unwrap();
-        reopened.update(|c| c.bar.height = 37.0);
+        reopened.update(|c| c.bar_mut().height = 37.0);
         reopened.flush().unwrap();
         let repaired = ConfigStore::open(&path).unwrap();
         assert_eq!(repaired.get().theme.mode, crate::ThemeMode::Light);
         assert_eq!(repaired.get().motion.mass, 3.0);
-        assert_eq!(repaired.get().bar.height, 37.0);
+        assert_eq!(repaired.get().bar().height, 37.0);
     }
 
     #[test]
@@ -1176,17 +1396,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         let mut store = ConfigStore::open(&path).unwrap();
-        store.update(|config| { config.plugins.set_granted("gallery", "files.folders", true); });
+        store.update(|config| {
+            config.plugins.set_granted("gallery", "files.folders", true);
+        });
         store.flush().unwrap();
         let old = fs::read(&path).unwrap();
-        store.update(|config| { config.plugins.set_granted("gallery", "files.folders", false); });
-        store.update(|config| { config.plugins.set_granted("gallery", "files.folders", true); });
+        store.update(|config| {
+            config
+                .plugins
+                .set_granted("gallery", "files.folders", false);
+        });
+        store.update(|config| {
+            config.plugins.set_granted("gallery", "files.folders", true);
+        });
         store.flush().unwrap();
         fs::write(&path, old).unwrap();
         store.reload_from_disk().unwrap();
         assert_eq!(store.get().plugins.grants["gallery"].generation, 3);
         store.flush().unwrap();
-        assert_eq!(ConfigStore::open(&path).unwrap().get().plugins.grants["gallery"].generation, 3);
+        assert_eq!(
+            ConfigStore::open(&path).unwrap().get().plugins.grants["gallery"].generation,
+            3
+        );
     }
 
     #[test]
@@ -1256,16 +1487,17 @@ mod tests {
         fs::remove_file(&original).unwrap();
         fs::remove_dir(&old).unwrap();
         let mut attempted = false;
-        watcher.refresh_with(|_, path| {
-            assert_eq!(path, old);
-            attempted = true;
-            anyhow::bail!("injected stale-watch failure")
-        }).unwrap();
+        watcher
+            .refresh_with(|_, path| {
+                assert_eq!(path, old);
+                attempted = true;
+                anyhow::bail!("injected stale-watch failure")
+            })
+            .unwrap();
         assert!(attempted);
         assert!(watcher.watched.contains(&next));
         assert!(!watcher.watched.contains(&old));
         assert!(watcher.names.lock().unwrap().contains(&replacement));
         watcher.refresh().unwrap();
     }
-
 }

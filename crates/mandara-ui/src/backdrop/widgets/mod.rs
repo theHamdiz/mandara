@@ -15,8 +15,8 @@
 //! locked): the system monitor samples only then, the visualizer listens
 //! only while music plays and stops after its silence timeout.
 
-mod cache_key;
 pub mod actions;
+mod cache_key;
 pub mod clock_cards;
 pub mod date_cards;
 pub mod datecal;
@@ -54,7 +54,10 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Datelike as _, Local, Timelike as _};
 use image::RgbImage;
 use mandara_config::Units;
-use mandara_config::desktop_widgets::{ClockFace, ClockWidget, Depth, DesktopWidget, Insets, MonitorRow, MonitorStyle, MonitorWidget, WidgetKind, ranges};
+use mandara_config::desktop_widgets::{
+    ClockFace, ClockWidget, Depth, DesktopWidget, Insets, MonitorRow, MonitorStyle, MonitorWidget,
+    WidgetKind, ranges,
+};
 use mandara_core::shm_canvas::{Place, Planes, Rect, snap};
 use mandara_i18n::tk;
 use mandara_theme::Color;
@@ -189,10 +192,17 @@ pub struct WidgetData {
     pub quran: Option<QuranInfo>,
     pub glance: Option<GlanceInfo>,
     /// Each GitHub, exchange rate and AI usage widget's feed, by widget id.
-    pub github: std::collections::BTreeMap<String, Feed<Vec<mandara_services::desktop_feeds::ContributionDay>>,
+    pub github: std::collections::BTreeMap<
+        String,
+        Feed<Vec<mandara_services::desktop_feeds::ContributionDay>>,
     >,
     pub rates: std::collections::BTreeMap<String, Feed<mandara_services::desktop_feeds::Rates>>,
-    pub ai_usage: std::collections::BTreeMap<String, Feed<std::collections::BTreeMap<chrono::NaiveDate, mandara_services::desktop_feeds::DayTokens,
+    pub ai_usage: std::collections::BTreeMap<
+        String,
+        Feed<
+            std::collections::BTreeMap<
+                chrono::NaiveDate,
+                mandara_services::desktop_feeds::DayTokens,
             >,
         >,
     >,
@@ -210,7 +220,11 @@ pub struct Feed<T> {
 
 impl<T> Default for Feed<T> {
     fn default() -> Self {
-        Self { value: None, error: None, loading: false }
+        Self {
+            value: None,
+            error: None,
+            loading: false,
+        }
     }
 }
 
@@ -489,15 +503,38 @@ impl Forecast {
     pub fn from_weather(w: &mandara_services::weather::Weather, place: &str) -> Self {
         Self {
             icon: crate::plugins::weather::condition_icon(w.condition, w.is_day),
-            temp: w.temp, feels_like: w.feels_like, humidity: w.humidity, wind: w.wind,
-            condition: mandara_i18n::untranslate(w.condition.label()), place: place.into(),
-            days: w.days.iter().filter_map(|d| {
-                    Some((chrono::NaiveDate::parse_from_str(&d.date, "%Y-%m-%d").ok()?, crate::plugins::weather::condition_icon(d.condition, true), d.min, d.max))
-                }).collect(),
-            hours: w.hours.iter().map(|h| {
-                    (h.hour, crate::plugins::weather::condition_icon(h.condition, h.is_day), h.temp)
-                }).collect(),
-            kind: w.condition as usize, is_day: w.is_day, timezone: w.timezone.parse().ok(),
+            temp: w.temp,
+            feels_like: w.feels_like,
+            humidity: w.humidity,
+            wind: w.wind,
+            condition: mandara_i18n::untranslate(w.condition.label()),
+            place: place.into(),
+            days: w
+                .days
+                .iter()
+                .filter_map(|d| {
+                    Some((
+                        chrono::NaiveDate::parse_from_str(&d.date, "%Y-%m-%d").ok()?,
+                        crate::plugins::weather::condition_icon(d.condition, true),
+                        d.min,
+                        d.max,
+                    ))
+                })
+                .collect(),
+            hours: w
+                .hours
+                .iter()
+                .map(|h| {
+                    (
+                        h.hour,
+                        crate::plugins::weather::condition_icon(h.condition, h.is_day),
+                        h.temp,
+                    )
+                })
+                .collect(),
+            kind: w.condition as usize,
+            is_day: w.is_day,
+            timezone: w.timezone.parse().ok(),
         }
     }
 }
@@ -532,13 +569,27 @@ impl Default for WidgetScene {
 pub fn content_key(w: &DesktopWidget) -> u64 {
     let place = &w.place;
     let turns = match &w.kind {
-        WidgetKind::Decoration(decoration) => decoration.vertical && decoration.sideways.clockwise(place),
+        WidgetKind::Decoration(decoration) => {
+            decoration.vertical && decoration.sideways.clockwise(place)
+        }
         WidgetKind::Notebook(_) => mandara_config::desktop_widgets::Sideways::Auto.clockwise(place),
         _ => false,
     };
     key((
-        (&w.id,w.enabled,cache_key::debug(&w.kind),cache_key::debug(&place.anchor)),
-        (place.scale.to_bits(),place.opacity.to_bits(),place.rotation.to_bits(),place.flip_x,place.flip_y,turns),
+        (
+            &w.id,
+            w.enabled,
+            cache_key::debug(&w.kind),
+            cache_key::debug(&place.anchor),
+        ),
+        (
+            place.scale.to_bits(),
+            place.opacity.to_bits(),
+            place.rotation.to_bits(),
+            place.flip_x,
+            place.flip_y,
+            turns,
+        ),
     ))
 }
 
@@ -551,13 +602,25 @@ const MOVE_EPSILON_PX: f32 = 0.01;
 fn shifted(r: Rect, (dx, dy): (f32, f32), scale120: u32) -> Rect {
     let g = mandara_core::shm_canvas::grid_step(scale120).max(1) as f32;
     let step = |d: f32| ((d / g).round() * g) as i32;
-    Rect { x: r.x + step(dx), y: r.y + step(dy), ..r }
+    Rect {
+        x: r.x + step(dx),
+        y: r.y + step(dy),
+        ..r
+    }
 }
 
 impl PomodoroState {
     /// A timer that hasn't started: 25 minutes of focus.
     pub fn idle() -> Self {
-        Self { phase: tk("Focus"), ends_ms: None, paused_ms: IDLE_FOCUS_MS, length_ms: IDLE_FOCUS_MS, running: false, completed: 0, long_every: IDLE_LONG_EVERY }
+        Self {
+            phase: tk("Focus"),
+            ends_ms: None,
+            paused_ms: IDLE_FOCUS_MS,
+            length_ms: IDLE_FOCUS_MS,
+            running: false,
+            completed: 0,
+            long_every: IDLE_LONG_EVERY,
+        }
     }
 }
 
@@ -576,7 +639,10 @@ impl WidgetScene {
             weather: Some(("sun", "23°".into())),
             hijri: Some(lingo::hijri_of(today)),
             forecast: Some(texts::sample_forecast(today)),
-            world_cities: mandara_services::world_clock::DEFAULT_CITIES.iter().map(|c| c.to_string()).collect(),
+            world_cities: mandara_services::world_clock::DEFAULT_CITIES
+                .iter()
+                .map(|c| c.to_string())
+                .collect(),
             rtl: mandara_i18n::language().is_rtl(),
             ..Self::default()
         };
@@ -593,15 +659,24 @@ impl WidgetScene {
         self.items.iter().any(|w| w.place.depth == Depth::Behind)
     }
 
-    pub fn set_visibility(&mut self, outputs: &[String], screens_off: bool, locked: bool, visible: impl Fn(&str) -> bool) {
+    pub fn set_visibility(
+        &mut self,
+        outputs: &[String],
+        screens_off: bool,
+        locked: bool,
+        visible: impl Fn(&str) -> bool,
+    ) {
         self.visible.clear();
         if !screens_off && !locked {
-            self.visible.extend(outputs.iter().filter(|output| visible(output)).cloned());
+            self.visible
+                .extend(outputs.iter().filter(|output| visible(output)).cloned());
         }
     }
 
     pub fn any_visualizer(&self) -> bool {
-        self.items.iter().any(|w| matches!(w.kind, WidgetKind::Visualizer(_)))
+        self.items
+            .iter()
+            .any(|w| matches!(w.kind, WidgetKind::Visualizer(_)))
     }
 
     /// True whenever an MPRIS player OR any non-MPRIS audio stream is active.
@@ -613,9 +688,18 @@ impl WidgetScene {
 /// Frames per second of an animated widget (the pet, bubbles) at `now`.
 fn animation_fps(w: &DesktopWidget, scene: &WidgetScene, now: &DateTime<Local>) -> Option<u32> {
     match &w.kind {
-        WidgetKind::Pet(_) => Some(if fun::asleep(now) && !scene.data.poked.contains_key(&w.id) { fun::PET_SLEEP_FPS } else { fun::PET_FPS }),
+        WidgetKind::Pet(_) => Some(
+            if fun::asleep(now) && !scene.data.poked.contains_key(&w.id) {
+                fun::PET_SLEEP_FPS
+            } else {
+                fun::PET_FPS
+            },
+        ),
         WidgetKind::Bubbles(_) => Some(fun::BUBBLES_FPS),
-        WidgetKind::Media(mw) if mw.layout == mandara_config::desktop_widgets::MediaLayout::Vinyl && mw.spin && scene.data.media.as_ref().is_some_and(|m| m.playing) =>
+        WidgetKind::Media(mw)
+            if mw.layout == mandara_config::desktop_widgets::MediaLayout::Vinyl
+                && mw.spin
+                && scene.data.media.as_ref().is_some_and(|m| m.playing) =>
         {
             Some(media_view::VINYL_FPS)
         }
@@ -625,16 +709,21 @@ fn animation_fps(w: &DesktopWidget, scene: &WidgetScene, now: &DateTime<Local>) 
 
 /// The toggles a widget shows (its own list, else four common ones).
 pub fn toggle_ids(w: &mandara_config::desktop_widgets::TogglesWidget) -> Vec<String> {
-    if w.toggles.is_empty() { ["wifi", "bluetooth", "dnd", "night-light"].map(String::from).to_vec() } else { w.toggles.clone() }
+    if w.toggles.is_empty() {
+        ["wifi", "bluetooth", "dnd", "night-light"]
+            .map(String::from)
+            .to_vec()
+    } else {
+        w.toggles.clone()
+    }
 }
-
 
 /// What else `w` shows from the scene (the forecast, the cities), hashed.
 pub(crate) fn data_key(w: &DesktopWidget, scene: &WidgetScene) -> u64 {
     match &w.kind {
         WidgetKind::Weather(_) => cache_key::debug(&scene.forecast),
         WidgetKind::WorldClock(_) => key(&scene.world_cities),
-        WidgetKind::Todo(_) => cache_key::debug(&(&scene.data.todos,&scene.data.lists)),
+        WidgetKind::Todo(_) => cache_key::debug(&(&scene.data.todos, &scene.data.lists)),
         WidgetKind::Note(_) | WidgetKind::Notebook(_) => cache_key::debug(&scene.data.notes),
         WidgetKind::Pomodoro(_) => cache_key::debug(&scene.data.pomodoro),
         WidgetKind::Quote(_) => key(scene.data.turns.get(&w.id)),
@@ -648,19 +737,30 @@ pub(crate) fn data_key(w: &DesktopWidget, scene: &WidgetScene) -> u64 {
         WidgetKind::Photo(_) | WidgetKind::Sticker(_) => {
             cache_key::debug(&scene.data.pictures.get(&w.id))
         }
-        WidgetKind::Fetch(_) => cache_key::debug(&(&scene.data.fetch,&scene.data.palette)),
+        WidgetKind::Fetch(_) => cache_key::debug(&(&scene.data.fetch, &scene.data.palette)),
         WidgetKind::ScreenTime(_) => cache_key::debug(&scene.data.screen),
         WidgetKind::Prayer(_) => cache_key::debug(&scene.data.prayer),
         WidgetKind::Jannah(_) => cache_key::debug(&scene.data.jannah),
         WidgetKind::Hadith(_) => cache_key::debug(&scene.data.hadith),
         WidgetKind::Quran(_) => cache_key::debug(&scene.data.quran),
-        WidgetKind::Glance(_) => cache_key::debug(&(&scene.data.glance,&scene.weather)),
+        WidgetKind::Glance(_) => cache_key::debug(&(&scene.data.glance, &scene.weather)),
         WidgetKind::Github(_) => cache_key::debug(&scene.data.github.get(&w.id)),
         WidgetKind::Currency(_) => cache_key::debug(&scene.data.rates.get(&w.id)),
         WidgetKind::AiUsage(_) => cache_key::debug(&scene.data.ai_usage.get(&w.id)),
         WidgetKind::Games(_) => cache_key::debug(&scene.data.games),
         // The track, the art and the lyrics; not the moving position.
-        WidgetKind::Media(_) => cache_key::debug(&scene.data.media.as_ref().map(|m| (&m.title, &m.artist, m.playing, &m.art, &m.lyrics, m.lyrics_loading, m.length_ms, m.live))),
+        WidgetKind::Media(_) => cache_key::debug(&scene.data.media.as_ref().map(|m| {
+            (
+                &m.title,
+                &m.artist,
+                m.playing,
+                &m.art,
+                &m.lyrics,
+                m.lyrics_loading,
+                m.length_ms,
+                m.live,
+            )
+        })),
         _ => 0,
     }
 }
@@ -710,11 +810,29 @@ struct HitMap {
 
 impl HitMap {
     fn of(l: &Laid) -> Option<Self> {
-        (!l.comp.hits.is_empty()).then(|| HitMap { hits: l.comp.hits.clone(), origin: l.origin, size: l.comp.size, rotation: l.rotation, flip: l.flip })
+        (!l.comp.hits.is_empty()).then(|| HitMap {
+            hits: l.comp.hits.clone(),
+            origin: l.origin,
+            size: l.comp.size,
+            rotation: l.rotation,
+            flip: l.flip,
+        })
     }
 
     fn hit(&self, p: (f32, f32)) -> Option<&actions::Action> {
-        let laid = Laid { comp: Composition { hits: self.hits.clone(), size: self.size, ..Composition::default() }, origin: self.origin, k: 1.0, rotation: self.rotation, flip: self.flip, outer: (0.0, 0.0, 0.0, 0.0), margin: 0.0 };
+        let laid = Laid {
+            comp: Composition {
+                hits: self.hits.clone(),
+                size: self.size,
+                ..Composition::default()
+            },
+            origin: self.origin,
+            k: 1.0,
+            rotation: self.rotation,
+            flip: self.flip,
+            outer: (0.0, 0.0, 0.0, 0.0),
+            margin: 0.0,
+        };
         let found = laid.hit(p)?.clone();
         self.hits.iter().map(|h| &h.action).find(|a| **a == found)
     }
@@ -733,7 +851,11 @@ impl OutWidgets {
 
     /// The current painted bounds, without building an edit-mode inventory.
     pub fn bounds(&self, id: &str) -> Option<Rect> {
-        self.states.iter().find(|state| state.id == id).map(|state| state.rect.union(&state.live_rect)).filter(|rect| !rect.is_empty())
+        self.states
+            .iter()
+            .find(|state| state.id == id)
+            .map(|state| state.rect.union(&state.live_rect))
+            .filter(|rect| !rect.is_empty())
     }
 
     /// Each shown widget's id, painted bounds and placed box (physical
@@ -767,7 +889,11 @@ impl OutWidgets {
     /// The widget and action under `p` (physical px), the topmost widget
     /// first.
     pub fn hit(&self, p: (f32, f32)) -> Option<(String, actions::Action)> {
-        self.states.iter().rev().filter(|st| !st.id.is_empty()).find_map(|st| st.hits.as_ref()?.hit(p).map(|a| (st.id.clone(), a.clone())))
+        self.states
+            .iter()
+            .rev()
+            .filter(|st| !st.id.is_empty())
+            .find_map(|st| st.hits.as_ref()?.hit(p).map(|a| (st.id.clone(), a.clone())))
     }
 
     /// Removes every widget plane of output `id` (buffers and surfaces)
@@ -865,9 +991,14 @@ pub fn safe_insets(cfg: &mandara_config::ShellConfig, bar_here: bool) -> Insets 
     if bar_here {
         let m = crate::bar::layout::Metrics::of(cfg, 1.0);
         let frame = m.screen_frame.max(0.0);
-        i = Insets { top: frame, right: frame, bottom: frame, left: frame };
+        i = Insets {
+            top: frame,
+            right: frame,
+            bottom: frame,
+            left: frame,
+        };
         let zone = crate::bar::layout::exclusive_zone(&m);
-        match cfg.bar.position {
+        match cfg.bar().position {
             BarPosition::Top => i.top = zone,
             BarPosition::Bottom => i.bottom = zone,
             BarPosition::Left => i.left = zone,
@@ -876,12 +1007,22 @@ pub fn safe_insets(cfg: &mandara_config::ShellConfig, bar_here: bool) -> Insets 
         // Pinned side bars (`[side_bars]`) keep their edges too.
         for right in [false, true] {
             if cfg.side_bar_on(right) && cfg.side_bars.side(right).pinned {
-                let depth = crate::bar::layout::exclusive_zone(&crate::bar::side::metrics(cfg, right, 1.0));
-                if right { i.right = i.right.max(depth) } else { i.left = i.left.max(depth) }
+                let depth =
+                    crate::bar::layout::exclusive_zone(&crate::bar::side::metrics(cfg, right, 1.0));
+                if right {
+                    i.right = i.right.max(depth)
+                } else {
+                    i.left = i.left.max(depth)
+                }
             }
         }
     }
-    Insets { top: i.top + SAFE_MARGIN_PX, right: i.right + SAFE_MARGIN_PX, bottom: i.bottom + SAFE_MARGIN_PX, left: i.left + SAFE_MARGIN_PX }
+    Insets {
+        top: i.top + SAFE_MARGIN_PX,
+        right: i.right + SAFE_MARGIN_PX,
+        bottom: i.bottom + SAFE_MARGIN_PX,
+        left: i.left + SAFE_MARGIN_PX,
+    }
 }
 
 fn shows(w: &DesktopWidget, o: &OutputCx<'_>) -> bool {
@@ -903,17 +1044,42 @@ pub fn greeting(hour: u32) -> &'static str {
 /// Every string of a clock at `now`, in the clock's language, digits and
 /// calendar (`hijri`: today's Hijri date).
 #[allow(clippy::too_many_arguments)]
-pub fn clock_strings(now: &DateTime<Local>, c: &ClockWidget, h24: bool, weather: Option<&(&'static str, String)>, hijri: Option<HijriDate>, ui_rtl: bool, week_start: u32) -> ClockStrings {
+pub fn clock_strings(
+    now: &DateTime<Local>,
+    c: &ClockWidget,
+    h24: bool,
+    weather: Option<&(&'static str, String)>,
+    hijri: Option<HijriDate>,
+    ui_rtl: bool,
+    week_start: u32,
+) -> ClockStrings {
     let probe = Lingo::of(&c.locale, ui_rtl, None);
-    let l = Lingo { eastern: c.eastern(probe.arabic()), ..probe };
+    let l = Lingo {
+        eastern: c.eastern(probe.arabic()),
+        ..probe
+    };
     let (h, m, s) = (now.hour(), now.minute(), now.second());
     let h12 = match h % HALF_DAY {
         0 => HALF_DAY,
         v => v,
     };
     // Stacked hours balance better as two digits.
-    let padded = matches!(c.face, ClockFace::Superscript | ClockFace::Stack | ClockFace::DotMatrix | ClockFace::Pixel | ClockFace::Boxes | ClockFace::Numerals);
-    let hours = if h24 { format!("{h:02}") } else if padded { format!("{h12:02}") } else { h12.to_string() };
+    let padded = matches!(
+        c.face,
+        ClockFace::Superscript
+            | ClockFace::Stack
+            | ClockFace::DotMatrix
+            | ClockFace::Pixel
+            | ClockFace::Boxes
+            | ClockFace::Numerals
+    );
+    let hours = if h24 {
+        format!("{h:02}")
+    } else if padded {
+        format!("{h12:02}")
+    } else {
+        h12.to_string()
+    };
     let minutes = format!("{m:02}");
     let date = now.date_naive();
     let secs = now.num_seconds_from_midnight() as f32;
@@ -936,13 +1102,26 @@ pub fn clock_strings(now: &DateTime<Local>, c: &ClockWidget, h24: bool, weather:
         numeric_date: match hijri.filter(|_| c.locale.calendar.hijri()) {
             Some((_, hm, hd)) if hijri_only => {
                 let s = format!("{hd:02}/{hm:02}");
-                if l.hijri_in_arabic { arabic_numerals(&s) } else { l.digits(s) }
+                if l.hijri_in_arabic {
+                    arabic_numerals(&s)
+                } else {
+                    l.digits(s)
+                }
             }
             _ => lingo::dated(&l, &date, tk("%d/%m"), hijri, face_separator()),
         },
         day_month: lingo::dated(&l, &date, tk("%-d %B"), hijri, face_separator()),
-        greeting: c.phrases.get(greeting_slot(h)).map(|p| p.trim()).filter(|p| !p.is_empty()).map_or_else(|| l.word(greeting(h)), str::to_string),
-        weather: if c.weather { weather.map(|(i, temp)| (*i, l.digits(temp.clone()))) } else { None },
+        greeting: c
+            .phrases
+            .get(greeting_slot(h))
+            .map(|p| p.trim())
+            .filter(|p| !p.is_empty())
+            .map_or_else(|| l.word(greeting(h)), str::to_string),
+        weather: if c.weather {
+            weather.map(|(i, temp)| (*i, l.digits(temp.clone())))
+        } else {
+            None
+        },
         hour_fraction: (m as f32 * 60.0 + s as f32) / SECONDS_PER_HOUR,
         day_fraction: secs / SECONDS_PER_DAY,
         rtl: l.rtl,
@@ -984,7 +1163,10 @@ pub fn day_part(hour: u32) -> &'static str {
 fn week_of(l: &Lingo, today: chrono::NaiveDate, week_start: u32) -> Vec<(String, bool)> {
     let from_start = (today.weekday().num_days_from_monday() + 7 - week_start % 7) % 7;
     let first = today - chrono::Duration::days(i64::from(from_start));
-    (0..7).map(|i| first + chrono::Duration::days(i)).map(|d| (l.date(&d, "%a"), d == today)).collect()
+    (0..7)
+        .map(|i| first + chrono::Duration::days(i))
+        .map(|d| (l.date(&d, "%a"), d == today))
+        .collect()
 }
 
 /// Where a decoration's lines line up by default: centred.
@@ -1026,7 +1208,12 @@ fn percent(v: f32) -> String {
 
 /// The monitor's rows for the current reading (rows without a reading are
 /// left out once the sampler has had a full sample).
-pub fn monitor_lines(w: &MonitorWidget, s: Option<&sysmon::Sampler>, units: Units, ui_rtl: bool) -> Vec<MonitorLine> {
+pub fn monitor_lines(
+    w: &MonitorWidget,
+    s: Option<&sysmon::Sampler>,
+    units: Units,
+    ui_rtl: bool,
+) -> Vec<MonitorLine> {
     let l = Lingo::of(&w.locale, ui_rtl, None);
     let r = s.map(|s| &s.reading);
     let settled = s.is_some_and(|s| s.samples >= 2);
@@ -1041,63 +1228,132 @@ pub fn monitor_lines(w: &MonitorWidget, s: Option<&sysmon::Sampler>, units: Unit
             gpu_lines(row, r, &l, units, gauges, settled, &mut out);
             continue;
         }
-        let line = |label: &str, value: Option<String>, share: Option<f32>| -> Option<MonitorLine> {
-            if value.is_none() && settled {
-                return None;
-            }
-            Some(MonitorLine { row: Some(row), label: l.word(label), value: l.digits(value.unwrap_or_else(dash)), share: share.filter(|_| gauges), ..Default::default() })
-        };
-        let rate = |v: Option<f64>| v.map(|b| format!("{}{}", format_bytes(b as u64), l.word(tk("/s"))));
+        let line =
+            |label: &str, value: Option<String>, share: Option<f32>| -> Option<MonitorLine> {
+                if value.is_none() && settled {
+                    return None;
+                }
+                Some(MonitorLine {
+                    row: Some(row),
+                    label: l.word(label),
+                    value: l.digits(value.unwrap_or_else(dash)),
+                    share: share.filter(|_| gauges),
+                    ..Default::default()
+                })
+            };
+        let rate =
+            |v: Option<f64>| v.map(|b| format!("{}{}", format_bytes(b as u64), l.word(tk("/s"))));
         let made = match row {
-            MonitorRow::Cpu => line(tk("CPU"), r.and_then(|r| r.cpu).map(percent), Some(r.and_then(|r| r.cpu).unwrap_or(0.0))),
+            MonitorRow::Cpu => line(
+                tk("CPU"),
+                r.and_then(|r| r.cpu).map(percent),
+                Some(r.and_then(|r| r.cpu).unwrap_or(0.0)),
+            ),
             MonitorRow::Memory => {
                 let mem = r.and_then(|r| r.memory);
-                line(tk("Memory"), mem.map(|(u, tot)| {
-                        if gauges { percent(share(u, tot)) } else { pair_bytes(u, tot)
+                line(
+                    tk("Memory"),
+                    mem.map(|(u, tot)| {
+                        if gauges {
+                            percent(share(u, tot))
+                        } else {
+                            pair_bytes(u, tot)
                         }
-                    }), Some(mem.map(|(u, tot)| share(u, tot)).unwrap_or(0.0))).map(|mut ln| {
+                    }),
+                    Some(mem.map(|(u, tot)| share(u, tot)).unwrap_or(0.0)),
+                )
+                .map(|mut ln| {
                     ln.short = Some(l.word(tk("RAM")));
                     ln
                 })
             }
             MonitorRow::Swap => {
                 let swap = r.and_then(|r| r.swap);
-                line(tk("Swap"), swap.map(|(u, tot)| {
-                        if gauges { percent(share(u, tot)) } else { pair_bytes(u, tot)
+                line(
+                    tk("Swap"),
+                    swap.map(|(u, tot)| {
+                        if gauges {
+                            percent(share(u, tot))
+                        } else {
+                            pair_bytes(u, tot)
                         }
-                    }), Some(swap.map(|(u, tot)| share(u, tot)).unwrap_or(0.0)))
+                    }),
+                    Some(swap.map(|(u, tot)| share(u, tot)).unwrap_or(0.0)),
+                )
             }
-            MonitorRow::CpuTemp => line(tk("CPU temp"), r.and_then(|r| r.cpu_temp).map(|c| units.format_degrees(c)), None).map(|mut ln| {
+            MonitorRow::CpuTemp => line(
+                tk("CPU temp"),
+                r.and_then(|r| r.cpu_temp).map(|c| units.format_degrees(c)),
+                None,
+            )
+            .map(|mut ln| {
                 ln.level = r.and_then(|r| r.cpu_temp).map(|c| c / TEMP_SCALE_C);
                 ln.short = Some(l.word(tk("CPU")));
                 ln
             }),
             // Handled above.
             MonitorRow::Gpu | MonitorRow::Vram | MonitorRow::GpuPower | MonitorRow::GpuTemp => None,
-            MonitorRow::Fan => line(tk("Fan"), r.and_then(|r| r.fan_rpm).map(|v| format!("{v} {}", l.word(tk("RPM")))), None).map(|mut ln| {
+            MonitorRow::Fan => line(
+                tk("Fan"),
+                r.and_then(|r| r.fan_rpm)
+                    .map(|v| format!("{v} {}", l.word(tk("RPM")))),
+                None,
+            )
+            .map(|mut ln| {
                 ln.level = r.and_then(|r| r.fan_rpm).map(|v| v as f32 / FAN_SCALE_RPM);
                 ln
             }),
-            MonitorRow::Battery => line(tk("Battery"), r.and_then(|r| r.battery).map(percent), Some(r.and_then(|r| r.battery).unwrap_or(0.0))).map(|mut ln| {
+            MonitorRow::Battery => line(
+                tk("Battery"),
+                r.and_then(|r| r.battery).map(percent),
+                Some(r.and_then(|r| r.battery).unwrap_or(0.0)),
+            )
+            .map(|mut ln| {
                 ln.short = Some(l.word(tk("Batt.")));
                 ln
             }),
             MonitorRow::Disk => {
                 let disk = r.and_then(|r| r.disk);
-                line(tk("Disk"), disk.map(|(u, tot)| {
-                        if gauges { percent(share(u, tot)) } else { pair_bytes(u, tot)
+                line(
+                    tk("Disk"),
+                    disk.map(|(u, tot)| {
+                        if gauges {
+                            percent(share(u, tot))
+                        } else {
+                            pair_bytes(u, tot)
                         }
-                    }), Some(disk.map(|(u, tot)| share(u, tot)).unwrap_or(0.0))).map(|mut ln| {
+                    }),
+                    Some(disk.map(|(u, tot)| share(u, tot)).unwrap_or(0.0)),
+                )
+                .map(|mut ln| {
                     ln.bar = (!gauges).then(|| disk.map(|(u, tot)| share(u, tot)).unwrap_or(0.0));
                     ln
                 })
             }
             MonitorRow::Download => line(tk("Download"), rate(r.and_then(|r| r.down)), None),
             MonitorRow::Upload => line(tk("Upload"), rate(r.and_then(|r| r.up)), None),
-            MonitorRow::CpuGraph => Some(MonitorLine { row: Some(row), graph: Some((s.map(|s| s.cpu_history.normalized(1.0)).unwrap_or_default(), None)), ..Default::default() }),
+            MonitorRow::CpuGraph => Some(MonitorLine {
+                row: Some(row),
+                graph: Some((
+                    s.map(|s| s.cpu_history.normalized(1.0)).unwrap_or_default(),
+                    None,
+                )),
+                ..Default::default()
+            }),
             MonitorRow::NetGraph => {
-                let scale = s.map(|s| s.down_history.max().max(s.up_history.max())).unwrap_or(1.0).max(1.0);
-                Some(MonitorLine { row: Some(row), graph: Some((s.map(|s| s.down_history.normalized(scale)).unwrap_or_default(), s.map(|s| s.up_history.normalized(scale)))), ..Default::default() })
+                let scale = s
+                    .map(|s| s.down_history.max().max(s.up_history.max()))
+                    .unwrap_or(1.0)
+                    .max(1.0);
+                Some(MonitorLine {
+                    row: Some(row),
+                    graph: Some((
+                        s.map(|s| s.down_history.normalized(scale))
+                            .unwrap_or_default(),
+                        s.map(|s| s.up_history.normalized(scale)),
+                    )),
+                    ..Default::default()
+                })
             }
         };
         out.extend(made);
@@ -1109,22 +1365,48 @@ pub fn monitor_lines(w: &MonitorWidget, s: Option<&sysmon::Sampler>, units: Unit
 /// there are several). Before the GPU sampler's first reading a single
 /// placeholder holds the place; after it, a reading no GPU has shows no
 /// line at all.
-fn gpu_lines(row: MonitorRow, r: Option<&sysmon::Reading>, l: &Lingo, units: Units, gauges: bool, settled: bool, out: &mut Vec<MonitorLine>) {
+fn gpu_lines(
+    row: MonitorRow,
+    r: Option<&sysmon::Reading>,
+    l: &Lingo,
+    units: Units,
+    gauges: bool,
+    settled: bool,
+    out: &mut Vec<MonitorLine>,
+) {
     let gpus = r.map_or(&[][..], |r| &r.gpus[..]);
     let probed = r.is_some_and(|r| r.gpus_probed);
     if gpus.is_empty() {
         if !probed && !settled {
-            out.extend(gpu_line(row, &sysmon::GpuReading::default(), None, l, units, gauges));
+            out.extend(gpu_line(
+                row,
+                &sysmon::GpuReading::default(),
+                None,
+                l,
+                units,
+                gauges,
+            ));
         }
         return;
     }
     let several = gpus.len() > 1;
-    out.extend(gpus.iter().enumerate().filter_map(|(i, g)| gpu_line(row, g, several.then_some(i + 1), l, units, gauges)));
+    out.extend(
+        gpus.iter()
+            .enumerate()
+            .filter_map(|(i, g)| gpu_line(row, g, several.then_some(i + 1), l, units, gauges)),
+    );
 }
 
 /// GPU `g`'s line for `row` (`n` numbers it among several), `None` when it
 /// doesn't report that reading; an unread one (the placeholder) is a dash.
-fn gpu_line(row: MonitorRow, g: &sysmon::GpuReading, n: Option<usize>, l: &Lingo, units: Units, gauges: bool) -> Option<MonitorLine> {
+fn gpu_line(
+    row: MonitorRow,
+    g: &sysmon::GpuReading,
+    n: Option<usize>,
+    l: &Lingo,
+    units: Units,
+    gauges: bool,
+) -> Option<MonitorLine> {
     let placeholder = *g == sysmon::GpuReading::default();
     let named = |single: &str, numbered: &str| match n {
         Some(n) => mandara_i18n::fill(&l.word(numbered), &[("n", &l.digits(n.to_string()))]),
@@ -1132,19 +1414,54 @@ fn gpu_line(row: MonitorRow, g: &sysmon::GpuReading, n: Option<usize>, l: &Lingo
     };
     let share = |(u, t): (u64, u64)| u as f32 / t.max(1) as f32;
     let (label, value, share, level, short) = match row {
-        MonitorRow::Gpu => (named(tk("GPU"), tk("GPU {n}")), g.load.map(percent), Some(g.load.unwrap_or(0.0)), None, None),
-        MonitorRow::Vram => (named(tk("VRAM"), tk("VRAM {n}")), g.vram.map(|v| {
-                if gauges { percent(share(v)) } else { pair_bytes(v.0, v.1)
+        MonitorRow::Gpu => (
+            named(tk("GPU"), tk("GPU {n}")),
+            g.load.map(percent),
+            Some(g.load.unwrap_or(0.0)),
+            None,
+            None,
+        ),
+        MonitorRow::Vram => (
+            named(tk("VRAM"), tk("VRAM {n}")),
+            g.vram.map(|v| {
+                if gauges {
+                    percent(share(v))
+                } else {
+                    pair_bytes(v.0, v.1)
                 }
-            }), Some(g.vram.map(share).unwrap_or(0.0)), None, None),
-        MonitorRow::GpuTemp => (named(tk("GPU temp"), tk("GPU {n} temp")), g.temp.map(|c| units.format_degrees(c)), None, g.temp.map(|c| c / TEMP_SCALE_C), Some(named(tk("GPU"), tk("GPU {n}")))),
-        MonitorRow::GpuPower => (named(tk("GPU power"), tk("GPU {n} power")), g.power_w.map(|w| format!("{w:.0} W")), None, None, None),
+            }),
+            Some(g.vram.map(share).unwrap_or(0.0)),
+            None,
+            None,
+        ),
+        MonitorRow::GpuTemp => (
+            named(tk("GPU temp"), tk("GPU {n} temp")),
+            g.temp.map(|c| units.format_degrees(c)),
+            None,
+            g.temp.map(|c| c / TEMP_SCALE_C),
+            Some(named(tk("GPU"), tk("GPU {n}"))),
+        ),
+        MonitorRow::GpuPower => (
+            named(tk("GPU power"), tk("GPU {n} power")),
+            g.power_w.map(|w| format!("{w:.0} W")),
+            None,
+            None,
+            None,
+        ),
         _ => return None,
     };
     if value.is_none() && !placeholder {
         return None;
     }
-    Some(MonitorLine { row: Some(row), label, value: l.digits(value.unwrap_or_else(|| "—".to_string())), share: share.filter(|_| gauges), level, short, ..Default::default() })
+    Some(MonitorLine {
+        row: Some(row),
+        label,
+        value: l.digits(value.unwrap_or_else(|| "—".to_string())),
+        share: share.filter(|_| gauges),
+        level,
+        short,
+        ..Default::default()
+    })
 }
 
 // ── Layout of one widget ─────────────────────────────────────────────────
@@ -1166,7 +1483,14 @@ pub struct Laid {
 }
 
 /// Lays out content and its shared frame at `now`.
-pub fn lay_out(w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, sampler: Option<&sysmon::Sampler>, now: &DateTime<Local>, text: &mut TextPainter) -> Option<Laid> {
+pub fn lay_out(
+    w: &DesktopWidget,
+    o: &OutputCx<'_>,
+    scene: &WidgetScene,
+    sampler: Option<&sysmon::Sampler>,
+    now: &DateTime<Local>,
+    text: &mut TextPainter,
+) -> Option<Laid> {
     let k = o.k(w.place.scale());
     let look = w.kind.look();
     let fonts = o.fonts.for_look(look);
@@ -1184,11 +1508,24 @@ pub fn lay_out(w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, sampler
         })
     };
     let rtl = rtl_of(w.kind.locale());
-    let align = look.map_or(mandara_config::desktop_widgets::Align::Auto, |l| l.align).fraction(w.place.anchor.fraction().0, rtl);
-    let mut m = Measurer { text, fonts: &fonts };
+    let align = look
+        .map_or(mandara_config::desktop_widgets::Align::Auto, |l| l.align)
+        .fraction(w.place.anchor.fraction().0, rtl);
+    let mut m = Measurer {
+        text,
+        fonts: &fonts,
+    };
     let (comp, own_turn) = match &w.kind {
         WidgetKind::Clock(c) => {
-            let s = clock_strings(now, c, scene.h24, scene.weather.as_ref(), scene.hijri, scene.rtl, scene.week_start);
+            let s = clock_strings(
+                now,
+                c,
+                scene.h24,
+                scene.weather.as_ref(),
+                scene.hijri,
+                scene.rtl,
+                scene.week_start,
+            );
             (layout::clock(c, &s, k, align, s.rtl, &mut m), 0.0)
         }
         WidgetKind::Monitor(mw) => {
@@ -1203,8 +1540,15 @@ pub fn lay_out(w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, sampler
         }
         WidgetKind::Decoration(d) => {
             // Lines of text are centred unless told otherwise.
-            let align = if d.look.align == mandara_config::desktop_widgets::Align::Auto { DECORATION_ALIGN } else { align };
-            (layout::decoration(d, k, d.sideways.clockwise(&w.place), align, &mut m), d.rotation.clamp(ranges::ANGLE_DEG.0, ranges::ANGLE_DEG.1))
+            let align = if d.look.align == mandara_config::desktop_widgets::Align::Auto {
+                DECORATION_ALIGN
+            } else {
+                align
+            };
+            (
+                layout::decoration(d, k, d.sideways.clockwise(&w.place), align, &mut m),
+                d.rotation.clamp(ranges::ANGLE_DEG.0, ranges::ANGLE_DEG.1),
+            )
         }
         WidgetKind::Weather(ww) => {
             use mandara_config::desktop_widgets::WeatherLayout;
@@ -1212,86 +1556,419 @@ pub fn lay_out(w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, sampler
             let l = Lingo::of(&ww.locale, scene.rtl, None);
             let comp = match ww.layout {
                 WeatherLayout::Sentence => {
-                    let text = scene.forecast.as_ref().map(|f| weather_more::sentence(ww, f, &l)).unwrap_or_default();
-                    Composition::of(weather_more::sentence_layout(ww, &s, &text, k, align, &mut m))
+                    let text = scene
+                        .forecast
+                        .as_ref()
+                        .map(|f| weather_more::sentence(ww, f, &l))
+                        .unwrap_or_default();
+                    Composition::of(weather_more::sentence_layout(
+                        ww, &s, &text, k, align, &mut m,
+                    ))
                 }
-                WeatherLayout::Disc => Composition::of(weather_more::disc_layout(ww, &s, &l, scene.units, k, &mut m)),
-                WeatherLayout::Hourly => Composition::of(weather_more::hourly_layout(ww, scene.forecast.as_ref(), &l, scene.units, scene.h24, k, &mut m)),
-                WeatherLayout::Ribbon | WeatherLayout::Thermometer | WeatherLayout::HumidityRose => Composition::of(weather_cards::layout(ww, &s, scene.forecast.as_ref(), &l, scene.units, k, &mut m)),
+                WeatherLayout::Disc => Composition::of(weather_more::disc_layout(
+                    ww,
+                    &s,
+                    &l,
+                    scene.units,
+                    k,
+                    &mut m,
+                )),
+                WeatherLayout::Hourly => Composition::of(weather_more::hourly_layout(
+                    ww,
+                    scene.forecast.as_ref(),
+                    &l,
+                    scene.units,
+                    scene.h24,
+                    k,
+                    &mut m,
+                )),
+                WeatherLayout::Ribbon
+                | WeatherLayout::Thermometer
+                | WeatherLayout::HumidityRose => Composition::of(weather_cards::layout(
+                    ww,
+                    &s,
+                    scene.forecast.as_ref(),
+                    &l,
+                    scene.units,
+                    k,
+                    &mut m,
+                )),
                 _ => layout::weather_widget(ww, &s, k, align, &mut m),
             };
             (comp, 0.0)
         }
-        WidgetKind::WorldClock(wc) => (layout::world_clock(wc, &texts::cities(wc, scene, now), k, rtl, &mut m), 0.0),
+        WidgetKind::WorldClock(wc) => (
+            layout::world_clock(wc, &texts::cities(wc, scene, now), k, rtl, &mut m),
+            0.0,
+        ),
         WidgetKind::Countdown(c) => {
             let s = texts::countdown(c, scene, now);
             (layout::countdown(c, &s, k, align, &mut m), 0.0)
         }
-        WidgetKind::Progress(p) => (progress::progress(p, now, &Lingo::of(&p.locale, scene.rtl, None), scene.week_start, k, align, &mut m), 0.0),
-        WidgetKind::Todo(t) => (productive::todo(t, &scene.data.todos, &scene.data.lists, &Lingo::of(&t.locale, scene.rtl, None), k, &mut m), 0.0),
-        WidgetKind::Note(n) => (productive::note(n, &scene.data.notes, &Lingo::of(&n.locale, scene.rtl, None), k, &mut m), 0.0),
+        WidgetKind::Progress(p) => (
+            progress::progress(
+                p,
+                now,
+                &Lingo::of(&p.locale, scene.rtl, None),
+                scene.week_start,
+                k,
+                align,
+                &mut m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Todo(t) => (
+            productive::todo(
+                t,
+                &scene.data.todos,
+                &scene.data.lists,
+                &Lingo::of(&t.locale, scene.rtl, None),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Note(n) => (
+            productive::note(
+                n,
+                &scene.data.notes,
+                &Lingo::of(&n.locale, scene.rtl, None),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
         WidgetKind::Pomodoro(p) => {
-            let state = scene.data.pomodoro.clone().unwrap_or_else(PomodoroState::idle);
-            (productive::pomodoro(p, &state, now, &Lingo::of(&p.locale, scene.rtl, None), k, &mut m), 0.0)
+            let state = scene
+                .data
+                .pomodoro
+                .clone()
+                .unwrap_or_else(PomodoroState::idle);
+            (
+                productive::pomodoro(
+                    p,
+                    &state,
+                    now,
+                    &Lingo::of(&p.locale, scene.rtl, None),
+                    k,
+                    &mut m,
+                ),
+                0.0,
+            )
         }
-        WidgetKind::Quote(q) => (productive::quote(q, now, scene.data.turns.get(&w.id).copied().unwrap_or(0), &Lingo::of(&q.locale, scene.rtl, None), k, align, &mut m), 0.0),
-        WidgetKind::Date(d) => (datecal::date_widget(d, &scene.data.events, now, &Lingo::of(&d.locale, scene.rtl, None), scene.hijri, scene.week_start, scene.h24, k, align, &mut m), 0.0),
-        WidgetKind::Sky(sk) => (skyview::sky_widget(sk, scene.data.place, now, &Lingo::of(&sk.locale, scene.rtl, None), scene.h24, k, align, &mut m), 0.0),
+        WidgetKind::Quote(q) => (
+            productive::quote(
+                q,
+                now,
+                scene.data.turns.get(&w.id).copied().unwrap_or(0),
+                &Lingo::of(&q.locale, scene.rtl, None),
+                k,
+                align,
+                &mut m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Date(d) => (
+            datecal::date_widget(
+                d,
+                &scene.data.events,
+                now,
+                &Lingo::of(&d.locale, scene.rtl, None),
+                scene.hijri,
+                scene.week_start,
+                scene.h24,
+                k,
+                align,
+                &mut m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Sky(sk) => (
+            skyview::sky_widget(
+                sk,
+                scene.data.place,
+                now,
+                &Lingo::of(&sk.locale, scene.rtl, None),
+                scene.h24,
+                k,
+                align,
+                &mut m,
+            ),
+            0.0,
+        ),
         WidgetKind::Profile(p) => {
-            let me = scene.data.me.clone().unwrap_or_else(|| MeInfo { name: String::new(), login: String::new(), host: String::new(), uptime_s: 0, avatar: None, dnd: false });
-            (identity::profile(p, &me, &Lingo::of(&p.locale, scene.rtl, None), k, &mut m), 0.0)
+            let me = scene.data.me.clone().unwrap_or_else(|| MeInfo {
+                name: String::new(),
+                login: String::new(),
+                host: String::new(),
+                uptime_s: 0,
+                avatar: None,
+                dnd: false,
+            });
+            (
+                identity::profile(p, &me, &Lingo::of(&p.locale, scene.rtl, None), k, &mut m),
+                0.0,
+            )
         }
-        WidgetKind::Shortcuts(sw) => (identity::shortcuts(sw, scene.data.tiles.get(&w.id).map(Vec::as_slice).unwrap_or_default(), &Lingo::of(&sw.locale, scene.rtl, None), k, &mut m), 0.0),
+        WidgetKind::Shortcuts(sw) => (
+            identity::shortcuts(
+                sw,
+                scene
+                    .data
+                    .tiles
+                    .get(&w.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+                &Lingo::of(&sw.locale, scene.rtl, None),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
         WidgetKind::Toggles(tw) => {
-            let states: Vec<(String, bool)> = toggle_ids(tw).into_iter().filter_map(|id| scene.data.toggles.iter().find(|(t, _)| *t == id).cloned()).collect();
-            (identity::toggles(tw, &states, &Lingo::of(&tw.locale, scene.rtl, None), k, &mut m), 0.0)
+            let states: Vec<(String, bool)> = toggle_ids(tw)
+                .into_iter()
+                .filter_map(|id| scene.data.toggles.iter().find(|(t, _)| *t == id).cloned())
+                .collect();
+            (
+                identity::toggles(
+                    tw,
+                    &states,
+                    &Lingo::of(&tw.locale, scene.rtl, None),
+                    k,
+                    &mut m,
+                ),
+                0.0,
+            )
         }
         WidgetKind::Sliders(sw) => {
-            let wanted = if sw.levels.is_empty() { vec!["volume".to_string(), "brightness".to_string()] } else { sw.levels.clone() };
-            let levels: Vec<(String, f32)> = wanted.into_iter().filter_map(|id| scene.data.levels.iter().find(|(t, _)| *t == id).cloned()).collect();
-            (identity::sliders(sw, &levels, &Lingo::of(&sw.locale, scene.rtl, None), k, &mut m), 0.0)
+            let wanted = if sw.levels.is_empty() {
+                vec!["volume".to_string(), "brightness".to_string()]
+            } else {
+                sw.levels.clone()
+            };
+            let levels: Vec<(String, f32)> = wanted
+                .into_iter()
+                .filter_map(|id| scene.data.levels.iter().find(|(t, _)| *t == id).cloned())
+                .collect();
+            (
+                identity::sliders(
+                    sw,
+                    &levels,
+                    &Lingo::of(&sw.locale, scene.rtl, None),
+                    k,
+                    &mut m,
+                ),
+                0.0,
+            )
         }
-        WidgetKind::Palette(pw) => (identity::palette(pw, &scene.data.palette, &Lingo::of(&pw.locale, scene.rtl, None), k, &mut m), 0.0),
+        WidgetKind::Palette(pw) => (
+            identity::palette(
+                pw,
+                &scene.data.palette,
+                &Lingo::of(&pw.locale, scene.rtl, None),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
         WidgetKind::Pet(pw) => {
-            let poked = scene.data.poked.get(&w.id).map(|at| now.timestamp_millis() - at).filter(|d| (0..fun::POKE_MS).contains(d));
-            (fun::pet(pw, now, poked, scene.active_audio(), k, &mut m), 0.0)
+            let poked = scene
+                .data
+                .poked
+                .get(&w.id)
+                .map(|at| now.timestamp_millis() - at)
+                .filter(|d| (0..fun::POKE_MS).contains(d));
+            (
+                fun::pet(pw, now, poked, scene.active_audio(), k, &mut m),
+                0.0,
+            )
         }
         WidgetKind::Bubbles(b) => (fun::bubbles(b, now, k), 0.0),
-        WidgetKind::Photo(p) => (fun::photo(p, scene.data.pictures.get(&w.id), if p.folder.trim().is_empty() { "~/Pictures" } else { p.folder.trim() }, &Lingo::of(&Default::default(), scene.rtl, None), k, &mut m), 0.0),
-        WidgetKind::Sticker(st) => (fun::sticker(st, scene.data.pictures.get(&w.id), &Lingo::of(&Default::default(), scene.rtl, None), k, &mut m), 0.0),
-        WidgetKind::Media(mw) => (media_view::media(mw, scene.data.media.as_ref(), now, &Lingo::of(&mw.locale, scene.rtl, None), k, &mut m), 0.0),
+        WidgetKind::Photo(p) => (
+            fun::photo(
+                p,
+                scene.data.pictures.get(&w.id),
+                if p.folder.trim().is_empty() {
+                    "~/Pictures"
+                } else {
+                    p.folder.trim()
+                },
+                &Lingo::of(&Default::default(), scene.rtl, None),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Sticker(st) => (
+            fun::sticker(
+                st,
+                scene.data.pictures.get(&w.id),
+                &Lingo::of(&Default::default(), scene.rtl, None),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Media(mw) => (
+            media_view::media(
+                mw,
+                scene.data.media.as_ref(),
+                now,
+                &Lingo::of(&mw.locale, scene.rtl, None),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
         // The machine is read once in the background. Until then show the
         // loading empty state — skipping the plane made `desktop_widgets`
         // count the item while nothing appeared on the desktop (#268).
         WidgetKind::Fetch(f) => {
             let l = Lingo::of(&f.locale, scene.rtl, None);
             match scene.data.fetch.as_ref() {
-                Some(info) => (info::fetch(f, info, &scene.data.palette, &l, k, &mut m), 0.0),
-                None => (empty::layout(&info::fetch_waiting(), f.look.font, &l, k, &mut m), 0.0),
+                Some(info) => (
+                    info::fetch(f, info, &scene.data.palette, &l, k, &mut m),
+                    0.0,
+                ),
+                None => (
+                    empty::layout(&info::fetch_waiting(), f.look.font, &l, k, &mut m),
+                    0.0,
+                ),
             }
         }
-        WidgetKind::ScreenTime(st) => (info::screen_time(st, scene.data.screen.as_ref(), &Lingo::of(&st.locale, scene.rtl, None), k, &mut m), 0.0),
+        WidgetKind::ScreenTime(st) => (
+            info::screen_time(
+                st,
+                scene.data.screen.as_ref(),
+                &Lingo::of(&st.locale, scene.rtl, None),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
         WidgetKind::Prayer(p) => {
             let l = Lingo::of_plugin(&p.locale, scene.rtl, plugin);
             match scene.data.prayer.as_ref() {
                 Some(times) => (info::prayer(p, times, now, &l, scene.h24, k, &mut m), 0.0),
                 // The Prayer times plugin is off: say so, with the way to turn it on.
-                None => (empty::layout(&info::prayer_off(), p.look.font, &l, k, &mut m), 0.0),
+                None => (
+                    empty::layout(&info::prayer_off(), p.look.font, &l, k, &mut m),
+                    0.0,
+                ),
             }
         }
-        WidgetKind::Jannah(jw) => (jannah::jannah(jw, scene.data.jannah.as_ref()?, &Lingo::of_plugin(&jw.locale, scene.rtl, plugin), k, align, &mut m), 0.0),
-        WidgetKind::Hadith(hw) => (hadith::hadith(hw, scene.data.hadith.as_ref()?, &Lingo::of_plugin(&hw.locale, scene.rtl, plugin), k, align, &mut m)?, 0.0),
-        WidgetKind::Quran(qw) => (quran::quran(qw, scene.data.quran.as_ref()?, &Lingo::of_plugin(&qw.locale, scene.rtl, plugin), k, align, &mut m), 0.0),
-        WidgetKind::Search(sw) => (info::search(sw, &Lingo::of(&sw.locale, scene.rtl, None), k, &mut m), 0.0),
+        WidgetKind::Jannah(jw) => (
+            jannah::jannah(
+                jw,
+                scene.data.jannah.as_ref()?,
+                &Lingo::of_plugin(&jw.locale, scene.rtl, plugin),
+                k,
+                align,
+                &mut m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Hadith(hw) => (
+            hadith::hadith(
+                hw,
+                scene.data.hadith.as_ref()?,
+                &Lingo::of_plugin(&hw.locale, scene.rtl, plugin),
+                k,
+                align,
+                &mut m,
+            )?,
+            0.0,
+        ),
+        WidgetKind::Quran(qw) => (
+            quran::quran(
+                qw,
+                scene.data.quran.as_ref()?,
+                &Lingo::of_plugin(&qw.locale, scene.rtl, plugin),
+                k,
+                align,
+                &mut m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Search(sw) => (
+            info::search(sw, &Lingo::of(&sw.locale, scene.rtl, None), k, &mut m),
+            0.0,
+        ),
         WidgetKind::Glance(g) => {
-            let gi = scene.data.glance.clone().unwrap_or(GlanceInfo { icon: "clock", text: String::new(), action: None });
-            (info::glance(g, &gi, scene.weather.as_ref(), now, &Lingo::of(&g.locale, scene.rtl, None), k, align, &mut m), 0.0)
+            let gi = scene.data.glance.clone().unwrap_or(GlanceInfo {
+                icon: "clock",
+                text: String::new(),
+                action: None,
+            });
+            (
+                info::glance(
+                    g,
+                    &gi,
+                    scene.weather.as_ref(),
+                    now,
+                    &Lingo::of(&g.locale, scene.rtl, None),
+                    k,
+                    align,
+                    &mut m,
+                ),
+                0.0,
+            )
         }
-        WidgetKind::Github(gw) => (feeds::github(gw, &w.id, scene.data.github.get(&w.id).unwrap_or(&Feed::default()), &Lingo::of(&gw.locale, scene.rtl, None), k, &mut m), 0.0),
-        WidgetKind::Currency(cw) => (feeds::currency(cw, &w.id, scene.data.rates.get(&w.id).unwrap_or(&Feed::default()), &Lingo::of(&cw.locale, scene.rtl, None), k, &mut m), 0.0),
-        WidgetKind::AiUsage(aw) => (feeds::ai_usage(aw, &w.id, scene.data.ai_usage.get(&w.id).unwrap_or(&Feed::default()), &Lingo::of(&aw.locale, scene.rtl, None), k, &mut m), 0.0),
-        WidgetKind::Games(gw) => (feeds::games(gw, &scene.data.games, &Lingo::of(&gw.locale, scene.rtl, None), k, &mut m), 0.0),
-        WidgetKind::Notebook(n) => (productive::notebook(n, &scene.data.notes, &Lingo::of(&n.locale, scene.rtl, None), mandara_config::desktop_widgets::Sideways::Auto.clockwise(&w.place), k, &mut m), 0.0),
+        WidgetKind::Github(gw) => (
+            feeds::github(
+                gw,
+                &w.id,
+                scene.data.github.get(&w.id).unwrap_or(&Feed::default()),
+                &Lingo::of(&gw.locale, scene.rtl, None),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Currency(cw) => (
+            feeds::currency(
+                cw,
+                &w.id,
+                scene.data.rates.get(&w.id).unwrap_or(&Feed::default()),
+                &Lingo::of(&cw.locale, scene.rtl, None),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
+        WidgetKind::AiUsage(aw) => (
+            feeds::ai_usage(
+                aw,
+                &w.id,
+                scene.data.ai_usage.get(&w.id).unwrap_or(&Feed::default()),
+                &Lingo::of(&aw.locale, scene.rtl, None),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Games(gw) => (
+            feeds::games(
+                gw,
+                &scene.data.games,
+                &Lingo::of(&gw.locale, scene.rtl, None),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Notebook(n) => (
+            productive::notebook(
+                n,
+                &scene.data.notes,
+                &Lingo::of(&n.locale, scene.rtl, None),
+                mandara_config::desktop_widgets::Sideways::Auto.clockwise(&w.place),
+                k,
+                &mut m,
+            ),
+            0.0,
+        ),
         WidgetKind::Visualizer(v) => {
             let geometry = visualizer::Geometry::new(v, k);
             (
@@ -1323,11 +2000,28 @@ pub fn lay_out(w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, sampler
     let flip = (w.place.flip_x, w.place.flip_y);
     let margin = draw::look_margin(look, k);
     let boxed = (comp.size.0 + 2.0 * margin, comp.size.1 + 2.0 * margin);
-    let outer = if rotation != 0.0 { draw::rotated_size(boxed, rotation) } else { boxed };
-    let (x, y) = w.place.origin_in((o.physical.0 as f32, o.physical.1 as f32), outer, o.safe);
+    let outer = if rotation != 0.0 {
+        draw::rotated_size(boxed, rotation)
+    } else {
+        boxed
+    };
+    let (x, y) = w
+        .place
+        .origin_in((o.physical.0 as f32, o.physical.1 as f32), outer, o.safe);
     // The composition's origin inside the (possibly rotated) outer box.
-    let origin = (x + (outer.0 - comp.size.0) / 2.0, y + (outer.1 - comp.size.1) / 2.0);
-    Some(Laid { comp, origin, k, rotation, flip, outer: (x, y, outer.0, outer.1), margin })
+    let origin = (
+        x + (outer.0 - comp.size.0) / 2.0,
+        y + (outer.1 - comp.size.1) / 2.0,
+    );
+    Some(Laid {
+        comp,
+        origin,
+        k,
+        rotation,
+        flip,
+        outer: (x, y, outer.0, outer.1),
+        margin,
+    })
 }
 
 fn look_of(k: &WidgetKind) -> Option<&mandara_config::desktop_widgets::Look> {
@@ -1335,7 +2029,13 @@ fn look_of(k: &WidgetKind) -> Option<&mandara_config::desktop_widgets::Look> {
 }
 
 /// How `w`'s planes are painted: its fonts, colours, effect and shadow.
-fn style_for<'a>(w: &'a DesktopWidget, fonts: &'a FontNames, inks: Inks, opacity: f32, k: f32) -> Style<'a> {
+fn style_for<'a>(
+    w: &'a DesktopWidget,
+    fonts: &'a FontNames,
+    inks: Inks,
+    opacity: f32,
+    k: f32,
+) -> Style<'a> {
     let look = look_of(&w.kind);
     Style {
         fonts: fonts.for_look(look),
@@ -1363,35 +2063,88 @@ impl Laid {
             if live != self.comp.bounds(true).is_some() {
                 return Rect::default();
             }
-            let (w, h) = draw::rotated_size((self.comp.size.0 + 2.0 * margin, self.comp.size.1 + 2.0 * margin), self.rotation);
-            let (cx, cy) = (self.origin.0 + self.comp.size.0 / 2.0, self.origin.1 + self.comp.size.1 / 2.0);
-            return snap(Rect::from_edges(cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0), scale120).intersect(&output);
+            let (w, h) = draw::rotated_size(
+                (
+                    self.comp.size.0 + 2.0 * margin,
+                    self.comp.size.1 + 2.0 * margin,
+                ),
+                self.rotation,
+            );
+            let (cx, cy) = (
+                self.origin.0 + self.comp.size.0 / 2.0,
+                self.origin.1 + self.comp.size.1 / 2.0,
+            );
+            return snap(
+                Rect::from_edges(cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0),
+                scale120,
+            )
+            .intersect(&output);
         }
         match self.comp.bounds(live) {
-            Some((x0, y0, x1, y1)) => snap(Rect::from_edges(self.origin.0 + x0 - margin, self.origin.1 + y0 - margin, self.origin.0 + x1 + margin, self.origin.1 + y1 + margin), scale120).intersect(&output),
+            Some((x0, y0, x1, y1)) => snap(
+                Rect::from_edges(
+                    self.origin.0 + x0 - margin,
+                    self.origin.1 + y0 - margin,
+                    self.origin.0 + x1 + margin,
+                    self.origin.1 + y1 + margin,
+                ),
+                scale120,
+            )
+            .intersect(&output),
             None => Rect::default(),
         }
     }
 
     /// Paints into a plane at `rect`.
-    pub fn paint(&self, pm: &mut tiny_skia::PixmapMut<'_>, text: &mut TextPainter, live: bool, rect: Rect, st: &Style) {
+    pub fn paint(
+        &self,
+        pm: &mut tiny_skia::PixmapMut<'_>,
+        text: &mut TextPainter,
+        live: bool,
+        rect: Rect,
+        st: &Style,
+    ) {
         if !self.transformed() {
-            draw::paint(pm, text, &self.comp, Some(live), (rect.x as f32 - self.origin.0, rect.y as f32 - self.origin.1), st);
+            draw::paint(
+                pm,
+                text,
+                &self.comp,
+                Some(live),
+                (rect.x as f32 - self.origin.0, rect.y as f32 - self.origin.1),
+                st,
+            );
             return;
         }
         let margin = self.margin;
-        let (w, h) = ((self.comp.size.0 + 2.0 * margin).ceil() as u32, (self.comp.size.1 + 2.0 * margin).ceil() as u32);
-        let Some(mut tmp) = Pixmap::new(w.max(1), h.max(1)) else { return;
+        let (w, h) = (
+            (self.comp.size.0 + 2.0 * margin).ceil() as u32,
+            (self.comp.size.1 + 2.0 * margin).ceil() as u32,
+        );
+        let Some(mut tmp) = Pixmap::new(w.max(1), h.max(1)) else {
+            return;
         };
-        draw::paint(&mut tmp.as_mut(), text, &self.comp, None, (-margin, -margin), st);
-        let c = (self.origin.0 + self.comp.size.0 / 2.0 - rect.x as f32, self.origin.1 + self.comp.size.1 / 2.0 - rect.y as f32);
+        draw::paint(
+            &mut tmp.as_mut(),
+            text,
+            &self.comp,
+            None,
+            (-margin, -margin),
+            st,
+        );
+        let c = (
+            self.origin.0 + self.comp.size.0 / 2.0 - rect.x as f32,
+            self.origin.1 + self.comp.size.1 / 2.0 - rect.y as f32,
+        );
         draw::draw_turned(pm, &tmp, self.rotation, self.flip, c, 1.0);
     }
 
     /// The action at `p` (physical px on the output), if the widget has
     /// one there.
     pub fn hit(&self, p: (f32, f32)) -> Option<&actions::Action> {
-        let c = (self.origin.0 + self.comp.size.0 / 2.0, self.origin.1 + self.comp.size.1 / 2.0);
+        let c = (
+            self.origin.0 + self.comp.size.0 / 2.0,
+            self.origin.1 + self.comp.size.1 / 2.0,
+        );
         let mut q = mandara_core::shape::rotate(p, c, -self.rotation);
         if self.flip.0 {
             q.0 = 2.0 * c.0 - q.0;
@@ -1407,8 +2160,18 @@ impl Laid {
 fn inks_for(w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, rect: Rect) -> Inks {
     let (pw, ph) = (o.physical.0.max(1) as f32, o.physical.1.max(1) as f32);
     let tone = o.tone.map(|t| {
-        let c = ((rect.x as f32 + rect.w as f32 / 2.0) / pw, (rect.y as f32 + rect.h as f32 / 2.0) / ph);
-        crate::desktop::region_tone(t, c, (rect.w as f32 / pw * TONE_HALF, rect.h as f32 / ph * TONE_HALF))
+        let c = (
+            (rect.x as f32 + rect.w as f32 / 2.0) / pw,
+            (rect.y as f32 + rect.h as f32 / 2.0) / ph,
+        );
+        crate::desktop::region_tone(
+            t,
+            c,
+            (
+                rect.w as f32 / pw * TONE_HALF,
+                rect.h as f32 / ph * TONE_HALF,
+            ),
+        )
     });
     let default = mandara_config::desktop_widgets::Look::default();
     let look = look_of(&w.kind).unwrap_or(&default);
@@ -1429,7 +2192,16 @@ fn inks_for(w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, rect: Rect
 /// layout change, its live plane), and returns the stacking / depth
 /// information. Cheap when nothing changed: one hash per widget.
 #[allow(clippy::too_many_arguments)]
-pub fn step_static(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>, scene: &WidgetScene, shared: &Shared, text: &mut TextPainter, now: DateTime<Local>, wallpaper_key: u64) -> anyhow::Result<Layers> {
+pub fn step_static(
+    host: &mut impl Planes,
+    ws: &mut OutWidgets,
+    o: &OutputCx<'_>,
+    scene: &WidgetScene,
+    shared: &Shared,
+    text: &mut TextPainter,
+    now: DateTime<Local>,
+    wallpaper_key: u64,
+) -> anyhow::Result<Layers> {
     let mut layers = Layers::default();
     let visible = o
         .names
@@ -1439,7 +2211,7 @@ pub fn step_static(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>
     // Forget widgets that went away or moved index (their planes are
     // removed at the end, with every other plane no shown widget stacks).
     for (i, st) in ws.states.iter_mut().enumerate() {
-        if scene.items.get(i).is_none_or(|widget|!shows(widget,o)) {
+        if scene.items.get(i).is_none_or(|widget| !shows(widget, o)) {
             released_scratch |= st
                 .vis
                 .as_ref()
@@ -1447,11 +2219,21 @@ pub fn step_static(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>
             *st = State::default();
         }
     }
-    ws.states.resize_with(scene.items.len().min(ranges::MAX_WIDGETS), State::default);
+    ws.states
+        .resize_with(scene.items.len().min(ranges::MAX_WIDGETS), State::default);
     let output = o.output_rect();
     let minute = crate::widgets::clock::local_stamp(&now, false);
-    let avail = shared.sampler.as_ref().map(|s| availability(&s.reading, s.samples));
-    for (i, w) in scene.items.iter().enumerate().take(ranges::MAX_WIDGETS).filter(|(_,widget)|shows(widget,o)) {
+    let avail = shared
+        .sampler
+        .as_ref()
+        .map(|s| availability(&s.reading, s.samples));
+    for (i, w) in scene
+        .items
+        .iter()
+        .enumerate()
+        .take(ranges::MAX_WIDGETS)
+        .filter(|(_, widget)| shows(widget, o))
+    {
         let (p_static, p_live) = planes(i);
         let st = &mut ws.states[i];
         let cfg = content_key(w);
@@ -1460,42 +2242,83 @@ pub fn step_static(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>
                 .vis
                 .as_ref()
                 .is_some_and(|(_, painter, _)| painter.cached_bytes() > 0);
-            *st = State { id: w.id.clone(), cfg, ..State::default() };
+            *st = State {
+                id: w.id.clone(),
+                cfg,
+                ..State::default()
+            };
         }
         let moving = scene.moving.as_deref() == Some(w.id.as_str());
         let opacity = w.place.opacity();
         if matches!(w.kind, WidgetKind::Visualizer(_)) && !visible {
-            released_scratch |= st.vis.as_ref()
+            released_scratch |= st
+                .vis
+                .as_ref()
                 .is_some_and(|(_, painter, _)| painter.cached_bytes() > 0);
-                st.vis = None;
-                st.static_key = None;
-            push_layers(&mut layers, st,
+            st.vis = None;
+            st.static_key = None;
+            push_layers(
+                &mut layers,
+                st,
                 (!st.rect.is_empty()).then_some(p_static),
-                (!st.live_rect.is_empty()).then_some(p_live));
+                (!st.live_rect.is_empty()).then_some(p_live),
+            );
             continue;
         }
         let tick = match &w.kind {
-            WidgetKind::Clock(_) | WidgetKind::Weather(_) | WidgetKind::WorldClock(_) | WidgetKind::Countdown(_) | WidgetKind::Progress(_) | WidgetKind::Quote(_) | WidgetKind::Date(_) | WidgetKind::Sky(_) | WidgetKind::Prayer(_) | WidgetKind::Glance(_) => minute,
+            WidgetKind::Clock(_)
+            | WidgetKind::Weather(_)
+            | WidgetKind::WorldClock(_)
+            | WidgetKind::Countdown(_)
+            | WidgetKind::Progress(_)
+            | WidgetKind::Quote(_)
+            | WidgetKind::Date(_)
+            | WidgetKind::Sky(_)
+            | WidgetKind::Prayer(_)
+            | WidgetKind::Glance(_) => minute,
             _ => 0,
         };
         let skey = key((
             (cfg, tick, o.physical, o.scale120, wallpaper_key),
-            (scene.on_surface.to_rgba8(), scene.surface.to_rgba8(), o.primary.to_rgba8(), o.fonts, &scene.weather, &scene.hijri),
-            (scene.h24, scene.rtl, mandara_i18n::language(), if matches!(w.kind, WidgetKind::Monitor(_)) { avail } else { None }),
-            (cache_key::debug(&scene.units),scene.week_start),
+            (
+                scene.on_surface.to_rgba8(),
+                scene.surface.to_rgba8(),
+                o.primary.to_rgba8(),
+                o.fonts,
+                &scene.weather,
+                &scene.hijri,
+            ),
+            (
+                scene.h24,
+                scene.rtl,
+                mandara_i18n::language(),
+                if matches!(w.kind, WidgetKind::Monitor(_)) {
+                    avail
+                } else {
+                    None
+                },
+            ),
+            (cache_key::debug(&scene.units), scene.week_start),
             data_key(w, scene),
         ));
         if st.static_key == Some(skey) {
             // Same pixels: has the widget moved?
             let size = (st.outer.2, st.outer.3);
-            let at = w.place.origin_in((o.physical.0 as f32, o.physical.1 as f32), size, o.safe);
+            let at = w
+                .place
+                .origin_in((o.physical.0 as f32, o.physical.1 as f32), size, o.safe);
             let delta = (at.0 - st.painted_at.0, at.1 - st.painted_at.1);
             if delta.0.abs() > MOVE_EPSILON_PX || delta.1.abs() > MOVE_EPSILON_PX {
                 let (r0, l0) = st.painted_rects;
-                let (r1, l1) = (shifted(r0, delta, o.scale120), shifted(l0, delta, o.scale120));
+                let (r1, l1) = (
+                    shifted(r0, delta, o.scale120),
+                    shifted(l0, delta, o.scale120),
+                );
                 // While dragged, the planes slide as they are; once it lands
                 // (or when moved from Studio) it is painted where it is.
-                let slid = moving && (r1.is_empty() || host.move_plane(o.id, p_static, r1)) && (l1.is_empty() || host.move_plane(o.id, p_live, l1));
+                let slid = moving
+                    && (r1.is_empty() || host.move_plane(o.id, p_static, r1))
+                    && (l1.is_empty() || host.move_plane(o.id, p_live, l1));
                 if slid {
                     (st.rect, st.live_rect) = (r1, l1);
                     st.outer = (at.0, at.1, size.0, size.1);
@@ -1506,7 +2329,8 @@ pub fn step_static(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>
             }
         }
         if st.static_key != Some(skey) {
-            let Some(laid) = lay_out(w, o, scene, shared.sampler.as_ref(), &now, text) else { continue;
+            let Some(laid) = lay_out(w, o, scene, shared.sampler.as_ref(), &now, text) else {
+                continue;
             };
             let rect = laid.rect(false, o.scale120, output);
             let live_rect = laid.rect(true, o.scale120, output);
@@ -1520,11 +2344,7 @@ pub fn step_static(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>
                 let geometry = visualizer::Geometry::new(v, laid.k).placed(&laid, live_rect);
                 let mut painter = visualizer::Painter::default();
                 painter.prepare(&laid, live_rect, text, &style);
-                st.vis = Some((
-                    geometry,
-                    painter,
-                    laid.k,
-                ));
+                st.vis = Some((geometry, painter, laid.k));
             }
             if rect.is_empty() {
                 host.hide(o.id, p_static);
@@ -1551,7 +2371,15 @@ pub fn step_static(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>
                 host.hide(o.id, p_live);
             } else if st.live_key.is_none() {
                 // Paint the live part now (the live pass keeps it current).
-                if host.paint(o.id, p_live, Place::Rect(live_rect), None, true, true, |pm| laid.paint(pm, text, true, live_rect, &style))? {
+                if host.paint(
+                    o.id,
+                    p_live,
+                    Place::Rect(live_rect),
+                    None,
+                    true,
+                    true,
+                    |pm| laid.paint(pm, text, true, live_rect, &style),
+                )? {
                     st.live_key = Some(live_tick_key(w, scene, shared, &now));
                 }
             }
@@ -1559,7 +2387,12 @@ pub fn step_static(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>
         }
         st.behind = behind_subject(w, o, &st.envelope);
         let live = (!st.live_rect.is_empty()).then_some(p_live);
-        push_layers(&mut layers, st, (!st.rect.is_empty()).then_some(p_static), live);
+        push_layers(
+            &mut layers,
+            st,
+            (!st.rect.is_empty()).then_some(p_static),
+            live,
+        );
     }
     remove_unused(host, o.id, &layers);
     if released_scratch {
@@ -1582,12 +2415,21 @@ fn behind_subject(w: &DesktopWidget, o: &OutputCx<'_>, area: &Rect) -> bool {
         return true;
     }
     let (pw, ph) = (o.physical.0.max(1) as f32, o.physical.1.max(1) as f32);
-    let fraction = (area.x as f32 / pw, area.y as f32 / ph, (area.x as f32 + area.w as f32) / pw, (area.y as f32 + area.h as f32) / ph);
+    let fraction = (
+        area.x as f32 / pw,
+        area.y as f32 / ph,
+        (area.x as f32 + area.w as f32) / pw,
+        (area.y as f32 + area.h as f32) / ph,
+    );
     crate::depth::coverage(map, fraction) < HIDDEN_BEHIND_COVERAGE
 }
 
 fn push_layers(layers: &mut Layers, st: &State, a: Option<usize>, b: Option<usize>) {
-    let list = if st.behind { &mut layers.behind } else { &mut layers.front };
+    let list = if st.behind {
+        &mut layers.behind
+    } else {
+        &mut layers.front
+    };
     list.extend(a);
     list.extend(b);
     if st.behind {
@@ -1597,29 +2439,57 @@ fn push_layers(layers: &mut Layers, st: &State, a: Option<usize>, b: Option<usiz
 
 /// Which monitor readings exist (keys the label plane).
 fn availability(r: &sysmon::Reading, samples: u64) -> u64 {
-    let bits = [r.cpu.is_some(), r.memory.is_some(), r.swap.is_some(), r.disk.is_some(), r.cpu_temp.is_some(), r.fan_rpm.is_some(), r.battery.is_some(), r.down.is_some(), samples >= 2, r.gpus_probed];
-    let flags = bits.iter().enumerate().fold(0, |acc, (i, b)| acc | ((*b as u64) << i));
+    let bits = [
+        r.cpu.is_some(),
+        r.memory.is_some(),
+        r.swap.is_some(),
+        r.disk.is_some(),
+        r.cpu_temp.is_some(),
+        r.fan_rpm.is_some(),
+        r.battery.is_some(),
+        r.down.is_some(),
+        samples >= 2,
+        r.gpus_probed,
+    ];
+    let flags = bits
+        .iter()
+        .enumerate()
+        .fold(0, |acc, (i, b)| acc | ((*b as u64) << i));
     // Each GPU's four readings (the lines and their labels), and how many.
-    let gpus = r.gpus.iter().take(KEYED_GPUS).enumerate().fold(0u64, |acc, (i, g)| {
+    let gpus = r
+        .gpus
+        .iter()
+        .take(KEYED_GPUS)
+        .enumerate()
+        .fold(0u64, |acc, (i, g)| {
             acc | (u64::from(g.mask()) << (GPU_MASK_BITS * i))
         });
     flags | (gpus << bits.len()) | ((r.gpus.len().min(GPU_COUNT_MAX) as u64) << GPU_COUNT_SHIFT)
 }
 
 /// The live content's tick: the second (seconds clocks) or the sample.
-fn live_tick_key(w: &DesktopWidget, scene: &WidgetScene, shared: &Shared, now: &DateTime<Local>) -> u64 {
+fn live_tick_key(
+    w: &DesktopWidget,
+    scene: &WidgetScene,
+    shared: &Shared,
+    now: &DateTime<Local>,
+) -> u64 {
     match &w.kind {
         WidgetKind::Monitor(_) => key(("sample", shared.sampler.as_ref().map(|s| s.generation))),
         // A paused timer doesn't change between scenes.
         WidgetKind::Pomodoro(_) if !scene.data.pomodoro.as_ref().is_some_and(|p| p.running) => {
             key(("paused", cache_key::debug(&scene.data.pomodoro)))
         }
-        WidgetKind::Pet(_) | WidgetKind::Bubbles(_) | WidgetKind::Media(_) if animation_fps(w, scene, now).is_some() => {
+        WidgetKind::Pet(_) | WidgetKind::Bubbles(_) | WidgetKind::Media(_)
+            if animation_fps(w, scene, now).is_some() =>
+        {
             let fps = i64::from(animation_fps(w, scene, now).unwrap_or(1).max(1));
             key(("frame", now.timestamp_millis() * fps / MS_PER_SECOND))
         }
         // Paused: the position stays.
-        WidgetKind::Media(_) if !scene.data.media.as_ref().is_some_and(|m| m.playing) => key(("paused", scene.data.media.as_ref().map(|m| m.position_ms))),
+        WidgetKind::Media(_) if !scene.data.media.as_ref().is_some_and(|m| m.playing) => {
+            key(("paused", scene.data.media.as_ref().map(|m| m.position_ms)))
+        }
         _ => key(("second", now.timestamp())),
     }
 }
@@ -1628,11 +2498,15 @@ fn live_tick_key(w: &DesktopWidget, scene: &WidgetScene, shared: &Shared, now: &
 
 /// What the sampler should read and how often, or `None` to drop it: only
 /// while a monitor widget shows on an output whose desktop is visible.
-pub fn sampler_wanted(scene: &WidgetScene, outputs: &[Vec<&str>]) -> Option<(sysmon::Wants, Duration)> {
+pub fn sampler_wanted(
+    scene: &WidgetScene,
+    outputs: &[Vec<&str>],
+) -> Option<(sysmon::Wants, Duration)> {
     let mut wants = sysmon::Wants::default();
     let mut every: Option<u32> = None;
     for w in &scene.items {
-        let WidgetKind::Monitor(m) = &w.kind else { continue;
+        let WidgetKind::Monitor(m) = &w.kind else {
+            continue;
         };
         let on_visible = outputs.iter().any(|names| {
             w.place.shows_on(names) && names.iter().any(|n| scene.visible.iter().any(|v| v == n))
@@ -1651,8 +2525,10 @@ pub fn should_listen(scene: &WidgetScene, outputs: &[Vec<&str>], silenced: bool)
     scene.active_audio()
         && !silenced
         && scene.items.iter().any(|w| {
-            matches!(w.kind, WidgetKind::Visualizer(_)) && outputs.iter().any(|names| {
-                    w.place.shows_on(names) && names.iter().any(|n| scene.visible.iter().any(|v| v == n))
+            matches!(w.kind, WidgetKind::Visualizer(_))
+                && outputs.iter().any(|names| {
+                    w.place.shows_on(names)
+                        && names.iter().any(|n| scene.visible.iter().any(|v| v == n))
                 })
         })
 }
@@ -1660,19 +2536,31 @@ pub fn should_listen(scene: &WidgetScene, outputs: &[Vec<&str>], silenced: bool)
 /// Shortest silence timeout of the visualizers.
 fn silence_limit(scene: &WidgetScene) -> Duration {
     let s = scene.items.iter().filter_map(|w| match &w.kind {
-        WidgetKind::Visualizer(v) => Some(v.silence_s.clamp(ranges::VISUALIZER_SILENCE_S.0, ranges::VISUALIZER_SILENCE_S.1)),
+        WidgetKind::Visualizer(v) => Some(v.silence_s.clamp(
+            ranges::VISUALIZER_SILENCE_S.0,
+            ranges::VISUALIZER_SILENCE_S.1,
+        )),
         _ => None,
     });
-    Duration::from_secs(u64::from(s.min().unwrap_or(ranges::VISUALIZER_SILENCE_DEFAULT_S)))
+    Duration::from_secs(u64::from(
+        s.min().unwrap_or(ranges::VISUALIZER_SILENCE_DEFAULT_S),
+    ))
 }
 
 /// Starts / stops the sampler and the spectrum subscription; samples when
 /// due. `outputs` lists each output's names.
-pub fn step_services(shared: &mut Shared, scene: &WidgetScene, outputs: &[Vec<&str>], now: Instant) {
+pub fn step_services(
+    shared: &mut Shared,
+    scene: &WidgetScene,
+    outputs: &[Vec<&str>],
+    now: Instant,
+) {
     match sampler_wanted(scene, outputs) {
         Some((wants, every)) => {
             let s = shared.sampler.get_or_insert_with(sysmon::Sampler::new);
-            if s.sampled_at.is_none_or(|t| now.saturating_duration_since(t) + TICK_SLACK >= every) {
+            if s.sampled_at
+                .is_none_or(|t| now.saturating_duration_since(t) + TICK_SLACK >= every)
+            {
                 s.sample(wants, now);
             }
         }
@@ -1687,7 +2575,11 @@ pub fn step_services(shared: &mut Shared, scene: &WidgetScene, outputs: &[Vec<&s
     }
     shared.music_was = audio_active;
     if should_listen(scene, outputs, shared.silenced) {
-        if shared.tap.is_none() && shared.tap_tried.is_none_or(|t| now.saturating_duration_since(t) >= SPECTRUM_RETRY) {
+        if shared.tap.is_none()
+            && shared
+                .tap_tried
+                .is_none_or(|t| now.saturating_duration_since(t) >= SPECTRUM_RETRY)
+        {
             shared.tap_tried = Some(now);
             shared.tap = mandara_services::spectrum::subscribe();
             shared.silent_since = None;
@@ -1695,7 +2587,9 @@ pub fn step_services(shared: &mut Shared, scene: &WidgetScene, outputs: &[Vec<&s
         if let Some(tap) = &shared.tap {
             if tap.is_active() {
                 shared.silent_since = None;
-            } else if now.saturating_duration_since(*shared.silent_since.get_or_insert(now)) >= silence_limit(scene) {
+            } else if now.saturating_duration_since(*shared.silent_since.get_or_insert(now))
+                >= silence_limit(scene)
+            {
                 // Freeze: the planes keep their last frame; capture stops until
                 // playback restarts or REPROBE_SILENCE elapses.
                 shared.tap = None;
@@ -1713,14 +2607,28 @@ pub fn step_services(shared: &mut Shared, scene: &WidgetScene, outputs: &[Vec<&s
 /// Repaints the live planes that are due on output `o`. Returns whether
 /// anything was painted (the caller commits).
 #[allow(clippy::too_many_arguments)]
-pub fn step_live(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>, scene: &WidgetScene, shared: &Shared, text: &mut TextPainter, now: DateTime<Local>, at: Instant) -> anyhow::Result<bool> {
+pub fn step_live(
+    host: &mut impl Planes,
+    ws: &mut OutWidgets,
+    o: &OutputCx<'_>,
+    scene: &WidgetScene,
+    shared: &Shared,
+    text: &mut TextPainter,
+    now: DateTime<Local>,
+    at: Instant,
+) -> anyhow::Result<bool> {
     if !o.names.iter().any(|n| scene.visible.iter().any(|v| v == n)) {
         return Ok(false);
     }
     let mut painted = false;
-    let bands = shared.tap.as_ref().filter(|t| t.is_active()).map(|t| t.bands());
+    let bands = shared
+        .tap
+        .as_ref()
+        .filter(|t| t.is_active())
+        .map(|t| t.bands());
     for (i, w) in scene.items.iter().enumerate().take(ranges::MAX_WIDGETS) {
-        let Some(st) = ws.states.get_mut(i) else { break;
+        let Some(st) = ws.states.get_mut(i) else {
+            break;
         };
         if st.id != w.id || st.live_rect.is_empty() || !shows(w, o) {
             continue;
@@ -1730,14 +2638,20 @@ pub fn step_live(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>, 
         let opacity = w.place.opacity();
         match &w.kind {
             WidgetKind::Visualizer(v) => {
-                let Some(bands) = bands.as_ref() else { continue;
+                let Some(bands) = bands.as_ref() else {
+                    continue;
                 };
                 let period = Duration::from_secs_f32(1.0 / v.fps() as f32);
-                if st.frame_at.is_some_and(|t| at.saturating_duration_since(t) + TICK_SLACK < period) || !host.frame_ready(o.id) {
+                if st
+                    .frame_at
+                    .is_some_and(|t| at.saturating_duration_since(t) + TICK_SLACK < period)
+                    || !host.frame_ready(o.id)
+                {
                     continue;
                 }
                 let Some(inks) = st.inks else { continue };
-                let Some((g, painter, k)) = st.vis.as_mut() else { continue;
+                let Some((g, painter, k)) = st.vis.as_mut() else {
+                    continue;
                 };
                 let style = style_for(w, o.fonts, inks, opacity, *k);
                 let g = *g;
@@ -1748,7 +2662,12 @@ pub fn step_live(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>, 
                     painted = true;
                 }
             }
-            WidgetKind::Clock(_) | WidgetKind::Monitor(_) | WidgetKind::Pomodoro(_) | WidgetKind::Pet(_) | WidgetKind::Bubbles(_) | WidgetKind::Media(_) => {
+            WidgetKind::Clock(_)
+            | WidgetKind::Monitor(_)
+            | WidgetKind::Pomodoro(_)
+            | WidgetKind::Pet(_)
+            | WidgetKind::Bubbles(_)
+            | WidgetKind::Media(_) => {
                 let k = live_tick_key(w, scene, shared, &now);
                 if st.live_key == Some(k) {
                     continue;
@@ -1757,7 +2676,8 @@ pub fn step_live(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>, 
                 if animation_fps(w, scene, &now).is_some() && !host.frame_ready(o.id) {
                     continue;
                 }
-                let Some(laid) = lay_out(w, o, scene, shared.sampler.as_ref(), &now, text) else { continue;
+                let Some(laid) = lay_out(w, o, scene, shared.sampler.as_ref(), &now, text) else {
+                    continue;
                 };
                 let Some(inks) = st.inks else { continue };
                 let style = style_for(w, o.fonts, inks, opacity, laid.k);
@@ -1775,8 +2695,18 @@ pub fn step_live(host: &mut impl Planes, ws: &mut OutWidgets, o: &OutputCx<'_>, 
 }
 
 /// When the widgets of an output next need the renderer.
-pub fn next_wake(ws: &OutWidgets, o_names: &[&str], scene: &WidgetScene, shared: &Shared, now: DateTime<Local>, at: Instant) -> Option<Duration> {
-    if !o_names.iter().any(|name|scene.visible.iter().any(|visible|visible == name)) {
+pub fn next_wake(
+    ws: &OutWidgets,
+    o_names: &[&str],
+    scene: &WidgetScene,
+    shared: &Shared,
+    now: DateTime<Local>,
+    at: Instant,
+) -> Option<Duration> {
+    if !o_names
+        .iter()
+        .any(|name| scene.visible.iter().any(|visible| visible == name))
+    {
         return None;
     }
     let mut wake: Option<Duration> = None;
@@ -1799,24 +2729,41 @@ pub fn next_wake(ws: &OutWidgets, o_names: &[&str], scene: &WidgetScene, shared:
             }
             WidgetKind::Weather(_) if w.enabled && visible => soon(until(MS_PER_MINUTE)),
             // Their times and the day count change with the minute.
-            WidgetKind::WorldClock(_) | WidgetKind::Countdown(_) | WidgetKind::Progress(_) | WidgetKind::Quote(_) | WidgetKind::Date(_) | WidgetKind::Sky(_) | WidgetKind::Prayer(_) | WidgetKind::Glance(_) => soon(until(MS_PER_MINUTE)),
-            WidgetKind::Pomodoro(_) if visible && scene.data.pomodoro.as_ref().is_some_and(|p| p.running) =>
+            WidgetKind::WorldClock(_)
+            | WidgetKind::Countdown(_)
+            | WidgetKind::Progress(_)
+            | WidgetKind::Quote(_)
+            | WidgetKind::Date(_)
+            | WidgetKind::Sky(_)
+            | WidgetKind::Prayer(_)
+            | WidgetKind::Glance(_) => soon(until(MS_PER_MINUTE)),
+            WidgetKind::Pomodoro(_)
+                if visible && scene.data.pomodoro.as_ref().is_some_and(|p| p.running) =>
             {
                 soon(until(MS_PER_SECOND))
             }
-            WidgetKind::Pet(_) | WidgetKind::Bubbles(_) | WidgetKind::Media(_) if visible && animation_fps(w, scene, &now).is_some() => {
+            WidgetKind::Pet(_) | WidgetKind::Bubbles(_) | WidgetKind::Media(_)
+                if visible && animation_fps(w, scene, &now).is_some() =>
+            {
                 let fps = i64::from(animation_fps(w, scene, &now).unwrap_or(1).max(1));
                 soon(until(MS_PER_SECOND / fps));
             }
-            WidgetKind::Media(_) if visible && scene.data.media.as_ref().is_some_and(|m| m.playing) =>
+            WidgetKind::Media(_)
+                if visible && scene.data.media.as_ref().is_some_and(|m| m.playing) =>
             {
                 soon(until(MS_PER_SECOND))
             }
             WidgetKind::Monitor(m) if visible => {
                 let every = Duration::from_secs(u64::from(m.interval_s()));
-                soon(shared.sampler.as_ref().and_then(|s| s.sampled_at).map_or(Duration::ZERO, |t| {
+                soon(
+                    shared
+                        .sampler
+                        .as_ref()
+                        .and_then(|s| s.sampled_at)
+                        .map_or(Duration::ZERO, |t| {
                             every.saturating_sub(at.saturating_duration_since(t))
-                        }));
+                        }),
+                );
             }
             WidgetKind::Visualizer(v) if visible && scene.active_audio() && !shared.silenced => {
                 if shared.tap.as_ref().is_some_and(|t| t.is_active()) {
@@ -1846,26 +2793,46 @@ pub fn next_wake(ws: &OutWidgets, o_names: &[&str], scene: &WidgetScene, shared:
 /// Paints `w` (static and live parts) over `canvas` (a full output at
 /// `o.physical`), as the live canvas would show it.
 #[allow(clippy::too_many_arguments)]
-pub fn compose(canvas: &mut tiny_skia::PixmapMut<'_>, w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, sampler: Option<&sysmon::Sampler>, text: &mut TextPainter, now: &DateTime<Local>, bands: &[f32]) {
-    let Some(laid) = lay_out(w, o, scene, sampler, now, text) else { return;
+pub fn compose(
+    canvas: &mut tiny_skia::PixmapMut<'_>,
+    w: &DesktopWidget,
+    o: &OutputCx<'_>,
+    scene: &WidgetScene,
+    sampler: Option<&sysmon::Sampler>,
+    text: &mut TextPainter,
+    now: &DateTime<Local>,
+    bands: &[f32],
+) {
+    let Some(laid) = lay_out(w, o, scene, sampler, now, text) else {
+        return;
     };
     compose_laid(canvas, w, o, scene, &laid, text, bands);
 }
 
 /// Paint a laid-out widget into its fitted preview canvas.
-fn compose_laid(canvas: &mut tiny_skia::PixmapMut<'_>, w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, laid: &Laid, text: &mut TextPainter,
+fn compose_laid(
+    canvas: &mut tiny_skia::PixmapMut<'_>,
+    w: &DesktopWidget,
+    o: &OutputCx<'_>,
+    scene: &WidgetScene,
+    laid: &Laid,
+    text: &mut TextPainter,
     bands: &[f32],
 ) {
     let output = o.output_rect();
     let opacity = w.place.opacity();
-    let (rect, live) = (laid.rect(false, o.scale120, output), laid.rect(true, o.scale120, output));
+    let (rect, live) = (
+        laid.rect(false, o.scale120, output),
+        laid.rect(true, o.scale120, output),
+    );
     let inks = inks_for(w, o, scene, rect.union(&live));
     let style = style_for(w, o.fonts, inks, opacity, laid.k);
     for (r, is_live) in [(rect, false), (live, true)] {
         if r.is_empty() {
             continue;
         }
-        let Some(mut pm) = Pixmap::new(r.w, r.h) else { continue;
+        let Some(mut pm) = Pixmap::new(r.w, r.h) else {
+            continue;
         };
         paint_preview(&mut pm, w, laid, text, is_live, r, &style, bands);
         crate::backdrop::paint::compose(canvas, &pm, r, 1.0);
@@ -1899,18 +2866,44 @@ fn paint_preview(
 /// `canvas`; returns the area the ones behind reach (the subject covers
 /// it). A wallpaper crossfade bakes the incoming desktop with this.
 #[allow(clippy::too_many_arguments)]
-pub fn compose_side(canvas: &mut tiny_skia::PixmapMut<'_>, o: &OutputCx<'_>, scene: &WidgetScene, shared: &Shared, text: &mut TextPainter, now: &DateTime<Local>, behind: bool) -> Rect {
-    let bands = shared.tap.as_ref().filter(|t| t.is_active()).map(|t| t.bands().to_vec());
+pub fn compose_side(
+    canvas: &mut tiny_skia::PixmapMut<'_>,
+    o: &OutputCx<'_>,
+    scene: &WidgetScene,
+    shared: &Shared,
+    text: &mut TextPainter,
+    now: &DateTime<Local>,
+    behind: bool,
+) -> Rect {
+    let bands = shared
+        .tap
+        .as_ref()
+        .filter(|t| t.is_active())
+        .map(|t| t.bands().to_vec());
     let mut reach = Rect::default();
-    for w in scene.items.iter().take(ranges::MAX_WIDGETS).filter(|w| shows(w, o)) {
-        let Some(area) = widget_rect(w, o, scene, text, now) else { continue;
+    for w in scene
+        .items
+        .iter()
+        .take(ranges::MAX_WIDGETS)
+        .filter(|w| shows(w, o))
+    {
+        let Some(area) = widget_rect(w, o, scene, text, now) else {
+            continue;
         };
         if behind_subject(w, o, &area) != behind {
             continue;
         }
         // A silent visualizer paints no frame on the live canvas either.
-        compose(canvas, w, o, scene, shared.sampler.as_ref(), text, now,
-            bands.as_deref().unwrap_or_default());
+        compose(
+            canvas,
+            w,
+            o,
+            scene,
+            shared.sampler.as_ref(),
+            text,
+            now,
+            bands.as_deref().unwrap_or_default(),
+        );
         if behind {
             reach = reach.union(&area);
         }
@@ -1919,10 +2912,19 @@ pub fn compose_side(canvas: &mut tiny_skia::PixmapMut<'_>, o: &OutputCx<'_>, sce
 }
 
 /// Where `w` draws on output `o` (physical px), for Studio's drag boxes.
-pub fn widget_rect(w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, text: &mut TextPainter, now: &DateTime<Local>) -> Option<Rect> {
+pub fn widget_rect(
+    w: &DesktopWidget,
+    o: &OutputCx<'_>,
+    scene: &WidgetScene,
+    text: &mut TextPainter,
+    now: &DateTime<Local>,
+) -> Option<Rect> {
     let output = o.output_rect();
     let laid = lay_out(w, o, scene, None, now, text)?;
-    Some(laid.rect(false, o.scale120, output).union(&laid.rect(true, o.scale120, output)))
+    Some(
+        laid.rect(false, o.scale120, output)
+            .union(&laid.rect(true, o.scale120, output)),
+    )
 }
 
 /// A widget's id and box as fractions of a preview frame `[x, y, w, h]`.
@@ -1941,17 +2943,39 @@ pub struct PreviewLayer {
 impl PreviewLayer {
     /// Where the picture goes when the widget is placed at `place` on a
     /// `frame` (frame px, top-left).
-    pub fn at(&self, place: &mandara_config::desktop_widgets::Placement, frame: (f32, f32)) -> (f32, f32) {
+    pub fn at(
+        &self,
+        place: &mandara_config::desktop_widgets::Placement,
+        frame: (f32, f32),
+    ) -> (f32, f32) {
         let (x, y) = place.origin(frame, (self.outer.2, self.outer.3));
-        (x + self.rect.x as f32 - self.outer.0, y + self.rect.y as f32 - self.outer.1)
+        (
+            x + self.rect.x as f32 - self.outer.0,
+            y + self.rect.y as f32 - self.outer.1,
+        )
     }
 }
 
 /// `w` alone on a transparent `size` frame, cropped to what it draws (see
 /// [`PreviewLayer`]). Studio and gallery tiles use example scene data.
-pub fn preview_layer(w: &DesktopWidget, size: (u32, u32), fonts: &FontNames, primary: Color, text: &mut TextPainter) -> Option<(image::RgbaImage, PreviewLayer)> {
+pub fn preview_layer(
+    w: &DesktopWidget,
+    size: (u32, u32),
+    fonts: &FontNames,
+    primary: Color,
+    text: &mut TextPainter,
+) -> Option<(image::RgbaImage, PreviewLayer)> {
     let scene = WidgetScene::preview(vec![w.clone()]);
-    live_layer(w, size, fonts, primary, &scene, None, text, &preview_bands())
+    live_layer(
+        w,
+        size,
+        fonts,
+        primary,
+        &scene,
+        None,
+        text,
+        &preview_bands(),
+    )
 }
 
 /// Like [`preview_layer`], but with a live [`WidgetScene`] and optional
@@ -1987,7 +3011,10 @@ pub fn live_layer(
     let opacity = w.place.opacity();
     let (union, outer, parts): (Rect, (f32, f32, f32, f32), Vec<(Rect, Pixmap)>) = {
         let laid = lay_out(w, &o, scene, sampler, &now, text)?;
-        let (rect, live) = (laid.rect(false, o.scale120, output), laid.rect(true, o.scale120, output));
+        let (rect, live) = (
+            laid.rect(false, o.scale120, output),
+            laid.rect(true, o.scale120, output),
+        );
         let inks = inks_for(w, &o, scene, rect.union(&live));
         let style = style_for(w, o.fonts, inks, opacity, laid.k);
         let mut parts = Vec::new();
@@ -2006,26 +3033,66 @@ pub fn live_layer(
     }
     let mut canvas = Pixmap::new(union.w, union.h)?;
     for (r, pm) in &parts {
-        crate::backdrop::paint::compose(&mut canvas.as_mut(), pm, Rect::new(r.x - union.x, r.y - union.y, r.w, r.h), 1.0);
+        crate::backdrop::paint::compose(
+            &mut canvas.as_mut(),
+            pm,
+            Rect::new(r.x - union.x, r.y - union.y, r.w, r.h),
+            1.0,
+        );
     }
     Some((straight(canvas)?, PreviewLayer { rect: union, outer }))
 }
 
 /// A widget preview (all of `items` on a transparent `size` frame, as
 /// straight RGBA) and each widget's box as fractions of the frame.
-pub fn preview(items: &[DesktopWidget], size: (u32, u32), fonts: &FontNames, primary: Color, text: &mut TextPainter) -> Option<(image::RgbaImage, Vec<WidgetBox>)> {
+pub fn preview(
+    items: &[DesktopWidget],
+    size: (u32, u32),
+    fonts: &FontNames,
+    primary: Color,
+    text: &mut TextPainter,
+) -> Option<(image::RgbaImage, Vec<WidgetBox>)> {
     let mut canvas = Pixmap::new(size.0.max(1), size.1.max(1))?;
     let names: [&str; 0] = [];
-    let o = OutputCx { id: 0, names: &names, logical: (size.0 as f32, size.1 as f32), physical: size, scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR, tone: None, primary, fonts, depth: false, subject: None, safe: Insets::default() };
+    let o = OutputCx {
+        id: 0,
+        names: &names,
+        logical: (size.0 as f32, size.1 as f32),
+        physical: size,
+        scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+        tone: None,
+        primary,
+        fonts,
+        depth: false,
+        subject: None,
+        safe: Insets::default(),
+    };
     let scene = WidgetScene::preview(items.to_vec());
     let now = Local::now();
     let bands = preview_bands();
     let mut boxes = Vec::new();
     let (fw, fh) = (size.0.max(1) as f32, size.1.max(1) as f32);
     for w in items {
-        compose(&mut canvas.as_mut(), w, &o, &scene, None, text, &now, &bands);
+        compose(
+            &mut canvas.as_mut(),
+            w,
+            &o,
+            &scene,
+            None,
+            text,
+            &now,
+            &bands,
+        );
         if let Some(r) = widget_rect(w, &o, &scene, text, &now) {
-            boxes.push((w.id.clone(), [r.x as f32 / fw, r.y as f32 / fh, r.w as f32 / fw, r.h as f32 / fh]));
+            boxes.push((
+                w.id.clone(),
+                [
+                    r.x as f32 / fw,
+                    r.y as f32 / fh,
+                    r.w as f32 / fw,
+                    r.h as f32 / fh,
+                ],
+            ));
         }
     }
     Some((straight(canvas)?, boxes))
@@ -2036,7 +3103,9 @@ pub fn render_image(mut rgba: image::RgbaImage) -> std::sync::Arc<gpui::RenderIm
     for px in rgba.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
-    std::sync::Arc::new(gpui::RenderImage::new(smallvec::smallvec![image::Frame::new(rgba)]))
+    std::sync::Arc::new(gpui::RenderImage::new(smallvec::smallvec![
+        image::Frame::new(rgba)
+    ]))
 }
 
 fn straight(canvas: Pixmap) -> Option<image::RgbaImage> {
@@ -2065,7 +3134,13 @@ pub fn preview_bands() -> [f32; mandara_services::spectrum::BANDS] {
 
 /// A thumbnail of `w` alone on a transparent `w × h` frame (Studio's
 /// gallery), as straight RGBA.
-pub fn thumbnail(w: &DesktopWidget, size: (u32, u32), fonts: &FontNames, primary: Color, text: &mut TextPainter) -> Option<image::RgbaImage> {
+pub fn thumbnail(
+    w: &DesktopWidget,
+    size: (u32, u32),
+    fonts: &FontNames,
+    primary: Color,
+    text: &mut TextPainter,
+) -> Option<image::RgbaImage> {
     let mut canvas = Pixmap::new(size.0.max(1), size.1.max(1))?;
     let mut sample = sysmon::Sampler::preview();
     if let WidgetKind::Monitor(m) = &w.kind {
@@ -2074,9 +3149,30 @@ pub fn thumbnail(w: &DesktopWidget, size: (u32, u32), fonts: &FontNames, primary
         sample.sample(wants, Instant::now());
     }
     let names: [&str; 0] = [];
-    let o = OutputCx { id: 0, names: &names, logical: (size.0 as f32, size.1 as f32), physical: size, scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR, tone: None, primary, fonts, depth: false, subject: None, safe: Insets::default() };
+    let o = OutputCx {
+        id: 0,
+        names: &names,
+        logical: (size.0 as f32, size.1 as f32),
+        physical: size,
+        scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+        tone: None,
+        primary,
+        fonts,
+        depth: false,
+        subject: None,
+        safe: Insets::default(),
+    };
     let scene = WidgetScene::preview(Vec::new());
-    compose(&mut canvas.as_mut(), w, &o, &scene, Some(&sample), text, &Local::now(), &preview_bands());
+    compose(
+        &mut canvas.as_mut(),
+        w,
+        &o,
+        &scene,
+        Some(&sample),
+        text,
+        &Local::now(),
+        &preview_bands(),
+    );
     straight(canvas)
 }
 
@@ -2086,73 +3182,184 @@ mod tests {
     use mandara_config::desktop_widgets::{MonitorWidget, Placement, PlaneVisualizer};
 
     fn scene(items: Vec<DesktopWidget>) -> WidgetScene {
-        WidgetScene { items, visible: vec!["DP-1".into()], music: true, ..Default::default() }
+        WidgetScene {
+            items,
+            visible: vec!["DP-1".into()],
+            music: true,
+            ..Default::default()
+        }
     }
 
     fn monitor_on(displays: &[&str]) -> DesktopWidget {
-        DesktopWidget { id: "monitor-1".into(), place: Placement { displays: displays.iter().map(|d| d.to_string()).collect(), ..Default::default() }, kind: WidgetKind::Monitor(MonitorWidget { interval_s: 3, ..Default::default() }), ..Default::default() }
+        DesktopWidget {
+            id: "monitor-1".into(),
+            place: Placement {
+                displays: displays.iter().map(|d| d.to_string()).collect(),
+                ..Default::default()
+            },
+            kind: WidgetKind::Monitor(MonitorWidget {
+                interval_s: 3,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn preview_pixels_keep_alpha_and_unpremultiply_each_color_channel() {
         let mut canvas = Pixmap::new(2, 1).unwrap();
-        canvas.data_mut().copy_from_slice(&[64, 32, 16, 128, 0, 0, 0, 0]);
-        assert_eq!(straight(canvas).unwrap().as_raw(), &[128, 64, 32, 128, 0, 0, 0, 0]);
+        canvas
+            .data_mut()
+            .copy_from_slice(&[64, 32, 16, 128, 0, 0, 0, 0]);
+        assert_eq!(
+            straight(canvas).unwrap().as_raw(),
+            &[128, 64, 32, 128, 0, 0, 0, 0]
+        );
     }
 
     #[test]
     fn covered_desktops_and_disabled_clocks_do_not_schedule_widget_timers() {
-        let mut scene = scene(vec![DesktopWidget::default(),DesktopWidget { kind:WidgetKind::Date(Default::default()),..Default::default() }]);
-        let widgets = OutWidgets::default();let shared = Shared::default();
-        let now = Local::now();let at = Instant::now();
-        assert!(next_wake(&widgets,&["DP-1"],&scene,&shared,now,at).is_some());
+        let mut scene = scene(vec![
+            DesktopWidget::default(),
+            DesktopWidget {
+                kind: WidgetKind::Date(Default::default()),
+                ..Default::default()
+            },
+        ]);
+        let widgets = OutWidgets::default();
+        let shared = Shared::default();
+        let now = Local::now();
+        let at = Instant::now();
+        assert!(next_wake(&widgets, &["DP-1"], &scene, &shared, now, at).is_some());
         scene.visible.clear();
-        assert!(next_wake(&widgets,&["DP-1"],&scene,&shared,now,at).is_none());
+        assert!(next_wake(&widgets, &["DP-1"], &scene, &shared, now, at).is_none());
         scene.visible.push("DP-1".into());
-        for widget in &mut scene.items { widget.enabled = false; }
-        assert!(next_wake(&widgets,&["DP-1"],&scene,&shared,now,at).is_none());
+        for widget in &mut scene.items {
+            widget.enabled = false;
+        }
+        assert!(next_wake(&widgets, &["DP-1"], &scene, &shared, now, at).is_none());
     }
 
     #[test]
     fn shared_calendar_and_unit_settings_invalidate_cached_widget_planes_immediately() {
         let fonts = FontNames::default();
         let names = ["DP-1"];
-        let output = OutputCx { id:1,names:&names,logical:(1920.0,1080.0),physical:(1920,1080),scale120:120,tone:None,primary:Color::hex("#0088ff"),fonts:&fonts,depth:false,subject:None,safe:Insets::default() };
-        let mut scene = scene(vec![DesktopWidget { id:"date".into(),kind:WidgetKind::Date(Default::default()),..Default::default() }]);
+        let output = OutputCx {
+            id: 1,
+            names: &names,
+            logical: (1920.0, 1080.0),
+            physical: (1920, 1080),
+            scale120: 120,
+            tone: None,
+            primary: Color::hex("#0088ff"),
+            fonts: &fonts,
+            depth: false,
+            subject: None,
+            safe: Insets::default(),
+        };
+        let mut scene = scene(vec![DesktopWidget {
+            id: "date".into(),
+            kind: WidgetKind::Date(Default::default()),
+            ..Default::default()
+        }]);
         let mut host = Recorder::default();
         let mut widgets = OutWidgets::default();
         let mut text = TextPainter::new();
         let shared = Shared::default();
         let now = Local::now();
-        step_static(&mut host,&mut widgets,&output,&scene,&shared,&mut text,now,0).unwrap();
+        step_static(
+            &mut host,
+            &mut widgets,
+            &output,
+            &scene,
+            &shared,
+            &mut text,
+            now,
+            0,
+        )
+        .unwrap();
         let first = host.paints;
-        step_static(&mut host,&mut widgets,&output,&scene,&shared,&mut text,now,0).unwrap();
-        assert_eq!(host.paints,first);
+        step_static(
+            &mut host,
+            &mut widgets,
+            &output,
+            &scene,
+            &shared,
+            &mut text,
+            now,
+            0,
+        )
+        .unwrap();
+        assert_eq!(host.paints, first);
         scene.week_start = 6;
-        step_static(&mut host,&mut widgets,&output,&scene,&shared,&mut text,now,0).unwrap();
+        step_static(
+            &mut host,
+            &mut widgets,
+            &output,
+            &scene,
+            &shared,
+            &mut text,
+            now,
+            0,
+        )
+        .unwrap();
         assert!(host.paints > first);
         let second = host.paints;
         scene.units = Units::Imperial;
-        step_static(&mut host,&mut widgets,&output,&scene,&shared,&mut text,now,0).unwrap();
+        step_static(
+            &mut host,
+            &mut widgets,
+            &output,
+            &scene,
+            &shared,
+            &mut text,
+            now,
+            0,
+        )
+        .unwrap();
         assert!(host.paints > second);
     }
 
     #[test]
     fn sampler_runs_only_with_a_visible_monitor() {
         let outs = vec![vec!["DP-1"], vec!["HDMI-A-1"]];
-        assert!(sampler_wanted(&scene(vec![]), &outs).is_none(), "no widget, no sampler");
-        let (wants, every) = sampler_wanted(&scene(vec![monitor_on(&[])]), &outs).expect("visible monitor");
+        assert!(
+            sampler_wanted(&scene(vec![]), &outs).is_none(),
+            "no widget, no sampler"
+        );
+        let (wants, every) =
+            sampler_wanted(&scene(vec![monitor_on(&[])]), &outs).expect("visible monitor");
         assert!(wants.cpu && wants.net && every == Duration::from_secs(3));
-        assert!(sampler_wanted(&scene(vec![monitor_on(&["HDMI-A-1"])]), &outs).is_none(), "its display is covered");
+        assert!(
+            sampler_wanted(&scene(vec![monitor_on(&["HDMI-A-1"])]), &outs).is_none(),
+            "its display is covered"
+        );
         let mut off = scene(vec![monitor_on(&[])]);
         off.visible.clear();
-        assert!(sampler_wanted(&off, &outs).is_none(), "fullscreen / locked: paused");
+        assert!(
+            sampler_wanted(&off, &outs).is_none(),
+            "fullscreen / locked: paused"
+        );
         // The renderer drops the sampler as soon as it is not wanted.
         let mut shared = Shared::default();
-        step_services(&mut shared, &scene(vec![monitor_on(&[])]), &outs, Instant::now());
+        step_services(
+            &mut shared,
+            &scene(vec![monitor_on(&[])]),
+            &outs,
+            Instant::now(),
+        );
         assert!(shared.sampler.as_ref().is_some_and(|s| s.samples == 1));
-        step_services(&mut shared, &scene(vec![monitor_on(&[])]), &outs, Instant::now());
-        assert_eq!(shared.sampler.as_ref().map(|s| s.samples), Some(1), "not due yet");
+        step_services(
+            &mut shared,
+            &scene(vec![monitor_on(&[])]),
+            &outs,
+            Instant::now(),
+        );
+        assert_eq!(
+            shared.sampler.as_ref().map(|s| s.samples),
+            Some(1),
+            "not due yet"
+        );
         step_services(&mut shared, &off, &outs, Instant::now());
         assert!(shared.sampler.is_none());
     }
@@ -2160,26 +3367,68 @@ mod tests {
     #[test]
     fn visualizer_listens_only_while_music_plays_and_stops_when_silent() {
         let outs = vec![vec!["DP-1"]];
-        let vis = DesktopWidget { kind: WidgetKind::Visualizer(PlaneVisualizer { silence_s: 2, ..Default::default() }), ..Default::default() };
+        let vis = DesktopWidget {
+            kind: WidgetKind::Visualizer(PlaneVisualizer {
+                silence_s: 2,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         let s = scene(vec![vis.clone()]);
         assert!(should_listen(&s, &outs, false));
         assert!(!should_listen(&s, &outs, true), "silenced");
-        assert!(!should_listen(&WidgetScene { music: false, ..s.clone() }, &outs, false), "paused player");
-        assert!(!should_listen(&WidgetScene { visible: vec![], ..s.clone() }, &outs, false), "desktop covered");
+        assert!(
+            !should_listen(
+                &WidgetScene {
+                    music: false,
+                    ..s.clone()
+                },
+                &outs,
+                false
+            ),
+            "paused player"
+        );
+        assert!(
+            !should_listen(
+                &WidgetScene {
+                    visible: vec![],
+                    ..s.clone()
+                },
+                &outs,
+                false
+            ),
+            "desktop covered"
+        );
         assert!(!should_listen(&scene(vec![]), &outs, false));
         assert_eq!(silence_limit(&s), Duration::from_secs(2));
         // Silence: with no sound server the tap never starts, and nothing
         // keeps listening once the music stops.
         let mut shared = Shared::default();
         let t0 = Instant::now();
-        step_services(&mut shared, &WidgetScene { music: false, ..s.clone() }, &outs, t0);
+        step_services(
+            &mut shared,
+            &WidgetScene {
+                music: false,
+                ..s.clone()
+            },
+            &outs,
+            t0,
+        );
         assert!(!shared.listening());
         // A silence stop holds until the music restarts.
         shared.silenced = true;
         shared.music_was = true;
         step_services(&mut shared, &s, &outs, t0);
         assert!(shared.silenced && !shared.listening());
-        step_services(&mut shared, &WidgetScene { music: false, ..s.clone() }, &outs, t0);
+        step_services(
+            &mut shared,
+            &WidgetScene {
+                music: false,
+                ..s.clone()
+            },
+            &outs,
+            t0,
+        );
         step_services(&mut shared, &s, &outs, t0);
         assert!(!shared.silenced, "music restarting lifts the stop");
     }
@@ -2187,18 +3436,38 @@ mod tests {
     #[test]
     fn visualizer_listens_for_non_mpris_game_audio_and_reprobes_after_silence() {
         let outs = vec![vec!["DP-1"]];
-        let vis = DesktopWidget { kind: WidgetKind::Visualizer(PlaneVisualizer { silence_s: 2, ..Default::default() }), ..Default::default() };
-        let game_only = WidgetScene { music: false, audio: true, ..scene(vec![vis]) };
+        let vis = DesktopWidget {
+            kind: WidgetKind::Visualizer(PlaneVisualizer {
+                silence_s: 2,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let game_only = WidgetScene {
+            music: false,
+            audio: true,
+            ..scene(vec![vis])
+        };
         assert!(should_listen(&game_only, &outs, false));
         let mut shared = Shared::default();
         let t0 = Instant::now();
         shared.silenced = true;
         shared.music_was = true;
         shared.reprobe_at = Some(t0 + REPROBE_SILENCE);
-        let wake = next_wake(&OutWidgets::default(), &["DP-1"], &game_only, &shared, Local::now(), t0);
+        let wake = next_wake(
+            &OutWidgets::default(),
+            &["DP-1"],
+            &game_only,
+            &shared,
+            Local::now(),
+            t0,
+        );
         assert_eq!(wake, Some(REPROBE_SILENCE));
         step_services(&mut shared, &game_only, &outs, t0 + REPROBE_SILENCE);
-        assert!(!shared.silenced, "reprobe wakes after silence when game stays open");
+        assert!(
+            !shared.silenced,
+            "reprobe wakes after silence when game stays open"
+        );
     }
 
     #[test]
@@ -2214,11 +3483,31 @@ mod tests {
     fn clock_strings_respect_hours_and_numerals() {
         use chrono::TimeZone as _;
         let now = Local.with_ymd_and_hms(2026, 8, 22, 0, 9, 5).unwrap();
-        let c = ClockWidget { face: ClockFace::Superscript, ..Default::default() };
+        let c = ClockWidget {
+            face: ClockFace::Superscript,
+            ..Default::default()
+        };
         let s = clock_strings(&now, &c, false, None, None, false, 0);
-        assert_eq!((s.hours.as_str(), s.minutes.as_str(), s.time.as_str()), ("12", "09", "12:09"));
+        assert_eq!(
+            (s.hours.as_str(), s.minutes.as_str(), s.time.as_str()),
+            ("12", "09", "12:09")
+        );
         assert_eq!(s.meridiem.as_deref(), Some("AM"));
-        let h24 = clock_strings(&now, &ClockWidget { locale: mandara_config::desktop_widgets::TextOptions { numerals: mandara_config::desktop_widgets::Numerals::EasternArabic, ..Default::default() }, ..c.clone() }, true, Some(&("sun", "23°".into())), None, false, 0);
+        let h24 = clock_strings(
+            &now,
+            &ClockWidget {
+                locale: mandara_config::desktop_widgets::TextOptions {
+                    numerals: mandara_config::desktop_widgets::Numerals::EasternArabic,
+                    ..Default::default()
+                },
+                ..c.clone()
+            },
+            true,
+            Some(&("sun", "23°".into())),
+            None,
+            false,
+            0,
+        );
         assert_eq!(h24.time, "٠٠:٠٩");
         assert!(h24.meridiem.is_none());
         assert_eq!(h24.weather.as_ref().map(|w| w.1.as_str()), Some("٢٣°"));
@@ -2229,7 +3518,10 @@ mod tests {
     fn byte_pairs_share_a_unit() {
         assert_eq!(pair_bytes(6_100_000_000, 31_200_000_000), "6.1 / 31.2 GB");
         let lines = monitor_lines(&MonitorWidget::default(), None, Units::Metric, false);
-        assert!(lines.iter().any(|l| l.label == "CPU" && l.value == "—"), "unknown until sampled");
+        assert!(
+            lines.iter().any(|l| l.label == "CPU" && l.value == "—"),
+            "unknown until sampled"
+        );
     }
 
     /// A settled sampler holding `gpus` and every other reading.
@@ -2253,7 +3545,12 @@ mod tests {
     }
 
     fn nvidia() -> sysmon::GpuReading {
-        sysmon::GpuReading { load: Some(0.42), vram: Some((3 << 30, 12 << 30)), temp: Some(61.0), power_w: Some(140.0) }
+        sysmon::GpuReading {
+            load: Some(0.42),
+            vram: Some((3 << 30, 12 << 30)),
+            temp: Some(61.0),
+            power_w: Some(140.0),
+        }
     }
 
     fn rows_of(lines: &[MonitorLine]) -> Vec<MonitorRow> {
@@ -2262,51 +3559,144 @@ mod tests {
 
     #[test]
     fn every_reading_on_shows_each_once_and_one_alone_shows_only_it() {
-        let all = MonitorWidget { rows: MonitorRow::ALL.to_vec(), ..MonitorWidget::default() };
+        let all = MonitorWidget {
+            rows: MonitorRow::ALL.to_vec(),
+            ..MonitorWidget::default()
+        };
         let s = sampled(vec![nvidia()]);
         let lines = monitor_lines(&all, Some(&s), Units::Metric, false);
-        assert_eq!(rows_of(&lines), MonitorRow::ALL, "one line per reading, in order");
+        assert_eq!(
+            rows_of(&lines),
+            MonitorRow::ALL,
+            "one line per reading, in order"
+        );
         let label = |r: MonitorRow| {
-            lines.iter().find(|l| l.row == Some(r)).map(|l| (l.label.as_str(), l.value.as_str()))
+            lines
+                .iter()
+                .find(|l| l.row == Some(r))
+                .map(|l| (l.label.as_str(), l.value.as_str()))
         };
         assert_eq!(label(MonitorRow::Gpu), Some(("GPU", "42%")));
         assert!(label(MonitorRow::Vram).is_some_and(|(_, v)| v.contains('/')));
         assert_eq!(label(MonitorRow::GpuPower), Some(("GPU power", "140 W")));
         assert!(label(MonitorRow::Swap).is_some_and(|(l, v)| l == "Swap" && v.contains('/')));
         for one in MonitorRow::ALL {
-            let w = MonitorWidget { rows: vec![one], ..MonitorWidget::default() };
-            assert_eq!(rows_of(&monitor_lines(&w, Some(&s), Units::Metric, false)), [one], "{one:?} alone");
+            let w = MonitorWidget {
+                rows: vec![one],
+                ..MonitorWidget::default()
+            };
+            assert_eq!(
+                rows_of(&monitor_lines(&w, Some(&s), Units::Metric, false)),
+                [one],
+                "{one:?} alone"
+            );
         }
         // Both lay out; every reading makes a taller column than one.
         let fonts = FontNames::default();
         let names = ["DP-1"];
-        let o = OutputCx { id: 1, names: &names, logical: (1920.0, 1080.0), physical: (1920, 1080), scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR, tone: None, primary: Color::oklch(0.6, 0.15, 200.0), fonts: &fonts, depth: false, subject: None, safe: Insets::default() };
+        let o = OutputCx {
+            id: 1,
+            names: &names,
+            logical: (1920.0, 1080.0),
+            physical: (1920, 1080),
+            scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+            tone: None,
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: &fonts,
+            depth: false,
+            subject: None,
+            safe: Insets::default(),
+        };
         let mut text = TextPainter::new();
         let now = Local::now();
         let height = |m: MonitorWidget, text: &mut TextPainter| {
-            let w = DesktopWidget { kind: WidgetKind::Monitor(m), ..Default::default() };
-            lay_out(&w, &o, &scene(vec![w.clone()]), Some(&s), &now, text).expect("laid out").comp.size.1
+            let w = DesktopWidget {
+                kind: WidgetKind::Monitor(m),
+                ..Default::default()
+            };
+            lay_out(&w, &o, &scene(vec![w.clone()]), Some(&s), &now, text)
+                .expect("laid out")
+                .comp
+                .size
+                .1
         };
         let tall = height(all.clone(), &mut text);
-        let short = height(MonitorWidget { rows: vec![MonitorRow::Vram], ..MonitorWidget::default() }, &mut text);
+        let short = height(
+            MonitorWidget {
+                rows: vec![MonitorRow::Vram],
+                ..MonitorWidget::default()
+            },
+            &mut text,
+        );
         assert!(tall > short * 4.0 && short > 0.0, "{tall} vs {short}");
-        for style in [MonitorStyle::Gauges, MonitorStyle::Meters, MonitorStyle::Bars, MonitorStyle::Thermals] {
-            assert!(height(MonitorWidget { style, ..all.clone() }, &mut text) > 0.0, "{style:?}");
+        for style in [
+            MonitorStyle::Gauges,
+            MonitorStyle::Meters,
+            MonitorStyle::Bars,
+            MonitorStyle::Thermals,
+        ] {
+            assert!(
+                height(
+                    MonitorWidget {
+                        style,
+                        ..all.clone()
+                    },
+                    &mut text
+                ) > 0.0,
+                "{style:?}"
+            );
         }
     }
 
     #[test]
     fn several_gpus_get_a_line_each_and_none_leaves_no_empty_row() {
-        let w = MonitorWidget { rows: vec![MonitorRow::Gpu, MonitorRow::Vram, MonitorRow::GpuTemp, MonitorRow::GpuPower], ..MonitorWidget::default() };
+        let w = MonitorWidget {
+            rows: vec![
+                MonitorRow::Gpu,
+                MonitorRow::Vram,
+                MonitorRow::GpuTemp,
+                MonitorRow::GpuPower,
+            ],
+            ..MonitorWidget::default()
+        };
         // An NVIDIA card and an APU that reports no power.
-        let apu = sysmon::GpuReading { load: Some(0.05), vram: Some((1 << 30, 2 << 30)), temp: Some(48.0), power_w: None };
-        let lines = monitor_lines(&w, Some(&sampled(vec![nvidia(), apu])), Units::Metric, false);
+        let apu = sysmon::GpuReading {
+            load: Some(0.05),
+            vram: Some((1 << 30, 2 << 30)),
+            temp: Some(48.0),
+            power_w: None,
+        };
+        let lines = monitor_lines(
+            &w,
+            Some(&sampled(vec![nvidia(), apu])),
+            Units::Metric,
+            false,
+        );
         let labels: Vec<&str> = lines.iter().map(|l| l.label.as_str()).collect();
-        assert_eq!(labels, ["GPU 1", "GPU 2", "VRAM 1", "VRAM 2", "GPU 1 temp", "GPU 2 temp", "GPU 1 power"]);
+        assert_eq!(
+            labels,
+            [
+                "GPU 1",
+                "GPU 2",
+                "VRAM 1",
+                "VRAM 2",
+                "GPU 1 temp",
+                "GPU 2 temp",
+                "GPU 1 power"
+            ]
+        );
         assert_eq!(lines[4].short.as_deref(), Some("GPU 1"));
         // No GPU: no GPU rows at all, not even a dash, once the GPUs were read.
-        let none = monitor_lines(&MonitorWidget::default(), Some(&sampled(vec![])), Units::Metric, false);
-        assert!(none.iter().all(|l| !l.row.is_some_and(MonitorRow::is_gpu)), "{none:?}");
+        let none = monitor_lines(
+            &MonitorWidget::default(),
+            Some(&sampled(vec![])),
+            Units::Metric,
+            false,
+        );
+        assert!(
+            none.iter().all(|l| !l.row.is_some_and(MonitorRow::is_gpu)),
+            "{none:?}"
+        );
         assert!(none.iter().any(|l| l.row == Some(MonitorRow::Cpu)));
         // Before the first GPU reading a dash holds the place.
         let mut early = sampled(vec![]);
@@ -2318,7 +3708,11 @@ mod tests {
         let one = sampled(vec![nvidia()]);
         let two = sampled(vec![nvidia(), apu]);
         assert_ne!(availability(&one.reading, 2), availability(&two.reading, 2));
-        assert_ne!(availability(&sampled(vec![apu]).reading, 2), availability(&one.reading, 2), "a reading missing changes the key");
+        assert_ne!(
+            availability(&sampled(vec![apu]).reading, 2),
+            availability(&one.reading, 2),
+            "a reading missing changes the key"
+        );
     }
 
     /// A compositor stand-in: which planes exist, which are mapped, the
@@ -2336,12 +3730,24 @@ mod tests {
     }
 
     impl Planes for Recorder {
-        fn paint(&mut self, _id: u32, index: usize, place: Place, _damage: Option<Rect>, keep: bool, _clear: bool, paint: impl FnOnce(&mut tiny_skia::PixmapMut<'_>)) -> anyhow::Result<bool> {
-            let Place::Rect(r) = place else { panic!("widgets paint plain rects") };
+        fn paint(
+            &mut self,
+            _id: u32,
+            index: usize,
+            place: Place,
+            _damage: Option<Rect>,
+            keep: bool,
+            _clear: bool,
+            paint: impl FnOnce(&mut tiny_skia::PixmapMut<'_>),
+        ) -> anyhow::Result<bool> {
+            let Place::Rect(r) = place else {
+                panic!("widgets paint plain rects")
+            };
             let mut pm = Pixmap::new(r.w.max(1), r.h.max(1)).expect("plane pixmap");
             paint(&mut pm.as_mut());
             self.exists.insert(index);
-            self.bytes.insert(index, u64::from(r.w.max(1)) * u64::from(r.h.max(1)) * 4);
+            self.bytes
+                .insert(index, u64::from(r.w.max(1)) * u64::from(r.h.max(1)) * 4);
             self.rects.insert(index, r);
             self.keeps.insert(index, keep);
             self.paints += 1;
@@ -2388,9 +3794,24 @@ mod tests {
         }
     }
 
-    fn shape(id: &str, shape: mandara_config::desktop_widgets::DecorShape, anchor: mandara_config::desktop_widgets::Anchor) -> DesktopWidget {
+    fn shape(
+        id: &str,
+        shape: mandara_config::desktop_widgets::DecorShape,
+        anchor: mandara_config::desktop_widgets::Anchor,
+    ) -> DesktopWidget {
         use mandara_config::desktop_widgets::Decoration;
-        DesktopWidget { id: id.into(), place: Placement { anchor, ..Default::default() }, kind: WidgetKind::Decoration(Decoration { shape, ..Default::default() }), ..Default::default() }
+        DesktopWidget {
+            id: id.into(),
+            place: Placement {
+                anchor,
+                ..Default::default()
+            },
+            kind: WidgetKind::Decoration(Decoration {
+                shape,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
     }
 
     /// Dragging a widget in edit mode slides its planes (no repaint per
@@ -2400,10 +3821,30 @@ mod tests {
         use mandara_config::desktop_widgets::{WeatherLayout, WeatherWidget};
         let fonts = FontNames::default();
         let names = ["DP-1"];
-        let output = OutputCx { id: 1, names: &names, logical: (1920.0, 1080.0), physical: (1920, 1080), scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR, tone: None, primary: Color::oklch(0.6, 0.15, 200.0), fonts: &fonts, depth: false, subject: None, safe: Insets::default() };
-        let widget = DesktopWidget { kind: WidgetKind::Weather(WeatherWidget { layout: WeatherLayout::Thermometer, ..Default::default() }), ..Default::default() };
+        let output = OutputCx {
+            id: 1,
+            names: &names,
+            logical: (1920.0, 1080.0),
+            physical: (1920, 1080),
+            scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+            tone: None,
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: &fonts,
+            depth: false,
+            subject: None,
+            safe: Insets::default(),
+        };
+        let widget = DesktopWidget {
+            kind: WidgetKind::Weather(WeatherWidget {
+                layout: WeatherLayout::Thermometer,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         let mut scene = scene(vec![widget]);
-        let before = DateTime::parse_from_rfc3339("2026-11-05T23:59:59Z").unwrap().with_timezone(&Local);
+        let before = DateTime::parse_from_rfc3339("2026-11-05T23:59:59Z")
+            .unwrap()
+            .with_timezone(&Local);
         let after = before + chrono::Duration::seconds(1);
         let mut forecast = texts::sample_forecast(before.with_timezone(&chrono::Utc).date_naive());
         forecast.timezone = Some("UTC".parse().unwrap());
@@ -2412,11 +3853,41 @@ mod tests {
         let mut host = Recorder::default();
         let mut widgets = OutWidgets::default();
         let shared = Shared::default();
-        step_static(&mut host, &mut widgets, &output, &scene, &shared, &mut text, before, 0).unwrap();
+        step_static(
+            &mut host,
+            &mut widgets,
+            &output,
+            &scene,
+            &shared,
+            &mut text,
+            before,
+            0,
+        )
+        .unwrap();
         let painted = host.paints;
-        step_static(&mut host, &mut widgets, &output, &scene, &shared, &mut text, before, 0).unwrap();
+        step_static(
+            &mut host,
+            &mut widgets,
+            &output,
+            &scene,
+            &shared,
+            &mut text,
+            before,
+            0,
+        )
+        .unwrap();
         assert_eq!(host.paints, painted);
-        step_static(&mut host, &mut widgets, &output, &scene, &shared, &mut text, after, 0).unwrap();
+        step_static(
+            &mut host,
+            &mut widgets,
+            &output,
+            &scene,
+            &shared,
+            &mut text,
+            after,
+            0,
+        )
+        .unwrap();
         assert!(host.paints > painted);
         let at = Instant::now();
         assert!(next_wake(&widgets, &names, &scene, &shared, before, at).is_some());
@@ -2432,7 +3903,19 @@ mod tests {
         use mandara_config::desktop_widgets::{Anchor, DecorShape};
         let fonts = FontNames::default();
         let names = ["DP-1"];
-        let o = OutputCx { id: 1, names: &names, logical: (1920.0, 1080.0), physical: (1920, 1080), scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR, tone: None, primary: Color::oklch(0.6, 0.15, 200.0), fonts: &fonts, depth: false, subject: None, safe: Insets::default() };
+        let o = OutputCx {
+            id: 1,
+            names: &names,
+            logical: (1920.0, 1080.0),
+            physical: (1920, 1080),
+            scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+            tone: None,
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: &fonts,
+            depth: false,
+            subject: None,
+            safe: Insets::default(),
+        };
         let mut text = TextPainter::new();
         let mut host = Recorder::default();
         let mut ws = OutWidgets::default();
@@ -2440,22 +3923,59 @@ mod tests {
         let now = Local::now();
         let mut disc = shape("decoration-1", DecorShape::Disc, Anchor::TopLeft);
         let (d0, _) = planes(0);
-        step_static(&mut host, &mut ws, &o, &scene(vec![disc.clone()]), &shared, &mut text, now, 0).expect("step");
+        step_static(
+            &mut host,
+            &mut ws,
+            &o,
+            &scene(vec![disc.clone()]),
+            &shared,
+            &mut text,
+            now,
+            0,
+        )
+        .expect("step");
         let (painted, first) = (host.paints, host.rects[&d0]);
         let mut dragging = scene(vec![]);
         dragging.moving = Some(disc.id.clone());
         for step in 1..=10 {
             disc.place.x = step as f32 * 0.01;
             dragging.items = vec![disc.clone()];
-            step_static(&mut host, &mut ws, &o, &dragging, &shared, &mut text, now, 0).expect("step");
+            step_static(
+                &mut host, &mut ws, &o, &dragging, &shared, &mut text, now, 0,
+            )
+            .expect("step");
         }
         assert_eq!(host.paints, painted, "no repaint while dragged");
-        assert_eq!(host.rects[&d0].x - first.x, (0.1_f32 * 1920.0).round() as i32, "the plane followed");
+        assert_eq!(
+            host.rects[&d0].x - first.x,
+            (0.1_f32 * 1920.0).round() as i32,
+            "the plane followed"
+        );
         assert_eq!(host.moves, 10);
         // Released: painted once at the exact place.
-        step_static(&mut host, &mut ws, &o, &scene(vec![disc.clone()]), &shared, &mut text, now, 0).expect("step");
+        step_static(
+            &mut host,
+            &mut ws,
+            &o,
+            &scene(vec![disc.clone()]),
+            &shared,
+            &mut text,
+            now,
+            0,
+        )
+        .expect("step");
         assert_eq!(host.paints, painted + 1);
-        step_static(&mut host, &mut ws, &o, &scene(vec![disc.clone()]), &shared, &mut text, now, 0).expect("step");
+        step_static(
+            &mut host,
+            &mut ws,
+            &o,
+            &scene(vec![disc.clone()]),
+            &shared,
+            &mut text,
+            now,
+            0,
+        )
+        .expect("step");
         assert_eq!(host.paints, painted + 1, "and left alone after that");
     }
 
@@ -2567,13 +4087,42 @@ mod tests {
         let mut text = TextPainter::new();
         let shared = Shared::default();
         let now = Local::now();
-        let clock = DesktopWidget { id: "clock-1".into(), kind: WidgetKind::Clock(Default::default()), ..Default::default() };
-        let profile = DesktopWidget { id: "profile-1".into(), kind: WidgetKind::Profile(Default::default()), ..Default::default() };
-        step_static(&mut host, &mut ws, &o, &scene(vec![clock, profile]), &shared, &mut text, now, 0).expect("step");
-        assert_eq!(ws.geometry().len(), 2, "both widgets get hit geometry without a tone");
+        let clock = DesktopWidget {
+            id: "clock-1".into(),
+            kind: WidgetKind::Clock(Default::default()),
+            ..Default::default()
+        };
+        let profile = DesktopWidget {
+            id: "profile-1".into(),
+            kind: WidgetKind::Profile(Default::default()),
+            ..Default::default()
+        };
+        step_static(
+            &mut host,
+            &mut ws,
+            &o,
+            &scene(vec![clock, profile]),
+            &shared,
+            &mut text,
+            now,
+            0,
+        )
+        .expect("step");
+        assert_eq!(
+            ws.geometry().len(),
+            2,
+            "both widgets get hit geometry without a tone"
+        );
         assert_eq!(host.mapped().len(), 2, "both static planes are mapped");
-        assert_eq!(ws.mapped_count(&host, 1), 2, "mapped_count follows attached planes, not only layout rects");
-        assert!(host.keeps.values().all(|k| *k), "static Widgets-tab planes keep their shm buffers (#268)");
+        assert_eq!(
+            ws.mapped_count(&host, 1),
+            2,
+            "mapped_count follows attached planes, not only layout rects"
+        );
+        assert!(
+            host.keeps.values().all(|k| *k),
+            "static Widgets-tab planes keep their shm buffers (#268)"
+        );
     }
 
     /// A Fetch widget with no machine readout used to vanish entirely
@@ -2601,10 +4150,18 @@ mod tests {
         let mut text = TextPainter::new();
         let shared = Shared::default();
         let now = Local::now();
-        let fetch = DesktopWidget { id: "fetch-1".into(), kind: WidgetKind::Fetch(Default::default()), ..Default::default() };
+        let fetch = DesktopWidget {
+            id: "fetch-1".into(),
+            kind: WidgetKind::Fetch(Default::default()),
+            ..Default::default()
+        };
         let mut s = scene(vec![fetch]);
         step_static(&mut host, &mut ws, &o, &s, &shared, &mut text, now, 0).expect("step");
-        assert_eq!(ws.geometry().len(), 1, "loading empty state still maps a plane");
+        assert_eq!(
+            ws.geometry().len(),
+            1,
+            "loading empty state still maps a plane"
+        );
         assert_eq!(host.mapped().len(), 1);
         assert_eq!(host.keeps.get(&host.mapped()[0]), Some(&true));
         s.data.fetch = Some(FetchInfo {
@@ -2627,7 +4184,19 @@ mod tests {
         use mandara_config::desktop_widgets::{Anchor, DecorShape, DesktopWidgetsConfig};
         let fonts = FontNames::default();
         let names = ["DP-1"];
-        let o = OutputCx { id: 1, names: &names, logical: (1920.0, 1080.0), physical: (1920, 1080), scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR, tone: None, primary: Color::oklch(0.6, 0.15, 200.0), fonts: &fonts, depth: false, subject: None, safe: Insets::default() };
+        let o = OutputCx {
+            id: 1,
+            names: &names,
+            logical: (1920.0, 1080.0),
+            physical: (1920, 1080),
+            scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+            tone: None,
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: &fonts,
+            depth: false,
+            subject: None,
+            safe: Insets::default(),
+        };
         let mut text = TextPainter::new();
         let mut host = Recorder::default();
         let mut ws = OutWidgets::default();
@@ -2641,7 +4210,11 @@ mod tests {
         };
         let disc = shape("decoration-1", DecorShape::Disc, Anchor::TopLeft);
         let stripes = shape("decoration-2", DecorShape::Stripes, Anchor::BottomRight);
-        let vis = DesktopWidget { id: "visualizer-1".into(), kind: WidgetKind::Visualizer(PlaneVisualizer::default()), ..Default::default() };
+        let vis = DesktopWidget {
+            id: "visualizer-1".into(),
+            kind: WidgetKind::Visualizer(PlaneVisualizer::default()),
+            ..Default::default()
+        };
         let (d0, _) = planes(0);
         let (d1, l1) = planes(1);
         let (_, l2) = planes(2);
@@ -2658,9 +4231,19 @@ mod tests {
         // Remove: the stripes go, the visualizer moves up one index.
         cfg.items = vec![disc.clone(), vis.clone()];
         step(&cfg, &mut host, &mut ws);
-        assert_eq!(host.mapped(), [d0], "the removed decoration's plane is gone");
-        assert!(!host.has_plane(1, d1) && !host.bytes.contains_key(&d1), "and holds no buffer");
-        assert!(!host.has_plane(1, l2), "nothing left at the visualizer's old index");
+        assert_eq!(
+            host.mapped(),
+            [d0],
+            "the removed decoration's plane is gone"
+        );
+        assert!(
+            !host.has_plane(1, d1) && !host.bytes.contains_key(&d1),
+            "and holds no buffer"
+        );
+        assert!(
+            !host.has_plane(1, l2),
+            "nothing left at the visualizer's old index"
+        );
 
         // Disable: switched off widgets leave the canvas too.
         cfg.items = vec![disc.clone(), stripes.clone()];
@@ -2685,26 +4268,53 @@ mod tests {
         cfg.items = vec![stripes.clone(), disc.clone()];
         step(&cfg, &mut host, &mut ws);
         assert_eq!(host.mapped(), [d0, d1]);
-        assert_eq!((host.rects[&d0], host.rects[&d1]), (stripes_rect, disc_rect), "planes repainted for their new owners");
+        assert_eq!(
+            (host.rects[&d0], host.rects[&d1]),
+            (stripes_rect, disc_rect),
+            "planes repainted for their new owners"
+        );
         assert!(!host.has_plane(1, l1));
 
         // Remove everything (a look with only the depth clock): no plane,
         // no buffer left.
         cfg.items.clear();
         step(&cfg, &mut host, &mut ws);
-        assert!(host.exists.is_empty() && host.bytes.values().sum::<u64>() == 0, "{:?}", host.exists);
+        assert!(
+            host.exists.is_empty() && host.bytes.values().sum::<u64>() == 0,
+            "{:?}",
+            host.exists
+        );
         assert!(ws.states.is_empty());
     }
     #[test]
     fn a_minute_only_clock_schedules_updates_only_on_an_unlocked_visible_desktop() {
-        let clock = DesktopWidget { kind: WidgetKind::Clock(Default::default()), ..Default::default() };
+        let clock = DesktopWidget {
+            kind: WidgetKind::Clock(Default::default()),
+            ..Default::default()
+        };
         let mut scene = scene(vec![clock]);
         let outputs = ["DP-1".to_string()];
-        let now = chrono::Local::now(); let at = Instant::now();
-        for (off, locked, visible, ticks) in [(false, false, true, true), (true, false, true, false), (false, true, true, false), (false, false, false, false)] {
+        let now = chrono::Local::now();
+        let at = Instant::now();
+        for (off, locked, visible, ticks) in [
+            (false, false, true, true),
+            (true, false, true, false),
+            (false, true, true, false),
+            (false, false, false, false),
+        ] {
             scene.set_visibility(&outputs, off, locked, |_| visible);
-            assert_eq!(next_wake(&OutWidgets::default(), &["DP-1"], &scene, &Shared::default(), now, at).is_some(), ticks);
+            assert_eq!(
+                next_wake(
+                    &OutWidgets::default(),
+                    &["DP-1"],
+                    &scene,
+                    &Shared::default(),
+                    now,
+                    at
+                )
+                .is_some(),
+                ticks
+            );
         }
     }
-
 }

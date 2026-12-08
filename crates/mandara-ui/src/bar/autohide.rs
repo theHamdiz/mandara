@@ -10,7 +10,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Task, div, px};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Task, div, px,
+};
 use mandara_config::desktop::AutoHideMode;
 use mandara_config::{BarPosition, ShellConfig};
 use mandara_core::{InputMaskRegistry, SpringConfig, SpringValue};
@@ -82,7 +85,8 @@ pub fn bar_on_monitor(cfg: &ShellConfig, monitor: &str) -> bool {
 /// for "never hide" and "hide for fullscreen" (fullscreen windows ignore
 /// zones anyway); never when it floats over windows.
 pub fn reserves_space(cfg: &ShellConfig, monitor: &str) -> bool {
-    bar_on_monitor(cfg, monitor) && matches!(mode(cfg), AutoHideMode::Never | AutoHideMode::Fullscreen)
+    bar_on_monitor(cfg, monitor)
+        && matches!(mode(cfg), AutoHideMode::Never | AutoHideMode::Fullscreen)
 }
 
 /// The auto-hide mode in effect: a side bar always stays (its reveal strip
@@ -94,13 +98,36 @@ pub fn mode(cfg: &ShellConfig) -> AutoHideMode {
 /// [`mode`] with the `bar hide` state given: a bar put away by command
 /// hides like "Always" (and frees its space) until shown again.
 pub fn mode_with(cfg: &ShellConfig, hidden: bool) -> AutoHideMode {
-    if cfg.bar.position.is_vertical() {
+    if cfg.bar().position.is_vertical() {
         AutoHideMode::Never
     } else if hidden {
         AutoHideMode::Always
     } else {
-        cfg.bar.auto_hide.mode
+        cfg.bar().auto_hide.mode
     }
+}
+
+/// The auto-hide mode in effect for `bar` (an extra bar's own settings): a
+/// side (vertical) bar always stays, and `bar hide` hides any bar like
+/// "Always".
+pub fn mode_for(bar: &mandara_config::BarConfig, hidden: bool) -> AutoHideMode {
+    if bar.position.is_vertical() {
+        AutoHideMode::Never
+    } else if hidden {
+        AutoHideMode::Always
+    } else {
+        bar.auto_hide.mode
+    }
+}
+
+/// Whether `bar` reserves its exclusive zone right now (ignoring the
+/// pointer): "never hide" and "hide for fullscreen" do, the others float
+/// over windows.
+pub fn reserves(bar: &mandara_config::BarConfig) -> bool {
+    matches!(
+        mode_for(bar, hidden_by_command()),
+        AutoHideMode::Never | AutoHideMode::Fullscreen
+    )
 }
 
 /// `(any window covers the workspace, a fullscreen window is shown)` on
@@ -109,7 +136,11 @@ pub fn coverage(hub: &Hub, monitor: &str) -> (bool, bool) {
     let navigation = hub.navigation.get(monitor);
     let mut covered = false;
     let mut fullscreen = false;
-    for c in hub.clients.iter().filter(|c| c.monitor == monitor && !c.minimized) {
+    for c in hub
+        .clients
+        .iter()
+        .filter(|c| c.monitor == monitor && !c.minimized)
+    {
         let visible = navigation.is_some_and(|n| n.contains_active(&c.tags));
         if !visible {
             continue;
@@ -147,25 +178,42 @@ pub struct AutoHide {
 impl AutoHide {
     /// Starts tracking window coverage for `monitor`; `get` reaches this
     /// state inside the host view.
-    pub fn new<V: 'static>(monitor: String, get: fn(&mut V) -> &mut AutoHide, cx: &mut Context<V>) -> Self {
+    pub fn new<V: 'static>(
+        monitor: String,
+        get: fn(&mut V) -> &mut AutoHide,
+        cx: &mut Context<V>,
+    ) -> Self {
         let hub = crate::hub::hub(cx);
         cx.observe(&hub, move |this: &mut V, hub, cx| {
             let (covered, fullscreen) = coverage(hub.read(cx), &monitor);
-            let active = hub.read(cx).navigation.get(&monitor).map(|n| n.active_ids().collect::<Vec<_>>());
+            let active = hub
+                .read(cx)
+                .navigation
+                .get(&monitor)
+                .map(|n| n.active_ids().collect::<Vec<_>>());
             let state = get(this);
             let mut changed = (covered, fullscreen) != (state.covered, state.fullscreen);
             state.covered = covered;
             state.fullscreen = fullscreen;
             if active != state.last_active {
-                if state.last_active.is_some() && crate::state::config(cx).read(cx).get().bar.auto_hide.reveal_on_workspace_switch {
-                    state.peek_until = Some(Instant::now() + WORKSPACE_PEEK);
-                    // Re-render once the peek is over.
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(WORKSPACE_PEEK).await;
-                        let _ = this.update(cx, |_, cx| cx.notify());
-                    })
-                    .detach();
-                    changed = true;
+                if state.last_active.is_some() {
+                    let cfg = crate::state::config(cx).read(cx).get();
+                    // Any bar on this config may opt into the peek — the
+                    // primary tracks the deadline so extras can copy it.
+                    let any = cfg
+                        .bars
+                        .in_order()
+                        .any(|(_, bar)| bar.auto_hide.reveal_on_workspace_switch);
+                    if any {
+                        state.peek_until = Some(Instant::now() + WORKSPACE_PEEK);
+                        // Re-render once the peek is over.
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(WORKSPACE_PEEK).await;
+                            let _ = this.update(cx, |_, cx| cx.notify());
+                        })
+                        .detach();
+                        changed = true;
+                    }
                 }
                 state.last_active = active;
             }
@@ -174,7 +222,15 @@ impl AutoHide {
             }
         })
         .detach();
-        Self { shown: SpringValue::new(1.0, REVEAL_SPRING), hovering: false, hide_task: None, peek_until: None, last_active: None, covered: false, fullscreen: false }
+        Self {
+            shown: SpringValue::new(1.0, REVEAL_SPRING),
+            hovering: false,
+            hide_task: None,
+            peek_until: None,
+            last_active: None,
+            covered: false,
+            fullscreen: false,
+        }
     }
 
     /// Sets the spring target for this frame.
@@ -182,12 +238,125 @@ impl AutoHide {
         let shown = if !bar_on_monitor(cfg, monitor) {
             false
         } else {
-            let peeking = self.peek_until.is_some_and(|t| Instant::now() < t);
-            keep_out || self.hovering || peeking || !wants_hidden(mode(cfg), self.covered, self.fullscreen)
+            // Only the primary bar's own setting reveals it; extras copy the
+            // shared deadline when they opt in.
+            let peeking = self.peek_until.is_some_and(|t| Instant::now() < t)
+                && cfg.bar().auto_hide.reveal_on_workspace_switch;
+            keep_out
+                || self.hovering
+                || peeking
+                || !wants_hidden(mode(cfg), self.covered, self.fullscreen)
         };
         self.shown.set_target(if shown { 1.0 } else { 0.0 });
-        if cfg.motion.reduced(mandara_core::spring::system_reduced_motion()) {
+        if cfg
+            .motion
+            .reduced(mandara_core::spring::system_reduced_motion())
+        {
             self.shown.snap_to_target();
+        }
+    }
+
+    /// An extra bar's auto-hide state: the same springs, without a hub
+    /// observer of its own (the shell copies the primary bar's coverage on
+    /// the same output every frame).
+    pub fn for_extra() -> Self {
+        Self {
+            shown: SpringValue::new(1.0, REVEAL_SPRING),
+            hovering: false,
+            hide_task: None,
+            peek_until: None,
+            last_active: None,
+            covered: false,
+            fullscreen: false,
+        }
+    }
+
+    /// The coverage last seen on this output.
+    pub fn coverage(&self) -> (bool, bool) {
+        (self.covered, self.fullscreen)
+    }
+
+    /// Copies the output's coverage (taken from the primary bar's state).
+    pub fn sync_coverage(&mut self, covered: bool, fullscreen: bool) {
+        self.covered = covered;
+        self.fullscreen = fullscreen;
+    }
+
+    /// The workspace-switch peek deadline, when one is armed.
+    pub fn peek_until(&self) -> Option<Instant> {
+        self.peek_until
+    }
+
+    /// Whether this bar itself should honour a workspace peek.
+    pub fn wants_workspace_peek(bar: &mandara_config::BarConfig) -> bool {
+        bar.auto_hide.reveal_on_workspace_switch
+    }
+
+    /// Sets the spring target for an extra bar from its own `[auto_hide]`.
+    pub fn update_extra(
+        &mut self,
+        cfg: &ShellConfig,
+        bar: &mandara_config::BarConfig,
+        keep_out: bool,
+    ) {
+        let mode = mode_for(bar, hidden_by_command());
+        // Honour a stored deadline only while this bar still opts in — an
+        // opt-out mid-peek must hide immediately, not wait out the old timer.
+        let peeking = self.peek_until.is_some_and(|t| Instant::now() < t)
+            && Self::wants_workspace_peek(bar);
+        let shown = keep_out
+            || self.hovering
+            || peeking
+            || !wants_hidden(mode, self.covered, self.fullscreen);
+        self.shown.set_target(if shown { 1.0 } else { 0.0 });
+        if cfg
+            .motion
+            .reduced(mandara_core::spring::system_reduced_motion())
+        {
+            self.shown.snap_to_target();
+        }
+    }
+
+    /// Arms a workspace-switch peek until `until` (shared with the primary).
+    pub fn set_peek_until(&mut self, until: Instant) {
+        self.peek_until = Some(until);
+    }
+
+    /// How far the bar is hidden (0 shown, 1 hidden).
+    pub fn hidden_fraction(&self) -> f32 {
+        1.0 - self.shown.value().clamp(0.0, 1.0)
+    }
+
+    /// Whether the pointer is on this bar (or its reveal strip).
+    pub fn hovering(&self) -> bool {
+        self.hovering
+    }
+
+    /// Sets the pointer state directly (an extra bar's layers schedule
+    /// their own hide timer).
+    pub fn set_hovering(&mut self, hovering: bool) {
+        self.hovering = hovering;
+    }
+
+    /// Vertical shift of a bar on `position` for a band `band_h` px tall.
+    pub fn shift_for(&self, position: BarPosition, band_h: f32) -> f32 {
+        let travel = (band_h + HIDE_OVERSHOOT_PX) * self.hidden_fraction();
+        if position == BarPosition::Bottom {
+            travel
+        } else {
+            -travel
+        }
+    }
+
+    /// How far a bar on `position` slides off its edge to hide: its depth
+    /// `depth` plus the overshoot, in screen px.
+    pub fn travel(&self, position: BarPosition, depth: f32) -> (f32, f32) {
+        let d = (depth + HIDE_OVERSHOOT_PX) * self.hidden_fraction();
+        match position {
+            BarPosition::Top => (0.0, -d),
+            BarPosition::Bottom => (0.0, d),
+            BarPosition::Left => (-d, 0.0),
+            BarPosition::Right => (d, 0.0),
         }
     }
 
@@ -197,9 +366,7 @@ impl AutoHide {
 
     /// Vertical shift of every bar piece for a band `band_h` px tall.
     pub fn shift(&self, cfg: &ShellConfig, band_h: f32) -> f32 {
-        let hidden = 1.0 - self.shown.value().clamp(0.0, 1.0);
-        let travel = (band_h + HIDE_OVERSHOOT_PX) * hidden;
-        if cfg.bar.position == BarPosition::Bottom { travel } else { -travel }
+        self.shift_for(cfg.bar().position, band_h)
     }
 
     /// The bar is (mostly) off-screen.
@@ -207,7 +374,13 @@ impl AutoHide {
         self.shown.value() < STRIP_BELOW
     }
 
-    fn set_hover<V: 'static>(&mut self, hovered: bool, delay: Duration, get: fn(&mut V) -> &mut AutoHide, cx: &mut Context<V>) {
+    fn set_hover<V: 'static>(
+        &mut self,
+        hovered: bool,
+        delay: Duration,
+        get: fn(&mut V) -> &mut AutoHide,
+        cx: &mut Context<V>,
+    ) {
         if hovered {
             self.hovering = true;
             self.hide_task = None;
@@ -241,18 +414,22 @@ impl AutoHide {
         if mode(cfg) == AutoHideMode::Never || !bar_on_monitor(cfg, monitor) {
             return None;
         }
-        let delay = Duration::from_millis(cfg.bar.auto_hide.delay_ms);
-        let bottom = cfg.bar.position == BarPosition::Bottom;
+        let delay = Duration::from_millis(cfg.bar().auto_hide.delay_ms);
+        let bottom = cfg.bar().position == BarPosition::Bottom;
         // Entering counts only on real pointer motion: GPUI keeps the last
         // pointer position after it left the surface, so a hover computed
         // from it when the strip / band appears would be stale (the bar
         // would reveal itself or never hide).
-        let left = move |this: &mut V, hovered: &bool, _: &mut gpui::Window, cx: &mut Context<V>| {
-            if !*hovered {
-                get(this).set_hover(false, delay, get, cx);
-            }
-        };
-        let moved = move |this: &mut V, _: &gpui::MouseMoveEvent, _: &mut gpui::Window, cx: &mut Context<V>| {
+        let left =
+            move |this: &mut V, hovered: &bool, _: &mut gpui::Window, cx: &mut Context<V>| {
+                if !*hovered {
+                    get(this).set_hover(false, delay, get, cx);
+                }
+            };
+        let moved = move |this: &mut V,
+                          _: &gpui::MouseMoveEvent,
+                          _: &mut gpui::Window,
+                          cx: &mut Context<V>| {
             if !get(this).hovering || get(this).hide_task.is_some() {
                 get(this).set_hover(true, delay, get, cx);
             }
@@ -296,17 +473,37 @@ mod tests {
 
     #[test]
     fn named_workspaces_count_for_coverage_and_the_switcher() {
-        use mandara_compositor::{ClientInfo, NavigationModel, UNNUMBERED_ID_BASE, WorkspaceStatus};
+        use mandara_compositor::{
+            ClientInfo, NavigationModel, UNNUMBERED_ID_BASE, WorkspaceStatus,
+        };
         let mut hub = Hub::default();
-        hub.navigation.insert("DP-1".into(), NavigationModel::Workspaces { workspaces: vec![WorkspaceStatus {
-            id: UNNUMBERED_ID_BASE, name: "web".into(), active: true, occupied: true, urgent: false, layout: String::new(),
-        }] });
-        hub.clients.push(ClientInfo { monitor: "DP-1".into(), tags: vec![UNNUMBERED_ID_BASE], fullscreen: true, ..Default::default() });
+        hub.navigation.insert(
+            "DP-1".into(),
+            NavigationModel::Workspaces {
+                workspaces: vec![WorkspaceStatus {
+                    id: UNNUMBERED_ID_BASE,
+                    name: "web".into(),
+                    active: true,
+                    occupied: true,
+                    urgent: false,
+                    layout: String::new(),
+                }],
+            },
+        );
+        hub.clients.push(ClientInfo {
+            monitor: "DP-1".into(),
+            tags: vec![UNNUMBERED_ID_BASE],
+            fullscreen: true,
+            ..Default::default()
+        });
         assert_eq!(coverage(&hub, "DP-1"), (true, true));
         assert!(crate::switcher::client_visible(&hub.clients[0], &hub));
         hub.clients[0].minimized = true;
         assert_eq!(coverage(&hub, "DP-1"), (false, false));
-        assert!(crate::switcher::client_visible(&hub.clients[0], &hub), "a minimized window remains reachable");
+        assert!(
+            crate::switcher::client_visible(&hub.clients[0], &hub),
+            "a minimized window remains reachable"
+        );
         hub.clients[0].minimized = false;
         hub.clients[0].tags = vec![UNNUMBERED_ID_BASE + 1];
         assert_eq!(coverage(&hub, "DP-1"), (false, false));
@@ -327,11 +524,31 @@ mod tests {
     }
 
     #[test]
+    fn each_bar_reserves_by_its_own_auto_hide() {
+        let mut bar = mandara_config::BarConfig::default();
+        bar.auto_hide.mode = AutoHideMode::Always;
+        assert!(!reserves(&bar), "an always-hidden bar floats over windows");
+        assert_eq!(mode_for(&bar, false), AutoHideMode::Always);
+        bar.auto_hide.mode = AutoHideMode::Fullscreen;
+        assert!(reserves(&bar));
+        // A side bar always stays, whatever it asks for.
+        bar.position = BarPosition::Left;
+        bar.auto_hide.mode = AutoHideMode::Always;
+        assert!(reserves(&bar) && mode_for(&bar, false) == AutoHideMode::Never);
+    }
+
+    #[test]
     fn modes_decide_visibility() {
         assert!(!wants_hidden(AutoHideMode::Never, true, true));
         assert!(wants_hidden(AutoHideMode::Always, false, false));
-        assert!(wants_hidden(AutoHideMode::Overlap, true, false) && !wants_hidden(AutoHideMode::Overlap, false, false));
-        assert!(wants_hidden(AutoHideMode::Fullscreen, true, true) && !wants_hidden(AutoHideMode::Fullscreen, true, false));
+        assert!(
+            wants_hidden(AutoHideMode::Overlap, true, false)
+                && !wants_hidden(AutoHideMode::Overlap, false, false)
+        );
+        assert!(
+            wants_hidden(AutoHideMode::Fullscreen, true, true)
+                && !wants_hidden(AutoHideMode::Fullscreen, true, false)
+        );
     }
 
     #[test]
@@ -339,26 +556,58 @@ mod tests {
         let mut cfg = ShellConfig::default();
         assert_eq!(mode_with(&cfg, true), AutoHideMode::Always);
         assert_eq!(mode_with(&cfg, false), AutoHideMode::Never);
-        cfg.bar.auto_hide.mode = AutoHideMode::Fullscreen;
-        assert_eq!(mode_with(&cfg, true), AutoHideMode::Always, "the command wins over the configured mode");
-        cfg.bar.position = BarPosition::Left;
-        assert_eq!(mode_with(&cfg, true), AutoHideMode::Never, "a side bar always stays");
+        cfg.bar_mut().auto_hide.mode = AutoHideMode::Fullscreen;
+        assert_eq!(
+            mode_with(&cfg, true),
+            AutoHideMode::Always,
+            "the command wins over the configured mode"
+        );
+        cfg.bar_mut().position = BarPosition::Left;
+        assert_eq!(
+            mode_with(&cfg, true),
+            AutoHideMode::Never,
+            "a side bar always stays"
+        );
+    }
+
+    #[test]
+    fn an_extra_bar_stops_peeking_when_it_opts_out() {
+        let mut state = AutoHide::for_extra();
+        state.set_peek_until(Instant::now() + Duration::from_secs(30));
+        let mut bar = mandara_config::BarConfig::default();
+        bar.auto_hide.mode = AutoHideMode::Always;
+        bar.auto_hide.reveal_on_workspace_switch = true;
+        let cfg = ShellConfig::default();
+        state.update_extra(&cfg, &bar, false);
+        assert!(
+            (state.shown.value() - 1.0).abs() < 0.01,
+            "opted-in peek keeps it shown"
+        );
+        bar.auto_hide.reveal_on_workspace_switch = false;
+        state.update_extra(&cfg, &bar, false);
+        assert!(
+            state.shown.target() < 0.5,
+            "opt-out hides immediately despite the stored deadline"
+        );
     }
 
     #[test]
     fn space_is_reserved_only_when_the_bar_stays() {
         let mut cfg = ShellConfig::default();
         assert!(reserves_space(&cfg, "DP-1"));
-        cfg.bar.auto_hide.mode = AutoHideMode::Fullscreen;
+        cfg.bar_mut().auto_hide.mode = AutoHideMode::Fullscreen;
         assert!(reserves_space(&cfg, "DP-1"));
-        cfg.bar.auto_hide.mode = AutoHideMode::Overlap;
+        cfg.bar_mut().auto_hide.mode = AutoHideMode::Overlap;
         assert!(!reserves_space(&cfg, "DP-1"));
-        cfg.bar.auto_hide.mode = AutoHideMode::Never;
-        cfg.bar.monitors = " eDP-1, HDMI-A-1".into();
+        cfg.bar_mut().auto_hide.mode = AutoHideMode::Never;
+        cfg.bar_mut().monitors = " eDP-1, HDMI-A-1".into();
         assert!(!reserves_space(&cfg, "DP-1") && reserves_space(&cfg, "eDP-1"));
         // The Displays page's assignment replaces the old list.
-        cfg.bar.monitors.clear();
-        cfg.displays.surfaces.bar = mandara_config::outputs::ScreenSet { show_on: mandara_config::outputs::ScreenChoice::Selected, outputs: vec!["DP-1".into()] };
+        cfg.bar_mut().monitors.clear();
+        cfg.displays.surfaces.bar = mandara_config::outputs::ScreenSet {
+            show_on: mandara_config::outputs::ScreenChoice::Selected,
+            outputs: vec!["DP-1".into()],
+        };
         assert!(reserves_space(&cfg, "DP-1") && !reserves_space(&cfg, "eDP-1"));
     }
 }

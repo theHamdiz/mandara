@@ -76,6 +76,17 @@ mandara msg bar layout hairline             # edge-frame|glass-pills|island|hair
 mandara msg bar style expressive            # expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar: a style preset's look (your items stay, fitted to it: a rail takes the workspaces off the bar, System monitor adds its meters); none puts back the plain bar and your items
 mandara msg bar hide                        # put the bar away and free its space until bar show (bar toggle flips it; not saved)
 mandara msg bar display resources sparkline # a plugin's bar item: its icon or a live chip (resources: rings|icon|numbers|sparkline|chart; notifications: icon|latest; network: icon|name|signal|both; bluetooth: icon|name|battery); no style shows the current one, no plugin lists all four
+mandara msg bars list                       # every bar: id, name, edge, on/off, item count; the first in order is the primary
+mandara msg bars add Status                 # an empty bar on the first free edge (name optional)
+mandara msg bars duplicate main             # copy a bar's settings and widgets into a new bar
+mandara msg bars remove bar-2               # remove a bar (the last one stays)
+mandara msg bars reorder bar-2 0            # move it (0 = primary, and nearest its edge)
+mandara msg bars position bar-2 bottom      # top|bottom|left|right for one bar
+mandara msg bars layout bar-2 hairline      # edge-frame|glass-pills|island|hairline|micro|notch
+mandara msg bars enable bar-2               # switch it on; bars disable keeps it without drawing it
+mandara msg bars name bar-2 Status          # rename it in Studio
+mandara msg bars style bar-2 segmented      # a style preset for one bar (none = plain); rail styles stay on the primary
+mandara msg bars primary main               # make it the bar global features and /bar settings use
 mandara msg side-bars on                    # the left and right side bars of plugin chips: on|off|toggle; side-bars status
 mandara msg side-bars join off              # one frame with the top bar, or floating apart: on|off|toggle
 mandara msg side-bar pin right off          # pinned (reserves space) or sliding away until the pointer touches the edge

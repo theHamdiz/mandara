@@ -7,8 +7,11 @@
 //! preset. Every edit writes the config, so the live shell follows
 //! instantly.
 
-use mandara_ui::bidi::Bidi as _;
-use gpui::{AnyElement, App, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px};
+use gpui::{
+    AnyElement, App, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, prelude::FluentBuilder as _, px,
+};
 use mandara_config::bar_styles::BarStyle;
 use mandara_config::side_bars::SideZone;
 use mandara_config::{BarLayout, BarPosition, ShellConfig};
@@ -16,6 +19,7 @@ use mandara_core::ToGpui;
 use mandara_i18n::{t, tk, tr};
 use mandara_plugins::PluginRegistry;
 use mandara_theme::{Color, MandaraPalette};
+use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
 
@@ -42,14 +46,28 @@ struct ChosenPreset {
 
 impl PresetSelection {
     fn remember(&mut self, index: usize, config: &ShellConfig) {
-        let bar = &config.bar;
-        self.chosen = Some(ChosenPreset { index, layout: bar.layout, position: bar.position, style: bar.style, items: [bar.left.clone(), bar.center.clone(), bar.right.clone()] });
+        let bar = &config.bar();
+        self.chosen = Some(ChosenPreset {
+            index,
+            layout: bar.layout,
+            position: bar.position,
+            style: bar.style,
+            items: [bar.left.clone(), bar.center.clone(), bar.right.clone()],
+        });
     }
 
     fn active(&mut self, config: &ShellConfig) -> Option<usize> {
-        let bar = &config.bar;
+        let bar = &config.bar();
         if let Some(chosen) = &self.chosen {
-            if chosen.layout == bar.layout && chosen.position == bar.position && chosen.style == bar.style && chosen.items.iter().zip([&bar.left, &bar.center, &bar.right]).all(|(saved, current)| saved == current) {
+            if chosen.layout == bar.layout
+                && chosen.position == bar.position
+                && chosen.style == bar.style
+                && chosen
+                    .items
+                    .iter()
+                    .zip([&bar.left, &bar.center, &bar.right])
+                    .all(|(saved, current)| saved == current)
+            {
                 return Some(chosen.index);
             }
             self.chosen = None;
@@ -59,7 +77,13 @@ impl PresetSelection {
                 Some(style) => bar.style == Some(style) && style.matches(config),
                 None => bar.style.is_none(),
             };
-            look && bar.layout == preset.layout && bar.position == preset.position && bar.center.iter().map(String::as_str).eq(preset.center.iter().copied())
+            look && bar.layout == preset.layout
+                && bar.position == preset.position
+                && bar
+                    .center
+                    .iter()
+                    .map(String::as_str)
+                    .eq(preset.center.iter().copied())
         })
     }
 }
@@ -82,9 +106,9 @@ pub enum Lane {
 impl Lane {
     pub(crate) fn list(self, c: &mut ShellConfig) -> Option<&mut Vec<String>> {
         match self {
-            Lane::Left => Some(&mut c.bar.left),
-            Lane::Center => Some(&mut c.bar.center),
-            Lane::Right => Some(&mut c.bar.right),
+            Lane::Left => Some(&mut c.bar_mut().left),
+            Lane::Center => Some(&mut c.bar_mut().center),
+            Lane::Right => Some(&mut c.bar_mut().right),
             Lane::Side(right, zone) => Some(c.side_bars.side_mut(right).zone_mut(zone)),
             Lane::Sidebar => c.sidebar.tabs.first_mut().map(|t| &mut t.cards),
             Lane::Tab(i) => c.sidebar.tabs.get_mut(i).map(|t| &mut t.cards),
@@ -105,8 +129,22 @@ pub struct DragChip {
 }
 
 impl DragChip {
-    pub fn new(id: String, from: Lane, label: SharedString, icon: &'static str, bg: Color, fg: Color) -> Self {
-        Self { id, from, label, icon, bg, fg }
+    pub fn new(
+        id: String,
+        from: Lane,
+        label: SharedString,
+        icon: &'static str,
+        bg: Color,
+        fg: Color,
+    ) -> Self {
+        Self {
+            id,
+            from,
+            label,
+            icon,
+            bg,
+            fg,
+        }
     }
 }
 
@@ -131,7 +169,9 @@ impl Render for DragChip {
 
 /// Moves `id` from `from` to `to` at `index` (None = end).
 pub(super) fn place(id: &str, from: Lane, to: Lane, index: Option<usize>, cx: &mut App) {
-    update_config(cx, |c| place_in(c, id, from, to, index));
+    update_config(cx, |c| {
+        with_selected_bar(c, |c| place_in(c, id, from, to, index))
+    });
 }
 
 /// [`place`] on a config: takes `id` out of `from` (out of every sidebar
@@ -159,7 +199,12 @@ pub(crate) fn place_in(c: &mut ShellConfig, id: &str, from: Lane, to: Lane, inde
     if let Some(list) = from.list(c) {
         list.retain(|x| x != id);
     }
-    if to == Lane::Tray && matches!(from, Lane::Left | Lane::Center | Lane::Right | Lane::Side(..)) {
+    if to == Lane::Tray
+        && matches!(
+            from,
+            Lane::Left | Lane::Center | Lane::Right | Lane::Side(..)
+        )
+    {
         mandara_config::bar_items::unmark_yours(c, id);
     }
     if matches!(to, Lane::Left | Lane::Center | Lane::Right | Lane::Side(..)) {
@@ -181,7 +226,16 @@ pub(crate) fn place_in(c: &mut ShellConfig, id: &str, from: Lane, to: Lane, inde
 }
 
 /// Built-ins without a bar item.
-const NO_BAR: &[&str] = &["main-menu", "compositor", "quick-settings", "wallhaven", "cursors", "icon-themes", "dock", "app-installer"];
+const NO_BAR: &[&str] = &[
+    "main-menu",
+    "compositor",
+    "quick-settings",
+    "wallhaven",
+    "cursors",
+    "icon-themes",
+    "dock",
+    "app-installer",
+];
 
 /// Desktop-only families and service plugins have no bar view. A missing
 /// default zone alone does not imply that: optional bar items use it too.
@@ -222,13 +276,38 @@ struct Preset {
 
 /// A style preset's card: its layout, edge and height (kept equal to the
 /// style's, see the tests) and the style's own items.
-const fn styled(name: &'static str, blurb: &'static str, style: BarStyle, layout: BarLayout, position: BarPosition, height: f32) -> Preset {
+const fn styled(
+    name: &'static str,
+    blurb: &'static str,
+    style: BarStyle,
+    layout: BarLayout,
+    position: BarPosition,
+    height: f32,
+) -> Preset {
     let [left, center, right] = style.zones();
-    Preset { name, blurb, layout, position, height, left, center, right, capsules: false, style: Some(style) }
+    Preset {
+        name,
+        blurb,
+        layout,
+        position,
+        height,
+        left,
+        center,
+        right,
+        capsules: false,
+        style: Some(style),
+    }
 }
 
 const PRESETS: &[Preset] = &[
-    styled(tk("System monitor"), tk("A dense status line along the bottom: stat blocks, live meters and rates in monospace"), BarStyle::SystemMonitor, BarLayout::MinimalEdge, BarPosition::Bottom, 30.0),
+    styled(
+        tk("System monitor"),
+        tk("A dense status line along the bottom: stat blocks, live meters and rates in monospace"),
+        BarStyle::SystemMonitor,
+        BarLayout::MinimalEdge,
+        BarPosition::Bottom,
+        30.0,
+    ),
     Preset {
         name: tk("Classic"),
         blurb: tk("Edge-to-edge frame, everything at hand"),
@@ -237,7 +316,17 @@ const PRESETS: &[Preset] = &[
         height: 30.0,
         left: &["launcher", "workspaces", "active-window"],
         center: &["clock", "media"],
-        right: &["weather", "resources", "clipboard", "screenshot", "network", "bluetooth", "audio", "notifications", "session"],
+        right: &[
+            "weather",
+            "resources",
+            "clipboard",
+            "screenshot",
+            "network",
+            "bluetooth",
+            "audio",
+            "notifications",
+            "session",
+        ],
         capsules: false,
         style: None,
     },
@@ -249,7 +338,15 @@ const PRESETS: &[Preset] = &[
         height: 30.0,
         left: &["launcher", "workspaces", "active-window"],
         center: &["clock", "media"],
-        right: &["weather", "tray", "network", "bluetooth", "audio", "notifications", "session"],
+        right: &[
+            "weather",
+            "tray",
+            "network",
+            "bluetooth",
+            "audio",
+            "notifications",
+            "session",
+        ],
         capsules: true,
         style: None,
     },
@@ -295,7 +392,9 @@ const PRESETS: &[Preset] = &[
         // the system's load with the clock on the right, each zone on a
         // capsule of its own.
         name: tk("Productive"),
-        blurb: tk("A work desk along the bottom: focus timer in the middle, tasks, notes and system load in zones of their own"),
+        blurb: tk(
+            "A work desk along the bottom: focus timer in the middle, tasks, notes and system load in zones of their own",
+        ),
         layout: BarLayout::MinimalEdge,
         position: BarPosition::Bottom,
         height: 34.0,
@@ -353,31 +452,140 @@ const PRESETS: &[Preset] = &[
         capsules: false,
         style: None,
     },
-    styled(tk("Expressive"), tk("Round buttons, tonal tiles and a scalloped rail inside a frame round the screen"), BarStyle::Expressive, BarLayout::MinimalEdge, BarPosition::Bottom, 52.0),
-    styled(tk("Tile dock"), tk("A floating island of large squircle tiles at the bottom"), BarStyle::TileDock, BarLayout::ContiguousIsland, BarPosition::Bottom, 56.0),
-    styled(tk("Rail"), tk("A wide rail of flower buttons and tiles inside a screen frame"), BarStyle::Rail, BarLayout::MinimalEdge, BarPosition::Left, 30.0),
-    styled(tk("Segmented"), tk("No bar, just rows of connected tiles under the top edge"), BarStyle::Segmented, BarLayout::FloatingPills, BarPosition::Top, 36.0),
-    styled(tk("Stanley Bridge"), tk("Three floating docks of squircle tiles spanning the bottom like a bridge's arches"), BarStyle::StanleyBridge, BarLayout::FloatingPills, BarPosition::Bottom, 48.0),
-    styled(tk("Pharos Beam"), tk("A lantern of scalloped accent buttons and tonal tiles hanging from the top edge"), BarStyle::PharosBeam, BarLayout::Notch, BarPosition::Top, 44.0),
-    styled(tk("Raml Tram"), tk("One line of flower stops running along the top and down the left edge"), BarStyle::RamlTram, BarLayout::MinimalEdge, BarPosition::Top, 38.0),
-    styled(tk("Taskbar"), tk("A full-width bottom taskbar: the launcher and your apps centred, a stacked clock on the right"), BarStyle::Taskbar, BarLayout::MinimalEdge, BarPosition::Bottom, 48.0),
+    styled(
+        tk("Expressive"),
+        tk("Round buttons, tonal tiles and a scalloped rail inside a frame round the screen"),
+        BarStyle::Expressive,
+        BarLayout::MinimalEdge,
+        BarPosition::Bottom,
+        52.0,
+    ),
+    styled(
+        tk("Tile dock"),
+        tk("A floating island of large squircle tiles at the bottom"),
+        BarStyle::TileDock,
+        BarLayout::ContiguousIsland,
+        BarPosition::Bottom,
+        56.0,
+    ),
+    styled(
+        tk("Rail"),
+        tk("A wide rail of flower buttons and tiles inside a screen frame"),
+        BarStyle::Rail,
+        BarLayout::MinimalEdge,
+        BarPosition::Left,
+        30.0,
+    ),
+    styled(
+        tk("Segmented"),
+        tk("No bar, just rows of connected tiles under the top edge"),
+        BarStyle::Segmented,
+        BarLayout::FloatingPills,
+        BarPosition::Top,
+        36.0,
+    ),
+    styled(
+        tk("Stanley Bridge"),
+        tk("Three floating docks of squircle tiles spanning the bottom like a bridge's arches"),
+        BarStyle::StanleyBridge,
+        BarLayout::FloatingPills,
+        BarPosition::Bottom,
+        48.0,
+    ),
+    styled(
+        tk("Pharos Beam"),
+        tk("A lantern of scalloped accent buttons and tonal tiles hanging from the top edge"),
+        BarStyle::PharosBeam,
+        BarLayout::Notch,
+        BarPosition::Top,
+        44.0,
+    ),
+    styled(
+        tk("Raml Tram"),
+        tk("One line of flower stops running along the top and down the left edge"),
+        BarStyle::RamlTram,
+        BarLayout::MinimalEdge,
+        BarPosition::Top,
+        38.0,
+    ),
+    styled(
+        tk("Taskbar"),
+        tk(
+            "A full-width bottom taskbar: the launcher and your apps centred, a stacked clock on the right",
+        ),
+        BarStyle::Taskbar,
+        BarLayout::MinimalEdge,
+        BarPosition::Bottom,
+        48.0,
+    ),
 ];
 
 /// The bar preset's name for a style (translation key), for notes that
 /// point to it.
 pub(super) fn preset_name(style: BarStyle) -> Option<&'static str> {
-    PRESETS.iter().find(|p| p.style == Some(style)).map(|p| p.name)
+    PRESETS
+        .iter()
+        .find(|p| p.style == Some(style))
+        .map(|p| p.name)
+}
+
+thread_local! {
+    /// The bar the Bars page has selected; designer edits address it
+    /// through the registry's `/bar/...` paths by moving it to the front
+    /// for the edit and putting it back afterwards.
+    static SELECTED_BAR: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn set_selected_bar(bar: Option<String>) {
+    SELECTED_BAR.with(|selected| *selected.borrow_mut() = bar);
+}
+
+pub(super) fn with_selected_bar(c: &mut ShellConfig, edit: impl FnOnce(&mut ShellConfig)) {
+    let order = c.bars.order.clone();
+    if let Some(id) = SELECTED_BAR.with(|selected| selected.borrow().clone()) {
+        c.bars.make_primary(&id);
+    }
+    edit(c);
+    c.bars.order = order;
 }
 
 fn apply_preset(p: &'static Preset, replace_items: bool, cx: &mut App) {
-    let known: Vec<String> = cx.global::<PluginRegistry>().manifests().map(|m| m.id.clone()).collect();
-    update_config(cx, |c| apply_preset_in(c, p, replace_items, &known));
+    // A style whose rail is a side bar belongs to the primary (the rail
+    // joins it); editing another bar leaves it alone.
+    if p.style.is_some_and(|style| style.rail().is_some()) {
+        let selected = SELECTED_BAR.with(|selected| selected.borrow().clone());
+        let primary = mandara_ui::state::config(cx)
+            .read(cx)
+            .get()
+            .bars
+            .primary_id()
+            .map(str::to_string);
+        if selected.as_deref() != primary.as_deref() && selected.is_some() {
+            return;
+        }
+    }
+    let known: Vec<String> = cx
+        .global::<PluginRegistry>()
+        .manifests()
+        .map(|m| m.id.clone())
+        .collect();
+    update_config(cx, |c| {
+        with_selected_bar(c, |c| apply_preset_in(c, p, replace_items, &known))
+    });
 }
 
 fn apply_preset_in(c: &mut ShellConfig, p: &Preset, replace_items: bool, known: &[String]) {
-    let pick = |ids: &[&str]| ids.iter().filter(|i| known.iter().any(|k| k == *i)).map(|s| s.to_string()).collect::<Vec<_>>();
+    let pick = |ids: &[&str]| {
+        ids.iter()
+            .filter(|i| known.iter().any(|k| k == *i))
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+    };
     // The items you added yourself, before anything moves: they stay.
-    let (mine, shown_before) = (mandara_config::bar_items::yours(c), mandara_config::bar_items::showing(c));
+    let (mine, shown_before) = (
+        mandara_config::bar_items::yours(c),
+        mandara_config::bar_items::showing(c),
+    );
     match p.style {
         // A style sets the layout, edge and height with its look (and,
         // keeping the items, fits them to itself).
@@ -386,21 +594,24 @@ fn apply_preset_in(c: &mut ShellConfig, p: &Preset, replace_items: bool, known: 
         None => {
             // The last style's look goes; this preset's bar comes.
             mandara_config::bar_styles::clear(c);
-            c.bar.layout = p.layout;
-            c.bar.position = p.position;
-            c.bar.height = p.height;
-            c.bar.capsules = p.capsules;
+            c.bar_mut().layout = p.layout;
+            c.bar_mut().position = p.position;
+            c.bar_mut().height = p.height;
+            c.bar_mut().capsules = p.capsules;
             // A capsule on every item hides the zone capsules, so a preset
             // built on zones turns them off.
             if p.capsules {
-                c.bar.item_capsules = false;
+                c.bar_mut().item_capsules = false;
             }
         }
     }
     if replace_items {
         // The preset's own items replace the last preset's (and, for a
         // style with a rail, the rail's groups); yours come back after.
-        let layout = mandara_config::bar_items::Layout { bar: [pick(p.left), pick(p.center), pick(p.right)], rail: p.style.and_then(BarStyle::rail).map(|r| r.map(pick)) };
+        let layout = mandara_config::bar_items::Layout {
+            bar: [pick(p.left), pick(p.center), pick(p.right)],
+            rail: p.style.and_then(BarStyle::rail).map(|r| r.map(pick)),
+        };
         let placed = mandara_config::bar_items::lay_out(c, &layout, shown_before, &mine);
         match p.style {
             Some(style) => style.switch_on_placed(c, &placed),
@@ -418,7 +629,7 @@ fn apply_preset_in(c: &mut ShellConfig, p: &Preset, replace_items: bool, known: 
     // The notch look: a soft shadow under its grouped capsules (a style
     // brings its own look).
     if p.layout == BarLayout::Notch && p.style.is_none() {
-        c.bar.shadow = true;
+        c.bar_mut().shadow = true;
     }
 }
 
@@ -429,7 +640,16 @@ fn side_style_row(cfg: &ShellConfig, right: bool, p: &MandaraPalette) -> AnyElem
     let current = cfg.side_bars.side(right).style;
     let side = if right { "right" } else { "left" };
     let chip = |style: Option<BarStyle>, label: &'static str| {
-        super::compositor_page::chip(SharedString::from(format!("side-style-{side}-{}", style.map_or("shared", BarStyle::id))), tr(label), current == style, p).on_click(move |_, _, cx| {
+        super::compositor_page::chip(
+            SharedString::from(format!(
+                "side-style-{side}-{}",
+                style.map_or("shared", BarStyle::id)
+            )),
+            tr(label),
+            current == style,
+            p,
+        )
+        .on_click(move |_, _, cx| {
             update_config(cx, |c| match style {
                 Some(style) => style.apply_to_side(c, right),
                 None => mandara_config::bar_styles::clear_side(c, right),
@@ -441,20 +661,44 @@ fn side_style_row(cfg: &ShellConfig, right: bool, p: &MandaraPalette) -> AnyElem
         .flex_wrap()
         .items_center()
         .gap(px(SPACE_6_PX))
-        .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(t("Style")))
+        .child(
+            div()
+                .text_size(px(TEXT_11_5_PX))
+                .text_color(p.on_surface_variant.hsla())
+                .child(t("Style")),
+        )
         .child(chip(None, tk("Shared")))
-        .children(BarStyle::SIDE.into_iter().zip(SIDE_STYLE_NAMES).map(|(style, name)| chip(Some(style), name)))
+        .children(
+            BarStyle::SIDE
+                .into_iter()
+                .zip(SIDE_STYLE_NAMES)
+                .map(|(style, name)| chip(Some(style), name)),
+        )
         .into_any_element()
 }
 
 /// The style chips' names, in [`BarStyle::SIDE`] order.
-const SIDE_STYLE_NAMES: [&str; 4] = [tk("Expressive"), tk("Tile dock"), tk("Rail"), tk("Segmented")];
+const SIDE_STYLE_NAMES: [&str; 4] = [
+    tk("Expressive"),
+    tk("Tile dock"),
+    tk("Rail"),
+    tk("Segmented"),
+];
 
 impl StudioView {
     /// One item of a zone: grip, artwork, name, "off" while the plugin is
     /// off, and × to take it off. Drag to reorder or move it (dropping on
     /// an item inserts before it); click for the plugin menu.
-    fn zone_item(&self, id: &str, lane: Lane, index: usize, len: usize, scale: f32, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    fn zone_item(
+        &self,
+        id: &str,
+        lane: Lane,
+        index: usize,
+        len: usize,
+        scale: f32,
+        p: &MandaraPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let registry = cx.global::<PluginRegistry>();
         let enabled = {
             let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
@@ -463,11 +707,26 @@ impl StudioView {
         let manifest = registry.manifest(id);
         let name = manifest.map_or_else(|| id.to_string(), |m| m.display_name());
         let ic = plugin_icon(id);
-        let drag = DragChip { id: id.to_string(), from: lane, label: name.clone().into(), icon: ic, bg: p.primary, fg: p.on_primary };
-        let (id_rm, id_drop, id_menu, name_menu) = (id.to_string(), id.to_string(), id.to_string(), name.clone());
+        let drag = DragChip {
+            id: id.to_string(),
+            from: lane,
+            label: name.clone().into(),
+            icon: ic,
+            bg: p.primary,
+            fg: p.on_primary,
+        };
+        let (id_rm, id_drop, id_menu, name_menu) =
+            (id.to_string(), id.to_string(), id.to_string(), name.clone());
         let tile = match manifest {
             Some(m) => plugin_tile(m, ZONE_TILE_PX, enabled, scale, p),
-            None => div().size(px(ZONE_TILE_PX)).flex_none().row().items_center().justify_center().child(icon(ic, ICON_13_PX, p.on_surface_variant)).into_any_element(),
+            None => div()
+                .size(px(ZONE_TILE_PX))
+                .flex_none()
+                .row()
+                .items_center()
+                .justify_center()
+                .child(icon(ic, ICON_13_PX, p.on_surface_variant))
+                .into_any_element(),
         };
         div()
             .id(SharedString::from(format!("zone-{lane:?}-{id}")))
@@ -485,12 +744,41 @@ impl StudioView {
             .bg(p.surface_base.hsla())
             .border_1()
             .border_color(p.on_surface.with_alpha(ALPHA_8).hsla())
-            .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
+            .shadow(mandara_core::glass_rim(
+                p.specular_rim_light,
+                p.specular_rim_shadow,
+            ))
             .hover(|s| s.border_color(p.primary.with_alpha(ALPHA_60).hsla()))
-            .child(div().flex_none().opacity(ALPHA_50).group_hover("zone-item", |s| s.opacity(1.0)).child(icon("grid", ICON_11_PX, p.on_surface_variant)))
+            .child(
+                div()
+                    .flex_none()
+                    .opacity(ALPHA_50)
+                    .group_hover("zone-item", |s| s.opacity(1.0))
+                    .child(icon("grid", ICON_11_PX, p.on_surface_variant)),
+            )
             .child(tile)
-            .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(TEXT_12_5_PX)).font_weight(FontWeight::MEDIUM).when(!enabled, |el| el.text_color(p.on_surface_variant.hsla())).child(name))
-            .when(!enabled, |el| el.child(div().flex_none().px(px(SPACE_5_PX)).rounded(px(RADIUS_5_PX)).bg(p.on_surface.with_alpha(ALPHA_8).hsla()).text_size(px(TEXT_10_PX)).text_color(p.on_surface_variant.hsla()).child(t("Off"))))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(TEXT_12_5_PX))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(!enabled, |el| el.text_color(p.on_surface_variant.hsla()))
+                    .child(name),
+            )
+            .when(!enabled, |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .px(px(SPACE_5_PX))
+                        .rounded(px(RADIUS_5_PX))
+                        .bg(p.on_surface.with_alpha(ALPHA_8).hsla())
+                        .text_size(px(TEXT_10_PX))
+                        .text_color(p.on_surface_variant.hsla())
+                        .child(t("Off")),
+                )
+            })
             .child(
                 div()
                     .id(SharedString::from(format!("zone-rm-{lane:?}-{id}")))
@@ -512,12 +800,27 @@ impl StudioView {
             )
             // The plugin menu belongs to the bar's designer (a sidebar tab's
             // items keep drag and ×).
-            .when(matches!(lane, Lane::Left | Lane::Center | Lane::Right | Lane::Side(..)), |el| {
-                el.on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
-                    let at = e.position();
-                    this.open_plugin_menu(Menu { id: id_menu.clone(), name: name_menu.clone(), from: lane, kind: MenuFor::Zone { index, len }, at: (f32::from(at.x), f32::from(at.y)) }, cx);
-                }))
-            })
+            .when(
+                matches!(
+                    lane,
+                    Lane::Left | Lane::Center | Lane::Right | Lane::Side(..)
+                ),
+                |el| {
+                    el.on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                        let at = e.position();
+                        this.open_plugin_menu(
+                            Menu {
+                                id: id_menu.clone(),
+                                name: name_menu.clone(),
+                                from: lane,
+                                kind: MenuFor::Zone { index, len },
+                                at: (f32::from(at.x), f32::from(at.y)),
+                            },
+                            cx,
+                        );
+                    }))
+                },
+            )
             .on_drag(drag, |chip, _, _, cx| cx.new(|_| chip.clone()))
             // Dropping on an item inserts before it.
             .drag_over::<DragChip>(move |s, _, _, _| s.border_color(gpui::rgb(0x6aa0ff)).border_2())
@@ -532,14 +835,31 @@ impl StudioView {
     /// A zone (a bar zone, a side bar group, a sidebar tab): its title and
     /// count, then its items stacked top to bottom in order. Dropping on
     /// the zone's free space appends.
-    pub(super) fn lane(&self, lane: Lane, title: &'static str, ids: &[String], tall: bool, scale: f32, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn lane(
+        &self,
+        lane: Lane,
+        title: &'static str,
+        ids: &[String],
+        tall: bool,
+        scale: f32,
+        p: &MandaraPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let len = ids.len();
-        let items: Vec<AnyElement> = ids.iter().enumerate().map(|(i, id)| self.zone_item(id, lane, i, len, scale, p, cx)).collect();
+        let items: Vec<AnyElement> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| self.zone_item(id, lane, i, len, scale, p, cx))
+            .collect();
         div()
             .id(SharedString::from(format!("lane-{lane:?}")))
             .flex_1()
             .min_w(px(0.0))
-            .min_h(px(if tall { LANE_MIN_H_TALL_PX } else { LANE_MIN_H_PX }))
+            .min_h(px(if tall {
+                LANE_MIN_H_TALL_PX
+            } else {
+                LANE_MIN_H_PX
+            }))
             .p(px(SPACE_8_PX))
             .pb(px(SPACE_12_PX))
             .rounded(px(RADIUS_16_PX))
@@ -549,7 +869,10 @@ impl StudioView {
             .row()
             .flex_col()
             .gap(px(SPACE_4_PX))
-            .drag_over::<DragChip>(|s, _, _, _| s.bg(gpui::rgba(0x6aa0ff22)).border_color(gpui::rgba(0x6aa0ffaa)))
+            .drag_over::<DragChip>(|s, _, _, _| {
+                s.bg(gpui::rgba(0x6aa0ff22))
+                    .border_color(gpui::rgba(0x6aa0ffaa))
+            })
             .on_drop(move |chip: &DragChip, _, cx| place(&chip.id, chip.from, lane, None, cx))
             .child(
                 div()
@@ -562,7 +885,13 @@ impl StudioView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.on_surface_variant.with_alpha(ALPHA_80).hsla())
                     .child(div().min_w(px(0.0)).truncate().child(tr(title)))
-                    .child(div().flex_none().text_color(p.on_surface_variant.with_alpha(ALPHA_55).hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(len.to_string())),
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(p.on_surface_variant.with_alpha(ALPHA_55).hsla())
+                            .font_features(mandara_ui::fonts::tabular_nums())
+                            .child(len.to_string()),
+                    ),
             )
             .children(items)
             .when(len == 0, |el| {
@@ -586,30 +915,91 @@ impl StudioView {
 
     /// The side bars' layout designer (Studio → Bars → Sidebars): a column
     /// of groups for each side bar that shows.
-    pub(super) fn side_bars_designer(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn side_bars_designer(
+        &mut self,
+        cfg: &ShellConfig,
+        p: &MandaraPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (show_left, show_right) = (cfg.side_bar_on(false), cfg.side_bar_on(true));
-        if !show_left && !show_right { return div().into_any_element(); }
+        if !show_left && !show_right {
+            return div().into_any_element();
+        }
         let scale = window.scale_factor();
         let mut side = |right: bool, title: &'static str| {
             let settings = cfg.side_bars.side(right);
-            div().flex_1().min_w(px(0.0)).row().flex_col().gap(px(SPACE_6_PX))
-                .child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.primary.hsla()).child(tr(title)))
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .row()
+                .flex_col()
+                .gap(px(SPACE_6_PX))
+                .child(
+                    div()
+                        .text_size(px(TEXT_12_PX))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.primary.hsla())
+                        .child(tr(title)),
+                )
                 .child(side_style_row(cfg, right, p))
-                .child(self.lane(Lane::Side(right, SideZone::Top), tk("Top"), &settings.top, false, scale, p, cx))
-                .child(self.lane(Lane::Side(right, SideZone::Middle), tk("Middle"), &settings.middle, false, scale, p, cx))
-                .child(self.lane(Lane::Side(right, SideZone::Bottom), tk("Bottom"), &settings.bottom, false, scale, p, cx))
+                .child(self.lane(
+                    Lane::Side(right, SideZone::Top),
+                    tk("Top"),
+                    &settings.top,
+                    false,
+                    scale,
+                    p,
+                    cx,
+                ))
+                .child(self.lane(
+                    Lane::Side(right, SideZone::Middle),
+                    tk("Middle"),
+                    &settings.middle,
+                    false,
+                    scale,
+                    p,
+                    cx,
+                ))
+                .child(self.lane(
+                    Lane::Side(right, SideZone::Bottom),
+                    tk("Bottom"),
+                    &settings.bottom,
+                    false,
+                    scale,
+                    p,
+                    cx,
+                ))
         };
         let left = show_left.then(|| side(false, tk("Left side bar")));
         let right = show_right.then(|| side(true, tk("Right side bar")));
-        let lanes = div().ltr_row().when(self.stack_rows, |el| el.flex_col()).gap(px(SPACE_12_PX)).children(left).children(right);
+        let lanes = div()
+            .ltr_row()
+            .when(self.stack_rows, |el| el.flex_col())
+            .gap(px(SPACE_12_PX))
+            .children(left)
+            .children(right);
         let pool = self.plugin_pool(cfg, p, window, cx);
         let menu = self.plugin_menu(cfg, p, window, cx);
-        div().row().flex_col().gap(px(SPACE_12_PX)).child(lanes).child(pool).children(menu).into_any_element()
+        div()
+            .row()
+            .flex_col()
+            .gap(px(SPACE_12_PX))
+            .child(lanes)
+            .child(pool)
+            .children(menu)
+            .into_any_element()
     }
 
-    pub(super) fn bar_designer(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn bar_designer(
+        &mut self,
+        cfg: &ShellConfig,
+        p: &MandaraPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let scale = window.scale_factor();
-        let vertical = cfg.bar.position.is_vertical();
+        let vertical = cfg.bar().position.is_vertical();
         let replace_items = self.designer.replace_items;
         let selected = self.designer.preset_selection.active(cfg);
 
@@ -627,9 +1017,25 @@ impl StudioView {
                     .ltr_row()
                     .items_center()
                     .gap(px(MOCK_ITEM_GAP_PX))
-                    .when(floating, |el| el.h(px(DIM_10_PX)).px(px(MOCK_ITEM_GAP_PX * 1.5)).rounded_full().bg(p.surface_container_high.hsla()))
-                    .when(!floating && preset.capsules, |el| el.h(px(DIM_8_PX)).px(px(MOCK_ITEM_GAP_PX * 1.5)).rounded_full().bg(p.on_surface.with_alpha(ALPHA_12).hsla()))
-                    .children(items.iter().map(|_| div().flex_none().size(px(MOCK_ITEM_PX)).rounded_full().bg(p.primary.with_alpha(ALPHA_75).hsla())))
+                    .when(floating, |el| {
+                        el.h(px(DIM_10_PX))
+                            .px(px(MOCK_ITEM_GAP_PX * 1.5))
+                            .rounded_full()
+                            .bg(p.surface_container_high.hsla())
+                    })
+                    .when(!floating && preset.capsules, |el| {
+                        el.h(px(DIM_8_PX))
+                            .px(px(MOCK_ITEM_GAP_PX * 1.5))
+                            .rounded_full()
+                            .bg(p.on_surface.with_alpha(ALPHA_12).hsla())
+                    })
+                    .children(items.iter().map(|_| {
+                        div()
+                            .flex_none()
+                            .size(px(MOCK_ITEM_PX))
+                            .rounded_full()
+                            .bg(p.primary.with_alpha(ALPHA_75).hsla())
+                    }))
             };
             let mock = div()
                 .h(px(DIM_44_PX))
@@ -638,17 +1044,81 @@ impl StudioView {
                 .p(px(SPACE_6_PX))
                 .row()
                 .flex_col()
-                .when(preset.position == BarPosition::Bottom, |el| el.justify_end())
+                .when(preset.position == BarPosition::Bottom, |el| {
+                    el.justify_end()
+                })
                 .when(preset.position.is_vertical(), |el| el.ltr_row())
-                .child(if let Some(style) = preset.style { previews::styled(style, p) } else { match preset.layout {
-                    // A side bar: a slim strip down the left edge.
-                    _ if preset.position.is_vertical() => div().w(px(DIM_10_PX)).h_full().rounded(px(RADIUS_4_PX)).bg(p.surface_container_high.hsla()).py(px(SPACE_3_PX)).row().flex_col().items_center().justify_between().child(div().size(px(DIM_6_PX)).rounded_full().bg(p.primary.with_alpha(ALPHA_75).hsla())).child(div().size(px(DIM_6_PX)).rounded_full().bg(p.primary.with_alpha(ALPHA_75).hsla())),
-                    BarLayout::Hairline => div().h(px(DIM_6_PX)).rounded(px(RADIUS_1_5_PX)).bg(p.surface_container_high.hsla()).border_b_1().border_color(p.primary.hsla()),
-                    BarLayout::Micro | BarLayout::ContiguousIsland => div().row().justify_center().child(previews::centered(preset, p)),
-                    BarLayout::MinimalEdge => div().h(px(DIM_12_PX)).rounded(px(RADIUS_4_PX)).bg(p.surface_container_high.hsla()).px(px(SPACE_4_PX)).ltr_row().items_center().justify_between().child(pill(preset.left, false)).child(pill(preset.center, false)).child(pill(preset.right, false)),
-                    BarLayout::Notch => div().h(px(DIM_12_PX)).mt(px(-SPACE_6_PX)).mx(px(SPACE_10_PX)).rounded_b(px(RADIUS_6_PX)).bg(p.surface_container_high.hsla()).px(px(SPACE_4_PX)).ltr_row().items_center().justify_between().child(pill(preset.left, false)).child(pill(preset.center, false)).child(pill(preset.right, false)),
-                    BarLayout::FloatingPills => div().h(px(DIM_12_PX)).ltr_row().items_center().justify_between().child(pill(preset.left, true)).child(pill(preset.center, true)).child(pill(preset.right, true)),
-                } });
+                .child(if let Some(style) = preset.style {
+                    previews::styled(style, p)
+                } else {
+                    match preset.layout {
+                        // A side bar: a slim strip down the left edge.
+                        _ if preset.position.is_vertical() => div()
+                            .w(px(DIM_10_PX))
+                            .h_full()
+                            .rounded(px(RADIUS_4_PX))
+                            .bg(p.surface_container_high.hsla())
+                            .py(px(SPACE_3_PX))
+                            .row()
+                            .flex_col()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .size(px(DIM_6_PX))
+                                    .rounded_full()
+                                    .bg(p.primary.with_alpha(ALPHA_75).hsla()),
+                            )
+                            .child(
+                                div()
+                                    .size(px(DIM_6_PX))
+                                    .rounded_full()
+                                    .bg(p.primary.with_alpha(ALPHA_75).hsla()),
+                            ),
+                        BarLayout::Hairline => div()
+                            .h(px(DIM_6_PX))
+                            .rounded(px(RADIUS_1_5_PX))
+                            .bg(p.surface_container_high.hsla())
+                            .border_b_1()
+                            .border_color(p.primary.hsla()),
+                        BarLayout::Micro | BarLayout::ContiguousIsland => div()
+                            .row()
+                            .justify_center()
+                            .child(previews::centered(preset, p)),
+                        BarLayout::MinimalEdge => div()
+                            .h(px(DIM_12_PX))
+                            .rounded(px(RADIUS_4_PX))
+                            .bg(p.surface_container_high.hsla())
+                            .px(px(SPACE_4_PX))
+                            .ltr_row()
+                            .items_center()
+                            .justify_between()
+                            .child(pill(preset.left, false))
+                            .child(pill(preset.center, false))
+                            .child(pill(preset.right, false)),
+                        BarLayout::Notch => div()
+                            .h(px(DIM_12_PX))
+                            .mt(px(-SPACE_6_PX))
+                            .mx(px(SPACE_10_PX))
+                            .rounded_b(px(RADIUS_6_PX))
+                            .bg(p.surface_container_high.hsla())
+                            .px(px(SPACE_4_PX))
+                            .ltr_row()
+                            .items_center()
+                            .justify_between()
+                            .child(pill(preset.left, false))
+                            .child(pill(preset.center, false))
+                            .child(pill(preset.right, false)),
+                        BarLayout::FloatingPills => div()
+                            .h(px(DIM_12_PX))
+                            .ltr_row()
+                            .items_center()
+                            .justify_between()
+                            .child(pill(preset.left, true))
+                            .child(pill(preset.center, true))
+                            .child(pill(preset.right, true)),
+                    }
+                });
             presets.push(
                 div()
                     .id(("preset", i))
@@ -659,13 +1129,31 @@ impl StudioView {
                     .flex_col()
                     .gap(px(SPACE_8_PX))
                     .cursor_pointer()
-                    .bg(if active { p.primary.with_alpha(ALPHA_12).hsla() } else { p.surface_container.hsla() })
+                    .bg(if active {
+                        p.primary.with_alpha(ALPHA_12).hsla()
+                    } else {
+                        p.surface_container.hsla()
+                    })
                     .border_2()
-                    .border_color(if active { p.primary.hsla() } else { gpui::transparent_black() })
+                    .border_color(if active {
+                        p.primary.hsla()
+                    } else {
+                        gpui::transparent_black()
+                    })
                     .hover(|s| s.bg(p.primary.with_alpha(ALPHA_8).hsla()))
                     .child(mock)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(TEXT_13_PX)).child(mandara_ui::bidi::paragraph(tr(preset.name))))
-                    .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(tr(preset.blurb))))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(TEXT_13_PX))
+                            .child(mandara_ui::bidi::paragraph(tr(preset.name))),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TEXT_11_5_PX))
+                            .text_color(p.on_surface_variant.hsla())
+                            .child(mandara_ui::bidi::paragraph(tr(preset.blurb))),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         apply_preset(preset, replace_items, cx);
                         let config = mandara_ui::state::config(cx).read(cx).snapshot();
@@ -675,13 +1163,16 @@ impl StudioView {
                     .into_any_element(),
             );
         }
-        let presets = super::grid::fit(self.page.column_w, BAR_PRESET_GRID).balanced(presets.len()).render(presets);
+        let presets = super::grid::fit(self.page.column_w, BAR_PRESET_GRID)
+            .balanced(presets.len())
+            .render(presets);
 
         // The bar's zones as columns, items stacked in order. Left / Center
         // / Right are screen sides, not reading order (Top / Middle /
         // Bottom on a bar standing on a side edge); they stack on narrow
         // pages.
-        let side_by_side = self.page.column_w - 2.0 * SPACE_10_PX - 2.0 * SPACE_8_PX >= 3.0 * ZONE_MIN_W_PX;
+        let side_by_side =
+            self.page.column_w - 2.0 * SPACE_10_PX - 2.0 * SPACE_8_PX >= 3.0 * ZONE_MIN_W_PX;
         let bar = div()
             .rounded(px(RADIUS_20_PX))
             .p(px(SPACE_10_PX))
@@ -689,9 +1180,33 @@ impl StudioView {
             .ltr_row()
             .when(!side_by_side, |el| el.flex_col())
             .gap(px(SPACE_8_PX))
-            .child(self.lane(Lane::Left, zone_title(Lane::Left, vertical), &cfg.bar.left, false, scale, p, cx))
-            .child(self.lane(Lane::Center, zone_title(Lane::Center, vertical), &cfg.bar.center, false, scale, p, cx))
-            .child(self.lane(Lane::Right, zone_title(Lane::Right, vertical), &cfg.bar.right, false, scale, p, cx));
+            .child(self.lane(
+                Lane::Left,
+                zone_title(Lane::Left, vertical),
+                &cfg.bar().left,
+                false,
+                scale,
+                p,
+                cx,
+            ))
+            .child(self.lane(
+                Lane::Center,
+                zone_title(Lane::Center, vertical),
+                &cfg.bar().center,
+                false,
+                scale,
+                p,
+                cx,
+            ))
+            .child(self.lane(
+                Lane::Right,
+                zone_title(Lane::Right, vertical),
+                &cfg.bar().right,
+                false,
+                scale,
+                p,
+                cx,
+            ));
         let bar = bar.into_any_element();
         let pool = self.plugin_pool(cfg, p, window, cx);
         let menu = self.plugin_menu(cfg, p, window, cx);
@@ -701,8 +1216,19 @@ impl StudioView {
                 .row()
                 .flex_col()
                 .gap(px(SPACE_3_PX))
-                .child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.primary.hsla()).child(t(title)))
-                .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t(sub))))
+                .child(
+                    div()
+                        .text_size(px(TEXT_12_PX))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.primary.hsla())
+                        .child(t(title)),
+                )
+                .child(
+                    div()
+                        .text_size(px(TEXT_11_5_PX))
+                        .text_color(p.on_surface_variant.hsla())
+                        .child(mandara_ui::bidi::paragraph(t(sub))),
+                )
         };
         div()
             .row()
@@ -728,14 +1254,17 @@ mod tests {
 
     #[test]
     fn style_only_preset_selection_survives_custom_items_but_not_manual_edits() {
-        let index = PRESETS.iter().position(|p| p.name == "System monitor").unwrap();
+        let index = PRESETS
+            .iter()
+            .position(|p| p.name == "System monitor")
+            .unwrap();
         let mut config = ShellConfig::default();
-        config.bar.center = vec!["media".into()];
+        config.bar_mut().center = vec!["media".into()];
         apply_preset_in(&mut config, &PRESETS[index], false, &[]);
         let mut selection = PresetSelection::default();
         selection.remember(index, &config);
         assert_eq!(selection.active(&config), Some(index));
-        config.bar.height += 1.0;
+        config.bar_mut().height += 1.0;
         assert_eq!(selection.active(&config), Some(index));
         for lane in [Lane::Left, Lane::Center, Lane::Right] {
             let mut edited = config.clone();
@@ -744,11 +1273,18 @@ mod tests {
             selection.active(&edited);
             assert!(selection.chosen.is_none());
         }
-        let other_edge = if config.bar.position == BarPosition::Bottom { BarPosition::Top } else { BarPosition::Bottom };
-        for (layout, position) in [(BarLayout::Hairline, config.bar.position), (config.bar.layout, other_edge)] {
+        let other_edge = if config.bar().position == BarPosition::Bottom {
+            BarPosition::Top
+        } else {
+            BarPosition::Bottom
+        };
+        for (layout, position) in [
+            (BarLayout::Hairline, config.bar().position),
+            (config.bar().layout, other_edge),
+        ] {
             let mut edited = config.clone();
-            edited.bar.layout = layout;
-            edited.bar.position = position;
+            edited.bar_mut().layout = layout;
+            edited.bar_mut().position = position;
             selection.remember(index, &config);
             selection.active(&edited);
             assert!(selection.chosen.is_none());
@@ -760,9 +1296,9 @@ mod tests {
         let mut config = ShellConfig::default();
         let index = PRESETS.iter().position(|p| p.style.is_none()).unwrap();
         let preset = &PRESETS[index];
-        config.bar.layout = preset.layout;
-        config.bar.position = preset.position;
-        config.bar.center = preset.center.iter().map(|id| (*id).into()).collect();
+        config.bar_mut().layout = preset.layout;
+        config.bar_mut().position = preset.position;
+        config.bar_mut().center = preset.center.iter().map(|id| (*id).into()).collect();
         let mut selection = PresetSelection::default();
         assert_eq!(selection.active(&config), Some(index));
     }
@@ -778,9 +1314,13 @@ mod tests {
 
     fn bar() -> ShellConfig {
         let mut c = ShellConfig::default();
-        c.bar.left = vec!["launcher".into(), "workspaces".into(), "active-window".into()];
-        c.bar.center = vec!["clock".into()];
-        c.bar.right = vec!["audio".into(), "session".into()];
+        c.bar_mut().left = vec![
+            "launcher".into(),
+            "workspaces".into(),
+            "active-window".into(),
+        ];
+        c.bar_mut().center = vec!["clock".into()];
+        c.bar_mut().right = vec!["audio".into(), "session".into()];
         c
     }
 
@@ -789,23 +1329,23 @@ mod tests {
         let mut c = bar();
         // Dragged down onto the last item: it goes before it.
         place_in(&mut c, "launcher", Lane::Left, Lane::Left, Some(2));
-        assert_eq!(c.bar.left, ["workspaces", "launcher", "active-window"]);
+        assert_eq!(c.bar().left, ["workspaces", "launcher", "active-window"]);
         // Dragged up onto the first item.
         place_in(&mut c, "active-window", Lane::Left, Lane::Left, Some(0));
-        assert_eq!(c.bar.left, ["active-window", "workspaces", "launcher"]);
+        assert_eq!(c.bar().left, ["active-window", "workspaces", "launcher"]);
         // Dropped on the zone's free space: the end.
         place_in(&mut c, "active-window", Lane::Left, Lane::Left, None);
-        assert_eq!(c.bar.left, ["workspaces", "launcher", "active-window"]);
+        assert_eq!(c.bar().left, ["workspaces", "launcher", "active-window"]);
     }
 
     #[test]
     fn moving_between_zones_and_off_the_bar() {
         let mut c = bar();
         place_in(&mut c, "clock", Lane::Center, Lane::Right, Some(1));
-        assert!(c.bar.center.is_empty());
-        assert_eq!(c.bar.right, ["audio", "clock", "session"]);
+        assert!(c.bar().center.is_empty());
+        assert_eq!(c.bar().right, ["audio", "clock", "session"]);
         place_in(&mut c, "clock", Lane::Right, Lane::Tray, None);
-        assert_eq!(c.bar.right, ["audio", "session"]);
+        assert_eq!(c.bar().right, ["audio", "session"]);
     }
 
     #[test]
@@ -814,7 +1354,7 @@ mod tests {
         c.plugins.disabled.push("weather".into());
         c.plugins.removed.push("weather".into());
         place_in(&mut c, "weather", Lane::Tray, Lane::Center, None);
-        assert_eq!(c.bar.center, ["clock", "weather"]);
+        assert_eq!(c.bar().center, ["clock", "weather"]);
         assert!(!c.plugins.disabled.iter().any(|x| x == "weather"));
         assert!(!c.plugins.is_removed("weather"));
         assert!(c.plugins.enabled.iter().any(|x| x == "weather"));
@@ -823,29 +1363,51 @@ mod tests {
     #[test]
     fn a_style_preset_keeps_existing_items_and_desktop_widgets() {
         let mut c = bar();
-        c.desktop.widgets.items.push(mandara_config::desktop_widgets::DesktopWidget::default());
+        c.desktop
+            .widgets
+            .items
+            .push(mandara_config::desktop_widgets::DesktopWidget::default());
         let before = c.clone();
-        let notch = PRESETS.iter().find(|p| p.layout == BarLayout::Notch).unwrap();
+        let notch = PRESETS
+            .iter()
+            .find(|p| p.layout == BarLayout::Notch)
+            .unwrap();
         let known = ["clock".to_string(), "launcher".to_string()];
         apply_preset_in(&mut c, notch, false, &known);
-        assert_eq!(c.bar.layout, BarLayout::Notch);
-        assert_eq!((&c.bar.left, &c.bar.center, &c.bar.right), (&before.bar.left, &before.bar.center, &before.bar.right));
+        assert_eq!(c.bar().layout, BarLayout::Notch);
+        assert_eq!(
+            (&c.bar().left, &c.bar().center, &c.bar().right),
+            (
+                &before.bar().left,
+                &before.bar().center,
+                &before.bar().right
+            )
+        );
         assert_eq!(c.desktop, before.desktop);
         assert_eq!(c.plugins, before.plugins);
         apply_preset_in(&mut c, notch, true, &known);
-        assert_ne!(c.bar.left, before.bar.left);
+        assert_ne!(c.bar().left, before.bar().left);
         assert_eq!(c.desktop, before.desktop);
         assert!(c.plugins.enabled.iter().any(|id| id == "launcher"));
     }
 
     #[test]
     fn desktop_only_widgets_cannot_be_added_to_a_bar() {
-        for id in mandara_config::desktop_widgets::plugin_ids::ALL.into_iter().chain(NO_BAR.iter().copied()) {
+        for id in mandara_config::desktop_widgets::plugin_ids::ALL
+            .into_iter()
+            .chain(NO_BAR.iter().copied())
+        {
             let mut c = bar();
             let before = c.clone();
             place_in(&mut c, id, Lane::Tray, Lane::Center, None);
             assert_eq!(c, before, "{id}");
-            place_in(&mut c, id, Lane::Tray, Lane::Side(false, SideZone::Middle), None);
+            place_in(
+                &mut c,
+                id,
+                Lane::Tray,
+                Lane::Side(false, SideZone::Middle),
+                None,
+            );
             assert_eq!(c, before, "{id}");
         }
         assert!(bar_capable("power"));
@@ -860,25 +1422,65 @@ mod tests {
         for p in &styles {
             let style = p.style.unwrap();
             // The card draws what the style sets.
-            assert_eq!((p.layout, p.position, p.height), (style.layout(), style.position(), style.height()), "{}", p.name);
+            assert_eq!(
+                (p.layout, p.position, p.height),
+                (style.layout(), style.position(), style.height()),
+                "{}",
+                p.name
+            );
         }
-        let known: Vec<String> = ["launcher", "clock", "workspaces", "audio", "network", "bluetooth", "weather", "media", "screenshot", "clipboard", "color-picker", "tray", "notifications", "session", "drives", "pomodoro", "wallpaper", "keybinds"].map(String::from).to_vec();
-        let expressive = styles.iter().find(|p| p.style == Some(BarStyle::Expressive)).unwrap();
+        let known: Vec<String> = [
+            "launcher",
+            "clock",
+            "workspaces",
+            "audio",
+            "network",
+            "bluetooth",
+            "weather",
+            "media",
+            "screenshot",
+            "clipboard",
+            "color-picker",
+            "tray",
+            "notifications",
+            "session",
+            "drives",
+            "pomodoro",
+            "wallpaper",
+            "keybinds",
+        ]
+        .map(String::from)
+        .to_vec();
+        let expressive = styles
+            .iter()
+            .find(|p| p.style == Some(BarStyle::Expressive))
+            .unwrap();
         let mut c = bar();
         apply_preset_in(&mut c, expressive, true, &known);
-        assert!(BarStyle::Expressive.matches(&c) && c.side_bars.enabled && c.bar.screen_frame);
-        assert_eq!(c.side_bars.left.middle, ["clock", "workspaces"], "its rail is filled");
-        assert!(c.bar.center.iter().any(|id| id == "weather"));
+        assert!(BarStyle::Expressive.matches(&c) && c.side_bars.enabled && c.bar().screen_frame);
+        assert_eq!(
+            c.side_bars.left.middle,
+            ["clock", "workspaces"],
+            "its rail is filled"
+        );
+        assert!(c.bar().center.iter().any(|id| id == "weather"));
         let mut selection = PresetSelection::default();
-        let index = PRESETS.iter().position(|p| std::ptr::eq(p, *expressive)).unwrap();
-        assert_eq!(selection.active(&c), Some(index), "recognised without a click");
+        let index = PRESETS
+            .iter()
+            .position(|p| std::ptr::eq(p, *expressive))
+            .unwrap();
+        assert_eq!(
+            selection.active(&c),
+            Some(index),
+            "recognised without a click"
+        );
         // Any other preset takes the style's look away, keeping your items.
         let classic = PRESETS.iter().find(|p| p.name == "Classic").unwrap();
-        let items = c.bar.center.clone();
+        let items = c.bar().center.clone();
         apply_preset_in(&mut c, classic, false, &known);
-        assert_eq!(c.bar.style, None);
-        assert!(!c.side_bars.enabled && !c.bar.screen_frame && !c.bar.item_capsules);
-        assert_eq!(c.bar.center, items);
+        assert_eq!(c.bar().style, None);
+        assert!(!c.side_bars.enabled && !c.bar().screen_frame && !c.bar().item_capsules);
+        assert_eq!(c.bar().center, items);
         assert_eq!(selection.active(&c), None, "Classic's own items differ");
         // Every style preset: picked over a bar shaped by hand, then left
         // for Classic, gives back all it set and keeps the hand-made rest.
@@ -886,7 +1488,11 @@ mod tests {
         let mut every: Vec<String> = Vec::new();
         for p in PRESETS {
             let rail = p.style.and_then(BarStyle::rail).unwrap_or_default();
-            for id in [p.left, p.center, p.right].into_iter().chain(rail).flatten() {
+            for id in [p.left, p.center, p.right]
+                .into_iter()
+                .chain(rail)
+                .flatten()
+            {
                 if !every.iter().any(|k| k == id) {
                     every.push((*id).to_string());
                 }
@@ -896,21 +1502,71 @@ mod tests {
         for p in &styles {
             let style = p.style.unwrap();
             let mut hand = bar();
-            hand.bar.text_scale = 1.15;
-            hand.bar.show_seconds = true;
+            hand.bar_mut().text_scale = 1.15;
+            hand.bar_mut().show_seconds = true;
             apply_preset_in(&mut hand, p, true, &known);
             assert!(style.matches(&hand), "{}", p.name);
-            assert_eq!((hand.bar.layout, hand.bar.position, hand.bar.height), (p.layout, p.position, p.height), "{}", p.name);
+            assert_eq!(
+                (hand.bar().layout, hand.bar().position, hand.bar().height),
+                (p.layout, p.position, p.height),
+                "{}",
+                p.name
+            );
             let index = PRESETS.iter().position(|q| std::ptr::eq(q, *p)).unwrap();
-            assert_eq!(PresetSelection::default().active(&hand), Some(index), "{} is recognised", p.name);
+            assert_eq!(
+                PresetSelection::default().active(&hand),
+                Some(index),
+                "{} is recognised",
+                p.name
+            );
             apply_preset_in(&mut hand, classic, false, &known);
             let d = ShellConfig::default();
-            assert_eq!(hand.bar.style, None, "{}", p.name);
-            assert_eq!((hand.bar.item_shape, hand.bar.icon_shape, hand.bar.icon_fill, hand.bar.item_capsules), (d.bar.item_shape, d.bar.icon_shape, d.bar.icon_fill, d.bar.item_capsules), "{}", p.name);
-            assert_eq!((hand.bar.notch_width, hand.bar.screen_frame, hand.side_bars.enabled), (d.bar.notch_width, d.bar.screen_frame, d.side_bars.enabled), "{}", p.name);
-            assert_eq!(hand.typography.bar_font, d.typography.bar_font, "{}", p.name);
-            assert_eq!((hand.bar.text_scale, hand.bar.show_seconds), (1.15, true), "{}: your own settings stay", p.name);
-            assert_eq!((hand.bar.layout, hand.bar.position, hand.bar.height), (classic.layout, classic.position, classic.height));
+            assert_eq!(hand.bar().style, None, "{}", p.name);
+            assert_eq!(
+                (
+                    hand.bar().item_shape,
+                    hand.bar().icon_shape,
+                    hand.bar().icon_fill,
+                    hand.bar().item_capsules
+                ),
+                (
+                    d.bar().item_shape,
+                    d.bar().icon_shape,
+                    d.bar().icon_fill,
+                    d.bar().item_capsules
+                ),
+                "{}",
+                p.name
+            );
+            assert_eq!(
+                (
+                    hand.bar().notch_width,
+                    hand.bar().screen_frame,
+                    hand.side_bars.enabled
+                ),
+                (
+                    d.bar().notch_width,
+                    d.bar().screen_frame,
+                    d.side_bars.enabled
+                ),
+                "{}",
+                p.name
+            );
+            assert_eq!(
+                hand.typography.bar_font, d.typography.bar_font,
+                "{}",
+                p.name
+            );
+            assert_eq!(
+                (hand.bar().text_scale, hand.bar().show_seconds),
+                (1.15, true),
+                "{}: your own settings stay",
+                p.name
+            );
+            assert_eq!(
+                (hand.bar().layout, hand.bar().position, hand.bar().height),
+                (classic.layout, classic.position, classic.height)
+            );
         }
     }
 
@@ -925,16 +1581,36 @@ mod tests {
             for replace in [true, false] {
                 let mut c = ShellConfig::default();
                 apply_preset_in(&mut c, p, replace, &known);
-                let rail = c.side_bar_on(false).then(|| c.side_bars.left.zones()).into_iter().flatten();
-                let shown: Vec<&String> = [&c.bar.left, &c.bar.center, &c.bar.right].into_iter().chain(rail).flatten().collect();
+                let rail = c
+                    .side_bar_on(false)
+                    .then(|| c.side_bars.left.zones())
+                    .into_iter()
+                    .flatten();
+                let shown: Vec<&String> = [&c.bar().left, &c.bar().center, &c.bar().right]
+                    .into_iter()
+                    .chain(rail)
+                    .flatten()
+                    .collect();
                 for (i, id) in shown.iter().enumerate() {
-                    assert!(!shown[..i].contains(id), "{} (replace {replace}) shows {id} twice", p.name);
-                    assert!(registry.is_enabled(id, &c.plugins), "{} (replace {replace}): {id} is placed but its plugin is off", p.name);
+                    assert!(
+                        !shown[..i].contains(id),
+                        "{} (replace {replace}) shows {id} twice",
+                        p.name
+                    );
+                    assert!(
+                        registry.is_enabled(id, &c.plugins),
+                        "{} (replace {replace}): {id} is placed but its plugin is off",
+                        p.name
+                    );
                 }
                 // A style's own items all come: System monitor's meters too.
                 if let Some(style) = p.style {
                     for id in style.signature().into_iter().flatten() {
-                        assert!(shown.iter().any(|s| s == id), "{} (replace {replace}): {id}", p.name);
+                        assert!(
+                            shown.iter().any(|s| s == id),
+                            "{} (replace {replace}): {id}",
+                            p.name
+                        );
                     }
                 }
             }
@@ -946,9 +1622,28 @@ mod tests {
             for replace in [true, false] {
                 let mut c = ShellConfig::default();
                 apply_preset_in(&mut c, p, replace, &known);
-                assert!(c.side_bars.left.zones().iter().any(|z| z.iter().any(|id| id == "workspaces")), "{} (replace {replace})", p.name);
-                assert!(![&c.bar.left, &c.bar.center, &c.bar.right].iter().any(|z| z.iter().any(|id| id == "workspaces")), "{} (replace {replace})", p.name);
-                assert_eq!(c.bar.left.first().map(String::as_str), Some("launcher"), "{} (replace {replace})", p.name);
+                assert!(
+                    c.side_bars
+                        .left
+                        .zones()
+                        .iter()
+                        .any(|z| z.iter().any(|id| id == "workspaces")),
+                    "{} (replace {replace})",
+                    p.name
+                );
+                assert!(
+                    ![&c.bar().left, &c.bar().center, &c.bar().right]
+                        .iter()
+                        .any(|z| z.iter().any(|id| id == "workspaces")),
+                    "{} (replace {replace})",
+                    p.name
+                );
+                assert_eq!(
+                    c.bar().left.first().map(String::as_str),
+                    Some("launcher"),
+                    "{} (replace {replace})",
+                    p.name
+                );
             }
         }
     }
@@ -956,14 +1651,27 @@ mod tests {
     /// What a preset makes the bar look like: its layout, edge and height,
     /// its style, the items' shapes and colour, the bar font and the rail.
     fn visible(c: &ShellConfig) -> (BarLayout, BarPosition, u32, Option<BarStyle>, String) {
-        let b = &c.bar;
-        let shapes = format!("{:?} {:?} {:?} {} {} {} {} {}", b.item_shape, b.icon_shape, b.icon_fill, b.item_capsules, b.capsules, c.typography.bar_font, c.side_bars_join(), c.bar_layout() == BarLayout::Notch);
+        let b = &c.bar();
+        let shapes = format!(
+            "{:?} {:?} {:?} {} {} {} {} {}",
+            b.item_shape,
+            b.icon_shape,
+            b.icon_fill,
+            b.item_capsules,
+            b.capsules,
+            c.typography.bar_font,
+            c.side_bars_join(),
+            c.bar_layout() == BarLayout::Notch
+        );
         (b.layout, b.position, b.height.to_bits(), b.style, shapes)
     }
 
     #[test]
     fn no_two_presets_look_alike() {
-        let mut seen: Vec<(&str, (BarLayout, BarPosition, u32, Option<BarStyle>, String))> = Vec::new();
+        let mut seen: Vec<(
+            &str,
+            (BarLayout, BarPosition, u32, Option<BarStyle>, String),
+        )> = Vec::new();
         for p in PRESETS {
             let mut c = ShellConfig::default();
             apply_preset_in(&mut c, p, true, &[]);
@@ -975,9 +1683,18 @@ mod tests {
         }
         // The look-alike this guards against: System monitor is not Classic
         // with other items.
-        let named = |name: &str| seen.iter().find(|(n, _)| *n == name).map(|(_, l)| l.clone()).unwrap();
+        let named = |name: &str| {
+            seen.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, l)| l.clone())
+                .unwrap()
+        };
         let (monitor, classic) = (named("System monitor"), named("Classic"));
-        assert_ne!((monitor.0, monitor.1), (classic.0, classic.1), "a different edge or layout");
+        assert_ne!(
+            (monitor.0, monitor.1),
+            (classic.0, classic.1),
+            "a different edge or layout"
+        );
         assert_ne!(monitor.4, classic.4, "a different shape language");
         let names: Vec<&str> = PRESETS.iter().map(|p| p.name).collect();
         for name in ["Stanley Bridge", "Pharos Beam", "Raml Tram"] {
@@ -989,16 +1706,33 @@ mod tests {
     fn every_preset_card_has_its_own_drawing() {
         // Plain presets draw their layout and edge; style presets draw
         // their style. No two cards share a drawing.
-        let mut drawings: Vec<(BarLayout, BarPosition, Option<BarStyle>, bool, [usize; 3])> = Vec::new();
+        let mut drawings: Vec<(BarLayout, BarPosition, Option<BarStyle>, bool, [usize; 3])> =
+            Vec::new();
         for p in PRESETS {
             let key = match p.style {
-                Some(style) => (BarLayout::MinimalEdge, BarPosition::Top, Some(style), false, [0; 3]),
+                Some(style) => (
+                    BarLayout::MinimalEdge,
+                    BarPosition::Top,
+                    Some(style),
+                    false,
+                    [0; 3],
+                ),
                 // Plain presets with the same layout and edge draw a dot
                 // per item (Classic and Minimal), on zone capsules when
                 // they have them.
-                None => (p.layout, p.position, None, p.capsules, [p.left.len(), p.center.len(), p.right.len()]),
+                None => (
+                    p.layout,
+                    p.position,
+                    None,
+                    p.capsules,
+                    [p.left.len(), p.center.len(), p.right.len()],
+                ),
             };
-            assert!(!drawings.contains(&key), "{}: its card looks like another", p.name);
+            assert!(
+                !drawings.contains(&key),
+                "{}: its card looks like another",
+                p.name
+            );
             drawings.push(key);
         }
     }
@@ -1010,16 +1744,40 @@ mod tests {
         // (layout, style, edge and zone capsules) only when one is the
         // other with fewer items (Minimal is Classic trimmed down).
         let bar = |p: &Preset| (p.layout, p.style, p.position, p.capsules);
-        let trimmed = |small: &Preset, big: &Preset| [(small.left, big.left), (small.center, big.center), (small.right, big.right)].iter().all(|(s, b)| s.iter().all(|id| b.contains(id)));
+        let trimmed = |small: &Preset, big: &Preset| {
+            [
+                (small.left, big.left),
+                (small.center, big.center),
+                (small.right, big.right),
+            ]
+            .iter()
+            .all(|(s, b)| s.iter().all(|id| b.contains(id)))
+        };
         for (i, a) in PRESETS.iter().enumerate() {
             for b in &PRESETS[i + 1..] {
-                assert_ne!((bar(a), [a.left, a.center, a.right]), (bar(b), [b.left, b.center, b.right]), "{} and {} are the same preset", a.name, b.name);
+                assert_ne!(
+                    (bar(a), [a.left, a.center, a.right]),
+                    (bar(b), [b.left, b.center, b.right]),
+                    "{} and {} are the same preset",
+                    a.name,
+                    b.name
+                );
                 if bar(a) == bar(b) {
-                    assert!(trimmed(a, b) || trimmed(b, a), "{} and {} are the same bar with other items", a.name, b.name);
+                    assert!(
+                        trimmed(a, b) || trimmed(b, a),
+                        "{} and {} are the same bar with other items",
+                        a.name,
+                        b.name
+                    );
                 }
                 // Studio recognises the chosen preset by its bar and its
                 // middle zone, so no two may share both.
-                assert!(bar(a) != bar(b) || a.center != b.center, "{} and {} light up together", a.name, b.name);
+                assert!(
+                    bar(a) != bar(b) || a.center != b.center,
+                    "{} and {} light up together",
+                    a.name,
+                    b.name
+                );
             }
         }
         // Productive is a bar of its own: not Glass pills, not Classic,
@@ -1027,52 +1785,87 @@ mod tests {
         let named = |name: &str| PRESETS.iter().find(|p| p.name == name).unwrap();
         let productive = named("Productive");
         for other in PRESETS.iter().filter(|p| p.name != "Productive") {
-            assert_ne!(bar(productive), bar(other), "Productive's bar is {}'s", other.name);
+            assert_ne!(
+                bar(productive),
+                bar(other),
+                "Productive's bar is {}'s",
+                other.name
+            );
         }
-        assert_ne!((productive.layout, productive.position), (named("Glass pills").layout, named("Glass pills").position));
-        assert!(productive.center.contains(&"pomodoro"), "the focus timer sits in the middle");
+        assert_ne!(
+            (productive.layout, productive.position),
+            (named("Glass pills").layout, named("Glass pills").position)
+        );
+        assert!(
+            productive.center.contains(&"pomodoro"),
+            "the focus timer sits in the middle"
+        );
     }
 
     #[test]
     fn zone_capsules_come_and_go_with_their_presets() {
-        let known: Vec<String> = PRESETS.iter().flat_map(|p| [p.left, p.center, p.right]).flatten().map(|id| (*id).to_string()).collect();
+        let known: Vec<String> = PRESETS
+            .iter()
+            .flat_map(|p| [p.left, p.center, p.right])
+            .flatten()
+            .map(|id| (*id).to_string())
+            .collect();
         let named = |name: &str| PRESETS.iter().find(|p| p.name == name).unwrap();
         let mut c = bar();
         apply_preset_in(&mut c, named("Productive"), true, &known);
-        assert!(c.bar.capsules);
-        assert_eq!((c.bar.layout, c.bar.position, c.bar.height), (BarLayout::MinimalEdge, BarPosition::Bottom, 34.0));
-        assert_eq!(c.bar.center, ["pomodoro", "active-window"]);
+        assert!(c.bar().capsules);
+        assert_eq!(
+            (c.bar().layout, c.bar().position, c.bar().height),
+            (BarLayout::MinimalEdge, BarPosition::Bottom, 34.0)
+        );
+        assert_eq!(c.bar().center, ["pomodoro", "active-window"]);
         let index = PRESETS.iter().position(|p| p.name == "Productive").unwrap();
-        assert_eq!(PresetSelection::default().active(&c), Some(index), "recognised without a click");
+        assert_eq!(
+            PresetSelection::default().active(&c),
+            Some(index),
+            "recognised without a click"
+        );
         // Leaving for a preset without them takes them away.
         for name in ["Glass pills", "Classic"] {
             let mut moved = c.clone();
             apply_preset_in(&mut moved, named(name), false, &known);
-            assert!(!moved.bar.capsules, "{name}");
+            assert!(!moved.bar().capsules, "{name}");
         }
         // The Notch keeps its own, with its shadow.
         apply_preset_in(&mut c, named("Notch"), false, &known);
-        assert!(c.bar.capsules && c.bar.shadow);
+        assert!(c.bar().capsules && c.bar().shadow);
     }
 
     #[test]
     fn zone_capsule_presets_turn_item_capsules_off() {
-        let known: Vec<String> = PRESETS.iter().flat_map(|p| [p.left, p.center, p.right]).flatten().map(|id| (*id).to_string()).collect();
+        let known: Vec<String> = PRESETS
+            .iter()
+            .flat_map(|p| [p.left, p.center, p.right])
+            .flatten()
+            .map(|id| (*id).to_string())
+            .collect();
         let zoned: Vec<&Preset> = PRESETS.iter().filter(|p| p.capsules).collect();
-        assert!(zoned.len() >= 2, "Productive and the Notch use zone capsules");
+        assert!(
+            zoned.len() >= 2,
+            "Productive and the Notch use zone capsules"
+        );
         for p in zoned {
             let mut c = bar();
-            c.bar.style = None;
-            c.bar.item_capsules = true;
+            c.bar_mut().style = None;
+            c.bar_mut().item_capsules = true;
             apply_preset_in(&mut c, p, false, &known);
-            assert!(c.bar.capsules && !c.bar.item_capsules, "{}: its zone capsules show", p.name);
+            assert!(
+                c.bar().capsules && !c.bar().item_capsules,
+                "{}: its zone capsules show",
+                p.name
+            );
         }
         // A preset without zone capsules leaves the item capsules alone.
         for p in PRESETS.iter().filter(|p| !p.capsules && p.style.is_none()) {
             let mut c = bar();
-            c.bar.item_capsules = true;
+            c.bar_mut().item_capsules = true;
             apply_preset_in(&mut c, p, false, &known);
-            assert!(c.bar.item_capsules, "{}", p.name);
+            assert!(c.bar().item_capsules, "{}", p.name);
         }
     }
 }

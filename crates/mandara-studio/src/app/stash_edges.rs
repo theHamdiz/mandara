@@ -13,7 +13,11 @@
 //! [`StudioView::stash_collision_layer`]). Nothing is switched off without
 //! asking, on either side.
 
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px};
+use gpui::{
+    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
+};
 use mandara_config::ShellConfig;
 use mandara_config::desktop::CornerAction;
 use mandara_config::stash::{self as st, EdgeContext, EdgeFix, EdgeUse, FixValue, ScreenEdge};
@@ -54,12 +58,21 @@ pub(super) struct EdgesUi {
 impl EdgesUi {
     /// Holds `next` back when it would take an edge with an active catcher
     /// (returns `true`; the dialog asks). Otherwise returns `false`.
-    pub(super) fn hold_if_colliding(&mut self, before: &ShellConfig, next: ShellConfig, what: &'static str) -> bool {
+    pub(super) fn hold_if_colliding(
+        &mut self,
+        before: &ShellConfig,
+        next: ShellConfig,
+        what: &'static str,
+    ) -> bool {
         let hits = st::new_collisions(before, &next, context());
         if hits.is_empty() {
             return false;
         }
-        self.pending = Some(Pending { next: Box::new(next), what, hits });
+        self.pending = Some(Pending {
+            next: Box::new(next),
+            what,
+            hits,
+        });
         true
     }
 }
@@ -68,7 +81,10 @@ impl EdgesUi {
 pub(super) fn context() -> EdgeContext {
     use mandara_compositor::CompositorKind as K;
     let kind = mandara_compositor::detected();
-    EdgeContext { niri: kind == Some(K::Niri), kwin: kind == Some(K::KWin) }
+    EdgeContext {
+        niri: kind == Some(K::Niri),
+        kwin: kind == Some(K::KWin),
+    }
 }
 
 /// "Top-left corner: hot corner → Overview".
@@ -83,7 +99,10 @@ pub(super) fn corner_note(u: &st::CornerUse) -> String {
         None => t("the compositor's own hot corner").to_string(),
         Some(a) => tf("hot corner → {action}", &[("action", &tr(action_label(a)))]),
     };
-    tf("{corner}: {what}. Catchers leave a gap there.", &[("corner", &corner), ("what", &what)])
+    tf(
+        "{corner}: {what}. Catchers leave a gap there.",
+        &[("corner", &corner), ("what", &what)],
+    )
 }
 
 fn action_label(a: CornerAction) -> &'static str {
@@ -111,7 +130,11 @@ fn fix_value(v: FixValue) -> Value {
 /// `cfg` with Stash's catcher on `edge` switched `on`.
 pub(super) fn with_edge(cfg: &ShellConfig, edge: ScreenEdge, on: bool) -> ShellConfig {
     let mut next = cfg.clone();
-    next.plugins.settings.entry(st::STASH_PLUGIN_ID.into()).or_default().insert(edge.setting_key().into(), toml::Value::Boolean(on));
+    next.plugins
+        .settings
+        .entry(st::STASH_PLUGIN_ID.into())
+        .or_default()
+        .insert(edge.setting_key().into(), toml::Value::Boolean(on));
     next
 }
 
@@ -142,13 +165,20 @@ impl StudioView {
 
     /// Shows the page with the feature's own setting.
     fn open_edge_setting(&mut self, path: &str, cx: &mut Context<Self>) {
-        let Some(setting) = registry::by_path(path) else { return };
+        let Some(setting) = registry::by_path(path) else {
+            return;
+        };
         self.close_plugin(cx);
         self.show_search(&tr(setting.label), cx);
     }
 
     /// The users of an edge, each with its fixes and a link to its setting.
-    fn edge_users_list(&mut self, users: &[EdgeUse], p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    fn edge_users_list(
+        &mut self,
+        users: &[EdgeUse],
+        p: &MandaraPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .row()
             .flex_col()
@@ -160,7 +190,15 @@ impl StudioView {
                     .row()
                     .flex_col()
                     .gap(px(SPACE_6_PX))
-                    .child(div().text_size(px(TEXT_12_5_PX)).text_color(p.on_surface.hsla()).child(mandara_ui::bidi::paragraph(tf("{edge}: {reason}", &[("edge", &tr(edge.label())), ("reason", &tr(u.reason))]))))
+                    .child(
+                        div()
+                            .text_size(px(TEXT_12_5_PX))
+                            .text_color(p.on_surface.hsla())
+                            .child(mandara_ui::bidi::paragraph(tf(
+                                "{edge}: {reason}",
+                                &[("edge", &tr(edge.label())), ("reason", &tr(u.reason))],
+                            ))),
+                    )
                     .child(
                         div()
                             .row()
@@ -168,16 +206,43 @@ impl StudioView {
                             .gap(px(SPACE_6_PX))
                             .children(u.fixes.iter().enumerate().map(|(j, f)| {
                                 let f = *f;
-                                button(format!("stash-fix-{}-{i}-{j}", edge.id()), "check", tr(f.label), j == 0, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.apply_edge_fix(f, cx)))
+                                button(
+                                    format!("stash-fix-{}-{i}-{j}", edge.id()),
+                                    "check",
+                                    tr(f.label),
+                                    j == 0,
+                                    p,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| this.apply_edge_fix(f, cx),
+                                ))
                             }))
-                            .child(button(format!("stash-link-{}-{i}", edge.id()), "external", t("Open that setting"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_edge_setting(link, cx)))),
+                            .child(
+                                button(
+                                    format!("stash-link-{}-{i}", edge.id()),
+                                    "external",
+                                    t("Open that setting"),
+                                    false,
+                                    p,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| {
+                                        this.open_edge_setting(link, cx)
+                                    },
+                                )),
+                            ),
                     )
             }))
             .into_any_element()
     }
 
     /// Studio's edge-catcher control.
-    pub(super) fn stash_edges_control(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn stash_edges_control(
+        &mut self,
+        cfg: &ShellConfig,
+        p: &MandaraPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ctx = context();
         let settings = st::StashSettings::from_config(cfg);
         let enabled = st::stash_enabled(cfg);
@@ -223,14 +288,36 @@ impl StudioView {
             .flex_col()
             .gap(px(SPACE_6_PX))
             .children(rows)
-            .children(corners.into_iter().map(|c| div().px(px(SPACE_10_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(c))))
+            .children(corners.into_iter().map(|c| {
+                div()
+                    .px(px(SPACE_10_PX))
+                    .text_size(px(TEXT_12_PX))
+                    .text_color(p.on_surface_variant.hsla())
+                    .child(mandara_ui::bidi::paragraph(c))
+            }))
             .into_any_element()
     }
 
     /// The reverse check's question: a change wants an edge a catcher holds.
-    pub(super) fn stash_collision_layer(&mut self, _cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn stash_collision_layer(
+        &mut self,
+        _cfg: &ShellConfig,
+        p: &MandaraPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let pending = self.stash_edges.pending.as_ref()?;
-        let lines: Vec<String> = pending.hits.iter().flat_map(|(_, users)| users.iter().map(|u| tf("{edge}: {reason}", &[("edge", &tr(u.edge.label())), ("reason", &tr(u.reason))]))).collect();
+        let lines: Vec<String> = pending
+            .hits
+            .iter()
+            .flat_map(|(_, users)| {
+                users.iter().map(|u| {
+                    tf(
+                        "{edge}: {reason}",
+                        &[("edge", &tr(u.edge.label())), ("reason", &tr(u.reason))],
+                    )
+                })
+            })
+            .collect();
         let what = tr(pending.what);
         Some(
             div()
@@ -290,15 +377,23 @@ mod tests {
         cfg.plugins.enabled.push(st::STASH_PLUGIN_ID.into());
         cfg.side_bars.enabled = true;
         cfg.side_bars.left.enabled = true;
-        cfg.plugins.enabled.push(mandara_config::workflow::DOCK_PLUGIN_ID.into());
+        cfg.plugins
+            .enabled
+            .push(mandara_config::workflow::DOCK_PLUGIN_ID.into());
         let mut seen = 0;
         for c in [cfg.clone(), ShellConfig::default()] {
             for edge in ScreenEdge::ALL {
                 for u in st::edge_users(&c, edge, EdgeContext::default()) {
-                    assert!(registry::by_path(u.setting).is_some(), "{} links to a Studio setting", u.setting);
+                    assert!(
+                        registry::by_path(u.setting).is_some(),
+                        "{} links to a Studio setting",
+                        u.setting
+                    );
                     for f in &u.fixes {
-                        let setting = registry::by_path(f.path).unwrap_or_else(|| panic!("{} is a Studio setting", f.path));
-                        registry::set(&c, setting, fix_value(f.value)).unwrap_or_else(|e| panic!("{}: {e}", f.path));
+                        let setting = registry::by_path(f.path)
+                            .unwrap_or_else(|| panic!("{} is a Studio setting", f.path));
+                        registry::set(&c, setting, fix_value(f.value))
+                            .unwrap_or_else(|e| panic!("{}: {e}", f.path));
                         seen += 1;
                     }
                 }
@@ -320,7 +415,7 @@ mod tests {
         let pending = ui.pending.as_ref().unwrap();
         assert_eq!(pending.hits[0].0, ScreenEdge::Left);
         let mut harmless = before.clone();
-        harmless.bar.height += 1.0;
+        harmless.bar_mut().height += 1.0;
         let mut ui = EdgesUi::default();
         assert!(!ui.hold_if_colliding(&before, harmless, "x"));
         assert!(ui.pending.is_none());

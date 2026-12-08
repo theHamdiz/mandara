@@ -3,11 +3,15 @@
 //! (cards, elevation, panel edges) follow it without threading the config
 //! through every call.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use gpui::{App, FontWeight};
 use mandara_config::ShellConfig;
-use mandara_config::desktop::{ButtonDesign, CardStyle, ChipDesign, InputDesign, ProgressDesign, SliderDesign, SurfaceCorners, ToggleDesign};
+use mandara_config::desktop::{
+    ButtonDesign, CardStyle, ChipDesign, InputDesign, ProgressDesign, SliderDesign, SurfaceCorners,
+    ToggleDesign,
+};
 use mandara_config::surfaces;
 mod source;
 use source::{Desktop, Studio, StyleSource};
@@ -28,6 +32,12 @@ const ONE_BITS: u32 = 0x3f80_0000;
 static RADIUS_SCALE: AtomicU32 = AtomicU32::new(ONE_BITS);
 /// `bar.icon_scale`.
 static BAR_ICON_SCALE: AtomicU32 = AtomicU32::new(ONE_BITS);
+
+thread_local! {
+    /// An extra bar's own `icon_scale` while its content is built: the bar
+    /// it belongs to scales its icons, not whatever bar is primary.
+    static BAR_ICON_SCALE_OVERRIDE: Cell<Option<f32>> = const { Cell::new(None) };
+}
 /// `sidebar.look.card_radius` / `card_padding` (before the radius scale).
 static CARD_RADIUS: AtomicU32 = AtomicU32::new(surfaces::defaults::CARD_RADIUS_PX.to_bits());
 static CARD_PADDING: AtomicU32 = AtomicU32::new(surfaces::defaults::CARD_PADDING_PX.to_bits());
@@ -100,22 +110,49 @@ pub fn inner_radius(outer: f32, pad: f32) -> f32 {
 
 /// Corner radius of drop-down panels (`bar.panel_radius`, scaled).
 pub fn panel_radius(bar: &mandara_config::BarConfig) -> f32 {
-    radius(surfaces::ranges::PANEL_RADIUS.clamp(bar.panel_radius, mandara_config::defaults::PANEL_RADIUS_PX))
+    radius(
+        surfaces::ranges::PANEL_RADIUS
+            .clamp(bar.panel_radius, mandara_config::defaults::PANEL_RADIUS_PX),
+    )
 }
 
 /// Concave flare radius where panels meet the edge frame (scaled).
 pub fn flare_radius(bar: &mandara_config::BarConfig) -> f32 {
-    radius(surfaces::ranges::BAR_FLARE_RADIUS.clamp(bar.flare_radius, mandara_config::defaults::BAR_FLARE_RADIUS_PX))
+    radius(surfaces::ranges::BAR_FLARE_RADIUS.clamp(
+        bar.flare_radius,
+        mandara_config::defaults::BAR_FLARE_RADIUS_PX,
+    ))
 }
 
 /// Outer corner radius of the side panels (sidebar, power dock; scaled).
 pub fn side_panel_radius(look: &surfaces::SidebarLook) -> f32 {
-    radius(surfaces::ranges::SIDE_PANEL_RADIUS.clamp(look.radius, surfaces::defaults::SIDE_PANEL_RADIUS_PX))
+    radius(
+        surfaces::ranges::SIDE_PANEL_RADIUS
+            .clamp(look.radius, surfaces::defaults::SIDE_PANEL_RADIUS_PX),
+    )
 }
 
-/// A bar icon's designed size `px` scaled by `bar.icon_scale`.
+/// A bar icon's designed size `px` scaled by `bar.icon_scale` (the bar the
+/// content belongs to, while one is being built).
 pub fn bar_icon(px: f32) -> f32 {
-    px * f32::from_bits(BAR_ICON_SCALE.load(Ordering::Relaxed))
+    let scale = BAR_ICON_SCALE_OVERRIDE
+        .with(|override_| override_.get())
+        .unwrap_or_else(|| f32::from_bits(BAR_ICON_SCALE.load(Ordering::Relaxed)));
+    px * scale
+}
+
+/// Runs `f` with bar icons scaled by `scale`: an extra bar's own
+/// `icon_scale`, not the primary bar's.
+pub fn with_bar_icon_scale<R>(scale: f32, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<f32>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BAR_ICON_SCALE_OVERRIDE.with(|override_| override_.set(self.0));
+        }
+    }
+    let previous = BAR_ICON_SCALE_OVERRIDE.with(|override_| override_.replace(Some(scale)));
+    let _restore = Restore(previous);
+    f()
 }
 
 /// Corner radius of cards (`sidebar.look.card_radius`, scaled).
@@ -155,7 +192,10 @@ pub fn ink_bubbles() -> bool {
 
 /// The ink texture of surfaces.
 pub fn ink_texture() -> mandara_config::desktop::SurfaceTexture {
-    mandara_config::desktop::SurfaceTexture::ALL.get(usize::from(INK_TEXTURE.load(Ordering::Relaxed))).copied().unwrap_or_default()
+    mandara_config::desktop::SurfaceTexture::ALL
+        .get(usize::from(INK_TEXTURE.load(Ordering::Relaxed)))
+        .copied()
+        .unwrap_or_default()
 }
 
 /// The thick sliders draw their handle line (`style.slider_handle`).
@@ -165,13 +205,18 @@ pub fn slider_handle() -> bool {
 
 /// The design of the thick sliders (`style.slider_design`).
 pub fn slider_design() -> SliderDesign {
-    SliderDesign::ALL.get(usize::from(SLIDER_DESIGN.load(Ordering::Relaxed))).copied().unwrap_or_default()
+    SliderDesign::ALL
+        .get(usize::from(SLIDER_DESIGN.load(Ordering::Relaxed)))
+        .copied()
+        .unwrap_or_default()
 }
 
 /// `all[i]` for the index stored in `slot` (the first, classic one if
 /// out of range).
 fn design<T: Copy + Default>(slot: &AtomicU8, all: &[T]) -> T {
-    all.get(usize::from(slot.load(Ordering::Relaxed))).copied().unwrap_or_default()
+    all.get(usize::from(slot.load(Ordering::Relaxed)))
+        .copied()
+        .unwrap_or_default()
 }
 
 /// Stores `value`'s index in `all` into `slot`.
@@ -229,7 +274,9 @@ static INDEPENDENT_STUDIO: AtomicBool = AtomicBool::new(false);
 
 /// Selected Studio Looks provide their own card measurements.
 pub fn studio_card_metrics() -> Option<(f32, f32)> {
-    INDEPENDENT_STUDIO.load(Ordering::Relaxed).then(|| (card_radius(), card_padding()))
+    INDEPENDENT_STUDIO
+        .load(Ordering::Relaxed)
+        .then(|| (card_radius(), card_padding()))
 }
 
 fn apply_from<S: StyleSource>(cfg: &ShellConfig) {
@@ -237,19 +284,45 @@ fn apply_from<S: StyleSource>(cfg: &ShellConfig) {
     let st = S::style(cfg);
     let motion = S::motion(cfg);
     let (card_radius, card_padding) = S::cards(cfg);
-    let scale = if st.radius_scale.is_finite() { st.radius_scale.clamp(MIN_RADIUS_SCALE, MAX_RADIUS_SCALE) } else { 1.0 };
+    let scale = if st.radius_scale.is_finite() {
+        st.radius_scale.clamp(MIN_RADIUS_SCALE, MAX_RADIUS_SCALE)
+    } else {
+        1.0
+    };
     RADIUS_SCALE.store(scale.to_bits(), Ordering::Relaxed);
     BAR_ICON_SCALE.store(S::icon_scale(cfg).to_bits(), Ordering::Relaxed);
-    CARD_RADIUS.store(surfaces::ranges::CARD_RADIUS.clamp(card_radius, surfaces::defaults::CARD_RADIUS_PX).to_bits(), Ordering::Relaxed);
-    CARD_PADDING.store(surfaces::ranges::CARD_PADDING.clamp(card_padding, surfaces::defaults::CARD_PADDING_PX).to_bits(), Ordering::Relaxed);
+    CARD_RADIUS.store(
+        surfaces::ranges::CARD_RADIUS
+            .clamp(card_radius, surfaces::defaults::CARD_RADIUS_PX)
+            .to_bits(),
+        Ordering::Relaxed,
+    );
+    CARD_PADDING.store(
+        surfaces::ranges::CARD_PADDING
+            .clamp(card_padding, surfaces::defaults::CARD_PADDING_PX)
+            .to_bits(),
+        Ordering::Relaxed,
+    );
     SHADOWS.store(st.shadows, Ordering::Relaxed);
     BORDERS.store(st.borders, Ordering::Relaxed);
     INK_OUTLINE.store(st.ink.outline().to_bits(), Ordering::Relaxed);
     INK_SHADOW.store(st.ink.shadow().to_bits(), Ordering::Relaxed);
     INK_BUBBLES.store(st.ink.bubbles, Ordering::Relaxed);
-    INK_TEXTURE.store(mandara_config::desktop::SurfaceTexture::ALL.iter().position(|t| *t == st.ink.texture).unwrap_or(0) as u8, Ordering::Relaxed);
-    SLIDER_HANDLE.store(st.slider_handle == mandara_config::desktop::SliderHandle::Line, Ordering::Relaxed);
-    let design = SliderDesign::ALL.iter().position(|d| *d == st.slider_design).unwrap_or(0);
+    INK_TEXTURE.store(
+        mandara_config::desktop::SurfaceTexture::ALL
+            .iter()
+            .position(|t| *t == st.ink.texture)
+            .unwrap_or(0) as u8,
+        Ordering::Relaxed,
+    );
+    SLIDER_HANDLE.store(
+        st.slider_handle == mandara_config::desktop::SliderHandle::Line,
+        Ordering::Relaxed,
+    );
+    let design = SliderDesign::ALL
+        .iter()
+        .position(|d| *d == st.slider_design)
+        .unwrap_or(0);
     SLIDER_DESIGN.store(design as u8, Ordering::Relaxed);
     store_design(&BUTTON_DESIGN, &ButtonDesign::ALL, &st.button_design);
     store_design(&TOGGLE_DESIGN, &ToggleDesign::ALL, &st.toggle_design);
@@ -258,7 +331,10 @@ fn apply_from<S: StyleSource>(cfg: &ShellConfig) {
     store_design(&PROGRESS_DESIGN, &ProgressDesign::ALL, &st.progress_design);
     store_design(&SURFACE_CORNERS, &SurfaceCorners::ALL, &st.surface_corners);
     store_design(&CARD_STYLE, &CardStyle::ALL, &st.card_style);
-    WEIGHT.store(u32::from(S::typography(cfg).weight.clamp(MIN_WEIGHT, MAX_WEIGHT)), Ordering::Relaxed);
+    WEIGHT.store(
+        u32::from(S::typography(cfg).weight.clamp(MIN_WEIGHT, MAX_WEIGHT)),
+        Ordering::Relaxed,
+    );
     mandara_core::spring::set_time_scale(motion.speed);
     mandara_core::spring::set_motion_profile(motion_profile_of(&motion));
     mandara_core::choreo::set_choreography(choreography(&motion));
@@ -278,7 +354,13 @@ pub fn choreography(m: &mandara_config::MotionConfig) -> mandara_core::choreo::C
         E::Sweep => Entrance::Sweep,
         E::Drift => Entrance::Drift,
     };
-    mandara_core::choreo::Choreography::new(entrance, c.stagger, c.stretch, c.parallax, m.intensity())
+    mandara_core::choreo::Choreography::new(
+        entrance,
+        c.stagger,
+        c.stretch,
+        c.parallax,
+        m.intensity(),
+    )
 }
 
 /// The spring tuning and reduced motion of `cfg` (`[motion]`).
@@ -289,7 +371,12 @@ pub fn motion_profile(cfg: &ShellConfig) -> mandara_core::spring::MotionProfile 
 /// [`motion_profile`] of a `[motion]` table alone (Studio previews a preset
 /// over the current settings with it).
 pub fn motion_profile_of(m: &mandara_config::MotionConfig) -> mandara_core::spring::MotionProfile {
-    let mut profile = mandara_core::spring::MotionProfile::new(m.stiffness, m.damping, m.mass, m.reduced(mandara_core::spring::system_reduced_motion()));
+    let mut profile = mandara_core::spring::MotionProfile::new(
+        m.stiffness,
+        m.damping,
+        m.mass,
+        m.reduced(mandara_core::spring::system_reduced_motion()),
+    );
     let critical = 2.0 * (profile.feel.stiffness * profile.feel.mass).sqrt();
     profile.feel.damping += (critical - profile.feel.damping).max(0.0) * (1.0 - m.intensity());
     profile
@@ -298,7 +385,9 @@ pub fn motion_profile_of(m: &mandara_config::MotionConfig) -> mandara_core::spri
 /// Apply a portal preference to runtime state, including cached and open views.
 pub fn system_motion_changed(reduced: bool, cx: &mut gpui::App) {
     mandara_core::spring::set_system_reduced_motion(reduced);
-    let apply = cx.try_global::<ActiveStyleSource>().map_or(apply as fn(&ShellConfig), |source| source.0);
+    let apply = cx
+        .try_global::<ActiveStyleSource>()
+        .map_or(apply as fn(&ShellConfig), |source| source.0);
     apply(crate::state::config(cx).read(cx).get());
     crate::state::config(cx).update(cx, |_, cx| cx.notify());
     crate::state::sync_theme_from_config(cx);
@@ -312,7 +401,8 @@ pub fn follow_system_motion(cx: &mut gpui::App) {
         while let Ok(preference) = preferences.recv().await {
             cx.update(|cx| system_motion_changed(preference.reduced_motion, cx));
         }
-    }).detach();
+    })
+    .detach();
 }
 
 /// Everything that changes how surfaces look without a plugin noticing:
@@ -342,7 +432,7 @@ impl LookKey {
             motion: c.motion,
             time_locale: c.datetime.time_locale.clone(),
             appearance: c.appearance.clone(),
-            bar: c.bar.clone(),
+            bar: c.bar().clone(),
             sidebar: c.sidebar.clone(),
             panels: c.panels.clone(),
             osd: c.osd.clone(),
@@ -411,20 +501,58 @@ mod tests {
         assert_eq!(radius(10.0), 10.0);
         assert!(shadows());
         assert_eq!(mandara_core::spring::time_scale(), 1.0);
-        assert_eq!(slider_design(), SliderDesign::Classic, "the default design is the classic one");
+        assert_eq!(
+            slider_design(),
+            SliderDesign::Classic,
+            "the default design is the classic one"
+        );
         for design in SliderDesign::ALL {
             cfg.style.slider_design = design;
             apply(&cfg);
             assert_eq!(slider_design(), design);
         }
         apply(&ShellConfig::default());
-        let classic = (button_design(), toggle_design(), input_design(), chip_design(), progress_design(), surface_corners(), card_style());
-        assert_eq!(classic, (ButtonDesign::Classic, ToggleDesign::Classic, InputDesign::Classic, ChipDesign::Classic, ProgressDesign::Classic, SurfaceCorners::Rounded, CardStyle::Tonal), "every component starts classic");
+        let classic = (
+            button_design(),
+            toggle_design(),
+            input_design(),
+            chip_design(),
+            progress_design(),
+            surface_corners(),
+            card_style(),
+        );
+        assert_eq!(
+            classic,
+            (
+                ButtonDesign::Classic,
+                ToggleDesign::Classic,
+                InputDesign::Classic,
+                ChipDesign::Classic,
+                ProgressDesign::Classic,
+                SurfaceCorners::Rounded,
+                CardStyle::Tonal
+            ),
+            "every component starts classic"
+        );
         for preset in mandara_config::components::ComponentPreset::ALL {
             preset.apply(&mut cfg.style);
             apply(&cfg);
             let d = preset.designs();
-            assert_eq!((button_design(), toggle_design(), input_design(), chip_design(), progress_design(), surface_corners(), card_style()), (d.button, d.toggle, d.input, d.chip, d.progress, d.corners, d.card), "{preset:?}");
+            assert_eq!(
+                (
+                    button_design(),
+                    toggle_design(),
+                    input_design(),
+                    chip_design(),
+                    progress_design(),
+                    surface_corners(),
+                    card_style()
+                ),
+                (
+                    d.button, d.toggle, d.input, d.chip, d.progress, d.corners, d.card
+                ),
+                "{preset:?}"
+            );
         }
         apply(&ShellConfig::default());
     }
@@ -432,16 +560,25 @@ mod tests {
     #[test]
     fn motion_settings_become_the_spring_profile() {
         let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
-        use mandara_core::spring::{DEFAULT_DAMPING, DEFAULT_MASS, DEFAULT_STIFFNESS, MotionProfile};
+        use mandara_core::spring::{
+            DEFAULT_DAMPING, DEFAULT_MASS, DEFAULT_STIFFNESS, MotionProfile,
+        };
         let defaults = motion_profile(&ShellConfig::default());
-        assert_eq!(defaults, MotionProfile::default(), "the default config leaves springs as designed");
+        assert_eq!(
+            defaults,
+            MotionProfile::default(),
+            "the default config leaves springs as designed"
+        );
         let mut cfg = ShellConfig::default();
         cfg.motion.stiffness = DEFAULT_STIFFNESS * 2.0;
         cfg.motion.damping = DEFAULT_DAMPING / 2.0;
         cfg.motion.mass = DEFAULT_MASS * 1.5;
         cfg.motion.reduce_motion = true;
         let p = motion_profile(&cfg);
-        assert_eq!((p.feel.stiffness, p.feel.damping, p.feel.mass), (cfg.motion.stiffness, cfg.motion.damping, cfg.motion.mass));
+        assert_eq!(
+            (p.feel.stiffness, p.feel.damping, p.feel.mass),
+            (cfg.motion.stiffness, cfg.motion.damping, cfg.motion.mass)
+        );
         assert!(p.reduce);
         cfg.motion.reduce_motion = false;
         cfg.motion.intensity = 0.25;
@@ -458,13 +595,24 @@ mod tests {
     fn radius_math_is_concentric_and_bounded() {
         let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(concentric(26.0, 6.0), 20.0);
-        assert_eq!(concentric(4.0, 10.0), 0.0, "an inner corner never goes negative");
+        assert_eq!(
+            concentric(4.0, 10.0),
+            0.0,
+            "an inner corner never goes negative"
+        );
         let mut cfg = ShellConfig::default();
         cfg.style.radius_scale = 0.5;
         apply(&cfg);
         assert_eq!(radius(20.0), 10.0);
-        assert_eq!(inner_radius(26.0, 6.0), 7.0, "scale the outer, then subtract the padding");
-        assert_eq!(panel_radius(&cfg.bar), mandara_config::defaults::PANEL_RADIUS_PX * 0.5);
+        assert_eq!(
+            inner_radius(26.0, 6.0),
+            7.0,
+            "scale the outer, then subtract the padding"
+        );
+        assert_eq!(
+            panel_radius(cfg.bar()),
+            mandara_config::defaults::PANEL_RADIUS_PX * 0.5
+        );
         cfg.style.radius_scale = f32::NAN;
         apply(&cfg);
         assert_eq!(radius_scale(), 1.0, "a broken value falls back to 1");
@@ -472,7 +620,7 @@ mod tests {
         apply(&cfg);
         assert_eq!(radius(18.0), 0.0);
         cfg.style.radius_scale = 1.0;
-        cfg.bar.icon_scale = 1.5;
+        cfg.bar_mut().icon_scale = 1.5;
         cfg.sidebar.look.card_radius = 4.0;
         cfg.sidebar.look.card_padding = 200.0;
         apply(&cfg);
@@ -480,6 +628,13 @@ mod tests {
         assert_eq!(card_radius(), 4.0);
         assert_eq!(card_padding(), surfaces::ranges::CARD_PADDING.max);
         apply(&ShellConfig::default());
-        assert_eq!((bar_icon(14.0), card_radius(), card_padding()), (14.0, surfaces::defaults::CARD_RADIUS_PX, surfaces::defaults::CARD_PADDING_PX));
+        assert_eq!(
+            (bar_icon(14.0), card_radius(), card_padding()),
+            (
+                14.0,
+                surfaces::defaults::CARD_RADIUS_PX,
+                surfaces::defaults::CARD_PADDING_PX
+            )
+        );
     }
 }

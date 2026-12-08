@@ -109,21 +109,38 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    /// Resolves `cfg` with corner radii scaled by `radius_scale`.
+    /// Resolves the primary bar's settings with corner radii scaled by
+    /// `radius_scale` (the many consumers that mean "the bar").
     pub fn of(cfg: &ShellConfig, radius_scale: f32) -> Self {
-        let bar = &cfg.bar;
+        Self::of_bar(cfg, cfg.bar(), cfg.side_bars_join(), radius_scale)
+    }
+
+    /// Resolves one bar's settings. `joined` draws it as the edge frame
+    /// because the side bars join it (only ever the primary bar).
+    pub fn of_bar(
+        cfg: &ShellConfig,
+        bar: &mandara_config::BarConfig,
+        joined: bool,
+        radius_scale: f32,
+    ) -> Self {
         let d = mandara_config::defaults::BAR_HEIGHT_PX;
         let spacing = bar.chip_spacing();
-        // Joined side bars draw the bar as the edge frame (`ShellConfig::bar_layout`).
-        let layout = cfg.bar_layout();
-        let joined = cfg.side_bars_join();
+        let layout = if joined {
+            BarLayout::MinimalEdge
+        } else {
+            bar.effective_layout()
+        };
         let vertical = bar.position.is_vertical();
         let frame = bar.frame_thickness();
         // A side bar frames the display (`screen_frame`); a flush,
         // full-width top or bottom bar draws thin strips on the other
         // edges (`frame_strips`). The other styles have no frame.
         let screen_frame = if vertical { frame } else { 0.0 };
-        let frame_strips = if !vertical && layout.is_full_width() { frame } else { 0.0 };
+        let frame_strips = if !vertical && layout.is_full_width() {
+            frame
+        } else {
+            0.0
+        };
         let item_inset = bar.item_inset();
         let height = if vertical {
             bar.vertical_width()
@@ -133,17 +150,30 @@ impl Metrics {
             ranges::BAR_HEIGHT.clamp(bar.height, d)
         };
         // The hairline is one crisp strip: no flares bulging out of it.
-        let flare = if layout == BarLayout::Hairline { 0.0 } else { ranges::BAR_FLARE_RADIUS.clamp(bar.flare_radius, mandara_config::defaults::BAR_FLARE_RADIUS_PX) * radius_scale };
+        let flare = if layout == BarLayout::Hairline {
+            0.0
+        } else {
+            ranges::BAR_FLARE_RADIUS.clamp(
+                bar.flare_radius,
+                mandara_config::defaults::BAR_FLARE_RADIUS_PX,
+            ) * radius_scale
+        };
         Self {
             layout,
             position: bar.position,
             height,
-            edge_gap: ranges::BAR_EDGE_GAP.clamp(bar.edge_gap, mandara_config::defaults::BAR_EDGE_GAP_PX),
-            side_gap: ranges::BAR_SIDE_GAP.clamp(bar.side_gap, mandara_config::defaults::BAR_SIDE_GAP_PX),
+            edge_gap: ranges::BAR_EDGE_GAP
+                .clamp(bar.edge_gap, mandara_config::defaults::BAR_EDGE_GAP_PX),
+            side_gap: ranges::BAR_SIDE_GAP
+                .clamp(bar.side_gap, mandara_config::defaults::BAR_SIDE_GAP_PX),
             radius: bar.shape_radius() * radius_scale,
             flare,
             chip_padding: bar.chip_padding(),
-            chip_gap: if bar.separator == BarSeparator::None { spacing } else { spacing.max(SEPARATOR_MIN_GAP) },
+            chip_gap: if bar.separator == BarSeparator::None {
+                spacing
+            } else {
+                spacing.max(SEPARATOR_MIN_GAP)
+            },
             center: bar.center_align,
             floating_frame: layout.is_full_width() && bar.floating_frame && frame <= 0.0 && !joined,
             panel_gap: cfg.panels.gap(),
@@ -157,14 +187,24 @@ impl Metrics {
             notch_width: bar.notch_width(),
             notch_fit: 0.0,
             item_inset,
-            min_chip: if bar.item_capsules && bar.icon_shape != mandara_config::surfaces::BarIconShape::Match {
-                let inset = if layout.is_compact() { COMPACT_CHIP_INSET } else { item_inset };
+            min_chip: if bar.item_capsules
+                && bar.icon_shape != mandara_config::surfaces::BarIconShape::Match
+            {
+                let inset = if layout.is_compact() {
+                    COMPACT_CHIP_INSET
+                } else {
+                    item_inset
+                };
                 (height - inset * 2.0).max(0.0)
             } else {
                 0.0
             },
             frame_strips,
-            corner: if !vertical && joined && cfg.side_bar_on(false) && cfg.side_bars.left.pinned { cfg.side_bars.width() } else { 0.0 },
+            corner: if !vertical && joined && cfg.side_bar_on(false) && cfg.side_bars.left.pinned {
+                cfg.side_bars.width()
+            } else {
+                0.0
+            },
             corner_item: 0.0,
         }
     }
@@ -190,8 +230,13 @@ impl Metrics {
     /// is one and what the item draws fits inside it (an icon drawn as a
     /// round shape is its square; the padding round it draws nothing).
     pub fn corner_holds_item(&self) -> bool {
-        let round = self.min_chip > 0.0 && self.corner_item <= self.min_chip * crate::bar::items::ICON_ASPECT;
-        let drawn = if round { self.corner_item.min(self.min_chip) } else { self.corner_item };
+        let round = self.min_chip > 0.0
+            && self.corner_item <= self.min_chip * crate::bar::items::ICON_ASPECT;
+        let drawn = if round {
+            self.corner_item.min(self.min_chip)
+        } else {
+            self.corner_item
+        };
         self.corner > 0.0 && self.corner_item >= 1.0 && drawn <= self.corner + CORNER_SLACK_PX
     }
 
@@ -221,7 +266,11 @@ impl Metrics {
 
     /// Inset of chips from the bar's edges (smaller in the compact styles).
     pub fn chip_inset(&self) -> f32 {
-        if self.layout.is_compact() { COMPACT_CHIP_INSET } else { self.item_inset }
+        if self.layout.is_compact() {
+            COMPACT_CHIP_INSET
+        } else {
+            self.item_inset
+        }
     }
 
     /// Inset of items inside a floating pill or the island (the item
@@ -245,8 +294,8 @@ impl Metrics {
     /// Metrics of the default config at roundness 1 (tests, first frame).
     pub fn default_for(layout: BarLayout, position: BarPosition) -> Self {
         let mut cfg = ShellConfig::default();
-        cfg.bar.layout = layout;
-        cfg.bar.position = position;
+        cfg.bar_mut().layout = layout;
+        cfg.bar_mut().position = position;
         Self::of(&cfg, 1.0)
     }
 
@@ -272,7 +321,12 @@ impl Metrics {
             }
             rect(((surface_width - w) / 2.0).round(), 0.0, w, self.height)
         } else if self.floating_frame {
-            rect(self.side_gap, self.edge_gap, (surface_width - self.side_gap * 2.0).max(0.0), self.height)
+            rect(
+                self.side_gap,
+                self.edge_gap,
+                (surface_width - self.side_gap * 2.0).max(0.0),
+                self.height,
+            )
         } else {
             rect(0.0, 0.0, surface_width, self.height)
         }
@@ -281,7 +335,11 @@ impl Metrics {
     /// Corner radius of the floating frame or the notch's far corners
     /// (capped at half its height).
     pub fn frame_radius(&self) -> f32 {
-        if self.floating_frame || self.notch() { self.radius.min(self.height / 2.0) } else { 0.0 }
+        if self.floating_frame || self.notch() {
+            self.radius.min(self.height / 2.0)
+        } else {
+            0.0
+        }
     }
 
     /// The notch: an attached frame narrower than the edge.
@@ -292,7 +350,11 @@ impl Metrics {
     /// Distance from the bar's screen edge to its far side (top-oriented y
     /// of the bar's bottom edge).
     pub fn bar_far_edge(&self) -> f32 {
-        if self.attached() && !self.floating_frame { self.height } else { self.edge_gap + self.height }
+        if self.attached() && !self.floating_frame {
+            self.height
+        } else {
+            self.edge_gap + self.height
+        }
     }
 }
 
@@ -308,8 +370,14 @@ pub fn start_zone_width(slot_widths: &[f32], m: &Metrics) -> f32 {
         return w;
     }
     let mut visible = slot_widths.iter().copied().filter(|w| *w >= 1.0);
-    let trim = visible.next().map_or(0.0, |first| m.chip_length(first) - m.corner_item);
-    let gap = if visible.next().is_some() { m.corner_gap() } else { 0.0 };
+    let trim = visible
+        .next()
+        .map_or(0.0, |first| m.chip_length(first) - m.corner_item);
+    let gap = if visible.next().is_some() {
+        m.corner_gap()
+    } else {
+        0.0
+    };
     w - trim + gap
 }
 
@@ -322,7 +390,11 @@ pub fn zone_width(slot_widths: &[f32], m: &Metrics) -> f32 {
         total += m.chip_length(w);
         visible += 1;
     }
-    if visible == 0 { 0.0 } else { total + m.chip_gap * (visible - 1) as f32 }
+    if visible == 0 {
+        0.0
+    } else {
+        total + m.chip_gap * (visible - 1) as f32
+    }
 }
 
 /// Rounding slack the notch keeps past its items' width, px: the fitting
@@ -342,7 +414,11 @@ pub fn notch_fit(m: &Metrics, zones: [&[f32]; 3]) -> f32 {
             total += m.chip_length(w.ceil());
             visible += 1;
         }
-        if visible == 0 { 0.0 } else { total + m.chip_gap * (visible - 1) as f32 }
+        if visible == 0 {
+            0.0
+        } else {
+            total + m.chip_gap * (visible - 1) as f32
+        }
     };
     let [l, c, r] = zones.map(fit);
     if l + c + r <= 0.0 {
@@ -372,17 +448,31 @@ fn fair_split(room: f32, a: f32, b: f32) -> (f32, f32) {
 /// inside the screen flares, or the floating frame's / the notch's rounded
 /// ends.
 fn edge_inset(m: &Metrics, surface_width: f32) -> f32 {
-    if m.floating_frame || m.notch() { x_of(&m.frame(surface_width)) + m.frame_radius() * 0.5 + m.chip_inset() } else { m.side_gap + m.flare * 0.5 }
+    if m.floating_frame || m.notch() {
+        x_of(&m.frame(surface_width)) + m.frame_radius() * 0.5 + m.chip_inset()
+    } else {
+        m.side_gap + m.flare * 0.5
+    }
 }
 
 /// The island's (and micro pill's) gap between groups and inset of chips.
 fn island_spacing(m: &Metrics) -> (f32, f32) {
-    if m.layout == BarLayout::Micro { (MICRO_GAP, COMPACT_CHIP_INSET) } else { (ISLAND_GAP, m.pill_inset()) }
+    if m.layout == BarLayout::Micro {
+        (MICRO_GAP, COMPACT_CHIP_INSET)
+    } else {
+        (ISLAND_GAP, m.pill_inset())
+    }
 }
 
 /// [`zone_limits`] for groups placed apart between `start` and `end`
 /// (outer widths, so a floating pill's insets included).
-fn spread_limits(align: BarCenterAlign, keep_clear: bool, surface_width: f32, (start, end): (f32, f32), [l, c, r]: [f32; 3]) -> [f32; 3] {
+fn spread_limits(
+    align: BarCenterAlign,
+    keep_clear: bool,
+    surface_width: f32,
+    (start, end): (f32, f32),
+    [l, c, r]: [f32; 3],
+) -> [f32; 3] {
     let room = (end - start).max(0.0);
     let c = c.min(room);
     if c <= 0.0 {
@@ -393,7 +483,11 @@ fn spread_limits(align: BarCenterAlign, keep_clear: bool, surface_width: f32, (s
         // The middle group stays on the screen's middle: each side gets
         // the room up to it.
         let x = (surface_width - c) / 2.0;
-        return [(x - ZONE_GAP - start).max(0.0), room, (end - x - c - ZONE_GAP).max(0.0)];
+        return [
+            (x - ZONE_GAP - start).max(0.0),
+            room,
+            (end - x - c - ZONE_GAP).max(0.0),
+        ];
     }
     let (a, b) = fair_split(room - c - ZONE_GAP * 2.0, l, r);
     [a, room, b]
@@ -413,17 +507,38 @@ pub fn zone_limits(m: &Metrics, surface_width: f32, content: [f32; 3]) -> [f32; 
     match m.layout {
         BarLayout::MinimalEdge | BarLayout::Hairline | BarLayout::Notch => {
             let inset = edge_inset(m, surface_width);
-            spread_limits(m.center, m.notch(), surface_width, (m.start_inset(surface_width), surface_width - inset), content)
+            spread_limits(
+                m.center,
+                m.notch(),
+                surface_width,
+                (m.start_inset(surface_width), surface_width - inset),
+                content,
+            )
         }
         BarLayout::FloatingPills => {
             let pad = m.pill_inset() * 2.0;
             let pills = content.map(|c| if c > 0.0 { c + pad } else { 0.0 });
-            spread_limits(m.center, false, surface_width, (m.side_gap, surface_width - m.side_gap), pills).map(|l| (l - pad).max(0.0))
+            spread_limits(
+                m.center,
+                false,
+                surface_width,
+                (m.side_gap, surface_width - m.side_gap),
+                pills,
+            )
+            .map(|l| (l - pad).max(0.0))
         }
         BarLayout::ContiguousIsland | BarLayout::Micro => {
             let (gap, inset) = island_spacing(m);
-            let g = |i: usize| if m.layout == BarLayout::Micro && content[i] <= 0.0 { 0.0 } else { gap };
-            let room = (surface_width - m.side_gap * 2.0 - (g(0) / 2.0 + g(1) + g(2) / 2.0 + inset * 2.0)).max(0.0);
+            let g = |i: usize| {
+                if m.layout == BarLayout::Micro && content[i] <= 0.0 {
+                    0.0
+                } else {
+                    gap
+                }
+            };
+            let room =
+                (surface_width - m.side_gap * 2.0 - (g(0) / 2.0 + g(1) + g(2) / 2.0 + inset * 2.0))
+                    .max(0.0);
             let centre = content[1].min(room);
             let (l, r) = fair_split(room - centre, content[0], content[2]);
             [l, room, r]
@@ -442,8 +557,14 @@ pub fn zone_limits(m: &Metrics, surface_width: f32, content: [f32; 3]) -> [f32; 
 /// own room. The innermost slots give way first: they are squeezed down to
 /// [`MIN_SQUEEZED_SLOT`], and the ones with less room than that are left
 /// out. The kept slots always fit: their [`zone_width`] is at most `limit`.
-pub fn fit_slots(slot_widths: &[f32], m: &Metrics, limit: f32, from_end: bool) -> smallvec::SmallVec<[Option<f32>; 16]> {
-    let mut out: smallvec::SmallVec<[Option<f32>; 16]> = smallvec::smallvec![None; slot_widths.len()];
+pub fn fit_slots(
+    slot_widths: &[f32],
+    m: &Metrics,
+    limit: f32,
+    from_end: bool,
+) -> smallvec::SmallVec<[Option<f32>; 16]> {
+    let mut out: smallvec::SmallVec<[Option<f32>; 16]> =
+        smallvec::smallvec![None; slot_widths.len()];
     let mut used = 0.0;
     let mut first = true;
     let n = slot_widths.len();
@@ -456,7 +577,9 @@ pub fn fit_slots(slot_widths: &[f32], m: &Metrics, limit: f32, from_end: bool) -
         let gap = if first { 0.0 } else { m.chip_gap };
         let room = (limit - used - gap - m.chip_padding * 2.0).floor();
         // (A squared-up item needs its whole square.)
-        if (w > room && room < MIN_SQUEEZED_SLOT) || m.chip_length(w.min(room).max(0.0)) > limit - used - gap {
+        if (w > room && room < MIN_SQUEEZED_SLOT)
+            || m.chip_length(w.min(room).max(0.0)) > limit - used - gap
+        {
             // Full: this slot and every one inside it stay out.
             break;
         }
@@ -482,7 +605,10 @@ pub struct BarGeometry {
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
-    Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) }
+    Bounds {
+        origin: point(px(x), px(y)),
+        size: size(px(w), px(h)),
+    }
 }
 
 fn x_of(b: &Bounds<Pixels>) -> f32 {
@@ -502,7 +628,14 @@ fn h_of(b: &Bounds<Pixels>) -> f32 {
 /// `start_end` and the end zone beginning at `end_start`. `keep_clear`
 /// keeps even a screen-centred zone off its neighbours while there's room
 /// (the notch is too narrow to rely on the screen's middle being free).
-fn center_x(align: BarCenterAlign, surface_width: f32, start_end: f32, end_start: f32, cw: f32, keep_clear: bool) -> f32 {
+fn center_x(
+    align: BarCenterAlign,
+    surface_width: f32,
+    start_end: f32,
+    end_start: f32,
+    cw: f32,
+    keep_clear: bool,
+) -> f32 {
     let x = match align {
         BarCenterAlign::Screen => (surface_width - cw) / 2.0,
         BarCenterAlign::Between => start_end + (end_start - start_end - cw) / 2.0,
@@ -512,7 +645,11 @@ fn center_x(align: BarCenterAlign, surface_width: f32, start_end: f32, end_start
     // Never under a neighbour while there is room beside them; the true
     // screen center stays exact when it fits (the shipped look).
     let (lo, hi) = (start_end + ZONE_GAP, end_start - ZONE_GAP - cw);
-    if lo <= hi && (align != BarCenterAlign::Screen || keep_clear) { x.clamp(lo, hi) } else { x }
+    if lo <= hi && (align != BarCenterAlign::Screen || keep_clear) {
+        x.clamp(lo, hi)
+    } else {
+        x
+    }
 }
 
 /// Computes resting geometry. `content` holds each zone's width (see
@@ -530,31 +667,77 @@ pub fn compute(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometr
             let y = y_of(&frame) + inset_y;
             let left = rect(start, y, chip_w(0), chip_h);
             let right = rect(surface_width - inset - chip_w(2), y, chip_w(2), chip_h);
-            let cx = center_x(m.center, surface_width, start + chip_w(0), x_of(&right), chip_w(1), m.notch());
+            let cx = center_x(
+                m.center,
+                surface_width,
+                start + chip_w(0),
+                x_of(&right),
+                chip_w(1),
+                m.notch(),
+            );
             let center = rect(cx, y, chip_w(1), chip_h);
-            BarGeometry { pills: [left, center, right], backdrop: frame, separate_pills: false, pill_radius: px(m.radius.min(chip_h / 2.0)) }
+            BarGeometry {
+                pills: [left, center, right],
+                backdrop: frame,
+                separate_pills: false,
+                pill_radius: px(m.radius.min(chip_h / 2.0)),
+            }
         }
         BarLayout::FloatingPills => {
-            let pill_w = |i: usize| if content[i] > 0.0 { content[i] + m.pill_inset() * 2.0 } else { 0.0 };
+            let pill_w = |i: usize| {
+                if content[i] > 0.0 {
+                    content[i] + m.pill_inset() * 2.0
+                } else {
+                    0.0
+                }
+            };
             let y = m.edge_gap;
             let left = rect(m.side_gap, y, pill_w(0), h);
             let right = rect(surface_width - m.side_gap - pill_w(2), y, pill_w(2), h);
-            let cx = center_x(m.center, surface_width, m.side_gap + pill_w(0), x_of(&right), pill_w(1), false);
+            let cx = center_x(
+                m.center,
+                surface_width,
+                m.side_gap + pill_w(0),
+                x_of(&right),
+                pill_w(1),
+                false,
+            );
             let center = rect(cx, y, pill_w(1), h);
-            BarGeometry { pills: [left, center, right], backdrop: union(&[left, center, right]), separate_pills: true, pill_radius: px(m.radius.min(h / 2.0)) }
+            BarGeometry {
+                pills: [left, center, right],
+                backdrop: union(&[left, center, right]),
+                separate_pills: true,
+                pill_radius: px(m.radius.min(h / 2.0)),
+            }
         }
         BarLayout::ContiguousIsland | BarLayout::Micro => {
             let y = m.edge_gap;
             // The micro pill: tighter group gaps; empty groups take none.
             let (gap, inset) = island_spacing(m);
-            let g = |i: usize| if m.layout == BarLayout::Micro && content[i] <= 0.0 { 0.0 } else { gap };
+            let g = |i: usize| {
+                if m.layout == BarLayout::Micro && content[i] <= 0.0 {
+                    0.0
+                } else {
+                    gap
+                }
+            };
             let total = content.iter().sum::<f32>() + g(0) / 2.0 + g(1) + g(2) / 2.0 + inset * 2.0;
             let total = total.min(surface_width - m.side_gap * 2.0);
             let x0 = (surface_width - total) / 2.0;
             let left = rect(x0, y, content[0] + inset + g(0) / 2.0, h);
             let center = rect(x_of(&left) + w_of(&left), y, content[1] + g(1), h);
-            let right = rect(x_of(&center) + w_of(&center), y, content[2] + inset + g(2) / 2.0, h);
-            BarGeometry { pills: [left, center, right], backdrop: rect(x0, y, total, h), separate_pills: false, pill_radius: px(m.radius.min(h / 2.0)) }
+            let right = rect(
+                x_of(&center) + w_of(&center),
+                y,
+                content[2] + inset + g(2) / 2.0,
+                h,
+            );
+            BarGeometry {
+                pills: [left, center, right],
+                backdrop: rect(x0, y, total, h),
+                separate_pills: false,
+                pill_radius: px(m.radius.min(h / 2.0)),
+            }
         }
     }
 }
@@ -568,18 +751,54 @@ pub fn exclusive_zone(m: &Metrics) -> f32 {
 /// itself for floating layouts; a zero-height sliver under the chip for the
 /// edge frame, so the panel pours out of the bar.
 pub fn collapsed_rect(m: &Metrics, pill: Bounds<Pixels>) -> Bounds<Pixels> {
-    if m.attached() { rect(x_of(&pill), m.bar_far_edge(), w_of(&pill), 0.0) } else { pill }
+    if m.attached() {
+        rect(x_of(&pill), m.bar_far_edge(), w_of(&pill), 0.0)
+    } else {
+        pill
+    }
 }
 
 /// Where a panel starts (and returns to) for its open animation: the
 /// morph's chip / sliver, a short slide from the bar, or the expanded rect
 /// itself (no animation).
-pub fn start_rect(m: &Metrics, animation: mandara_config::surfaces::PanelAnimation, pill: Bounds<Pixels>, expanded: Bounds<Pixels>) -> Bounds<Pixels> {
+pub fn start_rect(
+    m: &Metrics,
+    animation: mandara_config::surfaces::PanelAnimation,
+    pill: Bounds<Pixels>,
+    expanded: Bounds<Pixels>,
+) -> Bounds<Pixels> {
     use mandara_config::surfaces::PanelAnimation;
     match animation {
         PanelAnimation::Morph => collapsed_rect(m, pill),
-        PanelAnimation::Slide => rect(x_of(&expanded), y_of(&expanded) - PANEL_SLIDE_PX, w_of(&expanded), h_of(&expanded)),
+        PanelAnimation::Slide => rect(
+            x_of(&expanded),
+            y_of(&expanded) - PANEL_SLIDE_PX,
+            w_of(&expanded),
+            h_of(&expanded),
+        ),
         PanelAnimation::None => expanded,
+    }
+}
+
+/// [`start_rect`] for a bar that may sit past `stack_origin` in a multi-bar
+/// stack. Attached Morph starts at [`Metrics::bar_far_edge`], so the origin
+/// must move with the bar; Slide / None already open from the displaced
+/// `expanded` rect and leave `stack_origin` unused.
+pub fn start_rect_stacked(
+    m: &Metrics,
+    animation: mandara_config::surfaces::PanelAnimation,
+    pill: Bounds<Pixels>,
+    expanded: Bounds<Pixels>,
+    stack_origin: f32,
+) -> Bounds<Pixels> {
+    use mandara_config::surfaces::PanelAnimation;
+    let collapsed = start_rect(m, animation, pill, expanded);
+    match animation {
+        PanelAnimation::Morph if m.attached() && stack_origin != 0.0 => Bounds {
+            origin: point(collapsed.origin.x, collapsed.origin.y + px(stack_origin)),
+            size: collapsed.size,
+        },
+        _ => collapsed,
     }
 }
 
@@ -588,16 +807,28 @@ pub fn start_rect(m: &Metrics, animation: mandara_config::surfaces::PanelAnimati
 /// ([`PanelAnchor`]); at most `panel_max_height` of `free_h`. Attached
 /// panels hang from the bar bottom; floating ones float `panel_gap` below
 /// the pill.
-pub fn dashboard_rect(m: &Metrics, origin_pill: Bounds<Pixels>, dashboard: Size<Pixels>, surface_width: f32, free_h: f32) -> Bounds<Pixels> {
+pub fn dashboard_rect(
+    m: &Metrics,
+    origin_pill: Bounds<Pixels>,
+    dashboard: Size<Pixels>,
+    surface_width: f32,
+    free_h: f32,
+) -> Bounds<Pixels> {
     let attached = m.attached();
     let margin = panel_margin(m, surface_width);
     let pad = m.panel_pad * 2.0;
     // Along the bar: the panel's width (its height beside a side bar);
     // away from it: its height (its width beside a side bar).
     let (along, away) = if m.vertical {
-        (f32::from(dashboard.height) + pad, f32::from(dashboard.width) * m.panel_width_scale + pad)
+        (
+            f32::from(dashboard.height) + pad,
+            f32::from(dashboard.width) * m.panel_width_scale + pad,
+        )
     } else {
-        (f32::from(dashboard.width) * m.panel_width_scale + pad, f32::from(dashboard.height) + pad)
+        (
+            f32::from(dashboard.width) * m.panel_width_scale + pad,
+            f32::from(dashboard.height) + pad,
+        )
     };
     let w = along.min(surface_width - margin * 2.0).max(0.0);
     let chip_mid = x_of(&origin_pill) + w_of(&origin_pill) / 2.0;
@@ -605,12 +836,22 @@ pub fn dashboard_rect(m: &Metrics, origin_pill: Bounds<Pixels>, dashboard: Size<
         PanelAnchor::Pill => chip_mid,
         PanelAnchor::Center => surface_width / 2.0,
         PanelAnchor::Edge if chip_mid < surface_width * EDGE_ANCHOR_THIRD => margin + w / 2.0,
-        PanelAnchor::Edge if chip_mid > surface_width * (1.0 - EDGE_ANCHOR_THIRD) => surface_width - margin - w / 2.0,
+        PanelAnchor::Edge if chip_mid > surface_width * (1.0 - EDGE_ANCHOR_THIRD) => {
+            surface_width - margin - w / 2.0
+        }
         PanelAnchor::Edge => chip_mid,
     };
     let x = (center_x - w / 2.0).clamp(margin, (surface_width - margin - w).max(margin));
-    let top = if attached { m.bar_far_edge() } else { y_of(&origin_pill) + h_of(&origin_pill) + m.panel_gap };
-    let max_h = if free_h > 0.0 { free_h * m.panel_max_height } else { f32::MAX };
+    let top = if attached {
+        m.bar_far_edge()
+    } else {
+        y_of(&origin_pill) + h_of(&origin_pill) + m.panel_gap
+    };
+    let max_h = if free_h > 0.0 {
+        free_h * m.panel_max_height
+    } else {
+        f32::MAX
+    };
     rect(x, top, w, away.min(max_h))
 }
 
@@ -636,13 +877,23 @@ fn panel_margin(m: &Metrics, surface_width: f32) -> f32 {
 /// The gap a panel keeps from an open sidebar: room for both shapes'
 /// flares beside an attached bar, the floating gap otherwise.
 pub fn sidebar_gap(m: &Metrics) -> f32 {
-    if m.attached() { m.flare * 2.0 + FLARE_CLEARANCE } else { m.side_gap }
+    if m.attached() {
+        m.flare * 2.0 + FLARE_CLEARANCE
+    } else {
+        m.side_gap
+    }
 }
 
 /// Where the fully open sidebar sits across a surface `surface_width`
 /// wide: `(x0, x1)`, `width` wide, `inset` from its edge (a floating
 /// sidebar's margin) and beside a side bar `beside_bar` thick on that edge.
-pub fn sidebar_span(surface_width: f32, width: f32, inset: f32, beside_bar: f32, right: bool) -> (f32, f32) {
+pub fn sidebar_span(
+    surface_width: f32,
+    width: f32,
+    inset: f32,
+    beside_bar: f32,
+    right: bool,
+) -> (f32, f32) {
     if right {
         let x1 = surface_width - beside_bar - inset;
         (x1 - width, x1)
@@ -659,14 +910,20 @@ pub fn sidebar_span(surface_width: f32, width: f32, inset: f32, beside_bar: f32,
 /// a sidebar on the left). One that already clears it, or that neither
 /// side has room for (a narrow screen), keeps its place and is drawn over
 /// the sidebar.
-pub fn clear_of_sidebar(m: &Metrics, panel: Bounds<Pixels>, side: (f32, f32), surface_width: f32) -> Bounds<Pixels> {
+pub fn clear_of_sidebar(
+    m: &Metrics,
+    panel: Bounds<Pixels>,
+    side: (f32, f32),
+    surface_width: f32,
+) -> Bounds<Pixels> {
     let (x, w) = (x_of(&panel), w_of(&panel));
     let (s0, s1) = side;
     if x + w <= s0 || x >= s1 || s1 <= s0 {
         return panel;
     }
     let (margin, gap) = (panel_margin(m, surface_width), sidebar_gap(m));
-    let fits = |nx: f32| nx >= margin - FIT_SLACK_PX && nx + w <= surface_width - margin + FIT_SLACK_PX;
+    let fits =
+        |nx: f32| nx >= margin - FIT_SLACK_PX && nx + w <= surface_width - margin + FIT_SLACK_PX;
     [s0 - gap - w, s1 + gap]
         .into_iter()
         .filter(|&nx| fits(nx))
@@ -677,7 +934,12 @@ pub fn clear_of_sidebar(m: &Metrics, panel: Bounds<Pixels>, side: (f32, f32), su
 /// Mirrors a rect vertically inside a surface `surface_h` tall
 /// (`y' = surface_h − y − h`). An involution: mirroring twice is identity.
 pub fn mirror_y(b: Bounds<Pixels>, surface_h: f32) -> Bounds<Pixels> {
-    rect(x_of(&b), surface_h - y_of(&b) - h_of(&b), w_of(&b), h_of(&b))
+    rect(
+        x_of(&b),
+        surface_h - y_of(&b) - h_of(&b),
+        w_of(&b),
+        h_of(&b),
+    )
 }
 
 /// Places top-oriented geometry for the bar's screen `position`: identity at
@@ -716,19 +978,32 @@ pub fn transpose(b: Bounds<Pixels>) -> Bounds<Pixels> {
 
 /// Mirrors a rect horizontally inside a surface `surface_w` wide.
 pub fn mirror_x(b: Bounds<Pixels>, surface_w: f32) -> Bounds<Pixels> {
-    rect(surface_w - x_of(&b) - w_of(&b), y_of(&b), w_of(&b), h_of(&b))
+    rect(
+        surface_w - x_of(&b) - w_of(&b),
+        y_of(&b),
+        w_of(&b),
+        h_of(&b),
+    )
 }
 
 /// The surface's extent along the bar (its width, or height for a side
 /// bar) and away from it.
 pub fn bar_axes(m: &Metrics, surface: (f32, f32)) -> (f32, f32) {
-    if m.vertical { (surface.1, surface.0) } else { surface }
+    if m.vertical {
+        (surface.1, surface.0)
+    } else {
+        surface
+    }
 }
 
 /// The screen rect the bar reserves (its exclusive zone along its edge).
 pub fn reserved_rect(m: &Metrics, surface: (f32, f32)) -> Bounds<Pixels> {
     let (along, _) = bar_axes(m, surface);
-    orient(m.position, rect(0.0, 0.0, along, exclusive_zone(m)), surface)
+    orient(
+        m.position,
+        rect(0.0, 0.0, along, exclusive_zone(m)),
+        surface,
+    )
 }
 
 /// Where `at` (output px) falls along the bar, when it lies in the band
@@ -748,7 +1023,10 @@ pub fn band_hit(m: &Metrics, output: (f32, f32), at: (f32, f32)) -> Option<f32> 
 /// The screen frame around a side bar's display: the three thin strips on
 /// the edges without the bar, and the inner opening whose corners get
 /// concave flares. `None` without a frame.
-pub fn screen_frame(m: &Metrics, surface: (f32, f32)) -> Option<([Bounds<Pixels>; 3], Bounds<Pixels>)> {
+pub fn screen_frame(
+    m: &Metrics,
+    surface: (f32, f32),
+) -> Option<([Bounds<Pixels>; 3], Bounds<Pixels>)> {
     let t = m.screen_frame;
     if t <= 0.0 || !m.vertical {
         return None;
@@ -756,9 +1034,21 @@ pub fn screen_frame(m: &Metrics, surface: (f32, f32)) -> Option<([Bounds<Pixels>
     let (along, away) = bar_axes(m, surface);
     let zone = exclusive_zone(m);
     // Bar space: the bar at y = 0..zone; strips at both ends and the far side.
-    let strips = [rect(0.0, zone, t, away - zone), rect(along - t, zone, t, away - zone), rect(t, away - t, (along - t * 2.0).max(0.0), t)];
-    let inner = rect(t, zone, (along - t * 2.0).max(0.0), (away - zone - t).max(0.0));
-    Some((strips.map(|r| orient(m.position, r, surface)), orient(m.position, inner, surface)))
+    let strips = [
+        rect(0.0, zone, t, away - zone),
+        rect(along - t, zone, t, away - zone),
+        rect(t, away - t, (along - t * 2.0).max(0.0), t),
+    ];
+    let inner = rect(
+        t,
+        zone,
+        (along - t * 2.0).max(0.0),
+        (away - zone - t).max(0.0),
+    );
+    Some((
+        strips.map(|r| orient(m.position, r, surface)),
+        orient(m.position, inner, surface),
+    ))
 }
 
 /// A rect as plain numbers `(x, y, w, h)`.
@@ -783,7 +1073,13 @@ pub struct EdgeFrame {
 /// bar, its top for a bottom one), with fillets of radius `flare`.
 /// `covered` says which sides (left, right) a joined side bar covers: it
 /// draws that side's strip and far fillet itself. `None` without a frame.
-pub fn edge_frame(m: &Metrics, surface: (f32, f32), bar_edge: f32, flare: f32, covered: [bool; 2]) -> Option<EdgeFrame> {
+pub fn edge_frame(
+    m: &Metrics,
+    surface: (f32, f32),
+    bar_edge: f32,
+    flare: f32,
+    covered: [bool; 2],
+) -> Option<EdgeFrame> {
     let t = m.frame_strips;
     if t <= 0.0 || m.vertical || !m.attached() || m.floating_frame || m.notch() {
         return None;
@@ -792,23 +1088,59 @@ pub fn edge_frame(m: &Metrics, surface: (f32, f32), bar_edge: f32, flare: f32, c
     let r = flare.max(0.0);
     let bottom = m.position == BarPosition::Bottom;
     // The opening between the bar and the far strip.
-    let (open_y0, open_y1) = if bottom { (t, bar_edge) } else { (bar_edge, h - t) };
-    let far = if bottom { (0.0, 0.0, w, t) } else { (0.0, h - t, w, t) };
+    let (open_y0, open_y1) = if bottom {
+        (t, bar_edge)
+    } else {
+        (bar_edge, h - t)
+    };
+    let far = if bottom {
+        (0.0, 0.0, w, t)
+    } else {
+        (0.0, h - t, w, t)
+    };
     let side = |x: f32| (x, open_y0, t, (open_y1 - open_y0).max(0.0));
-    let (left_c, right_c) = if bottom { (FlareCenter::BottomRight, FlareCenter::BottomLeft) } else { (FlareCenter::TopRight, FlareCenter::TopLeft) };
+    let (left_c, right_c) = if bottom {
+        (FlareCenter::BottomRight, FlareCenter::BottomLeft)
+    } else {
+        (FlareCenter::TopRight, FlareCenter::TopLeft)
+    };
     let flare_y = if bottom { open_y0 } else { open_y1 - r };
     let fillet = |x: f32, c: FlareCenter| (r > 0.0).then_some((x, flare_y, r, c));
     Some(EdgeFrame {
-        strips: [Some(far), (!covered[0]).then(|| side(0.0)), (!covered[1]).then(|| side(w - t))],
-        flares: [if covered[0] { None } else { fillet(t, left_c) }, if covered[1] { None } else { fillet(w - t - r, right_c) }],
+        strips: [
+            Some(far),
+            (!covered[0]).then(|| side(0.0)),
+            (!covered[1]).then(|| side(w - t)),
+        ],
+        flares: [
+            if covered[0] { None } else { fillet(t, left_c) },
+            if covered[1] {
+                None
+            } else {
+                fillet(w - t - r, right_c)
+            },
+        ],
         inset: t,
     })
 }
 
 /// [`morph_progress`] for rects on the screen: a side bar's panels morph
 /// along x, so their rects are taken back to bar space first.
-pub fn morph_progress_on(m: &Metrics, current: Bounds<Pixels>, collapsed: Bounds<Pixels>, expanded: Bounds<Pixels>) -> f32 {
-    if m.vertical { morph_progress(transpose(current), transpose(collapsed), transpose(expanded)) } else { morph_progress(current, collapsed, expanded) }
+pub fn morph_progress_on(
+    m: &Metrics,
+    current: Bounds<Pixels>,
+    collapsed: Bounds<Pixels>,
+    expanded: Bounds<Pixels>,
+) -> f32 {
+    if m.vertical {
+        morph_progress(
+            transpose(current),
+            transpose(collapsed),
+            transpose(expanded),
+        )
+    } else {
+        morph_progress(current, collapsed, expanded)
+    }
 }
 
 /// The band of the screen the bar reserves, as `(y, height)` in surface
@@ -849,7 +1181,15 @@ pub type Flares = SmallVec<[(f32, f32, f32, FlareCenter); 2]>;
 /// side bar) and fillets of radius `flare` at both ends of its inner edge.
 /// A column only reaches a screen edge the bar doesn't cover; next to the
 /// notch it rises to the notch's edge and merges into the notch.
-pub fn side_column(m: &Metrics, surface: (f32, f32), x: f32, w: f32, right: bool, span: (f32, f32), flare: f32) -> SideColumn {
+pub fn side_column(
+    m: &Metrics,
+    surface: (f32, f32),
+    x: f32,
+    w: f32,
+    right: bool,
+    span: (f32, f32),
+    flare: f32,
+) -> SideColumn {
     let (sw, sh) = surface;
     let r = flare.max(0.0);
     // The inner edge, and where its fillets' squares start.
@@ -857,7 +1197,11 @@ pub fn side_column(m: &Metrics, surface: (f32, f32), x: f32, w: f32, right: bool
     let fx = if right { inner - r } else { inner };
     // Arc centres of a fillet below a horizontal surface (top) and above one
     // (bottom): the filled part hugs the column and that surface.
-    let (top_c, bottom_c) = if right { (FlareCenter::BottomLeft, FlareCenter::TopLeft) } else { (FlareCenter::BottomRight, FlareCenter::TopRight) };
+    let (top_c, bottom_c) = if right {
+        (FlareCenter::BottomLeft, FlareCenter::TopLeft)
+    } else {
+        (FlareCenter::BottomRight, FlareCenter::TopRight)
+    };
     let (mut y0, mut y1) = (span.0, span.0 + span.1);
     let mut flares = Flares::new();
     let mut notch = None;
@@ -866,9 +1210,17 @@ pub fn side_column(m: &Metrics, surface: (f32, f32), x: f32, w: f32, right: bool
         let (nx, nw, nh) = (x_of(&frame), w_of(&frame), m.height);
         let bottom = m.position == BarPosition::Bottom;
         // The column reaches the notch's edge.
-        if bottom { y1 = sh } else { y0 = 0.0 }
+        if bottom {
+            y1 = sh
+        } else {
+            y0 = 0.0
+        }
         // Joined once the column's shoulder would touch the notch's.
-        let joined = if right { inner <= nx + nw + r } else { inner >= nx - r };
+        let joined = if right {
+            inner <= nx + nw + r
+        } else {
+            inner >= nx - r
+        };
         if joined {
             notch = Some(if right {
                 let end = inner.clamp(nx, nx + nw);
@@ -879,17 +1231,33 @@ pub fn side_column(m: &Metrics, surface: (f32, f32), x: f32, w: f32, right: bool
                 let start = if inner < nx { inner } else { start };
                 (start, nx + nw - start, true, false)
             });
-            flares.push(if bottom { (fx, sh - nh - r, r, bottom_c) } else { (fx, nh, r, top_c) });
+            flares.push(if bottom {
+                (fx, sh - nh - r, r, bottom_c)
+            } else {
+                (fx, nh, r, top_c)
+            });
         } else {
-            flares.push(if bottom { (fx, sh - r, r, bottom_c) } else { (fx, 0.0, r, top_c) });
+            flares.push(if bottom {
+                (fx, sh - r, r, bottom_c)
+            } else {
+                (fx, 0.0, r, top_c)
+            });
         }
-        flares.push(if bottom { (fx, 0.0, r, top_c) } else { (fx, sh - r, r, bottom_c) });
+        flares.push(if bottom {
+            (fx, 0.0, r, top_c)
+        } else {
+            (fx, sh - r, r, bottom_c)
+        });
     } else {
         flares.push((fx, y0, r, top_c));
         flares.push((fx, y1 - r, r, bottom_c));
     }
     flares.retain(|f| f.2 > 0.0);
-    SideColumn { column: (x, y0, w, (y1 - y0).max(0.0)), flares, notch }
+    SideColumn {
+        column: (x, y0, w, (y1 - y0).max(0.0)),
+        flares,
+        notch,
+    }
 }
 
 /// Smallest rect containing all `rects`.
@@ -916,7 +1284,11 @@ pub fn union_iter(rects: impl IntoIterator<Item = Bounds<Pixels>>) -> Option<Bou
 /// Morph progress `0..=1` of an island between its collapsed and expanded
 /// rects, based on height (the dominant axis of the morph) — or on the
 /// travel for a slide that keeps its size.
-pub fn morph_progress(current: Bounds<Pixels>, collapsed: Bounds<Pixels>, expanded: Bounds<Pixels>) -> f32 {
+pub fn morph_progress(
+    current: Bounds<Pixels>,
+    collapsed: Bounds<Pixels>,
+    expanded: Bounds<Pixels>,
+) -> f32 {
     let span = h_of(&expanded) - h_of(&collapsed);
     if span.abs() >= f32::EPSILON {
         return ((h_of(&current) - h_of(&collapsed)) / span).clamp(0.0, 1.0);
@@ -937,12 +1309,24 @@ mod tests {
         let mut m = Metrics::default_for(BarLayout::Notch, BarPosition::Top);
         m.notch_width = 0.5;
         let frame = m.frame(1920.0);
-        assert_eq!((x_of(&frame), w_of(&frame), y_of(&frame)), (480.0, 960.0, 0.0));
+        assert_eq!(
+            (x_of(&frame), w_of(&frame), y_of(&frame)),
+            (480.0, 960.0, 0.0)
+        );
         assert!(m.attached() && !m.floating_frame);
         let g = compute(&m, 1920.0, [200.0, 300.0, 300.0]);
-        assert!(x_of(&g.pills[0]) >= x_of(&frame), "the left group sits inside the notch");
-        assert!(x_of(&g.pills[2]) + w_of(&g.pills[2]) <= x_of(&frame) + w_of(&frame), "so does the right one");
-        assert!(x_of(&g.pills[1]) + w_of(&g.pills[1]) <= x_of(&g.pills[2]), "the middle group keeps clear of the right one");
+        assert!(
+            x_of(&g.pills[0]) >= x_of(&frame),
+            "the left group sits inside the notch"
+        );
+        assert!(
+            x_of(&g.pills[2]) + w_of(&g.pills[2]) <= x_of(&frame) + w_of(&frame),
+            "so does the right one"
+        );
+        assert!(
+            x_of(&g.pills[1]) + w_of(&g.pills[1]) <= x_of(&g.pills[2]),
+            "the middle group keeps clear of the right one"
+        );
         // Panels stay on the notch's straight edge.
         let panel = dashboard_rect(&m, g.pills[0], size(px(300.0), px(200.0)), 1920.0, 1000.0);
         assert!(x_of(&panel) >= x_of(&frame) + m.frame_radius());
@@ -962,7 +1346,10 @@ mod tests {
             std::array::from_fn::<_, 3, _>(|z| fit_slots(zones[z], m, limits[z], z == 2))
         };
         let whole = |zones: [&[f32]; 3], fit: &[smallvec::SmallVec<[Option<f32>; 16]>; 3]| {
-            zones.iter().zip(fit).all(|(z, f)| z.iter().zip(f).all(|(w, l)| l.is_some_and(|l| l >= *w)))
+            zones
+                .iter()
+                .zip(fit)
+                .all(|(z, f)| z.iter().zip(f).all(|(w, l)| l.is_some_and(|l| l >= *w)))
         };
         // Few items: the notch keeps its share.
         let small: [&[f32]; 3] = [&[24.0, 180.0], &[60.0, 120.0], &[24.0, 24.0, 24.0]];
@@ -972,29 +1359,56 @@ mod tests {
         assert!(whole(small, &fitted(&m, small)));
         // Wider than half the output (the shipped items): it grows to
         // hold every one whole, centred, and stays inside its shoulders.
-        let wide: [&[f32]; 3] = [&[24.0, 320.5, 96.0], &[60.0, 220.0], &[90.0, 140.3, 24.0, 24.0, 24.0, 24.0]];
+        let wide: [&[f32]; 3] = [
+            &[24.0, 320.5, 96.0],
+            &[60.0, 220.0],
+            &[90.0, 140.3, 24.0, 24.0, 24.0, 24.0],
+        ];
         m.notch_fit = notch_fit(&m, wide);
         assert!(m.notch_fit > 960.0 && m.notch_fit < sw - m.flare * 2.0);
         let frame = m.frame(sw);
         assert!(w_of(&frame) >= m.notch_fit && w_of(&frame) <= m.notch_fit + 1.0);
-        assert_eq!(x_of(&frame), sw - x_of(&frame) - w_of(&frame), "centred on whole px");
+        assert_eq!(
+            x_of(&frame),
+            sw - x_of(&frame) - w_of(&frame),
+            "centred on whole px"
+        );
         let fit = fitted(&m, wide);
         assert!(whole(wide, &fit), "nothing squeezed or left out");
         let widths = std::array::from_fn(|z| zone_width(wide[z], &m));
         let g = compute(&m, sw, widths);
-        assert!(x_of(&g.pills[0]) >= x_of(&frame) && x_of(&g.pills[2]) + w_of(&g.pills[2]) <= x_of(&frame) + w_of(&frame));
-        assert!(x_of(&g.pills[0]) + w_of(&g.pills[0]) <= x_of(&g.pills[1]) && x_of(&g.pills[1]) + w_of(&g.pills[1]) <= x_of(&g.pills[2]));
+        assert!(
+            x_of(&g.pills[0]) >= x_of(&frame)
+                && x_of(&g.pills[2]) + w_of(&g.pills[2]) <= x_of(&frame) + w_of(&frame)
+        );
+        assert!(
+            x_of(&g.pills[0]) + w_of(&g.pills[0]) <= x_of(&g.pills[1])
+                && x_of(&g.pills[1]) + w_of(&g.pills[1]) <= x_of(&g.pills[2])
+        );
         // Wider than the output: the notch stops at the edge less its
         // shoulders, and the edge frame's fitting squeezes the innermost
         // slot (a long title) instead of leaving items out.
-        let huge: [&[f32]; 3] = [&[24.0, 320.0, 1400.0], &[60.0, 220.0], &[90.0, 140.0, 24.0, 24.0]];
+        let huge: [&[f32]; 3] = [
+            &[24.0, 320.0, 1400.0],
+            &[60.0, 220.0],
+            &[90.0, 140.0, 24.0, 24.0],
+        ];
         m.notch_fit = notch_fit(&m, huge);
         assert!(m.notch_fit > sw);
         let frame = m.frame(sw);
-        assert!(x_of(&frame) >= m.flare && x_of(&frame) + w_of(&frame) <= sw - m.flare, "the shoulders stay on screen");
+        assert!(
+            x_of(&frame) >= m.flare && x_of(&frame) + w_of(&frame) <= sw - m.flare,
+            "the shoulders stay on screen"
+        );
         let fit = fitted(&m, huge);
-        assert!(fit.iter().all(|z| z.iter().all(Option::is_some)), "every item kept");
-        assert!(fit[0][2].is_some_and(|l| l < 1400.0), "the title is squeezed");
+        assert!(
+            fit.iter().all(|z| z.iter().all(Option::is_some)),
+            "every item kept"
+        );
+        assert!(
+            fit[0][2].is_some_and(|l| l < 1400.0),
+            "the title is squeezed"
+        );
         // A notch set wider than that by hand keeps its width.
         m.notch_width = 1.0;
         assert_eq!(w_of(&m.frame(sw)), sw);
@@ -1021,7 +1435,10 @@ mod tests {
         assert_eq!(zone_width(&[], &e), 0.0);
         assert_eq!(zone_width(&[0.0, 0.0], &e), 0.0);
         assert_eq!(zone_width(&[20.0], &e), 20.0 + e.chip_padding * 2.0);
-        assert_eq!(zone_width(&[20.0, 0.0, 30.0], &e), 50.0 + e.chip_padding * 4.0 + e.chip_gap);
+        assert_eq!(
+            zone_width(&[20.0, 0.0, 30.0], &e),
+            50.0 + e.chip_padding * 4.0 + e.chip_gap
+        );
     }
 
     #[test]
@@ -1055,7 +1472,11 @@ mod tests {
 
     #[test]
     fn contiguous_island_groups_are_adjacent_and_centered() {
-        let g = compute(&m(BarLayout::ContiguousIsland), 1920.0, [120.0, 90.0, 150.0]);
+        let g = compute(
+            &m(BarLayout::ContiguousIsland),
+            1920.0,
+            [120.0, 90.0, 150.0],
+        );
         let [l, c, r] = g.pills;
         assert!((x_of(&l) + w_of(&l) - x_of(&c)).abs() < 0.01);
         assert!((x_of(&c) + w_of(&c) - x_of(&r)).abs() < 0.01);
@@ -1097,7 +1518,10 @@ mod tests {
         assert_eq!(mirror_y(r, 1440.0), rect(10.0, 1440.0 - 36.0, 120.0, 30.0));
         assert_eq!(mirror_y(mirror_y(r, 1440.0), 1440.0), r);
         assert_eq!(orient(BarPosition::Top, r, (1920.0, 1440.0)), r);
-        assert_eq!(orient(BarPosition::Bottom, r, (1920.0, 1440.0)), mirror_y(r, 1440.0));
+        assert_eq!(
+            orient(BarPosition::Bottom, r, (1920.0, 1440.0)),
+            mirror_y(r, 1440.0)
+        );
     }
 
     #[test]
@@ -1123,7 +1547,11 @@ mod tests {
         let g = compute(&c, 1920.0, [120.0, 90.0, 150.0]);
         let chip = g.pills[1]; // top-oriented
         let collapsed = orient(c.position, collapsed_rect(&c, chip), (1920.0, sh));
-        let expanded = orient(c.position, dashboard_rect(&c, chip, size(px(420.0), px(520.0)), 1920.0, FREE), (1920.0, sh));
+        let expanded = orient(
+            c.position,
+            dashboard_rect(&c, chip, size(px(420.0), px(520.0)), 1920.0, FREE),
+            (1920.0, sh),
+        );
         // Collapsed: a zero-height sliver on the bar's top edge.
         assert_eq!(h_of(&collapsed), 0.0);
         assert_eq!(y_of(&collapsed), bar_top);
@@ -1146,10 +1574,18 @@ mod tests {
             let sh = 1440.0;
             let g = compute(&c, 1920.0, [120.0, 90.0, 150.0]);
             let pill = orient(c.position, g.pills[2], (1920.0, sh));
-            assert_eq!(y_of(&pill) + h_of(&pill), sh - c.edge_gap, "pill floats edge_gap above the bottom edge");
+            assert_eq!(
+                y_of(&pill) + h_of(&pill),
+                sh - c.edge_gap,
+                "pill floats edge_gap above the bottom edge"
+            );
             let top_pill = orient(c.position, pill, (1920.0, sh));
             let collapsed = orient(c.position, collapsed_rect(&c, top_pill), (1920.0, sh));
-            let expanded = orient(c.position, dashboard_rect(&c, top_pill, size(px(420.0), px(520.0)), 1920.0, FREE), (1920.0, sh));
+            let expanded = orient(
+                c.position,
+                dashboard_rect(&c, top_pill, size(px(420.0), px(520.0)), 1920.0, FREE),
+                (1920.0, sh),
+            );
             assert_eq!(collapsed, pill);
             assert_eq!(y_of(&expanded) + h_of(&expanded), y_of(&pill) - c.panel_gap);
             assert!(y_of(&expanded) >= 0.0);
@@ -1169,37 +1605,47 @@ mod tests {
     fn every_radius_control_changes_every_layout() {
         let mut cfg = ShellConfig::default();
         for layout in BarLayout::ALL {
-            cfg.bar.layout = layout;
-            cfg.bar.corner_radius = 4.0;
+            cfg.bar_mut().layout = layout;
+            cfg.bar_mut().corner_radius = 4.0;
             let small = compute(&Metrics::of(&cfg, 1.0), 1920.0, [120.0, 90.0, 150.0]).pill_radius;
-            cfg.bar.corner_radius = 10.0;
+            cfg.bar_mut().corner_radius = 10.0;
             let big = compute(&Metrics::of(&cfg, 1.0), 1920.0, [120.0, 90.0, 150.0]).pill_radius;
-            assert!(big > small, "{layout:?}: pill / chip radius follows bar.corner_radius");
+            assert!(
+                big > small,
+                "{layout:?}: pill / chip radius follows bar.corner_radius"
+            );
             let none = compute(&Metrics::of(&cfg, 0.0), 1920.0, [120.0, 90.0, 150.0]).pill_radius;
             assert_eq!(none, px(0.0), "{layout:?}: roundness 0 squares the bar");
         }
         // Radii are capped at half the bar height (a pill, never a blob).
-        cfg.bar.corner_radius = 22.0;
-        cfg.bar.layout = BarLayout::FloatingPills;
+        cfg.bar_mut().corner_radius = 22.0;
+        cfg.bar_mut().layout = BarLayout::FloatingPills;
         let g = compute(&Metrics::of(&cfg, 2.0), 1920.0, [120.0, 90.0, 150.0]);
-        assert_eq!(g.pill_radius, px(cfg.bar.height / 2.0));
+        assert_eq!(g.pill_radius, px(cfg.bar().height / 2.0));
     }
 
     #[test]
     fn floating_frame_insets_the_edge_frame_and_its_panels() {
         let mut cfg = ShellConfig::default();
-        cfg.bar.floating_frame = true;
+        cfg.bar_mut().floating_frame = true;
         let f = Metrics::of(&cfg, 1.0);
         let g = compute(&f, 1920.0, [120.0, 90.0, 150.0]);
-        assert_eq!(g.backdrop, rect(f.side_gap, f.edge_gap, 1920.0 - f.side_gap * 2.0, f.height));
+        assert_eq!(
+            g.backdrop,
+            rect(f.side_gap, f.edge_gap, 1920.0 - f.side_gap * 2.0, f.height)
+        );
         assert_eq!(exclusive_zone(&f), f.edge_gap + f.height);
         assert!(f.frame_radius() > 0.0);
         let chip = g.pills[1];
         assert_eq!(y_of(&chip), f.edge_gap + f.chip_inset());
         let d = dashboard_rect(&f, chip, size(px(420.0), px(520.0)), 1920.0, FREE);
-        assert_eq!(y_of(&d), f.edge_gap + f.height, "panels still pour out of the frame");
+        assert_eq!(
+            y_of(&d),
+            f.edge_gap + f.height,
+            "panels still pour out of the frame"
+        );
         // Off for the other styles.
-        cfg.bar.layout = BarLayout::FloatingPills;
+        cfg.bar_mut().layout = BarLayout::FloatingPills;
         assert!(!Metrics::of(&cfg, 1.0).floating_frame);
     }
 
@@ -1209,15 +1655,23 @@ mod tests {
         let content = [300.0, 100.0, 400.0];
         let at = |cfg: &ShellConfig| compute(&Metrics::of(cfg, 1.0), 1920.0, content).pills;
         let [l, c, r] = at(&cfg);
-        assert!((x_of(&c) + w_of(&c) / 2.0 - 960.0).abs() < 0.01, "screen center by default");
-        cfg.bar.center_align = BarCenterAlign::Start;
-        assert!((at(&cfg)[1].origin.x - (l.origin.x + l.size.width) - px(ZONE_GAP)).abs() < px(0.01));
-        cfg.bar.center_align = BarCenterAlign::End;
+        assert!(
+            (x_of(&c) + w_of(&c) / 2.0 - 960.0).abs() < 0.01,
+            "screen center by default"
+        );
+        cfg.bar_mut().center_align = BarCenterAlign::Start;
+        assert!(
+            (at(&cfg)[1].origin.x - (l.origin.x + l.size.width) - px(ZONE_GAP)).abs() < px(0.01)
+        );
+        cfg.bar_mut().center_align = BarCenterAlign::End;
         let c2 = at(&cfg)[1];
         assert!((x_of(&r) - (x_of(&c2) + w_of(&c2)) - ZONE_GAP).abs() < 0.01);
-        cfg.bar.center_align = BarCenterAlign::Between;
+        cfg.bar_mut().center_align = BarCenterAlign::Between;
         let c3 = at(&cfg)[1];
-        let (gap_l, gap_r) = (x_of(&c3) - (x_of(&l) + w_of(&l)), x_of(&r) - (x_of(&c3) + w_of(&c3)));
+        let (gap_l, gap_r) = (
+            x_of(&c3) - (x_of(&l) + w_of(&l)),
+            x_of(&r) - (x_of(&c3) + w_of(&c3)),
+        );
         assert!((gap_l - gap_r).abs() < 0.01, "centered in the free space");
     }
 
@@ -1226,18 +1680,31 @@ mod tests {
     /// geometry. Returns it and what each slot measures next frame (a
     /// squeezed slot measures its limit; a left-out one is drawn off
     /// screen at its own width).
-    fn fit_frame(m: &Metrics, along: f32, intrinsic: &[Vec<f32>; 3], measured: &[Vec<f32>; 3]) -> (BarGeometry, [Vec<f32>; 3]) {
+    fn fit_frame(
+        m: &Metrics,
+        along: f32,
+        intrinsic: &[Vec<f32>; 3],
+        measured: &[Vec<f32>; 3],
+    ) -> (BarGeometry, [Vec<f32>; 3]) {
         let wanted: [f32; 3] = std::array::from_fn(|z| zone_width(&measured[z], m));
         let limits = zone_limits(m, along, wanted);
         let mut next = intrinsic.clone();
         let content: [f32; 3] = std::array::from_fn(|z| {
             let fit = fit_slots(&measured[z], m, limits[z], z == Group::Right.index());
-            let kept: Vec<f32> = measured[z].iter().zip(&fit).map(|(w, f)| f.map_or(0.0, |l| w.min(l))).collect();
+            let kept: Vec<f32> = measured[z]
+                .iter()
+                .zip(&fit)
+                .map(|(w, f)| f.map_or(0.0, |l| w.min(l)))
+                .collect();
             for (i, f) in fit.iter().enumerate() {
                 next[z][i] = f.map_or(intrinsic[z][i], |l| intrinsic[z][i].min(l));
             }
             let total = zone_width(&kept, m);
-            assert!(total <= limits[z] + 0.01, "zone {z} fits its limit: {total} > {}", limits[z]);
+            assert!(
+                total <= limits[z] + 0.01,
+                "zone {z} fits its limit: {total} > {}",
+                limits[z]
+            );
             total
         });
         (compute(m, along, content), next)
@@ -1252,8 +1719,20 @@ mod tests {
         // A long window title on the start side, a clock in the middle, a
         // few icons at the end (issue #21).
         let intrinsic = [vec![24.0, 70.0, 900.0], vec![110.0], vec![60.0, 40.0, 30.0]];
-        let layouts = [BarLayout::MinimalEdge, BarLayout::FloatingPills, BarLayout::ContiguousIsland, BarLayout::Hairline, BarLayout::Notch, BarLayout::Micro];
-        let aligns = [BarCenterAlign::Screen, BarCenterAlign::Between, BarCenterAlign::Start, BarCenterAlign::End];
+        let layouts = [
+            BarLayout::MinimalEdge,
+            BarLayout::FloatingPills,
+            BarLayout::ContiguousIsland,
+            BarLayout::Hairline,
+            BarLayout::Notch,
+            BarLayout::Micro,
+        ];
+        let aligns = [
+            BarCenterAlign::Screen,
+            BarCenterAlign::Between,
+            BarCenterAlign::Start,
+            BarCenterAlign::End,
+        ];
         for layout in layouts {
             for position in BarPosition::ALL {
                 for align in aligns {
@@ -1268,18 +1747,34 @@ mod tests {
                             let [l, c, r] = &g.pills;
                             let what = format!("{layout:?} {position:?} {align:?} at {along}");
                             for p in &g.pills {
-                                assert!(x_of(p) >= -0.01 && end_of(p) <= along + 0.01, "{what}: {p:?} stays on the bar");
+                                assert!(
+                                    x_of(p) >= -0.01 && end_of(p) <= along + 0.01,
+                                    "{what}: {p:?} stays on the bar"
+                                );
                             }
                             if w_of(c) > 0.0 {
-                                assert!(end_of(l) <= x_of(c) + 0.01, "{what}: the start zone ends before the centre one ({l:?} / {c:?})");
-                                assert!(end_of(c) <= x_of(r) + 0.01, "{what}: the centre zone ends before the end one ({c:?} / {r:?})");
+                                assert!(
+                                    end_of(l) <= x_of(c) + 0.01,
+                                    "{what}: the start zone ends before the centre one ({l:?} / {c:?})"
+                                );
+                                assert!(
+                                    end_of(c) <= x_of(r) + 0.01,
+                                    "{what}: the centre zone ends before the end one ({c:?} / {r:?})"
+                                );
                             }
-                            assert!(end_of(l) <= x_of(r) + 0.01, "{what}: the start zone ends before the end one");
+                            assert!(
+                                end_of(l) <= x_of(r) + 0.01,
+                                "{what}: the start zone ends before the end one"
+                            );
                             measured = next;
                             last = Some(g);
                         }
                         let (settled, _) = fit_frame(&m, along, &intrinsic, &measured);
-                        assert_eq!(Some(settled), last, "{layout:?} {position:?} {align:?} at {along}: settles");
+                        assert_eq!(
+                            Some(settled),
+                            last,
+                            "{layout:?} {position:?} {align:?} at {along}: settles"
+                        );
                     }
                 }
             }
@@ -1291,18 +1786,38 @@ mod tests {
         let m = Metrics::default_for(BarLayout::MinimalEdge, BarPosition::Top);
         let zones = [vec![24.0, 900.0], vec![110.0], vec![60.0]];
         // Without fitting, the title runs under the clock (the bug).
-        let raw = compute(&m, 1280.0, std::array::from_fn(|z| zone_width(&zones[z], &m)));
+        let raw = compute(
+            &m,
+            1280.0,
+            std::array::from_fn(|z| zone_width(&zones[z], &m)),
+        );
         assert!(end_of(&raw.pills[0]) > x_of(&raw.pills[1]));
         let (g, next) = fit_frame(&m, 1280.0, &zones, &zones);
         let [l, c, _] = &g.pills;
-        assert!((x_of(c) + w_of(c) / 2.0 - 640.0).abs() < 0.01, "the clock stays on the screen's middle");
-        assert!((x_of(c) - end_of(l) - ZONE_GAP).abs() < 1.0, "the title takes the room up to it, less the gap");
-        assert!(next[0][1] < 900.0 && next[0][1] >= MIN_SQUEEZED_SLOT, "the title is ellipsized, not left out");
+        assert!(
+            (x_of(c) + w_of(c) / 2.0 - 640.0).abs() < 0.01,
+            "the clock stays on the screen's middle"
+        );
+        assert!(
+            (x_of(c) - end_of(l) - ZONE_GAP).abs() < 1.0,
+            "the title takes the room up to it, less the gap"
+        );
+        assert!(
+            next[0][1] < 900.0 && next[0][1] >= MIN_SQUEEZED_SLOT,
+            "the title is ellipsized, not left out"
+        );
         assert_eq!(next[0][0], 24.0, "the outer chip keeps its width");
         // A bar that fits is laid out exactly as before.
         let small = [vec![24.0, 200.0], vec![110.0], vec![60.0]];
         let (fits, _) = fit_frame(&m, 1920.0, &small, &small);
-        assert_eq!(fits, compute(&m, 1920.0, std::array::from_fn(|z| zone_width(&small[z], &m))));
+        assert_eq!(
+            fits,
+            compute(
+                &m,
+                1920.0,
+                std::array::from_fn(|z| zone_width(&small[z], &m))
+            )
+        );
     }
 
     #[test]
@@ -1320,23 +1835,38 @@ mod tests {
         assert_eq!((fit[0], fit[1]), (None, Some(100.0)));
         // Hidden slots take no room; a slot that fits whole is never left out.
         let fit = fit_slots(&[0.0, 30.0], &m, 30.0 + pad, false);
-        assert_eq!(fit, smallvec::SmallVec::<[Option<f32>; 16]>::from_slice(&[None, Some(30.0)]));
-        assert_eq!(fit_slots(&[20.0], &m, 20.0 + pad, false)[0], Some(20.0), "fits exactly, below the squeeze minimum");
-        assert_eq!(fit_slots(&[200.0], &m, 30.0 + pad, false)[0], None, "too little room to squeeze into");
+        assert_eq!(
+            fit,
+            smallvec::SmallVec::<[Option<f32>; 16]>::from_slice(&[None, Some(30.0)])
+        );
+        assert_eq!(
+            fit_slots(&[20.0], &m, 20.0 + pad, false)[0],
+            Some(20.0),
+            "fits exactly, below the squeeze minimum"
+        );
+        assert_eq!(
+            fit_slots(&[200.0], &m, 30.0 + pad, false)[0],
+            None,
+            "too little room to squeeze into"
+        );
     }
 
     #[test]
     fn chip_spacing_padding_and_separators_widen_zones() {
         let mut cfg = ShellConfig::default();
         let base = zone_width(&[20.0, 30.0], &Metrics::of(&cfg, 1.0));
-        cfg.bar.chip_padding = 14.0;
-        cfg.bar.chip_spacing = 6.0;
+        cfg.bar_mut().chip_padding = 14.0;
+        cfg.bar_mut().chip_spacing = 6.0;
         let wide = Metrics::of(&cfg, 1.0);
         assert_eq!(zone_width(&[20.0, 30.0], &wide), 50.0 + 14.0 * 4.0 + 6.0);
         assert!(zone_width(&[20.0, 30.0], &wide) > base);
-        cfg.bar.chip_spacing = 0.0;
-        cfg.bar.separator = BarSeparator::Line;
-        assert_eq!(Metrics::of(&cfg, 1.0).chip_gap, SEPARATOR_MIN_GAP, "a separator always gets room");
+        cfg.bar_mut().chip_spacing = 0.0;
+        cfg.bar_mut().separator = BarSeparator::Line;
+        assert_eq!(
+            Metrics::of(&cfg, 1.0).chip_gap,
+            SEPARATOR_MIN_GAP,
+            "a separator always gets room"
+        );
     }
 
     #[test]
@@ -1345,22 +1875,64 @@ mod tests {
         let chip = rect(1700.0, 4.0, 60.0, 22.0);
         let natural = size(px(400.0), px(900.0));
         let base = dashboard_rect(&Metrics::of(&cfg, 1.0), chip, natural, 1920.0, 1000.0);
-        assert!(h_of(&base) <= 1000.0 * cfg.panels.max_height + 0.01, "tall panels are capped");
+        assert!(
+            h_of(&base) <= 1000.0 * cfg.panels.max_height + 0.01,
+            "tall panels are capped"
+        );
         cfg.panels.width_scale = 1.25;
         cfg.panels.anchor = PanelAnchor::Edge;
         let m = Metrics::of(&cfg, 1.0);
         let wide = dashboard_rect(&m, chip, natural, 1920.0, 1000.0);
         assert_eq!(w_of(&wide), 500.0);
-        assert!((x_of(&wide) + w_of(&wide) - (1920.0 - m.flare * 2.0 - FLARE_CLEARANCE)).abs() < 0.01, "pushed to the end edge");
+        assert!(
+            (x_of(&wide) + w_of(&wide) - (1920.0 - m.flare * 2.0 - FLARE_CLEARANCE)).abs() < 0.01,
+            "pushed to the end edge"
+        );
         cfg.panels.anchor = PanelAnchor::Center;
         let mid = dashboard_rect(&Metrics::of(&cfg, 1.0), chip, natural, 1920.0, 1000.0);
         assert!((x_of(&mid) + w_of(&mid) / 2.0 - 960.0).abs() < 0.01);
         use mandara_config::surfaces::PanelAnimation;
         let slide = start_rect(&m, PanelAnimation::Slide, chip, wide);
         assert_eq!(slide.size, wide.size);
-        assert_eq!(morph_progress(slide, slide, wide), 0.0, "a slide's progress follows its travel");
+        assert_eq!(
+            morph_progress(slide, slide, wide),
+            0.0,
+            "a slide's progress follows its travel"
+        );
         assert_eq!(morph_progress(wide, slide, wide), 1.0);
         assert_eq!(start_rect(&m, PanelAnimation::None, chip, wide), wide);
+    }
+
+    #[test]
+    fn attached_morph_origin_follows_stack_offset() {
+        use mandara_config::surfaces::PanelAnimation;
+        let attached = edge();
+        let chip = rect(100.0, 4.0, 60.0, 22.0);
+        let expanded = rect(80.0, 80.0, 400.0, 300.0);
+        let stack = 40.0;
+        let morph = start_rect_stacked(&attached, PanelAnimation::Morph, chip, expanded, stack);
+        assert!(
+            (y_of(&morph) - (attached.bar_far_edge() + stack)).abs() < 0.01,
+            "Morph pours from the stacked bar's far edge: y={} far={} stack={stack}",
+            y_of(&morph),
+            attached.bar_far_edge()
+        );
+        let slide = start_rect_stacked(&attached, PanelAnimation::Slide, chip, expanded, stack);
+        assert_eq!(
+            slide,
+            start_rect(&attached, PanelAnimation::Slide, chip, expanded),
+            "Slide keeps the displaced expanded origin"
+        );
+        let none = start_rect_stacked(&attached, PanelAnimation::None, chip, expanded, stack);
+        assert_eq!(none, expanded);
+        let floating = m(BarLayout::FloatingPills);
+        let float_morph =
+            start_rect_stacked(&floating, PanelAnimation::Morph, chip, expanded, stack);
+        assert_eq!(
+            float_morph,
+            start_rect(&floating, PanelAnimation::Morph, chip, expanded),
+            "floating Morph already sits on the chip; no stack shift"
+        );
     }
 
     /// Issue #62: a drop-down never ends up under an open sidebar.
@@ -1376,8 +1948,15 @@ mod tests {
             assert_eq!(side, (1500.0, 1920.0));
             assert!(x_of(&panel) + w_of(&panel) > side.0, "it would overlap");
             let moved = clear_of_sidebar(&m, panel, side, 1920.0);
-            assert!((x_of(&moved) + w_of(&moved) - (side.0 - gap)).abs() < 0.01, "beside it, its gap away");
-            assert_eq!((moved.size, y_of(&moved)), (panel.size, y_of(&panel)), "only its x changes");
+            assert!(
+                (x_of(&moved) + w_of(&moved) - (side.0 - gap)).abs() < 0.01,
+                "beside it, its gap away"
+            );
+            assert_eq!(
+                (moved.size, y_of(&moved)),
+                (panel.size, y_of(&panel)),
+                "only its x changes"
+            );
             // Mirrored: a sidebar on the left (RTL or by choice).
             let chip = rect(80.0, 4.0, 60.0, 22.0);
             let panel = dashboard_rect(&m, chip, natural, 1920.0, 1000.0);
@@ -1398,14 +1977,16 @@ mod tests {
             let side = sidebar_span(1100.0, 420.0, 0.0, 0.0, true);
             let panel = dashboard_rect(&m, rect(1000.0, 4.0, 60.0, 22.0), natural, 1100.0, 1000.0);
             let moved = clear_of_sidebar(&m, panel, side, 1100.0);
-            assert!(x_of(&moved) >= margin - 0.01 && x_of(&moved) + w_of(&moved) <= side.0 - gap + 0.01);
+            assert!(
+                x_of(&moved) >= margin - 0.01 && x_of(&moved) + w_of(&moved) <= side.0 - gap + 0.01
+            );
         }
     }
 
     fn side(position: BarPosition, frame: bool) -> Metrics {
         let mut cfg = ShellConfig::default();
-        cfg.bar.position = position;
-        cfg.bar.screen_frame = frame;
+        cfg.bar_mut().position = position;
+        cfg.bar_mut().screen_frame = frame;
         Metrics::of(&cfg, 1.0)
     }
 
@@ -1417,8 +1998,14 @@ mod tests {
         for pos in BarPosition::ALL {
             assert_eq!(unorient(pos, orient(pos, r, SCREEN), SCREEN), r, "{pos:?}");
         }
-        assert_eq!(orient(BarPosition::Left, r, SCREEN), rect(4.0, 10.0, 30.0, 120.0));
-        assert_eq!(orient(BarPosition::Right, r, SCREEN), rect(SCREEN.0 - 34.0, 10.0, 30.0, 120.0));
+        assert_eq!(
+            orient(BarPosition::Left, r, SCREEN),
+            rect(4.0, 10.0, 30.0, 120.0)
+        );
+        assert_eq!(
+            orient(BarPosition::Right, r, SCREEN),
+            rect(SCREEN.0 - 34.0, 10.0, 30.0, 120.0)
+        );
     }
 
     #[test]
@@ -1431,11 +2018,25 @@ mod tests {
             let band = reserved_rect(&m, SCREEN);
             assert_eq!(h_of(&band), SCREEN.1, "the full height");
             assert_eq!(w_of(&band), w);
-            assert_eq!(x_of(&band), if pos == BarPosition::Left { 0.0 } else { SCREEN.0 - w });
-            assert_eq!(reserved_band(&m, SCREEN.1), (0.0, 0.0), "no height is reserved");
+            assert_eq!(
+                x_of(&band),
+                if pos == BarPosition::Left {
+                    0.0
+                } else {
+                    SCREEN.0 - w
+                }
+            );
+            assert_eq!(
+                reserved_band(&m, SCREEN.1),
+                (0.0, 0.0),
+                "no height is reserved"
+            );
         }
         // The screen frame reserves nothing beyond the bar.
-        assert_eq!(exclusive_zone(&side(BarPosition::Left, true)), exclusive_zone(&side(BarPosition::Left, false)));
+        assert_eq!(
+            exclusive_zone(&side(BarPosition::Left, true)),
+            exclusive_zone(&side(BarPosition::Left, false))
+        );
     }
 
     /// A bar's band: the whole length of its edge, from the screen edge to
@@ -1446,61 +2047,132 @@ mod tests {
         let (w, h) = SCREEN;
         let split = |position: BarPosition, edge_gap: f32| {
             let mut cfg = ShellConfig::default();
-            cfg.bar.layout = BarLayout::FloatingPills;
-            cfg.bar.position = position;
-            cfg.bar.height = 36.0;
-            cfg.bar.edge_gap = edge_gap;
+            cfg.bar_mut().layout = BarLayout::FloatingPills;
+            cfg.bar_mut().position = position;
+            cfg.bar_mut().height = 36.0;
+            cfg.bar_mut().edge_gap = edge_gap;
             Metrics::of(&cfg, 1.0)
         };
         // Top: the 10 px margin above the pills, the gaps between them, and
         // the far ends of the edge are all in the band; just past it isn't.
         let top = split(BarPosition::Top, 10.0);
         assert_eq!(exclusive_zone(&top), 46.0);
-        assert_eq!(band_hit(&top, SCREEN, (5.0, 2.0)), Some(5.0), "the margin by the screen edge");
-        assert_eq!(band_hit(&top, SCREEN, (1200.0, 45.5)), Some(1200.0), "the pills' far side");
-        assert_eq!(band_hit(&top, SCREEN, (w - 0.5, 20.0)), Some(w - 0.5), "the far end of the edge");
-        assert_eq!(band_hit(&top, SCREEN, (1200.0, 46.0)), None, "just below the band");
+        assert_eq!(
+            band_hit(&top, SCREEN, (5.0, 2.0)),
+            Some(5.0),
+            "the margin by the screen edge"
+        );
+        assert_eq!(
+            band_hit(&top, SCREEN, (1200.0, 45.5)),
+            Some(1200.0),
+            "the pills' far side"
+        );
+        assert_eq!(
+            band_hit(&top, SCREEN, (w - 0.5, 20.0)),
+            Some(w - 0.5),
+            "the far end of the edge"
+        );
+        assert_eq!(
+            band_hit(&top, SCREEN, (1200.0, 46.0)),
+            None,
+            "just below the band"
+        );
         assert_eq!(band_hit(&top, SCREEN, (1200.0, 700.0)), None, "the desktop");
         // Bottom: mirrored.
         let bottom = split(BarPosition::Bottom, 10.0);
-        assert_eq!(band_hit(&bottom, SCREEN, (300.0, h - 1.0)), Some(300.0), "the margin by the screen edge");
-        assert_eq!(band_hit(&bottom, SCREEN, (300.0, h - 46.0)), Some(300.0), "the pills' far side");
-        assert_eq!(band_hit(&bottom, SCREEN, (300.0, h - 46.5)), None, "just above the band");
-        assert_eq!(band_hit(&bottom, SCREEN, (300.0, 10.0)), None, "the top edge isn't the bar's");
+        assert_eq!(
+            band_hit(&bottom, SCREEN, (300.0, h - 1.0)),
+            Some(300.0),
+            "the margin by the screen edge"
+        );
+        assert_eq!(
+            band_hit(&bottom, SCREEN, (300.0, h - 46.0)),
+            Some(300.0),
+            "the pills' far side"
+        );
+        assert_eq!(
+            band_hit(&bottom, SCREEN, (300.0, h - 46.5)),
+            None,
+            "just above the band"
+        );
+        assert_eq!(
+            band_hit(&bottom, SCREEN, (300.0, 10.0)),
+            None,
+            "the top edge isn't the bar's"
+        );
         // No margin: the band is the bar's height.
         let flush = split(BarPosition::Top, 0.0);
         assert_eq!(band_hit(&flush, SCREEN, (10.0, 35.5)), Some(10.0));
         assert_eq!(band_hit(&flush, SCREEN, (10.0, 36.0)), None);
         // A floating edge frame keeps its margin in the band too.
         let mut cfg = ShellConfig::default();
-        cfg.bar.floating_frame = true;
-        cfg.bar.edge_gap = 8.0;
+        cfg.bar_mut().floating_frame = true;
+        cfg.bar_mut().edge_gap = 8.0;
         let floating = Metrics::of(&cfg, 1.0);
         assert_eq!(band_hit(&floating, SCREEN, (4.0, 3.0)), Some(4.0));
-        assert_eq!(band_hit(&floating, SCREEN, (4.0, exclusive_zone(&floating))), None);
+        assert_eq!(
+            band_hit(&floating, SCREEN, (4.0, exclusive_zone(&floating))),
+            None
+        );
         // A flush top bar's screen frame (the strips on the other edges) is
         // the desktop's.
         let mut cfg = ShellConfig::default();
-        cfg.bar.screen_frame = true;
+        cfg.bar_mut().screen_frame = true;
         let framed = Metrics::of(&cfg, 1.0);
         assert!(framed.frame_strips > 0.0);
-        assert_eq!(band_hit(&framed, SCREEN, (1.0, h - 1.0)), None, "the far strip");
-        assert_eq!(band_hit(&framed, SCREEN, (1.0, exclusive_zone(&framed) + 4.0)), None, "a side strip");
+        assert_eq!(
+            band_hit(&framed, SCREEN, (1.0, h - 1.0)),
+            None,
+            "the far strip"
+        );
+        assert_eq!(
+            band_hit(&framed, SCREEN, (1.0, exclusive_zone(&framed) + 4.0)),
+            None,
+            "a side strip"
+        );
         // Side bars, framed or not: the band is the bar's column along its
         // whole edge (measured down the bar); the frame strips aren't.
         for frame in [false, true] {
             for position in [BarPosition::Left, BarPosition::Right] {
                 let m = side(position, frame);
                 let zone = exclusive_zone(&m);
-                let (inner, outer) = if position == BarPosition::Left { (zone - 0.5, zone + 1.0) } else { (w - zone, w - zone - 1.0) };
-                assert_eq!(band_hit(&m, SCREEN, (inner, 700.0)), Some(700.0), "{position:?} frame {frame}");
-                assert_eq!(band_hit(&m, SCREEN, (inner, 0.0)), Some(0.0), "{position:?}: the top end");
-                assert_eq!(band_hit(&m, SCREEN, (inner, h - 0.5)), Some(h - 0.5), "{position:?}: the bottom end");
-                assert_eq!(band_hit(&m, SCREEN, (outer, 700.0)), None, "{position:?}: past the bar");
+                let (inner, outer) = if position == BarPosition::Left {
+                    (zone - 0.5, zone + 1.0)
+                } else {
+                    (w - zone, w - zone - 1.0)
+                };
+                assert_eq!(
+                    band_hit(&m, SCREEN, (inner, 700.0)),
+                    Some(700.0),
+                    "{position:?} frame {frame}"
+                );
+                assert_eq!(
+                    band_hit(&m, SCREEN, (inner, 0.0)),
+                    Some(0.0),
+                    "{position:?}: the top end"
+                );
+                assert_eq!(
+                    band_hit(&m, SCREEN, (inner, h - 0.5)),
+                    Some(h - 0.5),
+                    "{position:?}: the bottom end"
+                );
+                assert_eq!(
+                    band_hit(&m, SCREEN, (outer, 700.0)),
+                    None,
+                    "{position:?}: past the bar"
+                );
                 if frame {
                     let t = m.screen_frame;
-                    assert_eq!(band_hit(&m, SCREEN, (w / 2.0, t / 2.0)), None, "{position:?}: the top frame strip");
-                    assert_eq!(band_hit(&m, SCREEN, (w / 2.0, h - t / 2.0)), None, "{position:?}: the bottom frame strip");
+                    assert_eq!(
+                        band_hit(&m, SCREEN, (w / 2.0, t / 2.0)),
+                        None,
+                        "{position:?}: the top frame strip"
+                    );
+                    assert_eq!(
+                        band_hit(&m, SCREEN, (w / 2.0, h - t / 2.0)),
+                        None,
+                        "{position:?}: the bottom frame strip"
+                    );
                 }
             }
         }
@@ -1516,12 +2188,22 @@ mod tests {
         let strip = reserved_rect(&m, SCREEN);
         for p in g.pills.iter().map(|p| orient(m.position, *p, SCREEN)) {
             // Inside the strip across, stacked along its height.
-            assert!(x_of(&p) >= x_of(&strip) && x_of(&p) + w_of(&p) <= x_of(&strip) + w_of(&strip) + 0.01, "{p:?}");
+            assert!(
+                x_of(&p) >= x_of(&strip)
+                    && x_of(&p) + w_of(&p) <= x_of(&strip) + w_of(&strip) + 0.01,
+                "{p:?}"
+            );
             assert!(y_of(&p) >= 0.0 && y_of(&p) + h_of(&p) <= SCREEN.1);
         }
         let [start, middle, end] = g.pills.map(|p| orient(m.position, p, SCREEN));
-        assert!(y_of(&start) < y_of(&middle) && y_of(&middle) < y_of(&end), "start on top, end at the bottom");
-        assert!((y_of(&middle) + h_of(&middle) / 2.0 - SCREEN.1 / 2.0).abs() < 0.5, "the middle group is centred");
+        assert!(
+            y_of(&start) < y_of(&middle) && y_of(&middle) < y_of(&end),
+            "start on top, end at the bottom"
+        );
+        assert!(
+            (y_of(&middle) + h_of(&middle) / 2.0 - SCREEN.1 / 2.0).abs() < 0.5,
+            "the middle group is centred"
+        );
         // The input region (the backdrop) is the strip itself.
         assert_eq!(orient(m.position, g.backdrop, SCREEN), strip);
     }
@@ -1536,14 +2218,24 @@ mod tests {
             let free = SCREEN.0 - exclusive_zone(&m);
             let expanded = orient(pos, dashboard_rect(&m, chip, panel, SCREEN.1, free), SCREEN);
             let collapsed = orient(pos, collapsed_rect(&m, chip), SCREEN);
-            assert_eq!((w_of(&expanded), h_of(&expanded)), (420.0, 520.0), "screen size kept (width across, height along)");
+            assert_eq!(
+                (w_of(&expanded), h_of(&expanded)),
+                (420.0, 520.0),
+                "screen size kept (width across, height along)"
+            );
             let zone = exclusive_zone(&m);
             match pos {
-                BarPosition::Left => assert_eq!(x_of(&expanded), zone, "hangs from the bar's right edge"),
+                BarPosition::Left => {
+                    assert_eq!(x_of(&expanded), zone, "hangs from the bar's right edge")
+                }
                 _ => assert_eq!(x_of(&expanded) + w_of(&expanded), SCREEN.0 - zone),
             }
             assert!(y_of(&expanded) >= 0.0 && y_of(&expanded) + h_of(&expanded) <= SCREEN.1);
-            assert_eq!(w_of(&collapsed), 0.0, "pours out of the bar: a zero-width sliver");
+            assert_eq!(
+                w_of(&collapsed),
+                0.0,
+                "pours out of the bar: a zero-width sliver"
+            );
             assert_eq!(morph_progress_on(&m, collapsed, collapsed, expanded), 0.0);
             assert_eq!(morph_progress_on(&m, expanded, collapsed, expanded), 1.0);
         }
@@ -1555,14 +2247,17 @@ mod tests {
         let (strips, inner) = screen_frame(&m, SCREEN).expect("frame on");
         let t = m.screen_frame;
         let zone = exclusive_zone(&m);
-        assert_eq!(inner, rect(zone, t, SCREEN.0 - zone - t, SCREEN.1 - t * 2.0));
+        assert_eq!(
+            inner,
+            rect(zone, t, SCREEN.0 - zone - t, SCREEN.1 - t * 2.0)
+        );
         for s in strips {
             assert!(w_of(&s).min(h_of(&s)) <= t + 0.01, "{s:?} is thin");
         }
         assert!(screen_frame(&side(BarPosition::Left, false), SCREEN).is_none());
         // Top bars never draw it.
         let mut cfg = ShellConfig::default();
-        cfg.bar.screen_frame = true;
+        cfg.bar_mut().screen_frame = true;
         assert!(screen_frame(&Metrics::of(&cfg, 1.0), SCREEN).is_none());
     }
 
@@ -1575,13 +2270,37 @@ mod tests {
         let m = edge();
         let c = side_column(&m, (1600.0, 900.0), 0.0, 380.0, false, (30.0, 870.0), 12.0);
         assert_eq!(c.column, (0.0, 30.0, 380.0, 870.0));
-        assert_eq!(c.flares.as_slice(), &[(380.0, 30.0, 12.0, FlareCenter::BottomRight), (380.0, 888.0, 12.0, FlareCenter::TopRight)]);
+        assert_eq!(
+            c.flares.as_slice(),
+            &[
+                (380.0, 30.0, 12.0, FlareCenter::BottomRight),
+                (380.0, 888.0, 12.0, FlareCenter::TopRight)
+            ]
+        );
         assert_eq!(c.notch, None);
         // On the right edge the fillets sit left of its inner edge.
-        let c = side_column(&m, (1600.0, 900.0), 1220.0, 380.0, true, (30.0, 870.0), 12.0);
-        assert_eq!(c.flares.as_slice(), &[(1208.0, 30.0, 12.0, FlareCenter::BottomLeft), (1208.0, 888.0, 12.0, FlareCenter::TopLeft)]);
+        let c = side_column(
+            &m,
+            (1600.0, 900.0),
+            1220.0,
+            380.0,
+            true,
+            (30.0, 870.0),
+            12.0,
+        );
+        assert_eq!(
+            c.flares.as_slice(),
+            &[
+                (1208.0, 30.0, 12.0, FlareCenter::BottomLeft),
+                (1208.0, 888.0, 12.0, FlareCenter::TopLeft)
+            ]
+        );
         // A hairline (no flares) meets the column square.
-        assert!(side_column(&m, (1600.0, 900.0), 0.0, 380.0, false, (24.0, 876.0), 0.0).flares.is_empty());
+        assert!(
+            side_column(&m, (1600.0, 900.0), 0.0, 380.0, false, (24.0, 876.0), 0.0)
+                .flares
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1592,41 +2311,106 @@ mod tests {
         // Wider than the gap left of the notch: it rises to the top edge and
         // the notch starts where the column ends, square, with a fillet
         // tucked under the notch.
-        let c = side_column(&m, surface, 0.0, nx + 100.0, false, (m.height, surface.1 - m.height), 12.0);
+        let c = side_column(
+            &m,
+            surface,
+            0.0,
+            nx + 100.0,
+            false,
+            (m.height, surface.1 - m.height),
+            12.0,
+        );
         assert_eq!(c.column, (0.0, 0.0, nx + 100.0, surface.1));
         assert_eq!(c.notch, Some((nx + 100.0, nw - 100.0, true, false)));
-        assert_eq!(c.flares[0], (nx + 100.0, m.height, 12.0, FlareCenter::BottomRight));
-        assert_eq!(c.flares[1], (nx + 100.0, surface.1 - 12.0, 12.0, FlareCenter::TopRight));
+        assert_eq!(
+            c.flares[0],
+            (nx + 100.0, m.height, 12.0, FlareCenter::BottomRight)
+        );
+        assert_eq!(
+            c.flares[1],
+            (nx + 100.0, surface.1 - 12.0, 12.0, FlareCenter::TopRight)
+        );
         // Still sliding in, short of the notch: two separate pieces hanging
         // from the edge, each with its own shoulder.
-        let c = side_column(&m, surface, -300.0, 380.0, false, (m.height, surface.1 - m.height), 12.0);
-        assert!(80.0 < nx - 12.0, "the test column must stop short of the notch");
+        let c = side_column(
+            &m,
+            surface,
+            -300.0,
+            380.0,
+            false,
+            (m.height, surface.1 - m.height),
+            12.0,
+        );
+        assert!(
+            80.0 < nx - 12.0,
+            "the test column must stop short of the notch"
+        );
         assert_eq!(c.notch, None);
         assert_eq!(c.flares[0], (80.0, 0.0, 12.0, FlareCenter::BottomRight));
         // A right sidebar ends the notch at its inner edge.
-        let c = side_column(&m, surface, nx + nw - 50.0, 450.0, true, (m.height, surface.1 - m.height), 12.0);
+        let c = side_column(
+            &m,
+            surface,
+            nx + nw - 50.0,
+            450.0,
+            true,
+            (m.height, surface.1 - m.height),
+            12.0,
+        );
         assert_eq!(c.notch, Some((nx, nw - 50.0, false, true)));
         // Under a bottom notch the column rises from the bottom edge.
         let m = notch(BarPosition::Bottom);
-        let c = side_column(&m, surface, 0.0, nx + 100.0, false, (0.0, surface.1 - m.height), 12.0);
+        let c = side_column(
+            &m,
+            surface,
+            0.0,
+            nx + 100.0,
+            false,
+            (0.0, surface.1 - m.height),
+            12.0,
+        );
         assert_eq!(c.column, (0.0, 0.0, nx + 100.0, surface.1));
-        assert_eq!(c.flares[0], (nx + 100.0, surface.1 - m.height - 12.0, 12.0, FlareCenter::TopRight));
-        assert_eq!(c.flares[1], (nx + 100.0, 0.0, 12.0, FlareCenter::BottomRight));
+        assert_eq!(
+            c.flares[0],
+            (
+                nx + 100.0,
+                surface.1 - m.height - 12.0,
+                12.0,
+                FlareCenter::TopRight
+            )
+        );
+        assert_eq!(
+            c.flares[1],
+            (nx + 100.0, 0.0, 12.0, FlareCenter::BottomRight)
+        );
     }
 
     #[test]
     fn hairline_and_micro_are_compact() {
         let hair = m(BarLayout::Hairline);
-        assert_eq!(hair.height, mandara_config::surfaces::defaults::BAR_COMPACT_HEIGHT_PX);
+        assert_eq!(
+            hair.height,
+            mandara_config::surfaces::defaults::BAR_COMPACT_HEIGHT_PX
+        );
         assert_eq!(hair.flare, 0.0, "a crisp strip");
         assert!(hair.attached() && hair.accent_line);
         let g = compute(&hair, 1920.0, [200.0, 100.0, 300.0]);
-        assert_eq!(g.backdrop, rect(0.0, 0.0, 1920.0, hair.height), "full width");
+        assert_eq!(
+            g.backdrop,
+            rect(0.0, 0.0, 1920.0, hair.height),
+            "full width"
+        );
         let micro = m(BarLayout::Micro);
         let g = compute(&micro, 1920.0, [0.0, 180.0, 0.0]);
         let island = compute(&m(BarLayout::ContiguousIsland), 1920.0, [0.0, 180.0, 0.0]);
-        assert!(w_of(&g.backdrop) < w_of(&island.backdrop), "tighter than the island");
-        assert!((x_of(&g.backdrop) + w_of(&g.backdrop) / 2.0 - 960.0).abs() < 0.5, "centred");
+        assert!(
+            w_of(&g.backdrop) < w_of(&island.backdrop),
+            "tighter than the island"
+        );
+        assert!(
+            (x_of(&g.backdrop) + w_of(&g.backdrop) / 2.0 - 960.0).abs() < 0.5,
+            "centred"
+        );
         assert!(h_of(&g.backdrop) < h_of(&island.backdrop));
     }
 
@@ -1641,7 +2425,10 @@ mod tests {
         use mandara_config::bar_styles::BarStyle;
         let m = styled(BarStyle::Expressive);
         let across = m.height - m.chip_inset() * 2.0;
-        assert_eq!(m.min_chip, across, "icon items are as long as they are thick");
+        assert_eq!(
+            m.min_chip, across,
+            "icon items are as long as they are thick"
+        );
         // A small icon becomes a square, its content in the middle.
         let icon = across - m.chip_padding * 2.0 - 4.0;
         assert_eq!(m.chip_length(icon), across);
@@ -1651,20 +2438,37 @@ mod tests {
         assert_eq!(m.content_inset(120.0), m.chip_padding);
         // Zones and fitting count the squares.
         assert_eq!(zone_width(&[icon, icon], &m), across * 2.0 + m.chip_gap);
-        let fit = fit_slots(&[icon, icon, icon], &m, across * 2.0 + m.chip_gap + 1.0, false);
-        assert_eq!(fit.iter().filter(|f| f.is_some()).count(), 2, "a square that doesn't fit stays out");
-        let kept: smallvec::SmallVec<[f32; 4]> = fit.iter().map(|f| f.map_or(0.0, |l| icon.min(l))).collect();
+        let fit = fit_slots(
+            &[icon, icon, icon],
+            &m,
+            across * 2.0 + m.chip_gap + 1.0,
+            false,
+        );
+        assert_eq!(
+            fit.iter().filter(|f| f.is_some()).count(),
+            2,
+            "a square that doesn't fit stays out"
+        );
+        let kept: smallvec::SmallVec<[f32; 4]> =
+            fit.iter().map(|f| f.map_or(0.0, |l| icon.min(l))).collect();
         assert!(zone_width(&kept, &m) <= across * 2.0 + m.chip_gap + 1.0);
         // The shipped bar squares nothing and keeps its 3 px inset.
         let plain = edge();
-        assert_eq!((plain.min_chip, plain.chip_inset()), (0.0, mandara_config::surfaces::defaults::BAR_ITEM_INSET_PX));
+        assert_eq!(
+            (plain.min_chip, plain.chip_inset()),
+            (0.0, mandara_config::surfaces::defaults::BAR_ITEM_INSET_PX)
+        );
         assert_eq!(plain.chip_length(16.0), 16.0 + plain.chip_padding * 2.0);
         // The tile inset follows the setting.
         let mut cfg = ShellConfig::default();
-        cfg.bar.item_inset = 9.0;
+        cfg.bar_mut().item_inset = 9.0;
         assert_eq!(Metrics::of(&cfg, 1.0).chip_inset(), 9.0);
-        cfg.bar.layout = BarLayout::Hairline;
-        assert_eq!(Metrics::of(&cfg, 1.0).chip_inset(), COMPACT_CHIP_INSET, "the compact styles keep theirs");
+        cfg.bar_mut().layout = BarLayout::Hairline;
+        assert_eq!(
+            Metrics::of(&cfg, 1.0).chip_inset(),
+            COMPACT_CHIP_INSET,
+            "the compact styles keep theirs"
+        );
     }
 
     #[test]
@@ -1681,20 +2485,31 @@ mod tests {
                 // just wider than the launcher's button.
                 let h = style.height();
                 let tight = styled(style).min_chip + 2.0;
-                for (height, rail) in [(h, None), (h + 4.0, None), (h + 12.0, Some(64.0)), (h, Some(tight))] {
+                for (height, rail) in [
+                    (h, None),
+                    (h + 4.0, None),
+                    (h + 12.0, Some(64.0)),
+                    (h, Some(tight)),
+                ] {
                     for scale in [1.0, 1.25, 1.5, 2.0] {
                         let mut cfg = ShellConfig::default();
                         style.apply(&mut cfg);
-                        cfg.bar.position = position;
-                        cfg.bar.height = height;
+                        cfg.bar_mut().position = position;
+                        cfg.bar_mut().height = height;
                         if let Some(w) = rail {
                             cfg.side_bars.width = w;
                         }
-                        let what = format!("{style:?} {position:?} height {height} rail {rail:?} at {scale}");
+                        let what = format!(
+                            "{style:?} {position:?} height {height} rail {rail:?} at {scale}"
+                        );
                         let mut m = Metrics::of(&cfg, 1.0);
-                        assert_eq!(m.corner, cfg.side_bars.width(), "{what}: the corner is the rail's width");
+                        assert_eq!(
+                            m.corner,
+                            cfg.side_bars.width(),
+                            "{what}: the corner is the rail's width"
+                        );
                         // A plain icon and the launcher's larger mark.
-                        for content in [ICON_PX * cfg.bar.icon_scale(), LOGO_PX] {
+                        for content in [ICON_PX * cfg.bar().icon_scale(), LOGO_PX] {
                             m.corner_item = m.corner_length(content);
                             assert!(m.corner_holds_item(), "{what}");
                             let zone = [content, 40.0, 30.0];
@@ -1705,21 +2520,56 @@ mod tests {
                             // like everything it draws.
                             let x = x_of(&geo.pills[0]);
                             let (y, h) = (m.chip_inset(), m.height - m.chip_inset() * 2.0);
-                            let look = crate::bar::items::ItemLook { item: cfg.bar.item_shape, icon: cfg.bar.icon_shape, radius: m.radius, vertical: false };
-                            let drawn = crate::bar::items::tile(&look, rect(x, y, m.corner_item, h), 0, 1).bounds;
-                            assert!(crate::bar::items::tile(&look, drawn, 0, 1).icon, "{what}: the launcher is a round button");
-                            let (x0, y0, w0, h0) = mandara_core::snap_rect(x_of(&drawn), y_of(&drawn), w_of(&drawn), h_of(&drawn), scale);
+                            let look = crate::bar::items::ItemLook {
+                                item: cfg.bar().item_shape,
+                                icon: cfg.bar().icon_shape,
+                                radius: m.radius,
+                                vertical: false,
+                            };
+                            let drawn =
+                                crate::bar::items::tile(&look, rect(x, y, m.corner_item, h), 0, 1)
+                                    .bounds;
+                            assert!(
+                                crate::bar::items::tile(&look, drawn, 0, 1).icon,
+                                "{what}: the launcher is a round button"
+                            );
+                            let (x0, y0, w0, h0) = mandara_core::snap_rect(
+                                x_of(&drawn),
+                                y_of(&drawn),
+                                w_of(&drawn),
+                                h_of(&drawn),
+                                scale,
+                            );
                             let rail_w = mandara_core::snap(m.corner, scale);
                             let one_px = 1.0 / scale + 1e-3;
-                            assert!(((x0 + w0 / 2.0) - rail_w / 2.0).abs() <= one_px, "{what}: centred on the rail's width ({x0} + {w0} in {rail_w})");
-                            assert!(((y0 + h0 / 2.0) - m.height / 2.0).abs() <= one_px, "{what}: centred on the bar's height");
-                            assert!(x0 >= -one_px && x0 + w0 <= rail_w + one_px, "{what}: inside the corner, not nudged into the bar");
+                            assert!(
+                                ((x0 + w0 / 2.0) - rail_w / 2.0).abs() <= one_px,
+                                "{what}: centred on the rail's width ({x0} + {w0} in {rail_w})"
+                            );
+                            assert!(
+                                ((y0 + h0 / 2.0) - m.height / 2.0).abs() <= one_px,
+                                "{what}: centred on the bar's height"
+                            );
+                            assert!(
+                                x0 >= -one_px && x0 + w0 <= rail_w + one_px,
+                                "{what}: inside the corner, not nudged into the bar"
+                            );
                             // The next item starts clear of the rail.
                             let next = x + m.corner_item + m.chip_gap + m.corner_gap();
-                            assert!(next >= m.corner + m.chip_inset() - 1e-3, "{what}: the next item at {next}");
+                            assert!(
+                                next >= m.corner + m.chip_inset() - 1e-3,
+                                "{what}: the next item at {next}"
+                            );
                             // The zone's width counts the corner's item at its
                             // length and that room, so it still fits.
-                            assert!((widths[0] - (zone_width(&zone, &m) - (m.chip_length(content) - m.corner_item) + m.corner_gap())).abs() < 1e-3);
+                            assert!(
+                                (widths[0]
+                                    - (zone_width(&zone, &m)
+                                        - (m.chip_length(content) - m.corner_item)
+                                        + m.corner_gap()))
+                                .abs()
+                                    < 1e-3
+                            );
                         }
                     }
                 }
@@ -1741,7 +2591,11 @@ mod tests {
         assert_eq!(Metrics::of(&cfg, 1.0).corner, 0.0);
         let mut rail = ShellConfig::default();
         BarStyle::Rail.apply(&mut rail);
-        assert_eq!(Metrics::of(&rail, 1.0).corner, 0.0, "a side bar has no corner");
+        assert_eq!(
+            Metrics::of(&rail, 1.0).corner,
+            0.0,
+            "a side bar has no corner"
+        );
         assert_eq!(crate::bar::side::metrics(&cfg, false, 1.0).corner, 0.0);
     }
 
@@ -1752,21 +2606,35 @@ mod tests {
         let m = styled(BarStyle::Expressive);
         assert_eq!(m.position, BarPosition::Bottom);
         let t = m.frame_strips;
-        assert!(t > 0.0 && m.screen_frame == 0.0, "a horizontal bar frames with strips");
+        assert!(
+            t > 0.0 && m.screen_frame == 0.0,
+            "a horizontal bar frames with strips"
+        );
         let bar_edge = surface.1 - m.height;
         for covered in [[false, false], [true, false], [false, true], [true, true]] {
             let f = edge_frame(&m, surface, bar_edge, m.flare, covered).expect("framed");
             assert_eq!(f.inset, t);
-            assert_eq!(f.strips[0], Some((0.0, 0.0, surface.0, t)), "the far (top) edge");
+            assert_eq!(
+                f.strips[0],
+                Some((0.0, 0.0, surface.0, t)),
+                "the far (top) edge"
+            );
             for (i, side) in [f.strips[1], f.strips[2]].into_iter().enumerate() {
                 assert_eq!(side.is_none(), covered[i], "a covered side keeps no strip");
                 assert_eq!(f.flares[i].is_none(), covered[i], "nor its fillet");
                 if let Some((x, y, w, h)) = side {
-                    assert_eq!((y, y + h, w), (t, bar_edge, t), "between the far strip and the bar, no overlap");
+                    assert_eq!(
+                        (y, y + h, w),
+                        (t, bar_edge, t),
+                        "between the far strip and the bar, no overlap"
+                    );
                     assert!(x == 0.0 || x + w == surface.0);
                 }
                 if let Some((x, y, r, _)) = f.flares[i] {
-                    assert!(x >= t && x + r <= surface.0 - t && y == t, "inside the opening, against the far strip");
+                    assert!(
+                        x >= t && x + r <= surface.0 - t && y == t,
+                        "inside the opening, against the far strip"
+                    );
                 }
             }
         }
@@ -1775,17 +2643,23 @@ mod tests {
         top.position = BarPosition::Top;
         let f = edge_frame(&top, surface, top.height, top.flare, [false, false]).unwrap();
         assert_eq!(f.strips[0], Some((0.0, surface.1 - t, surface.0, t)));
-        assert_eq!(f.strips[1], Some((0.0, top.height, t, surface.1 - t - top.height)));
+        assert_eq!(
+            f.strips[1],
+            Some((0.0, top.height, t, surface.1 - t - top.height))
+        );
         assert_eq!(f.flares[0].map(|f| f.1 + f.2), Some(surface.1 - t));
         // No frame: off, or a style without full-width strips.
         assert!(edge_frame(&edge(), surface, 30.0, 18.0, [false, false]).is_none());
         let mut cfg = ShellConfig::default();
-        cfg.bar.screen_frame = true;
-        cfg.bar.layout = BarLayout::FloatingPills;
+        cfg.bar_mut().screen_frame = true;
+        cfg.bar_mut().layout = BarLayout::FloatingPills;
         assert_eq!(Metrics::of(&cfg, 1.0).frame_strips, 0.0);
-        cfg.bar.layout = BarLayout::MinimalEdge;
-        cfg.bar.floating_frame = true;
+        cfg.bar_mut().layout = BarLayout::MinimalEdge;
+        cfg.bar_mut().floating_frame = true;
         let framed = Metrics::of(&cfg, 1.0);
-        assert!(framed.frame_strips > 0.0 && !framed.floating_frame, "the frame wins over floating, as beside a side bar");
+        assert!(
+            framed.frame_strips > 0.0 && !framed.floating_frame,
+            "the frame wins over floating, as beside a side bar"
+        );
     }
 }

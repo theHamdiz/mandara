@@ -21,6 +21,8 @@ use private_desktop::PrivateDesktop;
 /// The fixed resource desktop is 4K at scale 1.5.
 const SCREEN: (f32, f32) = (2560.0, 1440.0);
 const SCALE: f32 = 1.5;
+/// Private headless fixture output (`WLR_HEADLESS_OUTPUTS=1`).
+const FIXTURE_OUTPUT: &str = "HEADLESS-1";
 /// Allow input and the software renderer to finish before capturing pixels.
 const SETTLE: Duration = Duration::from_millis(350);
 /// Private shell requests and clipboard reads must not leave the test blocked.
@@ -222,7 +224,8 @@ fn tab_shift_tab_enter_and_space_reach_beacon_modes() {
         command(&fixture, &["launcher", "open"]);
         std::thread::sleep(SETTLE);
         let cfg: ShellConfig = serde_json::from_value(command(&fixture, &["config", "get"])).unwrap();
-        let placement = beacon(&cfg, SCREEN, true, 4, rtl);
+        let bar_here = cfg.bar_on_output(FIXTURE_OUTPUT);
+        let placement = beacon(&cfg, SCREEN, bar_here, 4, rtl, Some(FIXTURE_OUTPUT));
         let initial = capture(&fixture);
         input(&fixture, &["q"]);
         input(&fixture, &["-M", "ctrl", "-k", "a", "-k", "x", "-m", "ctrl"]);
@@ -268,7 +271,8 @@ fn tab_shift_tab_enter_and_space_reach_beacon_modes() {
     command(&fixture, &["launcher", "open"]);
     std::thread::sleep(SETTLE);
     let cfg: ShellConfig = serde_json::from_value(command(&fixture, &["config", "get"])).unwrap();
-    let placement = beacon(&cfg, SCREEN, true, 3, true);
+    let bar_here = cfg.bar_on_output(FIXTURE_OUTPUT);
+    let placement = beacon(&cfg, SCREEN, bar_here, 3, true, Some(FIXTURE_OUTPUT));
     let initial = capture(&fixture);
     input(&fixture, &["-M", "shift", "-k", "Tab", "-m", "shift", "-k", "Return"]);
     assert_ne!(sample(&capture(&fixture), placement, 2, false), sample(&initial, placement, 2, false), "hidden Clipboard must be skipped so reverse traversal reaches Actions");
@@ -300,7 +304,8 @@ fn apps_categories_join_native_focus_and_reveal_overflow() {
         assert_eq!(clipboard(&fixture).as_slice(), b"q");
         input(&fixture, &["-M", "ctrl", "-k", "1", "-m", "ctrl"]);
         let cfg: ShellConfig = serde_json::from_value(command(&fixture, &["config", "get"])).unwrap();
-        let place = beacon(&cfg, SCREEN, true, 4, rtl);
+        let bar_here = cfg.bar_on_output(FIXTURE_OUTPUT);
+        let place = beacon(&cfg, SCREEN, bar_here, 4, rtl, Some(FIXTURE_OUTPUT));
         let all = capture(&fixture);
         input(&fixture, &["-M", "shift", "-k", "Tab", "-m", "shift"]);
         let last = capture(&fixture);

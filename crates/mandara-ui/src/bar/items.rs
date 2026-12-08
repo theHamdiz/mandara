@@ -83,7 +83,13 @@ fn len_across(r: &Bounds<Pixels>, vertical: bool) -> (f32, f32) {
 /// The square of side `d` centred in `r`.
 fn centred_square(r: Bounds<Pixels>, d: f32) -> Bounds<Pixels> {
     let (w, h) = (f32::from(r.size.width), f32::from(r.size.height));
-    Bounds { origin: point(r.origin.x + px((w - d) / 2.0), r.origin.y + px((h - d) / 2.0)), size: size(px(d), px(d)) }
+    Bounds {
+        origin: point(
+            r.origin.x + px((w - d) / 2.0),
+            r.origin.y + px((h - d) / 2.0),
+        ),
+        size: size(px(d), px(d)),
+    }
 }
 
 /// The tile under the item at `r`, the `index`th of `count` visible items
@@ -95,23 +101,42 @@ pub fn tile(look: &ItemLook, r: Bounds<Pixels>, index: usize, count: usize) -> P
     let icon = look.icon != BarIconShape::Match && along <= across * ICON_ASPECT;
     if icon {
         let square = centred_square(r, thick);
-        let round = |shape| Placed { tile: Tile::Shape(shape), bounds: square, icon: true };
+        let round = |shape| Placed {
+            tile: Tile::Shape(shape),
+            bounds: square,
+            icon: true,
+        };
         return match look.icon {
-            BarIconShape::Circle | BarIconShape::Match => Placed { tile: Tile::Rounded(Corners::all(px(half))), bounds: square, icon: true },
+            BarIconShape::Circle | BarIconShape::Match => Placed {
+                tile: Tile::Rounded(Corners::all(px(half))),
+                bounds: square,
+                icon: true,
+            },
             BarIconShape::Cookie => round(Shape::Cookie),
             BarIconShape::Clover => round(Shape::Clover),
             BarIconShape::Flower => round(Shape::Flower),
             BarIconShape::Burst => round(Shape::Burst),
-            BarIconShape::Squircle => Placed { tile: Tile::Squircle((look.radius * SQUIRCLE_REACH).min(half)), bounds: square, icon: true },
+            BarIconShape::Squircle => Placed {
+                tile: Tile::Squircle((look.radius * SQUIRCLE_REACH).min(half)),
+                bounds: square,
+                icon: true,
+            },
         };
     }
     let tile = match look.item {
         BarItemShape::Capsule => Tile::Rounded(Corners::all(px(look.radius.min(half)))),
-        BarItemShape::Tile => Tile::Rounded(Corners::all(px(look.radius.min(across * TILE_MAX_SHARE).min(half)))),
+        BarItemShape::Tile => Tile::Rounded(Corners::all(px(look
+            .radius
+            .min(across * TILE_MAX_SHARE)
+            .min(half)))),
         BarItemShape::Squircle => Tile::Squircle((look.radius * SQUIRCLE_REACH).min(half)),
         BarItemShape::Connected => Tile::Rounded(connected(index, count, thick, look.vertical)),
     };
-    Placed { tile, bounds: r, icon: false }
+    Placed {
+        tile,
+        bounds: r,
+        icon: false,
+    }
 }
 
 /// A connected group's corners for item `index` of `count`, `thick` its
@@ -122,11 +147,24 @@ pub fn connected(index: usize, count: usize, thick: f32, vertical: bool) -> Corn
     let inner = px(CONNECTED_INNER_PX.min(thick.max(0.0) / 2.0));
     let first = index == 0;
     let last = index + 1 >= count;
-    let (start, end) = (if first { outer } else { inner }, if last { outer } else { inner });
+    let (start, end) = (
+        if first { outer } else { inner },
+        if last { outer } else { inner },
+    );
     if vertical {
-        Corners { top_left: start, top_right: start, bottom_left: end, bottom_right: end }
+        Corners {
+            top_left: start,
+            top_right: start,
+            bottom_left: end,
+            bottom_right: end,
+        }
     } else {
-        Corners { top_left: start, bottom_left: start, top_right: end, bottom_right: end }
+        Corners {
+            top_left: start,
+            bottom_left: start,
+            top_right: end,
+            bottom_right: end,
+        }
     }
 }
 
@@ -198,7 +236,17 @@ impl TagButtons {
     pub fn place(&self, along: f32, index: usize, count: usize) -> Placed {
         let t = self.thick;
         let along = if self.square() { t } else { along.max(t) };
-        let r = if self.look.vertical { Bounds { origin: point(px(0.0), px(0.0)), size: size(px(t), px(along)) } } else { Bounds { origin: point(px(0.0), px(0.0)), size: size(px(along), px(t)) } };
+        let r = if self.look.vertical {
+            Bounds {
+                origin: point(px(0.0), px(0.0)),
+                size: size(px(t), px(along)),
+            }
+        } else {
+            Bounds {
+                origin: point(px(0.0), px(0.0)),
+                size: size(px(along), px(t)),
+            }
+        };
         tile(&self.look, r, index, count)
     }
 }
@@ -207,28 +255,62 @@ impl TagButtons {
 /// bottom one: `Some` while that bar draws its items on tiles of their own
 /// (`bar.item_capsules`, every bar style; a side bar with pill items).
 /// Plain values only (no allocation).
-pub fn tag_buttons(cfg: &mandara_config::ShellConfig, vertical: bool, plugin: &str) -> Option<TagButtons> {
+pub fn tag_buttons(
+    cfg: &mandara_config::ShellConfig,
+    vertical: bool,
+    plugin: &str,
+) -> Option<TagButtons> {
     let scale = crate::style::radius_scale();
     let thick = |room: f32| (room - 2.0 * TAG_INSET_PX).clamp(TAG_MIN_PX, TAG_MAX_PX);
     // In a column form beside a top or bottom bar, the plugin sits on the
     // side bar that holds it (the left one first).
-    let side = vertical.then(|| [false, true].into_iter().find(|right| cfg.side_bar_on(*right) && cfg.side_bars.side(*right).zones().iter().any(|z| z.iter().any(|id| id == plugin)))).flatten();
+    let side = vertical
+        .then(|| {
+            [false, true].into_iter().find(|right| {
+                cfg.side_bar_on(*right)
+                    && cfg
+                        .side_bars
+                        .side(*right)
+                        .zones()
+                        .iter()
+                        .any(|z| z.iter().any(|id| id == plugin))
+            })
+        })
+        .flatten();
     match side {
         Some(right) => {
-            let items = cfg.side_bars.items(right, &cfg.bar);
+            let items = cfg.side_bars.items(right, cfg.bar());
             if items.chips != mandara_config::side_bars::SideBarChips::Pills {
                 return None;
             }
             let m = super::side::metrics(cfg, right, scale);
-            Some(TagButtons { look: ItemLook { item: items.item_shape, icon: items.icon_shape, radius: m.radius, vertical: true }, fill: items.icon_fill, thick: thick(items.chip_size) })
+            Some(TagButtons {
+                look: ItemLook {
+                    item: items.item_shape,
+                    icon: items.icon_shape,
+                    radius: m.radius,
+                    vertical: true,
+                },
+                fill: items.icon_fill,
+                thick: thick(items.chip_size),
+            })
         }
         None => {
-            let bar = &cfg.bar;
+            let bar = super::bar_for_plugin(cfg, plugin, vertical);
             if !bar.item_capsules {
                 return None;
             }
-            let m = super::layout::Metrics::of(cfg, scale);
-            Some(TagButtons { look: ItemLook { item: bar.item_shape, icon: bar.icon_shape, radius: m.radius, vertical }, fill: bar.icon_fill, thick: thick(m.height - 2.0 * m.chip_inset()) })
+            let m = super::layout::Metrics::of_bar(cfg, bar, false, scale);
+            Some(TagButtons {
+                look: ItemLook {
+                    item: bar.item_shape,
+                    icon: bar.icon_shape,
+                    radius: m.radius,
+                    vertical,
+                },
+                fill: bar.icon_fill,
+                thick: thick(m.height - 2.0 * m.chip_inset()),
+            })
         }
     }
 }
@@ -238,17 +320,25 @@ mod tests {
     use super::*;
 
     fn r(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
-        Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) }
+        Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(w), px(h)),
+        }
     }
 
     fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
         let e = px(1e-3);
-        inner.origin.x + e >= outer.origin.x && inner.origin.y + e >= outer.origin.y && inner.origin.x + inner.size.width <= outer.origin.x + outer.size.width + e && inner.origin.y + inner.size.height <= outer.origin.y + outer.size.height + e
+        inner.origin.x + e >= outer.origin.x
+            && inner.origin.y + e >= outer.origin.y
+            && inner.origin.x + inner.size.width <= outer.origin.x + outer.size.width + e
+            && inner.origin.y + inner.size.height <= outer.origin.y + outer.size.height + e
     }
 
     fn corners_fit(c: Corners<Pixels>, b: Bounds<Pixels>) -> bool {
         let half = b.size.width.min(b.size.height) / 2.0 + px(1e-3);
-        [c.top_left, c.top_right, c.bottom_left, c.bottom_right].into_iter().all(|v| v >= px(0.0) && v <= half)
+        [c.top_left, c.top_right, c.bottom_left, c.bottom_right]
+            .into_iter()
+            .all(|v| v >= px(0.0) && v <= half)
     }
 
     #[test]
@@ -257,15 +347,37 @@ mod tests {
             for item in BarItemShape::ALL {
                 for icon in BarIconShape::ALL {
                     for radius in [0.0, 10.0, 22.0] {
-                        let look = ItemLook { item, icon, radius, vertical };
-                        for rect in [r(10.0, 6.0, 40.0, 40.0), r(10.0, 6.0, 120.0, 40.0), r(3.0, 3.0, 36.0, 90.0), r(0.0, 0.0, 0.0, 0.0)] {
+                        let look = ItemLook {
+                            item,
+                            icon,
+                            radius,
+                            vertical,
+                        };
+                        for rect in [
+                            r(10.0, 6.0, 40.0, 40.0),
+                            r(10.0, 6.0, 120.0, 40.0),
+                            r(3.0, 3.0, 36.0, 90.0),
+                            r(0.0, 0.0, 0.0, 0.0),
+                        ] {
                             for (index, count) in [(0, 1), (0, 3), (1, 3), (2, 3)] {
                                 let p = tile(&look, rect, index, count);
                                 assert!(inside(p.bounds, rect), "{look:?} {rect:?}: {p:?}");
                                 match p.tile {
-                                    Tile::Rounded(c) => assert!(corners_fit(c, p.bounds), "{look:?}: {c:?}"),
-                                    Tile::Squircle(reach) => assert!(reach >= 0.0 && reach <= f32::from(p.bounds.size.width.min(p.bounds.size.height)) / 2.0 + 1e-3),
-                                    Tile::Shape(_) => assert_eq!(p.bounds.size.width, p.bounds.size.height, "round shapes sit in a square"),
+                                    Tile::Rounded(c) => {
+                                        assert!(corners_fit(c, p.bounds), "{look:?}: {c:?}")
+                                    }
+                                    Tile::Squircle(reach) => assert!(
+                                        reach >= 0.0
+                                            && reach
+                                                <= f32::from(
+                                                    p.bounds.size.width.min(p.bounds.size.height)
+                                                ) / 2.0
+                                                    + 1e-3
+                                    ),
+                                    Tile::Shape(_) => assert_eq!(
+                                        p.bounds.size.width, p.bounds.size.height,
+                                        "round shapes sit in a square"
+                                    ),
                                 }
                                 assert!(corners_fit(wash_corners(&p), p.bounds));
                             }
@@ -278,7 +390,12 @@ mod tests {
 
     #[test]
     fn icon_sized_items_take_the_icon_shape_and_wide_ones_the_item_shape() {
-        let look = ItemLook { item: BarItemShape::Tile, icon: BarIconShape::Cookie, radius: 12.0, vertical: false };
+        let look = ItemLook {
+            item: BarItemShape::Tile,
+            icon: BarIconShape::Cookie,
+            radius: 12.0,
+            vertical: false,
+        };
         let icon = tile(&look, r(0.0, 0.0, 40.0, 40.0), 0, 1);
         assert_eq!(icon.tile, Tile::Shape(Shape::Cookie));
         assert!(icon.icon);
@@ -286,14 +403,35 @@ mod tests {
         assert_eq!(wide.tile, Tile::Rounded(Corners::all(px(12.0))));
         assert!(!wide.icon);
         // Tiles never round into capsules, whatever the bar radius.
-        let tall_radius = ItemLook { radius: 40.0, ..look };
-        assert_eq!(tile(&tall_radius, r(0.0, 0.0, 120.0, 40.0), 0, 1).tile, Tile::Rounded(Corners::all(px(40.0 * TILE_MAX_SHARE))));
+        let tall_radius = ItemLook {
+            radius: 40.0,
+            ..look
+        };
+        assert_eq!(
+            tile(&tall_radius, r(0.0, 0.0, 120.0, 40.0), 0, 1).tile,
+            Tile::Rounded(Corners::all(px(40.0 * TILE_MAX_SHARE)))
+        );
         // Match keeps icons in the item shape (the shipped capsules).
-        let plain = ItemLook { item: BarItemShape::Capsule, icon: BarIconShape::Match, radius: 10.0, vertical: false };
+        let plain = ItemLook {
+            item: BarItemShape::Capsule,
+            icon: BarIconShape::Match,
+            radius: 10.0,
+            vertical: false,
+        };
         assert!(!plain.squares_icons());
-        assert_eq!(tile(&plain, r(0.0, 0.0, 34.0, 24.0), 0, 1), Placed { tile: Tile::Rounded(Corners::all(px(10.0))), bounds: r(0.0, 0.0, 34.0, 24.0), icon: false });
+        assert_eq!(
+            tile(&plain, r(0.0, 0.0, 34.0, 24.0), 0, 1),
+            Placed {
+                tile: Tile::Rounded(Corners::all(px(10.0))),
+                bounds: r(0.0, 0.0, 34.0, 24.0),
+                icon: false
+            }
+        );
         // On a side bar "long" runs down the screen.
-        let side = ItemLook { vertical: true, ..look };
+        let side = ItemLook {
+            vertical: true,
+            ..look
+        };
         assert!(tile(&side, r(0.0, 0.0, 36.0, 40.0), 0, 1).icon);
         assert!(!tile(&side, r(0.0, 0.0, 36.0, 90.0), 0, 1).icon);
     }
@@ -310,17 +448,32 @@ mod tests {
                         assert_eq!((c.top_left, c.bottom_left), (m.bottom_left, m.top_left));
                     } else {
                         assert_eq!((c.top_left, c.top_right), (m.top_right, m.top_left));
-                        assert_eq!((c.bottom_left, c.bottom_right), (m.bottom_right, m.bottom_left));
+                        assert_eq!(
+                            (c.bottom_left, c.bottom_right),
+                            (m.bottom_right, m.bottom_left)
+                        );
                     }
                     let round = px(15.0);
                     let start = if vertical { c.top_left } else { c.bottom_left };
-                    assert_eq!(start == round, i == 0, "{vertical} {i}/{count}: only the first item's start is round");
-                    let end = if vertical { c.bottom_right } else { c.top_right };
+                    assert_eq!(
+                        start == round,
+                        i == 0,
+                        "{vertical} {i}/{count}: only the first item's start is round"
+                    );
+                    let end = if vertical {
+                        c.bottom_right
+                    } else {
+                        c.top_right
+                    };
                     assert_eq!(end == round, i + 1 == count);
                 }
             }
         }
-        assert_eq!(connected(0, 1, 30.0, false), Corners::all(px(15.0)), "a lone item is a capsule");
+        assert_eq!(
+            connected(0, 1, 30.0, false),
+            Corners::all(px(15.0)),
+            "a lone item is a capsule"
+        );
     }
 
     #[test]
@@ -331,15 +484,28 @@ mod tests {
         for style in BarStyle::ALL {
             let mut cfg = mandara_config::ShellConfig::default();
             style.apply(&mut cfg);
-            if cfg.bar.icon_shape == BarIconShape::Match {
+            if cfg.bar().icon_shape == BarIconShape::Match {
                 continue;
             }
             let m = crate::bar::layout::Metrics::of(&cfg, 1.0);
             let across = m.height - 2.0 * m.chip_inset();
-            let along = m.chip_length(ICON_CONTENT_PX * cfg.bar.icon_scale());
-            let rect = if m.vertical { r(0.0, 0.0, across, along) } else { r(0.0, 0.0, along, across) };
-            let look = ItemLook { item: cfg.bar.item_shape, icon: cfg.bar.icon_shape, radius: m.radius, vertical: m.vertical };
-            assert!(tile(&look, rect, 0, 1).icon, "{style:?}: an icon item is a {:?}, not a tile", cfg.bar.icon_shape);
+            let along = m.chip_length(ICON_CONTENT_PX * cfg.bar().icon_scale());
+            let rect = if m.vertical {
+                r(0.0, 0.0, across, along)
+            } else {
+                r(0.0, 0.0, along, across)
+            };
+            let look = ItemLook {
+                item: cfg.bar().item_shape,
+                icon: cfg.bar().icon_shape,
+                radius: m.radius,
+                vertical: m.vertical,
+            };
+            assert!(
+                tile(&look, rect, 0, 1).icon,
+                "{style:?}: an icon item is a {:?}, not a tile",
+                cfg.bar().icon_shape
+            );
         }
     }
 
@@ -350,6 +516,10 @@ mod tests {
         let solid = opaque(wash, bar).expect("over an opaque bar");
         assert!(solid.alpha() > 0.999 && solid.lightness() > bar.lightness());
         assert_eq!(opaque(bar, wash), Some(bar), "an opaque colour stays");
-        assert_eq!(opaque(wash, bar.with_alpha(0.5)), None, "over a see-through bar: a plain circle");
+        assert_eq!(
+            opaque(wash, bar.with_alpha(0.5)),
+            None,
+            "over a see-through bar: a plain circle"
+        );
     }
 }

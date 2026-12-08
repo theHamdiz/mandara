@@ -13,7 +13,10 @@
 //!
 //! The geometry ([`overlay`]) is pure and unit-tested; [`counted`] draws it.
 
-use gpui::{AnyElement, App, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _, px};
+use gpui::{
+    AnyElement, App, FontWeight, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder as _, px,
+};
 use mandara_core::ToGpui as _;
 use mandara_theme::{Color, MandaraPalette};
 
@@ -49,7 +52,11 @@ pub fn label(n: usize) -> SharedString {
     thread_local! {
         static LABELS: Vec<SharedString> = (0..=MAX_SHOWN).map(|n| SharedString::from(n.to_string())).collect();
     }
-    if n > MAX_SHOWN { SharedString::new_static("99+") } else { LABELS.with(|l| l[n].clone()) }
+    if n > MAX_SHOWN {
+        SharedString::new_static("99+")
+    } else {
+        LABELS.with(|l| l[n].clone())
+    }
 }
 
 /// A badge's rect relative to the top-left of the icon it rides on, and
@@ -79,24 +86,56 @@ pub fn overlay(square: f32, spill: f32, icon: f32, glyphs: usize) -> Overlay {
     let x = (c - w / 2.0).min(bound - w).max(-bound);
     let y = (-c - h / 2.0).max(-bound);
     let half = icon / 2.0;
-    Overlay { x: x + half, y: y + half, w, h, text }
+    Overlay {
+        x: x + half,
+        y: y + half,
+        w,
+        h,
+        text,
+    }
 }
 
 /// How far across the item's round shape (or square) is, and how much
 /// bar there is around it, for plugin `plugin` drawn on a side bar
 /// (`vertical`) or a top / bottom one: `None` on a bar that draws its
 /// icon items plainly, where the count sits beside the icon.
-pub fn round_item(cfg: &mandara_config::ShellConfig, vertical: bool, plugin: &str) -> Option<(f32, f32)> {
+pub fn round_item(
+    cfg: &mandara_config::ShellConfig,
+    vertical: bool,
+    plugin: &str,
+) -> Option<(f32, f32)> {
     let scale = crate::style::radius_scale();
-    if vertical && !cfg.bar.position.is_vertical() {
+    let on_side = vertical
+        && [false, true].into_iter().any(|right| {
+            cfg.side_bar_on(right)
+                && cfg
+                    .side_bars
+                    .side(right)
+                    .zones()
+                    .iter()
+                    .any(|z| z.iter().any(|id| id == plugin))
+        });
+    if on_side {
         // A side bar beside a top or bottom bar: the one holding it.
-        let right = [false, true].into_iter().find(|right| cfg.side_bar_on(*right) && cfg.side_bars.side(*right).zones().iter().any(|z| z.iter().any(|id| id == plugin))).unwrap_or(false);
-        let chip = cfg.side_bars.items(right, &cfg.bar).chip_size;
+        let right = [false, true]
+            .into_iter()
+            .find(|right| {
+                cfg.side_bar_on(*right)
+                    && cfg
+                        .side_bars
+                        .side(*right)
+                        .zones()
+                        .iter()
+                        .any(|z| z.iter().any(|id| id == plugin))
+            })
+            .unwrap_or(false);
+        let chip = cfg.side_bars.items(right, cfg.bar()).chip_size;
         let width = super::side::metrics(cfg, right, scale).height;
         return Some((chip, ((width - chip) / 2.0).max(0.0)));
     }
-    let m = super::layout::Metrics::of(cfg, scale);
-    let round = cfg.bar.item_capsules && cfg.bar.icon_shape != mandara_config::surfaces::BarIconShape::Match;
+    let bar = super::bar_for_plugin(cfg, plugin, vertical);
+    let m = super::layout::Metrics::of_bar(cfg, bar, false, scale);
+    let round = bar.item_capsules && bar.icon_shape != mandara_config::surfaces::BarIconShape::Match;
     (vertical || round).then(|| (m.height - m.chip_inset() * 2.0, m.chip_inset()))
 }
 
@@ -112,7 +151,15 @@ pub struct Badge {
 /// `icon` (`icon_px` across) with `n`'s badge for plugin `plugin`: on the
 /// item's shape on bars that draw round items, beside it on the others.
 /// Without a count, just the icon.
-pub fn counted(icon: impl IntoElement, icon_px: f32, n: usize, badge: Badge, plugin: &str, palette: &MandaraPalette, cx: &App) -> AnyElement {
+pub fn counted(
+    icon: impl IntoElement,
+    icon_px: f32,
+    n: usize,
+    badge: Badge,
+    plugin: &str,
+    palette: &MandaraPalette,
+    cx: &App,
+) -> AnyElement {
     if n == 0 {
         return icon.into_any_element();
     }
@@ -130,7 +177,9 @@ pub fn counted(icon: impl IntoElement, icon_px: f32, n: usize, badge: Badge, plu
             .flex()
             .items_center()
             .justify_center()
-            .when_some(badge.glow, |el, (c, blur)| el.shadow(vec![crate::plugins::panel_fx::glow(c, blur, 0.0, 0.0)]))
+            .when_some(badge.glow, |el, (c, blur)| {
+                el.shadow(vec![crate::plugins::panel_fx::glow(c, blur, 0.0, 0.0)])
+            })
     };
     match round_item(cfg, super::vertical(cx), plugin) {
         Some((square, spill)) => {
@@ -143,7 +192,16 @@ pub fn counted(icon: impl IntoElement, icon_px: f32, n: usize, badge: Badge, plu
                 .items_center()
                 .justify_center()
                 .child(icon)
-                .child(pill(o.h, o.text).absolute().left(px(o.x)).top(px(o.y)).w(px(o.w)).border(px(RING_PX)).border_color(ring.hsla()).child(text))
+                .child(
+                    pill(o.h, o.text)
+                        .absolute()
+                        .left(px(o.x))
+                        .top(px(o.y))
+                        .w(px(o.w))
+                        .border(px(RING_PX))
+                        .border_color(ring.hsla())
+                        .child(text),
+                )
                 .into_any_element()
         }
         None => div()
@@ -151,7 +209,12 @@ pub fn counted(icon: impl IntoElement, icon_px: f32, n: usize, badge: Badge, plu
             .items_center()
             .gap(px(INLINE_GAP_PX))
             .child(icon)
-            .child(pill(INLINE_H_PX, INLINE_TEXT_PX).min_w(px(INLINE_H_PX)).px(px(INLINE_PAD_X_PX)).child(text))
+            .child(
+                pill(INLINE_H_PX, INLINE_TEXT_PX)
+                    .min_w(px(INLINE_H_PX))
+                    .px(px(INLINE_PAD_X_PX))
+                    .child(text),
+            )
             .into_any_element(),
     }
 }
@@ -179,7 +242,6 @@ pub fn inline(n: usize, badge: Badge) -> Option<AnyElement> {
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,7 +251,9 @@ mod tests {
     /// drawn `square` across.
     fn in_shape(shape: Shape, square: f32, x: f32, y: f32) -> bool {
         let r = square / 2.0;
-        unit(shape).iter().any(|d| (x / r - d.x).hypot(y / r - d.y) <= d.r + 1e-3)
+        unit(shape)
+            .iter()
+            .any(|d| (x / r - d.x).hypot(y / r - d.y) <= d.r + 1e-3)
     }
 
     #[test]
@@ -209,13 +273,14 @@ mod tests {
         for style in mandara_config::bar_styles::BarStyle::ALL {
             let mut cfg = mandara_config::ShellConfig::default();
             style.apply(&mut cfg);
-            let icon = 16.0 * cfg.bar.icon_scale();
-            let vertical = cfg.bar.position.is_vertical();
+            let icon = 16.0 * cfg.bar().icon_scale();
+            let vertical = cfg.bar().position.is_vertical();
             if let Some((square, spill)) = round_item(&cfg, vertical, "notifications") {
                 sizes.push((format!("{style:?} bar"), square, spill, icon));
             }
             if cfg.side_bar_on(false) {
-                let (square, spill) = round_item(&cfg, true, "workspaces").expect("a side bar always rides its badges");
+                let (square, spill) = round_item(&cfg, true, "workspaces")
+                    .expect("a side bar always rides its badges");
                 sizes.push((format!("{style:?} rail"), square, spill, icon));
             }
         }
@@ -229,8 +294,14 @@ mod tests {
                 // From the shape's centre.
                 let (x0, y0) = (o.x - icon / 2.0, o.y - icon / 2.0);
                 let (x1, y1) = (x0 + o.w, y0 + o.h);
-                assert!(x0 >= -bound && x1 <= bound && y0 >= -bound && y1 <= bound, "{what} {n}: {o:?} stays within the bar around the shape");
-                assert!(o.h >= OVERLAY_H_PX.0 && o.text >= OVERLAY_TEXT_PX.0, "{what}: legible");
+                assert!(
+                    x0 >= -bound && x1 <= bound && y0 >= -bound && y1 <= bound,
+                    "{what} {n}: {o:?} stays within the bar around the shape"
+                );
+                assert!(
+                    o.h >= OVERLAY_H_PX.0 && o.text >= OVERLAY_TEXT_PX.0,
+                    "{what}: legible"
+                );
                 assert!(o.w >= o.h - 1e-3, "{what} {n}: a round pill at least");
                 assert!(o.w >= last_w, "{what} {n}: it grows with the figures");
                 last_w = o.w;
@@ -239,11 +310,17 @@ mod tests {
                 assert!(x0 + o.w / 2.0 > 0.0 && y0 + o.h / 2.0 < 0.0, "{what} {n}");
                 if n < 10 {
                     let (cx, cy) = (x0 + o.w / 2.0, y0 + o.h / 2.0);
-                    assert!((cx.hypot(cy) - r).abs() < 1.0, "{what}: centred on the outline ({cx}, {cy}) r {r}");
+                    assert!(
+                        (cx.hypot(cy) - r).abs() < 1.0,
+                        "{what}: centred on the outline ({cx}, {cy}) r {r}"
+                    );
                     // Every shape reaches out under it: the badge is anchored
                     // to the shape, not floating beside it.
                     for shape in Shape::ALL {
-                        assert!(in_shape(shape, square, cx * 0.85, cy * 0.85), "{what}: the {shape:?} reaches the badge");
+                        assert!(
+                            in_shape(shape, square, cx * 0.85, cy * 0.85),
+                            "{what}: the {shape:?} reaches the badge"
+                        );
                     }
                 }
             }
@@ -263,6 +340,10 @@ mod tests {
         mandara_config::bar_styles::BarStyle::Rail.apply(&mut rail);
         let (square, spill) = round_item(&rail, true, "notifications").unwrap();
         let m = super::super::layout::Metrics::of(&rail, 1.0);
-        assert_eq!(square + spill * 2.0, m.height, "the Rail's flower and the room round it make the rail");
+        assert_eq!(
+            square + spill * 2.0,
+            m.height,
+            "the Rail's flower and the room round it make the rail"
+        );
     }
 }

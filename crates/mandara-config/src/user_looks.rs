@@ -54,9 +54,9 @@ use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use crate::ShellConfig;
 use crate::desktop_widgets::{DesktopWidget, WidgetKind};
 use crate::looks::{self, LookDef, LookOptions};
-use crate::ShellConfig;
 
 /// The file format this build writes and reads (newer files are refused).
 pub const FORMAT: u32 = 1;
@@ -100,7 +100,14 @@ const OWNED: &[&str] = &[
     "hot_corners.bottom_right.action",
 ];
 /// Bookkeeping inside the owned sections, never part of a Look.
-const BOOKKEEPING: &[&str] = &["bar.style_items", "bar.layout_items", "bar.yours", "bar.preset_kept", "bar.monitors", "side_bars.monitors"];
+const BOOKKEEPING: &[&str] = &[
+    "bar.style_items",
+    "bar.layout_items",
+    "bar.yours",
+    "bar.preset_kept",
+    "bar.monitors",
+    "side_bars.monitors",
+];
 /// Item lists: your own items are taken out of them.
 const ZONES: &[&str] = &[
     "bar.left",
@@ -114,7 +121,9 @@ const ZONES: &[&str] = &[
     "side_bars.right.bottom",
 ];
 /// Keys never written to or read from a Look file, at any depth.
-const FORBIDDEN_KEYS: &[&str] = &["command", "monitors", "displays", "path", "file", "exec", "url"];
+const FORBIDDEN_KEYS: &[&str] = &[
+    "command", "monitors", "displays", "path", "file", "exec", "url",
+];
 
 /// What a child Look changes on top of its parent.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -137,14 +146,18 @@ impl Delta {
         if self.settings.is_empty() && self.unset.is_empty() {
             return;
         }
-        let Ok(mut t) = crate::profiles::to_table(c) else { return };
+        let Ok(mut t) = crate::profiles::to_table(c) else {
+            return;
+        };
         let mut set = Vec::new();
         looks::leaves(&self.settings, "", &mut set);
         for (path, v) in set {
-            crate::profiles::set_path(&mut t, &path, Some(v));
+            let target = crate::profiles::bar_path(c, &path);
+            crate::profiles::set_path(&mut t, &target, Some(v));
         }
         for path in &self.unset {
-            crate::profiles::set_path(&mut t, path, None);
+            let target = crate::profiles::bar_path(c, path);
+            crate::profiles::set_path(&mut t, &target, None);
         }
         match Value::Table(t).try_into::<ShellConfig>() {
             Ok(next) => *c = next,
@@ -155,17 +168,24 @@ impl Delta {
 
 /// FNV-1a, 64 bit: a fingerprint stable across builds.
 pub fn fnv1a(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3))
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 /// The Look-owned part of `cfg`: [`OWNED`] without the bookkeeping, your
 /// own bar items taken out of the item lists, and the light / dark mode
 /// left out while something else (the clock, the desktop) decides it.
 pub fn projection(cfg: &ShellConfig) -> Table {
-    let Ok(full) = crate::profiles::to_table(cfg) else { return Table::new() };
+    let Ok(full) = crate::profiles::to_table(cfg) else {
+        return Table::new();
+    };
     let mut out = Table::new();
     for p in OWNED {
-        if let Some(v) = crate::profiles::get_path(&full, p) {
+        // Stored under the portable `bar...` name (see `profiles::bar_path`),
+        // read from whichever bar is primary right now.
+        let target = crate::profiles::bar_path(cfg, p);
+        if let Some(v) = crate::profiles::get_path(&full, &target) {
             crate::profiles::set_path(&mut out, p, Some(v.clone()));
         }
     }
@@ -175,10 +195,17 @@ pub fn projection(cfg: &ShellConfig) -> Table {
     for b in BOOKKEEPING {
         crate::profiles::set_path(&mut out, b, None);
     }
-    let yours: Vec<String> = crate::bar_items::yours(cfg).into_iter().map(|m| m.id).collect();
+    let yours: Vec<String> = crate::bar_items::yours(cfg)
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
     for z in ZONES {
         if let Some(Value::Array(list)) = crate::profiles::get_path(&out, z) {
-            let kept: Vec<Value> = list.iter().filter(|v| !v.as_str().is_some_and(|s| yours.iter().any(|y| y == s))).cloned().collect();
+            let kept: Vec<Value> = list
+                .iter()
+                .filter(|v| !v.as_str().is_some_and(|s| yours.iter().any(|y| y == s)))
+                .cloned()
+                .collect();
             crate::profiles::set_path(&mut out, z, Some(Value::Array(kept)));
         }
     }
@@ -190,7 +217,12 @@ pub fn projection(cfg: &ShellConfig) -> Table {
 pub fn owned_print(cfg: &ShellConfig) -> String {
     let mut text = toml::to_string(&projection(cfg)).unwrap_or_default();
     for w in looks::look_widgets(cfg) {
-        if cfg.looks.widgets.iter().any(|o| o.id == w.id && o.print == looks::widget_print(&w)) {
+        if cfg
+            .looks
+            .widgets
+            .iter()
+            .any(|o| o.id == w.id && o.print == looks::widget_print(&w))
+        {
             text.push('|');
             text.push_str(&w.id);
         }
@@ -202,7 +234,11 @@ pub fn owned_print(cfg: &ShellConfig) -> String {
 /// paths `b` has that `a` lacks.
 fn diff(a: &Table, b: &Table, prefix: &str, set: &mut Table, unset: &mut Vec<String>) {
     for (k, v) in a {
-        let path = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+        let path = if prefix.is_empty() {
+            k.clone()
+        } else {
+            format!("{prefix}.{k}")
+        };
         match (v, b.get(k)) {
             (Value::Table(x), Some(Value::Table(y))) => {
                 let mut sub = Table::new();
@@ -218,18 +254,36 @@ fn diff(a: &Table, b: &Table, prefix: &str, set: &mut Table, unset: &mut Vec<Str
         }
     }
     for k in b.keys().filter(|k| !a.contains_key(*k)) {
-        unset.push(if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") });
+        unset.push(if prefix.is_empty() {
+            k.clone()
+        } else {
+            format!("{prefix}.{k}")
+        });
     }
 }
 
 /// What `cfg` changes over `parent` applied to it: the Look-owned
 /// settings, and the parent's widgets you kept when you removed some.
 pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
-    let base = parent.apply(cfg, LookOptions { wallpaper_colors: cfg.looks.wallpaper_colors });
+    let base = parent.apply(
+        cfg,
+        LookOptions {
+            wallpaper_colors: cfg.looks.wallpaper_colors,
+        },
+    );
     let (mut settings, mut unset) = (Table::new(), Vec::new());
-    diff(&projection(cfg), &projection(&base), "", &mut settings, &mut unset);
+    diff(
+        &projection(cfg),
+        &projection(&base),
+        "",
+        &mut settings,
+        &mut unset,
+    );
     // A palette from the wallpaper is the flag, not the file.
-    if matches!(cfg.theme.source, mandara_theme::ThemeSource::Wallpaper { .. }) {
+    if matches!(
+        cfg.theme.source,
+        mandara_theme::ThemeSource::Wallpaper { .. }
+    ) {
         if let Some(Value::Table(theme)) = settings.get_mut("theme") {
             theme.remove("source");
         }
@@ -241,10 +295,30 @@ pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
         settings.remove("theme");
     }
     // The Look's widgets: those it placed that you left as they were.
-    let kept: Vec<DesktopWidget> = cfg.desktop.widgets.items.iter().filter(|w| cfg.looks.widgets.iter().any(|o| o.id == w.id && o.print == looks::widget_print(w))).cloned().collect();
+    let kept: Vec<DesktopWidget> = cfg
+        .desktop
+        .widgets
+        .items
+        .iter()
+        .filter(|w| {
+            cfg.looks
+                .widgets
+                .iter()
+                .any(|o| o.id == w.id && o.print == looks::widget_print(w))
+        })
+        .cloned()
+        .collect();
     let all_there = cfg.looks.widgets.len() == kept.len() && cfg.looks.widgets_tracked;
-    let widgets = if all_there { None } else { Some(kept.into_iter().map(portable_widget).collect()) };
-    Delta { settings, unset, widgets }
+    let widgets = if all_there {
+        None
+    } else {
+        Some(kept.into_iter().map(portable_widget).collect())
+    };
+    Delta {
+        settings,
+        unset,
+        widgets,
+    }
 }
 
 /// One of your Looks.
@@ -287,17 +361,30 @@ impl UserLook {
     }
 
     pub fn delta(&self) -> Delta {
-        Delta { settings: self.settings.clone(), unset: self.unset.clone(), widgets: self.widgets.clone() }
+        Delta {
+            settings: self.settings.clone(),
+            unset: self.unset.clone(),
+            widgets: self.widgets.clone(),
+        }
     }
 
     pub fn descriptor(&self) -> Option<Descriptor> {
-        Some(Descriptor { id: self.id.clone(), name: self.name.clone(), author: self.author.clone(), parent: self.parent()? })
+        Some(Descriptor {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            author: self.author.clone(),
+            parent: self.parent()?,
+        })
     }
 
     /// `cfg` with this Look applied: the parent, then your changes.
     pub fn apply(&self, cfg: &ShellConfig, opts: LookOptions) -> Result<ShellConfig> {
-        let parent = self.parent().with_context(|| format!("the look {:?} is not in this version", self.parent))?;
-        let opts = LookOptions { wallpaper_colors: opts.wallpaper_colors || self.wallpaper_colors };
+        let parent = self
+            .parent()
+            .with_context(|| format!("the look {:?} is not in this version", self.parent))?;
+        let opts = LookOptions {
+            wallpaper_colors: opts.wallpaper_colors || self.wallpaper_colors,
+        };
         Ok(parent.apply_layered(cfg, opts, Some(&self.delta()), &self.id))
     }
 
@@ -309,7 +396,18 @@ impl UserLook {
             name = format!("{} · Custom {n}", parent.name);
             n += 1;
         }
-        let mut look = UserLook { format: FORMAT, id: String::new(), name, author: String::new(), parent: parent.id.into(), created: created.into(), wallpaper_colors: false, unset: delta.unset, settings: delta.settings, widgets: delta.widgets };
+        let mut look = UserLook {
+            format: FORMAT,
+            id: String::new(),
+            name,
+            author: String::new(),
+            parent: parent.id.into(),
+            created: created.into(),
+            wallpaper_colors: false,
+            unset: delta.unset,
+            settings: delta.settings,
+            widgets: delta.widgets,
+        };
         look.id = unique_id(&look.name, &[]);
         look
     }
@@ -324,25 +422,44 @@ impl UserLook {
     pub fn to_text(&self) -> Result<String> {
         let mut clean = self.clone();
         sanitize(&mut clean);
-        Ok(format!("# A Mandara Look (Studio → Themes → Looks, `mandara msg look import`).\n{}", toml::to_string(&clean).context("writing the look")?))
+        Ok(format!(
+            "# A Mandara Look (Studio → Themes → Looks, `mandara msg look import`).\n{}",
+            toml::to_string(&clean).context("writing the look")?
+        ))
     }
 }
 
 /// A file-name-safe id from `name`, unlike the built-in ids and `taken`.
 pub fn unique_id(name: &str, taken: &[String]) -> String {
-    let base: String = crate::profiles::slug(name).chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(MAX_ID_CHARS - 4).collect();
+    let base: String = crate::profiles::slug(name)
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(MAX_ID_CHARS - 4)
+        .collect();
     let base = base.trim_matches('-').to_string();
-    let base = if base.is_empty() { "look".to_string() } else { base };
+    let base = if base.is_empty() {
+        "look".to_string()
+    } else {
+        base
+    };
     let free = |id: &str| looks::find(id).is_none() && !taken.iter().any(|t| t == id);
     if free(&base) {
         return base;
     }
-    (2..).map(|n| format!("{base}-{n}")).find(|id| free(id)).unwrap_or(base)
+    (2..)
+        .map(|n| format!("{base}-{n}"))
+        .find(|id| free(id))
+        .unwrap_or(base)
 }
 
 /// Whether `id` is a safe file-name id (lowercase letters, digits, `-`).
 pub fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= MAX_ID_CHARS && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !id.starts_with('-')
+    !id.is_empty()
+        && id.len() <= MAX_ID_CHARS
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !id.starts_with('-')
 }
 
 /// A widget as a Look may carry it: on every display.
@@ -354,8 +471,20 @@ fn portable_widget(mut w: DesktopWidget) -> DesktopWidget {
 /// Widget kinds a Look may carry (no images, no personal data).
 fn portable_kind(kind: &WidgetKind) -> bool {
     match kind {
-        WidgetKind::Clock(_) | WidgetKind::Monitor(_) | WidgetKind::Visualizer(_) | WidgetKind::Date(_) | WidgetKind::Progress(_) | WidgetKind::Decoration(_) => true,
-        WidgetKind::Card(c) => [crate::desktop_cards::NOW_PLAYING, crate::desktop_cards::CALENDAR, crate::desktop_cards::WAVE, crate::desktop_cards::FRAMED_BARS, crate::desktop_cards::MIRRORED_BARS].contains(&c.card.as_str()),
+        WidgetKind::Clock(_)
+        | WidgetKind::Monitor(_)
+        | WidgetKind::Visualizer(_)
+        | WidgetKind::Date(_)
+        | WidgetKind::Progress(_)
+        | WidgetKind::Decoration(_) => true,
+        WidgetKind::Card(c) => [
+            crate::desktop_cards::NOW_PLAYING,
+            crate::desktop_cards::CALENDAR,
+            crate::desktop_cards::WAVE,
+            crate::desktop_cards::FRAMED_BARS,
+            crate::desktop_cards::MIRRORED_BARS,
+        ]
+        .contains(&c.card.as_str()),
         _ => false,
     }
 }
@@ -377,7 +506,10 @@ pub fn sanitize(look: &mut UserLook) {
         && let Some(Value::Table(src)) = theme.get("source")
     {
         let kind = src.get("kind").and_then(Value::as_str).unwrap_or_default();
-        let builtin = src.get("preset").and_then(Value::as_str).is_some_and(builtin_theme);
+        let builtin = src
+            .get("preset")
+            .and_then(Value::as_str)
+            .is_some_and(builtin_theme);
         if kind == "wallpaper" {
             look.wallpaper_colors = true;
             theme.remove("source");
@@ -420,11 +552,16 @@ fn builtin_theme(id: &str) -> bool {
 /// Whether `path` lies inside what a Look owns (and isn't bookkeeping).
 fn owned(path: &str) -> bool {
     let inside = |root: &str| path == root || path.starts_with(&format!("{root}."));
-    OWNED.iter().any(|o| inside(o)) && !BOOKKEEPING.iter().any(|b| inside(b)) && !path.split('.').any(|k| FORBIDDEN_KEYS.contains(&k))
+    OWNED.iter().any(|o| inside(o))
+        && !BOOKKEEPING.iter().any(|b| inside(b))
+        && !path.split('.').any(|k| FORBIDDEN_KEYS.contains(&k))
 }
 
 fn check_text(what: &str, s: &str, max: usize, empty_ok: bool) -> Result<()> {
-    if (!empty_ok && s.trim().is_empty()) || s.chars().count() > max || s.chars().any(char::is_control) {
+    if (!empty_ok && s.trim().is_empty())
+        || s.chars().count() > max
+        || s.chars().any(char::is_control)
+    {
         bail!("the look's {what} is empty, too long or has control characters");
     }
     Ok(())
@@ -438,7 +575,10 @@ fn path_like(s: &str) -> bool {
 fn check_value(path: &str, v: &Value) -> Result<()> {
     match v {
         Value::String(s) => {
-            if s.chars().count() > MAX_VALUE_CHARS || path_like(s) || s.chars().any(char::is_control) {
+            if s.chars().count() > MAX_VALUE_CHARS
+                || path_like(s)
+                || s.chars().any(char::is_control)
+            {
                 bail!("{path}: this value isn't allowed in a look");
             }
         }
@@ -464,11 +604,17 @@ fn check_value(path: &str, v: &Value) -> Result<()> {
 /// Reads and strictly checks a Look file's text (see the module docs).
 pub fn parse(text: &str) -> Result<UserLook> {
     if text.len() > MAX_FILE_BYTES {
-        bail!("the file is larger than a look can be ({} KiB)", MAX_FILE_BYTES / 1024);
+        bail!(
+            "the file is larger than a look can be ({} KiB)",
+            MAX_FILE_BYTES / 1024
+        );
     }
     let look: UserLook = toml::from_str(text).context("this is not a Mandara look file")?;
     if look.format == 0 || look.format > FORMAT {
-        bail!("this look was made by a newer Mandara (format {}); update to import it", look.format);
+        bail!(
+            "this look was made by a newer Mandara (format {}); update to import it",
+            look.format
+        );
     }
     check_text("name", &look.name, MAX_NAME_CHARS, false)?;
     check_text("author", &look.author, MAX_NAME_CHARS, true)?;
@@ -476,7 +622,12 @@ pub fn parse(text: &str) -> Result<UserLook> {
     if !valid_id(&look.id) {
         bail!("the look's id {:?} isn't a plain name", look.id);
     }
-    let Some(parent) = looks::find(&look.parent) else { bail!("the look is based on {:?}, which this version doesn't have", look.parent) };
+    let Some(parent) = looks::find(&look.parent) else {
+        bail!(
+            "the look is based on {:?}, which this version doesn't have",
+            look.parent
+        )
+    };
     let mut leaves = Vec::new();
     looks::leaves(&look.settings, "", &mut leaves);
     if leaves.len() > MAX_LOOKS * 4 {
@@ -496,8 +647,14 @@ pub fn parse(text: &str) -> Result<UserLook> {
     {
         match src.get("kind").and_then(Value::as_str) {
             Some("seed") => {}
-            Some("preset") if src.get("preset").and_then(Value::as_str).is_some_and(builtin_theme) => {}
-            _ => bail!("theme.source: a look's colours come from a seed, a built-in theme or your wallpaper"),
+            Some("preset")
+                if src
+                    .get("preset")
+                    .and_then(Value::as_str)
+                    .is_some_and(builtin_theme) => {}
+            _ => bail!(
+                "theme.source: a look's colours come from a seed, a built-in theme or your wallpaper"
+            ),
         }
     }
     if look.unset.len() > MAX_LIST {
@@ -522,7 +679,12 @@ pub fn parse(text: &str) -> Result<UserLook> {
     }
     // Every value must fit: applied over the parent, each reads back as
     // written (an unknown key or a wrong value doesn't).
-    let applied = parent.apply_layered(&ShellConfig::default(), LookOptions::default(), Some(&look.delta()), &look.id);
+    let applied = parent.apply_layered(
+        &ShellConfig::default(),
+        LookOptions::default(),
+        Some(&look.delta()),
+        &look.id,
+    );
     let back = crate::profiles::to_table(&applied)?;
     for (path, v) in &leaves {
         if ZONES.contains(&path.as_str()) {
@@ -538,10 +700,17 @@ pub fn parse(text: &str) -> Result<UserLook> {
 /// An imported Look's own id and name: a fresh id, and a numbered name
 /// when one of `existing` has it.
 pub fn adopt(mut look: UserLook, existing: &[UserLook]) -> UserLook {
-    let names: Vec<&str> = existing.iter().map(|l| l.name.as_str()).chain(looks::LOOKS.iter().map(|l| l.name)).collect();
+    let names: Vec<&str> = existing
+        .iter()
+        .map(|l| l.name.as_str())
+        .chain(looks::LOOKS.iter().map(|l| l.name))
+        .collect();
     if names.iter().any(|n| n.eq_ignore_ascii_case(&look.name)) {
         let base = look.name.clone();
-        look.name = (2..).map(|n| format!("{base} ({n})")).find(|c| !names.iter().any(|n| n.eq_ignore_ascii_case(c))).unwrap_or(base);
+        look.name = (2..)
+            .map(|n| format!("{base} ({n})"))
+            .find(|c| !names.iter().any(|n| n.eq_ignore_ascii_case(c)))
+            .unwrap_or(base);
     }
     let ids: Vec<String> = existing.iter().map(|l| l.id.clone()).collect();
     look.id = unique_id(&look.name, &ids);
@@ -551,7 +720,18 @@ pub fn adopt(mut look: UserLook, existing: &[UserLook]) -> UserLook {
 
 /// A built-in Look as a file (no changes over itself).
 pub fn builtin_file(look: &LookDef, created: &str) -> UserLook {
-    UserLook { format: FORMAT, id: look.id.into(), name: look.name.into(), author: String::new(), parent: look.id.into(), created: created.into(), wallpaper_colors: false, unset: Vec::new(), settings: Table::new(), widgets: None }
+    UserLook {
+        format: FORMAT,
+        id: look.id.into(),
+        name: look.name.into(),
+        author: String::new(),
+        parent: look.id.into(),
+        created: created.into(),
+        wallpaper_colors: false,
+        unset: Vec::new(),
+        settings: Table::new(),
+        widgets: None,
+    }
 }
 
 // ── The folder ──────────────────────────────────────────────────────────
@@ -576,7 +756,9 @@ fn read_look(path: &Path) -> Option<String> {
 
 /// Every Look in `dir` (unreadable or invalid files are skipped), by name.
 pub fn list_in(dir: &Path) -> Vec<UserLook> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut out: Vec<UserLook> = entries
         .flatten()
         .map(|e| e.path())
@@ -652,7 +834,13 @@ pub fn rename_in(dir: &Path, id: &str, name: &str) -> Result<UserLook> {
 /// A copy of `id` under a new name and id.
 pub fn duplicate_in(dir: &Path, id: &str) -> Result<UserLook> {
     let source = find_in(dir, id).with_context(|| format!("no look {id:?}"))?;
-    let copy = adopt(UserLook { name: format!("{} copy", source.name), ..source }, &list_in(dir));
+    let copy = adopt(
+        UserLook {
+            name: format!("{} copy", source.name),
+            ..source
+        },
+        &list_in(dir),
+    );
     save_in(dir, &copy)?;
     Ok(copy)
 }
@@ -661,7 +849,9 @@ pub fn duplicate_in(dir: &Path, id: &str) -> Result<UserLook> {
 pub fn export_text_in(dir: &Path, id: &str, created: &str) -> Result<String> {
     match looks::find(id) {
         Some(l) => builtin_file(l, created).to_text(),
-        None => find_in(dir, id).with_context(|| format!("no look {id:?}"))?.to_text(),
+        None => find_in(dir, id)
+            .with_context(|| format!("no look {id:?}"))?
+            .to_text(),
     }
 }
 
@@ -676,7 +866,10 @@ pub enum Customized {
     /// writes the same settings differently): store this one.
     Restamp(String),
     /// You changed what the Look owns: `delta` over the built-in `parent`.
-    Changed { parent: &'static LookDef, delta: Delta },
+    Changed {
+        parent: &'static LookDef,
+        delta: Delta,
+    },
 }
 
 /// Compares `cfg` with its active Look (`active`: the user Look when one
@@ -693,7 +886,9 @@ pub fn customized(cfg: &ShellConfig, active: Option<&UserLook>) -> Customized {
         Some(l) => l.parent(),
         None => looks::find(&cfg.looks.active),
     };
-    let Some(parent) = parent else { return Customized::No };
+    let Some(parent) = parent else {
+        return Customized::No;
+    };
     let delta = delta_over(parent, cfg);
     let current = active.map(UserLook::delta).unwrap_or_default();
     if same_delta(&delta, &current) {
@@ -705,7 +900,10 @@ pub fn customized(cfg: &ShellConfig, active: Option<&UserLook>) -> Customized {
 
 /// Deltas equal up to widget ids (a re-applied Look numbers them afresh).
 fn same_delta(a: &Delta, b: &Delta) -> bool {
-    let prints = |w: &Option<Vec<DesktopWidget>>| w.as_ref().map(|w| w.iter().map(looks::widget_print).collect::<Vec<_>>());
+    let prints = |w: &Option<Vec<DesktopWidget>>| {
+        w.as_ref()
+            .map(|w| w.iter().map(looks::widget_print).collect::<Vec<_>>())
+    };
     a.settings == b.settings && a.unset == b.unset && prints(&a.widgets) == prints(&b.widgets)
 }
 

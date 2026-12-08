@@ -24,7 +24,11 @@ impl Span {
     /// `v` inside the span; `fallback` for NaN / infinities (a hand-edited
     /// config never breaks the layout).
     pub fn clamp(self, v: f32, fallback: f32) -> f32 {
-        if v.is_finite() { v.clamp(self.min, self.max) } else { fallback }
+        if v.is_finite() {
+            v.clamp(self.min, self.max)
+        } else {
+            fallback
+        }
     }
 }
 
@@ -186,7 +190,12 @@ pub enum BarItemShape {
 }
 
 impl BarItemShape {
-    pub const ALL: [BarItemShape; 4] = [BarItemShape::Capsule, BarItemShape::Tile, BarItemShape::Squircle, BarItemShape::Connected];
+    pub const ALL: [BarItemShape; 4] = [
+        BarItemShape::Capsule,
+        BarItemShape::Tile,
+        BarItemShape::Squircle,
+        BarItemShape::Connected,
+    ];
 }
 
 /// The shape of icon-sized bar items (about as wide as they are tall): the
@@ -212,7 +221,15 @@ pub enum BarIconShape {
 }
 
 impl BarIconShape {
-    pub const ALL: [BarIconShape; 7] = [BarIconShape::Match, BarIconShape::Circle, BarIconShape::Cookie, BarIconShape::Clover, BarIconShape::Flower, BarIconShape::Burst, BarIconShape::Squircle];
+    pub const ALL: [BarIconShape; 7] = [
+        BarIconShape::Match,
+        BarIconShape::Circle,
+        BarIconShape::Cookie,
+        BarIconShape::Clover,
+        BarIconShape::Flower,
+        BarIconShape::Burst,
+        BarIconShape::Squircle,
+    ];
 }
 
 /// The colour of icon-sized bar items.
@@ -229,7 +246,11 @@ pub enum BarIconFill {
 }
 
 impl BarIconFill {
-    pub const ALL: [BarIconFill; 3] = [BarIconFill::Match, BarIconFill::Accent, BarIconFill::Tertiary];
+    pub const ALL: [BarIconFill; 3] = [
+        BarIconFill::Match,
+        BarIconFill::Accent,
+        BarIconFill::Tertiary,
+    ];
 }
 
 /// What scrolling over empty bar space does.
@@ -257,23 +278,38 @@ pub struct SpringOverride {
 
 impl SpringOverride {
     pub const fn shipped(stiffness: f32, damping: f32) -> Self {
-        Self { custom: false, stiffness, damping }
+        Self {
+            custom: false,
+            stiffness,
+            damping,
+        }
     }
 
     /// The custom `(stiffness, damping)`, clamped, when switched on.
     pub fn custom(&self) -> Option<(f32, f32)> {
-        self.custom.then(|| (ranges::SPRING_STIFFNESS.clamp(self.stiffness, defaults::PANEL_SPRING_STIFFNESS), ranges::SPRING_DAMPING.clamp(self.damping, defaults::PANEL_SPRING_DAMPING)))
+        self.custom.then(|| {
+            (
+                ranges::SPRING_STIFFNESS.clamp(self.stiffness, defaults::PANEL_SPRING_STIFFNESS),
+                ranges::SPRING_DAMPING.clamp(self.damping, defaults::PANEL_SPRING_DAMPING),
+            )
+        })
     }
 }
 
 impl Default for SpringOverride {
     fn default() -> Self {
-        Self::shipped(defaults::PANEL_SPRING_STIFFNESS, defaults::PANEL_SPRING_DAMPING)
+        Self::shipped(
+            defaults::PANEL_SPRING_STIFFNESS,
+            defaults::PANEL_SPRING_DAMPING,
+        )
     }
 }
 
 fn sidebar_spring() -> SpringOverride {
-    SpringOverride::shipped(defaults::SIDEBAR_SPRING_STIFFNESS, defaults::SIDEBAR_SPRING_DAMPING)
+    SpringOverride::shipped(
+        defaults::SIDEBAR_SPRING_STIFFNESS,
+        defaults::SIDEBAR_SPRING_DAMPING,
+    )
 }
 
 /// How a side panel meets the screen.
@@ -353,7 +389,11 @@ impl SidebarLook {
 
     /// The floating gap (0 while flush).
     pub fn inset(&self) -> f32 {
-        if self.floating() { self.margin_px() } else { 0.0 }
+        if self.floating() {
+            self.margin_px()
+        } else {
+            0.0
+        }
     }
 
     /// Floats when set to, and also while `bar` has nothing attached to
@@ -363,13 +403,23 @@ impl SidebarLook {
     /// (it rises to the notch's edge and merges into it). Beside a side bar
     /// it stays as set.
     pub fn floats_with(&self, bar: &crate::BarConfig) -> bool {
-        let side_bar = matches!(bar.position, crate::BarPosition::Left | crate::BarPosition::Right);
-        self.floating() || (!side_bar && (!bar.layout.is_attached() || (bar.layout.is_full_width() && bar.floating_frame)))
+        let side_bar = matches!(
+            bar.position,
+            crate::BarPosition::Left | crate::BarPosition::Right
+        );
+        self.floating()
+            || (!side_bar
+                && (!bar.layout.is_attached()
+                    || (bar.layout.is_full_width() && bar.floating_frame)))
     }
 
     /// [`Self::inset`] for the panel as drawn beside `bar` ([`Self::floats_with`]).
     pub fn inset_with(&self, bar: &crate::BarConfig) -> f32 {
-        if self.floats_with(bar) { self.margin_px() } else { 0.0 }
+        if self.floats_with(bar) {
+            self.margin_px()
+        } else {
+            0.0
+        }
     }
 
     fn margin_px(&self) -> f32 {
@@ -538,8 +588,13 @@ impl Default for PanelsConfig {
 impl PanelsConfig {
     /// Inner padding for a bar style (`attached`: the edge frame).
     pub fn padding_for(&self, attached: bool) -> f32 {
-        let default = if attached { 0.0 } else { defaults::PANEL_PADDING_PX };
-        self.padding.map_or(default, |p| ranges::PANEL_PADDING.clamp(p, default))
+        let default = if attached {
+            0.0
+        } else {
+            defaults::PANEL_PADDING_PX
+        };
+        self.padding
+            .map_or(default, |p| ranges::PANEL_PADDING.clamp(p, default))
     }
 
     pub fn gap(&self) -> f32 {
@@ -582,13 +637,39 @@ mod tests {
     #[test]
     fn menu_tiles_default_to_raised_without_shadow_and_parse() {
         let p = PanelsConfig::default();
-        assert_eq!((p.menu_tile_surface, p.menu_tile_shadow(), p.menu_patterns, p.menu_calligraphy), (MenuTileSurface::Flat, 0.0, true, false));
+        assert_eq!(
+            (
+                p.menu_tile_surface,
+                p.menu_tile_shadow(),
+                p.menu_patterns,
+                p.menu_calligraphy
+            ),
+            (MenuTileSurface::Flat, 0.0, true, false)
+        );
         let old: PanelsConfig = toml::from_str("menu_patterns = false").unwrap();
-        assert_eq!((old.menu_tile_surface, old.menu_tile_shadow, old.menu_calligraphy), (MenuTileSurface::Flat, 0.0, false));
-        for (text, surface) in [("flat", MenuTileSurface::Flat), ("3d", MenuTileSurface::Raised), ("glass", MenuTileSurface::Glass)] {
-            let p: PanelsConfig = toml::from_str(&format!("menu_tile_surface = \"{text}\"\nmenu_tile_shadow = 1.7")).unwrap();
+        assert_eq!(
+            (
+                old.menu_tile_surface,
+                old.menu_tile_shadow,
+                old.menu_calligraphy
+            ),
+            (MenuTileSurface::Flat, 0.0, false)
+        );
+        for (text, surface) in [
+            ("flat", MenuTileSurface::Flat),
+            ("3d", MenuTileSurface::Raised),
+            ("glass", MenuTileSurface::Glass),
+        ] {
+            let p: PanelsConfig = toml::from_str(&format!(
+                "menu_tile_surface = \"{text}\"\nmenu_tile_shadow = 1.7"
+            ))
+            .unwrap();
             assert_eq!((p.menu_tile_surface, p.menu_tile_shadow()), (surface, 1.0));
-            assert!(toml::to_string(&p).unwrap().contains(&format!("menu_tile_surface = \"{text}\"")));
+            assert!(
+                toml::to_string(&p)
+                    .unwrap()
+                    .contains(&format!("menu_tile_surface = \"{text}\""))
+            );
         }
         assert!(toml::from_str::<PanelsConfig>("menu_tile_surface = \"neon\"").is_err());
     }
@@ -599,7 +680,12 @@ mod tests {
         assert_eq!(ranges::OPACITY.clamp(-0.2, 1.0), 0.0);
         assert_eq!(ranges::PANEL_GAP.clamp(f32::NAN, 10.0), 10.0);
         assert_eq!(ranges::PANEL_GAP.clamp(f32::INFINITY, 10.0), 10.0);
-        for span in [ranges::BAR_CHIP_PADDING, ranges::CARD_RADIUS, ranges::PANEL_WIDTH_SCALE, ranges::SPRING_DAMPING] {
+        for span in [
+            ranges::BAR_CHIP_PADDING,
+            ranges::CARD_RADIUS,
+            ranges::PANEL_WIDTH_SCALE,
+            ranges::SPRING_DAMPING,
+        ] {
             assert!(span.min < span.max && span.step > 0.0);
         }
     }
@@ -633,7 +719,11 @@ mod tests {
     #[test]
     fn panel_padding_follows_the_bar_style_until_set() {
         let mut p = PanelsConfig::default();
-        assert_eq!(p.padding_for(true), 0.0, "edge-frame panels hang flush from the bar");
+        assert_eq!(
+            p.padding_for(true),
+            0.0,
+            "edge-frame panels hang flush from the bar"
+        );
         assert_eq!(p.padding_for(false), defaults::PANEL_PADDING_PX);
         p.padding = Some(99.0);
         assert_eq!(p.padding_for(true), ranges::PANEL_PADDING.max);
@@ -645,70 +735,147 @@ mod tests {
         assert_eq!(s.custom(), None);
         s.custom = true;
         s.stiffness = 5000.0;
-        assert_eq!(s.custom(), Some((ranges::SPRING_STIFFNESS.max, defaults::PANEL_SPRING_DAMPING)));
-        assert_eq!(SidebarLook::default().spring.stiffness, defaults::SIDEBAR_SPRING_STIFFNESS);
+        assert_eq!(
+            s.custom(),
+            Some((ranges::SPRING_STIFFNESS.max, defaults::PANEL_SPRING_DAMPING))
+        );
+        assert_eq!(
+            SidebarLook::default().spring.stiffness,
+            defaults::SIDEBAR_SPRING_STIFFNESS
+        );
     }
 
     #[test]
     fn older_configs_without_the_new_tables_load_with_the_shipped_look() {
         let look: SidebarLook = toml::from_str("radius = 12.0").unwrap();
         assert_eq!(look.radius, 12.0);
-        assert_eq!(look.spring, sidebar_spring(), "a partial table keeps the sidebar's own spring");
+        assert_eq!(
+            look.spring,
+            sidebar_spring(),
+            "a partial table keeps the sidebar's own spring"
+        );
         let panels: PanelsConfig = toml::from_str("").unwrap();
         assert_eq!(panels, PanelsConfig::default());
-        let panels: PanelsConfig = toml::from_str("anchor = \"edge\"\nanimation = \"slide\"\npadding = 4.0").unwrap();
-        assert_eq!((panels.anchor, panels.animation, panels.padding), (PanelAnchor::Edge, PanelAnimation::Slide, Some(4.0)));
+        let panels: PanelsConfig =
+            toml::from_str("anchor = \"edge\"\nanimation = \"slide\"\npadding = 4.0").unwrap();
+        assert_eq!(
+            (panels.anchor, panels.animation, panels.padding),
+            (PanelAnchor::Edge, PanelAnimation::Slide, Some(4.0))
+        );
     }
 
     #[test]
     fn a_flush_sidebar_joins_every_attached_bar_and_floats_beside_the_rest() {
         let look = SidebarLook::default();
-        let bar = |layout: crate::BarLayout, floating_frame: bool| crate::BarConfig { layout, floating_frame, ..Default::default() };
-        for layout in [crate::BarLayout::MinimalEdge, crate::BarLayout::Hairline, crate::BarLayout::Notch] {
-            assert!(!look.floats_with(&bar(layout, false)), "{layout:?} has an edge to join");
+        let bar = |layout: crate::BarLayout, floating_frame: bool| crate::BarConfig {
+            layout,
+            floating_frame,
+            ..Default::default()
+        };
+        for layout in [
+            crate::BarLayout::MinimalEdge,
+            crate::BarLayout::Hairline,
+            crate::BarLayout::Notch,
+        ] {
+            assert!(
+                !look.floats_with(&bar(layout, false)),
+                "{layout:?} has an edge to join"
+            );
         }
-        for layout in [crate::BarLayout::FloatingPills, crate::BarLayout::ContiguousIsland, crate::BarLayout::Micro] {
+        for layout in [
+            crate::BarLayout::FloatingPills,
+            crate::BarLayout::ContiguousIsland,
+            crate::BarLayout::Micro,
+        ] {
             assert!(look.floats_with(&bar(layout, false)), "{layout:?} floats");
         }
-        assert!(look.floats_with(&bar(crate::BarLayout::MinimalEdge, true)), "a floating frame has nothing to join");
-        assert!(!look.floats_with(&bar(crate::BarLayout::Notch, true)), "the notch never floats");
+        assert!(
+            look.floats_with(&bar(crate::BarLayout::MinimalEdge, true)),
+            "a floating frame has nothing to join"
+        );
+        assert!(
+            !look.floats_with(&bar(crate::BarLayout::Notch, true)),
+            "the notch never floats"
+        );
     }
 
     #[test]
     fn older_bar_tables_keep_the_shipped_look() {
         let bar: crate::BarConfig = toml::from_str("height = 28.0\ncorner_radius = 10.0").unwrap();
         assert_eq!(bar.height, 28.0);
-        assert_eq!((bar.chip_padding(), bar.chip_spacing()), (defaults::BAR_CHIP_PADDING_PX, defaults::BAR_CHIP_SPACING_PX));
-        assert_eq!((bar.text_scale(), bar.icon_scale(), bar.tint, bar.shadow, bar.floating_frame), (1.0, 1.0, 0.0, false, false));
-        assert_eq!((bar.center_align, bar.separator), (BarCenterAlign::Screen, BarSeparator::None));
+        assert_eq!(
+            (bar.chip_padding(), bar.chip_spacing()),
+            (defaults::BAR_CHIP_PADDING_PX, defaults::BAR_CHIP_SPACING_PX)
+        );
+        assert_eq!(
+            (
+                bar.text_scale(),
+                bar.icon_scale(),
+                bar.tint,
+                bar.shadow,
+                bar.floating_frame
+            ),
+            (1.0, 1.0, 0.0, false, false)
+        );
+        assert_eq!(
+            (bar.center_align, bar.separator),
+            (BarCenterAlign::Screen, BarSeparator::None)
+        );
         // The item options of a later release keep the old look too.
         assert!(bar.hover_highlight && !bar.item_capsules && !bar.capsule_outline);
-        assert_eq!((bar.capsule_fill, bar.scroll, bar.window_gap(), bar.font_weight), (BarCapsuleFill::Soft, BarScrollAction::None, 0.0, 0));
+        assert_eq!(
+            (
+                bar.capsule_fill,
+                bar.scroll,
+                bar.window_gap(),
+                bar.font_weight
+            ),
+            (BarCapsuleFill::Soft, BarScrollAction::None, 0.0, 0)
+        );
         assert_eq!(bar.middle_click.action, crate::desktop::CornerAction::None);
         // A whole config from before these tables loads, and round-trips.
-        let cfg: crate::ShellConfig = toml::from_str("[bar]\nheight = 30.0\n[sidebar]\nwidth = 380.0\npinned = true").unwrap();
+        let mut cfg: crate::ShellConfig =
+            toml::from_str("[bar]\nheight = 30.0\n[sidebar]\nwidth = 380.0\npinned = true")
+                .unwrap();
+        cfg.migrate_legacy();
         assert_eq!(cfg.panels, PanelsConfig::default());
         assert_eq!(cfg.sidebar.look, SidebarLook::default());
         assert!(cfg.sidebar.pinned(), "the legacy sidebar flag still reads");
         let again: crate::ShellConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
         assert_eq!(again.panels, cfg.panels);
         assert_eq!(again.sidebar.look, cfg.sidebar.look);
-        assert_eq!(again.bar, cfg.bar);
+        assert_eq!(again.bar(), cfg.bar());
     }
 
     #[test]
     fn out_of_range_bar_values_are_clamped() {
-        let bar = crate::BarConfig { chip_padding: 500.0, chip_spacing: f32::NAN, text_scale: 0.1, icon_scale: 9.0, corner_radius: -4.0, ..Default::default() };
+        let bar = crate::BarConfig {
+            chip_padding: 500.0,
+            chip_spacing: f32::NAN,
+            text_scale: 0.1,
+            icon_scale: 9.0,
+            corner_radius: -4.0,
+            ..Default::default()
+        };
         assert_eq!(bar.chip_padding(), ranges::BAR_CHIP_PADDING.max);
         assert_eq!(bar.chip_spacing(), defaults::BAR_CHIP_SPACING_PX);
         assert_eq!(bar.text_scale(), ranges::BAR_TEXT_SCALE.min);
         assert_eq!(bar.icon_scale(), ranges::BAR_ICON_SCALE.max);
         assert_eq!(bar.shape_radius(), 0.0);
-        let bar = crate::BarConfig { window_gap: 900.0, capsule_strength: f32::NAN, font_weight: 2000, ..Default::default() };
+        let bar = crate::BarConfig {
+            window_gap: 900.0,
+            capsule_strength: f32::NAN,
+            font_weight: 2000,
+            ..Default::default()
+        };
         assert_eq!(bar.window_gap(), ranges::BAR_WINDOW_GAP.max);
         assert_eq!(bar.capsule_strength(), 1.0);
         assert_eq!(bar.font_weight(400), defaults::FONT_WEIGHT_MAX);
-        assert_eq!(crate::BarConfig::default().font_weight(450), 450, "0 follows the interface weight");
+        assert_eq!(
+            crate::BarConfig::default().font_weight(450),
+            450,
+            "0 follows the interface weight"
+        );
     }
 
     #[test]
@@ -723,13 +890,20 @@ mod tests {
 
     #[test]
     fn the_main_menu_rail_hugs_its_buttons_unless_stretched() {
-        assert_eq!(PanelsConfig::default().menu_rail_height, MenuRailHeight::Hug);
+        assert_eq!(
+            PanelsConfig::default().menu_rail_height,
+            MenuRailHeight::Hug
+        );
         // A config from before the setting existed keeps the hugging rail.
         let old: PanelsConfig = toml::from_str("menu_rail = \"full\"").unwrap();
         assert_eq!(old.menu_rail_height, MenuRailHeight::Hug);
         let tall: PanelsConfig = toml::from_str("menu_rail_height = \"stretch\"").unwrap();
         assert_eq!(tall.menu_rail_height, MenuRailHeight::Stretch);
-        assert!(toml::to_string(&tall).unwrap().contains("menu_rail_height = \"stretch\""));
+        assert!(
+            toml::to_string(&tall)
+                .unwrap()
+                .contains("menu_rail_height = \"stretch\"")
+        );
         assert!(toml::from_str::<PanelsConfig>("menu_rail_height = \"tall\"").is_err());
     }
 }

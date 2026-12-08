@@ -14,7 +14,9 @@ use sha2::Digest as _;
 mod icons;
 
 /// Check the live selection; Studio may not have flushed it to disk yet.
-pub(crate) fn icon_theme(selected: Option<&str>) -> Health { icons::selected(selected) }
+pub(crate) fn icon_theme(selected: Option<&str>) -> Health {
+    icons::selected(selected)
+}
 
 /// Result of one check.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +52,16 @@ pub enum CheckId {
 }
 
 impl CheckId {
-    pub const ALL: [CheckId; 8] = [CheckId::Config, CheckId::CompositorInclude, CheckId::CompositorDropIn, CheckId::CompositorConflicts, CheckId::AppThemes, CheckId::Fonts, CheckId::Icons, CheckId::PluginDirs];
+    pub const ALL: [CheckId; 8] = [
+        CheckId::Config,
+        CheckId::CompositorInclude,
+        CheckId::CompositorDropIn,
+        CheckId::CompositorConflicts,
+        CheckId::AppThemes,
+        CheckId::Fonts,
+        CheckId::Icons,
+        CheckId::PluginDirs,
+    ];
 
     /// English; display with `tr()`.
     pub fn title(self) -> &'static str {
@@ -70,7 +81,9 @@ impl CheckId {
     pub fn icon(self) -> &'static str {
         match self {
             CheckId::Config => "note",
-            CheckId::CompositorInclude | CheckId::CompositorDropIn | CheckId::CompositorConflicts => "monitor",
+            CheckId::CompositorInclude
+            | CheckId::CompositorDropIn
+            | CheckId::CompositorConflicts => "monitor",
             CheckId::AppThemes => "sun",
             CheckId::Fonts => "keyboard",
             CheckId::Icons => "grid",
@@ -230,7 +243,6 @@ pub const FONTS: &[Font] = &[
         aliases: &[],
         sha256: "4160a7311de9342674cce9160cde9fcbb30f48190397d86ff1b70b455af65824",
     },
-
 ];
 
 pub fn fonts_dir() -> PathBuf {
@@ -248,7 +260,9 @@ fn font_present_in(font: &Font, installed: &[String], dir: &Path) -> bool {
         // complete, and a family the system already has (a distribution's
         // CaskaydiaCove package) is just as present: downloading it again
         // would only duplicate it.
-        FontPackage::NerdTarXz | FontPackage::File => font_family_match(font, installed) || dir.join(font.file).exists(),
+        FontPackage::NerdTarXz | FontPackage::File => {
+            font_family_match(font, installed) || dir.join(font.file).exists()
+        }
     }
 }
 
@@ -258,7 +272,10 @@ fn font_present(font: &Font, installed: &[String]) -> bool {
 
 /// Families not installed, given the system's font family names.
 pub fn missing_fonts(installed: &[String]) -> Vec<&'static Font> {
-    FONTS.iter().filter(|f| !font_present(f, installed)).collect()
+    FONTS
+        .iter()
+        .filter(|f| !font_present(f, installed))
+        .collect()
 }
 
 /// The folders Maintenance works on: the user's XDG folders, or a
@@ -275,7 +292,11 @@ pub struct Roots {
 
 impl Roots {
     pub fn user() -> Self {
-        Self { config: paths::config_dir(), data: paths::data_dir(), cache: paths::cache_dir() }
+        Self {
+            config: paths::config_dir(),
+            data: paths::data_dir(),
+            cache: paths::cache_dir(),
+        }
     }
 
     fn config_file(&self) -> PathBuf {
@@ -306,50 +327,99 @@ pub fn check_in(roots: &Roots, id: CheckId, installed_fonts: &[String]) -> Healt
         CheckId::Config => {
             let path = roots.config_file();
             match std::fs::read_to_string(&path) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Health::Warn(t("No config file yet — defaults are in use").into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    Health::Warn(t("No config file yet — defaults are in use").into())
+                }
                 Err(e) => Health::Broken(format!("{}: {e}", path.display())),
                 // As the store reads it, so "OK" means the shell loads it.
                 Ok(text) => match mandara_config::store::parse_text(&text) {
                     Ok(_) => Health::Ok(path.display().to_string()),
-                    Err(e) => Health::Broken(tf("Doesn't parse: {error}", &[("error", &format!("{e:#}"))])),
+                    Err(e) => Health::Broken(tf(
+                        "Doesn't parse: {error}",
+                        &[("error", &format!("{e:#}"))],
+                    )),
                 },
             }
         }
         CheckId::CompositorInclude => match target() {
-            None => Health::Warn(tf("No supported compositor detected ({compositors})", &[("compositors", &Target::ALL.map(Target::name).join(", "))])),
-            Some(c) if include_installed(c) => Health::Ok(tf("{file} sources Mandara's drop-in", &[("file", &c.user_config().display())])),
-            Some(c) => Health::Broken(tf("{file} doesn't include {drop_in}", &[("file", &c.user_config().display()), ("drop_in", &c.generated_file().display())])),
+            None => Health::Warn(tf(
+                "No supported compositor detected ({compositors})",
+                &[("compositors", &Target::ALL.map(Target::name).join(", "))],
+            )),
+            Some(c) if include_installed(c) => Health::Ok(tf(
+                "{file} sources Mandara's drop-in",
+                &[("file", &c.user_config().display())],
+            )),
+            Some(c) => Health::Broken(tf(
+                "{file} doesn't include {drop_in}",
+                &[
+                    ("file", &c.user_config().display()),
+                    ("drop_in", &c.generated_file().display()),
+                ],
+            )),
         },
         CheckId::CompositorDropIn => match target() {
             None => Health::Warn(t("No supported compositor detected").into()),
-            Some(c) if c.generated_file().exists() => Health::Ok(c.generated_file().display().to_string()),
-            Some(c) => Health::Broken(tf("{file} is missing", &[("file", &c.generated_file().display())])),
+            Some(c) if c.generated_file().exists() => {
+                Health::Ok(c.generated_file().display().to_string())
+            }
+            Some(c) => Health::Broken(tf(
+                "{file} is missing",
+                &[("file", &c.generated_file().display())],
+            )),
         },
         CheckId::CompositorConflicts => match target() {
             None => Health::Warn(t("No supported compositor detected").into()),
             Some(c) => {
-                let cfg = mandara_config::ConfigStore::open_default().map(|s| s.snapshot()).unwrap_or_default();
-                let found: Vec<_> = mandara_config::conflicts::scan(c, &cfg.compositor).into_iter().filter(|x| x.is_conflict()).collect();
+                let cfg = mandara_config::ConfigStore::open_default()
+                    .map(|s| s.snapshot())
+                    .unwrap_or_default();
+                let found: Vec<_> = mandara_config::conflicts::scan(c, &cfg.compositor)
+                    .into_iter()
+                    .filter(|x| x.is_conflict())
+                    .collect();
                 match found.as_slice() {
                     [] => Health::Ok(t("Nothing in your compositor config fights Mandara").into()),
                     [one] => Health::Warn(one.summary()),
-                    many => Health::Warn(tf("{n} conflicts, e.g. {first}", &[("n", &many.len()), ("first", &many[0].summary())])),
+                    many => Health::Warn(tf(
+                        "{n} conflicts, e.g. {first}",
+                        &[("n", &many.len()), ("first", &many[0].summary())],
+                    )),
                 }
             }
         },
         CheckId::AppThemes => {
             let dir = roots.themes();
             let n = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
-            if n > 0 { Health::Ok(tf("{n} theme files in {folder}", &[("n", &n), ("folder", &dir.display())])) } else { Health::Warn(t("Not exported yet — Ghostty, GTK, Qt, Zed and btop follow Mandara once exported").into()) }
+            if n > 0 {
+                Health::Ok(tf(
+                    "{n} theme files in {folder}",
+                    &[("n", &n), ("folder", &dir.display())],
+                ))
+            } else {
+                Health::Warn(t("Not exported yet — Ghostty, GTK, Qt, Zed and btop follow Mandara once exported").into())
+            }
         }
         CheckId::Fonts => {
             let missing = missing_fonts(installed_fonts);
             if missing.is_empty() {
-                Health::Ok(t("Inter, Alexandria and CaskaydiaCove Nerd Font Mono are installed").into())
+                Health::Ok(
+                    t("Inter, Alexandria and CaskaydiaCove Nerd Font Mono are installed").into(),
+                )
             } else {
-                let names = missing.iter().map(|f| f.family).collect::<Vec<_>>().join(", ");
-                let detail = if missing.iter().any(|f| f.family == "CaskaydiaCove Nerd Font Mono") {
-                    tf("Missing {fonts} — another Nerd Font or JetBrains Mono is substituted until you Download", &[("fonts", &names)])
+                let names = missing
+                    .iter()
+                    .map(|f| f.family)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let detail = if missing
+                    .iter()
+                    .any(|f| f.family == "CaskaydiaCove Nerd Font Mono")
+                {
+                    tf(
+                        "Missing {fonts} — another Nerd Font or JetBrains Mono is substituted until you Download",
+                        &[("fonts", &names)],
+                    )
                 } else {
                     tf("Missing {fonts} — fallbacks in use", &[("fonts", &names)])
                 };
@@ -360,9 +430,25 @@ pub fn check_in(roots: &Roots, id: CheckId, installed_fonts: &[String]) -> Healt
             let dirs = roots.plugin_dirs();
             let missing: Vec<_> = dirs.iter().filter(|d| !d.exists()).collect();
             if missing.is_empty() {
-                Health::Ok(tf("{first} and {second}", &[("first", &dirs[0].display()), ("second", &dirs[1].display())]))
+                Health::Ok(tf(
+                    "{first} and {second}",
+                    &[
+                        ("first", &dirs[0].display()),
+                        ("second", &dirs[1].display()),
+                    ],
+                ))
             } else {
-                Health::Warn(tf("{folders} missing", &[("folders", &missing.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", "))]))
+                Health::Warn(tf(
+                    "{folders} missing",
+                    &[(
+                        "folders",
+                        &missing
+                            .iter()
+                            .map(|d| d.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    )],
+                ))
             }
         }
         CheckId::Icons => icons::check(roots),
@@ -377,12 +463,21 @@ fn cmd(words: &[&str]) -> Vec<String> {
 }
 
 /// Applies the fix for `id`. Returns a message and shell commands to run.
-pub fn fix(id: CheckId, installed_fonts: &[String], progress: &dyn Fn(u64, u64)) -> Result<(String, Followups), String> {
+pub fn fix(
+    id: CheckId,
+    installed_fonts: &[String],
+    progress: &dyn Fn(u64, u64),
+) -> Result<(String, Followups), String> {
     fix_in(&Roots::user(), id, installed_fonts, progress)
 }
 
 /// [`fix`] against `roots`.
-pub fn fix_in(roots: &Roots, id: CheckId, installed_fonts: &[String], progress: &dyn Fn(u64, u64)) -> Result<(String, Followups), String> {
+pub fn fix_in(
+    roots: &Roots,
+    id: CheckId,
+    installed_fonts: &[String],
+    progress: &dyn Fn(u64, u64),
+) -> Result<(String, Followups), String> {
     match id {
         CheckId::Config => {
             let backup = backup_in(roots, "before-repair")?;
@@ -391,30 +486,55 @@ pub fn fix_in(roots: &Roots, id: CheckId, installed_fonts: &[String], progress: 
             let (cfg, dropped) = mandara_config::profiles::salvage(&text);
             write_config_in(roots, &cfg)?;
             let message = if dropped.is_empty() {
-                tf("Config rewritten (old copy in {folder})", &[("folder", &backup.display())])
+                tf(
+                    "Config rewritten (old copy in {folder})",
+                    &[("folder", &backup.display())],
+                )
             } else {
-                tf("Config rewritten; reset to defaults: {settings} (old copy in {folder})", &[("settings", &dropped.join(", ")), ("folder", &backup.display())])
+                tf(
+                    "Config rewritten; reset to defaults: {settings} (old copy in {folder})",
+                    &[
+                        ("settings", &dropped.join(", ")),
+                        ("folder", &backup.display()),
+                    ],
+                )
             };
             Ok((message, vec![cmd(&["config", "reload"])]))
         }
         CheckId::CompositorInclude => {
             let c = target().ok_or(t("no supported compositor detected"))?;
             install_include(c).map_err(|e| format!("{e:#}"))?;
-            Ok((tf("Include added to {file} (backup kept)", &[("file", &c.user_config().display())]), vec![cmd(&["compositor", "sync"])]))
+            Ok((
+                tf(
+                    "Include added to {file} (backup kept)",
+                    &[("file", &c.user_config().display())],
+                ),
+                vec![cmd(&["compositor", "sync"])],
+            ))
         }
-        CheckId::CompositorDropIn => Ok((t("Regenerating the drop-in").into(), vec![cmd(&["compositor", "sync"])])),
+        CheckId::CompositorDropIn => Ok((
+            t("Regenerating the drop-in").into(),
+            vec![cmd(&["compositor", "sync"])],
+        )),
         CheckId::CompositorConflicts => {
             use mandara_config::conflicts::{self, Validation};
             let t_ = target().ok_or_else(|| t("No supported compositor detected").to_string())?;
-            let mut store = mandara_config::ConfigStore::open_default().map_err(|e| e.to_string())?;
-            let found: Vec<_> = conflicts::scan(t_, &store.get().compositor).into_iter().filter(|x| x.is_conflict()).collect();
+            let mut store =
+                mandara_config::ConfigStore::open_default().map_err(|e| e.to_string())?;
+            let found: Vec<_> = conflicts::scan(t_, &store.get().compositor)
+                .into_iter()
+                .filter(|x| x.is_conflict())
+                .collect();
             if found.is_empty() {
                 return Ok((t("Nothing to retire").into(), Vec::new()));
             }
             let backup = conflicts::retire(t_, &found).map_err(|e| format!("{e:#}"))?;
             if let Validation::Invalid { tool, report } = conflicts::validate(t_) {
                 conflicts::restore(&backup).map_err(|e| format!("{e:#}"))?;
-                return Err(tf("{tool} rejected the result, so nothing was changed: {report}", &[("tool", &tool), ("report", &report)]));
+                return Err(tf(
+                    "{tool} rejected the result, so nothing was changed: {report}",
+                    &[("tool", &tool), ("report", &report)],
+                ));
             }
             let takeovers = conflicts::takeover_keybinds(&found);
             if !takeovers.is_empty() {
@@ -428,11 +548,17 @@ pub fn fix_in(roots: &Roots, id: CheckId, installed_fonts: &[String], progress: 
                 store.flush().map_err(|e| format!("{e:#}"))?;
             }
             Ok((
-                tf("Retired {n} line(s) — backup in {dir} (undo: mandara setup --restore latest)", &[("n", &found.len()), ("dir", &backup.display())]),
+                tf(
+                    "Retired {n} line(s) — backup in {dir} (undo: mandara setup --restore latest)",
+                    &[("n", &found.len()), ("dir", &backup.display())],
+                ),
                 vec![cmd(&["config", "reload"]), cmd(&["compositor", "sync"])],
             ))
         }
-        CheckId::AppThemes => Ok((t("Exporting app themes").into(), vec![cmd(&["theme", "export"])])),
+        CheckId::AppThemes => Ok((
+            t("Exporting app themes").into(),
+            vec![cmd(&["theme", "export"])],
+        )),
         CheckId::Fonts => {
             let missing = missing_fonts(installed_fonts);
             let total: u64 = missing.iter().map(|f| f.size).sum();
@@ -442,21 +568,41 @@ pub fn fix_in(roots: &Roots, id: CheckId, installed_fonts: &[String], progress: 
             for f in &missing {
                 let bytes = download(f.url, FONT_MAX_BYTES)?;
                 if format!("{:x}", sha2::Sha256::digest(&bytes)) != f.sha256 {
-                    return Err(tf("download failed: {error}", &[("error", &t("the file doesn't match its checksum"))]));
+                    return Err(tf(
+                        "download failed: {error}",
+                        &[("error", &t("the file doesn't match its checksum"))],
+                    ));
                 }
                 match f.package {
                     FontPackage::File => {
                         let path = dir.join(f.file);
-                        mandara_config::store::write_atomic(&path, &bytes).map_err(|e| format!("{}: {e:#}", path.display()))?;
+                        mandara_config::store::write_atomic(&path, &bytes)
+                            .map_err(|e| format!("{}: {e:#}", path.display()))?;
                     }
                     FontPackage::NerdTarXz => install_nerd_tar_xz(&bytes, &dir)?,
                 }
                 done += f.size;
                 progress(done, total);
             }
-            let _ = std::process::Command::new("fc-cache").arg("-f").arg(&dir).status();
+            let _ = std::process::Command::new("fc-cache")
+                .arg("-f")
+                .arg(&dir)
+                .status();
             Ok((
-                tf("Installed {fonts} into {folder} — restart the shell to use them", &[("fonts", &missing.iter().map(|f| f.family).collect::<Vec<_>>().join(", ")), ("folder", &dir.display())]),
+                tf(
+                    "Installed {fonts} into {folder} — restart the shell to use them",
+                    &[
+                        (
+                            "fonts",
+                            &missing
+                                .iter()
+                                .map(|f| f.family)
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        ),
+                        ("folder", &dir.display()),
+                    ],
+                ),
                 Vec::new(),
             ))
         }
@@ -473,10 +619,26 @@ pub fn fix_in(roots: &Roots, id: CheckId, installed_fonts: &[String], progress: 
 fn download(url: &str, limit: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
     mandara_services::offline::check()?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(DOWNLOAD_TIMEOUT)).build().into();
-    let mut response = agent.get(url).header("User-Agent", concat!("mandara-studio/", env!("CARGO_PKG_VERSION"))).call().map_err(|e| tf("download failed: {error}", &[("error", &e)]))?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(DOWNLOAD_TIMEOUT))
+        .build()
+        .into();
+    let mut response = agent
+        .get(url)
+        .header(
+            "User-Agent",
+            concat!("mandara-studio/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .map_err(|e| tf("download failed: {error}", &[("error", &e)]))?;
     let mut out = Vec::new();
-    response.body_mut().with_config().limit(limit).reader().read_to_end(&mut out).map_err(|e| tf("download failed: {error}", &[("error", &e)]))?;
+    response
+        .body_mut()
+        .with_config()
+        .limit(limit)
+        .reader()
+        .read_to_end(&mut out)
+        .map_err(|e| tf("download failed: {error}", &[("error", &e)]))?;
     Ok(out)
 }
 
@@ -487,26 +649,52 @@ fn install_nerd_tar_xz(archive: &[u8], dir: &Path) -> Result<(), String> {
     use mandara_services::app_install::archive::{self, ExtractOptions};
     use mandara_services::app_install::detect::Format;
 
-    let staging = std::env::temp_dir().join(format!("mandara-fonts-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+    let staging = std::env::temp_dir().join(format!(
+        "mandara-fonts-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
     let archive_path = staging.join("CascadiaCode.tar.xz");
     let unpack = staging.join("out");
-    mandara_config::store::write_atomic(&archive_path, archive).map_err(|e| format!("{}: {e:#}", archive_path.display()))?;
+    mandara_config::store::write_atomic(&archive_path, archive)
+        .map_err(|e| format!("{}: {e:#}", archive_path.display()))?;
     let keep = |rel: &Path| {
-        rel.file_name().and_then(|n| n.to_str()).is_some_and(|name| CASKAYDIA_MONO_MEMBERS.contains(&name))
+        rel.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| CASKAYDIA_MONO_MEMBERS.contains(&name))
     };
-    let opts = ExtractOptions { max_bytes: NERD_EXTRACT_MAX_BYTES, max_entries: 64, keep: Some(&keep) };
-    archive::extract_with(&archive_path, Format::TarXz, &unpack, &opts, &AtomicBool::new(false), &|_| {}).map_err(|e| tf("unpack failed: {error}", &[("error", &e)]))?;
+    let opts = ExtractOptions {
+        max_bytes: NERD_EXTRACT_MAX_BYTES,
+        max_entries: 64,
+        keep: Some(&keep),
+    };
+    archive::extract_with(
+        &archive_path,
+        Format::TarXz,
+        &unpack,
+        &opts,
+        &AtomicBool::new(false),
+        &|_| {},
+    )
+    .map_err(|e| tf("unpack failed: {error}", &[("error", &e)]))?;
     let mut faces = walkdir_ttf(&unpack)?;
     // Marker face last: a mid-write failure leaves the package retriable.
     faces.sort_by_key(|p| p.file_name().and_then(|n| n.to_str()) == Some(CASKAYDIA_MARKER));
     let mut written = 0usize;
     for entry in faces {
-        let name = entry.file_name().and_then(|n| n.to_str()).ok_or_else(|| t("font archive member has no name").to_string())?;
+        let name = entry
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| t("font archive member has no name").to_string())?;
         let dest = dir.join(name);
         let bytes = std::fs::read(&entry).map_err(|e| format!("{}: {e}", entry.display()))?;
-        mandara_config::store::write_atomic(&dest, &bytes).map_err(|e| format!("{}: {e:#}", dest.display()))?;
+        mandara_config::store::write_atomic(&dest, &bytes)
+            .map_err(|e| format!("{}: {e:#}", dest.display()))?;
         written += 1;
     }
     let _ = std::fs::remove_dir_all(&staging);
@@ -524,7 +712,10 @@ fn walkdir_ttf(root: &Path) -> Result<Vec<PathBuf>, String> {
             let path = entry.path();
             if path.is_dir() {
                 walk(&path, out)?;
-            } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttf")) {
+            } else if path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("ttf"))
+            {
                 out.push(path);
             }
         }
@@ -562,11 +753,19 @@ pub fn backup_in(roots: &Roots, reason: &str) -> Result<PathBuf, String> {
     }
     let src = &roots.config;
     if src.exists() {
-        mandara_config::profiles::copy_config_tree(src, &dest).map_err(|e| tf("backup to {folder}: {error}", &[("folder", &dest.display()), ("error", &format!("{e:#}"))]))?;
+        mandara_config::profiles::copy_config_tree(src, &dest).map_err(|e| {
+            tf(
+                "backup to {folder}: {error}",
+                &[("folder", &dest.display()), ("error", &format!("{e:#}"))],
+            )
+        })?;
     } else {
         std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     }
-    mandara_config::profiles::prune_backups(&roots.backups(), mandara_config::profiles::MAX_BACKUPS);
+    mandara_config::profiles::prune_backups(
+        &roots.backups(),
+        mandara_config::profiles::MAX_BACKUPS,
+    );
     Ok(dest)
 }
 
@@ -577,7 +776,14 @@ pub fn backups() -> Vec<PathBuf> {
 
 /// [`backups`] in `roots`.
 pub fn backups_in(roots: &Roots) -> Vec<PathBuf> {
-    let mut list: Vec<PathBuf> = std::fs::read_dir(roots.backups()).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+    let mut list: Vec<PathBuf> = std::fs::read_dir(roots.backups())
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
     list.sort();
     list.reverse();
     list
@@ -593,7 +799,14 @@ pub fn factory_reset() -> Result<(PathBuf, Followups), String> {
 pub fn factory_reset_in(roots: &Roots) -> Result<(PathBuf, Followups), String> {
     let backup = backup_in(roots, "factory-reset")?;
     write_config_in(roots, &mandara_config::ShellConfig::default())?;
-    Ok((backup, vec![cmd(&["config", "reload"]), cmd(&["compositor", "sync"]), cmd(&["theme", "export"])]))
+    Ok((
+        backup,
+        vec![
+            cmd(&["config", "reload"]),
+            cmd(&["compositor", "sync"]),
+            cmd(&["theme", "export"]),
+        ],
+    ))
 }
 
 /// Restores `config.toml` from a backup (after backing up the current one).
@@ -605,10 +818,18 @@ pub fn restore(backup: &Path) -> Result<Followups, String> {
 pub fn restore_in(roots: &Roots, backup: &Path) -> Result<Followups, String> {
     let file = backup.join("config.toml");
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let cfg = mandara_config::store::parse_text(&text).map_err(|e| tf("that backup doesn't parse: {error}", &[("error", &format!("{e:#}"))]))?;
+    let cfg = mandara_config::store::parse_text(&text).map_err(|e| {
+        tf(
+            "that backup doesn't parse: {error}",
+            &[("error", &format!("{e:#}"))],
+        )
+    })?;
     backup_in(roots, "before-restore")?;
     write_config_in(roots, &cfg)?;
-    Ok(vec![cmd(&["config", "reload"]), cmd(&["compositor", "sync"])])
+    Ok(vec![
+        cmd(&["config", "reload"]),
+        cmd(&["compositor", "sync"]),
+    ])
 }
 
 /// Total size of Mandara's caches (thumbnails, Wallhaven previews, …).
@@ -620,11 +841,15 @@ pub fn cache_size() -> u64 {
 pub fn cache_size_in(roots: &Roots) -> u64 {
     fn walk(p: &Path) -> u64 {
         std::fs::read_dir(p)
-            .map(|d| d.flatten().map(|e| match e.metadata() {
-                Ok(m) if m.is_dir() => walk(&e.path()),
-                Ok(m) => m.len(),
-                Err(_) => 0,
-            }).sum())
+            .map(|d| {
+                d.flatten()
+                    .map(|e| match e.metadata() {
+                        Ok(m) if m.is_dir() => walk(&e.path()),
+                        Ok(m) => m.len(),
+                        Err(_) => 0,
+                    })
+                    .sum()
+            })
             .unwrap_or(0)
     }
     walk(&roots.cache)
@@ -651,7 +876,11 @@ pub fn clear_caches_in(roots: &Roots) -> Result<u64, String> {
         if p == themes {
             continue;
         }
-        let r = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+        let r = if p.is_dir() {
+            std::fs::remove_dir_all(&p)
+        } else {
+            std::fs::remove_file(&p)
+        };
         r.map_err(|e| format!("{}: {e}", p.display()))?;
     }
     Ok(before.saturating_sub(cache_size_in(roots)))
@@ -663,28 +892,72 @@ mod tests {
 
     #[test]
     fn fonts_have_https_urls_and_sizes() {
-        assert!(FONTS.iter().all(|f| f.url.starts_with("https://") && f.size > 0));
-        assert!(FONTS.iter().all(|f| f.sha256.len() == 64 && f.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))), "each font is pinned by a SHA-256");
-        assert!(FONTS.iter().filter(|f| matches!(f.package, FontPackage::File)).all(|f| !f.url.contains("/main/")), "file fonts come from a pinned commit, not a branch");
+        assert!(
+            FONTS
+                .iter()
+                .all(|f| f.url.starts_with("https://") && f.size > 0)
+        );
+        assert!(
+            FONTS.iter().all(|f| f.sha256.len() == 64
+                && f.sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))),
+            "each font is pinned by a SHA-256"
+        );
+        assert!(
+            FONTS
+                .iter()
+                .filter(|f| matches!(f.package, FontPackage::File))
+                .all(|f| !f.url.contains("/main/")),
+            "file fonts come from a pinned commit, not a branch"
+        );
         let names: Vec<String> = FONTS.iter().map(|f| f.family.to_string()).collect();
-        assert!(missing_fonts(&names).iter().all(|f| matches!(f.package, FontPackage::NerdTarXz)));
-        let caskaydia = FONTS.iter().find(|f| f.family == "CaskaydiaCove Nerd Font Mono").expect("default mono is downloadable");
+        assert!(
+            missing_fonts(&names)
+                .iter()
+                .all(|f| matches!(f.package, FontPackage::NerdTarXz))
+        );
+        let caskaydia = FONTS
+            .iter()
+            .find(|f| f.family == "CaskaydiaCove Nerd Font Mono")
+            .expect("default mono is downloadable");
         assert!(matches!(caskaydia.package, FontPackage::NerdTarXz));
         assert!(caskaydia.url.contains("CascadiaCode.tar.xz"));
-        assert!(font_family_match(caskaydia, &["CaskaydiaCove Nerd Font".into()]));
+        assert!(font_family_match(
+            caskaydia,
+            &["CaskaydiaCove Nerd Font".into()]
+        ));
         let empty = tempfile::tempdir().unwrap();
-        assert!(!font_present_in(caskaydia, &[], empty.path()), "neither installed nor unpacked");
-        assert!(font_present_in(caskaydia, &["CaskaydiaCove Nerd Font Mono".into()], empty.path()), "a system-installed family counts");
+        assert!(
+            !font_present_in(caskaydia, &[], empty.path()),
+            "neither installed nor unpacked"
+        );
+        assert!(
+            font_present_in(
+                caskaydia,
+                &["CaskaydiaCove Nerd Font Mono".into()],
+                empty.path()
+            ),
+            "a system-installed family counts"
+        );
         std::fs::write(empty.path().join(caskaydia.file), b"marker").unwrap();
         assert!(font_present_in(caskaydia, &[], empty.path()));
         let jetbrains = FONTS.iter().find(|f| f.family == "JetBrains Mono").unwrap();
-        assert!(font_present_in(jetbrains, &["JetBrains Mono".into()], empty.path()));
+        assert!(font_present_in(
+            jetbrains,
+            &["JetBrains Mono".into()],
+            empty.path()
+        ));
     }
 
     /// A sandbox: nothing here touches the user's own folders.
     pub(super) fn sandbox() -> (tempfile::TempDir, Roots) {
         let dir = tempfile::tempdir().unwrap();
-        let roots = Roots { config: dir.path().join("config/mandara"), data: dir.path().join("share/mandara"), cache: dir.path().join("cache/mandara") };
+        let roots = Roots {
+            config: dir.path().join("config/mandara"),
+            data: dir.path().join("share/mandara"),
+            cache: dir.path().join("cache/mandara"),
+        };
         (dir, roots)
     }
 
@@ -698,35 +971,64 @@ mod tests {
     #[test]
     fn config_check_and_salvaging_repair() {
         let (_dir, roots) = sandbox();
-        assert!(matches!(check_in(&roots, CheckId::Config, &[]), Health::Warn(_)), "no file yet");
-        write(&roots.config_file(), "[bar]\nheight = 31.0\nlayout = \"sideways\"\n[general]\nclock_24h = false\n");
-        assert!(matches!(check_in(&roots, CheckId::Config, &[]), Health::Broken(_)));
+        assert!(
+            matches!(check_in(&roots, CheckId::Config, &[]), Health::Warn(_)),
+            "no file yet"
+        );
+        write(
+            &roots.config_file(),
+            "[bar]\nheight = 31.0\nlayout = \"sideways\"\n[general]\nclock_24h = false\n",
+        );
+        assert!(matches!(
+            check_in(&roots, CheckId::Config, &[]),
+            Health::Broken(_)
+        ));
         let (message, followups) = fix_in(&roots, CheckId::Config, &[], &no_progress).unwrap();
         assert!(message.contains("bar.layout"), "{message}");
         assert_eq!(followups, vec![cmd(&["config", "reload"])]);
         assert!(check_in(&roots, CheckId::Config, &[]).is_ok());
-        let fixed: mandara_config::ShellConfig = toml::from_str(&std::fs::read_to_string(roots.config_file()).unwrap()).unwrap();
-        assert_eq!(fixed.bar.height, 31.0, "good values survive the repair");
+        let mut fixed: mandara_config::ShellConfig =
+            toml::from_str(&std::fs::read_to_string(roots.config_file()).unwrap()).unwrap();
+        fixed.migrate_legacy();
+        assert_eq!(fixed.bar().height, 31.0, "good values survive the repair");
         assert!(!fixed.general.clock_24h);
         // The broken original is kept in a backup.
         let backup = backups_in(&roots).into_iter().next().unwrap();
-        assert!(std::fs::read_to_string(backup.join("config.toml")).unwrap().contains("sideways"));
+        assert!(
+            std::fs::read_to_string(backup.join("config.toml"))
+                .unwrap()
+                .contains("sideways")
+        );
     }
 
     #[test]
     fn plugin_dirs_and_app_themes_checks() {
         let (_dir, roots) = sandbox();
-        assert!(matches!(check_in(&roots, CheckId::PluginDirs, &[]), Health::Warn(_)));
+        assert!(matches!(
+            check_in(&roots, CheckId::PluginDirs, &[]),
+            Health::Warn(_)
+        ));
         fix_in(&roots, CheckId::PluginDirs, &[], &no_progress).unwrap();
         assert!(check_in(&roots, CheckId::PluginDirs, &[]).is_ok());
         assert!(roots.data.join("plugins").is_dir() && roots.data.join("plugins-dev").is_dir());
-        assert!(matches!(check_in(&roots, CheckId::AppThemes, &[]), Health::Warn(_)));
+        assert!(matches!(
+            check_in(&roots, CheckId::AppThemes, &[]),
+            Health::Warn(_)
+        ));
         write(&roots.themes().join("ghostty"), "x");
         assert!(check_in(&roots, CheckId::AppThemes, &[]).is_ok());
         let (_, followups) = fix_in(&roots, CheckId::AppThemes, &[], &no_progress).unwrap();
-        assert_eq!(followups, vec![cmd(&["theme", "export"])], "the shell re-exports");
+        assert_eq!(
+            followups,
+            vec![cmd(&["theme", "export"])],
+            "the shell re-exports"
+        );
         let (_, followups) = fix_in(&roots, CheckId::CompositorDropIn, &[], &no_progress).unwrap();
-        assert_eq!(followups, vec![cmd(&["compositor", "sync"])], "the shell regenerates the drop-in");
+        assert_eq!(
+            followups,
+            vec![cmd(&["compositor", "sync"])],
+            "the shell regenerates the drop-in"
+        );
     }
 
     #[test]
@@ -736,8 +1038,14 @@ mod tests {
         assert!(check_in(&roots, CheckId::Fonts, &all).is_ok());
         let some: Vec<String> = all.iter().skip(1).cloned().collect();
         match check_in(&roots, CheckId::Fonts, &some) {
-            Health::Warn(detail) => assert!(detail.contains(FONTS[0].family) || !fonts_dir().join(FONTS[0].file).exists(), "{detail}"),
-            Health::Ok(_) => assert!(fonts_dir().join(FONTS[0].file).exists(), "only an installed file makes a missing family OK"),
+            Health::Warn(detail) => assert!(
+                detail.contains(FONTS[0].family) || !fonts_dir().join(FONTS[0].file).exists(),
+                "{detail}"
+            ),
+            Health::Ok(_) => assert!(
+                fonts_dir().join(FONTS[0].file).exists(),
+                "only an installed file makes a missing family OK"
+            ),
             Health::Broken(d) => panic!("{d}"),
         }
     }
@@ -746,32 +1054,55 @@ mod tests {
     fn backups_restore_and_factory_reset() {
         let (_dir, roots) = sandbox();
         let mut custom = mandara_config::ShellConfig::default();
-        custom.bar.height = 29.0;
+        custom.bar_mut().height = 29.0;
         write(&roots.config_file(), &toml::to_string(&custom).unwrap());
         write(&roots.config.join("greeter.toml"), "language = \"ar\"\n");
         let (backup, followups) = factory_reset_in(&roots).unwrap();
-        assert!(followups.contains(&cmd(&["config", "reload"])) && followups.contains(&cmd(&["compositor", "sync"])));
-        let now: mandara_config::ShellConfig = toml::from_str(&std::fs::read_to_string(roots.config_file()).unwrap()).unwrap();
-        assert_eq!(now, mandara_config::ShellConfig::default(), "factory reset writes defaults");
-        assert!(backup.join("greeter.toml").is_file(), "the whole folder is backed up");
+        assert!(
+            followups.contains(&cmd(&["config", "reload"]))
+                && followups.contains(&cmd(&["compositor", "sync"]))
+        );
+        let now: mandara_config::ShellConfig =
+            toml::from_str(&std::fs::read_to_string(roots.config_file()).unwrap()).unwrap();
+        assert_eq!(
+            now,
+            mandara_config::ShellConfig::default(),
+            "factory reset writes defaults"
+        );
+        assert!(
+            backup.join("greeter.toml").is_file(),
+            "the whole folder is backed up"
+        );
         // Restore brings the old config back and backs up the reset one.
         restore_in(&roots, &backup).unwrap();
-        let back: mandara_config::ShellConfig = toml::from_str(&std::fs::read_to_string(roots.config_file()).unwrap()).unwrap();
-        assert_eq!(back.bar.height, 29.0);
+        let back: mandara_config::ShellConfig =
+            toml::from_str(&std::fs::read_to_string(roots.config_file()).unwrap()).unwrap();
+        assert_eq!(back.bar().height, 29.0);
         let list = backups_in(&roots);
         assert_eq!(list.len(), 2, "{list:?}");
-        assert!(list.iter().any(|b| b.to_string_lossy().ends_with("before-restore")));
+        assert!(
+            list.iter()
+                .any(|b| b.to_string_lossy().ends_with("before-restore"))
+        );
         // A backup that doesn't parse is refused and changes nothing.
-        write(&roots.backups().join("bad").join("config.toml"), "[bar]\nheight = \"tall\"\n");
+        write(
+            &roots.backups().join("bad").join("config.toml"),
+            "[bar]\nheight = \"tall\"\n",
+        );
         assert!(restore_in(&roots, &roots.backups().join("bad")).is_err());
-        let still: mandara_config::ShellConfig = toml::from_str(&std::fs::read_to_string(roots.config_file()).unwrap()).unwrap();
-        assert_eq!(still.bar.height, 29.0);
+        let still: mandara_config::ShellConfig =
+            toml::from_str(&std::fs::read_to_string(roots.config_file()).unwrap()).unwrap();
+        assert_eq!(still.bar().height, 29.0);
     }
 
     #[test]
     fn clearing_caches_keeps_app_themes() {
         let (_dir, roots) = sandbox();
-        assert_eq!(clear_caches_in(&roots).unwrap(), 0, "a missing cache is nothing to clear");
+        assert_eq!(
+            clear_caches_in(&roots).unwrap(),
+            0,
+            "a missing cache is nothing to clear"
+        );
         write(&roots.cache.join("wallhaven/a.jpg"), &"x".repeat(1000));
         write(&roots.cache.join("thumbs.bin"), &"y".repeat(500));
         write(&roots.themes().join("gtk.css"), "z");

@@ -50,7 +50,9 @@ fn builtin_ids() -> BTreeSet<String> {
     for id in APP_ICON_PLUGINS {
         assert!(builtins.insert((*id).to_string()), "{id} now has catalog artwork: remove its app-icon exception");
         let source = std::fs::read_to_string(root.join(format!("crates/mandara-ui/src/plugins/{id}.rs"))).unwrap();
-        assert!(source.contains("PluginManifest::builtin(ID,"), "{id}: the app-icon plugin must still be registered");
+        // `cargo fmt` may put the call's arguments on their own lines.
+        let flat: String = source.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(flat.contains("PluginManifest::builtin(ID,"), "{id}: the app-icon plugin must still be registered");
     }
     builtins
 }

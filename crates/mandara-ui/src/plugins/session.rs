@@ -3,8 +3,10 @@
 //! `launcher looks` / `launcher look <id>`, the ready-made launcher looks).
 
 use gpui::{IntoElement, ParentElement, Styled, div};
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_config::workflow::{LAUNCHER_LOOKS, LauncherLookPreset, LauncherPosition};
+use mandara_plugins::{
+    ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry, Zone,
+};
 use mandara_services::SessionAction;
 use serde_json::json;
 
@@ -22,82 +24,171 @@ const LAUNCHER_ICON_PX: f32 = 16.0;
 const LAUNCHER_ART_PX: f32 = 24.0;
 
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Session"), mandara_i18n::tk("Power and session menu"),Some(Zone::Right)), |window, cx, _| {
-        let bar = fn_view(None, |palette, _, _| div().flex().items_center().child(icon("power", crate::style::bar_icon(POWER_ICON_PX), palette.urgent_coral)).into_any_element(), window, cx);
-        PluginInstance {
-            bar: Some(bar),
-            on_click: Some(std::rc::Rc::new(|_, cx| {
-                let shell = shell(cx);
-                let open = !shell.read(cx).session_open;
-                shell.update(cx, |s, cx| s.set_session(open, cx));
-            })),
-            on_secondary_click: Some(std::rc::Rc::new(|_, _| {
-                let _ = SessionAction::Lock.run();
-            })),
-            ..PluginInstance::empty()
-        }
-    });
-    r.register(PluginManifest::builtin(LAUNCHER_ID, mandara_i18n::tk("Launcher"), mandara_i18n::tk("Application launcher (Super+Space)"),Some(Zone::Left)), |window, cx, _| {
-        let bar = fn_view(
-            None,
-            |palette, _, cx| {
-                let store = crate::state::config(cx).read(cx);
-                let cfg = store.get();
-                let spec = &cfg.appearance.launcher_icon;
-                div().flex().items_center().child(crate::icons::any_icon(spec, launcher_icon_size(cfg, crate::style::bar_icon(1.0)), palette.primary)).into_any_element()
-            },
-            window,
-            cx,
-        );
-        PluginInstance {
-            bar: Some(bar),
-            on_click: Some(std::rc::Rc::new(|_, cx| {
-                let shell = shell(cx);
-                let open = !shell.read(cx).launcher_open;
-                shell.update(cx, |s, cx| s.set_launcher(open, cx));
-            })),
-            on_secondary_click: Some(std::rc::Rc::new(|_, cx| {
-                let shell = shell(cx);
-                let open = !shell.read(cx).sidebar_visible();
-                shell.update(cx, |s, cx| s.set_sidebar(open, cx));
-            })),
-            ..PluginInstance::empty()
-        }
-    });
+    r.register(
+        PluginManifest::builtin(
+            ID,
+            mandara_i18n::tk("Session"),
+            mandara_i18n::tk("Power and session menu"),
+            Some(Zone::Right),
+        ),
+        |window, cx, _| {
+            let bar = fn_view(
+                None,
+                |palette, _, _| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(icon(
+                            "power",
+                            crate::style::bar_icon(POWER_ICON_PX),
+                            palette.urgent_coral,
+                        ))
+                        .into_any_element()
+                },
+                window,
+                cx,
+            );
+            PluginInstance {
+                bar: Some(bar),
+                on_click: Some(std::rc::Rc::new(|_, cx| {
+                    let shell = shell(cx);
+                    let open = !shell.read(cx).session_open;
+                    shell.update(cx, |s, cx| s.set_session(open, cx));
+                })),
+                on_secondary_click: Some(std::rc::Rc::new(|_, _| {
+                    let _ = SessionAction::Lock.run();
+                })),
+                ..PluginInstance::empty()
+            }
+        },
+    );
+    r.register(
+        PluginManifest::builtin(
+            LAUNCHER_ID,
+            mandara_i18n::tk("Launcher"),
+            mandara_i18n::tk("Application launcher (Super+Space)"),
+            Some(Zone::Left),
+        ),
+        |window, cx, _| {
+            let bar = fn_view(
+                None,
+                |palette, _, cx| {
+                    let store = crate::state::config(cx).read(cx);
+                    let cfg = store.get();
+                    let spec = &cfg.appearance.launcher_icon;
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(crate::icons::any_icon(
+                            spec,
+                            launcher_icon_size(cfg, crate::style::bar_icon(1.0)),
+                            palette.primary,
+                        ))
+                        .into_any_element()
+                },
+                window,
+                cx,
+            );
+            PluginInstance {
+                bar: Some(bar),
+                on_click: Some(std::rc::Rc::new(|_, cx| {
+                    let shell = shell(cx);
+                    let open = !shell.read(cx).launcher_open;
+                    shell.update(cx, |s, cx| s.set_launcher(open, cx));
+                })),
+                on_secondary_click: Some(std::rc::Rc::new(|_, cx| {
+                    let shell = shell(cx);
+                    let open = !shell.read(cx).sidebar_visible();
+                    shell.update(cx, |s, cx| s.set_sidebar(open, cx));
+                })),
+                ..PluginInstance::empty()
+            }
+        },
+    );
 
     for (path, summary, which) in [
-        ("session menu", mandara_i18n::tk("Open, close or toggle the session dock"), 0u8),
-        ("launcher", mandara_i18n::tk("Open, close or toggle the launcher"), 1),
+        (
+            "session menu",
+            mandara_i18n::tk("Open, close or toggle the session dock"),
+            0u8,
+        ),
+        (
+            "launcher",
+            mandara_i18n::tk("Open, close or toggle the launcher"),
+            1,
+        ),
     ] {
         r.command(
             if which == 0 { ID } else { LAUNCHER_ID },
             CommandSpec::new(path, summary, move |a, cx| {
                 let shell = shell(cx);
-                let current = if which == 0 { shell.read(cx).session_open } else { shell.read(cx).launcher_open };
+                let current = if which == 0 {
+                    shell.read(cx).session_open
+                } else {
+                    shell.read(cx).launcher_open
+                };
                 let open = match a.str(0)? {
                     "open" => true,
                     "close" => false,
                     _ => !current,
                 };
-                shell.update(cx, |s, cx| if which == 0 { s.set_session(open, cx) } else { s.set_launcher(open, cx) });
+                shell.update(cx, |s, cx| {
+                    if which == 0 {
+                        s.set_session(open, cx)
+                    } else {
+                        s.set_launcher(open, cx)
+                    }
+                });
                 Ok(json!({ "open": open }))
             })
-            .arg(ArgSpec::required("action", ArgKind::Enum, mandara_i18n::tk("what to do")).choices(&["open", "close", "toggle"]))
-            .example(if which == 0 { "session menu toggle" } else { "launcher toggle" }),
+            .arg(
+                ArgSpec::required("action", ArgKind::Enum, mandara_i18n::tk("what to do"))
+                    .choices(&["open", "close", "toggle"]),
+            )
+            .example(if which == 0 {
+                "session menu toggle"
+            } else {
+                "launcher toggle"
+            }),
         );
     }
     r.command(
         ID,
-        CommandSpec::new_output("session run", mandara_i18n::tk("Lock, log out, sleep, hibernate, restart or shut down"), |a, _| {
-            let id = a.str(0)?;
-            let action = SessionAction::from_id(id).ok_or_else(|| format!("unknown action {id:?}"))?;
-            if action.is_destructive() && a.get(1) != Some("confirm") {
-                return Err(format!("`{id}` ends the session; repeat as `session run {id} confirm`"));
-            }
-            run_off_thread(action, SessionAction::run)
-        })
-        .arg(ArgSpec::required("action", ArgKind::Enum, mandara_i18n::tk("session action")).choices(&["lock", "logout", "suspend", "hibernate", "reboot", "shutdown"]))
-        .arg(ArgSpec::optional("confirm", ArgKind::Enum, mandara_i18n::tk("required for logout / reboot / shutdown")).choices(&["confirm"]))
+        CommandSpec::new_output(
+            "session run",
+            mandara_i18n::tk("Lock, log out, sleep, hibernate, restart or shut down"),
+            |a, _| {
+                let id = a.str(0)?;
+                let action =
+                    SessionAction::from_id(id).ok_or_else(|| format!("unknown action {id:?}"))?;
+                if action.is_destructive() && a.get(1) != Some("confirm") {
+                    return Err(format!(
+                        "`{id}` ends the session; repeat as `session run {id} confirm`"
+                    ));
+                }
+                run_off_thread(action, SessionAction::run)
+            },
+        )
+        .arg(
+            ArgSpec::required("action", ArgKind::Enum, mandara_i18n::tk("session action")).choices(
+                &[
+                    "lock",
+                    "logout",
+                    "suspend",
+                    "hibernate",
+                    "reboot",
+                    "shutdown",
+                ],
+            ),
+        )
+        .arg(
+            ArgSpec::optional(
+                "confirm",
+                ArgKind::Enum,
+                mandara_i18n::tk("required for logout / reboot / shutdown"),
+            )
+            .choices(&["confirm"]),
+        )
         .example("session run lock")
         .example("session run shutdown confirm"),
     );
@@ -131,7 +222,7 @@ pub fn register(r: &mut PluginRegistry) {
             let cfg = crate::state::config(cx).read(cx).snapshot();
             let look = &cfg.launcher.look;
             let (width, height) = look.size();
-            let at_bar = !cfg.bar.position.is_vertical() && look.position.edge().is_some_and(|e| (e == mandara_config::workflow::LauncherEdge::Top) == (cfg.bar.position == mandara_config::BarPosition::Top));
+            let at_bar = !cfg.bar().position.is_vertical() && look.position.edge().is_some_and(|e| (e == mandara_config::workflow::LauncherEdge::Top) == (cfg.bar().position == mandara_config::BarPosition::Top));
             Ok(json!({
                 "placement": look.position.id(),
                 "attached_to_bar": at_bar,
@@ -150,10 +241,21 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         LAUNCHER_ID,
-        CommandSpec::new("launcher looks", mandara_i18n::tk("The ready-made launcher looks (Classic, Grid, Beacon) and which one is applied"), |_, cx| {
-            let look = crate::state::config(cx).read(cx).get().launcher.look.clone();
-            Ok(looks_json(&look))
-        })
+        CommandSpec::new(
+            "launcher looks",
+            mandara_i18n::tk(
+                "The ready-made launcher looks (Classic, Grid, Beacon) and which one is applied",
+            ),
+            |_, cx| {
+                let look = crate::state::config(cx)
+                    .read(cx)
+                    .get()
+                    .launcher
+                    .look
+                    .clone();
+                Ok(looks_json(&look))
+            },
+        )
         .example("launcher looks"),
     );
     r.command(
@@ -187,8 +289,13 @@ pub fn register(r: &mut PluginRegistry) {
 /// Fits coloured launcher art inside the active bar, including compact and
 /// vertical layouts, while preserving the user's icon scale.
 fn launcher_icon_size(cfg: &mandara_config::ShellConfig, scale: f32) -> f32 {
-    let coloured = cfg.appearance.launcher_icon.trim() == crate::icons::BRAND_SPEC || crate::launcher_art::find(cfg.appearance.launcher_icon.trim()).is_some();
-    let base = if coloured { LAUNCHER_ART_PX } else { LAUNCHER_ICON_PX };
+    let coloured = cfg.appearance.launcher_icon.trim() == crate::icons::BRAND_SPEC
+        || crate::launcher_art::find(cfg.appearance.launcher_icon.trim()).is_some();
+    let base = if coloured {
+        LAUNCHER_ART_PX
+    } else {
+        LAUNCHER_ICON_PX
+    };
     let metrics = crate::bar::layout::Metrics::of(cfg, 1.0);
     let available = (metrics.height - 2.0 * metrics.chip_inset()).max(1.0);
     (base * scale).min(available)
@@ -232,12 +339,16 @@ fn looks_json(look: &mandara_config::workflow::LauncherLook) -> serde_json::Valu
 /// Runs a session action on a thread of its own and answers once it is done.
 /// On FreeBSD a power action can wait on pkexec, and the UI thread must stay
 /// free to show and answer Mandara's password dialog meanwhile.
-fn run_off_thread(action: SessionAction, run: impl FnOnce(SessionAction) -> Result<(), String> + Send + 'static) -> Result<Output, String> {
+fn run_off_thread(
+    action: SessionAction,
+    run: impl FnOnce(SessionAction) -> Result<(), String> + Send + 'static,
+) -> Result<Output, String> {
     let (tx, rx) = async_channel::bounded(1);
     std::thread::Builder::new()
         .name("mandara-session-command".into())
         .spawn(move || {
-            let result = run(action).map(|()| json!({ "action": action.id(), "via": action.describe() }).to_string());
+            let result = run(action)
+                .map(|()| json!({ "action": action.id(), "via": action.describe() }).to_string());
             let _ = tx.send_blocking(result);
         })
         .map_err(|e| e.to_string())?;
@@ -262,14 +373,22 @@ mod tests {
             Err("refused".into())
         })
         .unwrap();
-        let Output::Pending(rx) = output else { panic!("session run answered synchronously") };
+        let Output::Pending(rx) = output else {
+            panic!("session run answered synchronously")
+        };
         assert_ne!(ran_on.recv_blocking().unwrap(), caller);
-        assert!(rx.try_recv().is_err(), "answered before the action finished");
+        assert!(
+            rx.try_recv().is_err(),
+            "answered before the action finished"
+        );
         release.send_blocking(()).unwrap();
         assert_eq!(rx.recv_blocking().unwrap(), Err("refused".to_string()));
 
-        let Output::Pending(rx) = run_off_thread(SessionAction::Lock, |_| Ok(())).unwrap() else { panic!() };
-        let reply: serde_json::Value = serde_json::from_str(&rx.recv_blocking().unwrap().unwrap()).unwrap();
+        let Output::Pending(rx) = run_off_thread(SessionAction::Lock, |_| Ok(())).unwrap() else {
+            panic!()
+        };
+        let reply: serde_json::Value =
+            serde_json::from_str(&rx.recv_blocking().unwrap().unwrap()).unwrap();
         assert_eq!(reply["action"], SessionAction::Lock.id());
         assert_eq!(reply["via"], SessionAction::Lock.describe());
     }
@@ -283,11 +402,11 @@ mod tests {
         cfg.appearance.launcher_icon = crate::launcher_art::ICONS[0].spec.into();
         assert_eq!(launcher_icon_size(&cfg, 1.0), phoenix);
         for height in [20.0, 24.0, 30.0, 48.0] {
-            cfg.bar.height = height;
+            cfg.bar_mut().height = height;
             let metrics = crate::bar::layout::Metrics::of(&cfg, 1.0);
             assert!(launcher_icon_size(&cfg, 2.0) <= metrics.height - 2.0 * metrics.chip_inset());
         }
-        cfg.bar.position = mandara_config::BarPosition::Left;
+        cfg.bar_mut().position = mandara_config::BarPosition::Left;
         let metrics = crate::bar::layout::Metrics::of(&cfg, 1.0);
         assert!(launcher_icon_size(&cfg, 2.0) <= metrics.height - 2.0 * metrics.chip_inset());
     }

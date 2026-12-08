@@ -382,8 +382,8 @@ mod tests {
             for (position, outer) in [(left, 0), (right, 1)] {
                 for button in [(900.0, 30.0), (1630.0, 30.0)] {
                     let mut cfg = ShellConfig::default();
-                    cfg.bar.position = bar;
-                    cfg.bar.layout = BarLayout::Notch;
+                    cfg.bar_mut().position = bar;
+                    cfg.bar_mut().layout = BarLayout::Notch;
                     cfg.launcher.look.position = position;
                     cfg.launcher.look.align_to_button = false;
                     cfg.plugins
@@ -396,13 +396,14 @@ mod tests {
                         true,
                         Some((880.0, 800.0)),
                         Some(button),
+                        None,
                     );
                     let shape = p.drawer(p.rect, 24.0, 1.5);
                     assert_eq!(shape.ends[outer].flare, 0.0);
                     assert!(shape.corners[outer].is_some());
                     assert!(shape.ends[1 - outer].flare > 0.0);
                     for layout in [BarLayout::Micro, BarLayout::ContiguousIsland] {
-                        cfg.bar.layout = layout;
+                        cfg.bar_mut().layout = layout;
                         let p = super::super::for_config_with_bar(
                             &cfg,
                             (2560.0, 1440.0),
@@ -410,6 +411,7 @@ mod tests {
                             true,
                             Some((880.0, 800.0)),
                             Some(button),
+                            None,
                         );
                         assert!(
                             p.drawer(p.rect, 24.0, 1.5)

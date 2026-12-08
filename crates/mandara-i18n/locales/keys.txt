@@ -429,6 +429,7 @@ Add an account from an otpauth:// link (stored in the keyring)
 Add an app id (e.g. firefox), then Enter
 Add an app: desktop id or name, then Enter
 Add an app: search by name
+Add an empty bar on the first free edge
 Add an entry to a collection
 Add an idle command
 Add an item of your own
@@ -438,6 +439,7 @@ Add apps or commands below.
 Add apps to the Dock
 Add app…
 Add back
+Add bar
 Add checks in Studio → Plugins → Uptime monitor
 Add color
 Add command
@@ -477,6 +479,7 @@ Add your translation API key in Studio
 Add yourself to the {group} group (`sudo usermod -aG {group} $USER`), then log out and back in.
 Add {app} to your apps (~/.local/share/applications)
 Add {count} packages with {tool}? They arrive with the next boot: {packages}
+Add, select, reorder or switch a bar off. The settings below apply to the selected bar.
 Added
 Added by the {plugin} plugin
 Added here
@@ -1717,6 +1720,7 @@ Copies marked secret by password managers are never recorded
 Copies restored to {path}
 Copy
 Copy (right-click pastes)
+Copy a bar's settings and plugins into a new bar
 Copy a hadith and its design as a complete PNG image
 Copy a history entry back (by id), optionally pasting it
 Copy a reminder and its design as a complete PNG image
@@ -3105,6 +3109,7 @@ GitHub's limit for anonymous requests was reached. Try again in {seconds} s.
 GitHub's rate limit was reached; checking again in {minutes} min
 Give an app your own icon (theme icon name or image path; empty restores it)
 Give generously
+Give one bar a style preset's look (its items stay), or none for plain
 Give one display its own wallpaper (clear = follow the main one)
 Give one side bar a bar style's item look (shapes, colour and inset), or none for the shared side bar look
 Give the bar a style preset's look (your items stay), or none for the plain bar
@@ -4120,6 +4125,7 @@ List
 List Studio's independent window designs
 List a hidden app again
 List desktop actions such as New Private Window
+List every bar, its edge, whether it is on and the plugins placed on it
 List exited and created containers below the running ones
 List mice, keyboards and headsets that report a battery
 List minimized windows too (switching restores them)
@@ -4340,6 +4346,7 @@ Mains power
 Maintenance
 Make
 Make a GRUB font from the theme's own font
+Make a bar the primary one global features and `/bar` settings use
 Make a device the default input
 Make a device the default output
 Make a list (--color tone|hue:<deg>, --icon name)
@@ -4690,6 +4697,7 @@ Mounted or default snapshot · protected
 Mounted {device} at {path}
 Mouse
 Move
+Move a bar in the list (the first is the primary bar and the nearest its edge)
 Move a card to another tab or position
 Move a list to a 1-based position
 Move a note (its file) to another topic
@@ -6115,6 +6123,7 @@ Put a device in pairing mode, then search
 Put a plugin's card on a tab (turns the plugin on)
 Put back what a Boot look apply changed (default: the latest), with your approval; --dry-run lists the files
 Put before every app's command, e.g. uwsm app -- or app2unit --
+Put one bar on a screen edge
 Put one settings section back to its defaults
 Put the bar away and free its space until bar show (touching its edge peeks it out)
 Put the bar away or bring it back
@@ -6410,6 +6419,7 @@ Removal is permanent. Close affected apps first; caches may need to download aga
 Remove
 Remove (only what Mandara installed)
 Remove a Mandara plugin: off, out of the bar and sidebar, listed under Removed
+Remove a bar (the last one stays)
 Remove a bookmark
 Remove a calendar by index or name
 Remove a city from the world clock
@@ -6467,6 +6477,7 @@ Removing reviewed files…
 Removing the selected snapshot…
 Removing turns it off and takes it out of the bar and sidebar. It waits under Removed Mandara plugins until you restore it.
 Rename
+Rename a bar in Studio
 Rename a collection
 Rename a device
 Rename a list (the Inbox too)
@@ -7052,6 +7063,7 @@ Set as wallpaper
 Set as wallpaper when it's done
 Set microphone volume in percent
 Set one app stream's volume in percent (0-150)
+Set one bar's layout
 Set output volume in percent (0-150)
 Set per wallpaper while the automatic split is on
 Set shortcut
@@ -7690,6 +7702,8 @@ Swipe distance
 Swipe to dismiss
 Swirl
 Switch
+Switch a bar off without deleting it
+Switch a bar on
 Switch automatically
 Switch between light and dark
 Switch between light and dark appearance
@@ -9769,6 +9783,8 @@ auto (DHCP) or manual
 auto or a language code
 autostart entry id
 backup to {folder}: {error}
+bar id or name
+bar name
 bar style
 boot entry id (see `session boot-entries`) or firmware
 boot entry id, e.g. windows.conf
@@ -9939,6 +9955,7 @@ internal error while reading text (logged)
 invalid value for {setting}: {error}
 issuer or account name
 item id, title or key
+items
 its [[launcher]] id
 its command, then any words for it
 its name (default: the parent's name · Custom)
@@ -10009,6 +10026,7 @@ never used
 new label
 new name
 new name (rest of the line)
+new position (0 is the primary bar)
 new position, 0 = first
 newer generation
 news, talk, pop, rock, jazz, classical, electronic, chill, ambient, world, arabic, quran, kids or other

@@ -223,7 +223,8 @@ fn at<'a>(mut value: &'a mut Value, path: &[Part]) -> Result<Option<&'a mut Valu
                 if value.is_null() {
                     return Ok(None);
                 }
-                let object = value.as_object_mut()
+                let object = value
+                    .as_object_mut()
                     .ok_or_else(|| anyhow::anyhow!("preference parent is not an object"))?;
                 let Some(next) = object.get_mut(key) else {
                     return Ok(None);
@@ -255,14 +256,24 @@ mod tests {
     #[test]
     fn renaming_a_profile_preserves_concurrent_output_edits() {
         let mut base = ShellConfig::default();
-        base.displays.profiles.push(crate::outputs::DisplayProfile::new("Desk".into(), vec![crate::outputs::OutputConfig {
-            name: "DP-1".into(), scale: Some(1.0), ..Default::default()
-        }]));
+        base.displays
+            .profiles
+            .push(crate::outputs::DisplayProfile::new(
+                "Desk".into(),
+                vec![crate::outputs::OutputConfig {
+                    name: "DP-1".into(),
+                    scale: Some(1.0),
+                    ..Default::default()
+                }],
+            ));
         let mut studio = base.clone();
         studio.displays.profiles[0].name = "Work".into();
         let mut shell = base.clone();
         shell.displays.profiles[0].outputs[0].scale = Some(1.25);
-        let merged = ConfigPatch::between(&base, &studio).unwrap().apply(&shell).unwrap();
+        let merged = ConfigPatch::between(&base, &studio)
+            .unwrap()
+            .apply(&shell)
+            .unwrap();
         assert_eq!(merged.displays.profiles.len(), 1);
         assert_eq!(merged.displays.profiles[0].name, "Work");
         assert_eq!(merged.displays.profiles[0].outputs[0].scale, Some(1.25));
@@ -351,7 +362,7 @@ mod tests {
     fn coalescing_keeps_edits_to_different_fields_and_the_latest_list() {
         let a = ShellConfig::default();
         let mut b = a.clone();
-        b.bar.height = 39.0;
+        b.bar_mut().height = 39.0;
         b.desktop.widgets.items.push(DesktopWidget::default());
         let mut c = b.clone();
         c.desktop.widgets.items.clear();
@@ -362,26 +373,64 @@ mod tests {
     }
     #[test]
     fn nested_edits_do_not_recreate_removed_map_entries_or_cleared_options() {
-        for current in [serde_json::json!({"settings": {}}), serde_json::json!({"settings": {"notes": null}})] {
+        for current in [
+            serde_json::json!({"settings": {}}),
+            serde_json::json!({"settings": {"notes": null}}),
+        ] {
             let mut current = current;
-            assert!(at(&mut current, &[Part::Key("settings".into()), Part::Key("notes".into()), Part::Key("content".into())]).unwrap().is_none());
+            assert!(
+                at(
+                    &mut current,
+                    &[
+                        Part::Key("settings".into()),
+                        Part::Key("notes".into()),
+                        Part::Key("content".into())
+                    ]
+                )
+                .unwrap()
+                .is_none()
+            );
             assert!(current["settings"].get("notes").is_none_or(Value::is_null));
         }
         let mut base = ShellConfig::default();
-        base.plugins.settings.insert("notes".into(), toml::Table::from_iter([("text".into(), toml::Value::String("old".into())), ("other".into(), toml::Value::Boolean(true))]));
+        base.plugins.settings.insert(
+            "notes".into(),
+            toml::Table::from_iter([
+                ("text".into(), toml::Value::String("old".into())),
+                ("other".into(), toml::Value::Boolean(true)),
+            ]),
+        );
         let mut studio = base.clone();
-        studio.plugins.settings.get_mut("notes").unwrap()["text"] = toml::Value::String("edited".into());
+        studio.plugins.settings.get_mut("notes").unwrap()["text"] =
+            toml::Value::String("edited".into());
         let patch = ConfigPatch::between(&base, &studio).unwrap();
         base.plugins.settings.remove("notes");
-        assert!(!patch.apply(&base).unwrap().plugins.settings.contains_key("notes"));
+        assert!(
+            !patch
+                .apply(&base)
+                .unwrap()
+                .plugins
+                .settings
+                .contains_key("notes")
+        );
     }
 
     #[test]
     fn adding_a_whole_map_entry_still_works() {
         let base = ShellConfig::default();
         let mut next = base.clone();
-        next.plugins.settings.insert("example".into(), toml::Table::from_iter([("enabled".into(), toml::Value::Boolean(true))]));
-        assert_eq!(ConfigPatch::between(&base,&next).unwrap().apply(&base).unwrap().plugins.settings["example"], next.plugins.settings["example"]);
+        next.plugins.settings.insert(
+            "example".into(),
+            toml::Table::from_iter([("enabled".into(), toml::Value::Boolean(true))]),
+        );
+        assert_eq!(
+            ConfigPatch::between(&base, &next)
+                .unwrap()
+                .apply(&base)
+                .unwrap()
+                .plugins
+                .settings["example"],
+            next.plugins.settings["example"]
+        );
     }
-
 }

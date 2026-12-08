@@ -869,6 +869,64 @@ Glass pills, the island, the micro pill and a floating frame leave nothing
 to join, so the sidebar floats there, `sidebar.look.margin` clear of the
 screen edges and the bar.
 
+### Multiple bars (`[bars]`)
+
+A configuration can hold several bars, each a full set of the settings above
+(its own edge, style, size, item look, auto-hide and widgets). They live
+under `[bars]`, keyed by an id, with an explicit order:
+
+```toml
+[bars]
+order = ["main", "status"]
+
+[bars.main]
+name = "Main bar"
+position = "top"
+
+[bars.status]
+name = "Status"
+position = "bottom"
+layout = "hairline"
+height = 24
+right = ["resources", "net-speed"]
+```
+
+The first bar in `order` is the **primary** bar: global features (the
+launcher, notifications joined to the bar, the session menu) and the
+`/bar/...` config paths and `bar …` commands use it. Reordering the list
+changes the primary; removing it promotes the next bar; the last bar can't
+be removed. Studio → Bars → Bar has the manager that adds, selects,
+duplicates, reorders, renames and switches bars off without deleting them,
+and every setting below it applies to the selected bar (Studio moves it to
+the front internally, so saved values keep their place).
+
+- **Same edge:** two bars on one edge stack in list order, the first nearest
+  the screen edge; each reserves its own strip, so windows tile below all of
+  them. Separate edges never overlap: a vertical bar spans between the top
+  and bottom stacks, and the side bars span between them too. Each bar
+  auto-hides on its own `auto_hide` (its reveal strip slides only that bar;
+  `bar hide` hides them all).
+- **Displays:** each bar has its own `displays` (`all`, `primary` or a list of
+  outputs), replacing the old single `[displays.surfaces.bar]` (moved into
+  the primary on load). Studio → Bars → Bar's *Choose displays* opens
+  Displays → Shell for the selected bar, not the primary.
+- **Widgets and styles:** every bar has its own `left` / `center` / `right`
+  plugins, `style` and bookkeeping, so a style or an item on one bar never
+  touches another.
+- **Looks and presets** continue to change only the primary bar; your other
+  bars and their items stay as you set them. `bars style <bar> …` applies a
+  preset to one bar explicitly (styles whose rail is a side bar stay on the
+  primary).
+- **Panels** open from the item's own bar and clear every bar stacked on that
+  edge.
+- **Compatibility:** an older single `[bar]` table is read once and moved
+  into `bars.main`; `/bar/...` stays an alias for the primary, so existing
+  configs, scripts and profiles keep working. `[bar]` is no longer written
+  (a rollback to an older build shows the primary's defaults until it is
+  upgraded again).
+- **Limits:** Studio adds up to eight bars; a hand-edited file with more is
+  kept (nothing is deleted silently) and Add stays disabled.
+
 ### Item shapes and bar styles
 
 With `bar.item_capsules` on, every bar item sits on a shape of its own:
@@ -956,8 +1014,10 @@ groups (top, middle, bottom), and a chip opens its plugin's panel sideways
 out of its bar, on that monitor only, like a chip in the main bar. Plugins
 draw their column form there (stacked clock digits, a vertical workspace
 strip, icon over value), whatever edge the main bar is on. Side bars
-appear on the outputs that show the bar (`[displays.surfaces.bar]`), and
-never on the main bar's own edge. They are off by default:
+appear on an output unless a bar shown there takes that same edge (each
+bar's own `displays` decides where it shows), span between the top and
+bottom bar stacks, and never join the main bar's own edge. They are off by
+default:
 
 ```toml
 [side_bars]

@@ -18,8 +18,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AsyncApp, BoxShadow, Div, EntityId, FontWeight, ParentElement, SharedString, Styled, Window, div, point,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AsyncApp, BoxShadow, Div, EntityId, FontWeight, ParentElement, SharedString,
+    Styled, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui, glass_rim, oklab_gradient};
 use mandara_i18n::tf;
@@ -182,9 +182,21 @@ pub fn duration_short(secs: i64) -> String {
     } else if s < SECS_PER_HOUR {
         tf("{n} min", &[("n", &(s / SECS_PER_MINUTE))])
     } else if s < SECS_PER_DAY {
-        tf("{h} h {m} min", &[("h", &(s / SECS_PER_HOUR)), ("m", &((s % SECS_PER_HOUR) / SECS_PER_MINUTE))])
+        tf(
+            "{h} h {m} min",
+            &[
+                ("h", &(s / SECS_PER_HOUR)),
+                ("m", &((s % SECS_PER_HOUR) / SECS_PER_MINUTE)),
+            ],
+        )
     } else {
-        tf("{d} d {h} h", &[("d", &(s / SECS_PER_DAY)), ("h", &((s % SECS_PER_DAY) / SECS_PER_HOUR))])
+        tf(
+            "{d} d {h} h",
+            &[
+                ("d", &(s / SECS_PER_DAY)),
+                ("h", &((s % SECS_PER_DAY) / SECS_PER_HOUR)),
+            ],
+        )
     }
 }
 
@@ -221,7 +233,12 @@ pub struct Readout {
 
 impl Readout {
     pub fn new(config: SpringConfig, snap_below: f32, settle: f32) -> Self {
-        Self { spring: SpringValue::new(0.0, config), clock: FrameClock::new(), snap_below, settle }
+        Self {
+            spring: SpringValue::new(0.0, config),
+            clock: FrameClock::new(),
+            snap_below,
+            settle,
+        }
     }
 
     /// [`Readout::show`], or the sample itself at once while motion is
@@ -278,26 +295,42 @@ impl PanelShape {
     /// The silhouette of the panel being drawn (one opened from a side bar
     /// beside a top bar is free at both ends, see [`crate::bar::vertical`]).
     pub fn of(cx: &App) -> Self {
-        Self::with_axis(crate::state::config(cx).read(cx).get(), crate::bar::vertical(cx))
+        Self::with_axis(
+            crate::state::config(cx).read(cx).get(),
+            crate::bar::vertical(cx),
+        )
     }
 
     /// The silhouette for `cfg`: the panel radius (after the global
     /// roundness) less the panel's inner padding, so content corners stay
     /// concentric with the panel's own.
     pub fn for_config(cfg: &mandara_config::ShellConfig) -> Self {
-        Self::with_axis(cfg, cfg.bar.position.is_vertical())
+        Self::with_axis(cfg, cfg.bar().position.is_vertical())
     }
 
     /// [`Self::for_config`] for a panel opened from a side bar (`vertical`)
     /// or a top / bottom one.
     fn with_axis(cfg: &mandara_config::ShellConfig, vertical: bool) -> Self {
-        let bar = &cfg.bar;
+        let bar = cfg.bar();
         let attached = cfg.bar_layout().is_attached();
-        let r = crate::style::concentric(crate::style::panel_radius(bar), cfg.panels.padding_for(attached));
+        let r = crate::style::concentric(
+            crate::style::panel_radius(bar),
+            cfg.panels.padding_for(attached),
+        );
         // (Beside a side bar the panel's top and bottom are both free.)
         if attached && !vertical {
             // Attached panels grow out of the bar: square on the bar side.
-            if bar.position == mandara_config::BarPosition::Bottom { Self { top: r, bottom: 0.0 } } else { Self { top: 0.0, bottom: r } }
+            if bar.position == mandara_config::BarPosition::Bottom {
+                Self {
+                    top: r,
+                    bottom: 0.0,
+                }
+            } else {
+                Self {
+                    top: 0.0,
+                    bottom: r,
+                }
+            }
         } else {
             Self { top: r, bottom: r }
         }
@@ -305,12 +338,16 @@ impl PanelShape {
 
     /// Applies the silhouette's corner radii to `el`.
     pub fn clip<E: Styled>(self, el: E) -> E {
-        el.rounded_tl(px(self.top)).rounded_tr(px(self.top)).rounded_bl(px(self.bottom)).rounded_br(px(self.bottom))
+        el.rounded_tl(px(self.top))
+            .rounded_tr(px(self.top))
+            .rounded_bl(px(self.bottom))
+            .rounded_br(px(self.bottom))
     }
 
     /// Concentric radius for a card inset `pad` from the panel edge.
     pub fn inner(self, pad: f32) -> f32 {
-        crate::style::concentric(self.top.max(self.bottom), pad).max(crate::style::radius(MIN_INNER_RADIUS_PX))
+        crate::style::concentric(self.top.max(self.bottom), pad)
+            .max(crate::style::radius(MIN_INNER_RADIUS_PX))
     }
 }
 
@@ -327,7 +364,8 @@ fn readable_uncached(c: Color, palette: &MandaraPalette) -> Color {
     if palette.is_dark {
         c.with_lightness(c.lightness().clamp(READABLE_DARK_L.0, READABLE_DARK_L.1))
     } else {
-        c.with_lightness(c.lightness().clamp(READABLE_LIGHT_L.0, READABLE_LIGHT_L.1)).scale_chroma(READABLE_LIGHT_CHROMA)
+        c.with_lightness(c.lightness().clamp(READABLE_LIGHT_L.0, READABLE_LIGHT_L.1))
+            .scale_chroma(READABLE_LIGHT_CHROMA)
     }
 }
 
@@ -393,9 +431,15 @@ pub fn rim(palette: &MandaraPalette) -> Vec<BoxShadow> {
         return Vec::new();
     }
     if palette.is_dark {
-        glass_rim(palette.specular_rim_light.with_alpha(RIM_DARK.0), palette.specular_rim_shadow.with_alpha(RIM_DARK.1))
+        glass_rim(
+            palette.specular_rim_light.with_alpha(RIM_DARK.0),
+            palette.specular_rim_shadow.with_alpha(RIM_DARK.1),
+        )
     } else {
-        glass_rim(Color::oklch(1.0, 0.0, 0.0).with_alpha(RIM_LIGHT.0), palette.specular_rim_shadow.with_alpha(RIM_LIGHT.1))
+        glass_rim(
+            Color::oklch(1.0, 0.0, 0.0).with_alpha(RIM_LIGHT.0),
+            palette.specular_rim_shadow.with_alpha(RIM_LIGHT.1),
+        )
     }
 }
 
@@ -413,8 +457,14 @@ pub fn surface_edge(palette: &MandaraPalette, intensity: f32) -> Color {
     if crate::style::ink_outline() > 0.0 {
         return ink(palette);
     }
-    let k = if crate::style::borders() { intensity.clamp(0.0, MAX_RIM_INTENSITY) } else { 0.0 };
-    palette.on_surface.with_alpha(alpha(SURFACE_EDGE_ALPHA, palette) * k)
+    let k = if crate::style::borders() {
+        intensity.clamp(0.0, MAX_RIM_INTENSITY)
+    } else {
+        0.0
+    };
+    palette
+        .on_surface
+        .with_alpha(alpha(SURFACE_EDGE_ALPHA, palette) * k)
 }
 
 /// The ink of inked outlines (`[style.ink]`), a touch of the accent's hue:
@@ -440,7 +490,11 @@ const INK_CHROMA: f32 = 0.03;
 /// The fill a glass card starts from at its top (a speech bubble's tail
 /// continues it).
 pub fn glass_card_top(palette: &MandaraPalette) -> Color {
-    let (top, _) = if palette.is_dark { SHEEN_DARK } else { SHEEN_LIGHT };
+    let (top, _) = if palette.is_dark {
+        SHEEN_DARK
+    } else {
+        SHEEN_LIGHT
+    };
     palette.surface_container.lighten(top)
 }
 
@@ -454,7 +508,11 @@ pub fn edge_px() -> f32 {
 /// A card's or item's thinner ink outline (none without ink).
 pub fn ink_detail_px() -> f32 {
     let ink = crate::style::ink_outline();
-    if ink > 0.0 { (ink * INK_DETAIL_SHARE).max(1.0) } else { 0.0 }
+    if ink > 0.0 {
+        (ink * INK_DETAIL_SHARE).max(1.0)
+    } else {
+        0.0
+    }
 }
 
 /// Cards and bar items take this share of the surface outline.
@@ -467,7 +525,10 @@ pub fn ink_texture(palette: &MandaraPalette) -> Option<gpui::AnyElement> {
 }
 
 /// The same shared texture from an explicit appearance snapshot.
-pub fn ink_texture_as(texture: mandara_config::desktop::SurfaceTexture, palette: &MandaraPalette) -> Option<gpui::AnyElement> {
+pub fn ink_texture_as(
+    texture: mandara_config::desktop::SurfaceTexture,
+    palette: &MandaraPalette,
+) -> Option<gpui::AnyElement> {
     use gpui::{IntoElement as _, StyledImage as _};
     let hatch = match texture {
         mandara_config::desktop::SurfaceTexture::None => return None,
@@ -475,8 +536,22 @@ pub fn ink_texture_as(texture: mandara_config::desktop::SurfaceTexture, palette:
         mandara_config::desktop::SurfaceTexture::Hatch => true,
     };
     // Dark ink reads weakly on dark glass: a little stronger there.
-    let alpha = if palette.is_dark { INK_TEXTURE_DARK } else { 1.0 };
-    Some(gpui::img(gpui::ImageSource::Render(mandara_core::material::ink_texture(hatch))).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover).opacity(alpha).into_any_element())
+    let alpha = if palette.is_dark {
+        INK_TEXTURE_DARK
+    } else {
+        1.0
+    };
+    Some(
+        gpui::img(gpui::ImageSource::Render(
+            mandara_core::material::ink_texture(hatch),
+        ))
+        .absolute()
+        .inset_0()
+        .size_full()
+        .object_fit(gpui::ObjectFit::Cover)
+        .opacity(alpha)
+        .into_any_element(),
+    )
 }
 
 const INK_TEXTURE_DARK: f32 = 0.9;
@@ -484,7 +559,15 @@ const INK_TEXTURE_DARK: f32 = 0.9;
 /// The hard offset shadow of inked surfaces, `progress` fading it in.
 pub fn ink_shadow(palette: &MandaraPalette, offset: f32, progress: f32) -> Vec<BoxShadow> {
     let d = offset * if crate::bidi::rtl() { -1.0 } else { 1.0 };
-    vec![BoxShadow { color: shadow_ink(palette).with_alpha(progress.clamp(0.0, 1.0)).hsla(), offset: point(px(d), px(offset)), blur_radius: px(0.0), spread_radius: px(0.0), inset: false }]
+    vec![BoxShadow {
+        color: shadow_ink(palette)
+            .with_alpha(progress.clamp(0.0, 1.0))
+            .hsla(),
+        offset: point(px(d), px(offset)),
+        blur_radius: px(0.0),
+        spread_radius: px(0.0),
+        inset: false,
+    }]
 }
 
 /// Lightness of the shadow ink under floating panels.
@@ -524,8 +607,16 @@ pub fn elevation_scaled(palette: &MandaraPalette, progress: f32, strength: f32) 
         return Vec::new();
     }
     let p = progress.clamp(0.0, 1.0);
-    let ink = Color::oklch(SHADOW_INK_L, (palette.surface_base.chroma() * SHADOW_INK_CHROMA.0).min(SHADOW_INK_CHROMA.1), palette.surface_base.hue());
-    let (contact, ambient) = if palette.is_dark { SHADOW_ALPHA_DARK } else { SHADOW_ALPHA_LIGHT };
+    let ink = Color::oklch(
+        SHADOW_INK_L,
+        (palette.surface_base.chroma() * SHADOW_INK_CHROMA.0).min(SHADOW_INK_CHROMA.1),
+        palette.surface_base.hue(),
+    );
+    let (contact, ambient) = if palette.is_dark {
+        SHADOW_ALPHA_DARK
+    } else {
+        SHADOW_ALPHA_LIGHT
+    };
     let (contact, ambient) = ((contact * strength).min(1.0), (ambient * strength).min(1.0));
     vec![
         BoxShadow {
@@ -536,7 +627,9 @@ pub fn elevation_scaled(palette: &MandaraPalette, progress: f32, strength: f32) 
             inset: false,
         },
         BoxShadow {
-            color: ink.with_alpha(ambient * (AMBIENT_BASE + (1.0 - AMBIENT_BASE) * p)).hsla(),
+            color: ink
+                .with_alpha(ambient * (AMBIENT_BASE + (1.0 - AMBIENT_BASE) * p))
+                .hsla(),
             offset: point(px(0.0), px(AMBIENT_DY_PX.0 + AMBIENT_DY_PX.1 * p)),
             blur_radius: px(AMBIENT_BLUR_PX.0 + AMBIENT_BLUR_PX.1 * p),
             spread_radius: px(AMBIENT_SPREAD_PX),
@@ -562,16 +655,31 @@ pub const ANGLE_DIAGONAL_DEG: f32 = 135.0;
 /// and the specular rim.
 pub fn glass_card(palette: &MandaraPalette) -> Div {
     let base = palette.surface_container;
-    let (top, bottom) = if palette.is_dark { SHEEN_DARK } else { SHEEN_LIGHT };
+    let (top, bottom) = if palette.is_dark {
+        SHEEN_DARK
+    } else {
+        SHEEN_LIGHT
+    };
     // Children (art, hover fills, bands) are clipped to the rounded corners.
     // Shaped and lifted in the card designs of Themes → Components.
     use crate::components::surfaces::{CardSurface as _, Fill};
-    div().clipped_card_surface(crate::style::radius(CARD_RADIUS_PX), Fill(base.lighten(top), Some(base.lighten(bottom))), rim(palette), palette)
+    div().clipped_card_surface(
+        crate::style::radius(CARD_RADIUS_PX),
+        Fill(base.lighten(top), Some(base.lighten(bottom))),
+        rim(palette),
+        palette,
+    )
 }
 
 /// A soft coloured glow behind an element (SDF shadow, no hard edge).
 pub fn glow(color: Color, blur: f32, spread: f32, dy: f32) -> BoxShadow {
-    BoxShadow { color: color.hsla(), offset: point(px(0.0), px(dy)), blur_radius: px(blur), spread_radius: px(spread), inset: false }
+    BoxShadow {
+        color: color.hsla(),
+        offset: point(px(0.0), px(dy)),
+        blur_radius: px(blur),
+        spread_radius: px(spread),
+        inset: false,
+    }
 }
 
 /// Small uppercase-ish section label with an optional trailing element.
@@ -581,21 +689,38 @@ pub fn section(label: &'static str, palette: &MandaraPalette, trailing: Option<A
         .items_center()
         .justify_between()
         .h(px(SECTION_H_PX))
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(label))
+        .child(
+            div()
+                .text_size(px(text::LABEL))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.on_surface_variant.hsla())
+                .child(label),
+        )
         .when_some(trailing, |el, t| el.child(t))
 }
 
 /// A tiny pill with an icon and a tabular value (`up 4d 2h`, `Qibla 136°`):
 /// an assist chip in the chip design picked under Themes → Components
 /// (`style.chip_design`).
-pub fn chip(icon_name: &'static str, value: impl Into<SharedString>, tint: Color, palette: &MandaraPalette) -> Div {
+pub fn chip(
+    icon_name: &'static str,
+    value: impl Into<SharedString>,
+    tint: Color,
+    palette: &MandaraPalette,
+) -> Div {
     let design = crate::style::chip_design();
     let classic = design == crate::components::ChipDesign::Classic;
     div()
         .h(px(CHIP_H_PX))
         .px(px(CHIP_PAD_X_PX))
-        .when(classic, |el| el.rounded_full().bg(wash(WASH_SOFT, palette).hsla()))
-        .when(!classic, |el| el.rounded(px(crate::components::chips::chip_radius(design, CHIP_H_PX))).border_1().border_color(crate::components::chips::outline(palette).hsla()))
+        .when(classic, |el| {
+            el.rounded_full().bg(wash(WASH_SOFT, palette).hsla())
+        })
+        .when(!classic, |el| {
+            el.rounded(px(crate::components::chips::chip_radius(design, CHIP_H_PX)))
+                .border_1()
+                .border_color(crate::components::chips::outline(palette).hsla())
+        })
         .row()
         .items_center()
         .gap(px(CHIP_GAP_PX))
@@ -619,12 +744,19 @@ pub struct History {
 
 impl History {
     pub fn new(capacity: usize) -> Self {
-        Self { values: VecDeque::with_capacity(capacity), capacity, last_push: None }
+        Self {
+            values: VecDeque::with_capacity(capacity),
+            capacity,
+            last_push: None,
+        }
     }
 
     /// Appends `v` unless the previous sample is younger than `min_gap`.
     pub fn push_every(&mut self, v: f32, min_gap: Duration, now: Instant) -> bool {
-        if self.last_push.is_some_and(|t| now.duration_since(t) < min_gap) {
+        if self
+            .last_push
+            .is_some_and(|t| now.duration_since(t) < min_gap)
+        {
             return false;
         }
         self.last_push = Some(now);
@@ -656,7 +788,11 @@ impl History {
     }
 
     pub fn mean(&self) -> f32 {
-        if self.values.is_empty() { 0.0 } else { self.values.iter().sum::<f32>() / self.values.len() as f32 }
+        if self.values.is_empty() {
+            0.0
+        } else {
+            self.values.iter().sum::<f32>() / self.values.len() as f32
+        }
     }
 }
 
@@ -673,7 +809,13 @@ const SPARK_AGE_FADE: f32 = 0.6;
 /// paths). Columns are right-aligned so the newest sample sits at the right
 /// edge; older columns fade out, and each column's colour blends from
 /// `from` to `to` with its value in OKLab.
-pub fn sparkline(history: &History, height: f32, from: Color, to: Color, palette: &MandaraPalette) -> Div {
+pub fn sparkline(
+    history: &History,
+    height: f32,
+    from: Color,
+    to: Color,
+    palette: &MandaraPalette,
+) -> Div {
     let cap = history.capacity();
     let len = history.len();
     let inner = height - SPARK_PAD_PX * 2.0;
@@ -681,12 +823,24 @@ pub fn sparkline(history: &History, height: f32, from: Color, to: Color, palette
         // Slots before the first sample stay empty.
         let sample = slot.checked_sub(cap - len).map(|i| history.values[i]);
         let age = 1.0 - slot as f32 / cap.max(1) as f32; // 1 = oldest
-        let col = div().flex_1().min_w(px(1.0)).h_full().flex().flex_col().justify_end();
+        let col = div()
+            .flex_1()
+            .min_w(px(1.0))
+            .h_full()
+            .flex()
+            .flex_col()
+            .justify_end();
         match sample {
             Some(v) => {
                 let h = (v * inner).max(SPARK_COL_MIN_PX);
                 let c = from.mix(to, v).with_alpha(1.0 - age * SPARK_AGE_FADE);
-                col.child(div().w_full().h(px(h)).rounded(px(crate::style::radius(SPARK_COL_RADIUS_PX))).bg(c.hsla()))
+                col.child(
+                    div()
+                        .w_full()
+                        .h(px(h))
+                        .rounded(px(crate::style::radius(SPARK_COL_RADIUS_PX)))
+                        .bg(c.hsla()),
+                )
             }
             None => col,
         }
@@ -707,13 +861,34 @@ pub fn sparkline(history: &History, height: f32, from: Color, to: Color, palette
 /// progress design picked under Themes → Components
 /// (`style.progress_design`).
 pub fn meter(value: f32, height: f32, from: Color, to: Color, palette: &MandaraPalette) -> Div {
-    meter_as(crate::style::progress_design(), value, height, from, to, palette)
+    meter_as(
+        crate::style::progress_design(),
+        value,
+        height,
+        from,
+        to,
+        palette,
+    )
 }
 
 /// [`meter`] in `design`.
-pub fn meter_as(design: crate::components::ProgressDesign, value: f32, height: f32, from: Color, to: Color, palette: &MandaraPalette) -> Div {
+pub fn meter_as(
+    design: crate::components::ProgressDesign,
+    value: f32,
+    height: f32,
+    from: Color,
+    to: Color,
+    palette: &MandaraPalette,
+) -> Div {
     if design != crate::components::ProgressDesign::Classic {
-        return crate::components::progress::bar(value, height, from, to, wash(WASH_TRACK, palette), design);
+        return crate::components::progress::bar(
+            value,
+            height,
+            from,
+            to,
+            wash(WASH_TRACK, palette),
+            design,
+        );
     }
     let v = value.clamp(0.0, 1.0);
     div()
@@ -721,7 +896,14 @@ pub fn meter_as(design: crate::components::ProgressDesign, value: f32, height: f
         .h(px(height))
         .rounded_full()
         .bg(wash(WASH_TRACK, palette).hsla())
-        .child(div().h_full().w(gpui::relative(v)).min_w(px(if v > 0.0 { height } else { 0.0 })).rounded_full().bg(oklab_gradient(ANGLE_RIGHT_DEG, from, to)))
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(v))
+                .min_w(px(if v > 0.0 { height } else { 0.0 }))
+                .rounded_full()
+                .bg(oklab_gradient(ANGLE_RIGHT_DEG, from, to)),
+        )
 }
 
 /// The leading dot of a [`dot_ring`] is this much larger than the others.
@@ -733,7 +915,16 @@ const RING_HEAD_GLOW: (f32, f32) = (0.55, 8.0);
 /// to `frac`, coloured `from → to` along the lit arc; the leading dot is
 /// larger and glows. `inner` is centred inside the ring.
 #[allow(clippy::too_many_arguments)]
-pub fn dot_ring(frac: f32, diameter: f32, count: usize, dot: f32, from: Color, to: Color, track: Color, inner: AnyElement) -> Div {
+pub fn dot_ring(
+    frac: f32,
+    diameter: f32,
+    count: usize,
+    dot: f32,
+    from: Color,
+    to: Color,
+    track: Color,
+    inner: AnyElement,
+) -> Div {
     let frac = frac.clamp(0.0, 1.0);
     // Themes → Components → Progress: the dots are the classic ring; the
     // other designs draw the shared ring as thick as a dot.
@@ -743,8 +934,21 @@ pub fn dot_ring(frac: f32, diameter: f32, count: usize, dot: f32, from: Color, t
             .relative()
             .size(px(diameter))
             .flex_none()
-            .child(crate::icons::ring_as(design, frac, diameter, dot, from, track))
-            .child(div().absolute().top_0().left_0().size_full().flex().flex_col().items_center().justify_center().child(inner));
+            .child(crate::icons::ring_as(
+                design, frac, diameter, dot, from, track,
+            ))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .child(inner),
+            );
     }
     let half = diameter / 2.0;
     let r = half - dot;
@@ -755,7 +959,11 @@ pub fn dot_ring(frac: f32, diameter: f32, count: usize, dot: f32, from: Color, t
         let on = i < lit;
         let is_head = on && i == head;
         let d = if is_head { dot * RING_HEAD_SCALE } else { dot };
-        let c = if on { from.mix(to, i as f32 / count.max(1) as f32) } else { track };
+        let c = if on {
+            from.mix(to, i as f32 / count.max(1) as f32)
+        } else {
+            track
+        };
         let (x, y) = (half + r * a.cos() - d / 2.0, half + r * a.sin() - d / 2.0);
         div()
             .absolute()
@@ -764,14 +972,32 @@ pub fn dot_ring(frac: f32, diameter: f32, count: usize, dot: f32, from: Color, t
             .size(px(d))
             .rounded_full()
             .bg(c.hsla())
-            .when(is_head, |el| el.shadow(vec![glow(c.with_alpha(RING_HEAD_GLOW.0), RING_HEAD_GLOW.1, 1.0, 0.0)]))
+            .when(is_head, |el| {
+                el.shadow(vec![glow(
+                    c.with_alpha(RING_HEAD_GLOW.0),
+                    RING_HEAD_GLOW.1,
+                    1.0,
+                    0.0,
+                )])
+            })
     });
     div()
         .relative()
         .size(px(diameter))
         .flex_none()
         .children(dots)
-        .child(div().absolute().top_0().left_0().size_full().flex().flex_col().items_center().justify_center().child(inner))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .child(inner),
+        )
 }
 
 // ── Shared panel components ──────────────────────────────────────────────
@@ -785,7 +1011,11 @@ pub fn icon_chip(icon_name: &'static str, accent: Color, side: f32) -> Div {
         .size(px(side))
         .flex_none()
         .rounded(px(crate::style::radius(side * ICON_CHIP_RADIUS_FRAC)))
-        .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, accent.with_alpha(ICON_CHIP_FILL.0), partner(accent).with_alpha(ICON_CHIP_FILL.1)))
+        .bg(oklab_gradient(
+            ANGLE_DIAGONAL_DEG,
+            accent.with_alpha(ICON_CHIP_FILL.0),
+            partner(accent).with_alpha(ICON_CHIP_FILL.1),
+        ))
         .flex()
         .items_center()
         .justify_center()
@@ -813,8 +1043,21 @@ pub fn header(
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().truncate().child(title.into()))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(subtitle.into())),
+                .child(
+                    div()
+                        .text_size(px(text::TITLE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .whitespace_nowrap()
+                        .truncate()
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .text_color(palette.on_surface_variant.hsla())
+                        .truncate()
+                        .child(subtitle.into()),
+                ),
         )
         .when_some(trailing, |el, t| el.child(t))
 }
@@ -835,12 +1078,20 @@ pub fn switch(on: bool, palette: &MandaraPalette) -> Div {
 }
 
 /// [`switch`] in `design`.
-pub fn switch_as(design: crate::components::ToggleDesign, on: bool, palette: &MandaraPalette) -> Div {
+pub fn switch_as(
+    design: crate::components::ToggleDesign,
+    on: bool,
+    palette: &MandaraPalette,
+) -> Div {
     if design != crate::components::ToggleDesign::Classic {
         return crate::components::toggles::switch(on, design, palette);
     }
     let accent = readable(palette.primary, palette);
-    let knob = if on { palette.on_primary } else { palette.on_surface_variant.with_alpha(SWITCH_KNOB_OFF_ALPHA) };
+    let knob = if on {
+        palette.on_primary
+    } else {
+        palette.on_surface_variant.with_alpha(SWITCH_KNOB_OFF_ALPHA)
+    };
     div()
         .w(px(SWITCH_W_PX))
         .h(px(SWITCH_H_PX))
@@ -849,14 +1100,27 @@ pub fn switch_as(design: crate::components::ToggleDesign, on: bool, palette: &Ma
         .p(px(SWITCH_PAD_PX))
         // Mirrored in right-to-left languages: "on" puts the knob at the left.
         .row()
-        .when(on, |el| el.justify_end().bg(oklab_gradient(ANGLE_RIGHT_DEG, palette.primary, partner(palette.primary).with_lightness(palette.primary.lightness()))))
+        .when(on, |el| {
+            el.justify_end().bg(oklab_gradient(
+                ANGLE_RIGHT_DEG,
+                palette.primary,
+                partner(palette.primary).with_lightness(palette.primary.lightness()),
+            ))
+        })
         .when(!on, |el| el.bg(wash(WASH_STRONG, palette).hsla()))
         .child(
             div()
                 .size(px(SWITCH_KNOB_PX))
                 .rounded_full()
                 .bg(knob.hsla())
-                .when(on, |el| el.shadow(vec![glow(accent.with_alpha(SWITCH_GLOW.0), SWITCH_GLOW.1, 0.0, 1.0)])),
+                .when(on, |el| {
+                    el.shadow(vec![glow(
+                        accent.with_alpha(SWITCH_GLOW.0),
+                        SWITCH_GLOW.1,
+                        0.0,
+                        1.0,
+                    )])
+                }),
         )
 }
 
@@ -876,13 +1140,19 @@ const SIGNAL_THRESHOLDS: [u8; SIGNAL_BARS - 1] = [20, 45, 70];
 pub fn signal_bars(strength: u8, color: Color, palette: &MandaraPalette) -> Div {
     let lit = 1 + SIGNAL_THRESHOLDS.iter().filter(|t| strength >= **t).count();
     let off = wash(WASH_IDLE_BAR, palette);
-    div().h(px(SIGNAL_ROW_PX)).flex_none().flex().items_end().gap(px(SIGNAL_GAP_PX)).children((0..SIGNAL_BARS).map(move |i| {
-        div()
-            .w(px(SIGNAL_BAR_W_PX))
-            .h(px(SIGNAL_BASE_H_PX + i as f32 * SIGNAL_STEP_PX))
-            .rounded_full()
-            .bg(if i < lit { color.hsla() } else { off.hsla() })
-    }))
+    div()
+        .h(px(SIGNAL_ROW_PX))
+        .flex_none()
+        .flex()
+        .items_end()
+        .gap(px(SIGNAL_GAP_PX))
+        .children((0..SIGNAL_BARS).map(move |i| {
+            div()
+                .w(px(SIGNAL_BAR_W_PX))
+                .h(px(SIGNAL_BASE_H_PX + i as f32 * SIGNAL_STEP_PX))
+                .rounded_full()
+                .bg(if i < lit { color.hsla() } else { off.hsla() })
+        }))
 }
 
 /// A soft tonal pill button (icon + label), in the button design picked
@@ -895,7 +1165,15 @@ pub fn pill_button(
     palette: &MandaraPalette,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<Div> {
-    pill_button_as(crate::style::button_design(), id, icon_name, label, tint, palette, on_click)
+    pill_button_as(
+        crate::style::button_design(),
+        id,
+        icon_name,
+        label,
+        tint,
+        palette,
+        on_click,
+    )
 }
 
 /// [`pill_button`] in `design` (Studio's previews draw every design).
@@ -912,13 +1190,31 @@ pub fn pill_button_as(
     let bg = tint.with_alpha(alpha(TINT_FILL, palette));
     let hover = tint.with_alpha(alpha(TINT_HOVER, palette));
     let id: gpui::ElementId = id.into();
-    let el = div().id(id.clone()).h(px(PILL_H_PX)).px(px(PILL_PAD_X_PX)).flex_none();
+    let el = div()
+        .id(id.clone())
+        .h(px(PILL_H_PX))
+        .px(px(PILL_PAD_X_PX))
+        .flex_none();
     // Themes → Components → Buttons: a designed shape is drawn before the
     // label (it may sit behind it); the classic pill is this one.
     let el = if design == crate::components::ButtonDesign::Classic {
-        el.rounded_full().bg(bg.hsla()).hover(move |s| s.bg(hover.hsla()))
+        el.rounded_full()
+            .bg(bg.hsla())
+            .hover(move |s| s.bg(hover.hsla()))
     } else {
-        crate::components::buttons::dress(el, id, PILL_H_PX, false, crate::components::buttons::Ink { bg: Some(bg), hover, outline: None }, design, Some(palette))
+        crate::components::buttons::dress(
+            el,
+            id,
+            PILL_H_PX,
+            false,
+            crate::components::buttons::Ink {
+                bg: Some(bg),
+                hover,
+                outline: None,
+            },
+            design,
+            Some(palette),
+        )
     };
     el.row()
         .items_center()
@@ -950,25 +1246,48 @@ const EMPTY_ICON_MIN_PX: f32 = 14.0;
 /// fits, otherwise what's left after the title and hint, so the icon stays
 /// centred in its rings and the rings never run into the title.
 fn empty_rings_px(height: f32) -> f32 {
-    let text = EMPTY_GAP_PX * 2.0 + EMPTY_TITLE_GAP_PX + (text::BODY + text::BODY_S) * EMPTY_TEXT_LEADING;
+    let text =
+        EMPTY_GAP_PX * 2.0 + EMPTY_TITLE_GAP_PX + (text::BODY + text::BODY_S) * EMPTY_TEXT_LEADING;
     (height - text).clamp(EMPTY_RINGS_MIN_PX, EMPTY_RINGS_PX)
 }
 
 /// A designed empty state: concentric tinted rings around an icon, a title
 /// and a hint, centred in `height`.
-pub fn empty_state(icon_name: &'static str, title: impl Into<SharedString>, hint: impl Into<SharedString>, height: f32, palette: &MandaraPalette) -> Div {
+pub fn empty_state(
+    icon_name: &'static str,
+    title: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+    height: f32,
+    palette: &MandaraPalette,
+) -> Div {
     let accent = readable(palette.primary, palette);
     let ring = empty_rings_px(height);
     let k = ring / EMPTY_RINGS_PX;
     // `flex_none`: a short panel must not squash the rings' box, or the
     // glyph centres in the squashed box while the rings spill onto the title.
-    let rings = div().relative().flex_none().size(px(ring)).flex().items_center().justify_center().children(
-        EMPTY_RING_D_PX.into_iter().zip(EMPTY_RING_ALPHA).map(move |(d, a)| {
-            let d = d * k;
-            let inset = (ring - d) / 2.0;
-            div().absolute().left(px(inset)).top(px(inset)).size(px(d)).rounded_full().bg(accent.with_alpha(a).hsla())
-        }),
-    );
+    let rings = div()
+        .relative()
+        .flex_none()
+        .size(px(ring))
+        .flex()
+        .items_center()
+        .justify_center()
+        .children(
+            EMPTY_RING_D_PX
+                .into_iter()
+                .zip(EMPTY_RING_ALPHA)
+                .map(move |(d, a)| {
+                    let d = d * k;
+                    let inset = (ring - d) / 2.0;
+                    div()
+                        .absolute()
+                        .left(px(inset))
+                        .top(px(inset))
+                        .size(px(d))
+                        .rounded_full()
+                        .bg(accent.with_alpha(a).hsla())
+                }),
+        );
     div()
         .h(px(height))
         .flex()
@@ -976,9 +1295,28 @@ pub fn empty_state(icon_name: &'static str, title: impl Into<SharedString>, hint
         .items_center()
         .justify_center()
         .gap(px(EMPTY_GAP_PX))
-        .child(rings.child(icon(icon_name, (EMPTY_ICON_PX * k).max(EMPTY_ICON_MIN_PX), accent)))
-        .child(div().flex_none().mt(px(EMPTY_TITLE_GAP_PX)).text_size(px(text::BODY)).line_height(gpui::relative(EMPTY_TEXT_LEADING)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
-        .child(div().flex_none().text_size(px(text::BODY_S)).line_height(gpui::relative(EMPTY_TEXT_LEADING)).text_color(palette.on_surface_variant.hsla()).child(hint.into()))
+        .child(rings.child(icon(
+            icon_name,
+            (EMPTY_ICON_PX * k).max(EMPTY_ICON_MIN_PX),
+            accent,
+        )))
+        .child(
+            div()
+                .flex_none()
+                .mt(px(EMPTY_TITLE_GAP_PX))
+                .text_size(px(text::BODY))
+                .line_height(gpui::relative(EMPTY_TEXT_LEADING))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(text::BODY_S))
+                .line_height(gpui::relative(EMPTY_TEXT_LEADING))
+                .text_color(palette.on_surface_variant.hsla())
+                .child(hint.into()),
+        )
 }
 
 /// A thick slider ([`crate::slider`], the large size): a rounded pill
@@ -997,8 +1335,19 @@ pub fn big_slider<R: crate::slider_model::IntoWrite>(
     palette: &MandaraPalette,
     on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static,
 ) -> gpui::Stateful<Div> {
-    let look = crate::slider::Look { icon: Some(icon_name), muted, ..Default::default() };
-    crate::slider::slider(id.into(), value, crate::slider::Size::Large, look, palette, on_change)
+    let look = crate::slider::Look {
+        icon: Some(icon_name),
+        muted,
+        ..Default::default()
+    };
+    crate::slider::slider(
+        id.into(),
+        value,
+        crate::slider::Size::Large,
+        look,
+        palette,
+        on_change,
+    )
 }
 
 // ── Live audio spectrum ──────────────────────────────────────────────────
@@ -1024,7 +1373,11 @@ pub struct SpectrumTap {
 
 impl SpectrumTap {
     /// Current bands while `want` and sound is playing; `None` otherwise.
-    pub fn bands(this: &Rc<RefCell<SpectrumTap>>, want: bool, cx: &mut App) -> Option<[f32; mandara_services::spectrum::BANDS]> {
+    pub fn bands(
+        this: &Rc<RefCell<SpectrumTap>>,
+        want: bool,
+        cx: &mut App,
+    ) -> Option<[f32; mandara_services::spectrum::BANDS]> {
         let mut s = this.borrow_mut();
         if !want {
             s.tap = None;
@@ -1042,7 +1395,8 @@ impl SpectrumTap {
                 loop {
                     cx.background_executor().timer(SPECTRUM_WATCHDOG).await;
                     let mut s = this.borrow_mut();
-                    if s.tap.is_none() || s.last_render.is_none_or(|t| t.elapsed() > SPECTRUM_IDLE) {
+                    if s.tap.is_none() || s.last_render.is_none_or(|t| t.elapsed() > SPECTRUM_IDLE)
+                    {
                         s.tap = None;
                         s.watchdog = false;
                         break;
@@ -1065,20 +1419,46 @@ const SPECTRUM_ALPHA: (f32, f32) = (0.55, 0.45);
 /// The audio visualizer: one mirrored, rounded bar per band, tinted along
 /// `from → to`. `bands` are live levels `0..=1`; an empty slice draws the
 /// resting baseline (silence / paused / no capture) — never fake motion.
-pub fn spectrum_bars(bands: &[f32], from: Color, to: Color, palette: &MandaraPalette, height: f32, gap: f32) -> Div {
-    let n = if bands.is_empty() { mandara_services::spectrum::BANDS } else { bands.len() };
+pub fn spectrum_bars(
+    bands: &[f32],
+    from: Color,
+    to: Color,
+    palette: &MandaraPalette,
+    height: f32,
+    gap: f32,
+) -> Div {
+    let n = if bands.is_empty() {
+        mandara_services::spectrum::BANDS
+    } else {
+        bands.len()
+    };
     let rest = wash(WASH_IDLE_BAR, palette);
-    div().h(px(height)).w_full().flex().items_center().gap(px(gap)).children((0..n).map(move |i| {
-        let x = i as f32 / (n - 1).max(1) as f32;
-        let (h, c) = match bands.get(i) {
-            Some(v) => {
-                let v = v.clamp(0.0, 1.0).powf(SPECTRUM_GAMMA);
-                ((v * height).max(SPECTRUM_MIN_H_PX), from.mix(to, x).with_alpha(SPECTRUM_ALPHA.0 + SPECTRUM_ALPHA.1 * v))
-            }
-            None => (SPECTRUM_MIN_H_PX, rest),
-        };
-        div().flex_1().min_w(px(SPECTRUM_MIN_W_PX)).h(px(h)).rounded_full().bg(c.hsla())
-    }))
+    div()
+        .h(px(height))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(gap))
+        .children((0..n).map(move |i| {
+            let x = i as f32 / (n - 1).max(1) as f32;
+            let (h, c) = match bands.get(i) {
+                Some(v) => {
+                    let v = v.clamp(0.0, 1.0).powf(SPECTRUM_GAMMA);
+                    (
+                        (v * height).max(SPECTRUM_MIN_H_PX),
+                        from.mix(to, x)
+                            .with_alpha(SPECTRUM_ALPHA.0 + SPECTRUM_ALPHA.1 * v),
+                    )
+                }
+                None => (SPECTRUM_MIN_H_PX, rest),
+            };
+            div()
+                .flex_1()
+                .min_w(px(SPECTRUM_MIN_W_PX))
+                .h(px(h))
+                .rounded_full()
+                .bg(c.hsla())
+        }))
 }
 
 /// Code point of ARABIC-INDIC DIGIT ZERO (٠).
@@ -1086,7 +1466,15 @@ const ARABIC_INDIC_ZERO: u32 = 0x0660;
 
 /// Converts ASCII digits to Arabic-Indic digits (٠١٢٣٤٥٦٧٨٩).
 pub fn arabic_digits(s: &str) -> String {
-    s.chars().map(|c| if c.is_ascii_digit() { char::from_u32(ARABIC_INDIC_ZERO + (c as u32 - '0' as u32)).unwrap_or(c) } else { c }).collect()
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_digit() {
+                char::from_u32(ARABIC_INDIC_ZERO + (c as u32 - '0' as u32)).unwrap_or(c)
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1097,12 +1485,18 @@ mod tests {
     /// full-size rings.
     #[test]
     fn empty_state_rings_fit_short_panels() {
-        let actual_lines: f32 = [text::BODY, text::BODY_S].into_iter().map(|size| f32::from(gpui::phi().to_pixels(px(size).into(), px(size)))).sum();
+        let actual_lines: f32 = [text::BODY, text::BODY_S]
+            .into_iter()
+            .map(|size| f32::from(gpui::phi().to_pixels(px(size).into(), px(size))))
+            .sum();
         let text = EMPTY_GAP_PX * 2.0 + EMPTY_TITLE_GAP_PX + actual_lines;
         assert_eq!(empty_rings_px(400.0), EMPTY_RINGS_PX);
         for h in [96.0_f32, 110.0, 130.0] {
             let ring = empty_rings_px(h);
-            assert!(ring + text <= h + 0.01 && ring <= EMPTY_RINGS_PX, "{h}: {ring}");
+            assert!(
+                ring + text <= h + 0.01 && ring <= EMPTY_RINGS_PX,
+                "{h}: {ring}"
+            );
         }
         assert_eq!(empty_rings_px(10.0), EMPTY_RINGS_MIN_PX);
     }
@@ -1116,7 +1510,11 @@ mod tests {
         assert!(h.push_every(0.2, Duration::from_secs(1), t));
         assert!(!h.push_every(0.9, Duration::from_secs(1), t + Duration::from_millis(500)));
         for (i, v) in [0.4, 0.6, 1.4].into_iter().enumerate() {
-            assert!(h.push_every(v, Duration::from_secs(1), t + Duration::from_secs(i as u64 + 1)));
+            assert!(h.push_every(
+                v,
+                Duration::from_secs(1),
+                t + Duration::from_secs(i as u64 + 1)
+            ));
         }
         assert_eq!(h.iter().collect::<Vec<_>>(), vec![0.4, 0.6, 1.0]);
         assert_eq!(h.peak(), 1.0);
@@ -1152,6 +1550,18 @@ mod tests {
     #[test]
     fn signal_thresholds_match_strength_bands() {
         let lit = |s: u8| 1 + SIGNAL_THRESHOLDS.iter().filter(|t| s >= **t).count();
-        assert_eq!([lit(0), lit(19), lit(20), lit(44), lit(45), lit(69), lit(70), lit(100)], [1, 1, 2, 2, 3, 3, 4, 4]);
+        assert_eq!(
+            [
+                lit(0),
+                lit(19),
+                lit(20),
+                lit(44),
+                lit(45),
+                lit(69),
+                lit(70),
+                lit(100)
+            ],
+            [1, 1, 2, 2, 3, 3, 4, 4]
+        );
     }
 }
