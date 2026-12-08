@@ -79,7 +79,7 @@ const OWNED: &[&str] = &[
     "theme.source",
     "theme.mode",
     "theme.adjustments",
-    "bars.main",
+    "bar",
     "side_bars",
     "typography",
     "style",
@@ -101,18 +101,18 @@ const OWNED: &[&str] = &[
 ];
 /// Bookkeeping inside the owned sections, never part of a Look.
 const BOOKKEEPING: &[&str] = &[
-    "bars.main.style_items",
-    "bars.main.layout_items",
-    "bars.main.yours",
-    "bars.main.preset_kept",
-    "bars.main.monitors",
+    "bar.style_items",
+    "bar.layout_items",
+    "bar.yours",
+    "bar.preset_kept",
+    "bar.monitors",
     "side_bars.monitors",
 ];
 /// Item lists: your own items are taken out of them.
 const ZONES: &[&str] = &[
-    "bars.main.left",
-    "bars.main.center",
-    "bars.main.right",
+    "bar.left",
+    "bar.center",
+    "bar.right",
     "side_bars.left.top",
     "side_bars.left.middle",
     "side_bars.left.bottom",
@@ -152,10 +152,12 @@ impl Delta {
         let mut set = Vec::new();
         looks::leaves(&self.settings, "", &mut set);
         for (path, v) in set {
-            crate::profiles::set_path(&mut t, &path, Some(v));
+            let target = crate::profiles::bar_path(c, &path);
+            crate::profiles::set_path(&mut t, &target, Some(v));
         }
         for path in &self.unset {
-            crate::profiles::set_path(&mut t, path, None);
+            let target = crate::profiles::bar_path(c, path);
+            crate::profiles::set_path(&mut t, &target, None);
         }
         match Value::Table(t).try_into::<ShellConfig>() {
             Ok(next) => *c = next,
@@ -180,7 +182,10 @@ pub fn projection(cfg: &ShellConfig) -> Table {
     };
     let mut out = Table::new();
     for p in OWNED {
-        if let Some(v) = crate::profiles::get_path(&full, p) {
+        // Stored under the portable `bar...` name (see `profiles::bar_path`),
+        // read from whichever bar is primary right now.
+        let target = crate::profiles::bar_path(cfg, p);
+        if let Some(v) = crate::profiles::get_path(&full, &target) {
             crate::profiles::set_path(&mut out, p, Some(v.clone()));
         }
     }

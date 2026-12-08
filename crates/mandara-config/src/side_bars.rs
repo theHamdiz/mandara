@@ -400,20 +400,52 @@ impl ShellConfig {
         self.side_bars.enabled && self.side_bars.side(right).enabled && !bar_here
     }
 
+    /// [`Self::side_bar_on`] on one output: a bar that only shows elsewhere
+    /// does not take the edge on this one.
+    pub fn side_bar_on_output(&self, right: bool, output: &str) -> bool {
+        let edge = if right {
+            BarPosition::Right
+        } else {
+            BarPosition::Left
+        };
+        let bar_here = self.bars.in_order().any(|(id, bar)| {
+            bar.enabled && bar.position == edge && self.bar_on_output_of(id, bar, output)
+        });
+        self.side_bars.enabled && self.side_bars.side(right).enabled && !bar_here
+    }
+
     /// Whether the side bars and the primary top / bottom bar join into one
     /// frame. Another bar on the primary's edge disables joining: their
     /// ends would collide.
     pub fn side_bars_join(&self) -> bool {
+        self.side_bars_join_shape(None)
+    }
+
+    /// [`Self::side_bars_join`] on one output (a bar on another output does
+    /// not break the join here).
+    pub fn side_bars_join_on(&self, output: &str) -> bool {
+        self.side_bars_join_shape(Some(output))
+    }
+
+    fn side_bars_join_shape(&self, output: Option<&str>) -> bool {
         let primary = self.bar();
         let stack = self
             .bars
             .in_order()
-            .filter(|(_, bar)| bar.enabled && bar.position == primary.position)
+            .filter(|(id, bar)| {
+                bar.enabled
+                    && bar.position == primary.position
+                    && output.is_none_or(|o| self.bar_on_output_of(id, bar, o))
+            })
             .count();
+        let side = |right| match output {
+            Some(output) => self.side_bar_on_output(right, output),
+            None => self.side_bar_on(right),
+        };
         self.side_bars.joined
             && !primary.position.is_vertical()
             && stack <= 1
-            && (self.side_bar_on(false) || self.side_bar_on(true))
+            && (side(false) || side(true))
     }
 
     /// The bar style drawn: the edge frame while side bars join it, else
@@ -454,6 +486,35 @@ mod tests {
         assert!(
             !partial.side_bars.left.top.is_empty(),
             "a missing side keeps its shipped plugins"
+        );
+    }
+
+    #[test]
+    fn a_bar_limited_to_another_output_does_not_take_this_edges_side_bar() {
+        use crate::outputs::{ScreenChoice, ScreenSet};
+        let mut cfg = ShellConfig::default();
+        cfg.side_bars.enabled = true;
+        cfg.side_bars.left.enabled = true;
+        let bar = crate::BarConfig {
+            position: BarPosition::Left,
+            displays: ScreenSet {
+                show_on: ScreenChoice::Selected,
+                outputs: vec!["DP-1".into()],
+            },
+            ..Default::default()
+        };
+        cfg.bars.add(bar, None);
+        assert!(
+            !cfg.side_bar_on_output(false, "DP-1"),
+            "the bar owns the left edge on DP-1"
+        );
+        assert!(
+            cfg.side_bar_on_output(false, "DP-2"),
+            "and does not on DP-2"
+        );
+        assert!(
+            !cfg.side_bar_on(false),
+            "the logical check still sees a bar somewhere"
         );
     }
 

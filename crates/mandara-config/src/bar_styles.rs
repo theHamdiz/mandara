@@ -238,9 +238,11 @@ pub const TASKBAR: &str = "taskbar";
 
 /// Whether `id` is on the bar.
 fn on_bar(cfg: &ShellConfig, id: &str) -> bool {
-    [&cfg.bar().left, &cfg.bar().center, &cfg.bar().right]
-        .into_iter()
-        .any(|z| z.iter().any(|x| x == id))
+    cfg.bars.in_order().any(|(_, bar)| {
+        [&bar.left, &bar.center, &bar.right]
+            .into_iter()
+            .any(|z| z.iter().any(|x| x == id))
+    })
 }
 
 /// Whether `id` is on the left rail.
@@ -1021,15 +1023,24 @@ fn give_back_items(cfg: &mut ShellConfig) {
         }
     }
     // An item a Look or preset laid out goes with it: it doesn't keep the
-    // plugin on (yours do).
+    // plugin on (yours do). Every bar is checked, so an item you placed on
+    // another bar keeps its plugin on when this bar's style goes.
+    let yours = |cfg: &ShellConfig, id: &str| {
+        cfg.bars
+            .in_order()
+            .any(|(_, bar)| bar.yours.iter().any(|y| y == id))
+    };
+    let in_a_layout = |cfg: &ShellConfig, id: &str| {
+        cfg.bars.in_order().any(|(_, bar)| {
+            bar.layout_items
+                .as_ref()
+                .is_some_and(|l| l.iter().any(|p| p.id == id))
+        })
+    };
     let kept = |cfg: &ShellConfig, id: &str| {
         placed(cfg, id)
-            && (cfg.bar().yours.iter().any(|y| y == id)
-                || !cfg
-                    .bar()
-                    .layout_items
-                    .as_ref()
-                    .is_some_and(|l| l.iter().any(|p| p.id == id))
+            && (yours(cfg, id)
+                || !in_a_layout(cfg, id)
                 || cfg
                     .desktop
                     .widgets
@@ -1089,7 +1100,14 @@ pub fn clear(cfg: &mut ShellConfig) {
     if style.look().mono {
         cfg.typography.bar_font = crate::TypographyConfig::default().bar_font;
     }
-    if style.rail_look().is_some() {
+    // The rail is global (`side_bars`), so a style that clears its own rail
+    // resets it only when no other bar still claims one. Clearing a copied
+    // bar's style therefore never takes the original bar's rail away.
+    let other_rail = cfg
+        .bars
+        .in_order()
+        .any(|(_, bar)| bar.style.is_some_and(|s| s.rail_look().is_some()));
+    if style.rail_look().is_some() && !other_rail {
         let d = crate::side_bars::SideBarsConfig::default();
         let sb = &mut cfg.side_bars;
         sb.enabled = d.enabled;

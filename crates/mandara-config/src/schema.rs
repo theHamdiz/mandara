@@ -265,10 +265,25 @@ impl ShellConfig {
     }
 
     /// The list a slot points into (a sidebar slot names its tab; a tab
-    /// that no longer exists falls back to the last one).
+    /// that no longer exists falls back to the last one). A bar slot names
+    /// its bar; a bar that no longer exists falls back to the primary.
     fn slot_list_mut(&mut self, slot: &LayoutSlot) -> &mut Vec<String> {
         if slot.lane != LayoutLane::Sidebar {
-            return self.layout_lane_mut(slot.lane);
+            let bar = if slot.bar.is_empty() || !self.bars.bars.contains_key(&slot.bar) {
+                self.bar_mut()
+            } else {
+                let id = slot.bar.clone();
+                self.bars
+                    .bars
+                    .get_mut(&id)
+                    .unwrap_or_else(|| unreachable!("checked above"))
+            };
+            return match slot.lane {
+                LayoutLane::BarLeft => &mut bar.left,
+                LayoutLane::BarCenter => &mut bar.center,
+                LayoutLane::BarRight => &mut bar.right,
+                LayoutLane::Sidebar => unreachable!("checked above"),
+            };
         }
         if self.sidebar.tabs.is_empty() {
             self.sidebar.normalize_tabs();
@@ -277,37 +292,49 @@ impl ShellConfig {
         &mut self.sidebar.tabs[tab].cards
     }
 
-    /// Every place `id` sits in the bar and sidebar layouts (every sidebar
-    /// tab that shows it).
+    /// Every place `id` sits in every bar's layout and the sidebar's tabs
+    /// (every sidebar tab that shows it).
     pub fn plugin_places(&self, id: &str) -> Vec<LayoutSlot> {
-        let bar = LayoutLane::ALL
-            .iter()
-            .filter(|&&lane| lane != LayoutLane::Sidebar)
-            .filter_map(|&lane| {
-                self.layout_lane(lane)
-                    .iter()
-                    .position(|p| p == id)
-                    .map(|index| LayoutSlot::new(lane, index))
-            });
-        let tabs = self.sidebar.tabs.iter().enumerate().filter_map(|(tab, t)| {
-            t.cards
-                .iter()
-                .position(|p| p == id)
-                .map(|index| LayoutSlot {
+        let mut places = Vec::new();
+        for (bar_id, bar) in self.bars.in_order() {
+            for lane in [
+                LayoutLane::BarLeft,
+                LayoutLane::BarCenter,
+                LayoutLane::BarRight,
+            ] {
+                let list = match lane {
+                    LayoutLane::BarLeft => &bar.left,
+                    LayoutLane::BarCenter => &bar.center,
+                    LayoutLane::BarRight => &bar.right,
+                    LayoutLane::Sidebar => continue,
+                };
+                if let Some(index) = list.iter().position(|p| p == id) {
+                    places.push(LayoutSlot {
+                        bar: bar_id.to_string(),
+                        ..LayoutSlot::new(lane, index)
+                    });
+                }
+            }
+        }
+        for (tab, t) in self.sidebar.tabs.iter().enumerate() {
+            if let Some(index) = t.cards.iter().position(|p| p == id) {
+                places.push(LayoutSlot {
                     tab,
                     ..LayoutSlot::new(LayoutLane::Sidebar, index)
-                })
-        });
-        bar.chain(tabs).collect()
+                });
+            }
+        }
+        places
     }
 
-    /// Takes `id` out of every layout list, returning where it was.
+    /// Takes `id` out of every layout list (every bar, every sidebar tab),
+    /// returning where it was.
     pub fn take_plugin_places(&mut self, id: &str) -> Vec<LayoutSlot> {
         let places = self.plugin_places(id);
-        for lane in LayoutLane::ALL {
-            if lane != LayoutLane::Sidebar {
-                self.layout_lane_mut(lane).retain(|p| p != id);
-            }
+        for bar in self.bars.bars.values_mut() {
+            bar.left.retain(|p| p != id);
+            bar.center.retain(|p| p != id);
+            bar.right.retain(|p| p != id);
         }
         for tab in &mut self.sidebar.tabs {
             tab.cards.retain(|p| p != id);
@@ -1122,10 +1149,15 @@ impl LayoutLane {
 }
 
 /// One position of a plugin in a layout list.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LayoutSlot {
     pub lane: LayoutLane,
     pub index: usize,
+    /// The bar a bar lane sits on (empty: the primary bar, as slots saved
+    /// before multiple bars did). Restoring puts the plugin back on the bar
+    /// it came from, unless that bar no longer exists.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bar: String,
     /// The sidebar tab (index into `sidebar.tabs`) of a sidebar slot.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub tab: usize,
@@ -1144,6 +1176,7 @@ impl LayoutSlot {
         Self {
             lane,
             index,
+            bar: String::new(),
             tab: 0,
         }
     }
@@ -2639,6 +2672,41 @@ mod plugin_layout_tests {
         let back: PluginsConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert_eq!(back, c);
         assert!(back.is_removed("weather"));
+    }
+
+    #[test]
+    fn places_come_back_on_the_bar_they_were_taken_from() {
+        let mut c = ShellConfig::default();
+        let extra = c.bars.next_id();
+        c.bars.add(crate::BarConfig::default(), None);
+        c.bars
+            .get_mut(&extra)
+            .expect("the extra bar exists")
+            .right
+            .push("weather".into());
+        let places = c.take_plugin_places("weather");
+        assert!(
+            places.iter().any(|p| p.bar == extra),
+            "the extra bar is remembered: {places:?}"
+        );
+        c.put_plugin_places("weather", &places);
+        assert!(
+            c.bars
+                .get(&extra)
+                .is_some_and(|b| b.right.iter().any(|p| p == "weather")),
+            "it comes back where it was"
+        );
+        // When that bar is gone, the place falls back to the primary.
+        let places = c.take_plugin_places("weather");
+        c.bars.remove(&extra);
+        c.put_plugin_places("weather", &places);
+        assert!(
+            c.bars
+                .bars
+                .values()
+                .any(|b| b.right.iter().any(|p| p == "weather")),
+            "nothing is dropped"
+        );
     }
 
     #[test]

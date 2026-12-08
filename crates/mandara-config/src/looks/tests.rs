@@ -599,7 +599,7 @@ fn restoring_keeps_what_you_added_during_a_look() {
         mine.desktop.widgets.items.len() + 1,
         "the widget you added is kept"
     );
-    assert!(shown_items(&back).contains(&"color-picker".to_string()));
+    assert!(shown_items(&back).iter().any(|i| i == "color-picker"));
     assert_eq!(
         back.dock.magnification, mine.dock.magnification,
         "the look's dock settings go back"

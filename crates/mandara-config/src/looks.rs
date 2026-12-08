@@ -63,7 +63,9 @@ pub const BEFORE_PROFILE: &str = "Before looks";
 /// Every config path a look may change (and its snapshot restores).
 pub const SNAPSHOT_PATHS: &[&str] = &[
     "theme",
-    "bars.main",
+    // The portable name of the primary bar (`profiles::bar_path` resolves it
+    // to `bars.<primary>`), so restoring follows the bar that is primary.
+    "bar",
     // The rail an Expressive bar style set up: a look clears the style and
     // these with it (exactly what `bar_styles::clear` resets).
     "side_bars.enabled",
@@ -716,7 +718,7 @@ const EXTRA_PATHS: &[&str] = &[
     "motion",
     "launcher.look",
     "notifications.position",
-    "bars.main.auto_hide.mode",
+    "bar.auto_hide.mode",
     "hot_corners",
     "style.ink",
 ];
@@ -873,10 +875,12 @@ impl LookDef {
         let after = crate::profiles::to_table(c).unwrap_or_default();
         let mut undo = Vec::new();
         for path in EXTRA_PATHS {
+            // `bar...` names the primary bar, wherever it sits in the order.
+            let target = crate::profiles::bar_path(c, path);
             let mut now = Vec::new();
-            match crate::profiles::get_path(&after, path) {
-                Some(Value::Table(t)) => leaves(t, path, &mut now),
-                Some(v) => now.push((path.to_string(), v.clone())),
+            match crate::profiles::get_path(&after, &target) {
+                Some(Value::Table(t)) => leaves(t, &target, &mut now),
+                Some(v) => now.push((target.clone(), v.clone())),
                 None => {}
             }
             for (p, set) in now {
@@ -1007,7 +1011,7 @@ impl LookDef {
             }
         }
         if self.dock == LookDock::Off
-            && !wants.contains(&DOCK_ID.to_string())
+            && !wants.iter().any(|i| i == DOCK_ID)
             && !c.plugins.disabled.iter().any(|d| d == DOCK_ID)
             && c.plugins.enabled.iter().any(|e| e == DOCK_ID)
         {

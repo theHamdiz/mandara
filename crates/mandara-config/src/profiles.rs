@@ -58,12 +58,26 @@ impl ProfileScope {
 /// Older profiles carry the single `bar` table. It now lives at
 /// `bars.<primary>`; reading an old profile and writing a new one both go
 /// through this translation.
-fn bar_path(cfg: &ShellConfig, path: &str) -> String {
+pub(crate) fn bar_path(cfg: &ShellConfig, path: &str) -> String {
     let id = cfg.bars.primary_id().unwrap_or(crate::bars::PRIMARY_ID);
     if path == "bar" {
         format!("bars.{id}")
     } else if let Some(rest) = path.strip_prefix("bar.") {
         format!("bars.{id}.{rest}")
+    } else {
+        path.to_string()
+    }
+}
+
+/// The inverse of [`bar_path`]: the primary bar's own paths are stored as
+/// `bar` (the portable name older profiles and Looks used), so a snapshot
+/// follows the primary bar when another bar takes its place.
+fn portable_bar_path(cfg: &ShellConfig, path: &str) -> String {
+    let id = cfg.bars.primary_id().unwrap_or(crate::bars::PRIMARY_ID);
+    if path == format!("bars.{id}") {
+        "bar".to_string()
+    } else if let Some(rest) = path.strip_prefix(&format!("bars.{id}.")) {
+        format!("bar.{rest}")
     } else {
         path.to_string()
     }
@@ -170,13 +184,17 @@ pub fn snapshot(
         let mut sub = Table::new();
         for p in &paths {
             let target = bar_path(cfg, p);
-            set_path(&mut sub, &target, get_path(&full, &target).cloned());
+            let portable = portable_bar_path(cfg, &target);
+            set_path(&mut sub, &portable, get_path(&full, &target).cloned());
         }
         sub
     };
-    // Old names (`bar`) are stored under the new path so applying (and the
-    // `paths` shown by Studio) never depends on a removed table.
-    let stored: Vec<String> = paths.iter().map(|p| bar_path(cfg, p)).collect();
+    // Old names (`bar`) are stored under the portable path, so a profile
+    // follows the primary bar when another bar takes its place.
+    let stored: Vec<String> = paths
+        .iter()
+        .map(|p| portable_bar_path(cfg, &bar_path(cfg, p)))
+        .collect();
     Ok(Profile {
         name: name.trim().to_string(),
         description: description.trim().to_string(),
@@ -201,8 +219,9 @@ pub fn snapshot_paths(
     let mut stored = Vec::with_capacity(paths.len());
     for p in paths {
         let target = bar_path(cfg, p);
-        set_path(&mut sub, &target, get_path(&full, &target).cloned());
-        stored.push(target);
+        let portable = portable_bar_path(cfg, &target);
+        set_path(&mut sub, &portable, get_path(&full, &target).cloned());
+        stored.push(portable);
     }
     Ok(Profile {
         name: name.trim().to_string(),
@@ -1007,7 +1026,7 @@ mod tests {
         assert_eq!(reset.bar(), ShellConfig::default().bar());
         assert!(!reset.general.clock_24h, "other sections stay");
         assert!(reset_section(&tweaked(), "nope").is_err());
-        assert!(sections().contains(&"compositor".to_string()));
+        assert!(sections().iter().any(|i| i == "compositor"));
     }
 
     #[test]

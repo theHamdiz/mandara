@@ -236,7 +236,7 @@ fn side_bar_commands(r: &mut PluginRegistry) {
                 None => bar_styles::clear_side(c, right),
             });
             let cfg = config(cx).read(cx).snapshot();
-            let items = cfg.side_bars.items(right, &cfg.bar());
+            let items = cfg.side_bars.items(right, cfg.bar());
             Ok(json!({ "side": if right { "right" } else { "left" }, "style": cfg.side_bars.side(right).style, "chips": items.chips, "item_shape": items.item_shape, "icon_shape": items.icon_shape, "icon_fill": items.icon_fill, "chip_size": items.chip_size }))
         })
         .arg(side())
@@ -892,13 +892,12 @@ pub fn register(r: &mut PluginRegistry) {
                 }
                 let id = cfg.bars.next_id();
                 let count = cfg.bars.bars.len();
-                let mut bar = mandara_config::BarConfig::default();
-                bar.name = a
+                let name = a
                     .get(0)
                     .filter(|n| !n.trim().is_empty())
                     .map(str::to_string)
                     .unwrap_or_else(|| format!("Bar {}", count + 1));
-                bar.position = [
+                let position = [
                     mandara_config::BarPosition::Top,
                     mandara_config::BarPosition::Bottom,
                     mandara_config::BarPosition::Left,
@@ -907,6 +906,11 @@ pub fn register(r: &mut PluginRegistry) {
                 .into_iter()
                 .find(|edge| !cfg.bars.in_order().any(|(_, b)| b.position == *edge))
                 .unwrap_or(mandara_config::BarPosition::Top);
+                let bar = mandara_config::BarConfig {
+                    name,
+                    position,
+                    ..Default::default()
+                };
                 update_config(cx, move |c| {
                     c.bars.add(bar, None);
                 });
@@ -1593,8 +1597,11 @@ pub fn register(r: &mut PluginRegistry) {
                 "Replace the live configuration with a full JSON document (used by Studio)",
             ),
             |a, cx| {
-                let next: mandara_config::ShellConfig =
+                let mut next: mandara_config::ShellConfig =
                     serde_json::from_str(&a.rest(0)).map_err(|e| format!("invalid config: {e}"))?;
+                // A payload still carrying the old `[bar]` table applies to
+                // the primary bar instead of being accepted and dropped.
+                next.migrate_legacy();
                 next.integrations
                     .app_themes
                     .validate()

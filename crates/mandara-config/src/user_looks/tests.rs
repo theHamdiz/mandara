@@ -71,6 +71,35 @@ fn a_change_makes_a_child_that_reproduces_it() {
 
 /// The child keeps only what you changed: a parent improved later passes
 /// its other settings on.
+/// A Look's bar changes are stored under the portable `bar` name and apply
+/// to whichever bar is primary, not to a bar that happens to be `main`.
+#[test]
+fn a_looks_bar_changes_follow_the_primary_bar() {
+    let mut c = corniche().apply(&ShellConfig::default(), LookOptions::default());
+    let extra = c.bars.next_id();
+    c.bars.add(crate::BarConfig::default(), None);
+    c.bars.make_primary(&extra);
+    c.bar_mut().height = 44.0;
+    let Customized::Changed { parent, delta } = customized(&c, None) else {
+        panic!("customized")
+    };
+    assert!(
+        crate::profiles::get_path(&delta.settings, "bar").is_some()
+            || delta.unset.iter().any(|p| p.starts_with("bar.")),
+        "the primary is named portably: {:?}",
+        delta.settings
+    );
+    let child = UserLook::child(parent, delta, &[], "2026-11-11");
+    let applied = child
+        .apply(&c, LookOptions::default())
+        .expect("the look applies");
+    assert_eq!(
+        applied.bars.get(&extra).map(|b| b.height),
+        Some(44.0),
+        "the change lands on the bar that is primary now"
+    );
+}
+
 #[test]
 fn a_child_inherits_what_it_did_not_change() {
     let mut c = corniche().apply(&ShellConfig::default(), LookOptions::default());
