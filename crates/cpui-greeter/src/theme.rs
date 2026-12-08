@@ -40,13 +40,49 @@ pub fn theme(palette: &MandaraPalette) -> Theme {
     }
 }
 
+fn with_roundness(mut theme: Theme, roundness: f32) -> Theme {
+    let roundness = if roundness.is_finite() { roundness.clamp(0.0, 1.0) } else { 1.0 };
+    theme.radius_sm = theme.control_height_sm * roundness / 2.0;
+    theme.radius = theme.control_height * roundness / 2.0;
+    theme.radius_lg = theme.control_height_lg * roundness / 2.0;
+    theme
+}
+
+/// CPUI native fields share a static surface and border token.  Carry the
+/// glass treatment through those tokens without making opaque field designs
+/// unexpectedly translucent.
+fn with_glass_controls(mut theme: Theme, config: &crate::config::GreeterConfig) -> Theme {
+    if config.password.style != crate::config::FieldStyle::Glass {
+        return theme;
+    }
+
+    let glass = if config.theme.glass.is_finite() { config.theme.glass.clamp(0.0, 1.0) } else { 0.18 };
+    let rim = if config.theme.rim.is_finite() { config.theme.rim.clamp(0.0, 1.0) } else { 0.6 };
+    theme.surface.a = glass;
+    theme.border.a = 0.42 * rim;
+    theme.border_strong.a = 0.6 * rim;
+    theme
+}
+
 /// Resolves the same catalog palette and optional accent override as the
 /// GPUI greeter, then maps its semantic roles to CPUI.
 pub fn theme_for_config(config: &crate::config::GreeterConfig) -> Theme {
+    theme_for_config_seed(config, None)
+}
+
+/// Resolves a one-time Material palette from the selected wallpaper when the
+/// shared config asks for it.  A missing or disabled seed keeps the catalog
+/// palette, so an unavailable image never changes login-screen contrast.
+pub fn theme_for_config_seed(config: &crate::config::GreeterConfig, seed: Option<mandara_theme::Color>) -> Theme {
     let dark = !config.draws_light();
-    let mut palette = mandara_theme::catalog::find(&config.theme.preset)
-        .or_else(|| mandara_theme::catalog::find(mandara_theme::DEFAULT_THEME))
-        .map(|entry| entry.palette(dark))
+    let mut palette = seed
+        .filter(|_| config.theme.from_wallpaper)
+        .map(|seed| mandara_theme::material::palette_from_seed(seed, mandara_theme::SchemeVariant::TonalSpot, dark))
+        .or_else(|| {
+            mandara_theme::catalog::find(&config.theme.preset)
+                .or_else(|| mandara_theme::catalog::find(mandara_theme::DEFAULT_THEME))
+                .map(|entry| entry.palette(dark))
+        })
         .unwrap_or_else(|| default_palette(dark));
     if let Ok(accent) = mandara_theme::Color::from_hex(config.theme.accent.trim()) {
         palette.primary = accent;
@@ -54,7 +90,7 @@ pub fn theme_for_config(config: &crate::config::GreeterConfig) -> Theme {
         palette.accent_gradient_start = accent;
         palette.accent_gradient_end = accent.rotate_hue(25.0).scale_chroma(1.15);
     }
-    theme(&palette)
+    with_roundness(with_glass_controls(theme(&palette), config), config.theme.roundness)
 }
 
 pub fn themes() -> (Theme, Theme) {
@@ -82,5 +118,56 @@ mod tests {
         let resolved = theme_for_config(&config);
         assert!(resolved.is_dark());
         assert_eq!(resolved.accent, Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 });
+    }
+
+    #[test]
+    fn configured_roundness_controls_native_corner_radii() {
+        let mut config = crate::config::GreeterConfig::default();
+        config.theme.roundness = 0.0;
+        let square = theme_for_config(&config);
+        assert_eq!((square.radius_sm, square.radius, square.radius_lg), (0.0, 0.0, 0.0));
+
+        config.theme.roundness = 1.0;
+        let pill = theme_for_config(&config);
+        assert_eq!(pill.radius_sm, pill.control_height_sm / 2.0);
+        assert_eq!(pill.radius, pill.control_height / 2.0);
+        assert_eq!(pill.radius_lg, pill.control_height_lg / 2.0);
+
+        config.theme.roundness = f32::NAN;
+        assert_eq!(theme_for_config(&config).radius, pill.radius);
+    }
+
+    #[test]
+    fn configured_glass_tokens_only_affect_glass_controls() {
+        let mut config = crate::config::GreeterConfig::default();
+        config.theme.glass = 0.26;
+        config.theme.rim = 0.5;
+
+        let glass = theme_for_config(&config);
+        assert_eq!(glass.surface.a, 0.26);
+        assert_eq!(glass.border.a, 0.21);
+        assert_eq!(glass.border_strong.a, 0.3);
+
+        config.password.style = crate::config::FieldStyle::Solid;
+        let solid = theme_for_config(&config);
+        assert_eq!(solid.surface.a, 1.0);
+        assert_eq!(solid.border.a, 1.0);
+    }
+
+    #[test]
+    fn wallpaper_seed_replaces_the_catalog_palette_only_when_enabled() {
+        let mut config = crate::config::GreeterConfig::default();
+        let seed = mandara_theme::Color::from_rgba8(220, 42, 85, 255);
+
+        let catalog = theme_for_config(&config);
+        assert_eq!(theme_for_config_seed(&config, Some(seed)), catalog);
+
+        config.theme.from_wallpaper = true;
+        let dynamic = theme_for_config_seed(&config, Some(seed));
+        assert_ne!(dynamic.accent, catalog.accent);
+        assert_eq!(theme_for_config_seed(&config, None), catalog);
+
+        config.theme.accent = "#00ff00".into();
+        assert_eq!(theme_for_config_seed(&config, Some(seed)).accent, Color { r: 0.0, g: 1.0, b: 0.0, a: 1.0 });
     }
 }

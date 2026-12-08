@@ -544,6 +544,19 @@ mod tests {
     }
 
     #[test]
+    fn blank_and_whitespace_passwords_are_forwarded_verbatim() {
+        for password in ["", "    "] {
+            let (mut c, seen) = script(vec![msg(AuthMessageType::Secret, "Password:"), Response::Success]);
+
+            assert_eq!(c.begin("alice", Some(password.into())).0, Step::Authenticated);
+            assert_eq!(
+                seen.lock().unwrap()[1],
+                Request::PostAuthMessageResponse { response: Some(password.into()) }
+            );
+        }
+    }
+
+    #[test]
     fn multi_step_pam_with_info_and_otp() {
         let (mut c, seen) = script(vec![
             msg(AuthMessageType::Info, "Welcome back"),

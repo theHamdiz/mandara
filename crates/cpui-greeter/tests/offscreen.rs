@@ -18,6 +18,38 @@ fn greeter_renders_at_both_laptop_sizes() {
 }
 
 #[test]
+fn password_field_stays_reachable_at_720p() {
+    let (light, _) = theme::themes();
+    let mut target = Offscreen::new(1280.0, 720.0, 1.0).expect("offscreen target");
+    let mut ctx = Context::new(light);
+    let mut app = GreeterApp::default();
+
+    ctx.frame(&mut target, &mut app);
+
+    let accessibility = ctx.accessibility();
+    let (_, password) = accessibility
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == Role::PasswordInput)
+        .expect("password field is exposed to CPUI accessibility");
+    let bounds = password.bounds().expect("password field has bounds");
+    assert!(bounds.y0 >= 0.0, "password field must not start above the output");
+    assert!(bounds.y1 <= 720.0, "password field must remain fully visible at 720p");
+
+    let selectors = accessibility
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.role() == Role::ComboBox)
+        .map(|(_, node)| node.bounds().expect("selector has bounds"))
+        .collect::<Vec<_>>();
+    assert!(selectors.len() >= 2, "user and session selectors must be exposed");
+    assert!(
+        selectors.iter().all(|bounds| bounds.y0 >= 0.0 && bounds.y1 <= 720.0),
+        "all selectors must remain fully visible at 720p"
+    );
+}
+
+#[test]
 fn password_field_accepts_and_submits_text_without_losing_the_frame() {
     let (light, _) = theme::themes();
     let mut target = Offscreen::new(1366.0, 768.0, 1.0).expect("offscreen target");

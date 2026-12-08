@@ -74,6 +74,13 @@ fn resolve_handoff_exe(reported: Option<&str>, file_ok: bool) -> String {
 /// delimiter directly after `handoff` is removed: later `--` belong to the
 /// session command (e.g. `Hyprland -- --config …`) and must survive.
 /// The older `cpui-greeter handoff -- <session…>` form still works.
+pub fn is_handoff_argv(argv: &[String]) -> bool {
+    matches!(
+        (argv.get(1).map(String::as_str), argv.get(2).map(String::as_str)),
+        (Some("greeter"), Some("handoff")) | (Some("handoff"), _)
+    )
+}
+
 pub fn session_from_argv(argv: &[String]) -> Option<Vec<String>> {
     let session = match argv.get(1).map(String::as_str) {
         Some("greeter") if argv.get(2).map(String::as_str) == Some("handoff") => &argv[3..],
@@ -84,7 +91,7 @@ pub fn session_from_argv(argv: &[String]) -> Option<Vec<String>> {
         Some((first, rest)) if first == "--" => rest,
         _ => session,
     };
-    if session.first().is_some_and(String::is_empty) {
+    if session.first().is_none_or(String::is_empty) {
         return None;
     }
     Some(session.to_vec())
@@ -198,6 +205,13 @@ mod tests {
         assert_eq!(session_from_argv(&["cpui-greeter".into()]), None);
         assert_eq!(session_from_argv(&[]), None);
         assert_eq!(session_from_argv(&["cpui-greeter".into(), "greeter".into(), "handoff".into(), "--".into(), "".into()]), None);
+    }
+
+    #[test]
+    fn handoff_argv_is_recognized_even_when_its_session_is_invalid() {
+        assert!(is_handoff_argv(&["cpui-greeter".into(), "greeter".into(), "handoff".into(), "--".into()]));
+        assert!(is_handoff_argv(&["cpui-greeter".into(), "handoff".into()]));
+        assert!(!is_handoff_argv(&["cpui-greeter".into(), "greeter".into()]));
     }
 
     #[test]
