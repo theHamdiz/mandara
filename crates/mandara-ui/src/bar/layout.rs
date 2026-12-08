@@ -780,6 +780,28 @@ pub fn start_rect(
     }
 }
 
+/// [`start_rect`] for a bar that may sit past `stack_origin` in a multi-bar
+/// stack. Attached Morph starts at [`Metrics::bar_far_edge`], so the origin
+/// must move with the bar; Slide / None already open from the displaced
+/// `expanded` rect and leave `stack_origin` unused.
+pub fn start_rect_stacked(
+    m: &Metrics,
+    animation: mandara_config::surfaces::PanelAnimation,
+    pill: Bounds<Pixels>,
+    expanded: Bounds<Pixels>,
+    stack_origin: f32,
+) -> Bounds<Pixels> {
+    use mandara_config::surfaces::PanelAnimation;
+    let collapsed = start_rect(m, animation, pill, expanded);
+    match animation {
+        PanelAnimation::Morph if m.attached() && stack_origin != 0.0 => Bounds {
+            origin: point(collapsed.origin.x, collapsed.origin.y + px(stack_origin)),
+            size: collapsed.size,
+        },
+        _ => collapsed,
+    }
+}
+
 /// Expanded dashboard rect, clamped inside the surface: centered on the
 /// originating chip, the screen, or pushed to the chip's screen edge
 /// ([`PanelAnchor`]); at most `panel_max_height` of `free_h`. Attached
@@ -1879,6 +1901,38 @@ mod tests {
         );
         assert_eq!(morph_progress(wide, slide, wide), 1.0);
         assert_eq!(start_rect(&m, PanelAnimation::None, chip, wide), wide);
+    }
+
+    #[test]
+    fn attached_morph_origin_follows_stack_offset() {
+        use mandara_config::surfaces::PanelAnimation;
+        let attached = edge();
+        let chip = rect(100.0, 4.0, 60.0, 22.0);
+        let expanded = rect(80.0, 80.0, 400.0, 300.0);
+        let stack = 40.0;
+        let morph = start_rect_stacked(&attached, PanelAnimation::Morph, chip, expanded, stack);
+        assert!(
+            (y_of(&morph) - (attached.bar_far_edge() + stack)).abs() < 0.01,
+            "Morph pours from the stacked bar's far edge: y={} far={} stack={stack}",
+            y_of(&morph),
+            attached.bar_far_edge()
+        );
+        let slide = start_rect_stacked(&attached, PanelAnimation::Slide, chip, expanded, stack);
+        assert_eq!(
+            slide,
+            start_rect(&attached, PanelAnimation::Slide, chip, expanded),
+            "Slide keeps the displaced expanded origin"
+        );
+        let none = start_rect_stacked(&attached, PanelAnimation::None, chip, expanded, stack);
+        assert_eq!(none, expanded);
+        let floating = m(BarLayout::FloatingPills);
+        let float_morph =
+            start_rect_stacked(&floating, PanelAnimation::Morph, chip, expanded, stack);
+        assert_eq!(
+            float_morph,
+            start_rect(&floating, PanelAnimation::Morph, chip, expanded),
+            "floating Morph already sits on the chip; no stack shift"
+        );
     }
 
     /// Issue #62: a drop-down never ends up under an open sidebar.

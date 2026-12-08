@@ -571,7 +571,11 @@ pub fn beacon_with(
     let bottom_free = bottom_d + dock.unwrap_or(0.0) + SCREEN_MARGIN;
     let modes_w = modes as f32 * (BEACON_BAR_H + BEACON_GAP);
     let room = (sw - side_l - side_r - SCREEN_MARGIN * 2.0).max(0.0);
-    let bar_w = width.min(room - modes_w).max(BEACON_MIN_BAR_W.min(room));
+    // Modes keep their fixed width; the search bar takes whatever room is
+    // left. A 240 px floor applies only when that leftover can hold it —
+    // otherwise a stacked side bar would push the card past the output.
+    let for_bar = (room - modes_w).max(0.0);
+    let bar_w = width.min(for_bar).max(BEACON_MIN_BAR_W.min(for_bar));
     let total = bar_w + modes_w;
     let x0 = side_l + (sw - side_l - side_r - total) / 2.0;
     let y = (sh * top).max(top_free).min((sh - bottom_free - BEACON_BAR_H).max(top_free));
@@ -981,6 +985,43 @@ mod tests {
         assert!(
             stacked.bar.y >= 120.0 + SCREEN_MARGIN - 0.01,
             "beacon clears a 120 px top stack: {stacked:?}"
+        );
+    }
+
+    #[test]
+    fn beacon_shrinks_below_min_when_side_depths_leave_little_room() {
+        let m = Metrics::default_for(BarLayout::FloatingPills, BarPosition::Top);
+        // Four 64 px left bars on a 700 px output leave room=396 after
+        // margins; four mode buttons still need 264 px of that.
+        let side = (4.0 * 64.0, 0.0);
+        let p = beacon_with(
+            &m,
+            true,
+            None,
+            (700.0, 900.0),
+            680.0,
+            0.24,
+            640.0,
+            4,
+            false,
+            (0.0, 0.0),
+            side,
+        );
+        let modes_w = 4.0 * (BEACON_BAR_H + BEACON_GAP);
+        let room = (700.0 - side.0 - side.1 - SCREEN_MARGIN * 2.0).max(0.0);
+        assert!(
+            p.bar.w + modes_w <= room + 0.01,
+            "search bar + modes stay inside room ({room}): bar={} modes={modes_w}",
+            p.bar.w
+        );
+        assert!(
+            p.card.x >= side.0 - 0.01 && p.card.right() <= 700.0 - side.1 + 0.01,
+            "card stays on the output: {p:?}"
+        );
+        assert!(
+            p.bar.w < BEACON_MIN_BAR_W,
+            "min width yields when modes leave less than {BEACON_MIN_BAR_W}: {}",
+            p.bar.w
         );
     }
 

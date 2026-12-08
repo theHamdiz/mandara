@@ -325,6 +325,7 @@ fn dock_place(
     screen: (f32, f32),
     size: (f32, f32),
     edge_depths: (f32, f32),
+    side_depths: (f32, f32),
 ) -> DockPlace {
     let at = match position {
         // The edge opposite the sidebar.
@@ -350,9 +351,9 @@ fn dock_place(
         button: None,
         animation: mandara_config::surfaces::PanelAnimation::Slide,
         edge_depths,
-        // Session menu hang placements use primary edge depths only; side
-        // bars are cleared by the Side dock path instead.
-        side_depths: (0.0, 0.0),
+        // Top/Bottom hang through the shared launcher placer, so they need
+        // the same output-scoped side clearance as launchers do.
+        side_depths,
     }))
 }
 
@@ -971,6 +972,7 @@ impl Render for SessionView {
             (sw, sh),
             (dock_w, dock_h),
             launcher_place::edge_depths_for(&cfg, self.output.as_deref(), scale),
+            launcher_place::side_depths_for(&cfg, self.output.as_deref(), scale),
         );
         // Hanging from the bar, the scrim leaves the bar bright (it
         // still closes the menu when clicked).
@@ -1771,6 +1773,7 @@ mod tests {
             screen,
             size,
             (0.0, 0.0),
+            (0.0, 0.0),
         ) {
             DockPlace::Hang(pl) => pl,
             side => panic!("{side:?}"),
@@ -1830,6 +1833,7 @@ mod tests {
                 screen,
                 size,
                 (0.0, 0.0),
+                (0.0, 0.0),
             ),
             DockPlace::Side { on_left: false }
         );
@@ -1842,6 +1846,7 @@ mod tests {
                 None,
                 screen,
                 size,
+                (0.0, 0.0),
                 (0.0, 0.0),
             ),
             DockPlace::Side { on_left: true }
@@ -1856,6 +1861,7 @@ mod tests {
                 screen,
                 size,
                 (0.0, 0.0),
+                (0.0, 0.0),
             ),
             DockPlace::Side { on_left: true }
         );
@@ -1869,8 +1875,33 @@ mod tests {
                 screen,
                 size,
                 (0.0, 0.0),
+                (0.0, 0.0),
             ),
             DockPlace::Side { on_left: false }
+        );
+        // A Top hang clears stacked left bars the same way launchers do.
+        let m = bar(BarLayout::MinimalEdge, BarPosition::Top);
+        let side_left = 5.0 * 64.0;
+        let narrow = (700.0, 900.0);
+        let dock = (100.0, 100.0);
+        let cleared = match dock_place(
+            SessionMenuPosition::Top,
+            false,
+            m,
+            false,
+            None,
+            narrow,
+            dock,
+            (0.0, 0.0),
+            (side_left, 0.0),
+        ) {
+            DockPlace::Hang(pl) => pl,
+            side => panic!("{side:?}"),
+        };
+        assert!(
+            cleared.rect.x >= side_left - 0.01,
+            "top hang clears a 320 px left stack: {:?}",
+            cleared.rect
         );
     }
 

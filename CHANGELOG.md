@@ -41,6 +41,11 @@ with a manager in Studio and automatic migration for existing configurations.
   another output; vertical-bar panels morph from their chip instead of an
   offset-shifted origin; and Beacon keyboard tests sample the fixture
   output's bars only.
+- **Beacon width, hanging session menus and stacked Morph origins.** Beacon
+  shrinks below its usual minimum when side bars leave too little room for
+  the search bar and mode buttons; Top/Bottom session docks clear stacked
+  side bars; and an attached Morph panel on a stacked bar starts at that
+  bar's far edge instead of the screen edge.
 
 ## 0.46.1 — 2026-12-04
 

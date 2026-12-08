@@ -1531,7 +1531,13 @@ impl ShellView {
             ),
             size: expanded.size,
         };
-        let collapsed = layout::start_rect(m, cfg.panels.animation, chip_screen, expanded);
+        let collapsed = layout::start_rect_stacked(
+            m,
+            cfg.panels.animation,
+            chip_screen,
+            expanded,
+            stack_origin,
+        );
         Some((
             layout::orient(pos, collapsed, surface),
             layout::orient(pos, expanded, surface),
