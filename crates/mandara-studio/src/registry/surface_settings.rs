@@ -600,7 +600,7 @@ pub fn locked(path: &str, cfg: &ShellConfig) -> Option<&'static str> {
     let compact = !vertical && cfg.bar().layout.is_compact();
     let notch = !vertical && cfg.bar().layout == BarLayout::Notch;
     let flush_frame = attached && !cfg.bar().floating_frame;
-    let side_floating = cfg.sidebar.look.floats_with(&cfg.bar());
+    let side_floating = cfg.sidebar.look.floats_with(cfg.bar());
     // Beside a floating bar the side panels always float (no frame to join).
     let bar_floats = !vertical
         && (!cfg.bar().layout.is_attached()

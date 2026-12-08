@@ -369,7 +369,7 @@ mod tests {
         let other = Layout::from_ids([&["launcher"], &[], &["audio"]], None);
         switch(&mut cfg, &other);
         assert_eq!(cfg.bar().right, ["clock", "audio"]);
-        assert!(!all(&cfg).contains(&"weather".to_string()));
+        assert!(!all(&cfg).iter().any(|i| i == "weather"));
     }
 
     #[test]

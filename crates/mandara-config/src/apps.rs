@@ -769,8 +769,8 @@ mod tests {
         assert_eq!(ids(autostart_to_run(&entries, &desktops, exists)), ["for-mango.desktop", "present.desktop"]);
         set_autostart_enabled_in(&user, &systems, "plain.desktop", true).unwrap();
         let entries = autostart_entries_in(&user, &systems);
-        assert!(ids(autostart_to_run(&entries, &desktops, exists)).contains(&"plain.desktop".to_string()), "turning it back on in Studio starts it");
-        assert!(ids(autostart_to_run(&entries, &["GNOME".into()], exists)).contains(&"gnome-only.desktop".to_string()));
+        assert!(ids(autostart_to_run(&entries, &desktops, exists)).iter().any(|i| i == "plain.desktop"), "turning it back on in Studio starts it");
+        assert!(ids(autostart_to_run(&entries, &["GNOME".into()], exists)).iter().any(|i| i == "gnome-only.desktop"));
         assert!(!AppsConfig::default().run_autostart, "opt-in: compositor configs often start the same apps");
     }
 

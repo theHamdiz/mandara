@@ -903,10 +903,13 @@ the front internally, so saved values keep their place).
 - **Same edge:** two bars on one edge stack in list order, the first nearest
   the screen edge; each reserves its own strip, so windows tile below all of
   them. Separate edges never overlap: a vertical bar spans between the top
-  and bottom stacks.
+  and bottom stacks, and the side bars span between them too. Each bar
+  auto-hides on its own `auto_hide` (its reveal strip slides only that bar;
+  `bar hide` hides them all).
 - **Displays:** each bar has its own `displays` (`all`, `primary` or a list of
   outputs), replacing the old single `[displays.surfaces.bar]` (moved into
-  the primary on load).
+  the primary on load). Studio → Bars → Bar's *Choose displays* opens
+  Displays → Shell for the selected bar, not the primary.
 - **Widgets and styles:** every bar has its own `left` / `center` / `right`
   plugins, `style` and bookkeeping, so a style or an item on one bar never
   touches another.
@@ -1011,8 +1014,10 @@ groups (top, middle, bottom), and a chip opens its plugin's panel sideways
 out of its bar, on that monitor only, like a chip in the main bar. Plugins
 draw their column form there (stacked clock digits, a vertical workspace
 strip, icon over value), whatever edge the main bar is on. Side bars
-appear on the outputs that show the bar (`[displays.surfaces.bar]`), and
-never on the main bar's own edge. They are off by default:
+appear on an output unless a bar shown there takes that same edge (each
+bar's own `displays` decides where it shows), span between the top and
+bottom bar stacks, and never join the main bar's own edge. They are off by
+default:
 
 ```toml
 [side_bars]

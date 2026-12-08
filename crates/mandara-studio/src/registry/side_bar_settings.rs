@@ -476,7 +476,7 @@ pub fn locked(path: &str, cfg: &ShellConfig) -> Option<&'static str> {
         "icon_shape"
             if [false, true]
                 .into_iter()
-                .all(|right| sb.items(right, &cfg.bar()).chips != SideBarChips::Pills) =>
+                .all(|right| sb.items(right, cfg.bar()).chips != SideBarChips::Pills) =>
         {
             Some(PILLS_FIRST)
         }
@@ -496,12 +496,12 @@ pub fn locked(path: &str, cfg: &ShellConfig) -> Option<&'static str> {
             Some(SIDE_OFF)
         }
         "left/item_shape" | "left/icon_shape" | "left/icon_fill"
-            if sb.items(false, &cfg.bar()).chips != SideBarChips::Pills =>
+            if sb.items(false, cfg.bar()).chips != SideBarChips::Pills =>
         {
             Some(PILLS_FIRST)
         }
         "right/item_shape" | "right/icon_shape" | "right/icon_fill"
-            if sb.items(true, &cfg.bar()).chips != SideBarChips::Pills =>
+            if sb.items(true, cfg.bar()).chips != SideBarChips::Pills =>
         {
             Some(PILLS_FIRST)
         }
