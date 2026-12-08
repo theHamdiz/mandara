@@ -27,6 +27,7 @@ struct Presentation {
     avatar_size: f32,
     show_user_name: bool,
     backdrop_dim: f32,
+    high_contrast: bool,
     backdrop_vignette: f32,
     backdrop_grain: f32,
     backdrop_orb_intensity: f32,
@@ -92,6 +93,7 @@ impl Presentation {
             avatar_size: config.user.avatar_size.clamp(32.0, 320.0),
             show_user_name: config.user.show_name,
             backdrop_dim: config.background.dim.clamp(0.0, 1.0),
+            high_contrast: config.accessibility.high_contrast,
             backdrop_vignette: config.background.vignette.clamp(0.0, 1.0),
             backdrop_grain: config.background.grain.clamp(0.0, 1.0),
             backdrop_orb_intensity: if config.background.orbs {
@@ -239,6 +241,19 @@ fn presentation_scale(output_width: f32) -> f32 {
     }
     let share = ((output_width - 1_280.0) / 640.0).clamp(0.0, 1.0);
     0.62 + 0.38 * share
+}
+
+/// GPUI applies large-text accessibility to the whole login composition, not
+/// merely its inherited font defaults. Keep CPUI's explicit card, clock,
+/// avatar, and control geometry aligned with that behavior.
+fn accessibility_scale(config: &crate::config::GreeterConfig) -> f32 {
+    if config.accessibility.large_text { 1.2 } else { 1.0 }
+}
+
+/// GPUI deepens the backdrop in high-contrast mode so text stays readable
+/// even when a user-selected wallpaper or translucent card is in use.
+fn effective_backdrop_dim(presentation: &Presentation) -> f32 {
+    (presentation.backdrop_dim + if presentation.high_contrast { 0.25 } else { 0.0 }).clamp(0.0, 1.0)
 }
 
 /// A few wlroots headless paths have reported a 16:9 surface at exactly
@@ -770,7 +785,7 @@ impl App for GreeterApp {
             });
             self.clock_waker_started = true;
         }
-        let scale = presentation_scale(ui.available_width());
+        let scale = presentation_scale(ui.available_width()) * accessibility_scale(&self.config);
         let (window_width, window_height) = ui.window_size();
         let composition_height = composition_height(window_width, window_height);
         ui.stack().fill().children(|ui| {
@@ -792,7 +807,7 @@ impl App for GreeterApp {
                     p.rect(CpuiRect::new(0.0, 0.0, width, height), tint);
                 }
                 let mut veil = p.theme().shadow;
-                veil.a = self.presentation.backdrop_dim;
+                veil.a = effective_backdrop_dim(&self.presentation);
                 p.rect(CpuiRect::new(0.0, 0.0, width, height), veil);
                 let vignette = self.presentation.backdrop_vignette;
                 if vignette > 0.0 {
@@ -993,6 +1008,10 @@ impl App for GreeterApp {
                         crate::config::CardStyle::Plain | crate::config::CardStyle::Horizon => border,
                     };
                 }
+            }
+            if self.presentation.high_contrast && card_appearance.draws_panel {
+                surface.a = 1.0;
+                border = ui.theme().foreground;
             }
             let mut card_style = Style::column()
                 .w(card_width)
@@ -2108,6 +2127,29 @@ mod tests {
         assert_eq!(presentation_scale(1_280.0), 0.62);
         assert_eq!(presentation_scale(320.0), 0.62);
         assert_eq!(presentation_scale(f32::NAN), 1.0);
+    }
+
+    #[test]
+    fn large_text_scales_the_entire_login_composition() {
+        let mut config = crate::config::GreeterConfig::default();
+        assert_eq!(accessibility_scale(&config), 1.0);
+
+        config.accessibility.large_text = true;
+        assert_eq!(accessibility_scale(&config), 1.2);
+        assert_eq!(presentation_scale(1_920.0) * accessibility_scale(&config), 1.2);
+    }
+
+    #[test]
+    fn high_contrast_adds_a_readability_scrim() {
+        let mut config = crate::config::GreeterConfig::default();
+        config.background.dim = 0.0;
+        assert_eq!(effective_backdrop_dim(&Presentation::from_config(&config)), 0.0);
+
+        config.accessibility.high_contrast = true;
+        assert_eq!(effective_backdrop_dim(&Presentation::from_config(&config)), 0.25);
+
+        config.background.dim = 0.9;
+        assert_eq!(effective_backdrop_dim(&Presentation::from_config(&config)), 1.0);
     }
 
     #[test]
