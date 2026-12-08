@@ -334,15 +334,21 @@ impl StudioView {
                 if mandara_ui::state::config(cx).read(cx).get().bars.bars.len() >= MAX_BARS {
                     return;
                 }
+                // Profiles undo (or any external remove) can leave a stale id
+                // while the page still shows the primary. Clear it first so
+                // Duplicate falls through to primary instead of no-oping.
+                let cfg = mandara_ui::state::config(cx).read(cx).get();
+                if self
+                    .selected_bar
+                    .as_deref()
+                    .is_some_and(|id| cfg.bars.get(id).is_none())
+                {
+                    self.selected_bar = None;
+                }
                 // `None` means the primary bar (the page already shows its
                 // settings); resolve it so Duplicate works before any row click.
                 let id = self.selected_bar.clone().or_else(|| {
-                    mandara_ui::state::config(cx)
-                        .read(cx)
-                        .get()
-                        .bars
-                        .primary_id()
-                        .map(str::to_string)
+                    cfg.bars.primary_id().map(str::to_string)
                 });
                 let Some(id) = id else {
                     return;

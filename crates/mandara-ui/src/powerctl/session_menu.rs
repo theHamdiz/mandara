@@ -350,6 +350,9 @@ fn dock_place(
         button: None,
         animation: mandara_config::surfaces::PanelAnimation::Slide,
         edge_depths,
+        // Session menu hang placements use primary edge depths only; side
+        // bars are cleared by the Side dock path instead.
+        side_depths: (0.0, 0.0),
     }))
 }
 

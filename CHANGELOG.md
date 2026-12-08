@@ -35,6 +35,12 @@ with a manager in Studio and automatic migration for existing configurations.
   output; panels stay inside the surface with stacked floating bars; icon
   scale updates without rebuilding plugins; and joined notifications stay
   cards when a secondary occupies their edge.
+- **Stale bar selection, side clearance and panel morph.** Duplicate falls
+  back to the primary after Profiles undo removes the selected bar;
+  launchers clear secondary left/right bars even when the primary floats on
+  another output; vertical-bar panels morph from their chip instead of an
+  offset-shifted origin; and Beacon keyboard tests sample the fixture
+  output's bars only.
 
 ## 0.46.1 — 2026-12-04
 

@@ -120,6 +120,10 @@ pub struct Inputs {
     /// Reserved depth on the top and bottom edges for bars on this output
     /// (`(top, bottom)`). Independent of which edge the primary occupies.
     pub edge_depths: (f32, f32),
+    /// Reserved depth on the left and right edges for bars on this output
+    /// (`(left, right)`), including secondary side bars when the primary is
+    /// elsewhere.
+    pub side_depths: (f32, f32),
 }
 
 /// Where the launcher rests and how it animates.
@@ -168,15 +172,22 @@ fn bar_edge(p: BarPosition) -> Option<LauncherEdge> {
     }
 }
 
-/// Room a side bar (and its screen frame) takes from the left and right
-/// of the screen: `(left, right)`.
+/// Room side bars (and the primary's far-edge frame) take from the left
+/// and right of the screen: `(left, right)`.
 fn side_clearance(i: &Inputs) -> (f32, f32) {
+    let (mut left, mut right) = i.side_depths;
     let m = &i.bar;
-    if !i.bar_here || !m.vertical {
-        return (0.0, 0.0);
+    // A vertical primary here also keeps its screen frame on the far edge;
+    // side_depths only counts exclusive zones of bars on each side.
+    if i.bar_here && m.vertical {
+        let frame = m.screen_frame;
+        if m.position == BarPosition::Left {
+            right = right.max(frame);
+        } else {
+            left = left.max(frame);
+        }
     }
-    let (zone, frame) = (exclusive_zone(m), m.screen_frame);
-    if m.position == BarPosition::Left { (zone, frame) } else { (frame, zone) }
+    (left, right)
 }
 
 /// Whether a button centered at `mid` lies in `align`'s third of the screen.
@@ -384,6 +395,7 @@ pub fn for_config_with_bar(
         button: button.filter(|_| look.align_to_button),
         animation: cfg.panels.animation,
         edge_depths: edge_depths_for(cfg, output, scale),
+        side_depths: side_depths_for(cfg, output, scale),
     })
 }
 
@@ -415,8 +427,31 @@ pub fn edge_depths_for(
     output: Option<&str>,
     scale: f32,
 ) -> (f32, f32) {
+    let (top, bottom, _, _) = edge_and_side_depths_for(cfg, output, scale);
+    (top, bottom)
+}
+
+/// Reserved depth `(left, right)` of every reserving side bar on this output.
+pub fn side_depths_for(
+    cfg: &mandara_config::ShellConfig,
+    output: Option<&str>,
+    scale: f32,
+) -> (f32, f32) {
+    let (_, _, left, right) = edge_and_side_depths_for(cfg, output, scale);
+    (left, right)
+}
+
+/// Reserved depth `(top, bottom, left, right)` of every reserving bar on
+/// this output.
+fn edge_and_side_depths_for(
+    cfg: &mandara_config::ShellConfig,
+    output: Option<&str>,
+    scale: f32,
+) -> (f32, f32, f32, f32) {
     let mut top = 0.0f32;
     let mut bottom = 0.0f32;
+    let mut left = 0.0f32;
+    let mut right = 0.0f32;
     let mut add = |bar: &mandara_config::BarConfig| {
         if !bar.enabled || !crate::bar::autohide::reserves(bar) {
             return;
@@ -425,7 +460,8 @@ pub fn edge_depths_for(
         match bar.position {
             BarPosition::Top => top += d,
             BarPosition::Bottom => bottom += d,
-            BarPosition::Left | BarPosition::Right => {}
+            BarPosition::Left => left += d,
+            BarPosition::Right => right += d,
         }
     };
     match output {
@@ -440,7 +476,7 @@ pub fn edge_depths_for(
             }
         }
     }
-    (top, bottom)
+    (top, bottom, left, right)
 }
 
 // ── The Beacon style ────────────────────────────────────────────────────
@@ -485,6 +521,7 @@ pub fn beacon(
     let (width, top) = look.beacon();
     let scale = crate::style::radius_scale();
     let m = Metrics::of(cfg, scale);
+    let (top_d, bottom_d, left_d, right_d) = edge_and_side_depths_for(cfg, output, scale);
     beacon_with(
         &m,
         bar_here,
@@ -495,7 +532,8 @@ pub fn beacon(
         look.size_for_center().1,
         modes,
         rtl,
-        edge_depths_for(cfg, output, scale),
+        (top_d, bottom_d),
+        (left_d, right_d),
     )
 }
 
@@ -511,6 +549,7 @@ pub fn beacon_with(
     modes: usize,
     rtl: bool,
     edge_depths: (f32, f32),
+    side_depths: (f32, f32),
 ) -> BeaconPlacement {
     let i = Inputs {
         position: LauncherPosition::Center,
@@ -524,6 +563,7 @@ pub fn beacon_with(
         button: None,
         animation: PanelAnimation::Morph,
         edge_depths,
+        side_depths,
     };
     let (side_l, side_r) = side_clearance(&i);
     let (top_d, bottom_d) = edge_depths;
@@ -571,6 +611,11 @@ mod tests {
             BarPosition::Bottom => (0.0, zone),
             BarPosition::Left | BarPosition::Right => (0.0, 0.0),
         };
+        let side_depths = match bar {
+            BarPosition::Left => (zone, 0.0),
+            BarPosition::Right => (0.0, zone),
+            BarPosition::Top | BarPosition::Bottom => (0.0, 0.0),
+        };
         Inputs {
             position,
             screen: SCREEN,
@@ -583,6 +628,7 @@ mod tests {
             button: None,
             animation: PanelAnimation::Morph,
             edge_depths,
+            side_depths,
         }
     }
 
@@ -848,7 +894,7 @@ mod tests {
     #[test]
     fn beacon_centres_the_bar_in_the_upper_part_and_mirrors_its_buttons() {
         let m = Metrics::default_for(BarLayout::FloatingPills, BarPosition::Top);
-        let p = beacon_with(&m, true, None, SCREEN, 680.0, 0.24, 640.0, 4, false, (0.0, 0.0));
+        let p = beacon_with(&m, true, None, SCREEN, 680.0, 0.24, 640.0, 4, false, (0.0, 0.0), (0.0, 0.0));
         let total = 680.0 + 4.0 * (BEACON_BAR_H + BEACON_GAP);
         assert!(near(p.bar.x, (SCREEN.0 - total) / 2.0) && near(p.bar.w, 680.0) && near(p.bar.h, BEACON_BAR_H));
         assert!(near(p.bar.y, SCREEN.1 * 0.24), "a quarter of the way down: {p:?}");
@@ -856,18 +902,18 @@ mod tests {
         assert!(near(p.first_mode.x + 3.0 * p.mode_step + BEACON_BAR_H, p.bar.x + total), "the buttons end where the card does");
         assert!(near(p.card.x, p.bar.x) && near(p.card.w, total) && near(p.card.y, p.bar.bottom() + BEACON_GAP) && near(p.card.h, 640.0));
         // Right to left: buttons first (on the left), the bar after them.
-        let r = beacon_with(&m, true, None, SCREEN, 680.0, 0.24, 640.0, 4, true, (0.0, 0.0));
+        let r = beacon_with(&m, true, None, SCREEN, 680.0, 0.24, 640.0, 4, true, (0.0, 0.0), (0.0, 0.0));
         assert!(near(r.bar.right(), p.card.x + total) && near(r.first_mode.right() + BEACON_GAP, r.bar.x) && r.mode_step < 0.0);
         assert!(near(r.first_mode.x + 3.0 * r.mode_step, r.card.x), "the last button starts the row");
         assert_eq!(r.card, p.card);
         // Never under the bar's band, never past the bottom.
         let band = exclusive_zone(&m);
-        let high = beacon_with(&m, true, None, SCREEN, 680.0, 0.0, 640.0, 4, false, (band, 0.0));
+        let high = beacon_with(&m, true, None, SCREEN, 680.0, 0.0, 640.0, 4, false, (band, 0.0), (0.0, 0.0));
         assert!(high.bar.y >= band + SCREEN_MARGIN - 0.01);
-        let short = beacon_with(&m, true, Some(80.0), (1280.0, 600.0), 680.0, 0.45, 640.0, 4, false, (0.0, 0.0));
+        let short = beacon_with(&m, true, Some(80.0), (1280.0, 600.0), 680.0, 0.45, 640.0, 4, false, (0.0, 0.0), (0.0, 0.0));
         assert!(short.card.bottom() <= 600.0 - 80.0 - SCREEN_MARGIN + 0.01, "{short:?}");
         // A narrow screen shrinks the bar, not the buttons.
-        let narrow = beacon_with(&m, true, None, (700.0, 900.0), 680.0, 0.24, 640.0, 4, false, (0.0, 0.0));
+        let narrow = beacon_with(&m, true, None, (700.0, 900.0), 680.0, 0.24, 640.0, 4, false, (0.0, 0.0), (0.0, 0.0));
         assert!(narrow.card.x >= SCREEN_MARGIN - 0.01 && narrow.card.right() <= 700.0 - SCREEN_MARGIN + 0.01, "{narrow:?}");
         assert!(narrow.bar.w < 680.0 && near(narrow.first_mode.w, BEACON_BAR_H));
     }
@@ -931,10 +977,49 @@ mod tests {
     #[test]
     fn beacon_uses_stacked_edge_depths() {
         let m = Metrics::default_for(BarLayout::FloatingPills, BarPosition::Top);
-        let stacked = beacon_with(&m, true, None, (1920.0, 1080.0), 680.0, 0.08, 640.0, 4, false, (120.0, 0.0));
+        let stacked = beacon_with(&m, true, None, (1920.0, 1080.0), 680.0, 0.08, 640.0, 4, false, (120.0, 0.0), (0.0, 0.0));
         assert!(
             stacked.bar.y >= 120.0 + SCREEN_MARGIN - 0.01,
             "beacon clears a 120 px top stack: {stacked:?}"
+        );
+    }
+
+    #[test]
+    fn side_depths_clear_secondary_left_when_primary_is_elsewhere() {
+        use mandara_config::outputs::{ScreenChoice, ScreenSet};
+        let mut cfg = mandara_config::ShellConfig::default();
+        // Floating primary on another output — bar_here is false here.
+        cfg.bar_mut().position = BarPosition::Top;
+        cfg.bar_mut().displays = ScreenSet {
+            show_on: ScreenChoice::Selected,
+            outputs: vec!["DP-2".into()],
+        };
+        cfg.bars
+            .add(
+                mandara_config::BarConfig {
+                    position: BarPosition::Left,
+                    vertical_width: 64.0,
+                    height: 64.0,
+                    displays: ScreenSet {
+                        show_on: ScreenChoice::Selected,
+                        outputs: vec!["DP-1".into()],
+                    },
+                    ..Default::default()
+                },
+                None,
+            )
+            .expect("secondary left");
+        let scale = 1.0;
+        let side = side_depths_for(&cfg, Some("DP-1"), scale);
+        assert!(side.0 >= 64.0 - 0.01, "DP-1 left depth includes the secondary: {side:?}");
+        let mut i = inputs(LauncherPosition::TopLeft, BarLayout::FloatingPills, BarPosition::Top);
+        i.bar_here = false;
+        i.edge_depths = (0.0, 0.0);
+        i.side_depths = side;
+        let p = place(&i);
+        assert!(
+            p.rect.x >= side.0 - 0.01,
+            "top-left launcher clears the secondary left bar: {p:?} side={side:?}"
         );
     }
 }

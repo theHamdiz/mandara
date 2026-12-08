@@ -1321,12 +1321,21 @@ impl ShellView {
         if m.vertical {
             along = self.main_along;
         }
+        // Vertical bars lay out in a span that starts after the top stack;
+        // measured chips / menu anchors carry that screen offset. Synthetic
+        // detached anchors are created in the same screen frame so the
+        // translate below stays uniform.
+        let along_offset = if m.vertical {
+            self.main_along_offset
+        } else {
+            0.0
+        };
         // The originating chip, top-oriented (bar space for a side bar).
-        let chip = if z == MENU_SLOT.0 || z == DETACHED_SLOT.0 {
+        let chip_screen = if z == MENU_SLOT.0 || z == DETACHED_SLOT.0 {
             let x = if z == MENU_SLOT.0 {
                 self.menu_anchor
             } else {
-                along / 2.0
+                along / 2.0 + along_offset
             };
             Bounds {
                 origin: point(
@@ -1347,21 +1356,15 @@ impl ShellView {
             - m.screen_frame
             - self.main_panel_clear)
             .max(f32::EPSILON);
-        // Vertical bars lay out in a span that starts after the top stack;
-        // chips still carry that screen offset, so translate into the span
-        // before solving and restore afterward.
-        let along_offset = if m.vertical {
-            self.main_along_offset
-        } else {
-            0.0
-        };
+        // Translate into the bounded span for the solve; Morph still opens
+        // from the screen-space chip so start and end share a frame.
         let chip = if along_offset != 0.0 {
             Bounds {
-                origin: point(chip.origin.x - px(along_offset), chip.origin.y),
-                size: chip.size,
+                origin: point(chip_screen.origin.x - px(along_offset), chip_screen.origin.y),
+                size: chip_screen.size,
             }
         } else {
-            chip
+            chip_screen
         };
         let expanded = layout::dashboard_rect(m, chip, target, along, free_h);
         // Never under an open sidebar (#62): beside it, or over it when
@@ -1380,7 +1383,7 @@ impl ShellView {
             ),
             size: expanded.size,
         };
-        let collapsed = layout::start_rect(m, cfg.panels.animation, chip, expanded);
+        let collapsed = layout::start_rect(m, cfg.panels.animation, chip_screen, expanded);
         Some((
             layout::orient(pos, collapsed, surface),
             layout::orient(pos, expanded, surface),
@@ -1505,15 +1508,16 @@ impl ShellView {
             .max(f32::EPSILON);
         let stack_origin = if m.attached() { bar.offset } else { 0.0 };
         // Vertical: chips carry the top-stack along offset; solve in the
-        // bounded span, then restore.
+        // bounded span, then restore. Morph keeps the screen-space chip.
         let along_offset = if m.vertical { bar.along_offset } else { 0.0 };
+        let chip_screen = chip;
         let chip = if along_offset != 0.0 {
             Bounds {
-                origin: point(chip.origin.x - px(along_offset), chip.origin.y),
-                size: chip.size,
+                origin: point(chip_screen.origin.x - px(along_offset), chip_screen.origin.y),
+                size: chip_screen.size,
             }
         } else {
-            chip
+            chip_screen
         };
         let expanded = layout::dashboard_rect(m, chip, target, along, free_h);
         let expanded = match self.open_sidebar_span(cfg) {
@@ -1527,7 +1531,7 @@ impl ShellView {
             ),
             size: expanded.size,
         };
-        let collapsed = layout::start_rect(m, cfg.panels.animation, chip, expanded);
+        let collapsed = layout::start_rect(m, cfg.panels.animation, chip_screen, expanded);
         Some((
             layout::orient(pos, collapsed, surface),
             layout::orient(pos, expanded, surface),
