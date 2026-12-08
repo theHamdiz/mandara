@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.47.0 — 2026-12-08
+
 This release turns the single bar into a set of bars you can arrange yourself,
 with a manager in Studio and automatic migration for existing configurations.
 
