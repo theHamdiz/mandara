@@ -64,6 +64,38 @@ fn with_glass_controls(mut theme: Theme, config: &crate::config::GreeterConfig) 
     theme
 }
 
+/// Maps the shared accessibility choices onto CPUI's native control tokens.
+/// Custom backdrop art stays static; this only changes the interaction
+/// surfaces, typography, and CPUI's own transitions.
+fn with_accessibility(mut theme: Theme, config: &crate::config::GreeterConfig) -> Theme {
+    if config.accessibility.large_text {
+        for size in [&mut theme.font_size, &mut theme.font_size_sm, &mut theme.font_size_heading, &mut theme.font_size_title] {
+            *size *= 1.2;
+        }
+        for size in [
+            &mut theme.control_height_sm,
+            &mut theme.control_height,
+            &mut theme.control_height_lg,
+            &mut theme.row_height,
+            &mut theme.spacing,
+        ] {
+            *size *= 1.2;
+        }
+    }
+    if config.accessibility.high_contrast {
+        theme.surface.a = 1.0;
+        theme.muted.a = 1.0;
+        theme.border = theme.foreground;
+        theme.border_strong = theme.foreground;
+        theme.ring = theme.accent;
+        theme.shadow.a = 0.0;
+    }
+    if config.accessibility.reduced_motion {
+        theme.motion = 0.0;
+    }
+    theme
+}
+
 /// Resolves the same catalog palette and optional accent override as the
 /// GPUI greeter, then maps its semantic roles to CPUI.
 pub fn theme_for_config(config: &crate::config::GreeterConfig) -> Theme {
@@ -90,7 +122,7 @@ pub fn theme_for_config_seed(config: &crate::config::GreeterConfig, seed: Option
         palette.accent_gradient_start = accent;
         palette.accent_gradient_end = accent.rotate_hue(25.0).scale_chroma(1.15);
     }
-    with_roundness(with_glass_controls(theme(&palette), config), config.theme.roundness)
+    with_roundness(with_accessibility(with_glass_controls(theme(&palette), config), config), config.theme.roundness)
 }
 
 pub fn themes() -> (Theme, Theme) {
@@ -169,5 +201,22 @@ mod tests {
 
         config.theme.accent = "#00ff00".into();
         assert_eq!(theme_for_config_seed(&config, Some(seed)).accent, Color { r: 0.0, g: 1.0, b: 0.0, a: 1.0 });
+    }
+
+    #[test]
+    fn accessibility_tokens_expand_native_controls_and_remove_motion() {
+        let mut config = crate::config::GreeterConfig::default();
+        config.accessibility.large_text = true;
+        config.accessibility.high_contrast = true;
+        config.accessibility.reduced_motion = true;
+
+        let accessible = theme_for_config(&config);
+        let ordinary = theme(&mandara_theme::engine::default_palette(true));
+
+        assert_eq!(accessible.font_size, ordinary.font_size * 1.2);
+        assert_eq!(accessible.control_height, ordinary.control_height * 1.2);
+        assert_eq!(accessible.motion, 0.0);
+        assert_eq!(accessible.surface.a, 1.0);
+        assert_eq!(accessible.border.a, 1.0);
     }
 }
