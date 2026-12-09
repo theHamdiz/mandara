@@ -289,6 +289,19 @@ pub fn reorder<T>(list: &mut Vec<T>, from: usize, to: usize) {
     }
 }
 
+/// Next window to activate on a `FocusCycle` click.
+///
+/// `windows` arrives in MRU order, so an unfocused app raises its most
+/// recently used window (`windows[0]`). Once focused, cycling steps in stable
+/// `id` order instead of MRU so activation reordering never ping-pongs between
+/// the first two windows.
+pub fn focus_cycle_target(windows: &[Toplevel]) -> Option<&Toplevel> {
+    let Some(active) = windows.iter().find(|w| w.activated) else {
+        return windows.first();
+    };
+    windows.iter().filter(|w| w.id > active.id).min_by_key(|w| w.id).or_else(|| windows.iter().min_by_key(|w| w.id))
+}
+
 // ── Curves ───────────────────────────────────────────────────────────────
 
 /// Magnification of an icon whose centre is `dist` icon-sizes from the
@@ -1387,5 +1400,35 @@ mod tests {
         assert!(!obstructs(mandara_core::SHELL_APP_ID, Some((0, 0, 2560, 1440)), dock), "a full-screen popover of the shell");
         assert!(!obstructs("kitty", Some((0, 0, 2560, 1200)), dock), "above the dock");
         assert!(!obstructs("kitty", None, dock));
+    }
+
+    #[test]
+    fn focus_cycle_visits_every_window_despite_mru_reordering() {
+        assert!(focus_cycle_target(&[]).is_none());
+
+        // Three windows in MRU order, none focused yet: first click raises MRU[0].
+        let mut windows = vec![win(30, "foot"), win(10, "foot"), win(20, "foot")];
+        let first = focus_cycle_target(&windows).unwrap().id;
+        assert_eq!(first, 30);
+
+        // Simulate compositor activation moving the newly focused window to MRU front.
+        let activate = |list: &mut Vec<Toplevel>, id: u64| {
+            let pos = list.iter().position(|w| w.id == id).unwrap();
+            let mut w = list.remove(pos);
+            for other in list.iter_mut() {
+                other.activated = false;
+            }
+            w.activated = true;
+            list.insert(0, w);
+        };
+
+        activate(&mut windows, first);
+        let mut visited = vec![first];
+        for _ in 0..3 {
+            let next = focus_cycle_target(&windows).unwrap().id;
+            activate(&mut windows, next);
+            visited.push(next);
+        }
+        assert_eq!(visited, vec![30, 10, 20, 30], "every window gets a turn in stable id order");
     }
 }

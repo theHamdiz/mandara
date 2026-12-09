@@ -1068,17 +1068,12 @@ impl DockView {
                             self.windows.read(cx).send(mandara_services::toplevels::ToplevelCommand::SetMinimized(only.id, true));
                         }
                         list => {
-                            // Focused app: next window after the activated one (wraps).
-                            let target = if item.focused() {
-                                let i = list.iter().position(|w| w.activated).unwrap_or(0);
-                                &list[(i + 1) % list.len()]
-                            } else {
-                                &list[0]
-                            };
-                            if target.minimized {
-                                self.windows.read(cx).send(mandara_services::toplevels::ToplevelCommand::SetMinimized(target.id, false));
+                            if let Some(target) = model::focus_cycle_target(list) {
+                                if target.minimized {
+                                    self.windows.read(cx).send(mandara_services::toplevels::ToplevelCommand::SetMinimized(target.id, false));
+                                }
+                                crate::windows::activate(target.id, cx);
                             }
-                            crate::windows::activate(target.id, cx);
                         }
                     },
                 },
