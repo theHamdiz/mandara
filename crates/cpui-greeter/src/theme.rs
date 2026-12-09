@@ -48,19 +48,72 @@ fn with_roundness(mut theme: Theme, roundness: f32) -> Theme {
     theme
 }
 
-/// CPUI native fields share a static surface and border token.  Carry the
-/// glass treatment through those tokens without making opaque field designs
-/// unexpectedly translucent.
-fn with_glass_controls(mut theme: Theme, config: &crate::config::GreeterConfig) -> Theme {
-    if config.password.style != crate::config::FieldStyle::Glass {
-        return theme;
-    }
+fn with_alpha(mut color: Color, alpha: f32) -> Color {
+    color.a = alpha.clamp(0.0, 1.0);
+    color
+}
 
-    let glass = if config.theme.glass.is_finite() { config.theme.glass.clamp(0.0, 1.0) } else { 0.18 };
-    let rim = if config.theme.rim.is_finite() { config.theme.rim.clamp(0.0, 1.0) } else { 0.6 };
-    theme.surface.a = glass;
-    theme.border.a = 0.42 * rim;
-    theme.border_strong.a = 0.6 * rim;
+/// CPUI native fields share one frame implementation, so styles are mapped
+/// to its surface, border, focus, radius, and shadow tokens. This preserves
+/// a visibly distinct, static treatment without replacing the secure native
+/// text input or pretending CPUI can draw GPUI's custom per-edge geometry.
+fn with_password_field_style(
+    mut theme: Theme,
+    config: &crate::config::GreeterConfig,
+    palette: &MandaraPalette,
+) -> Theme {
+    let surface_dim = color(palette.surface_dim);
+    let surface_high = color(palette.surface_container_high);
+    let outline = color(palette.outline);
+    let foreground = color(palette.on_surface);
+    let accent = color(palette.primary);
+    match config.password.style {
+        crate::config::FieldStyle::Glass => {
+            let glass = if config.theme.glass.is_finite() { config.theme.glass.clamp(0.0, 1.0) } else { 0.18 };
+            let rim = if config.theme.rim.is_finite() { config.theme.rim.clamp(0.0, 1.0) } else { 0.6 };
+            theme.surface.a = glass;
+            theme.border.a = 0.42 * rim;
+            theme.border_strong.a = 0.6 * rim;
+        }
+        crate::config::FieldStyle::Solid => {}
+        crate::config::FieldStyle::Outline => {
+            theme.surface.a = 0.0;
+            theme.border = with_alpha(foreground, 0.52);
+            theme.border_strong = with_alpha(foreground, 0.82);
+            theme.shadow.a = 0.0;
+        }
+        crate::config::FieldStyle::Underline => {
+            theme.surface.a = 0.0;
+            theme.border = with_alpha(accent, 0.48);
+            theme.border_strong = with_alpha(accent, 0.78);
+            theme.shadow.a = 0.0;
+        }
+        crate::config::FieldStyle::Inset => {
+            theme.surface = surface_dim;
+            theme.border = with_alpha(outline, 0.9);
+            theme.border_strong = outline;
+            theme.shadow = with_alpha(theme.shadow, 0.55);
+        }
+        crate::config::FieldStyle::Filled => {
+            theme.surface = surface_high;
+            theme.border = with_alpha(color(palette.on_surface_variant), 0.55);
+            theme.border_strong = with_alpha(accent, 0.76);
+            theme.shadow.a = 0.04;
+        }
+        crate::config::FieldStyle::Terminal => {
+            theme.surface.a = 0.0;
+            theme.border = with_alpha(accent, 0.72);
+            theme.border_strong = accent;
+            theme.ring = with_alpha(accent, 0.2);
+            theme.shadow.a = 0.0;
+        }
+        crate::config::FieldStyle::Recessed => {
+            theme.surface = surface_dim;
+            theme.border = with_alpha(outline, 0.78);
+            theme.border_strong = with_alpha(accent, 0.8);
+            theme.shadow = with_alpha(theme.shadow, 0.62);
+        }
+    }
     theme
 }
 
@@ -82,6 +135,15 @@ fn with_accessibility(mut theme: Theme, config: &crate::config::GreeterConfig) -
             *size *= 1.2;
         }
     }
+    if config.accessibility.reduced_motion {
+        theme.motion = 0.0;
+    }
+    theme
+}
+
+/// Contrast is applied after the field-style translation so every style keeps
+/// the same readable opaque surface when the user requests high contrast.
+fn with_high_contrast(mut theme: Theme, config: &crate::config::GreeterConfig) -> Theme {
     if config.accessibility.high_contrast {
         theme.surface.a = 1.0;
         theme.muted.a = 1.0;
@@ -89,9 +151,6 @@ fn with_accessibility(mut theme: Theme, config: &crate::config::GreeterConfig) -
         theme.border_strong = theme.foreground;
         theme.ring = theme.accent;
         theme.shadow.a = 0.0;
-    }
-    if config.accessibility.reduced_motion {
-        theme.motion = 0.0;
     }
     theme
 }
@@ -122,7 +181,14 @@ pub fn theme_for_config_seed(config: &crate::config::GreeterConfig, seed: Option
         palette.accent_gradient_start = accent;
         palette.accent_gradient_end = accent.rotate_hue(25.0).scale_chroma(1.15);
     }
-    with_roundness(with_accessibility(with_glass_controls(theme(&palette), config), config), config.theme.roundness)
+    with_high_contrast(
+        with_password_field_style(
+            with_roundness(with_accessibility(theme(&palette), config), config.theme.roundness),
+            config,
+            &palette,
+        ),
+        config,
+    )
 }
 
 pub fn themes() -> (Theme, Theme) {
@@ -184,6 +250,33 @@ mod tests {
         let solid = theme_for_config(&config);
         assert_eq!(solid.surface.a, 1.0);
         assert_eq!(solid.border.a, 1.0);
+    }
+
+    #[test]
+    fn configured_password_field_styles_keep_distinct_native_tokens() {
+        let mut config = crate::config::GreeterConfig::default();
+        let glass = theme_for_config(&config);
+
+        config.password.style = crate::config::FieldStyle::Outline;
+        let outline = theme_for_config(&config);
+        config.password.style = crate::config::FieldStyle::Underline;
+        let underline = theme_for_config(&config);
+        config.password.style = crate::config::FieldStyle::Inset;
+        let inset = theme_for_config(&config);
+        config.password.style = crate::config::FieldStyle::Filled;
+        let filled = theme_for_config(&config);
+        config.password.style = crate::config::FieldStyle::Terminal;
+        let terminal = theme_for_config(&config);
+        config.password.style = crate::config::FieldStyle::Recessed;
+        let recessed = theme_for_config(&config);
+
+        assert_eq!(outline.surface.a, 0.0);
+        assert_eq!(underline.surface.a, 0.0);
+        assert_ne!(outline.border, underline.border);
+        assert_ne!(inset.surface, filled.surface);
+        assert_ne!(terminal.border, underline.border);
+        assert_ne!(recessed.shadow, filled.shadow);
+        assert_ne!(glass.surface, outline.surface);
     }
 
     #[test]

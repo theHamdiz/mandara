@@ -156,10 +156,26 @@ pub fn program_exists(prog: &str) -> bool {
     std::env::split_paths(&path).any(|d| d.join(prog).is_file())
 }
 
+/// The XDG data roots, with the usual system locations appended (the same
+/// folders `mandara setup` checks for Plasma's session).
+fn data_roots(xdg_data_dirs: Option<&str>) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = xdg_data_dirs
+        .unwrap_or_default()
+        .split(':')
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    for d in ["/usr/local/share", "/usr/share"] {
+        if !roots.iter().any(|r| r == Path::new(d)) {
+            roots.push(PathBuf::from(d));
+        }
+    }
+    roots
+}
+
 /// Session directories (XDG data dirs + the usual system locations).
 pub fn session_dirs() -> Vec<(PathBuf, SessionKind)> {
-    // The same folders `mandara setup` checks for Plasma's session.
-    let roots = mandara_install::plasma::data_roots(std::env::var("XDG_DATA_DIRS").ok().as_deref());
+    let roots = data_roots(std::env::var("XDG_DATA_DIRS").ok().as_deref());
     let mut out = Vec::new();
     for kind in [SessionKind::Wayland, SessionKind::X11] {
         for r in &roots {
@@ -194,6 +210,19 @@ pub fn list_sessions(lang: &str) -> Vec<Session> {
     // An X11 entry with the same id as a Wayland one is a distinct session
     // (e.g. plasma vs plasmax11); mark it in the name.
     out
+}
+
+/// The command for a login when no session is installed: the user's own
+/// login shell (from `/etc/passwd`, not the greeter's `$SHELL`), or `/bin/sh`
+/// when they have none that can log in. This matches the GPUI greeter's
+/// fallback instead of refusing to start.
+pub fn fallback_session_command(shell: Option<&str>) -> Vec<String> {
+    const DEFAULT_SHELL: &str = "/bin/sh";
+    let shell = shell
+        .map(str::trim)
+        .filter(|s| s.starts_with('/') && !s.ends_with("/nologin") && !s.ends_with("/false"))
+        .unwrap_or(DEFAULT_SHELL);
+    vec![shell.to_string(), "-l".to_string()]
 }
 
 /// The configured session when available, otherwise the first listed one.
@@ -321,6 +350,27 @@ DesktopNames=niri
         assert_eq!(split_exec("env FOO=1 mango -s %U"), vec!["env", "FOO=1", "mango", "-s"]);
         assert_eq!(split_exec(r#""/opt/My WM/start" --name "a \"b\"" 100%%"#), vec!["/opt/My WM/start", "--name", "a \"b\"", "100%"]);
         assert_eq!(split_exec("  "), Vec::<String>::new());
+    }
+
+    #[test]
+    fn data_roots_appends_the_system_locations_once() {
+        assert_eq!(
+            data_roots(Some("/a:/usr/share:/b")),
+            vec![PathBuf::from("/a"), PathBuf::from("/usr/share"), PathBuf::from("/b"), PathBuf::from("/usr/local/share")]
+        );
+        assert_eq!(
+            data_roots(None),
+            vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")]
+        );
+    }
+
+    #[test]
+    fn fallback_session_is_the_users_own_shell() {
+        assert_eq!(fallback_session_command(Some("/usr/bin/fish")), ["/usr/bin/fish", "-l"]);
+        for unusable in ["/usr/sbin/nologin", "/bin/false", "fish", ""] {
+            assert_eq!(fallback_session_command(Some(unusable)), ["/bin/sh", "-l"], "{unusable:?}");
+        }
+        assert_eq!(fallback_session_command(None), ["/bin/sh", "-l"]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # cpui-greeter
 
-CPUI demo-mode slice of Mandara Login.
+CPUI login screen for Mandara Login.
 
 ## What works
 
@@ -11,7 +11,8 @@ CPUI demo-mode slice of Mandara Login.
 - `theme.rs` maps the real `MandaraPalette` into `cpui::Theme`.
 - The centered card uses CPUI's native theme surface and border controls.
 - Offscreen test renders at 1366×768 and 1920×1080 with no compositor or GPU.
-- Live mode (`MANDARA_GREETER_LIVE=1` **and** greetd's socket) uses real users
+- Live mode (greetd's socket, or `MANDARA_GREETER_LIVE=1` for a standalone
+  run; greetd's socket always wins over the demo) uses real users
   from `/etc/passwd`, real desktop sessions, and `GreetdSocket`; demo stays the
   default. Both transports implement one `Transport` behind
   `Conversation<GreeterTransport>`.
@@ -43,12 +44,9 @@ CPUI demo-mode slice of Mandara Login.
   VT calls go through injectable `Console` / `Vt` traits, so tests use
   recorders and never open a console VT or exec a session.
 
-`cargo test -p cpui-greeter --all-targets` currently passes 49 unit tests +
-1 render test; `cargo clippy -p cpui-greeter --all-targets -- -D warnings` is
-clean.
-`mandara-install` is only used for `plasma::data_roots`; replace that with a
-small local helper later so the greeter does not pull in the installer's HTTP
-stack.
+`cargo test -p cpui-greeter --all-targets` currently passes 146 library unit
+tests, 2 binary tests and 4 offscreen render tests; `cargo clippy -p
+cpui-greeter --all-targets -- -D warnings` is clean.
 
 `cargo test -p cpui-greeter --all-targets` and
 `cargo clippy -p cpui-greeter --all-targets -- -D warnings` are the acceptance
@@ -64,6 +62,8 @@ FreeBSD, so no privileged VT operation, real D-Bus call, power action or real
 session was performed; the ConsoleKit2 retry/fallback path is mock-tested only.
 The install module still needs a GPUI-free adapter, as do the six GPUI-typed files (`view*`,
 `background`, `assets`, and the `RenderImage` uses in `users`/`media`).
-Background video and the three elaborate Looks also need CPU interpretations.
+Background video still needs a CPU interpretation. The Looks have CPUI
+interpretations (card styles plus static overlays) that render distinctly from
+each other, but they are not pixel-identical to GPUI's animated decorations.
 
 The crate is a member of the parent workspace.

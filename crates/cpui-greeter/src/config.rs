@@ -1422,6 +1422,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_look_applies_and_is_recognized() {
+        for &(id, _, _) in &LOOKS {
+            let mut config = GreeterConfig::default();
+            assert!(config.apply_look(id), "{id} must apply");
+            assert_eq!(config.current_look(), Some(id), "{id} must round-trip");
+        }
+    }
+
+    #[test]
     fn defaults_match_the_gpu_keys() {
         let config = GreeterConfig::default();
         assert_eq!(config.language, "auto");

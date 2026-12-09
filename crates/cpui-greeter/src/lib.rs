@@ -1,8 +1,8 @@
-//! CPUI slice of Mandara Login.
+//! CPUI login screen for Mandara Login.
 //!
-//! It runs as a fullscreen Wayland client under a kiosk compositor. Demo mode
-//! is explicit; a greetd-launched process opts into live mode with
-//! `MANDARA_GREETER_LIVE=1`.
+//! It runs as a fullscreen Wayland client under a kiosk compositor. greetd's
+//! socket makes it the real login screen; `MANDARA_GREETER_LIVE=1` opts a
+//! standalone run in, and without either it runs the explicit demo.
 
 pub mod app;
 pub mod config;
@@ -55,7 +55,12 @@ pub fn run() -> Result<(), cpui::Error> {
         }
     }
 
-    let greeter = if std::env::var_os("MANDARA_GREETER_LIVE").is_some() {
+    let live = transport::is_live();
+    // The login screen's language comes from the greeter config, as in the
+    // GPUI greeter. Set it before the app lists localized session names and
+    // builds its labels; English shows until that language's pack exists.
+    mandara_i18n::set_language(crate::config::GreeterConfig::load(!live).lang());
+    let greeter = if live {
         match GreeterApp::live() {
             Ok(app) => app,
             Err(error) => {
