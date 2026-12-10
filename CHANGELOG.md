@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.47.1 — 2026-12-10
+
 Clicking a focused app in the dock now cycles through all of its open windows.
 
 ### Fixed
