@@ -1,4 +1,4 @@
-//! Login users from `/etc/passwd` and their avatars.
+//! Login users from NSS (`/etc/passwd`, systemd-homed, ...) and their avatars.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -62,53 +62,97 @@ fn login_shell(shell: &str, shells: Option<&str>) -> bool {
     }
 }
 
-/// Parses passwd text into login users (uid in range, real login shell),
-/// sorted by uid.
-pub fn parse_passwd(passwd: &str, range: (u32, u32), shells: Option<&str>) -> Vec<User> {
-    let mut users: Vec<User> = passwd
-        .lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .filter_map(|line| {
-            let f: Vec<&str> = line.split(':').collect();
-            if f.len() < 7 {
-                return None;
-            }
-            let uid: u32 = f[2].parse().ok()?;
-            if uid < range.0 || uid > range.1 || uid == 65534 {
-                return None;
-            }
-            if !login_shell(f[6], shells) {
-                return None;
-            }
-            let gecos = f[4].split(',').next().unwrap_or("").trim();
-            Some(User {
-                name: f[0].to_string(),
-                display: if gecos.is_empty() { f[0].to_string() } else { gecos.to_string() },
-                uid,
-                home: PathBuf::from(f[5]),
-                shell: f[6].to_string(),
-            })
-        })
-        .collect();
+/// systemd-homed's uids: regular users above `login.defs`' `UID_MAX`.
+const HOMED_UIDS: std::ops::RangeInclusive<u32> = 60001..=60513;
+
+/// A login user from passwd fields: a regular uid (in `range` or
+/// systemd-homed's) with a real login shell.
+fn login_user(name: &str, uid: u32, gecos: &str, home: &str, shell: &str, range: (u32, u32), shells: Option<&str>) -> Option<User> {
+    let regular = (range.0..=range.1).contains(&uid) || HOMED_UIDS.contains(&uid);
+    if !regular || uid == 65534 || !login_shell(shell, shells) {
+        return None;
+    }
+    let gecos = gecos.split(',').next().unwrap_or("").trim();
+    Some(User {
+        name: name.to_string(),
+        display: if gecos.is_empty() { name.to_string() } else { gecos.to_string() },
+        uid,
+        home: PathBuf::from(home),
+        shell: shell.to_string(),
+    })
+}
+
+/// Sorted by uid, one entry per name (NSS lists a name once per source).
+fn sorted(mut users: Vec<User>) -> Vec<User> {
     users.sort_by_key(|u| u.uid);
     users.dedup_by(|a, b| a.name == b.name);
     users
 }
 
-/// Login users on this machine.
+/// Parses passwd text into login users (regular uid, real login shell),
+/// sorted by uid.
+pub fn parse_passwd(passwd: &str, range: (u32, u32), shells: Option<&str>) -> Vec<User> {
+    sorted(
+        passwd
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .filter_map(|line| {
+                let f: Vec<&str> = line.split(':').collect();
+                if f.len() < 7 {
+                    return None;
+                }
+                login_user(f[0], f[2].parse().ok()?, f[4], f[5], f[6], range, shells)
+            })
+            .collect(),
+    )
+}
+
+/// Copies a passwd entry's string field.
+///
+/// # Safety
+/// `field` is null or a NUL-terminated string that outlives the call.
+unsafe fn passwd_field(field: *const libc::c_char) -> String {
+    if field.is_null() {
+        return String::new();
+    }
+    // SAFETY: non-null, and NUL-terminated per the caller's contract.
+    unsafe { std::ffi::CStr::from_ptr(field) }.to_string_lossy().into_owned()
+}
+
+/// [`login_user`] for an NSS passwd entry.
+fn entry_user(pw: &libc::passwd, range: (u32, u32), shells: Option<&str>) -> Option<User> {
+    // SAFETY: NSS fills an entry's fields with null or NUL-terminated
+    // strings, valid until the next passwd call on this thread.
+    let (name, gecos, home, shell) = unsafe { (passwd_field(pw.pw_name), passwd_field(pw.pw_gecos), passwd_field(pw.pw_dir), passwd_field(pw.pw_shell)) };
+    login_user(&name, pw.pw_uid, &gecos, &home, &shell, range, shells)
+}
+
+/// Login users on this machine, through NSS: `/etc/passwd` and whatever
+/// else nsswitch.conf lists (systemd-homed users exist only there).
 pub fn list_users() -> Vec<User> {
-    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
     let range = uid_range(&std::fs::read_to_string("/etc/login.defs").unwrap_or_default());
     let shells = std::fs::read_to_string("/etc/shells").ok();
-    parse_passwd(&passwd, range, shells.as_deref())
+    let mut users = Vec::new();
+    // SAFETY: setpwent/getpwent/endpwent walk NSS's process-wide passwd
+    // cursor, which only this call uses; each entry is copied before the
+    // next getpwent overwrites its storage.
+    unsafe {
+        libc::setpwent();
+        while let Some(pw) = libc::getpwent().as_ref() {
+            users.extend(entry_user(pw, range, shells.as_deref()));
+        }
+        libc::endpwent();
+    }
+    sorted(users)
 }
 
 /// The current user (demo mode), from the passwd entry of our uid.
 pub fn current_user() -> Option<User> {
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
-    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
-    parse_passwd(&passwd, (uid, uid), None).into_iter().next().or_else(|| {
+    // SAFETY: getpwuid returns null or an entry in static storage, copied
+    // by `entry_user` before any other passwd call.
+    unsafe { libc::getpwuid(uid).as_ref() }.and_then(|pw| entry_user(pw, (uid, uid), None)).or_else(|| {
         let name = std::env::var("USER").ok()?;
         Some(User { display: name.clone(), name, uid, home: dirs::home_dir().unwrap_or_default(), shell: String::new() })
     })
@@ -215,6 +259,16 @@ broken line
         assert_eq!(users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), vec!["guest"]);
         assert_eq!(uid_range("# defs\nUID_MIN\t\t\t 500\nUID_MAX 2000\n"), (500, 2000));
         assert_eq!(uid_range(""), (1000, 60000));
+    }
+
+    #[test]
+    fn lists_systemd_homed_users_above_uid_max() {
+        let passwd = "gianluca:x:60455:60455:Gianluca:/home/gianluca:/usr/bin/fish\n\
+                      ntpd-rs:x:63961:63961:Dynamic User:/:/usr/bin/nologin\n\
+                      past:x:60514:60514::/home/past:/bin/bash\n";
+        let users = parse_passwd(passwd, (1000, 60000), None);
+        assert_eq!(users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), vec!["gianluca"]);
+        assert_eq!(users[0].display, "Gianluca");
     }
 
     fn png(width: u32, height: u32) -> Vec<u8> {
