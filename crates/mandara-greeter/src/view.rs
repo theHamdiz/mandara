@@ -731,7 +731,15 @@ impl GreeterView {
         let lang = mandara_i18n::language();
         // The demo and the preview show only you; the real greeter lists
         // every login user (minus hidden ones).
-        let all: Vec<User> = if demo { crate::users::current_user().into_iter().collect() } else { list_users() };
+        // Manual mode shows no list: skip NSS enumeration (directory sources
+        // can be slow) instead of discarding its result.
+        let all: Vec<User> = if demo {
+            crate::users::current_user().into_iter().collect()
+        } else if config.user.list == UserList::Manual {
+            Vec::new()
+        } else {
+            list_users()
+        };
         let mut users: Vec<User> = all.into_iter().filter(|u| !config.user.hidden.contains(&u.name)).collect();
         let state = GreeterState::load(&state_path(demo));
         // The colour scheme picked with the switcher last time.

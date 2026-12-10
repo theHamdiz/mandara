@@ -132,14 +132,19 @@ fn entry_user(pw: &libc::passwd, range: (u32, u32), shells: Option<&str>) -> Opt
 pub fn list_users() -> Vec<User> {
     let range = uid_range(&std::fs::read_to_string("/etc/login.defs").unwrap_or_default());
     let shells = std::fs::read_to_string("/etc/shells").ok();
-    let mut users = Vec::new();
+    let mut users: Vec<User> = Vec::new();
     // SAFETY: setpwent/getpwent/endpwent walk NSS's process-wide passwd
     // cursor, which only this call uses; each entry is copied before the
     // next getpwent overwrites its storage.
     unsafe {
         libc::setpwent();
         while let Some(pw) = libc::getpwent().as_ref() {
-            users.extend(entry_user(pw, range, shells.as_deref()));
+            // The first source in nsswitch.conf wins a name, as getpwnam does.
+            if let Some(user) = entry_user(pw, range, shells.as_deref())
+                && !users.iter().any(|u| u.name == user.name)
+            {
+                users.push(user);
+            }
         }
         libc::endpwent();
     }
