@@ -364,6 +364,9 @@ pub struct GreeterView {
     manual: Option<String>,
     sessions: Vec<Session>,
     session_ix: usize,
+    /// The session was picked by hand since the user was: a remembered
+    /// one no longer replaces it.
+    session_chosen: bool,
     session_menu: bool,
     /// Picks the mask shapes (fresh per entry, so they say nothing about
     /// the characters).
@@ -764,6 +767,7 @@ impl GreeterView {
             manual: Some(String::new()),
             sessions,
             session_ix,
+            session_chosen: false,
             session_menu: false,
             mask_seed: symbols::seed_from_clock(),
             fades: Fades::default(),
@@ -906,8 +910,8 @@ impl GreeterView {
         self.user_ix = ix;
         self.manual = None;
         self.field = Field::Password;
-        if let Some(id) = self.state.sessions.get(&self.users[ix].user.name)
-            && let Some(s) = self.sessions.iter().position(|s| &s.id == id)
+        if !self.session_chosen
+            && let Some(s) = self.remembered_session(&self.users[ix].user.name)
         {
             self.session_ix = s;
         }
@@ -1205,6 +1209,14 @@ impl GreeterView {
                 self.fail(tl("Enter your password"), cx);
                 return;
             }
+            // A typed name gets its remembered session too (the list may
+            // not have picked it), unless one was chosen by hand.
+            if self.manual.is_some()
+                && !self.session_chosen
+                && let Some(s) = self.remembered_session(&user)
+            {
+                self.session_ix = s;
+            }
             let secret = std::mem::take(&mut self.password);
             auth.send(AuthCommand::Begin { user, secret });
         }
@@ -1311,7 +1323,8 @@ impl GreeterView {
             self.manual = None;
             self.user_ix = ix;
             let def = self.sessions.iter().position(|s| s.id == self.config.session.default).unwrap_or(0);
-            self.session_ix = self.state.sessions.get(&self.users[ix].user.name).and_then(|id| self.sessions.iter().position(|s| &s.id == id)).unwrap_or(def);
+            self.session_ix = self.remembered_session(&self.users[ix].user.name).unwrap_or(def);
+            self.session_chosen = false;
             self.field = Field::Password;
         }
         self.follow_user_wallpaper();
@@ -1320,10 +1333,17 @@ impl GreeterView {
         cx.notify();
     }
 
+    /// The session `name` last logged in to, if it is still installed.
+    fn remembered_session(&self, name: &str) -> Option<usize> {
+        let id = self.state.sessions.get(name)?;
+        self.sessions.iter().position(|s| &s.id == id)
+    }
+
     fn cycle_session(&mut self, delta: isize) {
         let n = self.sessions.len() as isize;
         if n > 0 {
             self.session_ix = ((self.session_ix as isize + delta).rem_euclid(n)) as usize;
+            self.session_chosen = true;
         }
     }
 
@@ -2893,6 +2913,7 @@ impl GreeterView {
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.session_ix = i;
+                            this.session_chosen = true;
                             this.session_menu = false;
                             this.field = Field::Password;
                             this.activity();
@@ -2977,6 +2998,7 @@ impl GreeterView {
                         .hover(|st| st.bg(gpui::white().opacity(0.10)))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.session_ix = i;
+                            this.session_chosen = true;
                             this.session_menu = false;
                             this.field = Field::Password;
                             this.activity();
