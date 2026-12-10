@@ -367,6 +367,9 @@ pub struct GreeterView {
     /// The session was picked by hand since the user was: a remembered
     /// one no longer replaces it.
     session_chosen: bool,
+    /// Someone pressed a key or clicked since the screen appeared: the
+    /// user list arriving late no longer moves the input.
+    touched: bool,
     session_menu: bool,
     /// Picks the mask shapes (fresh per entry, so they say nothing about
     /// the characters).
@@ -768,6 +771,7 @@ impl GreeterView {
             sessions,
             session_ix,
             session_chosen: false,
+            touched: false,
             session_menu: false,
             mask_seed: symbols::seed_from_clock(),
             fades: Fades::default(),
@@ -902,7 +906,7 @@ impl GreeterView {
             .detach();
         }
         self.users = users.into_iter().map(|user| UserEntry { avatar: None, user }).collect();
-        let busy = self.manual.as_ref().is_some_and(|name| !name.is_empty()) || !self.password.is_empty() || self.phase != Phase::Idle || self.prompt.is_some();
+        let busy = self.touched || self.manual.as_ref().is_some_and(|name| !name.is_empty()) || !self.password.is_empty() || self.phase != Phase::Idle || self.prompt.is_some();
         if self.users.is_empty() || busy {
             return false;
         }
@@ -1180,9 +1184,12 @@ impl GreeterView {
         }
     }
 
+    /// Someone pressed a key or clicked (a pointer that only moves wakes
+    /// the screen without counting).
     fn activity(&mut self) {
         self.last_activity = Instant::now();
         self.awake = true;
+        self.touched = true;
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -3422,7 +3429,8 @@ impl Render for GreeterView {
                 this.last_pointer = Some(e.position);
                 if moved {
                     let was_awake = this.awake;
-                    this.activity();
+                    this.last_activity = Instant::now();
+                    this.awake = true;
                     if !was_awake {
                         // Idle redraws come from a slow timer: wake now.
                         cx.notify();
