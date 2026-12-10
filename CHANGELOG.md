@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Clicking a focused app in the dock now cycles through all of its open windows.
+
 ### Fixed
 
 - **Dock focus-cycle visits every window of an app.** Clicking a focused app
