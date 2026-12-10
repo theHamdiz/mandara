@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Clicking a focused app in the dock now cycles through all of its open windows.
+
+### Fixed
+
+- **Dock focus-cycle visits every window of an app.** Clicking a focused app
+  with three or more open windows now cycles through all of them in stable
+  window-id order instead of bouncing between the two most recently used
+  windows.
+
 ## 0.47.0 — 2026-12-08
 
 This release turns the single bar into a set of bars you can arrange yourself,
