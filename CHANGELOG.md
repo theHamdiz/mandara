@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.47.3 — 2026-12-11
+
 systemd-homed users now appear on the login screen right after boot, not
 only after their first logout.
 
