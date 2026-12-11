@@ -45,6 +45,12 @@ pub fn uid_range(login_defs: &str) -> (u32, u32) {
     range
 }
 
+/// Whether `shell` is the stand-in systemd-homed reports (with `/` as home)
+/// for a user whose home is not active yet, as on the first login after boot.
+fn homed_fallback(shell: &str) -> bool {
+    shell.trim().rsplit('/').next() == Some("systemd-home-fallback-shell")
+}
+
 /// Whether `shell` lets the user log in.
 fn login_shell(shell: &str, shells: Option<&str>) -> bool {
     let shell = shell.trim();
@@ -55,6 +61,10 @@ fn login_shell(shell: &str, shells: Option<&str>) -> bool {
     let base = shell.rsplit('/').next().unwrap_or(shell);
     if matches!(base, "nologin" | "false" | "true" | "sync" | "halt" | "shutdown") {
         return false;
+    }
+    // It activates the home and runs the real shell, but is not in /etc/shells.
+    if homed_fallback(shell) {
+        return true;
     }
     match shells {
         Some(list) => list.lines().map(str::trim).any(|l| l == shell) || !list.lines().any(|l| l.trim().starts_with('/')),
@@ -197,9 +207,11 @@ pub fn current_user() -> Option<User> {
 
 /// Avatar candidates: AccountsService's `IconFile` (what Studio → Users
 /// sets), its icon directory (world-readable on most systems, so it works
-/// for the greeter user), then `~/.face`.
+/// for the greeter user), then `~/.face`. An inactive systemd-homed user's
+/// home is the stand-in `/`, so only AccountsService's pictures count.
 pub fn avatar_paths(user: &User) -> Vec<PathBuf> {
-    mandara_services::accounts::avatar_candidates(&user.name, &user.home)
+    let home = (!homed_fallback(&user.shell)).then_some(user.home.as_path());
+    mandara_services::accounts::avatar_candidates(&user.name, home)
 }
 
 /// The largest avatar file read. A user chooses what `~/.face` is, and the
@@ -300,12 +312,24 @@ broken line
 
     #[test]
     fn lists_systemd_homed_users_above_uid_max() {
-        let passwd = "gianluca:x:60455:60455:Gianluca:/home/gianluca:/usr/bin/fish\n\
+        let passwd = "layla:x:60455:60455:Layla Nour:/home/layla:/usr/bin/fish\n\
                       ntpd-rs:x:63961:63961:Dynamic User:/:/usr/bin/nologin\n\
                       past:x:60514:60514::/home/past:/bin/bash\n";
         let users = parse_passwd(passwd, (1000, 60000), None);
-        assert_eq!(users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), vec!["gianluca"]);
-        assert_eq!(users[0].display, "Gianluca");
+        assert_eq!(users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), vec!["layla"]);
+        assert_eq!(users[0].display, "Layla Nour");
+    }
+
+    #[test]
+    fn lists_inactive_systemd_homed_users() {
+        // What NSS reports for a homed user before their home is activated.
+        let passwd = "layla:x:60455:60455:Layla Nour:/:/usr/bin/systemd-home-fallback-shell\n";
+        let users = parse_passwd(passwd, (1000, 60000), Some("/bin/bash\n/usr/bin/fish\n"));
+        assert_eq!(users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), vec!["layla"]);
+        // `/` is the stand-in home: only AccountsService's pictures count.
+        assert_eq!(avatar_paths(&users[0]), mandara_services::accounts::avatar_candidates("layla", None));
+        let active = User { home: PathBuf::from("/home/layla"), shell: "/usr/bin/fish".into(), ..users[0].clone() };
+        assert!(avatar_paths(&active).ends_with(&[PathBuf::from("/home/layla/.face"), PathBuf::from("/home/layla/.face.icon")]));
     }
 
     fn png(width: u32, height: u32) -> Vec<u8> {

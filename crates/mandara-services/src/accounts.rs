@@ -749,8 +749,8 @@ async fn icon_file_lookup(user_name: &str) -> zbus::Result<String> {
 }
 
 /// Avatar candidates in order: AccountsService's `IconFile`, its icon
-/// directory, then `~/.face` / `~/.face.icon`.
-pub fn avatar_candidates(user_name: &str, home: &Path) -> Vec<PathBuf> {
+/// directory, then `~/.face` / `~/.face.icon` when the home is known.
+pub fn avatar_candidates(user_name: &str, home: Option<&Path>) -> Vec<PathBuf> {
     let mut list = Vec::with_capacity(4);
     if let Some(p) = icon_file_for(user_name) {
         list.push(p);
@@ -759,8 +759,10 @@ pub fn avatar_candidates(user_name: &str, home: &Path) -> Vec<PathBuf> {
     if !list.contains(&cached) {
         list.push(cached);
     }
-    list.push(home.join(".face"));
-    list.push(home.join(".face.icon"));
+    if let Some(home) = home {
+        list.push(home.join(".face"));
+        list.push(home.join(".face.icon"));
+    }
     list
 }
 

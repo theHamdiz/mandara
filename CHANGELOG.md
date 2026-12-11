@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+systemd-homed users now appear on the login screen right after boot, not
+only after their first logout.
+
+### Fixed
+
+- **systemd-homed users on the first login after boot.** Until a homed
+  user's home is unlocked, the system reports a stand-in shell for them, and
+  the login screen left them out of the list. They are now listed from the
+  first login, not only after logging out.
+
 ## 0.47.2 — 2026-12-11
 
 systemd-homed users can now log in from Mandara's login screen and are
