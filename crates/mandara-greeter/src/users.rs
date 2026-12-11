@@ -156,6 +156,33 @@ pub fn list_users() -> Vec<User> {
     sorted(users)
 }
 
+/// `name`'s passwd entry through NSS, whether or not the user list has it
+/// (it may still be loading, or the name was typed). `None` when there is
+/// no such user or the account can't log in. Blocks on NSS: call it off the
+/// UI thread.
+pub fn user_named(name: &str) -> Option<User> {
+    /// The largest buffer tried for one entry.
+    const MAX_BUF: usize = 1 << 20;
+    let c_name = std::ffi::CString::new(name).ok()?;
+    let mut buf = vec![0 as libc::c_char; 1024];
+    loop {
+        // SAFETY: an all-zero `passwd` is valid (null pointers, zero ids).
+        let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found = std::ptr::null_mut();
+        // SAFETY: every pointer is valid for the call and `buf.len()` is its
+        // size; getpwnam_r writes the strings into `buf` only.
+        let rc = unsafe { libc::getpwnam_r(c_name.as_ptr(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut found) };
+        if rc == libc::ERANGE && buf.len() < MAX_BUF {
+            buf.resize(buf.len() * 2, 0);
+            continue;
+        }
+        if rc != 0 || found.is_null() {
+            return None;
+        }
+        return entry_user(&pw, (pw.pw_uid, pw.pw_uid), None);
+    }
+}
+
 /// The current user (demo mode), from the passwd entry of our uid.
 pub fn current_user() -> Option<User> {
     // SAFETY: getuid has no preconditions.
@@ -336,5 +363,15 @@ broken line
         assert_eq!(u("Ada King Lovelace").initials(), "AL");
         assert_eq!(u("").initials(), "X");
         assert_eq!(u("ليلى نور").initials(), "لن");
+    }
+
+    #[test]
+    fn user_named_looks_up_unlisted_accounts() {
+        assert!(user_named("no-such-user-mandara").is_none());
+        assert!(user_named("bad\0name").is_none());
+        let me = current_user().expect("the test runs as a user");
+        if !me.shell.is_empty() {
+            assert_eq!(user_named(&me.name).map(|u| (u.uid, u.shell)), Some((me.uid, me.shell)));
+        }
     }
 }

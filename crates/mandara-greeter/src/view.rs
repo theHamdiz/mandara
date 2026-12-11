@@ -47,7 +47,7 @@ use crate::greetd::{Notes, Step, wipe};
 use crate::i18n::{tl, tlf};
 use crate::power::PowerAction;
 use crate::sessions::{GreeterState, Session, SessionKind, list_sessions, state_path};
-use crate::users::{User, list_users, load_avatar};
+use crate::users::{User, list_users, load_avatar, user_named};
 
 /// The caret stays solid this long after a key press, then blinks.
 const CARET_HOLD: Duration = Duration::from_millis(600);
@@ -1268,16 +1268,26 @@ impl GreeterView {
                 if let Some(s) = notes_status(&notes) {
                     self.status = s;
                 }
-                let (cmd, env) = match self.sessions.get(self.session_ix) {
-                    Some(s) => (s.command(), s.env()),
-                    None => {
-                        let name = self.username();
-                        let user = name.and_then(|n| self.users.iter().find(|u| u.user.name == n)).map(|u| &u.user);
-                        (fallback_session_command(user), Vec::new())
+                if let Some(s) = self.sessions.get(self.session_ix) {
+                    if let Some(auth) = &self.auth {
+                        auth.send(AuthCommand::Start { cmd: s.command(), env: s.env() });
                     }
-                };
-                if let Some(auth) = &self.auth {
-                    auth.send(AuthCommand::Start { cmd, env });
+                } else {
+                    // No session installed: the user's own login shell, looked
+                    // up through NSS when the list doesn't have them (still
+                    // loading, or a typed name).
+                    let name = self.username();
+                    let listed = name.as_deref().and_then(|n| self.users.iter().find(|u| u.user.name == n)).map(|u| u.user.clone());
+                    let lookup = cx.background_executor().spawn(async move { listed.or_else(|| name.as_deref().and_then(user_named)) });
+                    cx.spawn(async move |this, cx| {
+                        let user = lookup.await;
+                        this.update(cx, |this, _| {
+                            if let Some(auth) = this.auth.as_ref().filter(|a| a.is_current(attempt)) {
+                                auth.send(AuthCommand::Start { cmd: fallback_session_command(user.as_ref()), env: Vec::new() });
+                            }
+                        })
+                    })
+                    .detach();
                 }
             }
             AuthEvent::Step(Step::Prompt { secret, message }, notes) => {
