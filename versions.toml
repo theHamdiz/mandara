@@ -4,23 +4,23 @@
 
 [mandara-app]
 kind = "binary"
-version = "0.47.1"
-hash = "0c41fe1b3c21b0c584f45be4af8e6e0d"
+version = "0.47.2"
+hash = "3666832ef8768c9289e6a22305b7e24c"
 
 [mandara-compositor]
 kind = "library"
-version = "0.42.0"
-hash = "0406e50ccdffec6fa035a9f481ab80dc"
+version = "0.42.1"
+hash = "97128e64c913d92d8ea90ac2c5000580"
 
 [mandara-config]
 kind = "library"
-version = "0.43.0"
-hash = "bc8922fa59137505c0d3ad9794c6a2d9"
+version = "0.43.1"
+hash = "fe977d15709698b54488a08f5dd3b194"
 
 [mandara-core]
 kind = "library"
-version = "0.15.0"
-hash = "5ddafa05773a30cf8fd01df58c01a5ba"
+version = "0.15.1"
+hash = "f811895f06d58aebdc552b8ea803c032"
 
 [mandara-delta]
 kind = "tool"
@@ -29,8 +29,8 @@ hash = "9ad24a052b86016b404a07ecdae2c1c8"
 
 [mandara-greeter]
 kind = "library"
-version = "0.44.1"
-hash = "a96f0c7f0ba4a48c15594647dfd3d1b1"
+version = "0.44.2"
+hash = "fee650cb39a845be242ed32a91f66c6b"
 
 [mandara-i18n]
 kind = "library"
@@ -49,28 +49,28 @@ hash = "be2321102d4b6d2cd394f0fed257b232"
 
 [mandara-plugins]
 kind = "library"
-version = "0.42.0"
-hash = "31d86d058f55bfa027ba02b7c607c757"
+version = "0.42.1"
+hash = "657df310d33aa23504359064ca6d99d8"
 
 [mandara-services]
 kind = "library"
-version = "0.45.0"
-hash = "4df69a4aecf6fb4475ad5d66a72b5409"
+version = "0.45.1"
+hash = "c8b844fef1c430adcb0a326bed2652e0"
 
 [mandara-studio]
 kind = "library"
-version = "0.46.1"
-hash = "a6c50a121145a54829a8cb6be1ba583d"
+version = "0.46.2"
+hash = "cdb04c188fd82ac6901da302efb089ed"
 
 [mandara-theme]
 kind = "library"
-version = "0.8.0"
-hash = "9979de5464292a7d32eb47adfdb696a6"
+version = "0.8.1"
+hash = "1c848743ce61de325f23d09d9542eec7"
 
 [mandara-ui]
 kind = "library"
-version = "0.44.1"
-hash = "1bfdb59b452bfaddc368269d9774886e"
+version = "0.44.2"
+hash = "68d38296f85105c2c7c9bab7152be8f7"
 
 [mandara-version]
 kind = "library"
@@ -79,8 +79,8 @@ hash = "13e281b46e7d720c59dffc5dfa5dc3bb"
 
 [mandara-wallgen]
 kind = "library"
-version = "0.42.0"
-hash = "8d87721bae742c4036cb8373dea442d0"
+version = "0.42.1"
+hash = "658327e38e748c6b4fc4d6b3524c6bc6"
 
 [mandara-webp]
 kind = "library"

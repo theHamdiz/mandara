@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.47.2 — 2026-12-11
+
 systemd-homed users can now log in from Mandara's login screen and are
 recognised by the lock screen, and GTK 3 apps read Mandara's colours again.
 
