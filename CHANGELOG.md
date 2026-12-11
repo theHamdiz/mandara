@@ -6,6 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
+systemd-homed users now appear on the login screen right after boot, not
+only after their first logout.
+
 ### Fixed
 
 - **systemd-homed users on the first login after boot.** Until a homed

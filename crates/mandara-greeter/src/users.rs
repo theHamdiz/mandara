@@ -45,6 +45,12 @@ pub fn uid_range(login_defs: &str) -> (u32, u32) {
     range
 }
 
+/// Whether `shell` is the stand-in systemd-homed reports (with `/` as home)
+/// for a user whose home is not active yet, as on the first login after boot.
+fn homed_fallback(shell: &str) -> bool {
+    shell.trim().rsplit('/').next() == Some("systemd-home-fallback-shell")
+}
+
 /// Whether `shell` lets the user log in.
 fn login_shell(shell: &str, shells: Option<&str>) -> bool {
     let shell = shell.trim();
@@ -56,10 +62,8 @@ fn login_shell(shell: &str, shells: Option<&str>) -> bool {
     if matches!(base, "nologin" | "false" | "true" | "sync" | "halt" | "shutdown") {
         return false;
     }
-    // systemd-homed reports this shell (and `/` as home) for a home that is
-    // not active yet, as on the first login after boot. It activates the home
-    // and runs the real shell, but it is not in /etc/shells.
-    if base == "systemd-home-fallback-shell" {
+    // It activates the home and runs the real shell, but is not in /etc/shells.
+    if homed_fallback(shell) {
         return true;
     }
     match shells {
@@ -203,9 +207,14 @@ pub fn current_user() -> Option<User> {
 
 /// Avatar candidates: AccountsService's `IconFile` (what Studio → Users
 /// sets), its icon directory (world-readable on most systems, so it works
-/// for the greeter user), then `~/.face`.
+/// for the greeter user), then `~/.face`. An inactive systemd-homed user's
+/// home is the stand-in `/`, so only AccountsService's pictures count.
 pub fn avatar_paths(user: &User) -> Vec<PathBuf> {
-    mandara_services::accounts::avatar_candidates(&user.name, &user.home)
+    let mut paths = mandara_services::accounts::avatar_candidates(&user.name, &user.home);
+    if homed_fallback(&user.shell) {
+        paths.retain(|p| p.parent() != Some(user.home.as_path()));
+    }
+    paths
 }
 
 /// The largest avatar file read. A user chooses what `~/.face` is, and the
@@ -320,6 +329,10 @@ broken line
         let passwd = "layla:x:60455:60455:Layla Nour:/:/usr/bin/systemd-home-fallback-shell\n";
         let users = parse_passwd(passwd, (1000, 60000), Some("/bin/bash\n/usr/bin/fish\n"));
         assert_eq!(users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), vec!["layla"]);
+        // `/` is the stand-in home: `/.face` is nobody's avatar.
+        let paths = avatar_paths(&users[0]);
+        assert!(!paths.is_empty(), "AccountsService's pictures stay");
+        assert!(paths.iter().all(|p| p.parent() != Some(Path::new("/"))), "{paths:?}");
     }
 
     fn png(width: u32, height: u32) -> Vec<u8> {
