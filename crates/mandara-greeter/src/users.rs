@@ -212,7 +212,8 @@ pub fn current_user() -> Option<User> {
 pub fn avatar_paths(user: &User) -> Vec<PathBuf> {
     let mut paths = mandara_services::accounts::avatar_candidates(&user.name, &user.home);
     if homed_fallback(&user.shell) {
-        paths.retain(|p| p.parent() != Some(user.home.as_path()));
+        let (face, face_icon) = (user.home.join(".face"), user.home.join(".face.icon"));
+        paths.retain(|p| *p != face && *p != face_icon);
     }
     paths
 }
@@ -332,7 +333,7 @@ broken line
         // `/` is the stand-in home: `/.face` is nobody's avatar.
         let paths = avatar_paths(&users[0]);
         assert!(!paths.is_empty(), "AccountsService's pictures stay");
-        assert!(paths.iter().all(|p| p.parent() != Some(Path::new("/"))), "{paths:?}");
+        assert!(!paths.iter().any(|p| p == Path::new("/.face") || p == Path::new("/.face.icon")), "{paths:?}");
     }
 
     fn png(width: u32, height: u32) -> Vec<u8> {
