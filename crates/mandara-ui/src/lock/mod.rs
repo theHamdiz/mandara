@@ -366,7 +366,7 @@ fn current_user() -> PasswdEntry {
 /// Avatar candidates: AccountsService's `IconFile`, its icon directory,
 /// then `~/.face` (same order as the greeter).
 fn load_avatar(user: &PasswdEntry, size: u32) -> Option<Pixmap> {
-    mandara_services::accounts::avatar_candidates(&user.name, &user.home).into_iter().find_map(|p| {
+    mandara_services::accounts::avatar_candidates(&user.name, Some(&user.home)).into_iter().find_map(|p| {
         let img = image::open(&p).ok()?;
         let side = img.width().min(img.height());
         let square = img.crop_imm((img.width() - side) / 2, (img.height() - side) / 2, side, side);

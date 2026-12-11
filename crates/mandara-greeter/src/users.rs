@@ -210,12 +210,8 @@ pub fn current_user() -> Option<User> {
 /// for the greeter user), then `~/.face`. An inactive systemd-homed user's
 /// home is the stand-in `/`, so only AccountsService's pictures count.
 pub fn avatar_paths(user: &User) -> Vec<PathBuf> {
-    let mut paths = mandara_services::accounts::avatar_candidates(&user.name, &user.home);
-    if homed_fallback(&user.shell) {
-        let (face, face_icon) = (user.home.join(".face"), user.home.join(".face.icon"));
-        paths.retain(|p| *p != face && *p != face_icon);
-    }
-    paths
+    let home = (!homed_fallback(&user.shell)).then_some(user.home.as_path());
+    mandara_services::accounts::avatar_candidates(&user.name, home)
 }
 
 /// The largest avatar file read. A user chooses what `~/.face` is, and the
@@ -330,10 +326,10 @@ broken line
         let passwd = "layla:x:60455:60455:Layla Nour:/:/usr/bin/systemd-home-fallback-shell\n";
         let users = parse_passwd(passwd, (1000, 60000), Some("/bin/bash\n/usr/bin/fish\n"));
         assert_eq!(users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), vec!["layla"]);
-        // `/` is the stand-in home: `/.face` is nobody's avatar.
-        let paths = avatar_paths(&users[0]);
-        assert!(!paths.is_empty(), "AccountsService's pictures stay");
-        assert!(!paths.iter().any(|p| p == Path::new("/.face") || p == Path::new("/.face.icon")), "{paths:?}");
+        // `/` is the stand-in home: only AccountsService's pictures count.
+        assert_eq!(avatar_paths(&users[0]), mandara_services::accounts::avatar_candidates("layla", None));
+        let active = User { home: PathBuf::from("/home/layla"), shell: "/usr/bin/fish".into(), ..users[0].clone() };
+        assert!(avatar_paths(&active).ends_with(&[PathBuf::from("/home/layla/.face"), PathBuf::from("/home/layla/.face.icon")]));
     }
 
     fn png(width: u32, height: u32) -> Vec<u8> {
