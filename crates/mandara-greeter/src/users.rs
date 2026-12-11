@@ -56,6 +56,12 @@ fn login_shell(shell: &str, shells: Option<&str>) -> bool {
     if matches!(base, "nologin" | "false" | "true" | "sync" | "halt" | "shutdown") {
         return false;
     }
+    // systemd-homed reports this shell (and `/` as home) for a home that is
+    // not active yet, as on the first login after boot. It activates the home
+    // and runs the real shell, but it is not in /etc/shells.
+    if base == "systemd-home-fallback-shell" {
+        return true;
+    }
     match shells {
         Some(list) => list.lines().map(str::trim).any(|l| l == shell) || !list.lines().any(|l| l.trim().starts_with('/')),
         None => true,
@@ -300,12 +306,20 @@ broken line
 
     #[test]
     fn lists_systemd_homed_users_above_uid_max() {
-        let passwd = "gianluca:x:60455:60455:Gianluca:/home/gianluca:/usr/bin/fish\n\
+        let passwd = "layla:x:60455:60455:Layla Nour:/home/layla:/usr/bin/fish\n\
                       ntpd-rs:x:63961:63961:Dynamic User:/:/usr/bin/nologin\n\
                       past:x:60514:60514::/home/past:/bin/bash\n";
         let users = parse_passwd(passwd, (1000, 60000), None);
-        assert_eq!(users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), vec!["gianluca"]);
-        assert_eq!(users[0].display, "Gianluca");
+        assert_eq!(users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), vec!["layla"]);
+        assert_eq!(users[0].display, "Layla Nour");
+    }
+
+    #[test]
+    fn lists_inactive_systemd_homed_users() {
+        // What NSS reports for a homed user before their home is activated.
+        let passwd = "layla:x:60455:60455:Layla Nour:/:/usr/bin/systemd-home-fallback-shell\n";
+        let users = parse_passwd(passwd, (1000, 60000), Some("/bin/bash\n/usr/bin/fish\n"));
+        assert_eq!(users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), vec!["layla"]);
     }
 
     fn png(width: u32, height: u32) -> Vec<u8> {
