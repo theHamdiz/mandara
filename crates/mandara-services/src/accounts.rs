@@ -557,6 +557,56 @@ pub fn current_uid() -> u64 {
     u64::from(rustix::process::getuid().as_raw())
 }
 
+/// An account's passwd entry as NSS resolves it: `/etc/passwd`,
+/// systemd-homed, LDAP, or whatever else nsswitch.conf lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PasswdEntry {
+    pub name: String,
+    /// The GECOS full name, or the login name when there is none.
+    pub display: String,
+    pub home: PathBuf,
+}
+
+/// The full name in a GECOS field (its first comma-separated part), or
+/// `name` when that is empty.
+pub fn display_name(gecos: &str, name: &str) -> String {
+    let full = gecos.split(',').next().unwrap_or("").trim();
+    if full.is_empty() { name } else { full }.to_string()
+}
+
+/// `uid`'s passwd entry through NSS. systemd-homed users exist only there,
+/// never in `/etc/passwd`.
+pub fn passwd_entry(uid: u32) -> Option<PasswdEntry> {
+    /// The largest buffer tried for one entry.
+    const MAX_BUF: usize = 1 << 20;
+    let mut buf = vec![0 as libc::c_char; 1024];
+    loop {
+        // SAFETY: an all-zero `passwd` is valid (null pointers, zero ids).
+        let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found = std::ptr::null_mut();
+        // SAFETY: every pointer is valid for the call and `buf.len()` is its
+        // size; getpwuid_r writes the strings into `buf` only.
+        let rc = unsafe { libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut found) };
+        if rc == libc::ERANGE && buf.len() < MAX_BUF {
+            buf.resize(buf.len() * 2, 0);
+            continue;
+        }
+        if rc != 0 || found.is_null() {
+            return None;
+        }
+        let field = |p: *const libc::c_char| {
+            if p.is_null() {
+                return String::new();
+            }
+            // SAFETY: non-null fields are NUL-terminated strings in `buf`,
+            // which outlives this closure.
+            unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned()
+        };
+        let name = field(pw.pw_name);
+        return Some(PasswdEntry { display: display_name(&field(pw.pw_gecos), &name), home: PathBuf::from(field(pw.pw_dir)), name });
+    }
+}
+
 fn prop<'a, T>(props: &'a HashMap<String, OwnedValue>, key: &str) -> Option<T>
 where
     T: TryFrom<&'a zbus::zvariant::Value<'a>>,
@@ -933,5 +983,18 @@ mod tests {
         println!("{} ({}) icon={:?}", me.display_name(), me.user_name, me.icon_file);
         println!("{:?}", crate::runtime::block_on(icon_file_lookup(&me.user_name)));
         assert_eq!(icon_file_for(&me.user_name), me.photo().map(Path::to_path_buf));
+    }
+
+    #[test]
+    fn display_name_is_the_gecos_full_name_or_the_login() {
+        assert_eq!(display_name("Layla Nour,,,", "layla"), "Layla Nour");
+        assert_eq!(display_name("", "bare"), "bare");
+        assert_eq!(display_name(" ,room 4", "bare"), "bare");
+    }
+
+    #[test]
+    fn passwd_entry_resolves_through_nss() {
+        assert_eq!(passwd_entry(0).map(|e| e.name).as_deref(), Some("root"));
+        assert!(passwd_entry(u32::MAX - 1).is_none());
     }
 }

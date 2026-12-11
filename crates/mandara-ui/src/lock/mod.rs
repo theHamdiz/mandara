@@ -60,6 +60,7 @@ use mandara_core::password_symbols::{self as symbols, Fades, Row, Symbol};
 use mandara_core::{FrameClock, SpringConfig, SpringValue};
 use mandara_i18n::{t, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginRegistry};
+use mandara_services::accounts::PasswdEntry;
 use mandara_theme::{Color, MandaraPalette, ThemeEngine};
 use serde_json::json;
 use tiny_skia::{Pixmap, PixmapMut};
@@ -352,36 +353,19 @@ pub const RELOCK_EXIT: i32 = 70;
 
 // ─────────────────────────────── the user ───────────────────────────────
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct User {
-    pub name: String,
-    pub display: String,
-    pub home: PathBuf,
-}
-
-/// The `/etc/passwd` entry for `uid` (`display` from the GECOS full name).
-pub fn parse_passwd(passwd: &str, uid: u32) -> Option<User> {
-    passwd.lines().filter(|l| !l.starts_with('#')).find_map(|line| {
-        let f: Vec<&str> = line.split(':').collect();
-        if f.len() < 7 || f[2].parse::<u32>().ok()? != uid {
-            return None;
-        }
-        let full = f[4].split(',').next().unwrap_or("").trim();
-        Some(User { name: f[0].to_string(), display: if full.is_empty() { f[0].to_string() } else { full.to_string() }, home: PathBuf::from(f[5]) })
-    })
-}
-
-fn current_user() -> User {
+/// The locking user, through NSS (systemd-homed users are not in
+/// `/etc/passwd`), else `$USER` and `$HOME`.
+fn current_user() -> PasswdEntry {
     let uid = rustix::process::getuid().as_raw();
-    std::fs::read_to_string("/etc/passwd").ok().and_then(|p| parse_passwd(&p, uid)).unwrap_or_else(|| {
+    mandara_services::accounts::passwd_entry(uid).unwrap_or_else(|| {
         let name = std::env::var("USER").unwrap_or_else(|_| uid.to_string());
-        User { display: name.clone(), name, home: dirs::home_dir().unwrap_or_default() }
+        PasswdEntry { display: name.clone(), name, home: dirs::home_dir().unwrap_or_default() }
     })
 }
 
 /// Avatar candidates: AccountsService's `IconFile`, its icon directory,
 /// then `~/.face` (same order as the greeter).
-fn load_avatar(user: &User, size: u32) -> Option<Pixmap> {
+fn load_avatar(user: &PasswdEntry, size: u32) -> Option<Pixmap> {
     mandara_services::accounts::avatar_candidates(&user.name, &user.home).into_iter().find_map(|p| {
         let img = image::open(&p).ok()?;
         let side = img.width().min(img.height());
@@ -464,7 +448,7 @@ pub struct LockScreen {
     palette: MandaraPalette,
     fonts: Fonts,
     clock_24h: bool,
-    user: User,
+    user: PasswdEntry,
     avatar: Option<Pixmap>,
     wallpaper: Option<Pixmap>,
     wallpaper_rx: Option<std::sync::mpsc::Receiver<LoadedWallpaper>>,
@@ -526,7 +510,7 @@ impl LockScreen {
         palette: MandaraPalette,
         fonts: Fonts,
         clock_24h: bool,
-        user: User,
+        user: PasswdEntry,
         auth: AuthWorker,
         wallpaper: Option<PathBuf>,
         deadline: Option<Instant>,
@@ -1813,7 +1797,7 @@ mod tests {
 
     /// A test screen whose password checks run `make`'s authenticators.
     fn screen_with(demo: bool, make: impl Fn() -> Box<dyn Authenticator> + Send + Sync + 'static) -> LockScreen {
-        let user = User { name: "amira".into(), display: "Amira Said".into(), home: PathBuf::from("/nonexistent") };
+        let user = PasswdEntry { name: "amira".into(), display: "Amira Said".into(), home: PathBuf::from("/nonexistent") };
         let mut s = LockScreen::new(
             demo,
             mandara_theme::engine::default_palette(true),
@@ -1897,11 +1881,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_passwd_entries() {
-        let passwd = "root:x:0:0:root:/root:/bin/bash\nlayla:x:1000:1000:Layla Nour,,,:/home/layla:/usr/bin/fish\nbare:x:1001:1001::/home/bare:/bin/sh\n";
-        assert_eq!(parse_passwd(passwd, 1000).unwrap().display, "Layla Nour");
-        assert_eq!(parse_passwd(passwd, 1001).unwrap().display, "bare");
-        assert!(parse_passwd(passwd, 4242).is_none());
+    fn initials_take_the_first_and_last_names() {
         assert_eq!(initials("Layla Nour"), "LN");
     }
 

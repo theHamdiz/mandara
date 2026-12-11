@@ -47,7 +47,7 @@ use crate::greetd::{Notes, Step, wipe};
 use crate::i18n::{tl, tlf};
 use crate::power::PowerAction;
 use crate::sessions::{GreeterState, Session, SessionKind, list_sessions, state_path};
-use crate::users::{User, list_users, load_avatar};
+use crate::users::{User, list_users, load_avatar, user_named};
 
 /// The caret stays solid this long after a key press, then blinks.
 const CARET_HOLD: Duration = Duration::from_millis(600);
@@ -364,6 +364,12 @@ pub struct GreeterView {
     manual: Option<String>,
     sessions: Vec<Session>,
     session_ix: usize,
+    /// The session was picked by hand since the user was: a remembered
+    /// one no longer replaces it.
+    session_chosen: bool,
+    /// Someone pressed a key or clicked since the screen appeared: the
+    /// user list arriving late no longer moves the input.
+    touched: bool,
     session_menu: bool,
     /// Picks the mask shapes (fresh per entry, so they say nothing about
     /// the characters).
@@ -729,10 +735,6 @@ impl GreeterView {
         config.normalize();
         let demo = !matches!(mode, Mode::Live { demo: false });
         let lang = mandara_i18n::language();
-        // The demo and the preview show only you; the real greeter lists
-        // every login user (minus hidden ones).
-        let all: Vec<User> = if demo { crate::users::current_user().into_iter().collect() } else { list_users() };
-        let mut users: Vec<User> = all.into_iter().filter(|u| !config.user.hidden.contains(&u.name)).collect();
         let state = GreeterState::load(&state_path(demo));
         // The colour scheme picked with the switcher last time.
         if config.placement(Element::Themes).visible
@@ -740,33 +742,13 @@ impl GreeterView {
         {
             config.theme.preset = theme;
         }
-        if config.user.list == UserList::LastUser
-            && let Some(last) = state.last_user.clone()
-        {
-            users.retain(|u| u.name == last);
-        }
-        if config.user.list == UserList::Manual {
-            users.clear();
-        }
-        // Avatars are decoded off the UI thread once the view exists (a
-        // user's picture is untrusted input of any size): the monogram shows
-        // until a picture arrives.
-        let avatars: Vec<(String, gpui::Task<Option<Arc<RenderImage>>>)> = if config.user.avatar_source == AvatarSource::Auto {
-            users.iter().cloned().map(|u| (u.name.clone(), cx.background_executor().spawn(async move { load_avatar(&u, AVATAR_PX) }))).collect()
-        } else {
-            Vec::new()
-        };
-        let users: Vec<UserEntry> = users.into_iter().map(|user| UserEntry { avatar: None, user }).collect();
         let mut sessions = list_sessions(lang.posix());
         if !config.session.x11 {
             sessions.retain(|s| s.kind == SessionKind::Wayland);
         }
-        let user_ix = state.last_user.as_ref().and_then(|n| users.iter().position(|u| &u.user.name == n)).unwrap_or(0);
-        let default_session = sessions.iter().position(|s| s.id == config.session.default).unwrap_or(0);
-        let session_ix = users.get(user_ix).and_then(|u| state.sessions.get(&u.user.name)).and_then(|id| sessions.iter().position(|s| &s.id == id)).unwrap_or(default_session);
-        let manual = users.is_empty().then(String::new);
+        let session_ix = sessions.iter().position(|s| s.id == config.session.default).unwrap_or(0);
         let background = Self::make_background(&config, demo, mode == Mode::Preview, target);
-        tracing::info!("greeter: {} users, {} sessions", users.len(), sessions.len());
+        tracing::info!("greeter: {} sessions", sessions.len());
         let reduced = config.accessibility.reduced_motion;
         let m = &config.motion;
         let enter: Vec<SpringValue<f32>> = Element::ALL.iter().map(|_| SpringValue::new(if m.entrance { 0.0 } else { 1.0 }, spring(m.entrance_spring, reduced))).collect();
@@ -781,12 +763,15 @@ impl GreeterView {
             palette_from: None,
             seed: None,
             palette: p,
-            users,
-            user_ix,
-            field: if manual.is_some() { Field::Username } else { Field::Password },
-            manual,
+            // No list yet (see `set_users`): the name field works meanwhile.
+            users: Vec::new(),
+            user_ix: 0,
+            field: Field::Username,
+            manual: Some(String::new()),
             sessions,
             session_ix,
+            session_chosen: false,
+            touched: false,
             session_menu: false,
             mask_seed: symbols::seed_from_clock(),
             fades: Fades::default(),
@@ -858,8 +843,52 @@ impl GreeterView {
             config,
         };
         this.started = Instant::now();
+        // The demo and the preview show only you; the real greeter lists
+        // every login user (minus hidden ones), found off the UI thread: a
+        // directory source in nsswitch.conf can be slow, and the screen and
+        // the name field must not wait for it. Manual mode shows no list, so
+        // it skips the enumeration.
+        if demo {
+            this.set_users(crate::users::current_user().into_iter().collect(), cx);
+        } else if this.config.user.list != UserList::Manual {
+            let listing = cx.background_executor().spawn(async { list_users() });
+            cx.spawn(async move |this, cx| {
+                let all = listing.await;
+                this.update(cx, |this, cx| {
+                    if this.set_users(all, cx) {
+                        this.follow_user_wallpaper();
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
         this.follow_user_wallpaper();
-        if !avatars.is_empty() {
+        this
+    }
+
+    /// Shows the login users `all` (minus hidden ones, or only the last one
+    /// in `LastUser` mode) and picks the last one to log in, unless someone
+    /// is already typing a name or logging in. Returns whether it picked one.
+    fn set_users(&mut self, all: Vec<User>, cx: &mut Context<Self>) -> bool {
+        let list = self.config.user.list;
+        let mut users: Vec<User> = all.into_iter().filter(|u| !self.config.user.hidden.contains(&u.name)).collect();
+        if list == UserList::LastUser
+            && let Some(last) = &self.state.last_user
+        {
+            users.retain(|u| &u.name == last);
+        }
+        if list == UserList::Manual {
+            users.clear();
+        }
+        tracing::info!("greeter: {} users", users.len());
+        // Avatars are decoded off the UI thread (a user's picture is
+        // untrusted input of any size): the monogram shows until a picture
+        // arrives.
+        if self.config.user.avatar_source == AvatarSource::Auto && !users.is_empty() {
+            let avatars: Vec<(String, gpui::Task<Option<Arc<RenderImage>>>)> =
+                users.iter().cloned().map(|u| (u.name.clone(), cx.background_executor().spawn(async move { load_avatar(&u, AVATAR_PX) }))).collect();
             cx.spawn(async move |this, cx| {
                 for (name, decoding) in avatars {
                     let picture = decoding.await;
@@ -876,7 +905,21 @@ impl GreeterView {
             })
             .detach();
         }
-        this
+        self.users = users.into_iter().map(|user| UserEntry { avatar: None, user }).collect();
+        let busy = self.touched || self.manual.as_ref().is_some_and(|name| !name.is_empty()) || !self.password.is_empty() || self.phase != Phase::Idle || self.prompt.is_some();
+        if self.users.is_empty() || busy {
+            return false;
+        }
+        let ix = self.state.last_user.as_ref().and_then(|n| self.users.iter().position(|u| &u.user.name == n)).unwrap_or(0);
+        self.user_ix = ix;
+        self.manual = None;
+        self.field = Field::Password;
+        if !self.session_chosen
+            && let Some(s) = self.remembered_session(&self.users[ix].user.name)
+        {
+            self.session_ix = s;
+        }
+        true
     }
 
     /// `preview`: the small Studio preview decodes clips in lite mode (the
@@ -1141,9 +1184,12 @@ impl GreeterView {
         }
     }
 
+    /// Someone pressed a key or clicked (a pointer that only moves wakes
+    /// the screen without counting).
     fn activity(&mut self) {
         self.last_activity = Instant::now();
         self.awake = true;
+        self.touched = true;
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -1169,6 +1215,14 @@ impl GreeterView {
             if self.password.is_empty() {
                 self.fail(tl("Enter your password"), cx);
                 return;
+            }
+            // A typed name gets its remembered session too (the list may
+            // not have picked it), unless one was chosen by hand.
+            if self.manual.is_some()
+                && !self.session_chosen
+                && let Some(s) = self.remembered_session(&user)
+            {
+                self.session_ix = s;
             }
             let secret = std::mem::take(&mut self.password);
             auth.send(AuthCommand::Begin { user, secret });
@@ -1214,16 +1268,26 @@ impl GreeterView {
                 if let Some(s) = notes_status(&notes) {
                     self.status = s;
                 }
-                let (cmd, env) = match self.sessions.get(self.session_ix) {
-                    Some(s) => (s.command(), s.env()),
-                    None => {
-                        let name = self.username();
-                        let user = name.and_then(|n| self.users.iter().find(|u| u.user.name == n)).map(|u| &u.user);
-                        (fallback_session_command(user), Vec::new())
+                if let Some(s) = self.sessions.get(self.session_ix) {
+                    if let Some(auth) = &self.auth {
+                        auth.send(AuthCommand::Start { cmd: s.command(), env: s.env() });
                     }
-                };
-                if let Some(auth) = &self.auth {
-                    auth.send(AuthCommand::Start { cmd, env });
+                } else {
+                    // No session installed: the user's own login shell, looked
+                    // up through NSS when the list doesn't have them (still
+                    // loading, or a typed name).
+                    let name = self.username();
+                    let listed = name.as_deref().and_then(|n| self.users.iter().find(|u| u.user.name == n)).map(|u| u.user.clone());
+                    let lookup = cx.background_executor().spawn(async move { listed.or_else(|| name.as_deref().and_then(user_named)) });
+                    cx.spawn(async move |this, cx| {
+                        let user = lookup.await;
+                        this.update(cx, |this, _| {
+                            if let Some(auth) = this.auth.as_ref().filter(|a| a.is_current(attempt)) {
+                                auth.send(AuthCommand::Start { cmd: fallback_session_command(user.as_ref()), env: Vec::new() });
+                            }
+                        })
+                    })
+                    .detach();
                 }
             }
             AuthEvent::Step(Step::Prompt { secret, message }, notes) => {
@@ -1269,6 +1333,7 @@ impl GreeterView {
         self.clear_dots();
         self.prompt = None;
         self.status = Status::None;
+        self.session_chosen = false;
         if ix >= self.users.len() {
             self.manual = Some(String::new());
             self.field = Field::Username;
@@ -1276,7 +1341,7 @@ impl GreeterView {
             self.manual = None;
             self.user_ix = ix;
             let def = self.sessions.iter().position(|s| s.id == self.config.session.default).unwrap_or(0);
-            self.session_ix = self.state.sessions.get(&self.users[ix].user.name).and_then(|id| self.sessions.iter().position(|s| &s.id == id)).unwrap_or(def);
+            self.session_ix = self.remembered_session(&self.users[ix].user.name).unwrap_or(def);
             self.field = Field::Password;
         }
         self.follow_user_wallpaper();
@@ -1285,10 +1350,17 @@ impl GreeterView {
         cx.notify();
     }
 
+    /// The session `name` last logged in to, if it is still installed.
+    fn remembered_session(&self, name: &str) -> Option<usize> {
+        let id = self.state.sessions.get(name)?;
+        self.sessions.iter().position(|s| &s.id == id)
+    }
+
     fn cycle_session(&mut self, delta: isize) {
         let n = self.sessions.len() as isize;
         if n > 0 {
             self.session_ix = ((self.session_ix as isize + delta).rem_euclid(n)) as usize;
+            self.session_chosen = true;
         }
     }
 
@@ -2858,6 +2930,7 @@ impl GreeterView {
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.session_ix = i;
+                            this.session_chosen = true;
                             this.session_menu = false;
                             this.field = Field::Password;
                             this.activity();
@@ -2942,6 +3015,7 @@ impl GreeterView {
                         .hover(|st| st.bg(gpui::white().opacity(0.10)))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.session_ix = i;
+                            this.session_chosen = true;
                             this.session_menu = false;
                             this.field = Field::Password;
                             this.activity();
@@ -3365,7 +3439,8 @@ impl Render for GreeterView {
                 this.last_pointer = Some(e.position);
                 if moved {
                     let was_awake = this.awake;
-                    this.activity();
+                    this.last_activity = Instant::now();
+                    this.awake = true;
                     if !was_awake {
                         // Idle redraws come from a slow timer: wake now.
                         cx.notify();

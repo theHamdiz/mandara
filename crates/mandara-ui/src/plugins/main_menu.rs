@@ -404,7 +404,7 @@ pub(crate) struct Me {
 }
 
 /// Who you are, read from the system at most every [`ME_TTL`]: the home
-/// page renders often and this reads `/etc/passwd`, the host name and the
+/// page renders often and this reads the passwd entry, the host name and the
 /// picture's path.
 pub(crate) fn me() -> Me {
     static CACHE: std::sync::Mutex<Option<(Instant, Me)>> = std::sync::Mutex::new(None);
@@ -421,9 +421,7 @@ pub(crate) fn me() -> Me {
 
 fn read_me() -> Me {
     let uid = rustix::process::getuid().as_raw();
-    let user = std::fs::read_to_string("/etc/passwd")
-        .ok()
-        .and_then(|t| crate::lock::parse_passwd(&t, uid));
+    let user = mandara_services::accounts::passwd_entry(uid);
     let login = user
         .as_ref()
         .map(|u| u.name.clone())

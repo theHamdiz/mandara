@@ -6,6 +6,32 @@ About → What's new shows it too.
 
 ## Unreleased
 
+systemd-homed users can now log in from Mandara's login screen and are
+recognised by the lock screen, and GTK 3 apps read Mandara's colours again.
+
+### Fixed
+
+- **systemd-homed users on the login screen.** The greeter now lists every
+  account the system knows (local, systemd-homed, directory services), not
+  just `/etc/passwd`, so homed users can log in by picking their name
+  instead of typing it. Every login design shows them.
+- **The lock screen and main menu know homed users.** Their full name and
+  home folder (for `~/.face`) now come from the same lookup, so a homed user
+  no longer sees only their login name and a monogram.
+- **A slow user directory no longer holds up the login screen.** Users are
+  looked up in the background; the name field works right away, and when
+  the list arrives it does not move your cursor or replace a session you
+  already picked or a name you already typed. With no desktop session
+  installed, logging in still starts your own login shell, even for a name
+  typed by hand.
+- **Remembered sessions follow the user you log in as.** Typing a name by
+  hand, or switching to Other, now picks that user's last session, unless
+  you chose one yourself.
+- **GTK 3 apps read Mandara's colours.** Translucent colours in the
+  generated GTK stylesheet are written as `rgba()`, which GTK 3 accepts;
+  before, every GTK 3 app warned about the stylesheet and ignored those
+  colours.
+
 ## 0.47.1 — 2026-12-10
 
 Clicking a focused app in the dock now cycles through all of its open windows.

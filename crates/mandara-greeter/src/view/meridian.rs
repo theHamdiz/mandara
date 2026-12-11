@@ -251,6 +251,7 @@ impl GreeterView {
                             .hover(|st| st.text_color(ink))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.session_ix = i;
+                                this.session_chosen = true;
                                 this.session_menu = false;
                                 this.field = Field::Password;
                                 this.activity();
