@@ -1323,6 +1323,7 @@ impl GreeterView {
         self.clear_dots();
         self.prompt = None;
         self.status = Status::None;
+        self.session_chosen = false;
         if ix >= self.users.len() {
             self.manual = Some(String::new());
             self.field = Field::Username;
@@ -1331,7 +1332,6 @@ impl GreeterView {
             self.user_ix = ix;
             let def = self.sessions.iter().position(|s| s.id == self.config.session.default).unwrap_or(0);
             self.session_ix = self.remembered_session(&self.users[ix].user.name).unwrap_or(def);
-            self.session_chosen = false;
             self.field = Field::Password;
         }
         self.follow_user_wallpaper();
