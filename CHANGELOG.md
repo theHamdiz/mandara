@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.47.4 — 2026-12-12
+
 Studio can now change the passwords of systemd-homed users.
 
 ### Fixed
