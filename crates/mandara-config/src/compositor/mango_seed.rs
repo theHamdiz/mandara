@@ -167,13 +167,6 @@ fn mirror_relative_includes(text: &str, source: &Path, probe_dir: &Path) -> Resu
         std::fs::copy(&from, &to)?;
         let nested = std::fs::read_to_string(&from).unwrap_or_default();
         pending.extend(relative_includes(&nested));
-        if let Some(dir) = relative.parent() {
-            pending.extend(
-                relative_includes(&nested)
-                    .into_iter()
-                    .map(|child| dir.join(child)),
-            );
-        }
     }
     Ok(())
 }
@@ -182,7 +175,17 @@ fn relative_includes(text: &str) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     for line in text.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with('#') || !trimmed.contains("source") {
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        let key = trimmed
+            .split(['=', ' ', '\t'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'');
+        if key != "source" && key != "source_optional" {
             continue;
         }
         for part in trimmed.split(['=', ',', '[', ']', ' ', '\t']) {
@@ -471,14 +474,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("shared.conf"), "source=./leaf.conf\n").unwrap();
         std::fs::write(dir.path().join("leaf.conf"), "border_radius=6\n").unwrap();
+        std::fs::write(dir.path().join("private.dat"), "secret\n").unwrap();
         let probe = tempfile::tempdir().unwrap();
         mirror_relative_includes(
-            "[global]\nsource_optional = ['./shared.conf']\n",
+            "[var]\nsource_file = './private.dat'\n[global]\nsource_optional = ['./shared.conf']\n",
             &dir.path().join("config.toml"),
             probe.path(),
         )
         .unwrap();
         assert!(probe.path().join("shared.conf").is_file());
         assert!(probe.path().join("leaf.conf").is_file());
+        assert!(!probe.path().join("private.dat").exists());
     }
 }

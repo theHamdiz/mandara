@@ -101,10 +101,13 @@ fn named_dispatch(address: &str, name: &str) -> String {
 }
 
 fn is_special(id: Option<i64>, kind: &str, name: &str, address: &str) -> bool {
-    if kind == SPECIAL_KIND || id.is_some_and(|i| i < 0) || address.starts_with("special:") {
+    if kind == SPECIAL_KIND || id.is_some_and(|i| i < 0) {
         return true;
     }
-    kind.is_empty() && id.is_none() && name.starts_with("special:")
+    if !kind.is_empty() {
+        return false;
+    }
+    address.starts_with("special:") || (id.is_none() && name.starts_with("special:"))
 }
 
 /// The bar id for a numbered workspace, or for a named one.
@@ -577,6 +580,7 @@ mod tests {
         assert_eq!(named_dispatch("name:web", "dev"), "name:name:web");
         assert_eq!(named_dispatch("web", "dev"), "name:web");
         assert!(workspace_key(None, "regular", "special:work", "web").is_some());
+        assert!(workspace_key(None, "regular", "work", "special:work").is_some());
         assert!(is_special(None, "special", "magic", "special:magic"));
         let c: HyprClient = serde_json::from_str(
             r#"{"address":"0x55d0c0a1b2c0","mapped":true,"hidden":false,"visible":true,"acceptsInput":true,"at":[10,42],"size":[900,600],"workspace":{"address":"special:magic","type":"special","name":"special:magic"},"floating":true,"monitor":0,"class":"foot","title":"htop","initialClass":"foot","initialTitle":"foot","pid":42,"xwayland":false,"pinned":false,"pinFullscreened":false,"fullscreen":0,"fullscreenClient":0,"fullscreenHandler":"","allowedOverFullscreen":false,"grouped":[],"tags":[],"swallowing":"0x0","focusHistoryID":0,"inhibitingIdle":false,"xdgTag":"","xdgDescription":"","contentType":"none","tearingHint":false,"stableId":"1a"}"#,
