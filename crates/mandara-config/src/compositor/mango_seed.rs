@@ -76,11 +76,7 @@ pub(super) fn seed_in(
                 .context(mandara_i18n::t(
                     "creating a private directory for the configuration check",
                 ))?;
-            let ext = source
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .unwrap_or("conf");
-            let path = dir.path().join("check").with_extension(ext);
+            let path = probe_path(dir.path(), &source);
             {
                 use std::io::Write as _;
                 let mut file = std::fs::OpenOptions::new()
@@ -142,6 +138,15 @@ pub(super) fn seed_in(
         mandara_i18n::t("MangoWM rejected the configuration change. Previous settings were kept.")
     );
     Ok(true)
+}
+
+/// The probe keeps the source filename so relative includes cannot replace it.
+fn probe_path(dir: &Path, source: &Path) -> std::path::PathBuf {
+    let name = source
+        .file_name()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| std::ffi::OsStr::new("config.conf"));
+    dir.join(name)
 }
 
 /// Copies `./` includes beside the probe so nested includes resolve as they do
@@ -485,5 +490,32 @@ mod tests {
         assert!(probe.path().join("shared.conf").is_file());
         assert!(probe.path().join("leaf.conf").is_file());
         assert!(!probe.path().join("private.dat").exists());
+        let named = probe_path(probe.path(), std::path::Path::new("/etc/mango/config.conf"));
+        assert_eq!(named.file_name().and_then(|name| name.to_str()), Some("config.conf"));
+        std::fs::write(&named, "candidate\n").unwrap();
+        std::fs::create_dir(dir.path().join("check.conf")).unwrap();
+        std::fs::write(dir.path().join("check.conf/leaf.conf"), "border_radius=4\n").unwrap();
+        mirror_relative_includes(
+            "source=./check.conf/leaf.conf\n",
+            &dir.path().join("config.conf"),
+            probe.path(),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&named).unwrap(), "candidate\n");
+        assert!(probe.path().join("check.conf/leaf.conf").is_file());
+        std::fs::remove_dir_all(dir.path().join("check.conf")).unwrap();
+        std::fs::remove_dir_all(probe.path().join("check.conf")).unwrap();
+        std::fs::write(dir.path().join("check.conf"), "included\n").unwrap();
+        mirror_relative_includes(
+            "source=./check.conf\n",
+            &dir.path().join("config.conf"),
+            probe.path(),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&named).unwrap(), "candidate\n");
+        assert_eq!(
+            std::fs::read_to_string(probe.path().join("check.conf")).unwrap(),
+            "included\n"
+        );
     }
 }
