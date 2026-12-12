@@ -6,9 +6,13 @@ About → What's new shows it too.
 
 ## Unreleased
 
+App icons that come in only one unusual size now show up.
+
 ### Fixed
 
-- Apps whose icon comes in only one unusual size, like DevilutionX or Zed from Flathub (512 × 512 only), now show their icon in the launcher, dock and elsewhere.
+- **Icons in one unusual size.** Apps whose icon comes in only one
+  uncommon size, like DevilutionX or Zed from Flathub (512 × 512 only),
+  now show their icon in the launcher, the dock and elsewhere.
 
 ## 0.49.1 — 2026-12-13
 
