@@ -8214,7 +8214,7 @@
 
 "Compositor (default: detected)" = "컴포지터 (기본값: 자동 감지)"
 
-"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc or cosmic (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc 또는 cosmic을 선택하세요 (기본값: 자동 감지). 없는 컴포지터는 확인 후 설치할 수 있습니다. KWin을 사용하려면 Plasma가 이미 설치되어 있어야 합니다."
+"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc 또는 cosmic, driftwm을 선택하세요 (기본값: 자동 감지). 없는 컴포지터는 확인 후 설치할 수 있습니다. KWin을 사용하려면 Plasma가 이미 설치되어 있어야 합니다."
 
 "Install libxkbcommon before checking or changing compositor shortcuts." = "컴포지터 단축키를 확인하거나 변경하기 전에 libxkbcommon을 설치하세요."
 
@@ -9769,7 +9769,7 @@
 "Moves here from the other edge" = "다른 가장자리에서 이쪽으로 옮겨옴"
 "Slides out with tabs and cards" = "탭과 카드로 밀려 나옴"
 
-"a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "섹션 (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] 또는 plugins/<installed|marketplace|local>"
+"a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "섹션 (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] 또는 plugins/<installed|marketplace|local>"
 "a section (home, themes, wallpaper, desktop-widgets, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), themes/<colors|components|cursors|icons>, bars/<bar|side-bars|sidebar|panels|edges>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "섹션 (home, themes, wallpaper, desktop-widgets, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), themes/<colors|components|cursors|icons>, bars/<bar|side-bars|sidebar|panels|edges>, power/<part>, plugins/<id>[/settings] 또는 plugins/<installed|marketplace|local>"
 "--unverified, required for a link" = "--unverified, 링크에는 필수"
 "16-bit pixel art icons" = "16비트 픽셀 아트 아이콘"
@@ -11262,3 +11262,24 @@
 "Their home is managed by systemd-homed: it needs their current password too." = "이 사용자의 홈은 systemd-homed가 관리합니다: 현재 비밀번호도 필요합니다."
 "Your home is managed by systemd-homed: enter your current password too." = "내 홈은 systemd-homed가 관리합니다: 현재 비밀번호도 입력하세요."
 "systemd-homed manages this account: enter its current password" = "이 계정은 systemd-homed가 관리합니다: 현재 비밀번호를 입력하세요"
+"Apps and libraries built with GPUI" = "GPUI로 만든 앱과 라이브러리"
+"Contributors" = "기여자"
+"Couldn't load GPUI projects" = "GPUI 프로젝트를 불러오지 못했습니다"
+"Couldn't load contributors" = "기여자를 불러오지 못했습니다"
+"DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there." = "DriftWM 설정은 ~/.config/driftwm/config.toml에 있습니다. Mandara는 소켓으로 북마크, 창, 출력을 따르며 그곳에는 아무것도 쓰지 않습니다."
+"DriftWM settings stay in ~/.config/driftwm/config.toml" = "DriftWM 설정은 ~/.config/driftwm/config.toml에 있습니다"
+"DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks and writes nothing there." = "DriftWM 설정은 ~/.config/driftwm/config.toml에 있습니다. Mandara는 북마크를 따르며 그곳에는 아무것도 쓰지 않습니다."
+"File an issue" = "문제 신고"
+"GPUI Universe" = "GPUI 유니버스"
+"Loading GPUI projects…" = "GPUI 프로젝트를 불러오는 중…"
+"Loading contributors…" = "기여자를 불러오는 중…"
+"No projects match this search" = "이 검색과 맞는 프로젝트가 없습니다"
+"Open the awesome GPUI list" = "awesome GPUI 목록 열기"
+"People who built Mandara" = "Mandara를 만든 사람들"
+"Search GPUI projects…" = "GPUI 프로젝트 검색…"
+"To start Mandara with DriftWM, add {command} to autostart in ~/.config/driftwm/config.toml." = "DriftWM과 함께 Mandara를 시작하려면 ~/.config/driftwm/config.toml의 autostart에 {command}을 추가하세요."
+"Visit repository" = "저장소 방문"
+"Visit website" = "웹사이트 방문"
+"{count} contributions" = "기여 {count}회"
+"{count} people" = "{count}명"
+"{count} projects" = "프로젝트 {count}개"

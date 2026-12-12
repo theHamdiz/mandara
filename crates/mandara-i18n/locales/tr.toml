@@ -8460,7 +8460,7 @@
 
 "Compositor (default: detected)" = "Compositor (varsayılan: otomatik algılanır)"
 
-"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc or cosmic (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc veya cosmic seçin (varsayılan: otomatik algılanır). Eksik olanlar onayınız alındıktan sonra kurulabilir. KWin için Plasma önceden kurulmuş olmalıdır."
+"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc veya cosmic, driftwm seçin (varsayılan: otomatik algılanır). Eksik olanlar onayınız alındıktan sonra kurulabilir. KWin için Plasma önceden kurulmuş olmalıdır."
 
 "Install libxkbcommon before checking or changing compositor shortcuts." = "Compositor kısayollarını denetlemeden veya değiştirmeden önce libxkbcommon kurun."
 
@@ -10013,7 +10013,7 @@
 "Moves here from the other edge" = "Diğer kenardan buraya taşınır"
 "Slides out with tabs and cards" = "Sekmeler ve kartlarla kayarak açılır"
 
-"a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "bir bölüm (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] veya plugins/<installed|marketplace|local>"
+"a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "bir bölüm (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] veya plugins/<installed|marketplace|local>"
 "a section (home, themes, wallpaper, desktop-widgets, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), themes/<colors|components|cursors|icons>, bars/<bar|side-bars|sidebar|panels|edges>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "bir bölüm (home, themes, wallpaper, desktop-widgets, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), themes/<colors|components|cursors|icons>, bars/<bar|side-bars|sidebar|panels|edges>, power/<part>, plugins/<id>[/settings] veya plugins/<installed|marketplace|local>"
 "--unverified, required for a link" = "--unverified, bağlantı için gerekli"
 "16-bit pixel art icons" = "16 bit piksel sanatı simgeler"
@@ -11503,3 +11503,24 @@
 "Their home is managed by systemd-homed: it needs their current password too." = "Ev dizinini systemd-homed yönetiyor: geçerli parolası da gerekiyor."
 "Your home is managed by systemd-homed: enter your current password too." = "Ev dizininizi systemd-homed yönetiyor: geçerli parolanızı da girin."
 "systemd-homed manages this account: enter its current password" = "Bu hesabı systemd-homed yönetiyor: geçerli parolasını girin"
+"Apps and libraries built with GPUI" = "GPUI ile yapılmış uygulamalar ve kitaplıklar"
+"Contributors" = "Katkıda bulunanlar"
+"Couldn't load GPUI projects" = "GPUI projeleri yüklenemedi"
+"Couldn't load contributors" = "Katkıda bulunanlar yüklenemedi"
+"DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there." = "DriftWM ayarlarını ~/.config/driftwm/config.toml içinde tutar. Mandara yer imlerini, pencereleri ve çıkışları kendi soketinden izler ve oraya bir şey yazmaz."
+"DriftWM settings stay in ~/.config/driftwm/config.toml" = "DriftWM ayarları ~/.config/driftwm/config.toml içinde kalır"
+"DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks and writes nothing there." = "DriftWM ayarları ~/.config/driftwm/config.toml içinde kalır. Mandara yer imlerini izler ve oraya bir şey yazmaz."
+"File an issue" = "Sorun bildir"
+"GPUI Universe" = "GPUI Evreni"
+"Loading GPUI projects…" = "GPUI projeleri yükleniyor…"
+"Loading contributors…" = "Katkıda bulunanlar yükleniyor…"
+"No projects match this search" = "Bu aramayla eşleşen proje yok"
+"Open the awesome GPUI list" = "awesome GPUI listesini aç"
+"People who built Mandara" = "Mandara’yı yapan kişiler"
+"Search GPUI projects…" = "GPUI projelerinde ara…"
+"To start Mandara with DriftWM, add {command} to autostart in ~/.config/driftwm/config.toml." = "Mandara’yı DriftWM ile başlatmak için {command} komutunu ~/.config/driftwm/config.toml içindeki autostart listesine ekleyin."
+"Visit repository" = "Depoyu ziyaret et"
+"Visit website" = "Siteyi ziyaret et"
+"{count} contributions" = "{count} katkı"
+"{count} people" = "{count} kişi"
+"{count} projects" = "{count} proje"

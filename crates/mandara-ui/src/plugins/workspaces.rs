@@ -591,6 +591,8 @@ impl Look {
 const APPS_INLINE: usize = 8;
 /// Workspace names this short are shown instead of their number.
 const SHORT_NAME_CHARS: usize = 2;
+/// Longest unnumbered name drawn in full on a pill, in characters.
+const NAME_LABEL_CHARS: usize = 16;
 
 fn pills<'a>(
     model: &'a NavigationModel,
@@ -616,6 +618,10 @@ fn pills<'a>(
             (Labels::Dots, _) => DOT_LABEL.into(),
             (Labels::Auto, Some(n)) if !n.is_empty() && n.chars().count() <= SHORT_NAME_CHARS => {
                 n.to_string().into()
+            }
+            // Named places, including DriftWM bookmarks, show their name.
+            (Labels::Auto, Some(n)) if mandara_compositor::is_unnumbered(id) && !n.is_empty() => {
+                n.chars().take(NAME_LABEL_CHARS).collect::<String>().into()
             }
             // A workspace without a number (Sway's `web`): its id is made
             // up, so the start of its name stands in for the number.

@@ -62,8 +62,23 @@ pub(super) fn seed_in(
         "{}",
         mandara_i18n::t("MangoWM's system configuration is too large to copy safely.")
     );
+    let original = text.clone();
+    let text = without_rejected_drag_tile_small(&text);
     super::mango_includes::preserve_targets(&source, &destination, &text)?;
-    let mut before = doctor::check_with(Target::Mango, &source, env);
+    let probe = if text == original {
+        None
+    } else {
+        // The system directory is not writable for a normal user. The probe
+        // lives in the temporary directory, which is.
+        let probe =
+            std::env::temp_dir().join(format!("mandara-seed-check-{}.conf", std::process::id()));
+        std::fs::write(&probe, &text)?;
+        Some(probe)
+    };
+    let mut before = doctor::check_with(Target::Mango, probe.as_deref().unwrap_or(&source), env);
+    if let Some(probe) = probe {
+        let _ = std::fs::remove_file(probe);
+    }
     ensure!(
         before.status == CheckerStatus::Ran && before.problems() == 0,
         "{}\n{}",
@@ -110,6 +125,33 @@ pub(super) fn seed_in(
     Ok(true)
 }
 
+/// Drops `drag_tile_small`, including a doctor-commented copy. Current
+/// MangoWM rejects the key, and a new installation should not receive it.
+fn without_rejected_drag_tile_small(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if is_drag_tile_small_line(line) {
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+fn is_drag_tile_small_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    let body = trimmed.strip_prefix('#').map(str::trim).unwrap_or(trimmed);
+    let body = body
+        .strip_prefix("mandara-doctor:")
+        .map(str::trim)
+        .unwrap_or(body);
+    let Some(rest) = body.strip_prefix("drag_tile_small") else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    rest.starts_with('=') || rest.is_empty()
+}
+
 fn remove_written(lock: &WriteLock, stamp: FileStamp) -> Result<()> {
     lock.check_stamp(Some(stamp))?;
     std::fs::remove_file(lock.target())?;
@@ -120,4 +162,22 @@ fn remove_written(lock: &WriteLock, stamp: FileStamp) -> Result<()> {
     )?
     .sync_all()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejected_drag_tile_small_lines_are_not_seeded() {
+        let input = "border_radius=6\n# mandara-doctor: drag_tile_small=1\ndrag_tile_small=1\n# drag_tile_small = 0\nanimations=1\ndrag_tile_small_extra=1\n";
+        assert_eq!(
+            without_rejected_drag_tile_small(input),
+            "border_radius=6\nanimations=1\ndrag_tile_small_extra=1\n"
+        );
+        assert_eq!(
+            without_rejected_drag_tile_small("border_radius=6\n"),
+            "border_radius=6\n"
+        );
+    }
 }

@@ -21,11 +21,46 @@ const PANELS: &str = tk("Panel grain");
 macro_rules! surface {
     ($group:expr, $key:literal, $what:expr) => {
         [
-            s(Section::Themes, $group, concat!("/grain/", $key, "/style"), tk("Grain"), $what, Control::Choice(GRAIN_STYLES)),
-            s(Section::Themes, $group, concat!("/grain/", $key, "/amount"), tk("Grain strength"), tk("How visible the grain is; it always stays subtle"), span(ranges::AMOUNT, "")),
-            s(Section::Themes, $group, concat!("/grain/", $key, "/scale"), tk("Grain size"), tk("Size of each speck"), span(ranges::SCALE, " px")),
-            s(Section::Themes, $group, concat!("/grain/", $key, "/contrast"), tk("Grain contrast"), tk("Higher makes strong specks stand out from faint ones"), span(ranges::CONTRAST, "")),
-            s(Section::Themes, $group, concat!("/grain/", $key, "/tint"), tk("Grain colour"), tk("Neutral specks, or specks in the hue of the theme's surfaces"), Control::Choice(GRAIN_TINTS)),
+            s(
+                Section::Themes,
+                $group,
+                concat!("/grain/", $key, "/style"),
+                tk("Grain"),
+                $what,
+                Control::Choice(GRAIN_STYLES),
+            ),
+            s(
+                Section::Themes,
+                $group,
+                concat!("/grain/", $key, "/amount"),
+                tk("Grain strength"),
+                tk("How visible the grain is; it always stays subtle"),
+                span(ranges::AMOUNT, ""),
+            ),
+            s(
+                Section::Themes,
+                $group,
+                concat!("/grain/", $key, "/scale"),
+                tk("Grain size"),
+                tk("Size of each speck"),
+                span(ranges::SCALE, " px"),
+            ),
+            s(
+                Section::Themes,
+                $group,
+                concat!("/grain/", $key, "/contrast"),
+                tk("Grain contrast"),
+                tk("Higher makes strong specks stand out from faint ones"),
+                span(ranges::CONTRAST, ""),
+            ),
+            s(
+                Section::Themes,
+                $group,
+                concat!("/grain/", $key, "/tint"),
+                tk("Grain colour"),
+                tk("Neutral specks, or specks in the hue of the theme's surfaces"),
+                Control::Choice(GRAIN_TINTS),
+            ),
         ]
     };
 }
@@ -33,10 +68,22 @@ macro_rules! surface {
 pub(super) fn entries() -> impl Iterator<Item = Setting> {
     [
         surface!(STUDIO, "studio", tk("A fine texture behind Studio's pages")),
-        surface!(CARDS, "cards", tk("A fine texture on cards and grouped lists, in the shell and in Studio")),
-        surface!(BARS, "bars", tk("A fine texture on the bars and their capsules")),
+        surface!(
+            CARDS,
+            "cards",
+            tk("A fine texture on cards and grouped lists, in the shell and in Studio")
+        ),
+        surface!(
+            BARS,
+            "bars",
+            tk("A fine texture on the bars and their capsules")
+        ),
         surface!(LAUNCHER, "launcher", tk("A fine texture on the launcher")),
-        surface!(PANELS, "panels", tk("A fine texture on drop-down and plugin panels")),
+        surface!(
+            PANELS,
+            "panels",
+            tk("A fine texture on drop-down and plugin panels")
+        ),
     ]
     .into_iter()
     .flatten()
@@ -70,14 +117,27 @@ mod tests {
         let all: Vec<Setting> = entries().collect();
         assert_eq!(all.len(), GROUPS.len() * 5);
         for group in GROUPS {
-            assert_eq!(all.iter().filter(|s| s.group == group).count(), 5, "{group}");
+            assert_eq!(
+                all.iter().filter(|s| s.group == group).count(),
+                5,
+                "{group}"
+            );
         }
         let cfg = ShellConfig::default();
-        assert!(locked("/grain/bars/amount", &cfg).is_some(), "off: the numbers wait for a style");
+        assert!(
+            locked("/grain/bars/amount", &cfg).is_none(),
+            "shipped film grain leaves the numbers editable"
+        );
         assert!(locked("/grain/bars/style", &cfg).is_none());
-        let mut on = cfg.clone();
-        on.grain.bars.style = GrainStyle::Film;
-        assert!(locked("/grain/bars/amount", &on).is_none());
-        assert!(locked("/grain/cards/amount", &on).is_some(), "each surface on its own");
+        let mut off = cfg.clone();
+        off.grain.bars.style = GrainStyle::None;
+        assert!(
+            locked("/grain/bars/amount", &off).is_some(),
+            "off: the numbers wait for a style"
+        );
+        assert!(
+            locked("/grain/cards/amount", &off).is_none(),
+            "each surface on its own"
+        );
     }
 }

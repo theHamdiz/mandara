@@ -8215,7 +8215,7 @@
 
 "Compositor (default: detected)" = "কম্পোজিটর (ডিফল্ট: স্বয়ংক্রিয় শনাক্তকরণ)"
 
-"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc or cosmic (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc অথবা cosmic বেছে নিন (ডিফল্ট: স্বয়ংক্রিয় শনাক্তকরণ)। অনুপস্থিত কম্পোজিটর অনুমতি চেয়ে ইনস্টল করা যায়। KWin-এর জন্য আগে থেকে Plasma ইনস্টল থাকতে হবে।"
+"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc অথবা cosmic, driftwm বেছে নিন (ডিফল্ট: স্বয়ংক্রিয় শনাক্তকরণ)। অনুপস্থিত কম্পোজিটর অনুমতি চেয়ে ইনস্টল করা যায়। KWin-এর জন্য আগে থেকে Plasma ইনস্টল থাকতে হবে।"
 
 "Install libxkbcommon before checking or changing compositor shortcuts." = "কম্পোজিটরের শর্টকাট পরীক্ষা বা পরিবর্তনের আগে libxkbcommon ইনস্টল করুন।"
 
@@ -9771,7 +9771,7 @@
 "Moves here from the other edge" = "অন্য প্রান্ত থেকে এখানে সরে আসে"
 "Slides out with tabs and cards" = "ট্যাব ও কার্ডসহ বেরিয়ে আসে"
 
-"a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "একটি বিভাগ (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] অথবা plugins/<installed|marketplace|local>"
+"a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "একটি বিভাগ (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] অথবা plugins/<installed|marketplace|local>"
 "a section (home, themes, wallpaper, desktop-widgets, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), themes/<colors|components|cursors|icons>, bars/<bar|side-bars|sidebar|panels|edges>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "একটি বিভাগ (home, themes, wallpaper, desktop-widgets, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), themes/<colors|components|cursors|icons>, bars/<bar|side-bars|sidebar|panels|edges>, power/<part>, plugins/<id>[/settings] অথবা plugins/<installed|marketplace|local>"
 "--unverified, required for a link" = "--unverified, লিংকের জন্য আবশ্যক"
 "16-bit pixel art icons" = "16-বিট পিক্সেল আর্ট আইকন"
@@ -11264,3 +11264,24 @@
 "Their home is managed by systemd-homed: it needs their current password too." = "তাদের হোম systemd-homed পরিচালনা করে: তাদের বর্তমান পাসওয়ার্ডও লাগবে।"
 "Your home is managed by systemd-homed: enter your current password too." = "আপনার হোম systemd-homed পরিচালনা করে: আপনার বর্তমান পাসওয়ার্ডও লিখুন।"
 "systemd-homed manages this account: enter its current password" = "এই অ্যাকাউন্টটি systemd-homed পরিচালনা করে: এর বর্তমান পাসওয়ার্ড লিখুন"
+"Apps and libraries built with GPUI" = "GPUI দিয়ে তৈরি অ্যাপ ও লাইব্রেরি"
+"Contributors" = "অবদানকারী"
+"Couldn't load GPUI projects" = "GPUI প্রকল্প লোড করা যায়নি"
+"Couldn't load contributors" = "অবদানকারী লোড করা যায়নি"
+"DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there." = "DriftWM তার সেটিং ~/.config/driftwm/config.toml-এ রাখে। মান্দারা তার সকেট দিয়ে বুকমার্ক, উইন্ডো ও আউটপুট অনুসরণ করে এবং সেখানে কিছু লেখে না।"
+"DriftWM settings stay in ~/.config/driftwm/config.toml" = "DriftWM-এর সেটিং ~/.config/driftwm/config.toml-এ থাকে"
+"DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks and writes nothing there." = "DriftWM-এর সেটিং ~/.config/driftwm/config.toml-এ থাকে। মান্দারা তার বুকমার্ক অনুসরণ করে এবং সেখানে কিছু লেখে না।"
+"File an issue" = "সমস্যা জানান"
+"GPUI Universe" = "GPUI মহাবিশ্ব"
+"Loading GPUI projects…" = "GPUI প্রকল্প লোড হচ্ছে…"
+"Loading contributors…" = "অবদানকারী লোড হচ্ছে…"
+"No projects match this search" = "এই খোঁজের সঙ্গে কোনো প্রকল্প মেলেনি"
+"Open the awesome GPUI list" = "awesome GPUI তালিকা খুলুন"
+"People who built Mandara" = "যারা মান্দারা তৈরি করেছেন"
+"Search GPUI projects…" = "GPUI প্রকল্প খুঁজুন…"
+"To start Mandara with DriftWM, add {command} to autostart in ~/.config/driftwm/config.toml." = "DriftWM-এর সঙ্গে মান্দারা চালু করতে {command} কে ~/.config/driftwm/config.toml-এর autostart-এ যোগ করুন।"
+"Visit repository" = "রিপোজিটরি দেখুন"
+"Visit website" = "ওয়েবসাইট দেখুন"
+"{count} contributions" = "{count}টি অবদান"
+"{count} people" = "{count} জন"
+"{count} projects" = "{count}টি প্রকল্প"

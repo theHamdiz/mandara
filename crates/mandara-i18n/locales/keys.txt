@@ -742,6 +742,7 @@ Approve & restore
 Apps
 Apps & tools
 Apps (desktop ids) or web addresses, comma separated (empty: your dock's apps)
+Apps and libraries built with GPUI
 Apps and packages
 Apps appear here with their own volume while they play.
 Apps asking for attention
@@ -1420,7 +1421,7 @@ Choose an operation for this filesystem. Each action is reviewed before administ
 Choose another…
 Choose at most 32 source folders, using absolute paths.
 Choose displays
-Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc or cosmic (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
+Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
 Choose matching login and lock designs in Studio.
 Choose one ayah to copy as an image
 Choose shared, sockets, devices or filesystems.
@@ -1695,6 +1696,7 @@ Continuous
 Contour lines
 Contours
 Contrast
+Contributors
 Control desk
 Control external monitors
 Control the focus timer
@@ -1820,6 +1822,8 @@ Couldn't install {app}
 Couldn't install {app}: {error}
 Couldn't keep that drop: {error}
 Couldn't list windows: {error}
+Couldn't load GPUI projects
+Couldn't load contributors
 Couldn't load it
 Couldn't load the site's icon: {error}
 Couldn't load this
@@ -2318,6 +2322,9 @@ Draws the cursor in software: fixes an invisible or flickering cursor on some GP
 Draws the wallpaper's subject over the desktop clock and widgets: hand-tuned, or with a small depth model downloaded on demand
 Drift in on a slant
 Drift: a slow, eased glide
+DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there.
+DriftWM settings stay in ~/.config/driftwm/config.toml
+DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks and writes nothing there.
 Drive
 Drive {n}
 Drives
@@ -2691,6 +2698,7 @@ Field style
 Field width
 File
 File access
+File an issue
 File count unavailable
 File dialogs float
 File manager
@@ -3039,6 +3047,7 @@ GPU temp
 GPU {n}
 GPU {n} power
 GPU {n} temp
+GPUI Universe
 GRAPHICS
 GRUB's menu is hidden on this system (GRUB_TIMEOUT_STYLE=hidden or GRUB_TIMEOUT=0): the theme shows when you hold Shift or press Esc while it starts.
 GTK
@@ -4184,8 +4193,10 @@ Loaded and initialized in {ms} ms · bar {bar} · panel {panel} · sidebar {side
 Loaded now
 Loaded units of the system or user manager, optionally filtered by name
 Loading Arch news…
+Loading GPUI projects…
 Loading backup history…
 Loading comments…
+Loading contributors…
 Loading logs…
 Loading menu…
 Loading more posts…
@@ -5121,6 +5132,7 @@ No profiles reported by the daemon
 No profiles yet
 No program to run was found in this archive
 No project folders found
+No projects match this search
 No randomness available: {error}
 No readable volumes — insert media or format the drive
 No release yet
@@ -5551,6 +5563,7 @@ Open the Qur'an panel
 Open the annotation editor instead of saving at once
 Open the app picker over the dock to add apps by searching
 Open the app you want to exclude, then come back here
+Open the awesome GPUI list
 Open the calendar
 Open the clock panel's calendar on a day or month
 Open the desktop's right-click menu at a point of a display (logical px)
@@ -5779,6 +5792,7 @@ Pending package updates from pacman, the AUR, APT, DNF, Zypper, XBPS, apk and Fl
 Pending updates by source (the last check; runs one if there is none)
 Pentagon
 People around you
+People who built Mandara
 People who use this computer
 People, sign-in, lock and privacy
 Per-app notification rules, in order
@@ -6910,6 +6924,7 @@ Search
 Search & results
 Search Arabic or meaning…
 Search Arabic, meaning or reference…
+Search GPUI projects…
 Search Wallhaven
 Search accounts…
 Search actions and settings
@@ -8710,6 +8725,7 @@ To get
 To live is so startling, it leaves but little room for other occupations.
 To start Mandara with Aqueous, add {command} to Aqueous's own startup settings.
 To start Mandara with COSMIC, add {command} in COSMIC Settings → Applications → Startup applications.
+To start Mandara with DriftWM, add {command} to autostart in ~/.config/driftwm/config.toml.
 To start Mandara with labwc, add the line “{command} &” to ~/.config/labwc/autostart.
 To use bitter words, when kind words are at hand, is like picking unripe fruit when the ripe fruit is there.
 To-do
@@ -9227,6 +9243,8 @@ Virtual
 Visible accounts
 Visible on every tag / workspace (pinned)
 Visible results
+Visit repository
+Visit website
 Visual window rule builder
 Visualizer
 Visualizer preview
@@ -9750,7 +9768,7 @@ a level for new, a cell (row,column) for select, a digit for digit and note
 a path key from `jannah paths`
 a reference: bukhari 1, muslim 2699a
 a reference: bukhari 1, muslim 2699a, abudawud 4031
-a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>
+a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>
 a shelf id (default: the newest shelf)
 a shelf id, last (default) or all
 a style id from `wallgen styles`
@@ -10380,6 +10398,7 @@ your default
 {count} comments
 {count} conflicted
 {count} connected
+{count} contributions
 {count} contributions in the last year · {days}-day streak
 {count} databases
 {count} days
@@ -10409,12 +10428,14 @@ your default
 {count} packages changed · closure {size}
 {count} packages from {sources} sources
 {count} pages
+{count} people
 {count} plugin updates
 {count} plugins
 {count} popular icon themes, downloaded on demand from their projects' GitHub releases, checked against a pinned checksum and installed to ~/.local/share/icons, plus your own from an archive, a folder or a link
 {count} popular themes, downloaded on demand from their authors' GitHub releases, checked against a pinned checksum and installed to ~/.local/share/icons, plus your own from an archive, a folder or a link
 {count} problems — checked {when} with {compositor}
 {count} processes · PIDs {pids}{more}
+{count} projects
 {count} ready to install
 {count} replies hidden
 {count} running · {checked}

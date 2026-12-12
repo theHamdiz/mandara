@@ -1,0 +1,613 @@
+//! Studio's remote catalogs: Mandara's GitHub contributors, and the GPUI
+//! Universe project list from `zed-industries/awesome-gpui`.
+//!
+//! Every request runs on the caller's thread, never the UI thread. Results
+//! are cached under the user cache directory so a later visit can paint
+//! from disk while a refresh runs. Offline mode refuses the network and
+//! still returns a cached copy when one exists.
+
+use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+/// How long a cached catalog stays fresh.
+const CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+/// Contributor pages are 100 entries; stop after this many pages.
+const MAX_CONTRIBUTOR_PAGES: u32 = 20;
+/// Contributors returned to Studio, after bots are removed.
+const MAX_CONTRIBUTORS: usize = 400;
+/// Projects kept from the awesome-gpui archive.
+const MAX_PROJECTS: usize = 2_000;
+/// Zip download ceiling.
+const MAX_ZIP_BYTES: u64 = 32 * 1024 * 1024;
+/// One project file ceiling.
+const MAX_PROJECT_BYTES: u64 = 64 * 1024;
+/// One remote picture ceiling.
+const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
+/// Redirects an image download may follow, each checked as https.
+const MAX_IMAGE_REDIRECTS: usize = 5;
+/// JSON response ceiling.
+const MAX_JSON_BYTES: u64 = 2 * 1024 * 1024;
+/// Request timeout.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Logins that are automation, not people.
+const BOT_LOGINS: &[&str] = &[
+    "dependabot[bot]",
+    "renovate[bot]",
+    "coderabbitai[bot]",
+    "github-actions[bot]",
+    "cursoragent",
+    "claude",
+    "codex",
+    "codebuff-team",
+];
+
+/// One person on the About page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contributor {
+    pub login: String,
+    pub contributions: u64,
+    #[serde(default)]
+    pub avatar_url: String,
+    #[serde(default)]
+    pub html_url: String,
+    #[serde(default)]
+    pub kind: String,
+}
+
+/// One GPUI project from the awesome list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UniverseProject {
+    pub name: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub repo_url: String,
+    #[serde(default)]
+    pub website_url: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub screenshot: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Cached<T> {
+    saved_at: u64,
+    items: T,
+}
+
+#[derive(Deserialize)]
+struct ApiContributor {
+    login: String,
+    #[serde(default)]
+    contributions: u64,
+    #[serde(default)]
+    avatar_url: String,
+    #[serde(default)]
+    html_url: String,
+    #[serde(default, rename = "type")]
+    kind: String,
+}
+
+/// Contributors of `theHamdiz/mandara`, bots removed, most contributions first.
+pub fn contributors() -> Result<Vec<Contributor>, String> {
+    let path = cache_file("contributors.json");
+    if let Some(items) = read_fresh::<Vec<Contributor>>(&path) {
+        return Ok(items);
+    }
+    match fetch_contributors() {
+        Ok(items) => {
+            write_cache(&path, &items);
+            Ok(items)
+        }
+        Err(error) => read_any::<Vec<Contributor>>(&path).ok_or(error),
+    }
+}
+
+/// GPUI projects from the awesome-gpui `projects` directory.
+pub fn universe() -> Result<Vec<UniverseProject>, String> {
+    let path = cache_file("gpui-universe.json");
+    if let Some(items) = read_fresh::<Vec<UniverseProject>>(&path) {
+        return Ok(items);
+    }
+    match fetch_universe() {
+        Ok(items) => {
+            write_cache(&path, &items);
+            Ok(items)
+        }
+        Err(error) => read_any::<Vec<UniverseProject>>(&path).ok_or(error),
+    }
+}
+
+/// Downloads one https picture. Returns the bytes, or an error.
+pub fn image_bytes(url: &str) -> Result<Vec<u8>, String> {
+    if !safe_https(url) {
+        return Err("unsupported image address".into());
+    }
+    let path = image_cache_path(url);
+    if let Ok(bytes) = std::fs::read(&path)
+        && !bytes.is_empty()
+        && bytes.len() as u64 <= MAX_IMAGE_BYTES
+    {
+        return Ok(bytes);
+    }
+    let bytes = get_image(url, MAX_IMAGE_BYTES)?;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&path, &bytes);
+    Ok(bytes)
+}
+
+/// Keeps human contributors and drops automation accounts.
+pub fn keep_people(raw: Vec<Contributor>) -> Vec<Contributor> {
+    let mut out: Vec<Contributor> = raw
+        .into_iter()
+        .filter(|c| !is_bot(&c.login, &c.kind))
+        .take(MAX_CONTRIBUTORS)
+        .collect();
+    out.sort_by(|a, b| {
+        b.contributions
+            .cmp(&a.contributions)
+            .then_with(|| a.login.cmp(&b.login))
+    });
+    out
+}
+
+/// Parses one contributors API page.
+pub fn parse_contributor_page(bytes: &[u8]) -> Result<Vec<Contributor>, String> {
+    let page: Vec<ApiContributor> = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    Ok(page
+        .into_iter()
+        .filter(|c| !c.login.is_empty())
+        .map(|c| Contributor {
+            login: c.login,
+            contributions: c.contributions,
+            avatar_url: c.avatar_url,
+            html_url: c.html_url,
+            kind: c.kind,
+        })
+        .collect())
+}
+
+/// Parses one awesome-gpui project file. Nameless records are dropped.
+pub fn parse_project(bytes: &[u8]) -> Option<UniverseProject> {
+    let mut project: UniverseProject = serde_json::from_slice(bytes).ok()?;
+    project.name = project.name.trim().to_string();
+    if project.name.is_empty() {
+        return None;
+    }
+    if project.category.trim().is_empty() {
+        project.category = "Apps".into();
+    }
+    Some(project)
+}
+
+/// Reads project JSON files from an awesome-gpui zip archive.
+pub fn projects_from_zip(bytes: &[u8]) -> Result<Vec<UniverseProject>, String> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for i in 0..archive.len() {
+        if out.len() >= MAX_PROJECTS {
+            break;
+        }
+        let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
+        let name = file.name().map_err(|e| e.to_string())?.replace('\\', "/");
+        if !is_project_entry(&name) || file.size() > MAX_PROJECT_BYTES {
+            continue;
+        }
+        let mut body = Vec::new();
+        file.by_ref()
+            .take(MAX_PROJECT_BYTES + 1)
+            .read_to_end(&mut body)
+            .map_err(|e| e.to_string())?;
+        if body.len() as u64 > MAX_PROJECT_BYTES {
+            continue;
+        }
+        if let Some(project) = parse_project(&body) {
+            out.push(project);
+        }
+    }
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(out)
+}
+
+/// Issue page for a repository URL, when one can be formed.
+pub fn issues_url(repo_url: &str) -> Option<String> {
+    let trimmed = repo_url.trim().trim_end_matches('/');
+    if !(trimmed.starts_with("https://github.com/")
+        || trimmed.starts_with("https://www.github.com/"))
+    {
+        return None;
+    }
+    Some(format!("{trimmed}/issues/new"))
+}
+
+fn is_bot(login: &str, kind: &str) -> bool {
+    kind.eq_ignore_ascii_case("bot")
+        || login.to_ascii_lowercase().ends_with("[bot]")
+        || BOT_LOGINS.iter().any(|bot| bot.eq_ignore_ascii_case(login))
+}
+
+fn is_project_entry(name: &str) -> bool {
+    let Some((_, rest)) = name.split_once("/projects/") else {
+        return false;
+    };
+    !rest.contains('/') && rest.ends_with(".json") && !rest.starts_with('.')
+}
+
+fn fetch_contributors() -> Result<Vec<Contributor>, String> {
+    let mut all = Vec::new();
+    for page in 1..=MAX_CONTRIBUTOR_PAGES {
+        let url = format!(
+            "https://api.github.com/repos/theHamdiz/mandara/contributors?per_page=100&page={page}"
+        );
+        let bytes = get(&url, MAX_JSON_BYTES, "application/vnd.github+json")?;
+        let parsed = parse_contributor_page(&bytes)?;
+        let n = parsed.len();
+        all.extend(parsed);
+        if n < 100 {
+            break;
+        }
+    }
+    Ok(keep_people(all))
+}
+
+fn fetch_universe() -> Result<Vec<UniverseProject>, String> {
+    let bytes = get(
+        "https://codeload.github.com/zed-industries/awesome-gpui/zip/refs/heads/main",
+        MAX_ZIP_BYTES,
+        "*/*",
+    )?;
+    let projects = projects_from_zip(&bytes)?;
+    if projects.is_empty() {
+        return Err("the GPUI project list was empty".into());
+    }
+    Ok(projects)
+}
+
+fn get_image(url: &str, limit: u64) -> Result<Vec<u8>, String> {
+    crate::offline::check()?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(REQUEST_TIMEOUT))
+        .https_only(true)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut current = url.to_string();
+    for _ in 0..=MAX_IMAGE_REDIRECTS {
+        if !safe_https(&current) {
+            return Err("unsupported image address".into());
+        }
+        let mut response = agent
+            .get(&current)
+            .header(
+                "User-Agent",
+                concat!("mandara-shell/", env!("CARGO_PKG_VERSION")),
+            )
+            .header("Accept", "*/*")
+            .call()
+            .map_err(|e| e.to_string())?;
+        if response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get("location")
+                .and_then(|value| value.to_str().ok())
+                .ok_or_else(|| "the picture redirected without an address".to_string())?;
+            current = next_image_url(&current, location)?;
+            continue;
+        }
+        if !response.status().is_success() {
+            return Err(format!("request failed ({})", response.status()));
+        }
+        let mut out = Vec::new();
+        response
+            .body_mut()
+            .with_config()
+            .limit(limit)
+            .reader()
+            .read_to_end(&mut out)
+            .map_err(|e| e.to_string())?;
+        return Ok(out);
+    }
+    Err("the picture redirected too many times".into())
+}
+
+fn next_image_url(current: &str, location: &str) -> Result<String, String> {
+    let next = url::Url::parse(current)
+        .and_then(|base| base.join(location))
+        .map_err(|_| "unsupported image address".to_string())?;
+    let next = next.to_string();
+    if safe_https(&next) {
+        Ok(next)
+    } else {
+        Err("unsupported image address".into())
+    }
+}
+
+fn get(url: &str, limit: u64, accept: &str) -> Result<Vec<u8>, String> {
+    crate::offline::check()?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(REQUEST_TIMEOUT))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut response = agent
+        .get(url)
+        .header(
+            "User-Agent",
+            concat!("mandara-shell/", env!("CARGO_PKG_VERSION")),
+        )
+        .header("Accept", accept)
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .call()
+        .map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("request failed ({})", response.status()));
+    }
+    let mut out = Vec::new();
+    response
+        .body_mut()
+        .with_config()
+        .limit(limit)
+        .reader()
+        .read_to_end(&mut out)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+fn safe_https(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() || host.contains('@') || host.contains(':') {
+        return false;
+    }
+    let host = host.to_ascii_lowercase();
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host == "[::1]"
+    {
+        return false;
+    }
+    !private_v4(&host)
+}
+
+fn private_v4(host: &str) -> bool {
+    let mut parts = [0u8; 4];
+    let mut count = 0usize;
+    for piece in host.split('.') {
+        if count == 4 {
+            return false;
+        }
+        let Ok(value) = piece.parse::<u8>() else {
+            return false;
+        };
+        parts[count] = value;
+        count += 1;
+    }
+    if count != 4 {
+        return false;
+    }
+    let [a, b, _, _] = parts;
+    a == 0
+        || a == 10
+        || a == 127
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..32).contains(&b))
+        || (a == 192 && b == 168)
+        || (a == 100 && (64..128).contains(&b))
+}
+
+fn cache_file(name: &str) -> PathBuf {
+    mandara_config::paths::cache_dir().join("studio").join(name)
+}
+
+fn image_cache_path(url: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(url.as_bytes());
+    let mut name = String::with_capacity(64);
+    for byte in digest {
+        name.push_str(&format!("{byte:02x}"));
+    }
+    mandara_config::paths::cache_dir()
+        .join("studio")
+        .join("art")
+        .join(name)
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn read_fresh<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
+    let cached: Cached<T> = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    (now_secs().saturating_sub(cached.saved_at) < CACHE_TTL.as_secs()).then_some(cached.items)
+}
+
+fn read_any<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
+    let cached: Cached<T> = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    Some(cached.items)
+}
+
+fn write_cache<T: Serialize>(path: &Path, items: &T) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let cached = Cached {
+        saved_at: now_secs(),
+        items,
+    };
+    if let Ok(bytes) = serde_json::to_vec(&cached) {
+        let _ = std::fs::write(path, bytes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn bots_are_removed_and_people_stay_sorted() {
+        let people = keep_people(vec![
+            Contributor {
+                login: "dependabot[bot]".into(),
+                contributions: 900,
+                avatar_url: String::new(),
+                html_url: String::new(),
+                kind: "Bot".into(),
+            },
+            Contributor {
+                login: "CursorAgent".into(),
+                contributions: 40,
+                avatar_url: String::new(),
+                html_url: String::new(),
+                kind: "User".into(),
+            },
+            Contributor {
+                login: "ada".into(),
+                contributions: 3,
+                avatar_url: String::new(),
+                html_url: String::new(),
+                kind: "User".into(),
+            },
+            Contributor {
+                login: "grace".into(),
+                contributions: 12,
+                avatar_url: String::new(),
+                html_url: String::new(),
+                kind: "User".into(),
+            },
+            Contributor {
+                login: "helper[bot]".into(),
+                contributions: 8,
+                avatar_url: String::new(),
+                html_url: String::new(),
+                kind: "User".into(),
+            },
+            Contributor {
+                login: "claude".into(),
+                contributions: 7,
+                avatar_url: String::new(),
+                html_url: String::new(),
+                kind: "User".into(),
+            },
+        ]);
+        assert_eq!(
+            people.iter().map(|c| c.login.as_str()).collect::<Vec<_>>(),
+            ["grace", "ada"]
+        );
+    }
+
+    #[test]
+    fn contributor_pages_keep_login_and_counts() {
+        let page = parse_contributor_page(br#"[{"login":"ada","contributions":4,"avatar_url":"https://example.com/a.png","html_url":"https://github.com/ada","type":"User"}]"#).unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].login, "ada");
+        assert_eq!(page[0].contributions, 4);
+        assert_eq!(page[0].kind, "User");
+    }
+
+    #[test]
+    fn project_files_need_a_name_and_default_the_category() {
+        let project = parse_project(br#"{"name":" GitComet ","repo_url":"https://github.com/Auto-Explore/GitComet","description":"Git"}"#).unwrap();
+        assert_eq!(project.name, "GitComet");
+        assert_eq!(project.category, "Apps");
+        assert!(parse_project(br#"{"name":"  "}"#).is_none());
+        assert!(parse_project(b"not json").is_none());
+    }
+
+    #[test]
+    fn zip_archives_yield_only_project_json() {
+        let mut bytes = Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut bytes);
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file("awesome-gpui-main/projects/gitcomet.json", options)
+                .unwrap();
+            zip.write_all(br#"{"name":"GitComet","category":"Apps","repo_url":"https://github.com/Auto-Explore/GitComet","description":"Git UI"}"#).unwrap();
+            zip.start_file("awesome-gpui-main/projects/nested/skip.json", options)
+                .unwrap();
+            zip.write_all(br#"{"name":"Skip"}"#).unwrap();
+            zip.start_file("awesome-gpui-main/README.md", options)
+                .unwrap();
+            zip.write_all(b"readme").unwrap();
+            zip.start_file("awesome-gpui-main/projects/arc.json", options)
+                .unwrap();
+            zip.write_all(br#"{"name":"arc","category":"Apps","description":"API"}"#)
+                .unwrap();
+            zip.finish().unwrap();
+        }
+        let projects = projects_from_zip(&bytes.into_inner()).unwrap();
+        assert_eq!(
+            projects.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["arc", "GitComet"]
+        );
+    }
+
+    #[test]
+    fn issue_links_are_only_built_for_github_repositories() {
+        assert_eq!(
+            issues_url("https://github.com/Auto-Explore/GitComet/").as_deref(),
+            Some("https://github.com/Auto-Explore/GitComet/issues/new")
+        );
+        assert_eq!(issues_url("https://example.com/app"), None);
+        assert!(!safe_https("http://github.com/x"));
+        assert!(!safe_https("https://localhost/x"));
+        assert!(!safe_https("https://127.0.0.1/x"));
+        assert!(!safe_https("https://192.168.1.4/x"));
+        assert!(!safe_https("https://10.0.0.8/x"));
+        assert!(!safe_https("https://172.16.0.2/x"));
+        assert!(!safe_https("https://169.254.1.1/x"));
+        assert!(safe_https("https://raw.githubusercontent.com/a/b/c.png"));
+        assert!(safe_https("https://8.8.8.8/x"));
+        assert_eq!(
+            next_image_url(
+                "https://raw.githubusercontent.com/a/b/c.png",
+                "https://objects.githubusercontent.com/x"
+            )
+            .unwrap(),
+            "https://objects.githubusercontent.com/x"
+        );
+        assert!(
+            next_image_url(
+                "https://raw.githubusercontent.com/a/b/c.png",
+                "http://objects.githubusercontent.com/x"
+            )
+            .is_err()
+        );
+        assert!(
+            next_image_url(
+                "https://raw.githubusercontent.com/a/b/c.png",
+                "https://127.0.0.1/x"
+            )
+            .is_err()
+        );
+        assert_eq!(
+            next_image_url("https://raw.githubusercontent.com/a/b/c.png", "/d.png").unwrap(),
+            "https://raw.githubusercontent.com/d.png"
+        );
+        assert!(is_project_entry("awesome-gpui-main/projects/arc.json"));
+        assert!(!is_project_entry(
+            "awesome-gpui-main/projects/nested/arc.json"
+        ));
+    }
+}

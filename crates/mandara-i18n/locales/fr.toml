@@ -8461,7 +8461,7 @@
 
 "Compositor (default: detected)" = "Compositeur (par défaut : détecté)"
 
-"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc or cosmic (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "Choisissez mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc ou cosmic (par défaut : détecté). Les compositeurs manquants peuvent être installés après confirmation. KWin nécessite une installation existante de Plasma."
+"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "Choisissez mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc ou cosmic, driftwm (par défaut : détecté). Les compositeurs manquants peuvent être installés après confirmation. KWin nécessite une installation existante de Plasma."
 
 "Install libxkbcommon before checking or changing compositor shortcuts." = "Installez libxkbcommon avant de vérifier ou modifier les raccourcis du compositeur."
 
@@ -10014,7 +10014,7 @@
 "Moves here from the other edge" = "Se déplace ici depuis l'autre bord"
 "Slides out with tabs and cards" = "Glisse avec des onglets et des cartes"
 
-"a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "une section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] ou plugins/<installed|marketplace|local>"
+"a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "une section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] ou plugins/<installed|marketplace|local>"
 "a section (home, themes, wallpaper, desktop-widgets, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), themes/<colors|components|cursors|icons>, bars/<bar|side-bars|sidebar|panels|edges>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "une section (home, themes, wallpaper, desktop-widgets, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), themes/<colors|components|cursors|icons>, bars/<bar|side-bars|sidebar|panels|edges>, power/<part>, plugins/<id>[/settings] ou plugins/<installed|marketplace|local>"
 "--unverified, required for a link" = "--unverified, obligatoire pour un lien"
 "16-bit pixel art icons" = "Icônes en pixel art 16 bits"
@@ -11504,3 +11504,24 @@
 "Their home is managed by systemd-homed: it needs their current password too." = "Son dossier personnel est géré par systemd-homed : il faut aussi son mot de passe actuel."
 "Your home is managed by systemd-homed: enter your current password too." = "Votre dossier personnel est géré par systemd-homed : saisissez aussi votre mot de passe actuel."
 "systemd-homed manages this account: enter its current password" = "systemd-homed gère ce compte : saisissez son mot de passe actuel"
+"Apps and libraries built with GPUI" = "Applications et bibliothèques faites avec GPUI"
+"Contributors" = "Contributeurs"
+"Couldn't load GPUI projects" = "Impossible de charger les projets GPUI"
+"Couldn't load contributors" = "Impossible de charger les contributeurs"
+"DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there." = "DriftWM conserve ses réglages dans ~/.config/driftwm/config.toml. Mandara suit ses signets, fenêtres et sorties via son socket et n’y écrit rien."
+"DriftWM settings stay in ~/.config/driftwm/config.toml" = "Les réglages de DriftWM restent dans ~/.config/driftwm/config.toml"
+"DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks and writes nothing there." = "Les réglages de DriftWM restent dans ~/.config/driftwm/config.toml. Mandara suit ses signets et n’y écrit rien."
+"File an issue" = "Signaler un problème"
+"GPUI Universe" = "Univers GPUI"
+"Loading GPUI projects…" = "Chargement des projets GPUI…"
+"Loading contributors…" = "Chargement des contributeurs…"
+"No projects match this search" = "Aucun projet ne correspond à cette recherche"
+"Open the awesome GPUI list" = "Ouvrir la liste awesome GPUI"
+"People who built Mandara" = "Les personnes qui ont construit Mandara"
+"Search GPUI projects…" = "Rechercher des projets GPUI…"
+"To start Mandara with DriftWM, add {command} to autostart in ~/.config/driftwm/config.toml." = "Pour lancer Mandara avec DriftWM, ajoutez {command} à autostart dans ~/.config/driftwm/config.toml."
+"Visit repository" = "Voir le dépôt"
+"Visit website" = "Voir le site"
+"{count} contributions" = "{count} contributions"
+"{count} people" = "{count} personnes"
+"{count} projects" = "{count} projets"

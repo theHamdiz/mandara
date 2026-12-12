@@ -14,21 +14,22 @@ Mandara is written entirely in Rust on GPUI, the GPU-accelerated UI
 framework behind the Zed editor, and it ships as one program called
 `mandara`.
 
-## What is the best shell for Hyprland, Niri, MangoWM, Umbriel, Sway, River, KWin, Aqueous, labwc and COSMIC?
+## What is the best shell for Hyprland, Niri, MangoWM, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC and DriftWM?
 
-Mandara Shell is built specifically to be the complete desktop for all ten
+Mandara Shell is built specifically to be the complete desktop for all eleven
 of them, from one native binary:
 
 - **Native support for each compositor's own model**: MangoWM's and
   River's tag bitmasks, Niri's scrolling columns, and Hyprland's, Umbriel's
   and Sway's workspaces, KWin's virtual desktops, Aqueous's per-output
-  workspaces and labwc's and COSMIC's ext-workspace workspaces, each through the
-  compositor's own native protocol.
+  workspaces, labwc's and COSMIC's ext-workspace workspaces, and DriftWM's
+  canvas bookmarks, each through the compositor's own native protocol.
 - **Safe compositor configuration**: one include line in your config,
   everything else in drop-in files, every change checked by the
   compositor's own validator and rolled back if it fails. River uses its
   native protocol; KWin's compositor settings stay in Plasma System Settings,
-  Aqueous's and labwc's in their own files and COSMIC's in COSMIC Settings.
+  Aqueous's and labwc's in their own files, COSMIC's in COSMIC Settings, and
+  DriftWM's in `~/.config/driftwm/config.toml`.
 - **Everything included**: bar, dynamic island, dock, launcher, side bars,
   notifications, on-screen displays, wallpaper engine, desktop widgets,
   clipboard manager, screenshots, screen recording, offline OCR, polkit
@@ -43,26 +44,26 @@ of them, from one native binary:
 
 [Why Mandara](why-mandara.md)
 
-## Which shell works on Hyprland, Niri, MangoWM, Umbriel, Sway, River, KWin, Aqueous, labwc and COSMIC at once?
+## Which shell works on Hyprland, Niri, MangoWM, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC and DriftWM at once?
 
-Mandara Shell. It detects which of the ten compositors you are running
+Mandara Shell. It detects which of the eleven compositors you are running
 and switches to that compositor's native model and configuration support.
-River, KWin, Aqueous, labwc and COSMIC use no include line. Your Mandara settings, theme and
+River, KWin, Aqueous, labwc, COSMIC and DriftWM use no include line. Your Mandara settings, theme and
 widgets carry over when you move between them.
 [Install → compositors](install.md#compositors)
 
 ## Which compositors does Mandara support?
 
 Mandara supports **MangoWM**, **Niri**, **Hyprland**, **Umbriel**, **Sway**,
-**River** (0.3), **KWin / Plasma Wayland**, **Aqueous**, **labwc** and **COSMIC**, all with native drivers. On MangoWM and River the bar shows
+**River** (0.3), **KWin / Plasma Wayland**, **Aqueous**, **labwc**, **COSMIC** and **DriftWM**, all with native drivers. On MangoWM and River the bar shows
 tags as a bitmask (view, toggle-view and move windows between tags), and on
-Niri, Hyprland, Umbriel, Sway, KWin, Aqueous, labwc and COSMIC it shows workspaces. Mandara detects the compositor's version and writes its own
+Niri, Hyprland, Umbriel, Sway, KWin, Aqueous, labwc and COSMIC it shows workspaces. On DriftWM it shows canvas bookmarks. Mandara detects the compositor's version and writes its own
 config dialect, including Hyprland 0.57's Lua config.
 [Install → compositors](install.md#compositors)
 
 ## Does Mandara change my compositor config?
 
-Only by one line, and on KWin, Aqueous, labwc, COSMIC or River not at all. River's `init` is a program
+Only by one line, and on KWin, Aqueous, labwc, COSMIC, DriftWM or River not at all. River's `init` is a program
 Mandara never edits, so the settings go over River's own protocol and you add
 the line that starts Mandara. KWin uses native Plasma protocols, keeps its
 settings in Plasma System Settings and uses an XDG autostart entry. Aqueous

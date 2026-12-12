@@ -8215,7 +8215,7 @@
 
 "Compositor (default: detected)" = "Kompositor (bawaan: terdeteksi)"
 
-"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc or cosmic (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "Pilih mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc atau cosmic (bawaan: terdeteksi). Kompositor yang belum ada dapat dipasang setelah meminta persetujuan. KWin memerlukan instalasi Plasma yang sudah ada."
+"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "Pilih mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc atau cosmic, driftwm (bawaan: terdeteksi). Kompositor yang belum ada dapat dipasang setelah meminta persetujuan. KWin memerlukan instalasi Plasma yang sudah ada."
 
 "Install libxkbcommon before checking or changing compositor shortcuts." = "Pasang libxkbcommon sebelum memeriksa atau mengubah pintasan kompositor."
 
@@ -9770,7 +9770,7 @@
 "Moves here from the other edge" = "Pindah ke sini dari tepi lain"
 "Slides out with tabs and cards" = "Meluncur keluar dengan tab dan kartu"
 
-"a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "bagian (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] atau plugins/<installed|marketplace|local>"
+"a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "bagian (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] atau plugins/<installed|marketplace|local>"
 "a section (home, themes, wallpaper, desktop-widgets, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), themes/<colors|components|cursors|icons>, bars/<bar|side-bars|sidebar|panels|edges>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>" = "bagian (home, themes, wallpaper, desktop-widgets, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), themes/<colors|components|cursors|icons>, bars/<bar|side-bars|sidebar|panels|edges>, power/<part>, plugins/<id>[/settings] atau plugins/<installed|marketplace|local>"
 "--unverified, required for a link" = "--unverified, wajib untuk link"
 "16-bit pixel art icons" = "Ikon pixel art 16-bit"
@@ -11263,3 +11263,24 @@
 "Their home is managed by systemd-homed: it needs their current password too." = "Folder rumahnya dikelola systemd-homed: kata sandinya saat ini juga diperlukan."
 "Your home is managed by systemd-homed: enter your current password too." = "Folder rumah Anda dikelola systemd-homed: masukkan juga kata sandi Anda saat ini."
 "systemd-homed manages this account: enter its current password" = "Akun ini dikelola systemd-homed: masukkan kata sandinya saat ini"
+"Apps and libraries built with GPUI" = "Aplikasi dan pustaka yang dibuat dengan GPUI"
+"Contributors" = "Kontributor"
+"Couldn't load GPUI projects" = "Proyek GPUI tidak dapat dimuat"
+"Couldn't load contributors" = "Kontributor tidak dapat dimuat"
+"DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there." = "DriftWM menyimpan pengaturannya di ~/.config/driftwm/config.toml. Mandara mengikuti markah, jendela, dan keluarannya lewat soket itu, dan tidak menulis apa pun di sana."
+"DriftWM settings stay in ~/.config/driftwm/config.toml" = "Pengaturan DriftWM tetap di ~/.config/driftwm/config.toml"
+"DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks and writes nothing there." = "Pengaturan DriftWM tetap di ~/.config/driftwm/config.toml. Mandara mengikuti markahnya dan tidak menulis apa pun di sana."
+"File an issue" = "Laporkan masalah"
+"GPUI Universe" = "Semesta GPUI"
+"Loading GPUI projects…" = "Memuat proyek GPUI…"
+"Loading contributors…" = "Memuat kontributor…"
+"No projects match this search" = "Tidak ada proyek yang cocok dengan pencarian ini"
+"Open the awesome GPUI list" = "Buka daftar awesome GPUI"
+"People who built Mandara" = "Orang-orang yang membangun Mandara"
+"Search GPUI projects…" = "Cari proyek GPUI…"
+"To start Mandara with DriftWM, add {command} to autostart in ~/.config/driftwm/config.toml." = "Untuk memulai Mandara bersama DriftWM, tambahkan {command} ke autostart di ~/.config/driftwm/config.toml."
+"Visit repository" = "Kunjungi repositori"
+"Visit website" = "Kunjungi situs"
+"{count} contributions" = "{count} kontribusi"
+"{count} people" = "{count} orang"
+"{count} projects" = "{count} proyek"

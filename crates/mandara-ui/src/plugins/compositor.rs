@@ -30,12 +30,23 @@ pub fn border_colors(cx: &App) -> BorderColors {
     }
 }
 
-type SyncInputs = (std::sync::Arc<dyn mandara_compositor::CompositorBackend>, std::sync::Arc<mandara_config::ShellConfig>, Option<BorderColors>);
+type SyncInputs = (
+    std::sync::Arc<dyn mandara_compositor::CompositorBackend>,
+    std::sync::Arc<mandara_config::ShellConfig>,
+    Option<BorderColors>,
+);
 
 fn sync_inputs(cx: &App) -> Result<SyncInputs, String> {
-    let backend = hub(cx).read(cx).compositor.clone().ok_or("no supported compositor is running")?;
+    let backend = hub(cx)
+        .read(cx)
+        .compositor
+        .clone()
+        .ok_or("no supported compositor is running")?;
     let cfg = config(cx).read(cx).snapshot();
-    let borders = cfg.integrations.compositor_borders.then(|| border_colors(cx));
+    let borders = cfg
+        .integrations
+        .compositor_borders
+        .then(|| border_colors(cx));
     Ok((backend, cfg, borders))
 }
 
@@ -43,7 +54,10 @@ fn sync_inputs(cx: &App) -> Result<SyncInputs, String> {
 /// Config doctor, rolled back if the compositor rejects it) and reloads it
 /// when the user's config includes it. Blocking: always run off the UI
 /// thread.
-fn sync_with(backend: &dyn mandara_compositor::CompositorBackend, cfg: &mandara_config::ShellConfig, borders: Option<BorderColors>,
+fn sync_with(
+    backend: &dyn mandara_compositor::CompositorBackend,
+    cfg: &mandara_config::ShellConfig,
+    borders: Option<BorderColors>,
     preserve_outputs: bool,
     output_revision: mandara_services::outputs::Revision,
 ) -> Result<Value, String> {
@@ -75,13 +89,23 @@ fn sync_with_inner(
         *written.borrow_mut() = Some(backend.sync_managed_config(&compositor, borders.clone())?);
         Ok(())
     };
-    let env = CheckEnv { version: doctor::installed_version(target), ..CheckEnv::default() };
+    let env = CheckEnv {
+        version: doctor::installed_version(target),
+        ..CheckEnv::default()
+    };
     let guarded = dfix::guarded_write(&before, &env, &write).map_err(|e| format!("{e:#}"))?;
     for option in &guarded.left_out {
-        tracing::info!("config doctor: {} {} rejects `{option}`; left out of the drop-in", target.name(), guarded.after.version.as_deref().unwrap_or("?"));
+        tracing::info!(
+            "config doctor: {} {} rejects `{option}`; left out of the drop-in",
+            target.name(),
+            guarded.after.version.as_deref().unwrap_or("?")
+        );
     }
     if guarded.rolled_back {
-        tracing::warn!("config doctor: {} rejected the new drop-in, so the previous one was kept", target.name());
+        tracing::warn!(
+            "config doctor: {} rejected the new drop-in, so the previous one was kept",
+            target.name()
+        );
     }
     dstate::record(guarded.after);
     let (path, emitted) = written.into_inner().ok_or("the drop-in was not written")?;
@@ -91,11 +115,16 @@ fn sync_with_inner(
     let cursors = cfg.cursors_enabled();
     // X11 and older toolkit apps read `~/.icons/default` (only a file
     // Mandara wrote is updated, and it goes when the theme is unset).
-    if cursors && let Err(err) = mandara_config::input::sync_default_cursor(cfg.compositor.input.cursor.theme.as_deref()) {
+    if cursors
+        && let Err(err) =
+            mandara_config::input::sync_default_cursor(cfg.compositor.input.cursor.theme.as_deref())
+    {
         tracing::warn!("default cursor: {err}");
     }
     if included {
-        backend.reload_config().map_err(|e| format!("reload: {e:#}"))?;
+        backend
+            .reload_config()
+            .map_err(|e| format!("reload: {e:#}"))?;
         // Hyprland's `env = XCURSOR_*` lines only reach apps started later;
         // the cursor on screen changes through `setcursor`.
         let cursor = &cfg.compositor.input.cursor;
@@ -148,7 +177,10 @@ pub fn init(cx: &mut App) {
     watch(cx);
 }
 
-fn initial_sync(backend: &dyn mandara_compositor::CompositorBackend, cfg: &mandara_config::ShellConfig, borders: Option<BorderColors>,
+fn initial_sync(
+    backend: &dyn mandara_compositor::CompositorBackend,
+    cfg: &mandara_config::ShellConfig,
+    borders: Option<BorderColors>,
     output_revision: mandara_services::outputs::Revision,
 ) {
     match sync_with(backend, cfg, borders, false, output_revision) {
@@ -156,7 +188,12 @@ fn initial_sync(backend: &dyn mandara_compositor::CompositorBackend, cfg: &manda
             if let Some(hint) = report.get("hint").and_then(Value::as_str) {
                 tracing::warn!("compositor drop-in written but not included yet: {hint}");
             }
-            for skipped in report.get("skipped_binds").and_then(Value::as_array).into_iter().flatten() {
+            for skipped in report
+                .get("skipped_binds")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
                 tracing::info!("keybind {skipped}");
             }
         }
@@ -178,10 +215,29 @@ async fn announce(report: Report, cx: &mut AsyncApp) {
     let (report, fresh) = fresh.await;
     let Some(first) = fresh.first() else { return };
     let compositor = report.target.name();
-    let summary = if fresh.len() == 1 { tf("{compositor} reports a problem in your config", &[("compositor", &compositor)]) } else { tf("{compositor} reports {count} problems in your config", &[("compositor", &compositor), ("count", &fresh.len())]) };
+    let summary = if fresh.len() == 1 {
+        tf(
+            "{compositor} reports a problem in your config",
+            &[("compositor", &compositor)],
+        )
+    } else {
+        tf(
+            "{compositor} reports {count} problems in your config",
+            &[("compositor", &compositor), ("count", &fresh.len())],
+        )
+    };
     let place = first.place().map(|p| format!("{p}: ")).unwrap_or_default();
-    let body = format!("{place}{}", doctor::explain(first, report.target, report.version.as_deref()));
-    let clicked = mandara_services::desktop_notify::post_with_action(t("Mandara Shell"), "monitor", &summary, &body, t("Open Config doctor"));
+    let body = format!(
+        "{place}{}",
+        doctor::explain(first, report.target, report.version.as_deref())
+    );
+    let clicked = mandara_services::desktop_notify::post_with_action(
+        t("Mandara Shell"),
+        "monitor",
+        &summary,
+        &body,
+        t("Open Config doctor"),
+    );
     if clicked.recv().await == Ok(true) {
         cx.update(|cx| crate::state::open_studio_at(Some("compositor".into()), cx));
     }
@@ -202,7 +258,10 @@ const COMPOSITOR_NAMES: [&str; Target::ALL.len()] = {
 fn target_arg(name: Option<&str>, cx: &App) -> Result<Target, String> {
     match name {
         Some(name) => Target::parse(name).ok_or_else(|| {
-            format!("unknown compositor {name:?} ({})", COMPOSITOR_NAMES.join(", "))
+            format!(
+                "unknown compositor {name:?} ({})",
+                COMPOSITOR_NAMES.join(", ")
+            )
         }),
         None => Ok(backend(cx)?.target()),
     }
@@ -247,7 +306,10 @@ fn start_sync(cx: &mut App, preserve_outputs: bool) {
                         return;
                     }
                     *applied = generation;
-                    if let Err(err) = sync_with(backend.as_ref(), &cfg, borders,
+                    if let Err(err) = sync_with(
+                        backend.as_ref(),
+                        &cfg,
+                        borders,
                         preserve_outputs,
                         output_revision,
                     ) {
@@ -256,7 +318,7 @@ fn start_sync(cx: &mut App, preserve_outputs: bool) {
                 })
                 .await;
             })
-                .detach();
+            .detach();
         }
         Err(err) => tracing::warn!("compositor sync: {err}"),
     }
@@ -267,7 +329,12 @@ fn watch(cx: &mut App) {
     let last: Rc<RefCell<(Option<BorderColors>, String)>> = Rc::default();
     let snapshot = |cx: &App| {
         let cfg = config(cx).read(cx).snapshot();
-        (cfg.integrations.compositor_borders.then(|| border_colors(cx)), sync_key(&cfg))
+        (
+            cfg.integrations
+                .compositor_borders
+                .then(|| border_colors(cx)),
+            sync_key(&cfg),
+        )
     };
     *last.borrow_mut() = snapshot(cx);
     // Cheap change key — the config generation (its snapshot's address)
@@ -277,7 +344,15 @@ fn watch(cx: &mut App) {
     let key = |cx: &App| {
         let generation = config(cx).read(cx).snapshot();
         let p = mandara_core::theme_entity(cx).read(cx).target();
-        (generation, [p.primary, p.accent_gradient_end, p.surface_container_high, p.urgent_coral])
+        (
+            generation,
+            [
+                p.primary,
+                p.accent_gradient_end,
+                p.surface_container_high,
+                p.urgent_coral,
+            ],
+        )
     };
     let initial = key(cx);
     let last_key = RefCell::new((std::sync::Arc::downgrade(&initial.0), initial.1));
@@ -285,7 +360,8 @@ fn watch(cx: &mut App) {
     let outputs_changed = Rc::new(std::cell::Cell::new(false));
     let on_change = move |cx: &mut App| {
         let now_key = key(cx);
-        if last_key.borrow()
+        if last_key
+            .borrow()
             .0
             .upgrade()
             .is_some_and(|previous| std::sync::Arc::ptr_eq(&previous, &now_key.0))
@@ -294,7 +370,9 @@ fn watch(cx: &mut App) {
             return;
         }
         *last_key.borrow_mut() = (std::sync::Arc::downgrade(&now_key.0), now_key.1);
-        if !backend(cx).is_ok_and(|b| sync_enabled(config(cx).read(cx).get().compositor.manage, b.kind())) {
+        if !backend(cx)
+            .is_ok_and(|b| sync_enabled(config(cx).read(cx).get().compositor.manage, b.kind()))
+        {
             return;
         }
         let now = snapshot(cx);
@@ -315,12 +393,17 @@ fn watch(cx: &mut App) {
     };
     let on_change = Rc::new(on_change);
     let (a, b) = (on_change.clone(), on_change);
-    cx.observe(&mandara_core::theme_entity(cx), move |_, cx| a(cx)).detach();
+    cx.observe(&mandara_core::theme_entity(cx), move |_, cx| a(cx))
+        .detach();
     cx.observe(&config(cx), move |_, cx| b(cx)).detach();
 }
 
 fn backend(cx: &App) -> Result<std::sync::Arc<dyn mandara_compositor::CompositorBackend>, String> {
-    hub(cx).read(cx).compositor.clone().ok_or_else(|| "no supported compositor is running".to_string())
+    hub(cx)
+        .read(cx)
+        .compositor
+        .clone()
+        .ok_or_else(|| "no supported compositor is running".to_string())
 }
 
 fn sync_enabled(manage: bool, kind: mandara_compositor::CompositorKind) -> bool {
@@ -328,28 +411,56 @@ fn sync_enabled(manage: bool, kind: mandara_compositor::CompositorKind) -> bool 
     // settings; Mandara writes nothing at all for Aqueous, labwc or COSMIC.
     match kind {
         mandara_compositor::CompositorKind::KWin => true,
-        mandara_compositor::CompositorKind::Aqueous | mandara_compositor::CompositorKind::Labwc | mandara_compositor::CompositorKind::Cosmic => false,
+        mandara_compositor::CompositorKind::Aqueous
+        | mandara_compositor::CompositorKind::Labwc
+        | mandara_compositor::CompositorKind::Cosmic
+        | mandara_compositor::CompositorKind::DriftWM => false,
         _ => manage,
     }
 }
 
 pub fn register(r: &mut PluginRegistry) {
-    r.command(ID, CommandSpec::new("compositor shortcuts state", mandara_i18n::tk("Current Mandara shortcut preferences for the native editor"), |_, cx| {
-        let target = backend(cx)?.target();
-        let config = config(cx).read(cx).snapshot();
-        let effective = config.effective_compositor();
-        serde_json::to_value(mandara_services::shortcuts::Preferences { target, manage: effective.manage, keybinds: effective.keybinds.clone() }).map_err(|error| error.to_string())
-    }).example("compositor shortcuts state"));
-    r.command(ID, CommandSpec::new_output("compositor status", mandara_i18n::tk("Detected compositor and drop-in state"), |_, cx| {
-        Ok(status::pending(backend(cx)?.kind()))
-    }));
-    r.command(ID, CommandSpec::new_output("compositor sync", mandara_i18n::tk("Regenerate the drop-in (rules, binds, border colors) and reload"), |_, cx| {
-        let (backend, cfg, borders) = sync_inputs(cx)?;
+    r.command(
+        ID,
+        CommandSpec::new(
+            "compositor shortcuts state",
+            mandara_i18n::tk("Current Mandara shortcut preferences for the native editor"),
+            |_, cx| {
+                let target = backend(cx)?.target();
+                let config = config(cx).read(cx).snapshot();
+                let effective = config.effective_compositor();
+                serde_json::to_value(mandara_services::shortcuts::Preferences {
+                    target,
+                    manage: effective.manage,
+                    keybinds: effective.keybinds.clone(),
+                })
+                .map_err(|error| error.to_string())
+            },
+        )
+        .example("compositor shortcuts state"),
+    );
+    r.command(
+        ID,
+        CommandSpec::new_output(
+            "compositor status",
+            mandara_i18n::tk("Detected compositor and drop-in state"),
+            |_, cx| Ok(status::pending(backend(cx)?.kind())),
+        ),
+    );
+    r.command(
+        ID,
+        CommandSpec::new_output(
+            "compositor sync",
+            mandara_i18n::tk("Regenerate the drop-in (rules, binds, border colors) and reload"),
+            |_, cx| {
+                let (backend, cfg, borders) = sync_inputs(cx)?;
                 let output_revision = mandara_services::outputs::current_revision();
                 Ok(pending(move || {
                     sync_with(backend.as_ref(), &cfg, borders, true, output_revision)
                 }))
-    }));
+            },
+        ),
+    );
     r.command(
         ID,
         CommandSpec::new_output("compositor check", mandara_i18n::tk("Config doctor: check the compositor's config with its own checker; problems with file, line, explanation and fixes"), |a, cx| {
@@ -411,16 +522,43 @@ pub fn register(r: &mut PluginRegistry) {
         .arg(ArgSpec::optional("compositor", ArgKind::Enum, mandara_i18n::tk("defaults to the running one")).choices(&COMPOSITOR_NAMES))
         .example("compositor install-include"),
     );
-    r.command(ID, CommandSpec::new("compositor reload", mandara_i18n::tk("Ask the compositor to reload its config"), |_, cx| {
-        backend(cx)?.reload_config().map_err(|e| format!("{e:#}"))?;
-        Ok(json!("reloaded"))
-    }));
-    r.command(ID, CommandSpec::new("compositor clients", mandara_i18n::tk("All windows"), |_, cx| {
-        Ok(json(backend(cx)?.get_all_clients().map_err(|e| format!("{e:#}"))?))
-    }));
-    r.command(ID, CommandSpec::new("compositor monitors", mandara_i18n::tk("Outputs as the compositor sees them"), |_, cx| {
-        Ok(json(backend(cx)?.get_monitors().map_err(|e| format!("{e:#}"))?))
-    }));
+    r.command(
+        ID,
+        CommandSpec::new(
+            "compositor reload",
+            mandara_i18n::tk("Ask the compositor to reload its config"),
+            |_, cx| {
+                backend(cx)?.reload_config().map_err(|e| format!("{e:#}"))?;
+                Ok(json!("reloaded"))
+            },
+        ),
+    );
+    r.command(
+        ID,
+        CommandSpec::new(
+            "compositor clients",
+            mandara_i18n::tk("All windows"),
+            |_, cx| {
+                Ok(json(
+                    backend(cx)?
+                        .get_all_clients()
+                        .map_err(|e| format!("{e:#}"))?,
+                ))
+            },
+        ),
+    );
+    r.command(
+        ID,
+        CommandSpec::new(
+            "compositor monitors",
+            mandara_i18n::tk("Outputs as the compositor sees them"),
+            |_, cx| {
+                Ok(json(
+                    backend(cx)?.get_monitors().map_err(|e| format!("{e:#}"))?,
+                ))
+            },
+        ),
+    );
     r.command(
         ID,
         CommandSpec::new("compositor dispatch", mandara_i18n::tk("Raw compositor dispatch (MangoWM function, Hyprland dispatcher, Niri or Umbriel action, Sway or River command)"), |a, cx| {
@@ -475,10 +613,25 @@ mod tests {
     fn native_startup_sync_is_independent_of_drop_in_management() {
         use mandara_compositor::CompositorKind;
         assert!(sync_enabled(false, CompositorKind::KWin));
-        for kind in [CompositorKind::Aqueous, CompositorKind::Labwc, CompositorKind::Cosmic] {
-            assert!(!sync_enabled(true, kind), "no drop-in for {kind:?}, whatever the switch says");
+        for kind in [
+            CompositorKind::Aqueous,
+            CompositorKind::Labwc,
+            CompositorKind::Cosmic,
+            CompositorKind::DriftWM,
+        ] {
+            assert!(
+                !sync_enabled(true, kind),
+                "no drop-in for {kind:?}, whatever the switch says"
+            );
         }
-        for kind in [CompositorKind::MangoWM, CompositorKind::Niri, CompositorKind::Hyprland, CompositorKind::Umbriel, CompositorKind::Sway, CompositorKind::River] {
+        for kind in [
+            CompositorKind::MangoWM,
+            CompositorKind::Niri,
+            CompositorKind::Hyprland,
+            CompositorKind::Umbriel,
+            CompositorKind::Sway,
+            CompositorKind::River,
+        ] {
             assert!(!sync_enabled(false, kind));
             assert!(sync_enabled(true, kind));
         }
@@ -488,13 +641,26 @@ mod tests {
     fn bar_labels_never_trigger_a_resync_but_input_does() {
         let base = ShellConfig::default();
         let mut labelled = base.clone();
-        labelled.compositor.input.keyboard.labels.insert("ara".into(), "ع".into());
-        assert_eq!(sync_key(&base), sync_key(&labelled), "a bar label is not compositor output");
+        labelled
+            .compositor
+            .input
+            .keyboard
+            .labels
+            .insert("ara".into(), "ع".into());
+        assert_eq!(
+            sync_key(&base),
+            sync_key(&labelled),
+            "a bar label is not compositor output"
+        );
         let mut repeat = base.clone();
         repeat.compositor.input.keyboard.repeat_rate = Some(40);
         assert_ne!(sync_key(&base), sync_key(&repeat));
         let mut managed = base.clone();
         managed.compositor.manage = !base.compositor.manage;
-        assert_ne!(sync_key(&base), sync_key(&managed), "turning management on re-syncs");
+        assert_ne!(
+            sync_key(&base),
+            sync_key(&managed),
+            "turning management on re-syncs"
+        );
     }
 }

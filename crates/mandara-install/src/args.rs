@@ -5,7 +5,25 @@ use std::path::PathBuf;
 use clap::Args;
 
 /// Compositor names `--compositor` accepts (passed on to `mandara setup`).
-pub const COMPOSITORS: &[&str] = &["mango", "mangowm", "niri", "hyprland", "hypr", "umbriel", "sway", "river", "kwin", "kde", "plasma", "aqueous", "labwc", "cosmic", "cosmic-comp"];
+pub const COMPOSITORS: &[&str] = &[
+    "mango",
+    "mangowm",
+    "niri",
+    "hyprland",
+    "hypr",
+    "umbriel",
+    "sway",
+    "river",
+    "kwin",
+    "kde",
+    "plasma",
+    "aqueous",
+    "labwc",
+    "cosmic",
+    "cosmic-comp",
+    "driftwm",
+    "drift",
+];
 
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
 pub struct InstallArgs {
@@ -34,12 +52,12 @@ pub struct InstallArgs {
     /// Keep your login screen (default: switch to Mandara Login, after asking).
     #[arg(long)]
     pub no_greeter: bool,
-    /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc or cosmic (default: detected).
+    /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected).
     /// Missing compositors can be installed after asking. KWin requires an
     /// existing Plasma installation.
     #[arg(long, value_name = "NAME", value_parser = clap::builder::PossibleValuesParser::new(COMPOSITORS),
         help = mandara_i18n::t("Compositor (default: detected)"),
-        long_help = mandara_i18n::t("Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc or cosmic (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation."))]
+        long_help = mandara_i18n::t("Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation."))]
     pub compositor: Option<String>,
     /// GitHub repository releases and sources come from (default
     /// theHamdiz/mandara, or $MANDARA_REPO). $MANDARA_RELEASE_BASE=<url>
@@ -74,13 +92,19 @@ pub struct UninstallArgs {
 impl InstallArgs {
     /// `--version`, without a leading `v`.
     pub fn wanted_version(&self) -> Option<String> {
-        self.version.as_deref().map(|v| v.trim().trim_start_matches('v').to_string()).filter(|v| !v.is_empty())
+        self.version
+            .as_deref()
+            .map(|v| v.trim().trim_start_matches('v').to_string())
+            .filter(|v| !v.is_empty())
     }
 }
 
 impl From<&InstallArgs> for UninstallArgs {
     fn from(a: &InstallArgs) -> Self {
-        UninstallArgs { prefix: a.prefix.clone(), dry_run: a.dry_run }
+        UninstallArgs {
+            prefix: a.prefix.clone(),
+            dry_run: a.dry_run,
+        }
     }
 }
 
@@ -113,13 +137,35 @@ mod tests {
 
     #[test]
     fn parses_every_flag() {
-        let a = install(&["--version", "v0.3.1", "--prefix", "/opt/m", "--no-deps", "--no-autostart", "--no-greeter", "--compositor", "niri", "--repo", "me/fork", "--dry-run", "-y"]).unwrap();
+        let a = install(&[
+            "--version",
+            "v0.3.1",
+            "--prefix",
+            "/opt/m",
+            "--no-deps",
+            "--no-autostart",
+            "--no-greeter",
+            "--compositor",
+            "niri",
+            "--repo",
+            "me/fork",
+            "--dry-run",
+            "-y",
+        ])
+        .unwrap();
         assert_eq!(a.wanted_version().as_deref(), Some("0.3.1"));
         assert_eq!(a.prefix.as_deref(), Some(std::path::Path::new("/opt/m")));
         assert!(a.no_deps && a.no_autostart && a.no_greeter && a.dry_run && a.yes);
         assert_eq!(a.compositor.as_deref(), Some("niri"));
         assert_eq!(a.repo.as_deref(), Some("me/fork"));
-        let a = install(&["--from-source", "--uninstall", "--yes", "--prefix=/x", "--compositor=hyprland"]).unwrap();
+        let a = install(&[
+            "--from-source",
+            "--uninstall",
+            "--yes",
+            "--prefix=/x",
+            "--compositor=hyprland",
+        ])
+        .unwrap();
         assert!(a.from_source && a.uninstall && a.yes);
         assert_eq!(a.compositor.as_deref(), Some("hyprland"));
         assert_eq!(install(&[]).unwrap(), InstallArgs::default());
@@ -128,7 +174,13 @@ mod tests {
     #[test]
     fn rejects_bad_input() {
         assert!(install(&["--compositor", "weston"]).is_err());
-        assert_eq!(install(&["--compositor", "sway"]).unwrap().compositor.as_deref(), Some("sway"));
+        assert_eq!(
+            install(&["--compositor", "sway"])
+                .unwrap()
+                .compositor
+                .as_deref(),
+            Some("sway")
+        );
         assert!(install(&["--version", "1.0.0", "--latest"]).is_err());
         assert!(install(&["--bogus"]).is_err());
         assert!(install(&["--prefix"]).is_err());
@@ -136,11 +188,16 @@ mod tests {
 
     #[test]
     fn uninstall_args() {
-        let cli = Cli::try_parse_from(["mandara", "uninstall", "--dry-run", "--prefix", "/p"]).unwrap();
+        let cli =
+            Cli::try_parse_from(["mandara", "uninstall", "--dry-run", "--prefix", "/p"]).unwrap();
         let Cmd::Uninstall(u) = cli.cmd else { panic!() };
         assert!(u.dry_run);
         assert_eq!(u.prefix.as_deref(), Some(std::path::Path::new("/p")));
-        let from = UninstallArgs::from(&InstallArgs { uninstall: true, dry_run: true, ..Default::default() });
+        let from = UninstallArgs::from(&InstallArgs {
+            uninstall: true,
+            dry_run: true,
+            ..Default::default()
+        });
         assert!(from.dry_run && from.prefix.is_none());
     }
 
@@ -155,9 +212,18 @@ mod tests {
         use clap::CommandFactory as _;
         let cli = Cli::command();
         let command = cli.find_subcommand("install").unwrap();
-        let help = command.get_arguments().find(|argument| argument.get_id() == "compositor").unwrap().get_long_help().unwrap().to_string();
+        let help = command
+            .get_arguments()
+            .find(|argument| argument.get_id() == "compositor")
+            .unwrap()
+            .get_long_help()
+            .unwrap()
+            .to_string();
         assert!(help.contains("KWin requires an existing Plasma installation."));
-        for compositor in ["mango", "niri", "hyprland", "umbriel", "sway", "river", "kwin", "aqueous", "labwc", "cosmic"] {
+        for compositor in [
+            "mango", "niri", "hyprland", "umbriel", "sway", "river", "kwin", "aqueous", "labwc",
+            "cosmic",
+        ] {
             assert!(help.contains(compositor));
         }
     }
