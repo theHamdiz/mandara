@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+- Studio → Users can change the password of systemd-homed users: enter the current password too, and your login keyring follows the new one.
+
 ## 0.47.3 — 2026-12-11
 
 systemd-homed users now appear on the login screen right after boot, not

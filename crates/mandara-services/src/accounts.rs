@@ -21,7 +21,7 @@ pub mod crypt;
 pub mod mock;
 pub mod validate;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -523,11 +523,12 @@ impl DbusAccounts {
 
     async fn list(&self) -> zbus::Result<Vec<UserAccount>> {
         let paths: Vec<OwnedObjectPath> = self.proxy(ACCOUNTS_PATH, ACCOUNTS_IFACE).await?.call("ListCachedUsers", &()).await?;
+        let homed = self.homed_names().await;
         let mut users = Vec::with_capacity(paths.len());
         for p in paths {
             match self.read_user(p.as_str()).await {
                 Ok(mut u) => {
-                    u.homed = self.is_homed(&u.user_name).await;
+                    u.homed = homed.contains(&u.user_name);
                     users.push(u);
                 }
                 Err(e) => tracing::debug!("accounts: reading {p}: {e}"),
@@ -541,11 +542,24 @@ impl DbusAccounts {
         crate::actor::proxy(&self.conn, HOME1_DEST, HOME1_PATH, HOME1_IFACE).await
     }
 
-    /// Does systemd-homed manage `user_name`? No homed (not installed, not
-    /// running) means no.
-    async fn is_homed(&self, user_name: &str) -> bool {
-        let Ok(home1) = self.home1().await else { return false };
-        home1.call::<_, _, (u32, String, u32, String, String, String, OwnedObjectPath)>("GetHomeByName", &(user_name,)).await.is_ok()
+    /// The users systemd-homed manages, in one `ListHomes` call. homed not
+    /// running means none: listing users never bus-activates it.
+    async fn homed_names(&self) -> HashSet<String> {
+        let running = match zbus::fdo::DBusProxy::new(&self.conn).await {
+            Ok(dbus) => dbus.name_has_owner(zbus::names::WellKnownName::from_static_str_unchecked(HOME1_DEST).into()).await.unwrap_or(false),
+            Err(_) => false,
+        };
+        if !running {
+            return HashSet::new();
+        }
+        let Ok(home1) = self.home1().await else { return HashSet::new() };
+        match home1.call::<_, _, Vec<(String, u32, String, u32, String, String, String, OwnedObjectPath)>>("ListHomes", &()).await {
+            Ok(homes) => homes.into_iter().map(|h| h.0).collect(),
+            Err(e) => {
+                tracing::debug!("accounts: listing homed users: {e}");
+                HashSet::new()
+            }
+        }
     }
 
     async fn change_home(&self, user_name: &str, current: &str, new: &str) -> zbus::Result<()> {
@@ -620,28 +634,37 @@ pub fn home_secret(password: &str) -> String {
     serde_json::json!({ "password": [password] }).to_string()
 }
 
-/// `ChangeWithMasterPassword` on the default collection, the extension
+/// `ChangeWithMasterPassword` on the login collection, the extension
 /// gnome-keyring and oo7 both implement for changing the login keyring's
-/// password. Secrets travel over a `plain` session on the session bus,
-/// like every other Secret Service client.
+/// password. Not the `default` alias: the user may point that at another
+/// collection, which doesn't unlock at login. Secrets travel over a `plain`
+/// session on the session bus, like every other Secret Service client.
 async fn change_keyring(current: &str, new: &str) -> zbus::Result<()> {
     const DEST: &str = "org.freedesktop.secrets";
     const PATH: &str = "/org/freedesktop/secrets";
+    /// Where gnome-keyring and oo7 keep the login keyring when it has no
+    /// `login` alias.
+    const LOGIN_COLLECTION: &str = "/org/freedesktop/secrets/collection/login";
     let conn = crate::runtime::session().await?;
     let service = crate::actor::proxy(&conn, DEST, PATH, "org.freedesktop.Secret.Service").await?;
     let (_, session): (OwnedValue, OwnedObjectPath) = service.call("OpenSession", &("plain", zbus::zvariant::Value::from(""))).await?;
-    let collection: OwnedObjectPath = service.call("ReadAlias", &("default",)).await?;
-    if collection.as_str() == "/" {
-        return Err(zbus::Error::Failure("there is no default keyring".into()));
+    let result = async {
+        let collection = match service.call::<_, _, OwnedObjectPath>("ReadAlias", &("login",)).await {
+            Ok(path) if path.as_str() != "/" => path,
+            _ => OwnedObjectPath::try_from(LOGIN_COLLECTION)?,
+        };
+        let internal = crate::actor::proxy(&conn, DEST, PATH, "org.gnome.keyring.InternalUnsupportedGuiltRiddenInterface").await?;
+        let secret = |s: &str| (session.clone(), Vec::<u8>::new(), s.as_bytes().to_vec(), "text/plain");
+        let (old, new) = (secret(current), secret(new));
+        let result = internal.call::<_, _, ()>("ChangeWithMasterPassword", &(collection, &old, &new)).await;
+        // The plaintext copies sit in these tuples: wipe them.
+        for mut s in [old, new] {
+            zeroize::Zeroize::zeroize(&mut s.2);
+        }
+        result
     }
-    let secret = |s: &str| (session.clone(), Vec::<u8>::new(), s.as_bytes().to_vec(), "text/plain");
-    let internal = crate::actor::proxy(&conn, DEST, PATH, "org.gnome.keyring.InternalUnsupportedGuiltRiddenInterface").await?;
-    let (old, new) = (secret(current), secret(new));
-    let result = internal.call::<_, _, ()>("ChangeWithMasterPassword", &(collection, &old, &new)).await;
-    // The plaintext copies sit in these tuples: wipe them.
-    for mut s in [old, new] {
-        zeroize::Zeroize::zeroize(&mut s.2);
-    }
+    .await;
+    // Close the session whatever happened above.
     let _ = conn.call_method(Some(DEST), session.as_str(), Some("org.freedesktop.Secret.Session"), "Close", &()).await;
     result
 }
