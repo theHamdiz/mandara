@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.49.0 — 2026-12-12
+
 Shared GPU memory now shows next to VRAM in the system monitor and Resources.
 
 ### Improved
