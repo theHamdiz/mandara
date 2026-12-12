@@ -88,8 +88,8 @@ pub(super) fn seed_in(
                     .create_new(true)
                     .open(&path)
                     .context(mandara_i18n::t("creating the configuration check file"))?;
-                let probe_text = anchor_relative_includes(&text, &source);
-                file.write_all(probe_text.as_bytes())?;
+                file.write_all(text.as_bytes())?;
+                mirror_relative_includes(&text, &source, dir.path())?;
             }
             Some((dir, path))
         };
@@ -144,49 +144,62 @@ pub(super) fn seed_in(
     Ok(true)
 }
 
-/// Rewrites `./` includes so the probe resolves them beside the source file.
-fn anchor_relative_includes(text: &str, source: &std::path::Path) -> String {
-    let Some(dir) = source.parent() else {
-        return text.to_string();
+/// Copies `./` includes beside the probe so nested includes resolve as they do
+/// beside the source file. Nested `./` paths are relative to the root config.
+fn mirror_relative_includes(text: &str, source: &Path, probe_dir: &Path) -> Result<()> {
+    let Some(root) = source.parent() else {
+        return Ok(());
     };
-    let mut out = String::with_capacity(text.len());
-    for line in text.split_inclusive('\n') {
-        out.push_str(&anchor_include_line(line, dir));
+    let mut pending = relative_includes(text);
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(relative) = pending.pop() {
+        if !seen.insert(relative.clone()) {
+            continue;
+        }
+        let from = root.join(&relative);
+        if !from.is_file() {
+            continue;
+        }
+        let to = probe_dir.join(&relative);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(&from, &to)?;
+        let nested = std::fs::read_to_string(&from).unwrap_or_default();
+        pending.extend(relative_includes(&nested));
+        if let Some(dir) = relative.parent() {
+            pending.extend(
+                relative_includes(&nested)
+                    .into_iter()
+                    .map(|child| dir.join(child)),
+            );
+        }
     }
-    out
+    Ok(())
 }
 
-fn anchor_include_line(line: &str, dir: &std::path::Path) -> String {
-    let trimmed = line.trim_start();
-    let raw = trimmed
-        .strip_prefix("source_optional")
-        .or_else(|| trimmed.strip_prefix("source"))
-        .map(str::trim_start);
-    let Some(rest) = raw.and_then(|rest| rest.strip_prefix('=')) else {
-        return line.to_string();
-    };
-    let value = rest.trim().trim_end_matches('\n').trim();
-    let quoted = value
-        .strip_prefix('"')
-        .and_then(|v| v.strip_suffix('"'))
-        .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-        .unwrap_or(value);
-    let Some(relative) = quoted.strip_prefix("./") else {
-        return line.to_string();
-    };
-    let absolute = dir.join(relative);
-    let prefix_len = line.len() - trimmed.len();
-    let newline = if line.ends_with('\n') { "\n" } else { "" };
-    let key = if trimmed.starts_with("source_optional") {
-        "source_optional"
-    } else {
-        "source"
-    };
-    format!(
-        "{}{key}={}{newline}",
-        &line[..prefix_len],
-        absolute.display()
-    )
+fn relative_includes(text: &str) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') || !trimmed.contains("source") {
+            continue;
+        }
+        for part in trimmed.split(['=', ',', '[', ']', ' ', '\t']) {
+            let part = part.trim().trim_matches('"').trim_matches('\'');
+            let Some(rest) = part.strip_prefix("./") else {
+                continue;
+            };
+            let path = std::path::PathBuf::from(rest);
+            if path
+                .components()
+                .all(|component| matches!(component, std::path::Component::Normal(_)))
+            {
+                out.push(path);
+            }
+        }
+    }
+    out
 }
 
 /// Drops `drag_tile_small`, including a doctor-commented copy. Current
@@ -201,7 +214,7 @@ fn without_rejected_drag_tile_small(text: &str) -> String {
             if !drop_multiline || in_var {
                 out.push_str(line);
             }
-            if line.matches(delim).count() % 2 == 1 {
+            if delim_count(line, delim) % 2 == 1 {
                 multiline = None;
                 drop_multiline = false;
             }
@@ -238,7 +251,33 @@ fn without_rejected_drag_tile_small(text: &str) -> String {
 fn multiline_delim(line: &str) -> Option<&'static str> {
     ["\"\"\"", "'''"]
         .into_iter()
-        .find(|&delim| line.matches(delim).count() % 2 == 1)
+        .find(|&delim| delim_count(line, delim) % 2 == 1)
+}
+
+fn delim_count(line: &str, delim: &str) -> usize {
+    let bytes = line.as_bytes();
+    let needle = delim.as_bytes();
+    let mut count = 0;
+    let mut index = 0;
+    while index + needle.len() <= bytes.len() {
+        if &bytes[index..index + needle.len()] == needle {
+            let mut slashes = 0;
+            let mut cursor = index;
+            while delim == "\"\"\"" && cursor > 0 && bytes[cursor - 1] == b'\\' {
+                slashes += 1;
+                cursor -= 1;
+            }
+            if slashes % 2 == 1 {
+                index += 1;
+                continue;
+            }
+            count += 1;
+            index += needle.len();
+        } else {
+            index += 1;
+        }
+    }
+    count
 }
 
 fn is_drag_tile_small_line(line: &str) -> bool {
@@ -327,10 +366,22 @@ mod tests {
             without_rejected_drag_tile_small(multiline),
             "[var]\nnote = \"\"\"\n[global]\ndrag_tile_small=1\n\"\"\"\ndrag_tile_small = 1\n[global]\n"
         );
-        let anchored = anchor_relative_includes(
-            "source=./shared.conf\nborder_radius=6\n",
-            std::path::Path::new("/etc/mango/config.conf"),
+        let escaped = "note = \"\"\"\ntext \\\"\"\"\n[global]\ndrag_tile_small=1\n\"\"\"\ndrag_tile_small = 1\n";
+        assert_eq!(
+            without_rejected_drag_tile_small(escaped),
+            "note = \"\"\"\ntext \\\"\"\"\n[global]\ndrag_tile_small=1\n\"\"\"\n"
         );
-        assert_eq!(anchored, "source=/etc/mango/shared.conf\nborder_radius=6\n");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("shared.conf"), "source=./leaf.conf\n").unwrap();
+        std::fs::write(dir.path().join("leaf.conf"), "border_radius=6\n").unwrap();
+        let probe = tempfile::tempdir().unwrap();
+        mirror_relative_includes(
+            "[global]\nsource_optional = ['./shared.conf']\n",
+            &dir.path().join("config.toml"),
+            probe.path(),
+        )
+        .unwrap();
+        assert!(probe.path().join("shared.conf").is_file());
+        assert!(probe.path().join("leaf.conf").is_file());
     }
 }
