@@ -55,7 +55,7 @@ pub(super) struct Universe {
     pub query: String,
     pub category: String,
     pub search: Option<Entity<TextField>>,
-    generation: u64,
+    pub(super) generation: u64,
 }
 
 enum Art {
@@ -68,6 +68,7 @@ thread_local! {
     static ART: RefCell<HashMap<String, Art>> = RefCell::default();
     static ART_BYTES: RefCell<usize> = const { RefCell::new(0) };
     static UNIVERSE_VIEW: RefCell<Option<WeakEntity<StudioView>>> = const { RefCell::new(None) };
+    static ART_VISIT: RefCell<u64> = const { RefCell::new(0) };
 }
 
 /// Drops decoded pictures when the page is left.
@@ -82,6 +83,7 @@ pub(super) fn release(cx: &mut App) {
             .collect()
     });
     ART_BYTES.with(|bytes| *bytes.borrow_mut() = 0);
+    ART_VISIT.with(|visit| *visit.borrow_mut() = visit.borrow().wrapping_add(1));
     for image in images {
         cx.drop_image(image, None);
     }
@@ -580,8 +582,12 @@ fn want_art(
         mandara_ui::plugin_art::bytes_thumb(&bytes, w, h)
     });
     let view = UNIVERSE_VIEW.with(|view| view.borrow().clone());
+    let visit = ART_VISIT.with(|visit| *visit.borrow());
     cx.spawn(async move |cx| {
         let image = task.await;
+        if ART_VISIT.with(|current| *current.borrow()) != visit {
+            return;
+        }
         ART.with(|art| {
             let mut art = art.borrow_mut();
             if !art.contains_key(&key) {

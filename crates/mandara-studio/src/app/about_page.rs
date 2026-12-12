@@ -174,11 +174,11 @@ impl StudioView {
                 grouped::row(Some("package"), t("Build"))
                     .caption_slot()
                     .value(build.long.clone())
-                    .render(false, mono.clone(), p),
+                    .render(stack, mono.clone(), p),
                 grouped::row(Some("droplet"), t("Theme"))
                     .caption_slot()
                     .trailing(div().text_color(p.on_surface_variant.hsla()).child(theme))
-                    .render(false, mono.clone(), p),
+                    .render(stack, mono.clone(), p),
                 grouped::row(
                     Some(if cfg.theme.mode.is_dark() {
                         "moon"
@@ -195,11 +195,11 @@ impl StudioView {
                         t("Light")
                     },
                 ))
-                .render(false, mono.clone(), p),
+                .render(stack, mono.clone(), p),
                 grouped::row(Some("note"), t("Config"))
                     .caption_slot()
                     .value(mandara_config::paths::config_file().display().to_string())
-                    .render(false, mono.clone(), p),
+                    .render(stack, mono.clone(), p),
             ],
             true,
             p,
@@ -218,7 +218,7 @@ impl StudioView {
                     grouped::row(Some(glyph), label)
                         .caption(caption)
                         .trailing(icon("external", ICON_13_PX, p.on_surface_variant))
-                        .render(false, mono.clone(), p),
+                        .render(stack, mono.clone(), p),
                 )
                 .on_click(move |_, _, _| open_link(url))
                 .into_any_element()
@@ -259,14 +259,16 @@ impl StudioView {
         );
         let details = grouped::section(
             grouped::header(t("This installation"), None, Vec::new(), p),
-            details.flex_1(),
+            details.flex_1().h_full(),
         )
-        .flex_1();
+        .flex_1()
+        .h_full();
         let links = grouped::section(
             grouped::header(t("Project"), None, Vec::new(), p),
-            links.flex_1(),
+            links.flex_1().h_full(),
         )
-        .flex_1();
+        .flex_1()
+        .h_full();
         let pair = if column >= TWO_COLUMNS_FROM_PX {
             div()
                 .row()

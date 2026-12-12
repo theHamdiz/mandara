@@ -141,7 +141,8 @@ pub fn coverage(hub: &Hub, monitor: &str) -> (bool, bool) {
         .iter()
         .filter(|c| c.monitor == monitor && !c.minimized)
     {
-        let visible = navigation.is_some_and(|n| n.contains_active(&c.tags));
+        let visible = navigation.is_some_and(|n| n.contains_active(&c.tags))
+            || (c.fullscreen && c.tags.is_empty());
         if !visible {
             continue;
         }

@@ -149,7 +149,7 @@ pub fn bytes_thumb(bytes: &[u8], w: u32, h: u32) -> Option<Arc<RenderImage>> {
     let picture = if looks_like_svg(bytes) {
         svg_picture(bytes, w.max(h).max(1))?
     } else {
-        image::load_from_memory(bytes).ok()?
+        decode_raster(bytes)?
     };
     Some(fill(picture, w, h))
 }
@@ -163,8 +163,32 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
     head.starts_with(b"<svg") || head.starts_with(b"<?xml") || head.windows(4).any(|w| w == b"<svg")
 }
 
+/// Largest edge accepted from a downloaded picture, in pixels.
+const MAX_DECODE_EDGE_PX: u32 = 8192;
+/// Largest decode allocation accepted from a downloaded picture.
+const MAX_DECODE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
+
+fn decode_raster(bytes: &[u8]) -> Option<image::DynamicImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_EDGE_PX);
+    limits.max_image_height = Some(MAX_DECODE_EDGE_PX);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
 fn svg_picture(bytes: &[u8], edge: u32) -> Option<image::DynamicImage> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
+    let options = resvg::usvg::Options {
+        image_href_resolver: resvg::usvg::ImageHrefResolver {
+            resolve_data: resvg::usvg::ImageHrefResolver::default_data_resolver(),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..Default::default()
+    };
+    let tree = resvg::usvg::Tree::from_data(bytes, &options).ok()?;
     let size = tree.size();
     let k = edge as f32 / size.width().max(size.height()).max(1.0);
     let width = ((size.width() * k).round() as u32).max(1);

@@ -44,6 +44,10 @@ pub const ID: &str = "workspaces";
 
 const PILL_H: f32 = 22.0;
 const NUMBER_W: f32 = 22.0;
+/// Approximate width of one character in a named workspace pill.
+const LABEL_CHAR_W_PX: f32 = 8.0;
+/// Horizontal padding around a named workspace label.
+const LABEL_PAD_PX: f32 = 12.0;
 const ICON: f32 = 14.0;
 const ICON_GAP: f32 = 3.0;
 const MAX_ICONS: usize = 3;
@@ -524,7 +528,12 @@ struct Pill<'a> {
 impl Pill<'_> {
     fn width(&self) -> f32 {
         if self.apps.is_empty() {
-            NUMBER_W
+            let chars = self.label.chars().count();
+            if chars > SHORT_NAME_CHARS {
+                (chars as f32 * LABEL_CHAR_W_PX + LABEL_PAD_PX).max(NUMBER_W)
+            } else {
+                NUMBER_W
+            }
         } else {
             let n = self.apps.len() as f32;
             let extra = if self.extra > 0 { OVERFLOW_W_PX } else { 0.0 };
@@ -621,7 +630,11 @@ fn pills<'a>(
             }
             // Named places, including DriftWM bookmarks, show their name.
             (Labels::Auto, Some(n)) if mandara_compositor::is_unnumbered(id) && !n.is_empty() => {
-                n.chars().take(NAME_LABEL_CHARS).collect::<String>().into()
+                use unicode_segmentation::UnicodeSegmentation as _;
+                n.graphemes(true)
+                    .take(NAME_LABEL_CHARS)
+                    .collect::<String>()
+                    .into()
             }
             // A workspace without a number (Sway's `web`): its id is made
             // up, so the start of its name stands in for the number.

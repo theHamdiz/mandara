@@ -128,7 +128,7 @@ pub fn universe() -> Result<Vec<UniverseProject>, String> {
 /// Downloads one https picture. Returns the bytes, or an error.
 pub fn image_bytes(url: &str) -> Result<Vec<u8>, String> {
     if !safe_https(url) {
-        return Err("unsupported image address".into());
+        return Err(mandara_i18n::t("Unsupported image address").into());
     }
     let path = image_cache_path(url);
     if let Ok(bytes) = std::fs::read(&path)
@@ -272,7 +272,7 @@ fn fetch_universe() -> Result<Vec<UniverseProject>, String> {
     )?;
     let projects = projects_from_zip(&bytes)?;
     if projects.is_empty() {
-        return Err("the GPUI project list was empty".into());
+        return Err(mandara_i18n::t("The GPUI project list was empty").into());
     }
     Ok(projects)
 }
@@ -289,7 +289,7 @@ fn get_image(url: &str, limit: u64) -> Result<Vec<u8>, String> {
     let mut current = url.to_string();
     for _ in 0..=MAX_IMAGE_REDIRECTS {
         if !safe_https(&current) {
-            return Err("unsupported image address".into());
+            return Err(mandara_i18n::t("Unsupported image address").into());
         }
         let mut response = agent
             .get(&current)
@@ -305,12 +305,17 @@ fn get_image(url: &str, limit: u64) -> Result<Vec<u8>, String> {
                 .headers()
                 .get("location")
                 .and_then(|value| value.to_str().ok())
-                .ok_or_else(|| "the picture redirected without an address".to_string())?;
+                .ok_or_else(|| {
+                    mandara_i18n::t("The picture redirected without an address").to_string()
+                })?;
             current = next_image_url(&current, location)?;
             continue;
         }
         if !response.status().is_success() {
-            return Err(format!("request failed ({})", response.status()));
+            return Err(mandara_i18n::tf(
+                "The request failed ({status})",
+                &[("status", &response.status().to_string())],
+            ));
         }
         let mut out = Vec::new();
         response
@@ -322,18 +327,18 @@ fn get_image(url: &str, limit: u64) -> Result<Vec<u8>, String> {
             .map_err(|e| e.to_string())?;
         return Ok(out);
     }
-    Err("the picture redirected too many times".into())
+    Err(mandara_i18n::t("The picture redirected too many times").into())
 }
 
 fn next_image_url(current: &str, location: &str) -> Result<String, String> {
     let next = url::Url::parse(current)
         .and_then(|base| base.join(location))
-        .map_err(|_| "unsupported image address".to_string())?;
+        .map_err(|_| mandara_i18n::t("Unsupported image address").to_string())?;
     let next = next.to_string();
     if safe_https(&next) {
         Ok(next)
     } else {
-        Err("unsupported image address".into())
+        Err(mandara_i18n::t("Unsupported image address").into())
     }
 }
 
@@ -355,7 +360,10 @@ fn get(url: &str, limit: u64, accept: &str) -> Result<Vec<u8>, String> {
         .call()
         .map_err(|e| e.to_string())?;
     if !response.status().is_success() {
-        return Err(format!("request failed ({})", response.status()));
+        return Err(mandara_i18n::tf(
+            "The request failed ({status})",
+            &[("status", &response.status().to_string())],
+        ));
     }
     let mut out = Vec::new();
     response

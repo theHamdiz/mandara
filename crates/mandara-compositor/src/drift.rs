@@ -190,7 +190,7 @@ fn window_client(
                 .get("pinned")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-        fullscreen: fullscreen || window.get("mode").and_then(Value::as_str) == Some("Fill"),
+        fullscreen,
         minimized: window
             .get("suspended")
             .and_then(Value::as_bool)
@@ -213,8 +213,10 @@ fn pinned_geometry(window: &Value, output: &OutputView) -> Option<(i32, i32, i32
     if w <= 0 || h <= 0 {
         return None;
     }
-    let left = x - f64::from(w) / 2.0;
-    let top = f64::from(output.height) - (y + f64::from(h) / 2.0);
+    let center_x = f64::from(output.width) / 2.0 + x;
+    let center_up = f64::from(output.height) / 2.0 + y;
+    let left = center_x - f64::from(w) / 2.0;
+    let top = f64::from(output.height) - (center_up + f64::from(h) / 2.0);
     Some((
         output.x + left.round() as i32,
         output.y + top.round() as i32,
@@ -450,11 +452,33 @@ pub fn monitors_of(state: &Value) -> Vec<MonitorInfo> {
 }
 
 fn active_name(state: &Value, output: &Value) -> Option<String> {
-    output
-        .get("active_bookmark")
-        .and_then(Value::as_str)
-        .or_else(|| state.get("active_bookmark").and_then(Value::as_str))
-        .map(str::to_string)
+    match output.get("active_bookmark") {
+        Some(Value::String(name)) => Some(name.clone()),
+        Some(_) => None,
+        None => state
+            .get("active_bookmark")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    }
+}
+
+fn apply_focus(clients: &mut [ClientInfo], focused: Option<u64>) {
+    let Some(id) = focused else {
+        return;
+    };
+    if clients.iter().any(|client| client.focused) {
+        return;
+    }
+    for client in clients {
+        client.focused = client.id == id;
+    }
+}
+
+fn focused_from(reply: &Value) -> Option<u64> {
+    reply
+        .get("Focused")
+        .and_then(|focused| focused.get("id"))
+        .and_then(Value::as_u64)
 }
 
 /// Bookmark pills for each output. The active bookmark is the one nearest
@@ -463,6 +487,7 @@ pub fn navigation_of(state: &Value, bookmarks: &[Bookmark]) -> Vec<(String, Navi
     let state = state_of(state);
     let mut clients = clients_of(state);
     assign_bookmarks(&mut clients, bookmarks);
+    tag_fullscreen(state, &mut clients);
     let outputs = state.get("outputs").and_then(Value::as_array);
     let mut names: Vec<(String, Option<String>)> = match outputs {
         Some(outputs) if !outputs.is_empty() => outputs
@@ -509,6 +534,26 @@ pub fn navigation_of(state: &Value, bookmarks: &[Bookmark]) -> Vec<(String, Navi
         .collect()
 }
 
+/// Fullscreen windows stay on their output's active bookmark, so the bar
+/// can tell they cover that output.
+fn tag_fullscreen(state: &Value, clients: &mut [ClientInfo]) {
+    let state = state_of(state);
+    let outputs = state.get("outputs").and_then(Value::as_array);
+    for client in clients.iter_mut().filter(|client| client.fullscreen) {
+        let active = outputs
+            .and_then(|outputs| {
+                outputs.iter().find(|output| {
+                    output.get("name").and_then(Value::as_str) == Some(client.monitor.as_str())
+                })
+            })
+            .and_then(|output| active_name(state, output));
+        if let Some(name) = active {
+            client.tags.clear();
+            client.tags.push(bookmark_id(&name));
+        }
+    }
+}
+
 /// Puts each window on the nearest bookmark, so the bar can count its apps.
 pub fn assign_bookmarks(clients: &mut [ClientInfo], bookmarks: &[Bookmark]) {
     if bookmarks.is_empty() {
@@ -535,9 +580,19 @@ pub fn assign_bookmarks(clients: &mut [ClientInfo], bookmarks: &[Bookmark]) {
 
 /// Events produced by one state snapshot.
 pub fn events_of(state: &Value, bookmarks: &[Bookmark]) -> Vec<CompositorEvent> {
+    events_focused(state, bookmarks, None)
+}
+
+fn events_focused(
+    state: &Value,
+    bookmarks: &[Bookmark],
+    focused: Option<u64>,
+) -> Vec<CompositorEvent> {
     let state = state_of(state);
     let mut clients = clients_of(state);
+    apply_focus(&mut clients, focused);
     assign_bookmarks(&mut clients, bookmarks);
+    tag_fullscreen(state, &mut clients);
     layout_space(state, &mut clients);
     let mut out: Vec<CompositorEvent> = navigation_of(state, bookmarks)
         .into_iter()
@@ -556,14 +611,22 @@ pub fn events_of(state: &Value, bookmarks: &[Bookmark]) -> Vec<CompositorEvent> 
 fn unwrap_reply(reply: &Value) -> Result<Value> {
     if let Some(err) = reply.get("Err") {
         bail!(
-            "driftwm: {}",
-            err.as_str().map_or_else(|| err.to_string(), str::to_string)
+            "{}",
+            mandara_i18n::tf(
+                "DriftWM reported an error: {error}",
+                &[(
+                    "error",
+                    &err.as_str().map_or_else(|| err.to_string(), str::to_string)
+                )],
+            )
         );
     }
-    reply
-        .get("Ok")
-        .cloned()
-        .ok_or_else(|| anyhow!("driftwm: malformed reply {reply}"))
+    reply.get("Ok").cloned().ok_or_else(|| {
+        anyhow!(
+            "{}",
+            mandara_i18n::t("DriftWM sent a reply Mandara couldn't read")
+        )
+    })
 }
 
 /// Socket path for this session, when one can be named.
@@ -607,7 +670,12 @@ impl DriftDriver {
 
     fn request(&self, body: &str) -> Result<Value> {
         let mut stream = UnixStream::connect(&self.socket)
-            .with_context(|| format!("connecting {}", self.socket.display()))?;
+            .with_context(|| {
+            mandara_i18n::tf(
+                "Couldn't connect to DriftWM at {path}",
+                &[("path", &self.socket.display().to_string())],
+            )
+        })?;
         stream.set_read_timeout(Some(crate::REQUEST_TIMEOUT))?;
         stream.set_write_timeout(Some(crate::REQUEST_TIMEOUT))?;
         writeln!(stream, "{body}")?;
@@ -641,7 +709,7 @@ impl DriftDriver {
         self.bookmarks()?
             .into_iter()
             .find(|bookmark| bookmark_id(&bookmark.name) == id)
-            .ok_or_else(|| anyhow!("driftwm: no bookmark for {id}"))
+            .ok_or_else(|| anyhow!("{}", mandara_i18n::t("DriftWM has no bookmark for this place")))
     }
 
     fn send(&self, body: &Value) -> Result<()> {
@@ -655,6 +723,24 @@ impl DriftDriver {
     fn remember(&self, state: &Value) {
         *self.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(state.clone()));
     }
+
+    fn focus_id(&self) -> Option<u64> {
+        let reply = unwrap_reply(&self.request("{\"Focus\":null}").ok()?).ok()?;
+        focused_from(&reply)
+    }
+
+    fn clients_now(&self) -> Result<Vec<ClientInfo>> {
+        let bookmarks = self.bookmarks()?;
+        let state = self.state()?;
+        let mut clients = clients_of(&state);
+        if clients.iter().all(|client| !client.focused) {
+            apply_focus(&mut clients, self.focus_id());
+        }
+        assign_bookmarks(&mut clients, &bookmarks);
+        tag_fullscreen(&state, &mut clients);
+        layout_space(&state, &mut clients);
+        Ok(clients)
+    }
 }
 
 fn stream_events(
@@ -663,16 +749,40 @@ fn stream_events(
     dedup: &mut Dedup,
 ) -> Result<bool> {
     let mut stream = UnixStream::connect(driver_socket)
-        .with_context(|| format!("connecting {}", driver_socket.display()))?;
+        .with_context(|| {
+            mandara_i18n::tf(
+                "Couldn't connect to DriftWM at {path}",
+                &[("path", &driver_socket.display().to_string())],
+            )
+        })?;
     writeln!(stream, "\"Subscribe\"")?;
     let mut inbox = Inbox::new(stream);
     let mut skipped = SkipLog::default();
     let mut bookmarks = Vec::new();
     let mut refreshed: Option<Instant> = None;
+    let mut latest: Option<Value> = None;
     loop {
-        let line = match inbox.line(None)? {
+        let line = match inbox.line(Some(BOOKMARK_REFRESH))? {
             Next::Item(line) => line,
-            Next::Idle => continue,
+            Next::Idle => {
+                refreshed = Some(Instant::now());
+                if let Ok(fresh) = query_bookmarks(driver_socket)
+                    && fresh != bookmarks
+                {
+                    bookmarks = fresh;
+                    if let Some(state) = latest.as_ref() {
+                        let focused = if clients_of(state).iter().any(|client| client.focused) {
+                            None
+                        } else {
+                            query_focus(driver_socket)
+                        };
+                        if !dedup.send(tx, events_focused(state, &bookmarks, focused)) {
+                            return Ok(true);
+                        }
+                    }
+                }
+                continue;
+            }
             Next::Closed => return Ok(false),
         };
         let value: Value = match serde_json::from_str(&line) {
@@ -692,11 +802,29 @@ fn stream_events(
                 bookmarks = fresh;
             }
         }
-        let events = events_of(&value, &bookmarks);
+        latest = Some(value.clone());
+        let focused = if clients_of(&value).iter().any(|client| client.focused) {
+            None
+        } else {
+            query_focus(driver_socket)
+        };
+        let events = events_focused(&value, &bookmarks, focused);
         if !dedup.send(tx, events) {
             return Ok(true);
         }
     }
+}
+
+fn query_focus(socket: &Path) -> Option<u64> {
+    let mut stream = UnixStream::connect(socket).ok()?;
+    stream.set_read_timeout(Some(crate::REQUEST_TIMEOUT)).ok()?;
+    writeln!(stream, "{{\"Focus\":null}}").ok()?;
+    let mut line = String::new();
+    BufReader::new(stream.take(crate::stream::MAX_LINE as u64))
+        .read_line(&mut line)
+        .ok()?;
+    let reply: Value = serde_json::from_str(line.trim()).ok()?;
+    focused_from(&unwrap_reply(&reply).ok()?)
 }
 
 fn query_bookmarks(socket: &Path) -> Result<Vec<Bookmark>> {
@@ -750,17 +878,11 @@ impl CompositorBackend for DriftDriver {
     }
 
     fn get_active_client(&self) -> Result<Option<ClientInfo>> {
-        let state = self.state()?;
-        let mut clients = clients_of(&state);
-        layout_space(&state, &mut clients);
-        Ok(clients.into_iter().find(|client| client.focused))
+        Ok(self.clients_now()?.into_iter().find(|client| client.focused))
     }
 
     fn get_all_clients(&self) -> Result<Vec<ClientInfo>> {
-        let state = self.state()?;
-        let mut clients = clients_of(&state);
-        layout_space(&state, &mut clients);
-        Ok(clients)
+        self.clients_now()
     }
 
     fn get_monitors(&self) -> Result<Vec<MonitorInfo>> {
@@ -892,15 +1014,39 @@ mod tests {
         assert_eq!(clients[0].monitor, "DP-1");
         assert_eq!(clients[1].monitor, "DP-1");
         assert!(clients[1].floating);
-        assert_eq!(clients[1].geometry, Some((80, 990, 40, 20)));
+        assert_eq!(clients[1].geometry, Some((1040, 450, 40, 20)));
         assert_eq!(clients[2].monitor, "DP-1");
-        assert_eq!(clients[2].geometry, Some((80, 990, 40, 20)));
+        assert_eq!(clients[2].geometry, Some((1040, 450, 40, 20)));
         assert_eq!(clients[3].monitor, "DP-2");
         assert!(clients[3].fullscreen);
         assert_eq!(clients[3].geometry, Some((1920, 0, 1280, 720)));
+        let covered = json!({
+            "outputs": [{"name": "DP-1", "size": [1920, 1080], "active": true, "active_bookmark": "home", "fullscreen": {"id": 12, "app_id": "mpv", "title": "film"}}]
+        });
+        let mut shown = clients_of(&covered);
+        tag_fullscreen(&covered, &mut shown);
+        assert_eq!(shown[0].tags, [bookmark_id("home")]);
         layout_space(&state, &mut clients);
         assert_eq!(clients[0].geometry, Some((560, 300, 800, 480)));
-        assert_eq!(clients[1].geometry, Some((80, 990, 40, 20)));
+        assert_eq!(clients[1].geometry, Some((1040, 450, 40, 20)));
+        let fill = json!({
+            "windows": [{"id": 5, "app_id": "foot", "title": "fill", "position": [0, 0], "size": [800, 480], "mode": "Fill"}],
+            "outputs": [{"name": "DP-1", "size": [1920, 1080], "active": true, "camera": [0.0, 0.0], "zoom": 1.0}]
+        });
+        let mut filled = clients_of(&fill);
+        assert!(!filled[0].fullscreen);
+        layout_space(&fill, &mut filled);
+        assert_eq!(filled[0].geometry, Some((560, 300, 800, 480)));
+        let outputs = json!({
+            "active_bookmark": "home",
+            "outputs": [
+                {"name": "DP-1", "active": true, "active_bookmark": "home"},
+                {"name": "DP-2", "active": false, "active_bookmark": null}
+            ]
+        });
+        let nav = navigation_of(&outputs, &[Bookmark { name: "home".into(), x: 0.0, y: 0.0 }]);
+        let NavigationModel::Workspaces { workspaces } = &nav[1].1 else { panic!("bookmarks are named places") };
+        assert!(workspaces.iter().all(|workspace| !workspace.active));
     }
 
     #[test]

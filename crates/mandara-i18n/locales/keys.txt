@@ -1810,6 +1810,7 @@ Could not update PATH: {error}. Add {line} to your shell profile.
 Could not verify this binary: {reason}. Mandara was not installed. Check your connection and try again.
 Could not write {path}: {error}
 Couldn't change the microphone: {error}
+Couldn't connect to DriftWM at {path}
 Couldn't connect to {host}
 Couldn't create {path}: {error}
 Couldn't download {collection}
@@ -2322,7 +2323,10 @@ Draws the cursor in software: fixes an invisible or flickering cursor on some GP
 Draws the wallpaper's subject over the desktop clock and widgets: hand-tuned, or with a small depth model downloaded on demand
 Drift in on a slant
 Drift: a slow, eased glide
+DriftWM has no bookmark for this place
 DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there.
+DriftWM reported an error: {error}
+DriftWM sent a reply Mandara couldn't read
 DriftWM settings stay in ~/.config/driftwm/config.toml
 DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks and writes nothing there.
 Drive
@@ -7971,6 +7975,7 @@ The Cardinals
 The Dracula emblem with spinning coloured stripes
 The Dracula palette's purple and pink on deep night
 The Flatpak permission data is invalid or too large.
+The GPUI project list was empty
 The Gardener 45
 The Hare and the Tortoise
 The Inbox can be renamed but not deleted
@@ -8298,6 +8303,8 @@ The paths to Jannah, by group
 The percentage next to level bars
 The picture arrived empty
 The picture behind everything, and how it changes
+The picture redirected too many times
+The picture redirected without an address
 The pieces every Mandara bar is built from
 The place name next to the temperature
 The plan with administrator rights
@@ -8338,6 +8345,7 @@ The release has no {suffix} file
 The release mirror must use HTTPS.
 The release signature could not be verified. Nothing was installed.
 The reply reached Mandara's size limit
+The request failed ({status})
 The restore destination must be a folder.
 The restore did not finish. Partial copies remain in:
 The right bar's own icon colour, or the bar's
@@ -9075,6 +9083,7 @@ Unset
 Unset keeps your compositor's value
 Unsupported algorithm {name}
 Unsupported code length {digits}
+Unsupported image address
 Unsupported period {period}
 Unterminated double quote
 Unterminated single quote

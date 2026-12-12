@@ -458,14 +458,17 @@ impl StudioView {
                 self.updates.changelog = None;
                 self.contributors.started = false;
                 self.contributors.loading = false;
+                self.contributors.generation = self.contributors.generation.wrapping_add(1);
                 self.contributors.people.clear();
                 self.contributors.error = None;
             }
             if self.section == crate::registry::Section::GpuiUniverse {
                 self.universe.started = false;
                 self.universe.loading = false;
+                self.universe.generation = self.universe.generation.wrapping_add(1);
                 self.universe.projects.clear();
                 self.universe.error = None;
+                self.universe.query.clear();
                 self.universe.search = None;
             }
             // The recorder's device and display lists are read afresh.
@@ -2748,6 +2751,22 @@ impl Render for StudioView {
             keybind_conflicts::release(cx);
             self.updates.changelog = None;
             self.lock_designs = None;
+            if self.contributors.started || !self.contributors.people.is_empty() {
+                self.contributors.started = false;
+                self.contributors.loading = false;
+                self.contributors.generation = self.contributors.generation.wrapping_add(1);
+                self.contributors.people.clear();
+                self.contributors.error = None;
+                cx.defer(contributors::release);
+            }
+            if self.universe.started || !self.universe.projects.is_empty() {
+                self.universe.started = false;
+                self.universe.loading = false;
+                self.universe.generation = self.universe.generation.wrapping_add(1);
+                self.universe.projects.clear();
+                self.universe.error = None;
+                cx.defer(universe_page::release);
+            }
         }
         let fonts = mandara_ui::fonts::fonts(cx);
         // Grain behind the pages and on the cards (`[grain.studio]`, `[grain.cards]`).

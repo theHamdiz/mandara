@@ -598,6 +598,7 @@ pub fn export_text(cfg: &ShellConfig, opts: ExportOptions) -> Result<(String, Ve
         table = diff(&table, &to_table(&ShellConfig::default())?);
         // A table that made it into the export says which defaults it was
         // written for, or importing it would upgrade it as a 0.1 table.
+        keep_export_grain(&mut table, &full);
         for (section, key) in VERSIONED {
             // Sections nest with dots (`desktop.widgets`).
             let mut out = Some(&mut table);
@@ -643,12 +644,41 @@ const VERSIONED: &[(&str, &str)] = &[
     ("dock", "pins_version"),
 ];
 
-/// Grain omitted from an import means the shipped defaults. A changes-only
-/// export leaves out every value that already matches those defaults, and a
-/// config file that omitted grain keeps the older look only when it is loaded
-/// as the user's own file.
+/// Writes grain in full so a later import can tell this export from an older
+/// one, which omitted grain that matched the previous defaults.
+fn keep_export_grain(table: &mut Table, full: &Table) {
+    if let Some(grain) = full.get("grain") {
+        table.insert("grain".into(), grain.clone());
+    }
+    let Some(grain) = full
+        .get("dock")
+        .and_then(Value::as_table)
+        .and_then(|dock| dock.get("grain"))
+    else {
+        return;
+    };
+    match table.get_mut("dock") {
+        Some(Value::Table(dock)) => {
+            dock.insert("grain".into(), grain.clone());
+        }
+        None => {
+            let mut dock = Table::new();
+            dock.insert("grain".into(), grain.clone());
+            table.insert("dock".into(), Value::Table(dock));
+        }
+        Some(_) => {}
+    }
+}
+
+/// Grain omitted from an import keeps the look older exports left out.
+/// A changes-only export now writes grain in full, so omitted grain means
+/// the file predates the shipped film defaults.
 fn fill_import_grain(table: &mut Table) {
-    let Ok(defaults) = to_table(&crate::ShellConfig::default()) else {
+    let Ok(defaults) = to_table(&crate::ShellConfig {
+        grain: crate::grain::absent_surfaces(),
+        dock: crate::dock::absent_table(),
+        ..crate::ShellConfig::default()
+    }) else {
         return;
     };
     if !table.contains_key("grain") {

@@ -21,10 +21,10 @@ impl ShortcutFormat for Toml {
     fn parse(&self, source: &str) -> Result<Vec<Binding>> {
         let document = Document::parse(source)?;
         let mut bindings = Vec::new();
-        let name = if self.0 == Target::Mango {
-            "bind"
-        } else {
-            "keybinds"
+        let name = match self.0 {
+            Target::Mango => "bind",
+            Target::Drift => "keybindings",
+            _ => "keybinds",
         };
         if let Some(table) = document.get(name).and_then(Item::as_table) {
             read_table(self.0, source, table, name, &mut bindings)?;

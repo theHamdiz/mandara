@@ -37,7 +37,7 @@ pub(super) struct Board {
     pub loading: bool,
     pub error: Option<String>,
     pub started: bool,
-    generation: u64,
+    pub(super) generation: u64,
 }
 
 thread_local! {
@@ -53,6 +53,7 @@ enum Face {
 thread_local! {
     static FACES: RefCell<HashMap<String, Face>> = RefCell::default();
     static FACE_BYTES: RefCell<usize> = const { RefCell::new(0) };
+    static FACE_VISIT: RefCell<u64> = const { RefCell::new(0) };
 }
 
 /// Drops decoded avatars when About is left.
@@ -68,6 +69,7 @@ pub(super) fn release(cx: &mut App) {
             .collect()
     });
     FACE_BYTES.with(|bytes| *bytes.borrow_mut() = 0);
+    FACE_VISIT.with(|visit| *visit.borrow_mut() = visit.borrow().wrapping_add(1));
     for image in images {
         cx.drop_image(image, None);
     }
@@ -330,8 +332,12 @@ fn want_face(url: String, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut 
         mandara_ui::plugin_art::bytes_thumb(&bytes, edge, edge)
     });
     let view = ABOUT_VIEW.with(|view| view.borrow().clone());
+    let visit = FACE_VISIT.with(|visit| *visit.borrow());
     cx.spawn(async move |cx| {
         let image = task.await;
+        if FACE_VISIT.with(|current| *current.borrow()) != visit {
+            return;
+        }
         FACES.with(|faces| {
             let mut faces = faces.borrow_mut();
             if !faces.contains_key(&url) {

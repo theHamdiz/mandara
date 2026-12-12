@@ -65,20 +65,36 @@ pub(super) fn seed_in(
     let original = text.clone();
     let text = without_rejected_drag_tile_small(&text);
     super::mango_includes::preserve_targets(&source, &destination, &text)?;
-    let probe = if text == original {
-        None
-    } else {
-        // The system directory is not writable for a normal user. The probe
-        // lives in the temporary directory, which is.
-        let probe =
-            std::env::temp_dir().join(format!("mandara-seed-check-{}.conf", std::process::id()));
-        std::fs::write(&probe, &text)?;
-        Some(probe)
-    };
-    let mut before = doctor::check_with(Target::Mango, probe.as_deref().unwrap_or(&source), env);
-    if let Some(probe) = probe {
-        let _ = std::fs::remove_file(probe);
-    }
+        let probe = if text == original {
+            None
+        } else {
+            // The system directory is not writable for a normal user. The probe
+            // lives in a private temporary directory, which is.
+            let dir = tempfile::Builder::new()
+                .prefix("mandara-seed-")
+                .tempdir()
+                .context("creating a private directory for the configuration check")?;
+            let ext = source
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("conf");
+            let path = dir.path().join("check").with_extension(ext);
+            {
+                use std::io::Write as _;
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                    .context("creating the configuration check file")?;
+                file.write_all(text.as_bytes())?;
+            }
+            Some((dir, path))
+        };
+        let mut before = match &probe {
+            Some((_, path)) => doctor::check_with_cwd(Target::Mango, path, source.parent(), env),
+            None => doctor::check_with(Target::Mango, &source, env),
+        };
+        drop(probe);
     ensure!(
         before.status == CheckerStatus::Ran && before.problems() == 0,
         "{}\n{}",
@@ -129,8 +145,14 @@ pub(super) fn seed_in(
 /// MangoWM rejects the key, and a new installation should not receive it.
 fn without_rejected_drag_tile_small(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    let mut in_var = false;
     for line in text.split_inclusive('\n') {
-        if is_drag_tile_small_line(line) {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            let name = trimmed.trim_matches(|c| c == '[' || c == ']').trim();
+            in_var = name == "var";
+        }
+        if !in_var && is_drag_tile_small_line(line) {
             continue;
         }
         out.push_str(line);
@@ -178,6 +200,11 @@ mod tests {
         assert_eq!(
             without_rejected_drag_tile_small("border_radius=6\n"),
             "border_radius=6\n"
+        );
+        let toml = "[var]\ndrag_tile_small = 1\n[global]\ndrag_tile_small = 1\n";
+        assert_eq!(
+            without_rejected_drag_tile_small(toml),
+            "[var]\ndrag_tile_small = 1\n[global]\n"
         );
     }
 }
