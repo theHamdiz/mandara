@@ -155,7 +155,7 @@ fn mirror_relative_includes(text: &str, source: &Path, probe_dir: &Path) -> Resu
     let Some(root) = source.parent() else {
         return Ok(());
     };
-    let mut pending = relative_includes(text);
+    let mut pending = relative_includes(text, super::mango_toml(source, text));
     let mut seen = std::collections::BTreeSet::new();
     while let Some(relative) = pending.pop() {
         if !seen.insert(relative.clone()) {
@@ -171,15 +171,18 @@ fn mirror_relative_includes(text: &str, source: &Path, probe_dir: &Path) -> Resu
         }
         std::fs::copy(&from, &to)?;
         let nested = std::fs::read_to_string(&from).unwrap_or_default();
-        pending.extend(relative_includes(&nested));
+        pending.extend(relative_includes(
+            &nested,
+            super::mango_toml(&from, &nested),
+        ));
     }
     Ok(())
 }
 
-fn relative_includes(text: &str) -> Vec<std::path::PathBuf> {
+fn relative_includes(text: &str, toml: bool) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     for line in text.lines() {
-        let code = code_before_comment(line);
+        let code = code_before_comment(line, toml);
         let trimmed = code.trim();
         if trimmed.is_empty() {
             continue;
@@ -211,8 +214,10 @@ fn relative_includes(text: &str) -> Vec<std::path::PathBuf> {
     out
 }
 
-/// Drops an inline `#` comment, leaving `#` characters inside quoted strings.
-fn code_before_comment(line: &str) -> String {
+/// Drops an inline comment. TOML treats `#` as a comment outside strings.
+/// Legacy MangoWM treats `#` as a comment only at the start of a line or
+/// when whitespace precedes it, so an embedded `#` stays part of the path.
+fn code_before_comment(line: &str, toml: bool) -> String {
     let mut out = String::new();
     let mut chars = line.chars();
     let mut quote: Option<char> = None;
@@ -230,7 +235,11 @@ fn code_before_comment(line: &str) -> String {
             }
             continue;
         }
-        if ch == '#' {
+        if ch == '#'
+            && (toml
+                || out.is_empty()
+                || out.chars().last().is_some_and(char::is_whitespace))
+        {
             break;
         }
         if ch == '"' || ch == '\'' {
@@ -558,5 +567,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(std::fs::read_to_string(&toml_probe).unwrap(), "filtered\n");
+        std::fs::write(dir.path().join("shared#name.conf"), "hashed\n").unwrap();
+        mirror_relative_includes(
+            "source=./shared#name.conf\n",
+            &dir.path().join("config.conf"),
+            probe.path(),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(probe.path().join("shared#name.conf")).unwrap(),
+            "hashed\n"
+        );
+        assert!(!probe.path().join("shared").exists());
     }
 }
