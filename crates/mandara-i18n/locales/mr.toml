@@ -11193,3 +11193,5 @@
 "The picture redirected without an address" = "चित्र पत्त्याशिवाय पुनर्निर्देशित झाले"
 "The request failed ({status})" = "विनंती अयशस्वी झाली ({status})"
 "Unsupported image address" = "असमर्थित चित्र पत्ता"
+"creating a private directory for the configuration check" = "संरचना तपासणीसाठी खाजगी फोल्डर तयार करणे"
+"creating the configuration check file" = "संरचना तपासणी फाइल तयार करणे"

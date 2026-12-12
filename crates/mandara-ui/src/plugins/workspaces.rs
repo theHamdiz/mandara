@@ -45,8 +45,10 @@ pub const ID: &str = "workspaces";
 const PILL_H: f32 = 22.0;
 const NUMBER_W: f32 = 22.0;
 /// Approximate width of one character in a named workspace pill.
+/// Fixed because the pill is sized before its label is measured.
 const LABEL_CHAR_W_PX: f32 = 8.0;
 /// Horizontal padding around a named workspace label.
+/// Fixed so a named pill keeps the same inset on every bar.
 const LABEL_PAD_PX: f32 = 12.0;
 const ICON: f32 = 14.0;
 const ICON_GAP: f32 = 3.0;
@@ -528,7 +530,10 @@ struct Pill<'a> {
 impl Pill<'_> {
     fn width(&self) -> f32 {
         if self.apps.is_empty() {
-            let chars = self.label.chars().count();
+            let chars = {
+                use unicode_segmentation::UnicodeSegmentation as _;
+                self.label.graphemes(true).count()
+            };
             if chars > SHORT_NAME_CHARS {
                 (chars as f32 * LABEL_CHAR_W_PX + LABEL_PAD_PX).max(NUMBER_W)
             } else {
@@ -600,7 +605,8 @@ impl Look {
 const APPS_INLINE: usize = 8;
 /// Workspace names this short are shown instead of their number.
 const SHORT_NAME_CHARS: usize = 2;
-/// Longest unnumbered name drawn in full on a pill, in characters.
+/// Longest unnumbered name drawn in full on a pill, in graphemes.
+/// Fixed so a long bookmark name cannot crowd the rest of the bar.
 const NAME_LABEL_CHARS: usize = 16;
 
 fn pills<'a>(
@@ -1250,7 +1256,17 @@ pub fn register(r: &mut PluginRegistry) {
                                             } else {
                                                 NUMBER_PAD_PX
                                             }))
-                                            .child(p.label.clone()),
+                                            .child(if vertical {
+                                                use unicode_segmentation::UnicodeSegmentation as _;
+                                                SharedString::from(
+                                                    p.label
+                                                        .graphemes(true)
+                                                        .take(SHORT_NAME_CHARS)
+                                                        .collect::<String>(),
+                                                )
+                                            } else {
+                                                p.label.clone()
+                                            }),
                                     );
                                 for app in p.apps.iter().filter(|_| !vertical) {
                                     pill = pill.child(app_icon(

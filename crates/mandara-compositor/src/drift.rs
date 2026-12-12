@@ -796,9 +796,10 @@ fn stream_events(
                 if focus_changed {
                     seen_focus = focused;
                 }
+                let published = focused.or(seen_focus);
                 if (bookmarks_changed || focus_changed)
                     && let Some(state) = latest.as_ref()
-                    && !dedup.send(tx, events_with_focus(state, &bookmarks, focused))
+                    && !dedup.send(tx, events_with_focus(state, &bookmarks, published))
                 {
                     return Ok(true);
                 }
@@ -829,8 +830,10 @@ fn stream_events(
         } else {
             query_focus(driver_socket)
         };
-        if focused.is_some() {
-            seen_focus = focused;
+        if let Some(value_focus) = focused {
+            seen_focus = Some(value_focus);
+        } else if let Some(client) = clients_of(&value).iter().find(|client| client.focused) {
+            seen_focus = Some(Some(client.id));
         }
         let events = events_with_focus(&value, &bookmarks, focused);
         if !dedup.send(tx, events) {

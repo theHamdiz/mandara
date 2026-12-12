@@ -9871,6 +9871,8 @@ crash in the last 7 days · new
 crashes in the last 7 days
 crashes in the last 7 days · {count} new
 created {span} ago
+creating a private directory for the configuration check
+creating the configuration check file
 cursor size in px, e.g. 24, 32, 48
 d
 database name or path (unlock)

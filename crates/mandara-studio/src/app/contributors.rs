@@ -69,7 +69,10 @@ pub(super) fn release(cx: &mut App) {
             .collect()
     });
     FACE_BYTES.with(|bytes| *bytes.borrow_mut() = 0);
-    FACE_VISIT.with(|visit| *visit.borrow_mut() = visit.borrow().wrapping_add(1));
+    FACE_VISIT.with(|visit| {
+        let mut visit = visit.borrow_mut();
+        *visit = visit.wrapping_add(1);
+    });
     for image in images {
         cx.drop_image(image, None);
     }

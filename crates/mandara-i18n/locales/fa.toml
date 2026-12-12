@@ -11293,3 +11293,5 @@
 "The picture redirected without an address" = "تصویر بدون نشانی هدایت شد"
 "The request failed ({status})" = "درخواست ناموفق بود ({status})"
 "Unsupported image address" = "نشانی تصویر پشتیبانی نمی‌شود"
+"creating a private directory for the configuration check" = "ایجاد پوشه خصوصی برای بررسی پیکربندی"
+"creating the configuration check file" = "ایجاد پرونده بررسی پیکربندی"

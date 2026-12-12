@@ -73,7 +73,9 @@ pub(super) fn seed_in(
             let dir = tempfile::Builder::new()
                 .prefix("mandara-seed-")
                 .tempdir()
-                .context("creating a private directory for the configuration check")?;
+                .context(mandara_i18n::t(
+                    "creating a private directory for the configuration check",
+                ))?;
             let ext = source
                 .extension()
                 .and_then(|ext| ext.to_str())
@@ -85,7 +87,7 @@ pub(super) fn seed_in(
                     .write(true)
                     .create_new(true)
                     .open(&path)
-                    .context("creating the configuration check file")?;
+                    .context(mandara_i18n::t("creating the configuration check file"))?;
                 file.write_all(text.as_bytes())?;
             }
             Some((dir, path))
@@ -149,7 +151,13 @@ fn without_rejected_drag_tile_small(text: &str) -> String {
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
-            let name = trimmed.trim_matches(|c| c == '[' || c == ']').trim();
+            let header = trimmed.split('#').next().unwrap_or(trimmed).trim();
+            let name = header
+                .trim_start_matches('[')
+                .split(']')
+                .next()
+                .unwrap_or("")
+                .trim();
             in_var = name == "var";
         }
         if !in_var && is_drag_tile_small_line(line) {
@@ -205,6 +213,11 @@ mod tests {
         assert_eq!(
             without_rejected_drag_tile_small(toml),
             "[var]\ndrag_tile_small = 1\n[global]\n"
+        );
+        let commented = "[var] # names\ndrag_tile_small = 1\n[global]\ndrag_tile_small = 1\n";
+        assert_eq!(
+            without_rejected_drag_tile_small(commented),
+            "[var] # names\ndrag_tile_small = 1\n[global]\n"
         );
     }
 }

@@ -44,7 +44,7 @@ impl Dirty {
         let Some((event, data)) = parse_event(line) else { return };
         match event {
             "workspace" | "workspacev2" | "createworkspace" | "createworkspacev2" | "destroyworkspace" | "destroyworkspacev2" | "focusedmon" | "focusedmonv2" => self.navigation = true,
-            "openwindow" | "closewindow" | "movewindow" | "movewindowv2" => {
+            "openwindow" | "closewindow" | "movewindow" | "movewindowv2" | "fullscreen" => {
                 self.navigation = true;
                 self.clients = true;
             }
@@ -229,7 +229,9 @@ mod tests {
     #[test]
     fn unrelated_and_malformed_lines_ask_for_nothing() {
         let nothing = Dirty::default();
-        assert_eq!(dirty(&["submap>>resize", "configreloaded>>", "fullscreen>>1", "not an event", "windowtitlev2>>nothex,title", "activelayout>>keyboard,", "urgent>>7"]), nothing);
+        assert_eq!(dirty(&["submap>>resize", "configreloaded>>", "not an event", "windowtitlev2>>nothex,title", "activelayout>>keyboard,", "urgent>>7"]), nothing);
+        let fullscreen = dirty(&["fullscreen>>1"]);
+        assert!(fullscreen.clients && fullscreen.navigation);
     }
 
     #[test]

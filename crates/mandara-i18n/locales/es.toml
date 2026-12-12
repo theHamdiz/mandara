@@ -11528,3 +11528,5 @@
 "The picture redirected without an address" = "La imagen se redirigió sin una dirección"
 "The request failed ({status})" = "La solicitud falló ({status})"
 "Unsupported image address" = "Dirección de imagen no admitida"
+"creating a private directory for the configuration check" = "crear una carpeta privada para comprobar la configuración"
+"creating the configuration check file" = "crear el archivo de comprobación de la configuración"

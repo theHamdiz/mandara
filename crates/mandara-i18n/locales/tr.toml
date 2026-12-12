@@ -11533,3 +11533,5 @@
 "The picture redirected without an address" = "Görüntü adres olmadan yönlendirildi"
 "The request failed ({status})" = "İstek başarısız oldu ({status})"
 "Unsupported image address" = "Desteklenmeyen görüntü adresi"
+"creating a private directory for the configuration check" = "yapılandırma denetimi için özel bir klasör oluşturma"
+"creating the configuration check file" = "yapılandırma denetim dosyasını oluşturma"

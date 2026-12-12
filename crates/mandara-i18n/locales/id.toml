@@ -11293,3 +11293,5 @@
 "The picture redirected without an address" = "Gambar dialihkan tanpa alamat"
 "The request failed ({status})" = "Permintaan gagal ({status})"
 "Unsupported image address" = "Alamat gambar tidak didukung"
+"creating a private directory for the configuration check" = "membuat folder pribadi untuk pemeriksaan konfigurasi"
+"creating the configuration check file" = "membuat berkas pemeriksaan konfigurasi"

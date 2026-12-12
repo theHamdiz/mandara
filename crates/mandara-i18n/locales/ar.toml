@@ -11537,3 +11537,5 @@
 "The picture redirected without an address" = "أُعيد توجيه الصورة دون عنوان"
 "The request failed ({status})" = "فشل الطلب ({status})"
 "Unsupported image address" = "عنوان صورة غير مدعوم"
+"creating a private directory for the configuration check" = "إنشاء مجلد خاص لفحص الإعداد"
+"creating the configuration check file" = "إنشاء ملف فحص الإعداد"

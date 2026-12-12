@@ -11193,3 +11193,5 @@
 "The picture redirected without an address" = "చిత్రం చిరునామా లేకుండా దారి మళ్లించబడింది"
 "The request failed ({status})" = "అభ్యర్థన విఫలమైంది ({status})"
 "Unsupported image address" = "మద్దతు లేని చిత్ర చిరునామా"
+"creating a private directory for the configuration check" = "ఆకృతీకరణ తనిఖీ కోసం ప్రైవేట్ ఫోల్డర్ సృష్టించడం"
+"creating the configuration check file" = "ఆకృతీకరణ తనిఖీ ఫైల్ సృష్టించడం"

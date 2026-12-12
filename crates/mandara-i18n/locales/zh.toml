@@ -11529,3 +11529,5 @@
 "The picture redirected without an address" = "图片在没有地址的情况下被重定向"
 "The request failed ({status})" = "请求失败（{status}）"
 "Unsupported image address" = "不支持的图片地址"
+"creating a private directory for the configuration check" = "为配置检查创建专用文件夹"
+"creating the configuration check file" = "创建配置检查文件"

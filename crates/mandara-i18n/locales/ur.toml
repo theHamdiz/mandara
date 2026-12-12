@@ -11293,3 +11293,5 @@
 "The picture redirected without an address" = "تصویر بغیر پتے کے ری ڈائریکٹ ہوئی"
 "The request failed ({status})" = "درخواست ناکام ہوئی ({status})"
 "Unsupported image address" = "غیر معاون تصویر کا پتہ"
+"creating a private directory for the configuration check" = "ترتیب کی جانچ کے لیے نجی فولڈر بنانا"
+"creating the configuration check file" = "ترتیب کی جانچ کی فائل بنانا"

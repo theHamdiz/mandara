@@ -11192,3 +11192,5 @@
 "The picture redirected without an address" = "Picha imeelekezwa upya bila anwani"
 "The request failed ({status})" = "Ombi limeshindwa ({status})"
 "Unsupported image address" = "Anwani ya picha haitumiki"
+"creating a private directory for the configuration check" = "kuunda folda ya faragha kwa ukaguzi wa usanidi"
+"creating the configuration check file" = "kuunda faili ya ukaguzi wa usanidi"

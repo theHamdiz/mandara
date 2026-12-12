@@ -11533,3 +11533,5 @@
 "The picture redirected without an address" = "Изображение перенаправлено без адреса"
 "The request failed ({status})" = "Запрос не удался ({status})"
 "Unsupported image address" = "Неподдерживаемый адрес изображения"
+"creating a private directory for the configuration check" = "создание закрытой папки для проверки конфигурации"
+"creating the configuration check file" = "создание файла проверки конфигурации"

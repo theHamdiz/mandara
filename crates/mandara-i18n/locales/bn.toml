@@ -11294,3 +11294,5 @@
 "The picture redirected without an address" = "ছবিটি ঠিকানা ছাড়াই পুনঃনির্দেশিত হয়েছে"
 "The request failed ({status})" = "অনুরোধ ব্যর্থ হয়েছে ({status})"
 "Unsupported image address" = "অসমর্থিত ছবির ঠিকানা"
+"creating a private directory for the configuration check" = "কনফিগারেশন পরীক্ষার জন্য একটি ব্যক্তিগত ফোল্ডার তৈরি করা"
+"creating the configuration check file" = "কনফিগারেশন পরীক্ষার ফাইল তৈরি করা"
