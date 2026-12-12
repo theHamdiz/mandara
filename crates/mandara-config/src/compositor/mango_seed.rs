@@ -214,7 +214,7 @@ fn without_rejected_drag_tile_small(text: &str) -> String {
             if !drop_multiline || in_var {
                 out.push_str(line);
             }
-            if delim_count(line, delim) % 2 == 1 {
+            if multiline_toggles(line, delim) {
                 multiline = None;
                 drop_multiline = false;
             }
@@ -278,26 +278,62 @@ fn syntax_outside_comments(line: &str) -> String {
             break;
         }
         if ch == '"' || ch == '\'' {
-            let triple = chars.peek() == Some(&ch);
+            let mut lookahead = chars.clone();
+            let triple = lookahead.next() == Some(ch) && lookahead.next() == Some(ch);
             if triple {
                 out.push(ch);
                 out.push(ch);
+                out.push(ch);
                 chars.next();
-                if chars.peek() == Some(&ch) {
-                    out.push(ch);
+                chars.next();
+                // The rest of a multiline opener stays visible to the delimiter count.
+                out.extend(chars.by_ref());
+                break;
+            }
+            while let Some(inner) = chars.next() {
+                if inner == '\\' && ch == '"' {
                     chars.next();
-                    // The rest of a multiline opener stays visible to the delimiter count.
-                    out.extend(chars.by_ref());
+                    continue;
+                }
+                if inner == ch {
                     break;
                 }
-                quote = Some(ch);
-                continue;
             }
-            quote = Some(ch);
+            continue;
         }
         out.push(ch);
     }
     out
+}
+
+/// Whether a continuation line leaves the multiline string, ignoring comments after it closes.
+fn multiline_toggles(line: &str, delim: &str) -> bool {
+    let bytes = line.as_bytes();
+    let needle = delim.as_bytes();
+    let mut inside = true;
+    let mut toggles = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        if !inside && bytes[index] == b'#' {
+            break;
+        }
+        if index + needle.len() <= bytes.len() && &bytes[index..index + needle.len()] == needle {
+            let mut slashes = 0;
+            let mut cursor = index;
+            while delim == "\"\"\"" && cursor > 0 && bytes[cursor - 1] == b'\\' {
+                slashes += 1;
+                cursor -= 1;
+            }
+            if slashes % 2 == 0 {
+                inside = !inside;
+                toggles += 1;
+                index += needle.len();
+                continue;
+            }
+        }
+        index += 1;
+    }
+    toggles % 2 == 1
 }
 
 fn delim_count(line: &str, delim: &str) -> usize {
@@ -411,6 +447,16 @@ mod tests {
         assert_eq!(
             without_rejected_drag_tile_small(multiline),
             "[var]\nnote = \"\"\"\n[global]\ndrag_tile_small=1\n\"\"\"\ndrag_tile_small = 1\n[global]\n"
+        );
+        let quoted_marks = "[global]\ndrag_tile_small = '\"\"\"'\nborder_radius = 6\n";
+        assert_eq!(
+            without_rejected_drag_tile_small(quoted_marks),
+            "[global]\nborder_radius = 6\n"
+        );
+        let after_close = "note = \"\"\"\ntext\n\"\"\" # \"\"\"\nborder_radius = 6\ndrag_tile_small = 1\n";
+        assert_eq!(
+            without_rejected_drag_tile_small(after_close),
+            "note = \"\"\"\ntext\n\"\"\" # \"\"\"\nborder_radius = 6\n"
         );
         let commented = "[global]\n# drag_tile_small = 1 # \"\"\"\nborder_radius = 6\n";
         assert_eq!(
