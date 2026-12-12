@@ -474,6 +474,13 @@ fn apply_focus(clients: &mut [ClientInfo], focused: Option<u64>) {
     }
 }
 
+/// Applies a successful focus query, including a switch the snapshot missed.
+fn apply_queried_focus(clients: &mut [ClientInfo], focused: Option<u64>) {
+    for client in clients {
+        client.focused = focused == Some(client.id);
+    }
+}
+
 fn focused_from(reply: &Value) -> Option<u64> {
     reply
         .get("Focused")
@@ -588,9 +595,19 @@ fn events_focused(
     bookmarks: &[Bookmark],
     focused: Option<u64>,
 ) -> Vec<CompositorEvent> {
+    events_with_focus(state, bookmarks, focused.map(Some))
+}
+
+fn events_with_focus(
+    state: &Value,
+    bookmarks: &[Bookmark],
+    focused: Option<Option<u64>>,
+) -> Vec<CompositorEvent> {
     let state = state_of(state);
     let mut clients = clients_of(state);
-    apply_focus(&mut clients, focused);
+    if let Some(id) = focused {
+        apply_queried_focus(&mut clients, id);
+    }
     assign_bookmarks(&mut clients, bookmarks);
     tag_fullscreen(state, &mut clients);
     layout_space(state, &mut clients);
@@ -761,25 +778,29 @@ fn stream_events(
     let mut bookmarks = Vec::new();
     let mut refreshed: Option<Instant> = None;
     let mut latest: Option<Value> = None;
+    let mut seen_focus: Option<Option<u64>> = None;
     loop {
         let line = match inbox.line(Some(BOOKMARK_REFRESH))? {
             Next::Item(line) => line,
             Next::Idle => {
                 refreshed = Some(Instant::now());
+                let mut bookmarks_changed = false;
                 if let Ok(fresh) = query_bookmarks(driver_socket)
                     && fresh != bookmarks
                 {
                     bookmarks = fresh;
-                    if let Some(state) = latest.as_ref() {
-                        let focused = if clients_of(state).iter().any(|client| client.focused) {
-                            None
-                        } else {
-                            query_focus(driver_socket)
-                        };
-                        if !dedup.send(tx, events_focused(state, &bookmarks, focused)) {
-                            return Ok(true);
-                        }
-                    }
+                    bookmarks_changed = true;
+                }
+                let focused = query_focus(driver_socket);
+                let focus_changed = focused.is_some() && seen_focus != focused;
+                if focus_changed {
+                    seen_focus = focused;
+                }
+                if (bookmarks_changed || focus_changed)
+                    && let Some(state) = latest.as_ref()
+                    && !dedup.send(tx, events_with_focus(state, &bookmarks, focused))
+                {
+                    return Ok(true);
                 }
                 continue;
             }
@@ -808,14 +829,17 @@ fn stream_events(
         } else {
             query_focus(driver_socket)
         };
-        let events = events_focused(&value, &bookmarks, focused);
+        if focused.is_some() {
+            seen_focus = focused;
+        }
+        let events = events_with_focus(&value, &bookmarks, focused);
         if !dedup.send(tx, events) {
             return Ok(true);
         }
     }
 }
 
-fn query_focus(socket: &Path) -> Option<u64> {
+fn query_focus(socket: &Path) -> Option<Option<u64>> {
     let mut stream = UnixStream::connect(socket).ok()?;
     stream.set_read_timeout(Some(crate::REQUEST_TIMEOUT)).ok()?;
     writeln!(stream, "{{\"Focus\":null}}").ok()?;
@@ -824,7 +848,7 @@ fn query_focus(socket: &Path) -> Option<u64> {
         .read_line(&mut line)
         .ok()?;
     let reply: Value = serde_json::from_str(line.trim()).ok()?;
-    focused_from(&unwrap_reply(&reply).ok()?)
+    Some(focused_from(&unwrap_reply(&reply).ok()?))
 }
 
 fn query_bookmarks(socket: &Path) -> Result<Vec<Bookmark>> {
@@ -1047,6 +1071,17 @@ mod tests {
         let nav = navigation_of(&outputs, &[Bookmark { name: "home".into(), x: 0.0, y: 0.0 }]);
         let NavigationModel::Workspaces { workspaces } = &nav[1].1 else { panic!("bookmarks are named places") };
         assert!(workspaces.iter().all(|workspace| !workspace.active));
+        let mut pinned = clients_of(&json!({
+            "pinned": [
+                {"id": 8, "app_id": "notes", "title": "Notes", "position": [0.0, 0.0], "size": [40, 20], "is_focused": true},
+                {"id": 9, "app_id": "bar", "title": "pin", "position": [10.0, 0.0], "size": [40, 20]}
+            ],
+            "outputs": [{"name": "DP-1", "size": [1920, 1080], "active": true}]
+        }));
+        apply_queried_focus(&mut pinned, Some(9));
+        assert!(!pinned[0].focused && pinned[1].focused);
+        apply_queried_focus(&mut pinned, None);
+        assert!(pinned.iter().all(|client| !client.focused));
     }
 
     #[test]
