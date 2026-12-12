@@ -264,7 +264,8 @@ The rest of what's built in.
   Arch news. *Update* installs them right in the panel, with live progress and
   Mandara's own password dialog; on NixOS the panel manages generations
   ([System updates](apps-and-updates.md#system-updates)).
-- **Resources**: CPU, memory and every GPU (load, VRAM, temperature, clock),
+- **Resources**: CPU, memory and every GPU (load, VRAM, shared memory,
+  temperature, clock),
   plus component temperatures in °C or °F, set by the global *Units* setting
   that the weather follows too.
 - **Color picker**: an eyedropper over a frozen frame of the screen with a

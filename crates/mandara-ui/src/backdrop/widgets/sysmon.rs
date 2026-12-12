@@ -80,6 +80,8 @@ pub struct GpuReading {
     pub load: Option<f32>,
     /// `(used, total)` bytes.
     pub vram: Option<(u64, u64)>,
+    /// Shared (GTT) memory, `(used, total)` bytes.
+    pub shared: Option<(u64, u64)>,
     pub temp: Option<f32>,
     pub power_w: Option<f32>,
 }
@@ -89,6 +91,7 @@ impl GpuReading {
         Self {
             load: g.load.filter(|_| wants.gpu),
             vram: g.vram_used.zip(g.vram_total).filter(|_| wants.vram),
+            shared: g.shared_used.zip(g.shared_total).filter(|_| wants.shared),
             temp: g.temp_c.filter(|_| wants.gpu_temp),
             power_w: g.power_w.filter(|_| wants.gpu_power),
         }
@@ -96,7 +99,7 @@ impl GpuReading {
 
     /// Which readings exist, one bit each (keys the label plane).
     pub fn mask(&self) -> u8 {
-        u8::from(self.load.is_some()) | u8::from(self.vram.is_some()) << 1 | u8::from(self.temp.is_some()) << 2 | u8::from(self.power_w.is_some()) << 3
+        u8::from(self.load.is_some()) | u8::from(self.vram.is_some()) << 1 | u8::from(self.temp.is_some()) << 2 | u8::from(self.power_w.is_some()) << 3 | u8::from(self.shared.is_some()) << 4
     }
 }
 
@@ -130,6 +133,7 @@ pub struct Wants {
     pub cpu: bool,
     pub gpu: bool,
     pub vram: bool,
+    pub shared: bool,
     pub memory: bool,
     pub swap: bool,
     pub disk: bool,
@@ -148,6 +152,7 @@ impl Wants {
                 MonitorRow::Cpu | MonitorRow::CpuGraph => self.cpu = true,
                 MonitorRow::Gpu => self.gpu = true,
                 MonitorRow::Vram => self.vram = true,
+                MonitorRow::Shared => self.shared = true,
                 MonitorRow::Memory => self.memory = true,
                 MonitorRow::Swap => self.swap = true,
                 MonitorRow::Disk => self.disk = true,
@@ -163,13 +168,14 @@ impl Wants {
 
     /// Any GPU reading.
     pub fn any_gpu(&self) -> bool {
-        self.gpu || self.vram || self.gpu_temp || self.gpu_power
+        self.gpu || self.vram || self.shared || self.gpu_temp || self.gpu_power
     }
 
     fn gpu_stat(&self, stat: GpuStat) -> bool {
         match stat {
             GpuStat::Load => self.gpu,
             GpuStat::Vram => self.vram,
+            GpuStat::Shared => self.shared,
             GpuStat::Temp => self.gpu_temp,
             GpuStat::Power => self.gpu_power,
         }
@@ -367,6 +373,7 @@ pub fn row_label(r: MonitorRow) -> &'static str {
         MonitorRow::CpuGraph => tk("CPU graph"),
         MonitorRow::Gpu => tk("GPU"),
         MonitorRow::Vram => tk("VRAM"),
+        MonitorRow::Shared => tk("Shared memory"),
         MonitorRow::Memory => tk("Memory"),
         MonitorRow::Swap => tk("Swap"),
         MonitorRow::GpuPower => tk("GPU power"),
@@ -524,6 +531,8 @@ mod tests {
             load,
             vram_used: vram.map(|v| v.0),
             vram_total: vram.map(|v| v.1),
+            shared_used: None,
+            shared_total: None,
             temp_c: temp,
             freq_mhz: Some(1500.0),
             power_w: power,
@@ -539,7 +548,7 @@ mod tests {
         let storage = out.as_ptr();
         fill_gpus(&mut out, &gpus, wants);
         // "b" reports nothing the widget wants; it gets no line.
-        assert_eq!(out, [GpuReading { load: Some(0.4), vram: None, temp: Some(60.0), power_w: None }, GpuReading { temp: Some(45.0), ..Default::default() }]);
+        assert_eq!(out, [GpuReading { load: Some(0.4), vram: None, shared: None, temp: Some(60.0), power_w: None }, GpuReading { temp: Some(45.0), ..Default::default() }]);
         fill_gpus(&mut out, &gpus[..1], wants);
         assert_eq!((out.len(), out.as_ptr()), (1, storage), "the storage is reused between samples");
         wants.add(&[MonitorRow::Vram, MonitorRow::GpuPower]);

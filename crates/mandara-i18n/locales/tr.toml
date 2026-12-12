@@ -9820,6 +9820,7 @@
 "Saves your game and best scores in Mandara's state folder" = "Oyununuzu ve en iyi skorlarınızı Mandara'nın durum klasörüne kaydeder"
 "No app opens {type} files — choose one in Studio → Applications → Defaults" = "{type} dosyalarını açan uygulama yok — Studio → Uygulamalar → Varsayılanlar'dan bir tane seç"
 "No file manager found — choose one in Studio → Applications" = "Dosya yöneticisi bulunamadı — Studio → Uygulamalar'dan bir tane seç"
+"Shared {n}" = "Ortak {n}"
 "Swap" = "Takas"
 "GPU {n}" = "GPU {n}"
 "VRAM {n}" = "VRAM {n}"

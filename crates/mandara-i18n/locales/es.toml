@@ -9815,6 +9815,7 @@
 "Saves your game and best scores in Mandara's state folder" = "Guarda tu partida y tus mejores puntuaciones en la carpeta de estado de Mandara"
 "No app opens {type} files — choose one in Studio → Applications → Defaults" = "Ninguna aplicación abre archivos {type}: elige una en Studio → Aplicaciones → Predeterminadas"
 "No file manager found — choose one in Studio → Applications" = "No se encontró ningún gestor de archivos: elige uno en Studio → Aplicaciones"
+"Shared {n}" = "Compartido {n}"
 "Swap" = "Swap"
 "GPU {n}" = "GPU {n}"
 "VRAM {n}" = "VRAM {n}"

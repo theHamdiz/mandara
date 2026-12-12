@@ -9820,6 +9820,7 @@
 "Saves your game and best scores in Mandara's state folder" = "Сохраняет вашу игру и лучшие результаты в папке состояния Mandara"
 "No app opens {type} files — choose one in Studio → Applications → Defaults" = "Нет приложения для файлов {type} — выберите его в Studio → Приложения → По умолчанию"
 "No file manager found — choose one in Studio → Applications" = "Файловый менеджер не найден — выберите его в Studio → Приложения"
+"Shared {n}" = "Общий {n}"
 "Swap" = "Подкачка"
 "GPU {n}" = "GPU {n}"
 "VRAM {n}" = "VRAM {n}"

@@ -204,18 +204,21 @@ pub fn peek() -> Snapshot {
 pub enum GpuStat {
     Load,
     Vram,
+    /// Shared (GTT) memory borrowed from system RAM.
+    Shared,
     Temp,
     Power,
 }
 
 impl GpuStat {
-    pub const ALL: [GpuStat; 4] = [GpuStat::Load, GpuStat::Vram, GpuStat::Temp, GpuStat::Power];
+    pub const ALL: [GpuStat; 5] = [GpuStat::Load, GpuStat::Vram, GpuStat::Shared, GpuStat::Temp, GpuStat::Power];
 
     /// The GPU reading a system monitor row shows (`None`: not a GPU row).
     pub fn of_row(r: MonitorRow) -> Option<Self> {
         match r {
             MonitorRow::Gpu => Some(GpuStat::Load),
             MonitorRow::Vram => Some(GpuStat::Vram),
+            MonitorRow::Shared => Some(GpuStat::Shared),
             MonitorRow::GpuTemp => Some(GpuStat::Temp),
             MonitorRow::GpuPower => Some(GpuStat::Power),
             _ => None,
@@ -227,6 +230,7 @@ impl GpuStat {
         match self {
             GpuStat::Load => g.load.is_some(),
             GpuStat::Vram => g.vram_used.is_some() && g.vram_total.is_some(),
+            GpuStat::Shared => g.shared_used.is_some() && g.shared_total.is_some(),
             GpuStat::Temp => g.temp_c.is_some(),
             GpuStat::Power => g.power_w.is_some(),
         }
@@ -276,6 +280,7 @@ impl Support {
 pub struct GpuCaps {
     pub load: Support,
     pub vram: Support,
+    pub shared: Support,
     pub temp: Support,
     pub power: Support,
 }
@@ -285,6 +290,7 @@ impl GpuCaps {
         match stat {
             GpuStat::Load => self.load,
             GpuStat::Vram => self.vram,
+            GpuStat::Shared => self.shared,
             GpuStat::Temp => self.temp,
             GpuStat::Power => self.power,
         }
@@ -308,13 +314,15 @@ impl GpuCaps {
                 Support::Yes
             } else if gpus.is_empty() {
                 Support::NoGpu
-            } else if !smi && gpus.iter().any(|g| g.vendor == GpuVendor::Nvidia) {
+            } else if !smi && stat != GpuStat::Shared && gpus.iter().any(|g| g.vendor == GpuVendor::Nvidia) {
+                // nvidia-smi can report load, VRAM, temperature and power, but
+                // never shared memory, so installing it wouldn't unlock Shared.
                 Support::NeedsNvidiaSmi
             } else {
                 Support::NotReported
             }
         };
-        Self { load: one(GpuStat::Load), vram: one(GpuStat::Vram), temp: one(GpuStat::Temp), power: one(GpuStat::Power) }
+        Self { load: one(GpuStat::Load), vram: one(GpuStat::Vram), shared: one(GpuStat::Shared), temp: one(GpuStat::Temp), power: one(GpuStat::Power) }
     }
 
     /// From sysfs under `root` without running `nvidia-smi` (a settings
@@ -323,7 +331,7 @@ impl GpuCaps {
     pub fn probe_at(root: &Path, smi: bool) -> Self {
         let mut gpus = sensors::read_gpus(root);
         if !gpus.iter().any(|g| g.vendor == GpuVendor::Nvidia) && nvidia_on_pci(root) {
-            gpus.push(Gpu { slot: String::new(), vendor: GpuVendor::Nvidia, name: None, integrated: false, load: None, vram_used: None, vram_total: None, temp_c: None, freq_mhz: None, power_w: None });
+            gpus.push(Gpu { slot: String::new(), vendor: GpuVendor::Nvidia, name: None, integrated: false, load: None, vram_used: None, vram_total: None, shared_used: None, shared_total: None, temp_c: None, freq_mhz: None, power_w: None });
         }
         if smi {
             for g in gpus.iter_mut().filter(|g| g.vendor == GpuVendor::Nvidia) {
@@ -358,7 +366,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn gpu(vendor: GpuVendor, load: Option<f32>) -> Gpu {
-        Gpu { slot: "0000:01:00.0".into(), vendor, name: None, integrated: false, load, vram_used: None, vram_total: None, temp_c: None, freq_mhz: None, power_w: None }
+        Gpu { slot: "0000:01:00.0".into(), vendor, name: None, integrated: false, load, vram_used: None, vram_total: None, shared_used: None, shared_total: None, temp_c: None, freq_mhz: None, power_w: None }
     }
 
     #[test]
@@ -406,6 +414,7 @@ mod tests {
         assert!(GpuCaps::of(&[], false).load == Support::NoGpu && GpuCaps::of(&[], true).temp == Support::NoGpu);
         let nvidia = [gpu(GpuVendor::Nvidia, None)];
         assert_eq!(GpuCaps::of(&nvidia, false).load, Support::NeedsNvidiaSmi);
+        assert_eq!(GpuCaps::of(&nvidia, false).shared, Support::NotReported, "nvidia-smi can't report shared memory");
         assert_eq!(GpuCaps::of(&nvidia, true).load, Support::NotReported, "installed but nothing came back");
         let intel = [gpu(GpuVendor::Intel, None)];
         let caps = GpuCaps::of(&intel, false);
@@ -415,10 +424,12 @@ mod tests {
         let caps = GpuCaps::of(&amd, false);
         assert!(caps.load.available() && caps.temp.available() && caps.power.available());
         assert_eq!(caps.vram, Support::NotReported);
+        assert_eq!(caps.shared, Support::NotReported);
         assert_eq!(GpuCaps::row(Some(caps), MonitorRow::Vram), Support::NotReported);
+        assert_eq!(GpuCaps::row(Some(caps), MonitorRow::Shared), Support::NotReported);
         assert_eq!(GpuCaps::row(Some(GpuCaps::of(&[], false)), MonitorRow::Cpu), Support::Yes, "not a GPU reading");
         assert_eq!(GpuCaps::row(None, MonitorRow::Gpu), Support::Yes, "unknown yet: not locked");
-        assert_eq!(MonitorRow::ALL.iter().filter(|r| GpuStat::of_row(**r).is_some()).count(), 4);
+        assert_eq!(MonitorRow::ALL.iter().filter(|r| GpuStat::of_row(**r).is_some()).count(), 5);
         assert!(MonitorRow::ALL.iter().all(|r| r.is_gpu() == GpuStat::of_row(*r).is_some()));
         for s in [Support::NoGpu, Support::NeedsNvidiaSmi, Support::NotReported] {
             assert!(s.reason().is_some() && s.short_reason().is_some());

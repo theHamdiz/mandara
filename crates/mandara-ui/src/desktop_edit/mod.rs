@@ -1241,7 +1241,7 @@ mod tests {
     #[test]
     fn the_readings_menu_ticks_shown_rows_and_locks_missing_gpu_readings() {
         let rows = dw::MonitorRow::DEFAULT;
-        let none = GpuCaps { load: Support::NoGpu, vram: Support::NoGpu, temp: Support::NoGpu, power: Support::NoGpu };
+        let none = GpuCaps { load: Support::NoGpu, vram: Support::NoGpu, shared: Support::NoGpu, temp: Support::NoGpu, power: Support::NoGpu };
         let entries = reading_entries("monitor-1", &rows, Some(none));
         assert_eq!(entries.len(), dw::MonitorRow::ALL.len(), "every reading is an option");
         assert!(entries.windows(2).all(|w| w[0].group <= w[1].group), "grouped, each group once");
@@ -1253,7 +1253,7 @@ mod tests {
         assert_eq!(find(&entries, dw::MonitorRow::Swap).icon, "circle", "opt-in: off by default");
         // Unknown GPUs (not read yet) lock nothing; a GPU unlocks its rows.
         assert!(reading_entries("monitor-1", &rows, None).iter().all(|e| e.enabled));
-        let nvidia = GpuCaps { load: Support::Yes, vram: Support::Yes, temp: Support::Yes, power: Support::NotReported };
+        let nvidia = GpuCaps { load: Support::Yes, vram: Support::Yes, shared: Support::Yes, temp: Support::Yes, power: Support::NotReported };
         let entries = reading_entries("monitor-1", &rows, Some(nvidia));
         assert!(find(&entries, dw::MonitorRow::Gpu).enabled && find(&entries, dw::MonitorRow::Vram).enabled);
         assert!(!find(&entries, dw::MonitorRow::GpuPower).enabled);

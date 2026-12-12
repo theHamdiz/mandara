@@ -2,7 +2,12 @@
 //!
 //! Opens `count` invisible (transparent, input-masked, background-layer)
 //! surfaces of `width × height` logical px one by one and prints the
-//! process's VRAM (DRM fdinfo) after each settles:
+//! process's VRAM and shared memory (DRM fdinfo) after each settles. The
+//! shared figure is the `gtt` region (amdgpu), or the `system` region on
+//! drivers that name it that way (i915 and friends), so it stays
+//! vendor-neutral. On an integrated GPU or APU, where the VRAM carve-out is
+//! small and most GPU memory is system RAM mapped through GTT, the shared
+//! figure is the one that moves.
 //!
 //! ```sh
 //! cargo run -p mandara-core --example vram_probe -- 2560 1440 2
@@ -97,8 +102,8 @@ fn ring(side: f32, grow: f32) -> impl IntoElement {
     .size_full()
 }
 
-/// Sum of `drm-memory-vram` over this process's DRM fds, in KiB.
-fn vram_kib() -> u64 {
+/// Sum of one fdinfo memory field over this process's DRM fds, in KiB.
+fn fdinfo_kib(field: &str) -> u64 {
     let mut total = 0;
     let mut seen = std::collections::HashSet::new();
     for entry in std::fs::read_dir("/proc/self/fdinfo").into_iter().flatten().flatten() {
@@ -110,11 +115,23 @@ fn vram_kib() -> u64 {
         }
         total += text
             .lines()
-            .filter_map(|l| l.strip_prefix("drm-memory-vram:"))
+            .filter_map(|l| l.strip_prefix(field))
             .filter_map(|v| v.split_whitespace().next()?.parse::<u64>().ok())
             .sum::<u64>();
     }
     total
+}
+
+/// `(vram, shared)` in KiB. Shared is the `gtt` region (amdgpu) or, when the
+/// driver doesn't report one, the `system` region (i915 and friends).
+fn mem_kib() -> (u64, u64) {
+    let gtt = fdinfo_kib("drm-memory-gtt:");
+    let system = if gtt == 0 { fdinfo_kib("drm-memory-system:") } else { 0 };
+    (fdinfo_kib("drm-memory-vram:"), gtt + system)
+}
+
+fn mib(kib: u64) -> u64 {
+    kib / KIB_PER_MIB
 }
 
 fn main() {
@@ -125,8 +142,9 @@ fn main() {
     let path_box: Option<f32> = args.get(4).and_then(|a| a.strip_prefix("paths=")).and_then(|s| s.parse().ok());
     gpui_platform::application().run(move |cx: &mut App| {
         cx.spawn(async move |cx| {
-            println!("baseline: {} MiB", vram_kib() / KIB_PER_MIB);
-            let mut last = vram_kib();
+            let (vram, shared) = mem_kib();
+            println!("baseline: {} MiB VRAM, {} MiB shared", mib(vram), mib(shared));
+            let mut last = (vram, shared);
             for i in 0..count {
                 let spec = LayerSurfaceSpec::background(size(px(w), px(h)), None);
                 let mut spec = spec;
@@ -141,29 +159,39 @@ fn main() {
                     break;
                 }
                 if path_box.is_some() {
-                    let mut peak = 0;
+                    let mut peak = (0, 0);
                     while phase.get() == 0 {
-                        peak = peak.max(vram_kib());
+                        let now = mem_kib();
+                        peak = (peak.0.max(now.0), peak.1.max(now.1));
                         cx.background_executor().timer(Duration::from_millis(50)).await;
                     }
                     while phase.get() < 2 {
                         cx.background_executor().timer(Duration::from_millis(50)).await;
                     }
                     cx.background_executor().timer(SETTLE).await;
-                    let now = vram_kib();
+                    let now = mem_kib();
                     println!(
-                        "surface {} ({w}×{h}, ring paths in {}²): +{} MiB while drawing the big ring, +{} MiB {IDLE_FRAMES} frames after",
+                        "surface {} ({w}×{h}, ring paths in {}²): +{} MiB VRAM, +{} MiB shared while drawing the big ring; +{} MiB VRAM, +{} MiB shared {IDLE_FRAMES} frames after",
                         i + 1,
                         path_box.unwrap_or_default(),
-                        peak.saturating_sub(last) / KIB_PER_MIB,
-                        now.saturating_sub(last) / KIB_PER_MIB
+                        mib(peak.0.saturating_sub(last.0)),
+                        mib(peak.1.saturating_sub(last.1)),
+                        mib(now.0.saturating_sub(last.0)),
+                        mib(now.1.saturating_sub(last.1))
                     );
                     last = now;
                     continue;
                 }
                 cx.background_executor().timer(SETTLE).await;
-                let now = vram_kib();
-                println!("surface {} ({w}×{h}): +{} MiB (total {} MiB)", i + 1, now.saturating_sub(last) / KIB_PER_MIB, now / KIB_PER_MIB);
+                let now = mem_kib();
+                println!(
+                    "surface {} ({w}×{h}): +{} MiB VRAM, +{} MiB shared (total {} MiB VRAM, {} MiB shared)",
+                    i + 1,
+                    mib(now.0.saturating_sub(last.0)),
+                    mib(now.1.saturating_sub(last.1)),
+                    mib(now.0),
+                    mib(now.1)
+                );
                 last = now;
             }
             cx.update(|cx| cx.quit());

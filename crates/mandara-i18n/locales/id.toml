@@ -9577,6 +9577,7 @@
 "Saves your game and best scores in Mandara's state folder" = "Menyimpan permainan dan skor terbaik Anda di folder status Mandara"
 "No app opens {type} files — choose one in Studio → Applications → Defaults" = "Tidak ada aplikasi yang membuka berkas {type} — pilih di Studio → Aplikasi → Bawaan"
 "No file manager found — choose one in Studio → Applications" = "Pengelola berkas tidak ditemukan — pilih di Studio → Aplikasi"
+"Shared {n}" = "Bersama {n}"
 "Swap" = "Swap"
 "GPU {n}" = "GPU {n}"
 "VRAM {n}" = "VRAM {n}"

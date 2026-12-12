@@ -528,6 +528,11 @@ pub struct Gpu {
     pub load: Option<f32>,
     pub vram_used: Option<u64>,
     pub vram_total: Option<u64>,
+    /// Shared (GTT) memory the GPU borrows from system RAM. On an APU this
+    /// is where everything beyond the small carve-out lives, so it is the
+    /// number that actually moves under load.
+    pub shared_used: Option<u64>,
+    pub shared_total: Option<u64>,
     pub temp_c: Option<f32>,
     pub freq_mhz: Option<f32>,
     /// Board power draw in watts.
@@ -697,6 +702,8 @@ fn read_gpu(root: &Path, card: &Path) -> Option<Gpu> {
         load: None,
         vram_used: None,
         vram_total: None,
+        shared_used: None,
+        shared_total: None,
         temp_c: hwmon_gpu_temp(hwmon.as_deref()),
         freq_mhz: None,
         power_w: None,
@@ -706,6 +713,8 @@ fn read_gpu(root: &Path, card: &Path) -> Option<Gpu> {
             gpu.load = read_num::<f32>(device.join("gpu_busy_percent")).map(|p| (p / 100.0).clamp(0.0, 1.0));
             gpu.vram_used = read_num(device.join("mem_info_vram_used"));
             gpu.vram_total = read_num::<u64>(device.join("mem_info_vram_total")).filter(|t| *t > 0);
+            gpu.shared_used = read_num(device.join("mem_info_gtt_used"));
+            gpu.shared_total = read_num::<u64>(device.join("mem_info_gtt_total")).filter(|t| *t > 0);
             gpu.freq_mhz = amd_freq_mhz(&device, hwmon.as_deref());
             gpu.power_w = hwmon_gpu_power(hwmon.as_deref());
             // APUs carve "VRAM" out of system memory and report no VRAM vendor.
@@ -770,6 +779,8 @@ pub fn parse_nvidia_smi(text: &str) -> Vec<Gpu> {
                 load: smi_field::<f32>(f.get(2).copied()).map(|p| (p / 100.0).clamp(0.0, 1.0)),
                 vram_used: mib(smi_field(f.get(3).copied())),
                 vram_total: mib(smi_field(f.get(4).copied())),
+                shared_used: None,
+                shared_total: None,
                 temp_c: smi_field::<f32>(f.get(5).copied()).filter(|c| *c > MIN_C && *c < MAX_C),
                 freq_mhz: smi_field(f.get(6).copied()),
                 power_w: smi_field::<f32>(f.get(7).copied()).filter(|w| *w >= 0.0),
@@ -1014,6 +1025,8 @@ mod tests {
             .file(&format!("{d}/gpu_busy_percent"), "37\n")
             .file(&format!("{d}/mem_info_vram_used"), "8267927552\n")
             .file(&format!("{d}/mem_info_vram_total"), "17095983104\n")
+            .file(&format!("{d}/mem_info_gtt_used"), "134217728\n")
+            .file(&format!("{d}/mem_info_gtt_total"), "8589934592\n")
             .file(&format!("{d}/mem_info_vram_vendor"), "hynix\n")
             .file(&format!("{d}/pp_dpm_sclk"), "0: 500Mhz\n1: 2450Mhz *\n")
             .file(&format!("{d}/hwmon/hwmon3/name"), "amdgpu\n")
@@ -1039,6 +1052,7 @@ mod tests {
         assert_eq!(amd.name.as_deref(), Some("AMD Radeon RX 9070/9070 XT/9070 GRE"));
         assert_eq!(amd.load, Some(0.37));
         assert_eq!((amd.vram_used, amd.vram_total), (Some(8_267_927_552), Some(17_095_983_104)));
+        assert_eq!((amd.shared_used, amd.shared_total), (Some(134_217_728), Some(8_589_934_592)));
         assert!((amd.vram_fraction().unwrap() - 0.4836).abs() < 1e-3);
         assert_eq!(amd.temp_c, Some(53.0));
         assert_eq!(amd.freq_mhz, Some(2390.0));
@@ -1065,12 +1079,16 @@ mod tests {
             .file(&format!("{d}/gpu_busy_percent"), "0\n")
             .file(&format!("{d}/mem_info_vram_used"), "1138102272\n")
             .file(&format!("{d}/mem_info_vram_total"), "2147483648\n")
+            // An APU borrows most of its memory: GTT moves, the carve-out doesn't.
+            .file(&format!("{d}/mem_info_gtt_used"), "3221225472\n")
+            .file(&format!("{d}/mem_info_gtt_total"), "8589934592\n")
             .file(&format!("{d}/hwmon/hwmon4/name"), "amdgpu\n")
             .file(&format!("{d}/hwmon/hwmon4/temp1_input"), "56000\n")
             .file(&format!("{d}/hwmon/hwmon4/power1_input"), "132000\n");
         let gpus = read_gpus(&t.0);
         assert_eq!((gpus[0].load, gpus[0].temp_c), (Some(0.0), Some(56.0)));
         assert_eq!((gpus[0].vram_used, gpus[0].vram_total), (Some(1_138_102_272), Some(2_147_483_648)));
+        assert_eq!((gpus[0].shared_used, gpus[0].shared_total), (Some(3_221_225_472), Some(8_589_934_592)));
         assert!((gpus[0].power_w.unwrap() - 0.132).abs() < 1e-6);
         assert_eq!(gpus[0].freq_mhz, Some(600.0));
         assert!(gpus[0].integrated);
@@ -1091,7 +1109,7 @@ mod tests {
         assert_eq!(smi[0].power_w, Some(31.52));
         assert_eq!((smi[1].load, smi[1].temp_c, smi[1].power_w), (None, None, None));
         assert_eq!((smi[2].temp_c, smi[2].power_w), (Some(39.0), None));
-        let mut gpus = vec![Gpu { slot: "0000:01:00.0".into(), vendor: GpuVendor::Nvidia, name: None, integrated: false, load: None, vram_used: None, vram_total: None, temp_c: Some(44.0), freq_mhz: None, power_w: None }];
+        let mut gpus = vec![Gpu { slot: "0000:01:00.0".into(), vendor: GpuVendor::Nvidia, name: None, integrated: false, load: None, vram_used: None, vram_total: None, shared_used: None, shared_total: None, temp_c: Some(44.0), freq_mhz: None, power_w: None }];
         merge_nvidia(&mut gpus, smi);
         assert_eq!(gpus.len(), 3);
         assert_eq!(gpus[0].name.as_deref(), Some("NVIDIA GeForce RTX 4070"));

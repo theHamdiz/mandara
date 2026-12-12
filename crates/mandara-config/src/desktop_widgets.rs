@@ -1836,6 +1836,8 @@ pub enum MonitorRow {
     Gpu,
     /// Video memory used / total.
     Vram,
+    /// Shared (GTT) memory borrowed from system RAM used / total.
+    Shared,
     Memory,
     /// Swap used / total (hidden without swap).
     Swap,
@@ -1854,11 +1856,12 @@ pub enum MonitorRow {
 
 impl MonitorRow {
     /// Every reading, in display order.
-    pub const ALL: [MonitorRow; 15] = [
+    pub const ALL: [MonitorRow; 16] = [
         Self::Cpu,
         Self::CpuGraph,
         Self::Gpu,
         Self::Vram,
+        Self::Shared,
         Self::Memory,
         Self::Swap,
         Self::GpuPower,
@@ -1873,9 +1876,9 @@ impl MonitorRow {
     ];
 
     /// The rows a new monitor (or one whose config names none) shows:
-    /// every reading but VRAM and swap, which came later and stay opt-in
-    /// so existing monitors look the same. The GPU rows only show where a
-    /// GPU reports them.
+    /// every reading but VRAM, shared GPU memory and swap, which came later
+    /// and stay opt-in so existing monitors look the same. The GPU rows only
+    /// show where a GPU reports them.
     pub const DEFAULT: [MonitorRow; 13] = [
         Self::Cpu,
         Self::CpuGraph,
@@ -1896,7 +1899,7 @@ impl MonitorRow {
     pub fn is_gpu(self) -> bool {
         matches!(
             self,
-            Self::Gpu | Self::Vram | Self::GpuPower | Self::GpuTemp
+            Self::Gpu | Self::Vram | Self::Shared | Self::GpuPower | Self::GpuTemp
         )
     }
 
@@ -2656,7 +2659,9 @@ mod tests {
         let m = MonitorWidget::default();
         assert_eq!(m.rows, MonitorRow::DEFAULT);
         assert!(
-            !m.rows.contains(&MonitorRow::Vram) && !m.rows.contains(&MonitorRow::Swap),
+            !m.rows.contains(&MonitorRow::Vram)
+                && !m.rows.contains(&MonitorRow::Shared)
+                && !m.rows.contains(&MonitorRow::Swap),
             "the new readings are opt-in"
         );
         assert!(
@@ -2723,7 +2728,7 @@ mod tests {
         );
         MonitorRow::Cpu.toggle_in(&mut rows);
         assert_eq!(rows, [MonitorRow::Vram, MonitorRow::Swap, MonitorRow::Disk]);
-        assert_eq!(MonitorRow::ALL.iter().filter(|r| r.is_gpu()).count(), 4);
+        assert_eq!(MonitorRow::ALL.iter().filter(|r| r.is_gpu()).count(), 5);
     }
 
     #[test]

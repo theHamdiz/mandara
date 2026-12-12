@@ -6,6 +6,17 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Shared GPU memory now shows next to VRAM in the system monitor and Resources.
+
+### Improved
+
+- **Shared GPU memory in the system monitor and Resources.** Both now show
+  the memory a GPU borrows from system RAM (GTT) next to VRAM. On an
+  integrated graphics chip that is the number that actually moves under load:
+  the VRAM carve-out stays small while shared memory grows. In the monitor
+  widget it is its own opt-in reading (*Shared memory*), so existing monitors
+  look the same.
+
 ## 0.48.0 — 2026-12-12
 
 Studio lists contributors and GPUI projects, new installs start with film grain, and Mandara follows DriftWM bookmarks.
@@ -53,6 +64,7 @@ Studio lists contributors and GPUI projects, new installs start with film grain,
 - **Renamed Hyprland workspaces.** A named workspace keeps working after
   it is renamed, and a shown special workspace still hides the bar when
   one of its windows is fullscreen.
+
 
 ## 0.47.4 — 2026-12-12
 
