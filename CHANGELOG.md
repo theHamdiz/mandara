@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Studio can now change the passwords of systemd-homed users.
+
+### Fixed
+
+- **Passwords of systemd-homed users.** Studio → Users couldn't change the
+  password of an account systemd-homed manages. It now can: enter the
+  current password too, and your login keyring follows the new one, so it
+  still unlocks when you sign in.
+
 ## 0.47.3 — 2026-12-11
 
 systemd-homed users now appear on the login screen right after boot, not

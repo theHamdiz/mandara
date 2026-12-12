@@ -2,6 +2,7 @@
 //! tests. It applies requests to fictional users and records every call,
 //! so nothing on the real system changes.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use parking_lot::Mutex;
@@ -20,6 +21,11 @@ pub struct MockAccounts {
     current: u64,
     /// Report every mutation as refused by polkit.
     deny: bool,
+    /// systemd-homed users' passwords by user name ([`Self::with_home`]);
+    /// a homed user missing here accepts any current password (the demo).
+    home_passwords: Mutex<HashMap<String, String>>,
+    /// The login keyring's password, once something changed it.
+    keyring_password: Mutex<Option<String>>,
 }
 
 fn user(uid: u64, name: &str, real: &str, kind: AccountType, language: &str, login_ago: Option<i64>) -> UserAccount {
@@ -43,13 +49,42 @@ fn now() -> i64 {
 impl MockAccounts {
     /// An empty backend whose signed-in user is `current`.
     pub fn new(users: Vec<UserAccount>, current: u64) -> Self {
-        MockAccounts { users: Mutex::new(users), system: Vec::new(), log: Mutex::new(Vec::new()), current, deny: false }
+        MockAccounts {
+            users: Mutex::new(users),
+            system: Vec::new(),
+            log: Mutex::new(Vec::new()),
+            current,
+            deny: false,
+            home_passwords: Mutex::new(HashMap::new()),
+            keyring_password: Mutex::new(None),
+        }
+    }
+
+    /// Makes `user_name` a systemd-homed user whose password is `password`.
+    pub fn with_home(self, user_name: &str, password: &str) -> Self {
+        if let Some(u) = self.users.lock().iter_mut().find(|u| u.user_name == user_name) {
+            u.homed = true;
+        }
+        self.home_passwords.lock().insert(user_name.into(), password.into());
+        self
+    }
+
+    /// A homed user's password, as last set.
+    pub fn home_password(&self, user_name: &str) -> Option<String> {
+        self.home_passwords.lock().get(user_name).cloned()
+    }
+
+    /// The login keyring's password, if something changed it.
+    pub fn keyring_password(&self) -> Option<String> {
+        self.keyring_password.lock().clone()
     }
 
     /// A small household of fictional users plus a few service accounts.
     pub fn demo() -> Self {
         let mut nour = user(DEMO_CURRENT_UID, "nour", "Nour El-Sayed", AccountType::Administrator, "ar_EG.UTF-8", Some(2 * HOUR));
         nour.email = "nour@mandara.example".into();
+        // Shows the current-password field; any current password works.
+        nour.homed = true;
         let mariam = user(1001, "mariam", "Mariam Fahmy", AccountType::Administrator, "en_US.UTF-8", Some(3 * DAY));
         let mut youssef = user(1002, "youssef", "Youssef Mansour", AccountType::Standard, "fr_FR.UTF-8", Some(26 * HOUR));
         youssef.automatic_login = false;
@@ -139,6 +174,30 @@ impl AccountsBackend for MockAccounts {
         drop(users);
         self.log.lock().push(request.clone());
         Ok(reply)
+    }
+
+    fn is_homed(&self, user_name: &str) -> Result<bool> {
+        Ok(self.users.lock().iter().any(|u| u.user_name == user_name && u.homed))
+    }
+
+    fn change_home_password(&self, user_name: &str, current: &str, new: &str) -> Result<()> {
+        if self.deny {
+            return Err(AccountsError::new(ErrorKind::NotAuthorized, "Not authorized"));
+        }
+        if !self.users.lock().iter().any(|u| u.user_name == user_name && u.homed) {
+            return Err(AccountsError::new(ErrorKind::NoSuchUser, format!("{user_name} has no home")));
+        }
+        let mut passwords = self.home_passwords.lock();
+        if passwords.get(user_name).is_some_and(|pw| pw != current) {
+            return Err(AccountsError::new(ErrorKind::Failed, "The current password is wrong"));
+        }
+        passwords.insert(user_name.into(), new.into());
+        Ok(())
+    }
+
+    fn change_keyring_password(&self, _current: &str, new: &str) -> Result<()> {
+        *self.keyring_password.lock() = Some(new.into());
+        Ok(())
     }
 
     fn current_uid(&self) -> u64 {

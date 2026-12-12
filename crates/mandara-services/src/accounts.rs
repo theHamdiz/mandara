@@ -21,7 +21,7 @@ pub mod crypt;
 pub mod mock;
 pub mod validate;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -29,12 +29,19 @@ use futures::StreamExt as _;
 use serde::Serialize;
 use zbus::proxy::{CacheProperties, MethodFlags};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zeroize::Zeroizing;
 
 pub const ACCOUNTS_DEST: &str = "org.freedesktop.Accounts";
 pub const ACCOUNTS_PATH: &str = "/org/freedesktop/Accounts";
 pub const ACCOUNTS_IFACE: &str = "org.freedesktop.Accounts";
 pub const USER_IFACE: &str = "org.freedesktop.Accounts.User";
 const PROPERTIES_IFACE: &str = "org.freedesktop.DBus.Properties";
+const HOME1_DEST: &str = "org.freedesktop.home1";
+const HOME1_PATH: &str = "/org/freedesktop/home1";
+const HOME1_IFACE: &str = "org.freedesktop.home1.Manager";
+/// `GetHomeByName` errors that mean "not a homed user": homed has no such
+/// home, or homed isn't installed at all.
+const HOME1_NOT_HOMED: [&str; 2] = ["org.freedesktop.home1.NoSuchHome", "org.freedesktop.DBus.Error.ServiceUnknown"];
 /// Where accounts-daemon keeps copied profile photos.
 pub const ICON_DIR: &str = "/var/lib/AccountsService/icons";
 /// Read-only lookups (avatars for the lock screen / greeter) must never
@@ -122,6 +129,10 @@ pub struct UserAccount {
     pub home_directory: PathBuf,
     pub shell: String,
     pub system_account: bool,
+    /// Managed by systemd-homed: its password lives in the home's record,
+    /// not `/etc/shadow`, so it changes through `org.freedesktop.home1`
+    /// and only together with the current one.
+    pub homed: bool,
 }
 
 impl UserAccount {
@@ -299,6 +310,7 @@ impl AccountsError {
             _ => ErrorKind::Failed,
         };
         let message = match &err {
+            zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.home1.BadPassword" => mandara_i18n::t("The current password is wrong").to_string(),
             zbus::Error::MethodError(_, Some(detail), _) => detail.clone(),
             other => other.to_string(),
         };
@@ -343,6 +355,16 @@ pub trait AccountsBackend: Send + Sync {
     /// new usernames can't collide.
     fn taken_names(&self) -> Vec<String>;
     fn execute(&self, request: &Request) -> Result<Reply>;
+    /// Asks systemd-homed whether it manages `user_name` (`GetHomeByName`,
+    /// activating homed if needed). `Ok(false)` only when homed says no or
+    /// isn't installed; any other failure is an error, never a "no".
+    fn is_homed(&self, user_name: &str) -> Result<bool>;
+    /// Changes a systemd-homed user's password (`ChangePasswordHome`);
+    /// homed refuses unless `current` is right.
+    fn change_home_password(&self, user_name: &str, current: &str, new: &str) -> Result<()>;
+    /// Re-encrypts the signed-in user's login keyring (Secret Service) from
+    /// `current` to `new`, so it keeps unlocking with the login password.
+    fn change_keyring_password(&self, current: &str, new: &str) -> Result<()>;
     /// The uid running Studio (it may not delete itself).
     fn current_uid(&self) -> u64;
     /// An in-memory demo (nothing on the system changes).
@@ -405,13 +427,37 @@ pub fn create_account(backend: &dyn AccountsBackend, new: &NewUser) -> Result<u6
     Ok(uid)
 }
 
-/// Sets a new password (hashed with SHA-512 crypt).
-pub fn change_password(backend: &dyn AccountsBackend, uid: u64, password: &str, hint: &str) -> Result<()> {
+/// Sets a new password. AccountsService users get a SHA-512 crypt hash;
+/// systemd-homed users go through homed with `current`, which it requires,
+/// and the signed-in user's login keyring follows the new password.
+pub fn change_password(backend: &dyn AccountsBackend, user: &UserAccount, current: &str, password: &str, hint: &str) -> Result<()> {
     if password.is_empty() {
         return Err(AccountsError::new(ErrorKind::Failed, mandara_i18n::t("The password is empty")));
     }
-    let hash = crypt::hash_password(password).map_err(|e| AccountsError::new(ErrorKind::Failed, e))?;
-    backend.execute(&UserChange::Password { hash, hint: hint.to_string() }.request(uid)).map(|_| ())
+    // The listing may have missed homed (stopped, not yet activated): ask
+    // again before taking the AccountsService path.
+    if !user.homed {
+        if backend.is_homed(&user.user_name)? {
+            // The page reloads after this, showing the current-password field.
+            return Err(AccountsError::new(ErrorKind::Failed, mandara_i18n::t("systemd-homed manages this account: enter its current password")));
+        }
+        let hash = crypt::hash_password(password).map_err(|e| AccountsError::new(ErrorKind::Failed, e))?;
+        return backend.execute(&UserChange::Password { hash, hint: hint.to_string() }.request(user.uid)).map(|_| ());
+    }
+    if current.is_empty() {
+        return Err(AccountsError::new(ErrorKind::Failed, mandara_i18n::t("Enter the current password")));
+    }
+    backend.change_home_password(&user.user_name, current, password)?;
+    if user.uid == backend.current_uid()
+        && let Err(e) = backend.change_keyring_password(current, password)
+    {
+        tracing::warn!("accounts: re-keying the login keyring: {e}");
+        return Err(AccountsError::new(
+            ErrorKind::Failed,
+            mandara_i18n::tf("The password changed, but the keyring still opens with the old one: {error}", &[("error", &e.message)]),
+        ));
+    }
+    Ok(())
 }
 
 /// Why an account may not be deleted or demoted.
@@ -490,15 +536,50 @@ impl DbusAccounts {
 
     async fn list(&self) -> zbus::Result<Vec<UserAccount>> {
         let paths: Vec<OwnedObjectPath> = self.proxy(ACCOUNTS_PATH, ACCOUNTS_IFACE).await?.call("ListCachedUsers", &()).await?;
+        let homed = self.homed_names().await;
         let mut users = Vec::with_capacity(paths.len());
         for p in paths {
             match self.read_user(p.as_str()).await {
-                Ok(u) => users.push(u),
+                Ok(mut u) => {
+                    u.homed = homed.contains(&u.user_name);
+                    users.push(u);
+                }
                 Err(e) => tracing::debug!("accounts: reading {p}: {e}"),
             }
         }
         users.sort_by_key(|u| u.uid);
         Ok(users)
+    }
+
+    async fn home1(&self) -> zbus::Result<zbus::Proxy<'static>> {
+        crate::actor::proxy(&self.conn, HOME1_DEST, HOME1_PATH, HOME1_IFACE).await
+    }
+
+    /// The users systemd-homed manages, in one `ListHomes` call. homed not
+    /// running means none: listing users never bus-activates it.
+    async fn homed_names(&self) -> HashSet<String> {
+        let running = match zbus::fdo::DBusProxy::new(&self.conn).await {
+            Ok(dbus) => dbus.name_has_owner(zbus::names::WellKnownName::from_static_str_unchecked(HOME1_DEST).into()).await.unwrap_or(false),
+            Err(_) => false,
+        };
+        if !running {
+            return HashSet::new();
+        }
+        let Ok(home1) = self.home1().await else { return HashSet::new() };
+        match home1.call::<_, _, Vec<(String, u32, String, u32, String, String, String, OwnedObjectPath)>>("ListHomes", &()).await {
+            Ok(homes) => homes.into_iter().map(|h| h.0).collect(),
+            Err(e) => {
+                tracing::debug!("accounts: listing homed users: {e}");
+                HashSet::new()
+            }
+        }
+    }
+
+    async fn change_home(&self, user_name: &str, current: &str, new: &str) -> zbus::Result<()> {
+        let (new, current) = (Zeroizing::new(home_secret(new)), Zeroizing::new(home_secret(current)));
+        // homed itself lets users change their own password; for anyone
+        // else polkit asks for an administrator.
+        self.home1().await?.call_with_flags::<_, _, ()>("ChangePasswordHome", MethodFlags::AllowInteractiveAuth.into(), &(user_name, new.as_str(), current.as_str())).await.map(|_| ())
     }
 
     async fn call(&self, req: &Request) -> zbus::Result<Reply> {
@@ -548,9 +629,68 @@ impl AccountsBackend for DbusAccounts {
         crate::runtime::block_on(self.call(request)).map_err(AccountsError::from_zbus)
     }
 
+    fn is_homed(&self, user_name: &str) -> Result<bool> {
+        let lookup = crate::runtime::block_on(async {
+            self.home1().await?.call::<_, _, (u32, String, u32, String, String, String, OwnedObjectPath)>("GetHomeByName", &(user_name,)).await
+        });
+        match lookup {
+            Ok(_) => Ok(true),
+            Err(zbus::Error::MethodError(name, _, _)) if HOME1_NOT_HOMED.contains(&name.as_str()) => Ok(false),
+            Err(e) => Err(AccountsError::from_zbus(e)),
+        }
+    }
+
+    fn change_home_password(&self, user_name: &str, current: &str, new: &str) -> Result<()> {
+        crate::runtime::block_on(self.change_home(user_name, current, new)).map_err(AccountsError::from_zbus)
+    }
+
+    fn change_keyring_password(&self, current: &str, new: &str) -> Result<()> {
+        crate::runtime::block_on(change_keyring(current, new)).map_err(AccountsError::from_zbus)
+    }
+
     fn current_uid(&self) -> u64 {
         self.uid
     }
+}
+
+/// A homed secret record (`{"password":[…]}`), as `ChangePasswordHome` takes it.
+pub fn home_secret(password: &str) -> String {
+    serde_json::json!({ "password": [password] }).to_string()
+}
+
+/// `ChangeWithMasterPassword` on the login collection, the extension
+/// gnome-keyring and oo7 both implement for changing the login keyring's
+/// password. Not the `default` alias: the user may point that at another
+/// collection, which doesn't unlock at login. Secrets travel over a `plain`
+/// session on the session bus, like every other Secret Service client.
+async fn change_keyring(current: &str, new: &str) -> zbus::Result<()> {
+    const DEST: &str = "org.freedesktop.secrets";
+    const PATH: &str = "/org/freedesktop/secrets";
+    /// Where gnome-keyring and oo7 keep the login keyring when it has no
+    /// `login` alias.
+    const LOGIN_COLLECTION: &str = "/org/freedesktop/secrets/collection/login";
+    let conn = crate::runtime::session().await?;
+    let service = crate::actor::proxy(&conn, DEST, PATH, "org.freedesktop.Secret.Service").await?;
+    let (_, session): (OwnedValue, OwnedObjectPath) = service.call("OpenSession", &("plain", zbus::zvariant::Value::from(""))).await?;
+    let result = async {
+        let collection = match service.call::<_, _, OwnedObjectPath>("ReadAlias", &("login",)).await {
+            Ok(path) if path.as_str() != "/" => path,
+            _ => OwnedObjectPath::try_from(LOGIN_COLLECTION)?,
+        };
+        let internal = crate::actor::proxy(&conn, DEST, PATH, "org.gnome.keyring.InternalUnsupportedGuiltRiddenInterface").await?;
+        let secret = |s: &str| (session.clone(), Vec::<u8>::new(), s.as_bytes().to_vec(), "text/plain");
+        let (old, new) = (secret(current), secret(new));
+        let result = internal.call::<_, _, ()>("ChangeWithMasterPassword", &(collection, &old, &new)).await;
+        // The plaintext copies sit in these tuples: wipe them.
+        for mut s in [old, new] {
+            zeroize::Zeroize::zeroize(&mut s.2);
+        }
+        result
+    }
+    .await;
+    // Close the session whatever happened above.
+    let _ = conn.call_method(Some(DEST), session.as_str(), Some("org.freedesktop.Secret.Session"), "Close", &()).await;
+    result
 }
 
 pub fn current_uid() -> u64 {
@@ -637,6 +777,8 @@ pub fn parse_user(props: &HashMap<String, OwnedValue>) -> UserAccount {
         home_directory: PathBuf::from(prop_string(props, "HomeDirectory")),
         shell: prop_string(props, "Shell"),
         system_account: prop::<bool>(props, "SystemAccount").unwrap_or_default(),
+        // AccountsService doesn't say; DbusAccounts asks systemd-homed.
+        homed: false,
     }
 }
 
@@ -877,9 +1019,80 @@ mod tests {
             }
             self.0.execute(request)
         }
+        fn is_homed(&self, user_name: &str) -> Result<bool> {
+            if self.1 == "GetHomeByName" {
+                return Err(AccountsError::new(ErrorKind::Failed, "homed timed out"));
+            }
+            self.0.is_homed(user_name)
+        }
+        fn change_home_password(&self, user_name: &str, current: &str, new: &str) -> Result<()> {
+            self.0.change_home_password(user_name, current, new)
+        }
+        fn change_keyring_password(&self, current: &str, new: &str) -> Result<()> {
+            if self.1 == "ChangeWithMasterPassword" {
+                return Err(AccountsError::new(ErrorKind::Failed, "keyring locked"));
+            }
+            self.0.change_keyring_password(current, new)
+        }
         fn current_uid(&self) -> u64 {
             self.0.current_uid()
         }
+    }
+
+    #[test]
+    fn homed_password_goes_through_homed_with_the_current_one() {
+        let mock = mock::MockAccounts::demo().with_home("nour", "old-pass");
+        let nour = mock.list_users().unwrap().into_iter().find(|u| u.user_name == "nour").unwrap();
+        assert!(nour.homed && nour.uid == mock.current_uid());
+        // homed needs the current password: refused before anything is sent.
+        assert!(change_password(&mock, &nour, "", "Corniche-1952!", "").is_err());
+        let wrong = change_password(&mock, &nour, "nope", "Corniche-1952!", "").unwrap_err();
+        assert_eq!(wrong.message, "The current password is wrong");
+        assert_eq!(mock.home_password("nour").as_deref(), Some("old-pass"));
+        assert_eq!(mock.keyring_password(), None);
+
+        change_password(&mock, &nour, "old-pass", "Corniche-1952!", "").unwrap();
+        assert_eq!(mock.home_password("nour").as_deref(), Some("Corniche-1952!"));
+        // The signed-in user's keyring follows; AccountsService is untouched.
+        assert_eq!(mock.keyring_password().as_deref(), Some("Corniche-1952!"));
+        assert!(mock.log().is_empty());
+    }
+
+    #[test]
+    fn homed_password_of_another_user_leaves_the_keyring_alone() {
+        let mock = mock::MockAccounts::demo().with_home("mariam", "old-pass");
+        let mariam = mock.list_users().unwrap().into_iter().find(|u| u.user_name == "mariam").unwrap();
+        change_password(&mock, &mariam, "old-pass", "Corniche-1952!", "").unwrap();
+        assert_eq!(mock.home_password("mariam").as_deref(), Some("Corniche-1952!"));
+        assert_eq!(mock.keyring_password(), None);
+    }
+
+    #[test]
+    fn keyring_failure_is_reported_after_the_password_changed() {
+        let mock = mock::MockAccounts::demo().with_home("nour", "old-pass");
+        let nour = mock.list_users().unwrap().into_iter().find(|u| u.user_name == "nour").unwrap();
+        let err = change_password(&Refusing(&mock, "ChangeWithMasterPassword"), &nour, "old-pass", "Corniche-1952!", "").unwrap_err();
+        assert!(err.message.contains("keyring locked"), "{}", err.message);
+        assert_eq!(mock.home_password("nour").as_deref(), Some("Corniche-1952!"));
+    }
+
+    /// A listing that missed homed must not send a homed user down the
+    /// AccountsService path, nor when homed can't be asked.
+    #[test]
+    fn a_stale_non_homed_snapshot_never_bypasses_homed() {
+        let mock = mock::MockAccounts::demo().with_home("mariam", "old-pass");
+        let mut stale = mock.list_users().unwrap().into_iter().find(|u| u.user_name == "mariam").unwrap();
+        stale.homed = false;
+        assert!(change_password(&mock, &stale, "", "Corniche-1952!", "").is_err());
+        let youssef = mock.list_users().unwrap().into_iter().find(|u| u.user_name == "youssef").unwrap();
+        assert!(change_password(&Refusing(&mock, "GetHomeByName"), &youssef, "", "Corniche-1952!", "").is_err());
+        assert!(mock.log().is_empty());
+        assert_eq!(mock.home_password("mariam").as_deref(), Some("old-pass"));
+    }
+
+    #[test]
+    fn home_secret_is_a_password_record() {
+        assert_eq!(home_secret("a\"b"), r#"{"password":["a\"b"]}"#);
     }
 
     /// The password step failing takes the new account back out instead of
@@ -946,11 +1159,13 @@ mod tests {
     #[test]
     fn change_password_sends_a_hash() {
         let mock = MockAccounts::demo();
-        change_password(&mock, 1000, "s3cret-Pass", "").unwrap();
+        // Not homed: AccountsService, no current password needed.
+        let youssef = mock.list_users().unwrap().into_iter().find(|u| u.user_name == "youssef").unwrap();
+        change_password(&mock, &youssef, "", "s3cret-Pass", "").unwrap();
         let Arg::StrStr(hash, hint) = &mock.log()[0].arg else { panic!() };
         assert!(crypt::verify("s3cret-Pass", hash));
         assert!(hint.is_empty());
-        assert!(change_password(&mock, 1000, "", "").is_err());
+        assert!(change_password(&mock, &youssef, "", "", "").is_err());
     }
 
     #[test]

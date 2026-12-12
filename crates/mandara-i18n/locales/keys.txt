@@ -1902,6 +1902,7 @@ Current conditions and forecast as JSON
 Current conditions under the date
 Current download / upload rates (bytes per second) and per-interface figures
 Current local date and time
+Current password
 Current theme
 Cursor
 Cursor size
@@ -2483,6 +2484,7 @@ Enter password
 Enter save
 Enter some text to translate
 Enter the PIN
+Enter the current password
 Enter the passkey
 Enter the passphrase
 Enter the stream's address
@@ -8105,6 +8107,7 @@ The cover as a screen of dots
 The cover cut to a new shape for every track
 The cover on a turning record
 The current NixOS system generation could not be identified.
+The current password is wrong
 The current recipe (style, seed, palette and every parameter)
 The current time, in milliseconds since the Unix epoch.
 The cursor disappears on a key press and returns when the pointer moves
@@ -8268,6 +8271,7 @@ The package manager needs a decision from you (a conflict or broken dependency).
 The package servers couldn't be reached. Check your connection and try again.
 The panel is not visible
 The panel that drops from the bar item, or none.
+The password changed, but the keyring still opens with the old one: {error}
 The password check failed — try again
 The password check took too long — try again
 The password dialog was cancelled, so the AUR packages weren't installed.
@@ -8462,6 +8466,7 @@ The {language} language pack was downloaded but couldn't be loaded
 The × on a popup only hides it; it stays in the history
 Their button and mark turn coral
 Their files stay in {home}
+Their home is managed by systemd-homed: it needs their current password too.
 Their old age is an open door; serve them with love while you can.
 Theme
 Theme accent
@@ -9661,6 +9666,7 @@ Your home favourites, sensors and scenes
 Your home folder
 Your home folder is unavailable.
 Your home folders; a click opens one
+Your home is managed by systemd-homed: enter your current password too.
 Your hooks
 Your icons
 Your idle commands
@@ -10192,6 +10198,7 @@ systemd units: failed alerts, start, stop, enable and journal
 systemd-boot has no themes or colours, so only the splash can change.
 systemd-coredump isn't available
 systemd-coredump isn't set as the kernel's core handler
+systemd-homed manages this account: enter its current password
 tab name (one word), id or 1-based position
 tab name (rest of the line)
 tab name, id, 1-based position or notifications
