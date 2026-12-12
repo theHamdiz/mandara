@@ -542,7 +542,16 @@ impl Pill<'_> {
         } else {
             let n = self.apps.len() as f32;
             let extra = if self.extra > 0 { OVERFLOW_W_PX } else { 0.0 };
-            NUMBER_W - NUMBER_TUCK_PX
+            let label = {
+                use unicode_segmentation::UnicodeSegmentation as _;
+                let chars = self.label.graphemes(true).count();
+                if chars > SHORT_NAME_CHARS {
+                    (chars as f32 * LABEL_CHAR_W_PX + LABEL_PAD_PX).max(NUMBER_W)
+                } else {
+                    NUMBER_W
+                }
+            };
+            label - NUMBER_TUCK_PX
                 + n * crate::style::bar_icon(ICON)
                 + (n - 1.0) * ICON_GAP
                 + extra
@@ -1079,7 +1088,15 @@ fn shaped_strip(
             ));
         let button = match face(p, square) {
             Face::Icon(app) => button.child(app_icon(app, icon_px, fg, monochrome, palette)),
-            Face::Label if square => button.child(p.label.clone()),
+            Face::Label if square => {
+                use unicode_segmentation::UnicodeSegmentation as _;
+                button.child(SharedString::from(
+                    p.label
+                        .graphemes(true)
+                        .take(SHORT_NAME_CHARS)
+                        .collect::<String>(),
+                ))
+            }
             Face::Label => {
                 let mut button = button.child(
                     div()

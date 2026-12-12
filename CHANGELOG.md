@@ -42,6 +42,9 @@ Studio lists contributors and GPUI projects, new installs start with film grain,
 - **About lists line up.** On Studio → About, each row of This installation
   is the same height as a row of Project, and the two lists share one height
   when they sit side by side.
+- **Named Hyprland workspaces.** Hyprland workspaces that have a name and
+  no number now appear on the bar, and a window stays with its workspace
+  when you switch away.
 
 ## 0.47.4 — 2026-12-12
 

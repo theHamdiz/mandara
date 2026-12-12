@@ -3,6 +3,7 @@
 
 " +{count} more" = " +{count} lagi"
 "Below the hardware floor, dimming is software-based" = "Di bawah batas perangkat keras, peredupan berbasis perangkat lunak"
+"Hyprland has no workspace for this place" = "Hyprland tidak memiliki ruang kerja untuk tempat ini"
 "Refresh a task's activity without changing its progress" = "Segarkan aktivitas tugas tanpa mengubah progresnya"
 "Software dimming" = "Peredupan perangkat lunak"
 "\"English\" = \"Translation\" pairs, one file per language" = "Pasangan \"English\" = \"Terjemahan\", satu file per bahasa"

@@ -3,6 +3,7 @@
 
 " +{count} more" = " +{count} مورد دیگر"
 "Below the hardware floor, dimming is software-based" = "پایین‌تر از حد سخت‌افزاری، کاهش نور نرم‌افزاری است"
+"Hyprland has no workspace for this place" = "Hyprland برای این مکان فضای کاری ندارد"
 "Refresh a task's activity without changing its progress" = "تازه کردن فعالیت یک وظیفه بدون تغییر پیشرفت آن"
 "Software dimming" = "کاهش نور نرم‌افزاری"
 "\"English\" = \"Translation\" pairs, one file per language" = "جفت‌های \"English\" = \"Translation\"، یک فایل برای هر زبان"

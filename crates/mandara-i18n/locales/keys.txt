@@ -3493,6 +3493,7 @@ Hybrid
 Hyper
 Hyprland
 Hyprland and Umbriel only
+Hyprland has no workspace for this place
 Hyprland layout & groups
 Hyprland only
 Hyprland, Niri and Umbriel switch it per fullscreen window; MangoWM and Sway treat it as on
