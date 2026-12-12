@@ -158,7 +158,7 @@ fn without_rejected_drag_tile_small(text: &str) -> String {
                 .next()
                 .unwrap_or("")
                 .trim();
-            in_var = name == "var";
+            in_var = name.trim_matches(|c: char| c == '"' || c == '\'') == "var";
         }
         if !in_var && is_drag_tile_small_line(line) {
             continue;
@@ -218,6 +218,16 @@ mod tests {
         assert_eq!(
             without_rejected_drag_tile_small(commented),
             "[var] # names\ndrag_tile_small = 1\n[global]\n"
+        );
+        let quoted = "[\"var\"]\ndrag_tile_small = 1\n[global]\ndrag_tile_small = 1\n";
+        assert_eq!(
+            without_rejected_drag_tile_small(quoted),
+            "[\"var\"]\ndrag_tile_small = 1\n[global]\n"
+        );
+        let single = "['var']\ndrag_tile_small = 1\n";
+        assert_eq!(
+            without_rejected_drag_tile_small(single),
+            "['var']\ndrag_tile_small = 1\n"
         );
     }
 }

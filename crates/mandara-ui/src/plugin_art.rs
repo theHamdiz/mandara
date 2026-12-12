@@ -180,10 +180,28 @@ fn decode_raster(bytes: &[u8]) -> Option<image::DynamicImage> {
     reader.decode().ok()
 }
 
+/// Gzip member header. Embedded SVGZ would expand without a size bound.
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
+/// Keeps embedded raster and plain SVG data, and refuses SVGZ and oversized payloads.
+fn embedded_image(
+    mime: &str,
+    data: std::sync::Arc<Vec<u8>>,
+    opts: &resvg::usvg::Options,
+) -> Option<resvg::usvg::ImageKind> {
+    if data.starts_with(&GZIP_MAGIC) || data.len() as u64 > MAX_DECODE_ALLOC_BYTES {
+        return None;
+    }
+    (resvg::usvg::ImageHrefResolver::default_data_resolver())(mime, data, opts)
+}
+
 fn svg_picture(bytes: &[u8], edge: u32) -> Option<image::DynamicImage> {
+    if bytes.starts_with(&GZIP_MAGIC) {
+        return None;
+    }
     let options = resvg::usvg::Options {
         image_href_resolver: resvg::usvg::ImageHrefResolver {
-            resolve_data: resvg::usvg::ImageHrefResolver::default_data_resolver(),
+            resolve_data: Box::new(embedded_image),
             resolve_string: Box::new(|_, _| None),
         },
         ..Default::default()
@@ -318,5 +336,31 @@ mod tests {
         let wide = cover_thumb("weather", 3000, 1000).unwrap();
         assert_eq!((wide.size(0).width.0, wide.size(0).height.0), (960, 320));
         assert!(cover_thumb("no-such-plugin", 10, 10).is_none());
+    }
+
+    fn has_red(image: &RenderImage) -> bool {
+        image.as_bytes(0).is_some_and(|px| {
+            px.as_chunks::<4>().0.iter()
+                .any(|p| p[2] > 200 && p[1] < 40 && p[0] < 40 && p[3] > 200)
+        })
+    }
+
+    #[test]
+    fn embedded_svg_paints_and_embedded_svgz_is_refused() {
+        let plain = br##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="8" height="8"><rect width="8" height="8" fill="#00ff00"/><image width="8" height="8" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiNmZjAwMDAiLz48L3N2Zz4="/></svg>"##;
+        let painted = bytes_thumb(plain, 8, 8).expect("plain embedded SVG");
+        assert!(has_red(&painted), "plain embedded SVG should paint");
+
+        let packed = br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#00ff00"/><image width="8" height="8" href="data:image/svg+xml;base64,H4sIAAAAAAAC/22MywqAIBAAf0W2u7vUJUL9mcoH2ANd2j4/vXcbmGFMfYJ6j3xWC5H5XhBFRMukrxJwJCJsBShJG0cLM6i4pxC5ozNlX/lXKZ9ytjB43w4E6EzfuA+sGni5bgAAAA=="/></svg>"##;
+        let refused = bytes_thumb(packed, 8, 8).expect("outer SVG still draws");
+        assert!(
+            !has_red(&refused),
+            "embedded SVGZ must not expand into the thumbnail"
+        );
+
+        let gzip = [
+            0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff,
+        ];
+        assert!(svg_picture(&gzip, 8).is_none());
     }
 }

@@ -825,21 +825,39 @@ fn stream_events(
             }
         }
         latest = Some(value.clone());
-        let focused = if clients_of(&value).iter().any(|client| client.focused) {
+        let snapshot = clients_of(&value)
+            .iter()
+            .find(|client| client.focused)
+            .map(|client| client.id);
+        let queried = if snapshot.is_some() {
             None
         } else {
             query_focus(driver_socket)
         };
-        if let Some(value_focus) = focused {
-            seen_focus = Some(value_focus);
-        } else if let Some(client) = clients_of(&value).iter().find(|client| client.focused) {
-            seen_focus = Some(Some(client.id));
-        }
+        let focused = published_focus(snapshot, queried, &mut seen_focus);
         let events = events_with_focus(&value, &bookmarks, focused);
         if !dedup.send(tx, events) {
             return Ok(true);
         }
     }
+}
+
+/// Focus to publish for one snapshot, and the cache that later queries compare against.
+/// A failed query keeps the last published focus. A successful empty query clears it.
+fn published_focus(
+    snapshot: Option<u64>,
+    queried: Option<Option<u64>>,
+    seen: &mut Option<Option<u64>>,
+) -> Option<Option<u64>> {
+    if let Some(id) = snapshot {
+        *seen = Some(Some(id));
+        return None;
+    }
+    if let Some(value) = queried {
+        *seen = Some(value);
+        return Some(value);
+    }
+    *seen
 }
 
 fn query_focus(socket: &Path) -> Option<Option<u64>> {
@@ -967,6 +985,19 @@ impl CompositorBackend for DriftDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_focus_query_keeps_the_published_focus() {
+        let mut seen = None;
+        assert_eq!(published_focus(None, Some(Some(7)), &mut seen), Some(Some(7)));
+        assert_eq!(seen, Some(Some(7)));
+        assert_eq!(published_focus(None, None, &mut seen), Some(Some(7)));
+        assert_eq!(seen, Some(Some(7)));
+        assert_eq!(published_focus(None, Some(None), &mut seen), Some(None));
+        assert_eq!(seen, Some(None));
+        assert_eq!(published_focus(Some(3), None, &mut seen), None);
+        assert_eq!(seen, Some(Some(3)));
+    }
 
     #[test]
     fn bookmarks_become_named_navigation_and_keep_stable_ids() {

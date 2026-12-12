@@ -45,6 +45,9 @@ Studio lists contributors and GPUI projects, new installs start with film grain,
 - **Named Hyprland workspaces.** Hyprland workspaces that have a name and
   no number now appear on the bar, and a window stays with its workspace
   when you switch away.
+- **Workspace numbers stay complete.** A vertical bar shows the whole
+  workspace number, so 12 and 123 stay distinct. Long names, including
+  wide letters, stay inside their pill.
 
 ## 0.47.4 — 2026-12-12
 
