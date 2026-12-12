@@ -1182,10 +1182,10 @@ fn face_separator() -> &'static str {
 
 /// Full scale of the thermal arcs: degrees Celsius and fan RPM.
 const TEMP_SCALE_C: f32 = 100.0;
-/// The label plane's key covers this many GPUs' readings (four bits each),
+/// The label plane's key covers this many GPUs' readings (five bits each),
 /// then their count from bit [`GPU_COUNT_SHIFT`].
 const KEYED_GPUS: usize = 8;
-const GPU_MASK_BITS: usize = 4;
+const GPU_MASK_BITS: usize = 5;
 const GPU_COUNT_SHIFT: u32 = 56;
 const GPU_COUNT_MAX: usize = 255;
 const FAN_SCALE_RPM: f32 = 3000.0;
@@ -1292,7 +1292,7 @@ pub fn monitor_lines(
                 ln
             }),
             // Handled above.
-            MonitorRow::Gpu | MonitorRow::Vram | MonitorRow::GpuPower | MonitorRow::GpuTemp => None,
+            MonitorRow::Gpu | MonitorRow::Vram | MonitorRow::Shared | MonitorRow::GpuPower | MonitorRow::GpuTemp => None,
             MonitorRow::Fan => line(
                 tk("Fan"),
                 r.and_then(|r| r.fan_rpm)
@@ -1431,6 +1431,19 @@ fn gpu_line(
                 }
             }),
             Some(g.vram.map(share).unwrap_or(0.0)),
+            None,
+            None,
+        ),
+        MonitorRow::Shared => (
+            named(tk("Shared"), tk("Shared {n}")),
+            g.shared.map(|v| {
+                if gauges {
+                    percent(share(v))
+                } else {
+                    pair_bytes(v.0, v.1)
+                }
+            }),
+            Some(g.shared.map(share).unwrap_or(0.0)),
             None,
             None,
         ),
@@ -3548,6 +3561,7 @@ mod tests {
         sysmon::GpuReading {
             load: Some(0.42),
             vram: Some((3 << 30, 12 << 30)),
+            shared: Some((1 << 30, 8 << 30)),
             temp: Some(61.0),
             power_w: Some(140.0),
         }
@@ -3663,6 +3677,7 @@ mod tests {
         let apu = sysmon::GpuReading {
             load: Some(0.05),
             vram: Some((1 << 30, 2 << 30)),
+            shared: Some((3 << 30, 8 << 30)),
             temp: Some(48.0),
             power_w: None,
         };
