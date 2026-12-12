@@ -39,6 +39,9 @@ const PROPERTIES_IFACE: &str = "org.freedesktop.DBus.Properties";
 const HOME1_DEST: &str = "org.freedesktop.home1";
 const HOME1_PATH: &str = "/org/freedesktop/home1";
 const HOME1_IFACE: &str = "org.freedesktop.home1.Manager";
+/// `GetHomeByName` errors that mean "not a homed user": homed has no such
+/// home, or homed isn't installed at all.
+const HOME1_NOT_HOMED: [&str; 2] = ["org.freedesktop.home1.NoSuchHome", "org.freedesktop.DBus.Error.ServiceUnknown"];
 /// Where accounts-daemon keeps copied profile photos.
 pub const ICON_DIR: &str = "/var/lib/AccountsService/icons";
 /// Read-only lookups (avatars for the lock screen / greeter) must never
@@ -352,6 +355,10 @@ pub trait AccountsBackend: Send + Sync {
     /// new usernames can't collide.
     fn taken_names(&self) -> Vec<String>;
     fn execute(&self, request: &Request) -> Result<Reply>;
+    /// Asks systemd-homed whether it manages `user_name` (`GetHomeByName`,
+    /// activating homed if needed). `Ok(false)` only when homed says no or
+    /// isn't installed; any other failure is an error, never a "no".
+    fn is_homed(&self, user_name: &str) -> Result<bool>;
     /// Changes a systemd-homed user's password (`ChangePasswordHome`);
     /// homed refuses unless `current` is right.
     fn change_home_password(&self, user_name: &str, current: &str, new: &str) -> Result<()>;
@@ -427,7 +434,13 @@ pub fn change_password(backend: &dyn AccountsBackend, user: &UserAccount, curren
     if password.is_empty() {
         return Err(AccountsError::new(ErrorKind::Failed, mandara_i18n::t("The password is empty")));
     }
+    // The listing may have missed homed (stopped, not yet activated): ask
+    // again before taking the AccountsService path.
     if !user.homed {
+        if backend.is_homed(&user.user_name)? {
+            // The page reloads after this, showing the current-password field.
+            return Err(AccountsError::new(ErrorKind::Failed, mandara_i18n::t("systemd-homed manages this account: enter its current password")));
+        }
         let hash = crypt::hash_password(password).map_err(|e| AccountsError::new(ErrorKind::Failed, e))?;
         return backend.execute(&UserChange::Password { hash, hint: hint.to_string() }.request(user.uid)).map(|_| ());
     }
@@ -614,6 +627,17 @@ impl AccountsBackend for DbusAccounts {
 
     fn execute(&self, request: &Request) -> Result<Reply> {
         crate::runtime::block_on(self.call(request)).map_err(AccountsError::from_zbus)
+    }
+
+    fn is_homed(&self, user_name: &str) -> Result<bool> {
+        let lookup = crate::runtime::block_on(async {
+            self.home1().await?.call::<_, _, (u32, String, u32, String, String, String, OwnedObjectPath)>("GetHomeByName", &(user_name,)).await
+        });
+        match lookup {
+            Ok(_) => Ok(true),
+            Err(zbus::Error::MethodError(name, _, _)) if HOME1_NOT_HOMED.contains(&name.as_str()) => Ok(false),
+            Err(e) => Err(AccountsError::from_zbus(e)),
+        }
     }
 
     fn change_home_password(&self, user_name: &str, current: &str, new: &str) -> Result<()> {
@@ -995,6 +1019,12 @@ mod tests {
             }
             self.0.execute(request)
         }
+        fn is_homed(&self, user_name: &str) -> Result<bool> {
+            if self.1 == "GetHomeByName" {
+                return Err(AccountsError::new(ErrorKind::Failed, "homed timed out"));
+            }
+            self.0.is_homed(user_name)
+        }
         fn change_home_password(&self, user_name: &str, current: &str, new: &str) -> Result<()> {
             self.0.change_home_password(user_name, current, new)
         }
@@ -1044,6 +1074,20 @@ mod tests {
         let err = change_password(&Refusing(&mock, "ChangeWithMasterPassword"), &nour, "old-pass", "Corniche-1952!", "").unwrap_err();
         assert!(err.message.contains("keyring locked"), "{}", err.message);
         assert_eq!(mock.home_password("nour").as_deref(), Some("Corniche-1952!"));
+    }
+
+    /// A listing that missed homed must not send a homed user down the
+    /// AccountsService path, nor when homed can't be asked.
+    #[test]
+    fn a_stale_non_homed_snapshot_never_bypasses_homed() {
+        let mock = mock::MockAccounts::demo().with_home("mariam", "old-pass");
+        let mut stale = mock.list_users().unwrap().into_iter().find(|u| u.user_name == "mariam").unwrap();
+        stale.homed = false;
+        assert!(change_password(&mock, &stale, "", "Corniche-1952!", "").is_err());
+        let youssef = mock.list_users().unwrap().into_iter().find(|u| u.user_name == "youssef").unwrap();
+        assert!(change_password(&Refusing(&mock, "GetHomeByName"), &youssef, "", "Corniche-1952!", "").is_err());
+        assert!(mock.log().is_empty());
+        assert_eq!(mock.home_password("mariam").as_deref(), Some("old-pass"));
     }
 
     #[test]

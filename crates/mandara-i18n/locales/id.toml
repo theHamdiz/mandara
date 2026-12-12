@@ -11262,3 +11262,4 @@
 "The password changed, but the keyring still opens with the old one: {error}" = "Kata sandi sudah diubah, tetapi keyring masih terbuka dengan yang lama: {error}"
 "Their home is managed by systemd-homed: it needs their current password too." = "Folder rumahnya dikelola systemd-homed: kata sandinya saat ini juga diperlukan."
 "Your home is managed by systemd-homed: enter your current password too." = "Folder rumah Anda dikelola systemd-homed: masukkan juga kata sandi Anda saat ini."
+"systemd-homed manages this account: enter its current password" = "Akun ini dikelola systemd-homed: masukkan kata sandinya saat ini"

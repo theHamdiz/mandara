@@ -176,6 +176,10 @@ impl AccountsBackend for MockAccounts {
         Ok(reply)
     }
 
+    fn is_homed(&self, user_name: &str) -> Result<bool> {
+        Ok(self.users.lock().iter().any(|u| u.user_name == user_name && u.homed))
+    }
+
     fn change_home_password(&self, user_name: &str, current: &str, new: &str) -> Result<()> {
         if self.deny {
             return Err(AccountsError::new(ErrorKind::NotAuthorized, "Not authorized"));

@@ -10198,6 +10198,7 @@ systemd units: failed alerts, start, stop, enable and journal
 systemd-boot has no themes or colours, so only the splash can change.
 systemd-coredump isn't available
 systemd-coredump isn't set as the kernel's core handler
+systemd-homed manages this account: enter its current password
 tab name (one word), id or 1-based position
 tab name (rest of the line)
 tab name, id, 1-based position or notifications

@@ -11503,3 +11503,4 @@
 "The password changed, but the keyring still opens with the old one: {error}" = "Le mot de passe a changé, mais le trousseau s’ouvre encore avec l’ancien : {error}"
 "Their home is managed by systemd-homed: it needs their current password too." = "Son dossier personnel est géré par systemd-homed : il faut aussi son mot de passe actuel."
 "Your home is managed by systemd-homed: enter your current password too." = "Votre dossier personnel est géré par systemd-homed : saisissez aussi votre mot de passe actuel."
+"systemd-homed manages this account: enter its current password" = "systemd-homed gère ce compte : saisissez son mot de passe actuel"

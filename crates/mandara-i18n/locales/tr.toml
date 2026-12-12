@@ -11502,3 +11502,4 @@
 "The password changed, but the keyring still opens with the old one: {error}" = "Parola değişti, ancak anahtarlık hâlâ eskisiyle açılıyor: {error}"
 "Their home is managed by systemd-homed: it needs their current password too." = "Ev dizinini systemd-homed yönetiyor: geçerli parolası da gerekiyor."
 "Your home is managed by systemd-homed: enter your current password too." = "Ev dizininizi systemd-homed yönetiyor: geçerli parolanızı da girin."
+"systemd-homed manages this account: enter its current password" = "Bu hesabı systemd-homed yönetiyor: geçerli parolasını girin"

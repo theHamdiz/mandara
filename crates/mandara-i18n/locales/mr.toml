@@ -11162,3 +11162,4 @@
 "The password changed, but the keyring still opens with the old one: {error}" = "पासवर्ड बदलला, पण कीरिंग अजूनही जुन्यानेच उघडते: {error}"
 "Their home is managed by systemd-homed: it needs their current password too." = "त्यांचे होम systemd-homed व्यवस्थापित करते: त्यांचा सध्याचा पासवर्डही लागेल."
 "Your home is managed by systemd-homed: enter your current password too." = "तुमचे होम systemd-homed व्यवस्थापित करते: तुमचा सध्याचा पासवर्डही टाका."
+"systemd-homed manages this account: enter its current password" = "हे खाते systemd-homed व्यवस्थापित करते: त्याचा सध्याचा पासवर्ड टाका"

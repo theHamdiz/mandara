@@ -11506,3 +11506,4 @@
 "The password changed, but the keyring still opens with the old one: {error}" = "تغيّرت كلمة المرور، لكن حلقة المفاتيح ما زالت تُفتح بالقديمة: {error}"
 "Their home is managed by systemd-homed: it needs their current password too." = "يدير systemd-homed مجلد المنزل الخاص به: يحتاج إلى كلمة المرور الحالية أيضًا."
 "Your home is managed by systemd-homed: enter your current password too." = "يدير systemd-homed مجلد منزلك: أدخل كلمة المرور الحالية أيضًا."
+"systemd-homed manages this account: enter its current password" = "يدير systemd-homed هذا الحساب: أدخل كلمة المرور الحالية له"

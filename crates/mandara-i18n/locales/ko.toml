@@ -11261,3 +11261,4 @@
 "The password changed, but the keyring still opens with the old one: {error}" = "비밀번호는 바뀌었지만 키링은 아직 이전 비밀번호로 열립니다: {error}"
 "Their home is managed by systemd-homed: it needs their current password too." = "이 사용자의 홈은 systemd-homed가 관리합니다: 현재 비밀번호도 필요합니다."
 "Your home is managed by systemd-homed: enter your current password too." = "내 홈은 systemd-homed가 관리합니다: 현재 비밀번호도 입력하세요."
+"systemd-homed manages this account: enter its current password" = "이 계정은 systemd-homed가 관리합니다: 현재 비밀번호를 입력하세요"

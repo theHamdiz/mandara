@@ -11162,3 +11162,4 @@
 "The password changed, but the keyring still opens with the old one: {error}" = "La password è cambiata, ma il portachiavi si apre ancora con quella vecchia: {error}"
 "Their home is managed by systemd-homed: it needs their current password too." = "La sua home è gestita da systemd-homed: serve anche la sua password attuale."
 "Your home is managed by systemd-homed: enter your current password too." = "La tua home è gestita da systemd-homed: inserisci anche la tua password attuale."
+"systemd-homed manages this account: enter its current password" = "Questo account è gestito da systemd-homed: inserisci la sua password attuale"

@@ -11161,3 +11161,4 @@
 "The password changed, but the keyring still opens with the old one: {error}" = "Nenosiri limebadilika, lakini keyring bado inafunguka kwa la zamani: {error}"
 "Their home is managed by systemd-homed: it needs their current password too." = "Nyumbani kwake kunasimamiwa na systemd-homed: inahitaji pia nenosiri lake la sasa."
 "Your home is managed by systemd-homed: enter your current password too." = "Nyumbani kwako kunasimamiwa na systemd-homed: weka pia nenosiri lako la sasa."
+"systemd-homed manages this account: enter its current password" = "Akaunti hii inasimamiwa na systemd-homed: weka nenosiri lake la sasa"

@@ -11502,3 +11502,4 @@
 "The password changed, but the keyring still opens with the old one: {error}" = "Пароль изменён, но связка ключей всё ещё открывается старым: {error}"
 "Their home is managed by systemd-homed: it needs their current password too." = "Домашним каталогом управляет systemd-homed: нужен и текущий пароль пользователя."
 "Your home is managed by systemd-homed: enter your current password too." = "Вашим домашним каталогом управляет systemd-homed: введите и текущий пароль."
+"systemd-homed manages this account: enter its current password" = "Этой учётной записью управляет systemd-homed: введите её текущий пароль"

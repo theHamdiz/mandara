@@ -11161,3 +11161,4 @@
 "The password changed, but the keyring still opens with the old one: {error}" = "Mật khẩu đã đổi, nhưng chùm khóa vẫn mở bằng mật khẩu cũ: {error}"
 "Their home is managed by systemd-homed: it needs their current password too." = "Thư mục nhà của họ do systemd-homed quản lý: cần cả mật khẩu hiện tại của họ."
 "Your home is managed by systemd-homed: enter your current password too." = "Thư mục nhà của bạn do systemd-homed quản lý: hãy nhập cả mật khẩu hiện tại."
+"systemd-homed manages this account: enter its current password" = "Tài khoản này do systemd-homed quản lý: hãy nhập mật khẩu hiện tại của nó"
