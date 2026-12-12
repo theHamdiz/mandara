@@ -8,7 +8,7 @@ About → What's new shows it too.
 
 The shell holds less memory behind a still wallpaper and after text recognition.
 
-### Changes
+### Improved
 
 - A still wallpaper no longer keeps an extra full-screen copy in memory on compositors other than Umbriel.
 - Text recognition leaves no thread behind once it has gone idle.
