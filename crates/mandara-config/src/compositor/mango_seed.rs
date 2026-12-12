@@ -249,9 +249,55 @@ fn without_rejected_drag_tile_small(text: &str) -> String {
 }
 
 fn multiline_delim(line: &str) -> Option<&'static str> {
+    let syntax = syntax_outside_comments(line);
     ["\"\"\"", "'''"]
         .into_iter()
-        .find(|&delim| delim_count(line, delim) % 2 == 1)
+        .find(|&delim| delim_count(&syntax, delim) % 2 == 1)
+}
+
+/// Keeps string syntax and drops `#` comments, including quotes written in them.
+fn syntax_outside_comments(line: &str) -> String {
+    let mut out = String::new();
+    let mut chars = line.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(ch) = chars.next() {
+        if let Some(mark) = quote {
+            out.push(ch);
+            if ch == '\\' && mark == '"' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+                continue;
+            }
+            if ch == mark {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '#' {
+            break;
+        }
+        if ch == '"' || ch == '\'' {
+            let triple = chars.peek() == Some(&ch);
+            if triple {
+                out.push(ch);
+                out.push(ch);
+                chars.next();
+                if chars.peek() == Some(&ch) {
+                    out.push(ch);
+                    chars.next();
+                    // The rest of a multiline opener stays visible to the delimiter count.
+                    out.extend(chars.by_ref());
+                    break;
+                }
+                quote = Some(ch);
+                continue;
+            }
+            quote = Some(ch);
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn delim_count(line: &str, delim: &str) -> usize {
@@ -365,6 +411,11 @@ mod tests {
         assert_eq!(
             without_rejected_drag_tile_small(multiline),
             "[var]\nnote = \"\"\"\n[global]\ndrag_tile_small=1\n\"\"\"\ndrag_tile_small = 1\n[global]\n"
+        );
+        let commented = "[global]\n# drag_tile_small = 1 # \"\"\"\nborder_radius = 6\n";
+        assert_eq!(
+            without_rejected_drag_tile_small(commented),
+            "[global]\nborder_radius = 6\n"
         );
         let escaped = "note = \"\"\"\ntext \\\"\"\"\n[global]\ndrag_tile_small=1\n\"\"\"\ndrag_tile_small = 1\n";
         assert_eq!(

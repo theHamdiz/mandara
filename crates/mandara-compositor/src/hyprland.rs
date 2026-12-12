@@ -91,21 +91,20 @@ fn named_id(name: &str) -> u32 {
 
 /// The stable name of a named workspace. A rename changes `name` and keeps `address`.
 fn named_identity<'a>(address: &'a str, name: &'a str) -> &'a str {
-    let address = address.strip_prefix("name:").unwrap_or(address).trim();
+    let address = address.trim();
     if address.is_empty() { name } else { address }
 }
 
-/// Hyprland selector for a named workspace, using its address when it has one.
+/// Hyprland selector for a named workspace. `name:` is added only for dispatch.
 fn named_dispatch(address: &str, name: &str) -> String {
-    let identity = named_identity(address, name);
-    format!("name:{identity}")
+    format!("name:{}", named_identity(address, name))
 }
 
 fn is_special(id: Option<i64>, kind: &str, name: &str, address: &str) -> bool {
-    kind == SPECIAL_KIND
-        || id.is_some_and(|i| i < 0)
-        || name.starts_with("special:")
-        || address.starts_with("special:")
+    if kind == SPECIAL_KIND || id.is_some_and(|i| i < 0) || address.starts_with("special:") {
+        return true;
+    }
+    kind.is_empty() && id.is_none() && name.starts_with("special:")
 }
 
 /// The bar id for a numbered workspace, or for a named one.
@@ -574,7 +573,11 @@ mod tests {
         assert!(workspaces.iter().any(|w| w.name == "web" && is_unnumbered(w.id) && !w.active));
         let renamed = workspace_key(None, "regular", "dev", "name:web");
         assert_eq!(renamed, workspace_key(None, "regular", "web", "name:web"));
-        assert_eq!(named_dispatch("name:web", "dev"), "name:web");
+        assert_ne!(renamed, workspace_key(None, "regular", "web", "web"));
+        assert_eq!(named_dispatch("name:web", "dev"), "name:name:web");
+        assert_eq!(named_dispatch("web", "dev"), "name:web");
+        assert!(workspace_key(None, "regular", "special:work", "web").is_some());
+        assert!(is_special(None, "special", "magic", "special:magic"));
         let c: HyprClient = serde_json::from_str(
             r#"{"address":"0x55d0c0a1b2c0","mapped":true,"hidden":false,"visible":true,"acceptsInput":true,"at":[10,42],"size":[900,600],"workspace":{"address":"special:magic","type":"special","name":"special:magic"},"floating":true,"monitor":0,"class":"foot","title":"htop","initialClass":"foot","initialTitle":"foot","pid":42,"xwayland":false,"pinned":false,"pinFullscreened":false,"fullscreen":0,"fullscreenClient":0,"fullscreenHandler":"","allowedOverFullscreen":false,"grouped":[],"tags":[],"swallowing":"0x0","focusHistoryID":0,"inhibitingIdle":false,"xdgTag":"","xdgDescription":"","contentType":"none","tearingHint":false,"stableId":"1a"}"#,
         )
