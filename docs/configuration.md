@@ -1310,26 +1310,31 @@ is unchanged.
 
 A fine texture a surface can wear: one settings table for every surface
 that offers it (the dock's `[dock.grain]`; the taskbar's tray takes its
-style and strength from `[plugins.settings.taskbar]`), off by default.
+style and strength from `[plugins.settings.taskbar]`). New installs ship
+film grain on the dock, Studio, cards, bars, launcher and panels. The
+taskbar tray stays off unless you turn it on. An existing config keeps
+the grain you already saved.
 
 ```toml
 [dock.grain]
-style = "film"      # none (default), fine, film, paper, speckle
-amount = 0.05       # strongest speck's alpha, 0–0.12
+style = "film"      # shipped default; also none, fine, paper, speckle
+amount = 0.045      # strongest speck's alpha, 0–0.12
 scale = 1.0         # speck size, 1–3 logical px
 contrast = 1.0      # 0.5–1.5: higher makes strong specks stand out
-tint = "neutral"    # or "surface": specks in the hue of the theme's surfaces
+tint = "surface"    # shipped dock tint; "neutral" keeps specks grey
 seed = 0            # another random field
 ```
 
-The same table grains the rest of the shell, each surface on its own and
-all off by default (Studio → Themes → Components → Grain):
+The same table grains the rest of the shell, each surface on its own
+(Studio → Themes → Components → Grain):
 
 ```toml
 [grain.studio]      # Mandara Studio, behind its pages
-style = "paper"
+style = "film"
+amount = 0.035
 [grain.cards]       # cards and grouped lists, in the shell and in Studio
-style = "fine"
+style = "film"
+amount = 0.035
 [grain.bars]        # the bars and their capsules
 [grain.launcher]    # the launcher
 [grain.panels]      # drop-down and plugin panels

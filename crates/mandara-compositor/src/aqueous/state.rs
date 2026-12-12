@@ -422,6 +422,7 @@ impl Model {
             fullscreen: w.fullscreen,
             minimized: w.minimized,
             geometry: w.geometry.map(|g| (g.x, g.y, g.width, g.height)),
+            ..Default::default()
         }
     }
 

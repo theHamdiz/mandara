@@ -10,7 +10,10 @@ use anyhow::{Context as _, Result, bail};
 use serde::Deserialize;
 
 use crate::backend::CompositorBackend;
-use crate::model::{ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel, WorkspaceStatus};
+use crate::model::{
+    ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel, UNNUMBERED_ID_BASE,
+    WorkspaceStatus, is_unnumbered,
+};
 
 mod keyboard;
 mod watch;
@@ -25,6 +28,8 @@ pub struct HyprWorkspace {
     pub kind: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub address: String,
     #[serde(default)]
     pub monitor: String,
     #[serde(default)]
@@ -50,6 +55,8 @@ pub struct HyprMonitor {
     pub focused: bool,
     #[serde(rename = "activeWorkspace")]
     pub active_workspace: Option<HyprWsRef>,
+    #[serde(default, rename = "specialWorkspace")]
+    pub special_workspace: Option<HyprWsRef>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -58,6 +65,10 @@ pub struct HyprWsRef {
     pub id: Option<i64>,
     #[serde(default, rename = "type")]
     pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub address: String,
 }
 
 /// A workspace the bar lists: numbered, not special (negative ids are
@@ -66,6 +77,49 @@ const SPECIAL_KIND: &str = "special";
 
 fn numbered(id: Option<i64>, kind: &str) -> Option<u32> {
     id.filter(|&i| i > 0 && kind != SPECIAL_KIND).and_then(|i| u32::try_from(i).ok())
+}
+
+/// Stable id for a named workspace, above every numbered id.
+fn named_id(name: &str) -> u32 {
+    const FNV_OFFSET: u32 = 0x811c_9dc5;
+    const FNV_PRIME: u32 = 0x0100_0193;
+    let hash = name
+        .bytes()
+        .fold(FNV_OFFSET, |h, b| (h ^ u32::from(b)).wrapping_mul(FNV_PRIME));
+    UNNUMBERED_ID_BASE | (hash & !UNNUMBERED_ID_BASE)
+}
+
+/// The stable name of a named workspace. A rename changes `name` and keeps `address`.
+fn named_identity<'a>(address: &'a str, name: &'a str) -> &'a str {
+    let address = address.trim();
+    if address.is_empty() { name } else { address }
+}
+
+/// Hyprland selector for a named workspace. `name:` is added only for dispatch.
+fn named_dispatch(address: &str, name: &str) -> String {
+    format!("name:{}", named_identity(address, name))
+}
+
+fn is_special(id: Option<i64>, kind: &str, name: &str, address: &str) -> bool {
+    if kind == SPECIAL_KIND || id.is_some_and(|i| i < 0) {
+        return true;
+    }
+    if !kind.is_empty() {
+        return false;
+    }
+    address.starts_with("special:") || (id.is_none() && name.starts_with("special:"))
+}
+
+/// The bar id for a numbered workspace, or for a named one.
+fn workspace_key(id: Option<i64>, kind: &str, name: &str, address: &str) -> Option<u32> {
+    if is_special(id, kind, name, address) {
+        return None;
+    }
+    if let Some(id) = numbered(id, kind) {
+        return Some(id);
+    }
+    let identity = named_identity(address, name);
+    (!identity.is_empty()).then(|| named_id(identity))
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -104,7 +158,25 @@ impl HyprClient {
             title: self.title.clone(),
             app_id: self.class.clone(),
             monitor: monitors.iter().find(|m| m.id == Some(self.monitor)).map(|m| m.name.clone()).unwrap_or_default(),
-            tags: self.workspace.as_ref().and_then(|w| numbered(w.id, &w.kind)).map(|id| vec![id]).unwrap_or_default(),
+            tags: self
+                .workspace
+                .as_ref()
+                .and_then(|w| workspace_key(w.id, &w.kind, &w.name, &w.address))
+                .map(|id| vec![id])
+                .unwrap_or_default(),
+            on_special: self.workspace.as_ref().is_some_and(|w| {
+                is_special(w.id, &w.kind, &w.name, &w.address)
+            }),
+            special_shown: self.workspace.as_ref().is_some_and(|w| {
+                is_special(w.id, &w.kind, &w.name, &w.address)
+                    && monitors.iter().any(|monitor| {
+                        monitor.id == Some(self.monitor)
+                            && monitor.special_workspace.as_ref().is_some_and(|shown| {
+                                (!shown.address.is_empty() && shown.address == w.address)
+                                    || (!shown.name.is_empty() && shown.name == w.name)
+                            })
+                    })
+            }),
             focused,
             floating: self.floating,
             fullscreen: self.fullscreen.as_bool().unwrap_or(false) || self.fullscreen.as_i64().unwrap_or(0) > 0,
@@ -122,11 +194,16 @@ pub fn navigation(workspaces: &[HyprWorkspace], monitors: &[HyprMonitor]) -> Vec
     monitors
         .iter()
         .map(|m| {
-            let active = m.active_workspace.as_ref().and_then(|w| numbered(w.id, &w.kind));
+            let active = m
+                .active_workspace
+                .as_ref()
+                .and_then(|w| workspace_key(w.id, &w.kind, &w.name, &w.address));
             let mut list: Vec<WorkspaceStatus> = workspaces
                 .iter()
                 .filter(|w| w.monitor == m.name)
-                .filter_map(|w| numbered(w.id, &w.kind).map(|id| (id, w)))
+                .filter_map(|w| {
+                    workspace_key(w.id, &w.kind, &w.name, &w.address).map(|id| (id, w))
+                })
                 .map(|(id, w)| WorkspaceStatus {
                     id,
                     name: if w.name.is_empty() { id.to_string() } else { w.name.clone() },
@@ -300,6 +377,24 @@ impl HyprlandDriver {
         Ok(serde_json::from_str(&self.request(&format!("j/{what}"))?)?)
     }
 
+    /// Hyprlang target for a bar id: the number, or `name:` plus the workspace name.
+    fn workspace_target(&self, id: u32) -> Result<String> {
+        if !is_unnumbered(id) {
+            return Ok(id.to_string());
+        }
+        let workspaces = self.json::<Vec<HyprWorkspace>>("workspaces")?;
+        workspaces
+            .iter()
+            .find(|w| workspace_key(w.id, &w.kind, &w.name, &w.address) == Some(id))
+            .map(|w| named_dispatch(&w.address, &w.name))
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "{}",
+                    mandara_i18n::t("Hyprland has no workspace for this place")
+                )
+            })
+    }
+
     /// Runs a dispatcher, given in hyprlang form (`workspace 3`); Lua
     /// Hyprlands get its [`lua_dispatch`] translation.
     fn dispatch(&self, line: &str) -> Result<()> {
@@ -355,7 +450,7 @@ impl CompositorBackend for HyprlandDriver {
     }
 
     fn select_primary(&self, _monitor: &str, id: u32) -> Result<()> {
-        self.dispatch(&format!("workspace {id}"))
+        self.dispatch(&format!("workspace {}", self.workspace_target(id)?))
     }
 
     fn toggle_secondary(&self, monitor: &str, id: u32) -> Result<()> {
@@ -363,9 +458,12 @@ impl CompositorBackend for HyprlandDriver {
     }
 
     fn move_client_to(&self, client_id: Option<u64>, id: u32) -> Result<()> {
+        let target = self.workspace_target(id)?;
         match client_id {
-            Some(addr) => self.dispatch(&format!("movetoworkspacesilent {id},address:0x{addr:x}")),
-            None => self.dispatch(&format!("movetoworkspacesilent {id}")),
+            Some(addr) => {
+                self.dispatch(&format!("movetoworkspacesilent {target},address:0x{addr:x}"))
+            }
+            None => self.dispatch(&format!("movetoworkspacesilent {target}")),
         }
     }
 
@@ -473,8 +571,17 @@ mod tests {
         .unwrap();
         let nav = navigation(&ws, &mons);
         let NavigationModel::Workspaces { workspaces } = &nav[0].1 else { panic!() };
-        assert_eq!(workspaces.len(), 1, "named and special workspaces have no number: {workspaces:?}");
-        assert!(workspaces[0].active && workspaces[0].occupied);
+        assert_eq!(workspaces.len(), 2, "named workspaces keep their membership: {workspaces:?}");
+        assert!(workspaces.iter().any(|w| w.name == "1" && w.active && w.occupied));
+        assert!(workspaces.iter().any(|w| w.name == "web" && is_unnumbered(w.id) && !w.active));
+        let renamed = workspace_key(None, "regular", "dev", "name:web");
+        assert_eq!(renamed, workspace_key(None, "regular", "web", "name:web"));
+        assert_ne!(renamed, workspace_key(None, "regular", "web", "web"));
+        assert_eq!(named_dispatch("name:web", "dev"), "name:name:web");
+        assert_eq!(named_dispatch("web", "dev"), "name:web");
+        assert!(workspace_key(None, "regular", "special:work", "web").is_some());
+        assert!(workspace_key(None, "regular", "work", "special:work").is_some());
+        assert!(is_special(None, "special", "magic", "special:magic"));
         let c: HyprClient = serde_json::from_str(
             r#"{"address":"0x55d0c0a1b2c0","mapped":true,"hidden":false,"visible":true,"acceptsInput":true,"at":[10,42],"size":[900,600],"workspace":{"address":"special:magic","type":"special","name":"special:magic"},"floating":true,"monitor":0,"class":"foot","title":"htop","initialClass":"foot","initialTitle":"foot","pid":42,"xwayland":false,"pinned":false,"pinFullscreened":false,"fullscreen":0,"fullscreenClient":0,"fullscreenHandler":"","allowedOverFullscreen":false,"grouped":[],"tags":[],"swallowing":"0x0","focusHistoryID":0,"inhibitingIdle":false,"xdgTag":"","xdgDescription":"","contentType":"none","tearingHint":false,"stableId":"1a"}"#,
         )

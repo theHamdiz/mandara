@@ -21,7 +21,10 @@
 
 use std::sync::Arc;
 
-use gpui::{AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Corners, Global, IntoElement, ParentElement, Pixels, RenderImage, Styled, Window, canvas, div, point, px, size};
+use gpui::{
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Corners, Global, IntoElement,
+    ParentElement, Pixels, RenderImage, Styled, Window, canvas, div, point, px, size,
+};
 use mandara_config::grain::{Grain, GrainStyle, GrainTint};
 use mandara_theme::{Color, MandaraPalette};
 
@@ -95,9 +98,19 @@ impl TileKey {
         let tones = (grain.tint == GrainTint::Surface).then(|| {
             let tone = palette.surface_base;
             let chroma = (tone.chroma() * TONE_CHROMA_SHARE).min(TONE_CHROMA_MAX);
-            [rgb(Color::oklch(TONE_LIGHT_L, chroma, tone.hue())), rgb(Color::oklch(TONE_DARK_L, chroma, tone.hue()))]
+            [
+                rgb(Color::oklch(TONE_LIGHT_L, chroma, tone.hue())),
+                rgb(Color::oklch(TONE_DARK_L, chroma, tone.hue())),
+            ]
         });
-        Some(Self { style: grain.style, scale_q: q(grain.scale(), SCALE_STEPS), contrast_q: q(grain.contrast(), CONTRAST_STEPS), seed: grain.seed, factor_q: q(scale_factor, FACTOR_STEPS), tones })
+        Some(Self {
+            style: grain.style,
+            scale_q: q(grain.scale(), SCALE_STEPS),
+            contrast_q: q(grain.contrast(), CONTRAST_STEPS),
+            seed: grain.seed,
+            factor_q: q(scale_factor, FACTOR_STEPS),
+            tones,
+        })
     }
 
     fn scale(&self) -> f32 {
@@ -165,7 +178,8 @@ fn speck(style: GrainStyle, seed: u32, x: u32, y: u32, cells: u32) -> f32 {
             let period = (cells / FILM_CLUMP).max(1);
             let k = period as f32 / cells as f32;
             let clump = value(seed ^ 0x9E37_79B9, x as f32 * k, y as f32 * k, period);
-            (clump * FILM_CLUMP_SHARE + fine(seed, x, y) * (1.0 - FILM_CLUMP_SHARE)).clamp(-1.0, 1.0)
+            (clump * FILM_CLUMP_SHARE + fine(seed, x, y) * (1.0 - FILM_CLUMP_SHARE))
+                .clamp(-1.0, 1.0)
         }
         GrainStyle::Paper => {
             let period = (cells / PAPER_FIBRE).max(1);
@@ -181,7 +195,11 @@ fn speck(style: GrainStyle, seed: u32, x: u32, y: u32, cells: u32) -> f32 {
             let h = hash(seed ^ 0x2545_F491, x, y);
             if unit(h, 0) < SPECKLE_DENSITY {
                 let m = SPECKLE_MIN + (1.0 - SPECKLE_MIN) * unit(h, 16);
-                if unit(hash(seed, y, x), 0) < SPECKLE_LIGHT { m } else { -m }
+                if unit(hash(seed, y, x), 0) < SPECKLE_LIGHT {
+                    m
+                } else {
+                    -m
+                }
             } else {
                 fine(seed, x, y) * SPECKLE_GROUND
             }
@@ -229,7 +247,11 @@ impl TileCache {
     /// A tile of the same style at the same scale factor, shown while the
     /// exact one is drawn.
     fn stand_in(&self, key: &TileKey) -> Option<Arc<RenderImage>> {
-        self.entries.iter().rev().find(|(k, _)| k.style == key.style && k.factor_q == key.factor_q).map(|(_, i)| i.clone())
+        self.entries
+            .iter()
+            .rev()
+            .find(|(k, _)| k.style == key.style && k.factor_q == key.factor_q)
+            .map(|(_, i)| i.clone())
     }
 
     /// Keeps `image` for `key`; returns the tiles pushed out past [`CACHE_MAX`].
@@ -268,13 +290,20 @@ fn tile(key: TileKey, redraw: Option<AnyWindowHandle>, cx: &mut App) -> Option<A
         return Some(image);
     }
     if let Some(handle) = redraw
-        && !cache.waiters.iter().any(|w| w.window_id() == handle.window_id())
+        && !cache
+            .waiters
+            .iter()
+            .any(|w| w.window_id() == handle.window_id())
     {
         cache.waiters.push(handle);
     }
     if cache.in_flight.is_none() {
         cache.in_flight = Some(key);
-        let job = cx.background_spawn(async move { Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(tile_pixels(&key))])) });
+        let job = cx.background_spawn(async move {
+            Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(
+                tile_pixels(&key)
+            )]))
+        });
         cx.spawn(async move |cx| {
             let image = job.await;
             cx.update(|cx| {
@@ -295,18 +324,52 @@ fn tile(key: TileKey, redraw: Option<AnyWindowHandle>, cx: &mut App) -> Option<A
 
 /// Grain over its parent, clipped to corners of radius `radius` (already
 /// scaled); `None` while off or not drawn yet.
-pub fn overlay(grain: &Grain, radius: f32, palette: &MandaraPalette, window: &Window, cx: &mut App) -> Option<AnyElement> {
-    overlay_with(grain, Corners::all(px(radius.max(0.0))), palette, window.scale_factor(), Some(window.window_handle()), cx)
+pub fn overlay(
+    grain: &Grain,
+    radius: f32,
+    palette: &MandaraPalette,
+    window: &Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    overlay_with(
+        grain,
+        Corners::all(px(radius.max(0.0))),
+        palette,
+        window.scale_factor(),
+        Some(window.window_handle()),
+        cx,
+    )
 }
 
 /// [`overlay`] with per-corner radii, an explicit scale factor and the
 /// window to redraw when the tile lands (`None`: the caller redraws on its
 /// own, e.g. a settings page re-rendered by the change).
-pub fn overlay_with(grain: &Grain, corners: Corners<Pixels>, palette: &MandaraPalette, scale_factor: f32, redraw: Option<AnyWindowHandle>, cx: &mut App) -> Option<AnyElement> {
+pub fn overlay_with(
+    grain: &Grain,
+    corners: Corners<Pixels>,
+    palette: &MandaraPalette,
+    scale_factor: f32,
+    redraw: Option<AnyWindowHandle>,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let key = TileKey::new(grain, scale_factor, palette)?;
     let image = tile(key, redraw, cx)?;
-    let layer = canvas(|_, _, _| {}, move |bounds, _, window, _| paint(bounds, &image, window)).absolute().inset_0();
-    Some(div().absolute().inset_0().with_corners(corners).clip_rounded().opacity(grain.amount()).child(layer).into_any_element())
+    let layer = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| paint(bounds, &image, window),
+    )
+    .absolute()
+    .inset_0();
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .with_corners(corners)
+            .clip_rounded()
+            .opacity(grain.amount())
+            .child(layer)
+            .into_any_element(),
+    )
 }
 
 /// A surface family whose grain is prepared once per window render and
@@ -343,7 +406,9 @@ thread_local! {
 /// cached one at once, or drawn in the background with a redraw when it
 /// lands), or nothing while grain is off. Cheap when unchanged.
 pub fn prepare(slot: Slot, grain: &Grain, palette: &MandaraPalette, window: &Window, cx: &mut App) {
-    let ready = TileKey::new(grain, window.scale_factor(), palette).and_then(|key| tile(key, Some(window.window_handle()), cx)).map(|image| (image, grain.amount()));
+    let ready = TileKey::new(grain, window.scale_factor(), palette)
+        .and_then(|key| tile(key, Some(window.window_handle()), cx))
+        .map(|image| (image, grain.amount()));
     SLOTS.with(|s| s.borrow_mut()[slot.index()] = ready);
 }
 
@@ -352,8 +417,22 @@ pub fn prepare(slot: Slot, grain: &Grain, palette: &MandaraPalette, window: &Win
 /// content draws over the grain.
 pub fn layer(slot: Slot, corners: Corners<Pixels>) -> Option<AnyElement> {
     let (image, amount) = SLOTS.with(|s| s.borrow()[slot.index()].clone())?;
-    let paint_layer = canvas(|_, _, _| {}, move |bounds, _, window, _| paint(bounds, &image, window)).absolute().inset_0();
-    Some(div().absolute().inset_0().with_corners(corners).clip_rounded().opacity(amount).child(paint_layer).into_any_element())
+    let paint_layer = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| paint(bounds, &image, window),
+    )
+    .absolute()
+    .inset_0();
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .with_corners(corners)
+            .clip_rounded()
+            .opacity(amount)
+            .child(paint_layer)
+            .into_any_element(),
+    )
 }
 
 /// Forgets every slot (their tiles stay in the cache until evicted).
@@ -366,12 +445,18 @@ pub fn clear_slots() {
 fn paint(bounds: Bounds<Pixels>, image: &Arc<RenderImage>, window: &mut Window) {
     let step = TILE_PX as f32 / window.scale_factor().max(f32::EPSILON);
     let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-    let (x1, y1) = (x0 + f32::from(bounds.size.width), y0 + f32::from(bounds.size.height));
+    let (x1, y1) = (
+        x0 + f32::from(bounds.size.width),
+        y0 + f32::from(bounds.size.height),
+    );
     let mut y = (y0 / step).floor() * step;
     while y < y1 {
         let mut x = (x0 / step).floor() * step;
         while x < x1 {
-            let at = Bounds { origin: point(px(x), px(y)), size: size(px(step), px(step)) };
+            let at = Bounds {
+                origin: point(px(x), px(y)),
+                size: size(px(step), px(step)),
+            };
             // An atlas failure only loses the grain for this frame.
             let _ = window.paint_image(bounds, at, Corners::default(), image.clone(), 0, false);
             x += step;
@@ -383,11 +468,16 @@ fn paint(bounds: Bounds<Pixels>, image: &Arc<RenderImage>, window: &mut Window) 
 /// Empties the tile cache (every surface turned its grain off, or memory
 /// is being released): the tiles leave every atlas and the allocator trims.
 pub fn release(cx: &mut App) {
-    let Some(cache) = cx.try_global::<TileCache>() else { return };
+    let Some(cache) = cx.try_global::<TileCache>() else {
+        return;
+    };
     if cache.is_empty() {
         return;
     }
-    let images = std::mem::take(&mut cx.global_mut::<TileCache>().entries).into_iter().map(|(_, i)| i).collect();
+    let images = std::mem::take(&mut cx.global_mut::<TileCache>().entries)
+        .into_iter()
+        .map(|(_, i)| i)
+        .collect();
     forget(images, cx);
 }
 
@@ -397,35 +487,89 @@ mod tests {
 
     fn key(style: GrainStyle, scale: f32, factor: f32) -> TileKey {
         let palette = mandara_theme::engine::default_palette(true);
-        TileKey::new(&Grain { scale, ..Grain::with_style(style) }, factor, &palette).unwrap()
+        TileKey::new(
+            &Grain {
+                scale,
+                ..Grain::with_style(style)
+            },
+            factor,
+            &palette,
+        )
+        .unwrap()
     }
 
     fn image() -> Arc<RenderImage> {
-        Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(image::RgbaImage::new(1, 1))]))
+        Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(
+            image::RgbaImage::new(1, 1)
+        )]))
     }
 
     #[test]
     fn off_grain_needs_no_tile() {
         let palette = mandara_theme::engine::default_palette(false);
-        assert!(TileKey::new(&Grain::default(), 1.0, &palette).is_none());
-        assert!(TileKey::new(&Grain { amount: 0.0, ..Grain::with_style(GrainStyle::Fine) }, 1.0, &palette).is_none());
+        assert!(
+            TileKey::new(
+                &Grain {
+                    style: GrainStyle::None,
+                    ..Grain::default()
+                },
+                1.0,
+                &palette
+            )
+            .is_none()
+        );
+        assert!(TileKey::new(&Grain::default(), 1.0, &palette).is_some());
+        assert!(
+            TileKey::new(
+                &Grain {
+                    amount: 0.0,
+                    ..Grain::with_style(GrainStyle::Fine)
+                },
+                1.0,
+                &palette
+            )
+            .is_none()
+        );
     }
 
     /// Keys quantize (a slider's tiny moves share a tile) and clamp.
     #[test]
     fn keys_quantize_and_clamp() {
-        assert_eq!(key(GrainStyle::Fine, 1.01, 1.5), key(GrainStyle::Fine, 1.02, 1.5));
-        assert_ne!(key(GrainStyle::Fine, 1.0, 1.5), key(GrainStyle::Fine, 2.0, 1.5));
-        assert_eq!(key(GrainStyle::Fine, 99.0, 1.0), key(GrainStyle::Fine, 3.0, 1.0), "speck size is clamped");
+        assert_eq!(
+            key(GrainStyle::Fine, 1.01, 1.5),
+            key(GrainStyle::Fine, 1.02, 1.5)
+        );
+        assert_ne!(
+            key(GrainStyle::Fine, 1.0, 1.5),
+            key(GrainStyle::Fine, 2.0, 1.5)
+        );
+        assert_eq!(
+            key(GrainStyle::Fine, 99.0, 1.0),
+            key(GrainStyle::Fine, 3.0, 1.0),
+            "speck size is clamped"
+        );
         let palette = mandara_theme::engine::default_palette(true);
-        let toned = TileKey::new(&Grain { tint: GrainTint::Surface, ..Grain::with_style(GrainStyle::Film) }, 1.0, &palette).unwrap();
+        let toned = TileKey::new(
+            &Grain {
+                tint: GrainTint::Surface,
+                ..Grain::with_style(GrainStyle::Film)
+            },
+            1.0,
+            &palette,
+        )
+        .unwrap();
         assert!(toned.tones.is_some() && key(GrainStyle::Film, 1.0, 1.0).tones.is_none());
     }
 
     #[test]
     fn the_cache_is_bounded_and_least_recently_used_goes_first() {
         let mut cache = TileCache::default();
-        let keys: Vec<TileKey> = (0..CACHE_MAX as u32 + 3).map(|s| TileKey { seed: s, ..key(GrainStyle::Fine, 1.0, 1.0) }).collect();
+        let keys: Vec<TileKey> = (0..CACHE_MAX as u32 + 3)
+            .map(|s| TileKey {
+                seed: s,
+                ..key(GrainStyle::Fine, 1.0, 1.0)
+            })
+            .collect();
         for k in &keys[..CACHE_MAX] {
             assert!(cache.insert(*k, image()).is_empty());
         }
@@ -433,8 +577,14 @@ mod tests {
         let evicted = cache.insert(keys[CACHE_MAX], image());
         assert_eq!(evicted.len(), 1);
         assert_eq!(cache.len(), CACHE_MAX);
-        assert!(cache.get(&keys[0]).is_some() && cache.get(&keys[1]).is_none(), "the oldest untouched tile went");
-        assert!(cache.insert(keys[CACHE_MAX], image()).is_empty(), "replacing a key never grows the cache");
+        assert!(
+            cache.get(&keys[0]).is_some() && cache.get(&keys[1]).is_none(),
+            "the oldest untouched tile went"
+        );
+        assert!(
+            cache.insert(keys[CACHE_MAX], image()).is_empty(),
+            "replacing a key never grows the cache"
+        );
         for k in &keys[CACHE_MAX + 1..] {
             cache.insert(*k, image());
         }
@@ -446,27 +596,39 @@ mod tests {
     #[test]
     fn styles_are_distinct_balanced_and_seamless() {
         let mut means = Vec::new();
-        for style in [GrainStyle::Fine, GrainStyle::Film, GrainStyle::Paper, GrainStyle::Speckle] {
+        for style in [
+            GrainStyle::Fine,
+            GrainStyle::Film,
+            GrainStyle::Paper,
+            GrainStyle::Speckle,
+        ] {
             for (scale, factor) in [(1.0, 1.0), (1.0, 1.5), (2.5, 1.25), (3.0, 2.0)] {
                 let k = key(style, scale, factor);
                 let px = tile_pixels(&k);
                 assert_eq!(px.dimensions(), (TILE_PX, TILE_PX));
                 // Specks keep their size in logical px at any scale factor.
                 let speck_px = TILE_PX as f32 / k.cells() as f32 / factor;
-                assert!((speck_px - scale).abs() <= scale * 0.1 + 0.05, "{style:?} {scale} @{factor}: {speck_px}");
+                assert!(
+                    (speck_px - scale).abs() <= scale * 0.1 + 0.05,
+                    "{style:?} {scale} @{factor}: {speck_px}"
+                );
                 // The first and last speck columns are whole specks of the
                 // same lattice: the tile meets itself without a seam.
                 assert_eq!((TILE_PX - 1) * k.cells() / TILE_PX, k.cells() - 1);
             }
             let px = tile_pixels(&key(style, 1.0, 1.0));
-            let mean = px.pixels().map(|p| f32::from(p.0[3])).sum::<f32>() / (TILE_PX * TILE_PX) as f32;
+            let mean =
+                px.pixels().map(|p| f32::from(p.0[3])).sum::<f32>() / (TILE_PX * TILE_PX) as f32;
             assert!(mean > 0.0 && mean < 200.0, "{style:?}: {mean}");
             means.push(mean);
         }
         // Speckle is mostly clean; fine grain is busiest.
         assert!(means[3] < means[0], "{means:?}");
         let a = tile_pixels(&key(GrainStyle::Fine, 1.0, 1.0));
-        let b = tile_pixels(&TileKey { seed: 7, ..key(GrainStyle::Fine, 1.0, 1.0) });
+        let b = tile_pixels(&TileKey {
+            seed: 7,
+            ..key(GrainStyle::Fine, 1.0, 1.0)
+        });
         assert_ne!(a, b, "the seed changes the field");
     }
 
@@ -482,8 +644,14 @@ mod tests {
 
     #[test]
     fn contrast_spreads_the_specks() {
-        let soft = tile_pixels(&TileKey { contrast_q: (0.5 * CONTRAST_STEPS) as u16, ..key(GrainStyle::Fine, 1.0, 1.0) });
-        let hard = tile_pixels(&TileKey { contrast_q: (1.5 * CONTRAST_STEPS) as u16, ..key(GrainStyle::Fine, 1.0, 1.0) });
+        let soft = tile_pixels(&TileKey {
+            contrast_q: (0.5 * CONTRAST_STEPS) as u16,
+            ..key(GrainStyle::Fine, 1.0, 1.0)
+        });
+        let hard = tile_pixels(&TileKey {
+            contrast_q: (1.5 * CONTRAST_STEPS) as u16,
+            ..key(GrainStyle::Fine, 1.0, 1.0)
+        });
         let mean = |i: &image::RgbaImage| i.pixels().map(|p| f32::from(p.0[3])).sum::<f32>();
         assert!(mean(&hard) > mean(&soft));
     }

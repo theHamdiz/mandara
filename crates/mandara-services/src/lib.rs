@@ -20,7 +20,6 @@ pub mod audio;
 pub mod authenticator;
 pub mod backlight;
 pub mod backups;
-mod file_claim;
 pub mod bluetooth;
 pub mod boot;
 pub mod breaks;
@@ -43,8 +42,9 @@ pub mod desktop_notify;
 pub mod drives;
 pub mod editor;
 pub mod feeds;
-pub mod font_sync;
 pub mod file_chooser;
+mod file_claim;
+pub mod font_sync;
 #[cfg(any(test, target_os = "freebsd"))]
 pub mod freebsd;
 pub mod gamma;
@@ -72,30 +72,29 @@ pub mod network;
 pub mod night_light;
 pub mod nm_admin;
 pub mod notifications;
-mod private_fs;
 pub mod notify_policy;
 pub mod ocr;
 pub mod offline;
 pub mod outputs;
-pub mod plugin_net;
-pub mod plugin_files;
-pub mod steam_libraries;
 pub mod phone_connect;
 pub mod plasma_lock;
+pub mod plugin_files;
+pub mod plugin_net;
 pub mod polkit;
 pub mod ports;
 pub mod power;
 pub mod prayer;
 pub mod presentation;
 pub mod privacy;
+mod private_fs;
 pub mod processes;
 pub mod progress;
 pub mod quran;
 pub mod radio;
 pub mod reaper;
-pub mod renderer_worker;
 pub mod recording;
 pub mod reddit;
+pub mod renderer_worker;
 pub mod runtime;
 pub mod screencopy;
 pub mod screenshot;
@@ -109,6 +108,8 @@ pub mod sounds;
 pub mod soundscapes;
 pub mod spectrum;
 pub mod stash_fetch;
+pub mod steam_libraries;
+pub mod studio_feed;
 pub mod system_events;
 pub mod system_fonts;
 pub mod systemd;
@@ -132,11 +133,16 @@ pub mod world_clock;
 pub use actor::ServiceHandle;
 pub use audio::{AudioCommand, AudioService, AudioState, spawn_audio_service};
 pub use bluetooth::{BluetoothCommand, BluetoothService, BluetoothState, spawn_bluetooth_service};
-pub use clipboard::{ClipEntry, ClipboardCommand, ClipboardService, ClipboardState, spawn_clipboard_service,
+pub use clipboard::{
+    ClipEntry, ClipboardCommand, ClipboardService, ClipboardState, spawn_clipboard_service,
 };
 pub use mpris::{MediaCommand, MediaService, MediaState, PlaybackStatus, spawn_media_service};
 pub use network::{NetworkCommand, NetworkService, NetworkState, spawn_network_service};
-pub use notifications::{Notification, NotificationCommand, NotificationService, NotificationsState, Urgency, spawn_notification_service,
+pub use notifications::{
+    Notification, NotificationCommand, NotificationService, NotificationsState, Urgency,
+    spawn_notification_service,
 };
 pub use session::SessionAction;
-pub use weather::{Condition, WeatherCommand, WeatherQuery, WeatherService, WeatherState, spawn_weather_service};
+pub use weather::{
+    Condition, WeatherCommand, WeatherQuery, WeatherService, WeatherState, spawn_weather_service,
+};

@@ -35,6 +35,7 @@ mod about_links;
 mod about_page;
 mod admin_run;
 mod bars_page;
+mod contributors;
 mod ddc_writes;
 mod designer;
 mod feeds_editor;
@@ -49,6 +50,7 @@ mod plugin_updates;
 mod popover;
 mod sidebar_tabs_page;
 mod time_card;
+mod universe_page;
 mod updates_card;
 mod users_page;
 mod whats_new;
@@ -200,6 +202,10 @@ pub struct StudioView {
     /// About → Mandara updates, and marketplace plugin updates.
     updates: updates_card::Updates,
     about_links: about_links::Links,
+    /// About → Contributors, loaded when the page is shown.
+    contributors: contributors::Board,
+    /// Studio → GPUI Universe catalog.
+    universe: universe_page::Universe,
     credentials: plugin_credentials::Editor,
     /// Plugins → Feeds → settings: the subscription manager.
     feeds: feeds_editor::Editor,
@@ -358,6 +364,8 @@ impl StudioView {
             depth_model: Default::default(),
             updates: Default::default(),
             about_links: Default::default(),
+            contributors: Default::default(),
+            universe: Default::default(),
             lock_designs: None,
             credentials: Default::default(),
             feeds: Default::default(),
@@ -448,6 +456,20 @@ impl StudioView {
             if self.section == Section::About {
                 self.about_links = Default::default();
                 self.updates.changelog = None;
+                self.contributors.started = false;
+                self.contributors.loading = false;
+                self.contributors.generation = self.contributors.generation.wrapping_add(1);
+                self.contributors.people.clear();
+                self.contributors.error = None;
+            }
+            if self.section == crate::registry::Section::GpuiUniverse {
+                self.universe.started = false;
+                self.universe.loading = false;
+                self.universe.generation = self.universe.generation.wrapping_add(1);
+                self.universe.projects.clear();
+                self.universe.error = None;
+                self.universe.query.clear();
+                self.universe.search = None;
             }
             // The recorder's device and display lists are read afresh.
             self.recorder_row.new_visit();
@@ -470,7 +492,11 @@ impl StudioView {
                         wallgen_page::release(cx);
                         wallpaper_page::release(cx);
                     }
-                    Section::About => mandara_ui::plugin_art::release_brand(cx),
+                    Section::About => {
+                        mandara_ui::plugin_art::release_brand(cx);
+                        contributors::release(cx);
+                    }
+                    Section::GpuiUniverse => universe_page::release(cx),
                     Section::Desktop => desktop_page::release(cx),
                     _ => {}
                 }
@@ -2725,6 +2751,22 @@ impl Render for StudioView {
             keybind_conflicts::release(cx);
             self.updates.changelog = None;
             self.lock_designs = None;
+            if self.contributors.started || !self.contributors.people.is_empty() {
+                self.contributors.started = false;
+                self.contributors.loading = false;
+                self.contributors.generation = self.contributors.generation.wrapping_add(1);
+                self.contributors.people.clear();
+                self.contributors.error = None;
+                cx.defer(contributors::release);
+            }
+            if self.universe.started || !self.universe.projects.is_empty() {
+                self.universe.started = false;
+                self.universe.loading = false;
+                self.universe.generation = self.universe.generation.wrapping_add(1);
+                self.universe.projects.clear();
+                self.universe.error = None;
+                cx.defer(universe_page::release);
+            }
         }
         let fonts = mandara_ui::fonts::fonts(cx);
         // Grain behind the pages and on the cards (`[grain.studio]`, `[grain.cards]`).
@@ -2794,6 +2836,7 @@ impl Render for StudioView {
                 Section::Themes => self.themes_page(&cfg, &p, window, cx),
                 Section::Templates => self.app_templates(&cfg, &p, window, cx),
                 Section::Plugins => self.store_page(&cfg, &p, window, cx),
+                Section::GpuiUniverse => self.universe_page(&p, cx),
                 Section::About => self.about(&cfg, &p, window, cx),
                 Section::Performance => {
                     let base = self.performance(&p, window, cx);

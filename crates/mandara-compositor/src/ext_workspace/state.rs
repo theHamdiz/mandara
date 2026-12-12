@@ -336,6 +336,7 @@ impl State {
             fullscreen: w.fullscreen,
             minimized: w.minimized,
             geometry: w.geometry,
+            ..Default::default()
         }
     }
 

@@ -82,21 +82,39 @@ pub struct Store {
 
 impl Default for Store {
     fn default() -> Self {
-        Self { backups: backups_root(), unsupported: state::unsupported_path() }
+        Self {
+            backups: backups_root(),
+            unsupported: state::unsupported_path(),
+        }
     }
 }
 
 /// Applies `fix` to diagnostic `id` of `report`, re-checks with `env`, and
 /// rolls back when the config got worse. `regenerate` rewrites Mandara's
 /// drop-in (the caller knows the shell's config).
-pub fn apply(report: &Report, id: &str, fix: Fix, env: &CheckEnv, regenerate: &dyn Fn() -> Result<()>) -> Result<Outcome> {
+pub fn apply(
+    report: &Report,
+    id: &str,
+    fix: Fix,
+    env: &CheckEnv,
+    regenerate: &dyn Fn() -> Result<()>,
+) -> Result<Outcome> {
     apply_in(report, id, fix, env, regenerate, &Store::default())
 }
 
 /// [`apply`] with its own backup folder and list.
-pub fn apply_in(report: &Report, id: &str, fix: Fix, env: &CheckEnv, regenerate: &dyn Fn() -> Result<()>, store: &Store) -> Result<Outcome> {
+pub fn apply_in(
+    report: &Report,
+    id: &str,
+    fix: Fix,
+    env: &CheckEnv,
+    regenerate: &dyn Fn() -> Result<()>,
+    store: &Store,
+) -> Result<Outcome> {
     let backups = store.backups.as_path();
-    let Some(d) = report.find(id) else { bail!("no problem {id} in the last check; check again") };
+    let Some(d) = report.find(id) else {
+        bail!("no problem {id} in the last check; check again")
+    };
     let target = report.target;
     match fix {
         Fix::Comment | Fix::Remove => {
@@ -104,17 +122,36 @@ pub fn apply_in(report: &Report, id: &str, fix: Fix, env: &CheckEnv, regenerate:
                 bail!("{id} is in Mandara's generated file; regenerate it instead");
             }
             if d.read_only || target == Target::River {
-                bail!("Mandara never edits {}: change it yourself", d.file.as_deref().map_or_else(|| target.name().to_string(), |f| f.display().to_string()));
+                bail!(
+                    "Mandara never edits {}: change it yourself",
+                    d.file
+                        .as_deref()
+                        .map_or_else(|| target.name().to_string(), |f| f.display().to_string())
+                );
             }
-            let (Some(file), Some(line), Some(text)) = (d.file.clone(), d.line, d.text.clone()) else { bail!("{id} has no line to change") };
+            let (Some(file), Some(line), Some(text)) = (d.file.clone(), d.line, d.text.clone())
+            else {
+                bail!("{id} has no line to change")
+            };
             if is_generated(&file) || !report.files.contains(&file) {
-                bail!("{} is not one of your {} config files", file.display(), target.name());
+                bail!(
+                    "{} is not one of your {} config files",
+                    file.display(),
+                    target.name()
+                );
             }
-            let original = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
+            let original = std::fs::read_to_string(&file)
+                .with_context(|| format!("reading {}", file.display()))?;
             let lines: Vec<&str> = original.lines().collect();
-            let idx = line.checked_sub(1).filter(|i| *i < lines.len()).context("that line is no longer in the file; check again")?;
+            let idx = line
+                .checked_sub(1)
+                .filter(|i| *i < lines.len())
+                .context("that line is no longer in the file; check again")?;
             if lines[idx].trim() != text {
-                bail!("{}:{line} changed since the check; check again", file.display());
+                bail!(
+                    "{}:{line} changed since the check; check again",
+                    file.display()
+                );
             }
             let (start, end) = node_range(target, &file, &lines, idx);
             let mut out: Vec<String> = Vec::with_capacity(lines.len());
@@ -122,7 +159,11 @@ pub fn apply_in(report: &Report, id: &str, fix: Fix, env: &CheckEnv, regenerate:
                 if (start..=end).contains(&i) {
                     if fix == Fix::Comment {
                         let indent: String = l.chars().take_while(|c| c.is_whitespace()).collect();
-                        out.push(format!("{indent}{} {MARKER} {}", comment_prefix(target, &file), l.trim_start()));
+                        out.push(format!(
+                            "{indent}{} {MARKER} {}",
+                            comment_prefix(target, &file),
+                            l.trim_start()
+                        ));
                     }
                 } else {
                     out.push((*l).to_string());
@@ -142,7 +183,10 @@ pub fn apply_in(report: &Report, id: &str, fix: Fix, env: &CheckEnv, regenerate:
             }
             let generated = d.file.clone().unwrap_or_else(|| target.generated_file());
             let learned = match (&d.key, &report.version) {
-                (Some(key), Some(version)) if d.kind == super::DiagKind::UnsupportedByVersion => state::add_unsupported(&store.unsupported, target, version, key).then(|| (version.clone(), key.clone())),
+                (Some(key), Some(version)) if d.kind == super::DiagKind::UnsupportedByVersion => {
+                    state::add_unsupported(&store.unsupported, target, version, key)
+                        .then(|| (version.clone(), key.clone()))
+                }
                 _ => None,
             };
             let backup = backup_files(target, &[generated], backups)?;
@@ -175,8 +219,20 @@ fn settle(before: &Report, id: &str, fix: Fix, env: &CheckEnv, backup: PathBuf) 
         restore(&backup).with_context(|| format!("the change made the config worse and putting the old files back failed; they are in {}", backup.display()))?;
         after = check_with(before.target, &before.root, env);
     }
-    let resolved = !worse && d.is_some_and(|d| !after.diagnostics.iter().any(|x| x.message == d.message && x.file == d.file && x.kind == d.kind));
-    Ok(Outcome { fix, backup: Some(backup), rolled_back: worse, resolved, after })
+    let resolved = !worse
+        && d.is_some_and(|d| {
+            !after
+                .diagnostics
+                .iter()
+                .any(|x| x.message == d.message && x.file == d.file && x.kind == d.kind)
+        });
+    Ok(Outcome {
+        fix,
+        backup: Some(backup),
+        rolled_back: worse,
+        resolved,
+        after,
+    })
 }
 
 pub use super::comparison::is_worse;
@@ -215,7 +271,9 @@ pub fn node_range(target: Target, file: &Path, lines: &[&str], idx: usize) -> (u
         }
         // A block (`input * { … }`, `bar { … }`) through its closing brace.
         Target::Niri | Target::Sway => balanced(target, lines, idx, &['{'], &['}']),
-        Target::Hyprland if file.extension().is_some_and(|e| e == "lua") => balanced(target, lines, idx, &['(', '{', '['], &[')', '}', ']']),
+        Target::Hyprland if file.extension().is_some_and(|e| e == "lua") => {
+            balanced(target, lines, idx, &['(', '{', '['], &[')', '}', ']'])
+        }
         Target::Hyprland => {
             let mut end = idx;
             while end < last && lines[end].trim_end().ends_with('\\') {
@@ -224,13 +282,25 @@ pub fn node_range(target: Target, file: &Path, lines: &[&str], idx: usize) -> (u
             let (_, block_end) = balanced(target, lines, idx, &['{'], &['}']);
             (idx, end.max(block_end))
         }
-        Target::Mango | Target::River | Target::KWin | Target::Aqueous | Target::Labwc | Target::Cosmic => (idx, idx),
+        Target::Mango
+        | Target::River
+        | Target::KWin
+        | Target::Aqueous
+        | Target::Labwc
+        | Target::Cosmic
+        | Target::Drift => (idx, idx),
     }
 }
 
 /// From `idx` until the brackets it opens are closed again (strings and
 /// comments skipped); just `idx` when it opens none.
-fn balanced(target: Target, lines: &[&str], idx: usize, open: &[char], close: &[char]) -> (usize, usize) {
+fn balanced(
+    target: Target,
+    lines: &[&str],
+    idx: usize,
+    open: &[char],
+    close: &[char],
+) -> (usize, usize) {
     let mut depth = 0i32;
     for (i, l) in lines.iter().enumerate().skip(idx) {
         if i > idx && is_comment_line(target, l) {
@@ -290,14 +360,27 @@ pub fn backups_root() -> PathBuf {
 /// `manifest.txt`: backup name, tab, original path; `-` for a file that
 /// didn't exist yet).
 pub fn backup_files(target: Target, files: &[PathBuf], root: &Path) -> Result<PathBuf> {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let dir = root.join(format!("{}-{:09}-{}", now.as_secs(), now.subsec_nanos(), target.name().to_lowercase()));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let dir = root.join(format!(
+        "{}-{:09}-{}",
+        now.as_secs(),
+        now.subsec_nanos(),
+        target.name().to_lowercase()
+    ));
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let mut manifest = String::new();
     for (n, file) in files.iter().enumerate() {
         if file.is_file() {
-            let name = format!("{n}-{}", file.file_name().and_then(|f| f.to_str()).unwrap_or("config"));
-            std::fs::copy(file, dir.join(&name)).with_context(|| format!("backing up {}", file.display()))?;
+            let name = format!(
+                "{n}-{}",
+                file.file_name()
+                    .and_then(|f| f.to_str())
+                    .unwrap_or("config")
+            );
+            std::fs::copy(file, dir.join(&name))
+                .with_context(|| format!("backing up {}", file.display()))?;
             manifest.push_str(&format!("{name}\t{}\n", file.display()));
         } else {
             manifest.push_str(&format!("{ABSENT}\t{}\n", file.display()));
@@ -315,7 +398,14 @@ const MAX_BACKUPS: usize = 20;
 /// their timestamp, so name order is age order; only folders with a
 /// manifest are Mandara's).
 fn prune_backups(root: &Path, keep: usize) {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(root).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.join("manifest.txt").is_file()).collect()).unwrap_or_default();
+    let mut found: Vec<PathBuf> = std::fs::read_dir(root)
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.join("manifest.txt").is_file())
+                .collect()
+        })
+        .unwrap_or_default();
     found.sort();
     let excess = found.len().saturating_sub(keep);
     for old in &found[..excess] {
@@ -328,14 +418,18 @@ fn prune_backups(root: &Path, keep: usize) {
 /// Puts a backup back: every file as it was (a file that didn't exist is
 /// removed again).
 pub fn restore(backup: &Path) -> Result<Vec<PathBuf>> {
-    let manifest = std::fs::read_to_string(backup.join("manifest.txt")).with_context(|| format!("{} is not a Mandara backup", backup.display()))?;
+    let manifest = std::fs::read_to_string(backup.join("manifest.txt"))
+        .with_context(|| format!("{} is not a Mandara backup", backup.display()))?;
     let mut restored = Vec::new();
     for line in manifest.lines() {
-        let Some((name, original)) = line.split_once('\t') else { continue };
+        let Some((name, original)) = line.split_once('\t') else {
+            continue;
+        };
         let original = PathBuf::from(original);
         if name == ABSENT {
             if original.is_file() {
-                std::fs::remove_file(&original).with_context(|| format!("removing {}", original.display()))?;
+                std::fs::remove_file(&original)
+                    .with_context(|| format!("removing {}", original.display()))?;
             }
         } else {
             let bytes = std::fs::read(backup.join(name))?;
@@ -348,7 +442,14 @@ pub fn restore(backup: &Path) -> Result<Vec<PathBuf>> {
 
 /// Doctor backups, newest first.
 pub fn backups() -> Vec<PathBuf> {
-    let mut list: Vec<PathBuf> = std::fs::read_dir(backups_root()).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.join("manifest.txt").exists()).collect()).unwrap_or_default();
+    let mut list: Vec<PathBuf> = std::fs::read_dir(backups_root())
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.join("manifest.txt").exists())
+                .collect()
+        })
+        .unwrap_or_default();
     list.sort();
     list.reverse();
     list
@@ -377,15 +478,35 @@ pub struct Guarded {
 /// is still worse than `before`, the previous drop-in is put back (it is
 /// kept in memory: drop-ins are rewritten often, so no backup folders).
 /// Without a working checker (`before` didn't run) it only writes.
-pub fn guarded_write(before: &Report, env: &CheckEnv, write: &dyn Fn() -> Result<()>) -> Result<Guarded> {
-    guarded_write_in(before, env, write, &before.target.generated_file(), &Store::default())
+pub fn guarded_write(
+    before: &Report,
+    env: &CheckEnv,
+    write: &dyn Fn() -> Result<()>,
+) -> Result<Guarded> {
+    guarded_write_in(
+        before,
+        env,
+        write,
+        &before.target.generated_file(),
+        &Store::default(),
+    )
 }
 
 /// [`guarded_write`] of the drop-in at `generated`, with its own store.
-pub fn guarded_write_in(before: &Report, env: &CheckEnv, write: &dyn Fn() -> Result<()>, generated: &Path, store: &Store) -> Result<Guarded> {
+pub fn guarded_write_in(
+    before: &Report,
+    env: &CheckEnv,
+    write: &dyn Fn() -> Result<()>,
+    generated: &Path,
+    store: &Store,
+) -> Result<Guarded> {
     if before.status != CheckerStatus::Ran {
         write()?;
-        return Ok(Guarded { after: before.clone(), left_out: Vec::new(), rolled_back: false });
+        return Ok(Guarded {
+            after: before.clone(),
+            left_out: Vec::new(),
+            rolled_back: false,
+        });
     }
     let target = before.target;
     let lock = mandara_theme::templates::WriteLock::new(generated)?;
@@ -394,16 +515,30 @@ pub fn guarded_write_in(before: &Report, env: &CheckEnv, write: &dyn Fn() -> Res
     let previous = match std::fs::read(generated) {
         Ok(bytes) => Some(bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error).with_context(|| format!("reading {}", generated.display())),
+        Err(error) => {
+            return Err(error).with_context(|| format!("reading {}", generated.display()));
+        }
     };
     write()?;
     let mut written = mandara_theme::templates::FileStamp::at(lock.target())?;
     let mut after = check_with(target, &before.root, env);
     let mut left_out = Vec::new();
     for _ in 0..MAX_HEAL_ROUNDS {
-        let rejected: Vec<String> = after.diagnostics.iter().filter(|d| d.owner == Owner::Mandara && d.kind == super::DiagKind::UnsupportedByVersion).filter_map(|d| d.key.clone()).collect();
-        let Some(version) = after.version.clone() else { break };
-        let learned: Vec<String> = rejected.into_iter().filter(|k| state::add_unsupported(&store.unsupported, target, &version, k)).collect();
+        let rejected: Vec<String> = after
+            .diagnostics
+            .iter()
+            .filter(|d| {
+                d.owner == Owner::Mandara && d.kind == super::DiagKind::UnsupportedByVersion
+            })
+            .filter_map(|d| d.key.clone())
+            .collect();
+        let Some(version) = after.version.clone() else {
+            break;
+        };
+        let learned: Vec<String> = rejected
+            .into_iter()
+            .filter(|k| state::add_unsupported(&store.unsupported, target, &version, k))
+            .collect();
         if learned.is_empty() {
             break;
         }
@@ -418,9 +553,14 @@ pub fn guarded_write_in(before: &Report, env: &CheckEnv, write: &dyn Fn() -> Res
         lock.check_stamp(written)?;
         match &previous {
             Some(bytes) => crate::store::write_atomic(generated, bytes)?,
-            None => std::fs::remove_file(generated).with_context(|| format!("removing {}", generated.display()))?,
+            None => std::fs::remove_file(generated)
+                .with_context(|| format!("removing {}", generated.display()))?,
         }
         after = check_with(target, &before.root, env);
     }
-    Ok(Guarded { after, left_out, rolled_back })
+    Ok(Guarded {
+        after,
+        left_out,
+        rolled_back,
+    })
 }

@@ -37,31 +37,135 @@ pub struct Compositor {
 pub const SUPPORTED: &[Compositor] = &[
     // Plasma is an existing desktop session, not an extra standalone
     // compositor package the installer offers to add to another desktop.
-    Compositor { id: "kwin", aliases: &["kde", "plasma"], label: "KWin (Plasma)", programs: &["kwin_wayland"], packages: &[] },
-    Compositor { id: "mango", aliases: &["mangowm"], label: "MangoWM", programs: &["mango"], packages: &[(Family::Arch, "mangowm"), (Family::Alpine, "mangowm")] },
-    Compositor { id: "niri", aliases: &[], label: "Niri", programs: &["niri"], packages: &[(Family::Arch, "niri"), (Family::Fedora, "niri"), (Family::Suse, "niri"), (Family::Void, "niri"), (Family::Alpine, "niri"), (Family::FreeBSD, "niri")] },
-    Compositor { id: "hyprland", aliases: &["hypr"], label: "Hyprland", programs: &["Hyprland", "hyprland"], packages: &[(Family::Arch, "hyprland"), (Family::Debian, "hyprland"), (Family::Suse, "hyprland"), (Family::Alpine, "hyprland"), (Family::FreeBSD, "hyprland")] },
-    Compositor { id: "sway", aliases: &[], label: "Sway", programs: &["sway"], packages: &[(Family::Arch, "sway"), (Family::Debian, "sway"), (Family::Fedora, "sway"), (Family::Suse, "sway"), (Family::Void, "sway"), (Family::Alpine, "sway"), (Family::FreeBSD, "sway")] },
+    Compositor {
+        id: "kwin",
+        aliases: &["kde", "plasma"],
+        label: "KWin (Plasma)",
+        programs: &["kwin_wayland"],
+        packages: &[],
+    },
+    Compositor {
+        id: "mango",
+        aliases: &["mangowm"],
+        label: "MangoWM",
+        programs: &["mango"],
+        packages: &[(Family::Arch, "mangowm"), (Family::Alpine, "mangowm")],
+    },
+    Compositor {
+        id: "niri",
+        aliases: &[],
+        label: "Niri",
+        programs: &["niri"],
+        packages: &[
+            (Family::Arch, "niri"),
+            (Family::Fedora, "niri"),
+            (Family::Suse, "niri"),
+            (Family::Void, "niri"),
+            (Family::Alpine, "niri"),
+            (Family::FreeBSD, "niri"),
+        ],
+    },
+    Compositor {
+        id: "hyprland",
+        aliases: &["hypr"],
+        label: "Hyprland",
+        programs: &["Hyprland", "hyprland"],
+        packages: &[
+            (Family::Arch, "hyprland"),
+            (Family::Debian, "hyprland"),
+            (Family::Suse, "hyprland"),
+            (Family::Alpine, "hyprland"),
+            (Family::FreeBSD, "hyprland"),
+        ],
+    },
+    Compositor {
+        id: "sway",
+        aliases: &[],
+        label: "Sway",
+        programs: &["sway"],
+        packages: &[
+            (Family::Arch, "sway"),
+            (Family::Debian, "sway"),
+            (Family::Fedora, "sway"),
+            (Family::Suse, "sway"),
+            (Family::Void, "sway"),
+            (Family::Alpine, "sway"),
+            (Family::FreeBSD, "sway"),
+        ],
+    },
     // River's classic line (0.3): Arch packages it as `river-classic`;
     // elsewhere `river` may be 0.4+, which Mandara can't drive.
-    Compositor { id: "river", aliases: &[], label: "River Classic", programs: &["river"], packages: &[(Family::Arch, "river-classic"), (Family::FreeBSD, "river-classic")] },
+    Compositor {
+        id: "river",
+        aliases: &[],
+        label: "River Classic",
+        programs: &["river"],
+        packages: &[
+            (Family::Arch, "river-classic"),
+            (Family::FreeBSD, "river-classic"),
+        ],
+    },
     // Not packaged by any distribution yet: supported once installed.
-    Compositor { id: "umbriel", aliases: &[], label: "Umbriel", programs: &["umbriel"], packages: &[] },
+    Compositor {
+        id: "umbriel",
+        aliases: &[],
+        label: "Umbriel",
+        programs: &["umbriel"],
+        packages: &[],
+    },
     // Only in its own packages (the AUR, a local Fedora build): supported
     // once installed. Mandara writes nothing into its configuration.
-    Compositor { id: "aqueous", aliases: &[], label: "Aqueous", programs: &["aqueous"], packages: &[] },
+    Compositor {
+        id: "aqueous",
+        aliases: &[],
+        label: "Aqueous",
+        programs: &["aqueous"],
+        packages: &[],
+    },
     // Workspaces need labwc 0.8.3 or later (ext-workspace); Debian 13 has
     // 0.8.3. Mandara writes nothing into its configuration.
-    Compositor { id: "labwc", aliases: &[], label: "labwc", programs: &["labwc"], packages: &[(Family::Arch, "labwc"), (Family::Debian, "labwc"), (Family::Fedora, "labwc"), (Family::Suse, "labwc"), (Family::Void, "labwc"), (Family::Alpine, "labwc"), (Family::FreeBSD, "labwc")] },
+    Compositor {
+        id: "labwc",
+        aliases: &[],
+        label: "labwc",
+        programs: &["labwc"],
+        packages: &[
+            (Family::Arch, "labwc"),
+            (Family::Debian, "labwc"),
+            (Family::Fedora, "labwc"),
+            (Family::Suse, "labwc"),
+            (Family::Void, "labwc"),
+            (Family::Alpine, "labwc"),
+            (Family::FreeBSD, "labwc"),
+        ],
+    },
     // COSMIC is a desktop session, like Plasma: supported where it is
     // installed, never added as a lone compositor.
-    Compositor { id: "cosmic", aliases: &["cosmic-comp"], label: "COSMIC", programs: &["cosmic-comp"], packages: &[] },
+    Compositor {
+        id: "cosmic",
+        aliases: &["cosmic-comp"],
+        label: "COSMIC",
+        programs: &["cosmic-comp"],
+        packages: &[],
+    },
+    // DriftWM is installed by its own packages. Mandara writes nothing into
+    // its configuration.
+    Compositor {
+        id: "driftwm",
+        aliases: &["drift"],
+        label: "DriftWM",
+        programs: &["driftwm"],
+        packages: &[],
+    },
 ];
 
 impl Compositor {
     /// Its package on `family`, when an official repository carries it.
     pub fn package(&self, family: Family) -> Option<&'static str> {
-        self.packages.iter().find(|(f, _)| *f == family).map(|(_, p)| *p)
+        self.packages
+            .iter()
+            .find(|(f, _)| *f == family)
+            .map(|(_, p)| *p)
     }
 
     /// Whether one of its programs is installed.
@@ -73,7 +177,9 @@ impl Compositor {
 /// The compositor `--compositor` names (its id or an alias).
 pub fn by_name(name: &str) -> Option<&'static Compositor> {
     let name = name.to_ascii_lowercase();
-    SUPPORTED.iter().find(|c| c.id == name || c.aliases.contains(&name.as_str()))
+    SUPPORTED
+        .iter()
+        .find(|c| c.id == name || c.aliases.contains(&name.as_str()))
 }
 
 /// Whether any supported compositor is installed.
@@ -92,7 +198,13 @@ mod tests {
         }
         for c in SUPPORTED {
             assert!(crate::args::COMPOSITORS.contains(&c.id), "{}", c.id);
-            assert!(c.aliases.iter().all(|a| crate::args::COMPOSITORS.contains(a)), "{}", c.id);
+            assert!(
+                c.aliases
+                    .iter()
+                    .all(|a| crate::args::COMPOSITORS.contains(a)),
+                "{}",
+                c.id
+            );
         }
         assert_eq!(by_name("HYPR").map(|c| c.id), Some("hyprland"));
         assert!(by_name("weston").is_none());
@@ -100,16 +212,75 @@ mod tests {
 
     #[test]
     fn package_map() {
-        let names = |family| SUPPORTED.iter().filter_map(|c| c.package(family).map(|p| (c.id, p))).collect::<Vec<_>>();
-        assert_eq!(names(Family::Arch), [("mango", "mangowm"), ("niri", "niri"), ("hyprland", "hyprland"), ("sway", "sway"), ("river", "river-classic"), ("labwc", "labwc")]);
-        assert_eq!(names(Family::Alpine), [("mango", "mangowm"), ("niri", "niri"), ("hyprland", "hyprland"), ("sway", "sway"), ("labwc", "labwc")]);
-        assert_eq!(names(Family::Debian), [("hyprland", "hyprland"), ("sway", "sway"), ("labwc", "labwc")]);
-        assert_eq!(names(Family::Fedora), [("niri", "niri"), ("sway", "sway"), ("labwc", "labwc")]);
-        assert_eq!(names(Family::Suse), [("niri", "niri"), ("hyprland", "hyprland"), ("sway", "sway"), ("labwc", "labwc")]);
-        assert_eq!(names(Family::Void), [("niri", "niri"), ("sway", "sway"), ("labwc", "labwc")]);
-        assert_eq!(names(Family::FreeBSD), [("niri", "niri"), ("hyprland", "hyprland"), ("sway", "sway"), ("river", "river-classic"), ("labwc", "labwc")]);
+        let names = |family| {
+            SUPPORTED
+                .iter()
+                .filter_map(|c| c.package(family).map(|p| (c.id, p)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(Family::Arch),
+            [
+                ("mango", "mangowm"),
+                ("niri", "niri"),
+                ("hyprland", "hyprland"),
+                ("sway", "sway"),
+                ("river", "river-classic"),
+                ("labwc", "labwc")
+            ]
+        );
+        assert_eq!(
+            names(Family::Alpine),
+            [
+                ("mango", "mangowm"),
+                ("niri", "niri"),
+                ("hyprland", "hyprland"),
+                ("sway", "sway"),
+                ("labwc", "labwc")
+            ]
+        );
+        assert_eq!(
+            names(Family::Debian),
+            [
+                ("hyprland", "hyprland"),
+                ("sway", "sway"),
+                ("labwc", "labwc")
+            ]
+        );
+        assert_eq!(
+            names(Family::Fedora),
+            [("niri", "niri"), ("sway", "sway"), ("labwc", "labwc")]
+        );
+        assert_eq!(
+            names(Family::Suse),
+            [
+                ("niri", "niri"),
+                ("hyprland", "hyprland"),
+                ("sway", "sway"),
+                ("labwc", "labwc")
+            ]
+        );
+        assert_eq!(
+            names(Family::Void),
+            [("niri", "niri"), ("sway", "sway"), ("labwc", "labwc")]
+        );
+        assert_eq!(
+            names(Family::FreeBSD),
+            [
+                ("niri", "niri"),
+                ("hyprland", "hyprland"),
+                ("sway", "sway"),
+                ("river", "river-classic"),
+                ("labwc", "labwc")
+            ]
+        );
         // Overlays and hand-built systems: nothing offered.
-        for f in [Family::Gentoo, Family::Solus, Family::NixOS, Family::Unknown] {
+        for f in [
+            Family::Gentoo,
+            Family::Solus,
+            Family::NixOS,
+            Family::Unknown,
+        ] {
             assert!(names(f).is_empty(), "{f}");
         }
     }
@@ -123,10 +294,19 @@ mod tests {
         assert!(any_installed(|p| p == "aqueous"));
         assert!(any_installed(|p| p == "labwc"));
         assert!(any_installed(|p| p == "cosmic-comp"));
-        assert_eq!(by_name("labwc").unwrap().package(Family::Debian), Some("labwc"));
+        assert_eq!(
+            by_name("labwc").unwrap().package(Family::Debian),
+            Some("labwc")
+        );
         assert_eq!(by_name("cosmic-comp").unwrap().id, "cosmic");
-        assert!(by_name("COSMIC").unwrap().package(Family::Arch).is_none(), "a desktop session, not a lone compositor");
-        assert!(by_name("Aqueous").unwrap().package(Family::Arch).is_none(), "not in an official repository");
+        assert!(
+            by_name("COSMIC").unwrap().package(Family::Arch).is_none(),
+            "a desktop session, not a lone compositor"
+        );
+        assert!(
+            by_name("Aqueous").unwrap().package(Family::Arch).is_none(),
+            "not in an official repository"
+        );
         assert_eq!(by_name("plasma").unwrap().id, "kwin");
         assert!(by_name("hyprland").unwrap().installed(|p| p == "hyprland"));
         assert!(!by_name("niri").unwrap().installed(|p| p == "mango"));

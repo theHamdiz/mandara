@@ -529,7 +529,12 @@ pub struct DockApplications {
 
 impl Default for DockApplications {
     fn default() -> Self {
-        Self { enabled: true, view: AppsView::Grid, order: AppsOrder::Name, icon_size: defaults::DOCK_APPS_ICON_PX }
+        Self {
+            enabled: true,
+            view: AppsView::Grid,
+            order: AppsOrder::Name,
+            icon_size: defaults::DOCK_APPS_ICON_PX,
+        }
     }
 }
 
@@ -546,13 +551,21 @@ pub struct DockStack {
 
 impl Default for DockStack {
     fn default() -> Self {
-        Self { path: defaults::DOCK_DOWNLOADS.into(), view: StackView::default(), sort: StackSort::default(), display: StackDisplay::default() }
+        Self {
+            path: defaults::DOCK_DOWNLOADS.into(),
+            view: StackView::default(),
+            sort: StackSort::default(),
+            display: StackDisplay::default(),
+        }
     }
 }
 
 impl DockStack {
     pub fn folder(path: &str) -> Self {
-        Self { path: path.trim().to_string(), ..Self::default() }
+        Self {
+            path: path.trim().to_string(),
+            ..Self::default()
+        }
     }
 
     /// The folder with `~` expanded against `home`.
@@ -685,6 +698,7 @@ pub struct DockConfig {
     /// highlight (0–1).
     pub refraction: f32,
     /// Grain over the glass (`[dock.grain]`; off by default).
+    #[serde(default = "crate::grain::absent")]
     pub grain: crate::grain::Grain,
     /// What `separator` draws.
     pub separator_style: SeparatorStyle,
@@ -712,7 +726,16 @@ impl Default for DockConfig {
             displays: DockDisplays::All,
             monitors: Vec::new(),
             isolate_displays: false,
-            pinned: [LAUNCHER_PIN, "org.gnome.Nautilus", "firefox", "com.mitchellh.ghostty", "dev.zed.Zed"].iter().map(|s| s.to_string()).collect(),
+            pinned: [
+                LAUNCHER_PIN,
+                "org.gnome.Nautilus",
+                "firefox",
+                "com.mitchellh.ghostty",
+                "dev.zed.Zed",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
             show_running: true,
             show_recent: true,
             recent_count: defaults::DOCK_RECENT_COUNT,
@@ -756,7 +779,7 @@ impl Default for DockConfig {
             material: DockMaterial::Classic,
             gloss: defaults::DOCK_GLOSS,
             refraction: defaults::DOCK_REFRACTION,
-            grain: crate::grain::Grain::default(),
+            grain: crate::grain::Grain::dock_default(),
             separator_style: SeparatorStyle::Line,
             icon_size: defaults::DOCK_ICON_PX,
             spacing: defaults::DOCK_SPACING_PX,
@@ -769,6 +792,14 @@ impl Default for DockConfig {
             shadow: true,
             inactive_opacity: defaults::DOCK_INACTIVE_OPACITY,
         }
+    }
+}
+
+/// A dock table omitted from an existing config: the previous look, grain off.
+pub fn absent_table() -> DockConfig {
+    DockConfig {
+        grain: crate::grain::absent(),
+        ..DockConfig::default()
     }
 }
 
@@ -788,13 +819,21 @@ impl DockConfig {
     /// Launch feedback, or [`LaunchFeedback::None`] while `bounce_on_launch`
     /// is off.
     pub fn launch_feedback(&self) -> LaunchFeedback {
-        if self.bounce_on_launch { self.motion.launch } else { LaunchFeedback::None }
+        if self.bounce_on_launch {
+            self.motion.launch
+        } else {
+            LaunchFeedback::None
+        }
     }
 
     /// Attention feedback, or [`AttentionFeedback::None`] while
     /// `bounce_on_attention` is off.
     pub fn attention_feedback(&self) -> AttentionFeedback {
-        if self.bounce_on_attention { self.motion.attention } else { AttentionFeedback::None }
+        if self.bounce_on_attention {
+            self.motion.attention
+        } else {
+            AttentionFeedback::None
+        }
     }
 
     /// Whether the dock appears on output `name` (`index` in output order).
@@ -820,7 +859,8 @@ impl DockConfig {
             margin: ranges::MARGIN.clamp(self.margin, d.margin),
             opacity: ranges::OPACITY.clamp(self.opacity, d.opacity),
             tint: ranges::TINT.clamp(self.tint, d.tint),
-            inactive_opacity: ranges::INACTIVE_OPACITY.clamp(self.inactive_opacity, d.inactive_opacity),
+            inactive_opacity: ranges::INACTIVE_OPACITY
+                .clamp(self.inactive_opacity, d.inactive_opacity),
             magnify: ranges::MAGNIFY.clamp(self.magnify, d.magnify),
             magnify_spread: ranges::MAGNIFY_SPREAD.clamp(self.magnify_spread, d.magnify_spread),
             hide_speed: ranges::HIDE_SPEED.clamp(self.hide_speed, d.hide_speed),
@@ -835,7 +875,11 @@ impl DockConfig {
             recent_count: count(self.recent_count, ranges::RECENT_COUNT),
             stack_items: count(self.stack_items, ranges::STACK_ITEMS),
             fan_items: count(self.fan_items, ranges::FAN_ITEMS),
-            applications: DockApplications { icon_size: ranges::APPS_ICON_SIZE.clamp(self.applications.icon_size, d.applications.icon_size), ..self.applications.clone() },
+            applications: DockApplications {
+                icon_size: ranges::APPS_ICON_SIZE
+                    .clamp(self.applications.icon_size, d.applications.icon_size),
+                ..self.applications.clone()
+            },
             ..self.clone()
         }
     }
@@ -887,11 +931,7 @@ impl DockConfig {
 
     /// "Keep in Dock": pins or unpins `id`. Returns whether it is pinned now.
     pub fn toggle_pin(&mut self, id: &str) -> bool {
-        if self.unpin(id) {
-            false
-        } else {
-            self.pin(id)
-        }
+        if self.unpin(id) { false } else { self.pin(id) }
     }
 
     /// Moves the pin at `from` to `to` (both clamped).
@@ -933,7 +973,14 @@ impl DockConfig {
             // which already holds the launcher.
             self.pinned.retain(|p| p != LAUNCHER_PIN);
         } else if !self.launcher_pinned() {
-            self.pin_at(LAUNCHER_PIN, if at_end.unwrap_or(false) { usize::MAX } else { 0 });
+            self.pin_at(
+                LAUNCHER_PIN,
+                if at_end.unwrap_or(false) {
+                    usize::MAX
+                } else {
+                    0
+                },
+            );
         } else if default_list && at_end == Some(true) {
             // The default list's launcher goes where the old setting put it.
             self.pinned.retain(|p| p != LAUNCHER_PIN);
@@ -964,7 +1011,12 @@ impl DockConfig {
     /// Adds a stack for `folder` (no duplicates). Returns whether it was added.
     pub fn add_stack(&mut self, folder: &str) -> bool {
         let folder = folder.trim().trim_end_matches('/');
-        if folder.is_empty() || self.stacks.iter().any(|s| s.path.trim().trim_end_matches('/') == folder) {
+        if folder.is_empty()
+            || self
+                .stacks
+                .iter()
+                .any(|s| s.path.trim().trim_end_matches('/') == folder)
+        {
             return false;
         }
         self.stacks.push(DockStack::folder(folder));
@@ -976,7 +1028,11 @@ impl DockConfig {
     pub fn remove_stack(&mut self, folder: &str) -> bool {
         let folder = folder.trim().trim_end_matches('/');
         let before = self.stacks.len();
-        match self.stacks.iter().position(|s| s.path.trim().trim_end_matches('/') == folder) {
+        match self
+            .stacks
+            .iter()
+            .position(|s| s.path.trim().trim_end_matches('/') == folder)
+        {
             Some(i) => {
                 self.stacks.remove(i);
             }
@@ -998,7 +1054,10 @@ mod tests {
 
     #[test]
     fn pin_unpin_toggle() {
-        let mut d = DockConfig { pinned: vec!["firefox".into()], ..DockConfig::default() };
+        let mut d = DockConfig {
+            pinned: vec!["firefox".into()],
+            ..DockConfig::default()
+        };
         assert!(d.pin("org.demo.Alpha.desktop"));
         assert_eq!(d.pinned, ["firefox", "org.demo.Alpha"]);
         assert!(!d.pin("ORG.DEMO.ALPHA"), "already pinned (any case)");
@@ -1013,7 +1072,10 @@ mod tests {
 
     #[test]
     fn pin_order_and_moves() {
-        let mut d = DockConfig { pinned: vec!["a".into(), "b".into(), "c".into()], ..DockConfig::default() };
+        let mut d = DockConfig {
+            pinned: vec!["a".into(), "b".into(), "c".into()],
+            ..DockConfig::default()
+        };
         assert!(d.pin_at("x", 1));
         assert_eq!(d.pinned, ["a", "x", "b", "c"]);
         assert!(d.pin_at("c", 0), "pinning a pinned app moves it");
@@ -1028,8 +1090,16 @@ mod tests {
         // A pre-0.2 dock: ids with `.desktop`, blanks and duplicates, no
         // stacks key at all.
         let old: DockConfig = toml::from_str("pinned = [\"firefox.desktop\", \" org.gnome.Nautilus \", \"\", \"Firefox\"]\nauto_hide = \"smart\"\n").unwrap();
-        assert_eq!(old.auto_hide, DockAutoHide::Smart, "explicit choices survive");
-        assert_eq!(old.stacks, vec![DockStack::default()], "new keys take their defaults");
+        assert_eq!(
+            old.auto_hide,
+            DockAutoHide::Smart,
+            "explicit choices survive"
+        );
+        assert_eq!(
+            old.stacks,
+            vec![DockStack::default()],
+            "new keys take their defaults"
+        );
         let mut m = old.clone();
         assert!(m.normalize_pins());
         assert_eq!(m.pinned, ["firefox", "org.gnome.Nautilus"]);
@@ -1044,21 +1114,28 @@ mod tests {
     fn the_old_launcher_button_moves_into_the_pinned_list() {
         let old = |text: &str| -> DockConfig { toml::from_str(text).unwrap() };
         // At the start: every config saved both keys explicitly.
-        let mut start = old("pinned = [\"firefox\", \"dev.zed.Zed\"]\nlauncher_button = true\nlauncher_at_end = false\n");
+        let mut start = old(
+            "pinned = [\"firefox\", \"dev.zed.Zed\"]\nlauncher_button = true\nlauncher_at_end = false\n",
+        );
         assert!(start.upgrade_launcher_button());
         assert_eq!(start.pinned, [LAUNCHER_PIN, "firefox", "dev.zed.Zed"]);
         assert!(!start.upgrade_launcher_button(), "runs once");
         let text = toml::to_string(&start).unwrap();
-        assert!(!text.contains("launcher_button") && !text.contains("launcher_at_end"), "{text}");
+        assert!(
+            !text.contains("launcher_button") && !text.contains("launcher_at_end"),
+            "{text}"
+        );
         let mut reloaded: DockConfig = toml::from_str(&text).unwrap();
         assert!(!reloaded.upgrade_launcher_button());
         assert_eq!(reloaded, start);
         // At the end: after the pinned apps.
-        let mut end = old("pinned = [\"firefox\"]\nlauncher_button = true\nlauncher_at_end = true\n");
+        let mut end =
+            old("pinned = [\"firefox\"]\nlauncher_button = true\nlauncher_at_end = true\n");
         assert!(end.upgrade_launcher_button());
         assert_eq!(end.pinned, ["firefox", LAUNCHER_PIN]);
         // Switched off: not pinned.
-        let mut off = old("pinned = [\"firefox\"]\nlauncher_button = false\nlauncher_at_end = true\n");
+        let mut off =
+            old("pinned = [\"firefox\"]\nlauncher_button = false\nlauncher_at_end = true\n");
         assert!(off.upgrade_launcher_button());
         assert_eq!(off.pinned, ["firefox"]);
         // Switched off in a table without `pinned`: the default list (which
@@ -1069,13 +1146,19 @@ mod tests {
         // At the end in a table without `pinned`: after the default apps.
         let mut end_default = old("launcher_at_end = true\n");
         assert!(end_default.upgrade_launcher_button());
-        assert_eq!(end_default.pinned.last().map(String::as_str), Some(LAUNCHER_PIN), "{:?}", end_default.pinned);
+        assert_eq!(
+            end_default.pinned.last().map(String::as_str),
+            Some(LAUNCHER_PIN),
+            "{:?}",
+            end_default.pinned
+        );
         // Only the position saved: the button was on (its old default).
         let mut only_end = old("pinned = [\"firefox\"]\nlauncher_at_end = true\n");
         assert!(only_end.upgrade_launcher_button());
         assert_eq!(only_end.pinned, ["firefox", LAUNCHER_PIN]);
         // Already pinned (moved by you): it stays where it is.
-        let mut kept = old("pinned = [\"firefox\", \"@launcher\", \"dev.zed.Zed\"]\nlauncher_button = true\n");
+        let mut kept =
+            old("pinned = [\"firefox\", \"@launcher\", \"dev.zed.Zed\"]\nlauncher_button = true\n");
         assert!(kept.upgrade_launcher_button());
         assert_eq!(kept.pinned, ["firefox", LAUNCHER_PIN, "dev.zed.Zed"]);
         // A hand-written table that lists only the apps: the button was on.
@@ -1087,7 +1170,10 @@ mod tests {
         assert!(!current.upgrade_launcher_button());
         let mut stray = old("pins_version = 1\npinned = [\"firefox\"]\nlauncher_button = true\n");
         assert!(stray.upgrade_launcher_button());
-        assert_eq!((stray.pinned.as_slice(), stray.launcher_button), (["firefox".to_string()].as_slice(), None));
+        assert_eq!(
+            (stray.pinned.as_slice(), stray.launcher_button),
+            (["firefox".to_string()].as_slice(), None)
+        );
         // A new dock has it first; removing it sticks across a save.
         let mut fresh = DockConfig::default();
         assert_eq!(fresh.pinned.first().map(String::as_str), Some(LAUNCHER_PIN));
@@ -1099,15 +1185,24 @@ mod tests {
     /// The launcher button moves, pins and unpins at any index like an app.
     #[test]
     fn the_launcher_button_takes_any_position() {
-        let mut d = DockConfig { pinned: vec!["a".into(), "b".into(), "c".into()], ..DockConfig::default() };
+        let mut d = DockConfig {
+            pinned: vec!["a".into(), "b".into(), "c".into()],
+            ..DockConfig::default()
+        };
         assert!(d.pin_at(LAUNCHER_PIN, 0));
         assert_eq!(d.pinned, [LAUNCHER_PIN, "a", "b", "c"]);
         assert!(d.pin_at(LAUNCHER_PIN, 2), "moved to the middle");
         assert_eq!(d.pinned, ["a", "b", LAUNCHER_PIN, "c"]);
         assert!(d.move_pin(2, 99), "and to the end");
         assert_eq!(d.pinned, ["a", "b", "c", LAUNCHER_PIN]);
-        assert!(!d.toggle_pin(LAUNCHER_PIN) && !d.launcher_pinned(), "toggled off");
-        assert!(d.toggle_pin(LAUNCHER_PIN) && d.pinned.last().map(String::as_str) == Some(LAUNCHER_PIN), "and back on at the end");
+        assert!(
+            !d.toggle_pin(LAUNCHER_PIN) && !d.launcher_pinned(),
+            "toggled off"
+        );
+        assert!(
+            d.toggle_pin(LAUNCHER_PIN) && d.pinned.last().map(String::as_str) == Some(LAUNCHER_PIN),
+            "and back on at the end"
+        );
         assert!(!d.pin(LAUNCHER_PIN), "never twice");
         assert!(!d.normalize_pins(), "a valid pin");
     }
@@ -1115,28 +1210,52 @@ mod tests {
     #[test]
     fn the_applications_folder_comes_on_over_the_old_switch() {
         // 0.1 saved `applications_slot = false` into every config.
-        let old: DockConfig = toml::from_str("applications_slot = false\nstack_items = 9\n").unwrap();
+        let old: DockConfig =
+            toml::from_str("applications_slot = false\nstack_items = 9\n").unwrap();
         assert!(old.applications.enabled, "the folder is on by default");
-        assert_eq!((old.applications.view, old.applications.order), (AppsView::Grid, AppsOrder::Name));
+        assert_eq!(
+            (old.applications.view, old.applications.order),
+            (AppsView::Grid, AppsOrder::Name)
+        );
         assert_eq!(old.fan_items, defaults::DOCK_FAN_ITEMS);
-        let off: DockConfig = toml::from_str("[applications]\nenabled = false\norder = \"most-used\"\n").unwrap();
+        let off: DockConfig =
+            toml::from_str("[applications]\nenabled = false\norder = \"most-used\"\n").unwrap();
         assert!(!off.applications.enabled);
         assert_eq!(off.applications.order, AppsOrder::MostUsed);
-        let wild = DockConfig { fan_items: 500, applications: DockApplications { icon_size: 4.0, ..Default::default() }, ..DockConfig::default() }.sanitized();
+        let wild = DockConfig {
+            fan_items: 500,
+            applications: DockApplications {
+                icon_size: 4.0,
+                ..Default::default()
+            },
+            ..DockConfig::default()
+        }
+        .sanitized();
         assert_eq!(wild.fan_items, ranges::FAN_ITEMS.max as u32);
         assert_eq!(wild.applications.icon_size, ranges::APPS_ICON_SIZE.min);
     }
 
     #[test]
     fn sanitized_clamps_to_ranges() {
-        let wild = DockConfig { icon_size: 900.0, opacity: f32::NAN, magnify: 0.2, recent_count: 99, hide_delay_ms: 60_000, ..DockConfig::default() };
+        let wild = DockConfig {
+            icon_size: 900.0,
+            opacity: f32::NAN,
+            magnify: 0.2,
+            recent_count: 99,
+            hide_delay_ms: 60_000,
+            ..DockConfig::default()
+        };
         let s = wild.sanitized();
         assert_eq!(s.icon_size, ranges::ICON_SIZE.max);
         assert_eq!(s.opacity, defaults::DOCK_OPACITY);
         assert_eq!(s.magnify, ranges::MAGNIFY.min);
         assert_eq!(s.recent_count, ranges::RECENT_COUNT.max as u32);
         assert_eq!(s.hide_delay_ms, ranges::HIDE_DELAY_MS.max as u64);
-        assert_eq!(DockConfig::default().sanitized(), DockConfig::default(), "defaults sit inside their ranges");
+        assert_eq!(
+            DockConfig::default().sanitized(),
+            DockConfig::default(),
+            "defaults sit inside their ranges"
+        );
     }
 
     #[test]
@@ -1145,8 +1264,14 @@ mod tests {
         assert!(!d.add_stack("~/Downloads/"), "no duplicates");
         assert!(d.add_stack("~/Documents"));
         assert_eq!(d.stacks.len(), 2);
-        assert_eq!(d.stacks[1].resolve(std::path::Path::new("/home/u")), std::path::PathBuf::from("/home/u/Documents"));
-        assert_eq!(DockStack::folder("/srv/x").resolve(std::path::Path::new("/home/u")), std::path::PathBuf::from("/srv/x"));
+        assert_eq!(
+            d.stacks[1].resolve(std::path::Path::new("/home/u")),
+            std::path::PathBuf::from("/home/u/Documents")
+        );
+        assert_eq!(
+            DockStack::folder("/srv/x").resolve(std::path::Path::new("/home/u")),
+            std::path::PathBuf::from("/srv/x")
+        );
         assert!(d.remove_stack("0"));
         assert_eq!(d.stacks[0].path, "~/Documents");
         assert!(d.remove_stack("~/Documents") && d.stacks.is_empty());
@@ -1155,37 +1280,73 @@ mod tests {
     #[test]
     fn old_dock_tables_load_the_default_motion() {
         // A dock table from before `[dock.motion]` existed.
-        let old: DockConfig = toml::from_str("bounce_on_launch = true\nhide_speed = 1.5\n").unwrap();
+        let old: DockConfig =
+            toml::from_str("bounce_on_launch = true\nhide_speed = 1.5\n").unwrap();
         assert_eq!(old.motion, DockMotion::default());
-        assert_eq!(old.launch_feedback(), LaunchFeedback::Bounce, "the classic bounce");
+        assert_eq!(
+            old.launch_feedback(),
+            LaunchFeedback::Bounce,
+            "the classic bounce"
+        );
         assert_eq!(old.attention_feedback(), AttentionFeedback::Bounce);
         assert_eq!(old.motion.reveal, DockReveal::Slide, "the classic slide");
         // The old switches still turn their feedback off, whatever the style.
         let off: DockConfig = toml::from_str("bounce_on_launch = false\nbounce_on_attention = false\n[motion]\nlaunch = \"ripple\"\nattention = \"wiggle\"\n").unwrap();
-        assert_eq!((off.motion.launch, off.motion.attention), (LaunchFeedback::Ripple, AttentionFeedback::Wiggle));
+        assert_eq!(
+            (off.motion.launch, off.motion.attention),
+            (LaunchFeedback::Ripple, AttentionFeedback::Wiggle)
+        );
         assert_eq!(off.launch_feedback(), LaunchFeedback::None);
         assert_eq!(off.attention_feedback(), AttentionFeedback::None);
         // A partial table fills the rest from the defaults, and round-trips.
-        let partial: DockConfig = toml::from_str("[motion]\nreveal = \"scale\"\nitems = \"none\"\n").unwrap();
-        assert_eq!(partial.motion, DockMotion { reveal: DockReveal::Scale, items: ItemMotion::None, ..DockMotion::default() });
+        let partial: DockConfig =
+            toml::from_str("[motion]\nreveal = \"scale\"\nitems = \"none\"\n").unwrap();
+        assert_eq!(
+            partial.motion,
+            DockMotion {
+                reveal: DockReveal::Scale,
+                items: ItemMotion::None,
+                ..DockMotion::default()
+            }
+        );
         let back: DockConfig = toml::from_str(&toml::to_string(&partial).unwrap()).unwrap();
         assert_eq!(back, partial);
-        assert_eq!(DockConfig::default().sanitized().motion, DockMotion::default());
+        assert_eq!(
+            DockConfig::default().sanitized().motion,
+            DockMotion::default()
+        );
     }
 
     #[test]
     fn dock_motion_ids_are_kebab_case_and_complete() {
         fn ids<T: Serialize>(all: &[T]) -> Vec<String> {
-            all.iter().map(|v| serde_json::to_value(v).unwrap().as_str().unwrap().to_string()).collect()
+            all.iter()
+                .map(|v| {
+                    serde_json::to_value(v)
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                        .to_string()
+                })
+                .collect()
         }
-        assert_eq!(ids(&LaunchFeedback::ALL), ["bounce", "pulse", "ripple", "none"]);
-        assert_eq!(ids(&AttentionFeedback::ALL), ["bounce", "pulse", "wiggle", "none"]);
+        assert_eq!(
+            ids(&LaunchFeedback::ALL),
+            ["bounce", "pulse", "ripple", "none"]
+        );
+        assert_eq!(
+            ids(&AttentionFeedback::ALL),
+            ["bounce", "pulse", "wiggle", "none"]
+        );
         assert_eq!(ids(&IndicatorMotion::ALL), ["spring", "fade", "none"]);
         assert_eq!(ids(&MinimizeFeedback::ALL), ["dip", "pulse", "none"]);
         assert_eq!(ids(&ItemMotion::ALL), ["spring", "fade", "none"]);
         assert_eq!(ids(&DockReveal::ALL), ["slide", "fade", "scale"]);
         assert_eq!(ids(&DockSpringFeel::ALL), ["crisp", "fluid", "taut", "off"]);
-        assert_eq!(ids(&DockClickBehavior::ALL), ["focus-cycle", "minimize-restore"]);
+        assert_eq!(
+            ids(&DockClickBehavior::ALL),
+            ["focus-cycle", "minimize-restore"]
+        );
     }
 
     #[test]
@@ -1203,19 +1364,63 @@ mod tests {
     /// loads exactly the look it had; the new values clamp and round-trip.
     #[test]
     fn old_dock_tables_keep_their_look() {
-        let old: DockConfig = toml::from_str("opacity = 0.8\nrim = true\nindicator = \"bar\"\n[motion]\nlaunch = \"pulse\"\n").unwrap();
+        let old: DockConfig = toml::from_str(
+            "opacity = 0.8\nrim = true\nindicator = \"bar\"\n[motion]\nlaunch = \"pulse\"\n",
+        )
+        .unwrap();
         assert_eq!(old.material, DockMaterial::Classic);
         assert!(!old.grain.is_on());
-        assert_eq!((old.separator_style, old.tooltip_style, old.tooltip_delay_ms), (SeparatorStyle::Line, TooltipStyle::Pill, 0));
-        assert_eq!(old.motion.hover, HoverMotion::None, "no hover feedback unless chosen");
+        assert_eq!(
+            (old.separator_style, old.tooltip_style, old.tooltip_delay_ms),
+            (SeparatorStyle::Line, TooltipStyle::Pill, 0)
+        );
+        assert_eq!(
+            old.motion.hover,
+            HoverMotion::None,
+            "no hover feedback unless chosen"
+        );
         assert_eq!(old.motion.launch, LaunchFeedback::Pulse);
-        let wild = DockConfig { gloss: 7.0, refraction: -1.0, hover_lift: 99.0, tooltip_delay_ms: 90_000, grain: crate::grain::Grain { amount: 3.0, ..crate::grain::Grain::with_style(crate::grain::GrainStyle::Film) }, ..DockConfig::default() }.sanitized();
-        assert_eq!((wild.gloss, wild.refraction, wild.hover_lift), (ranges::GLOSS.max, ranges::REFRACTION.min, ranges::HOVER_LIFT.max));
+        let wild = DockConfig {
+            gloss: 7.0,
+            refraction: -1.0,
+            hover_lift: 99.0,
+            tooltip_delay_ms: 90_000,
+            grain: crate::grain::Grain {
+                amount: 3.0,
+                ..crate::grain::Grain::with_style(crate::grain::GrainStyle::Film)
+            },
+            ..DockConfig::default()
+        }
+        .sanitized();
+        assert_eq!(
+            (wild.gloss, wild.refraction, wild.hover_lift),
+            (
+                ranges::GLOSS.max,
+                ranges::REFRACTION.min,
+                ranges::HOVER_LIFT.max
+            )
+        );
         assert_eq!(wild.tooltip_delay_ms, ranges::TOOLTIP_DELAY_MS.max as u64);
         assert_eq!(wild.grain.amount, crate::grain::ranges::AMOUNT.max);
         let liquid: DockConfig = toml::from_str("material = \"liquid\"\nindicator = \"glow\"\n[grain]\nstyle = \"paper\"\n[motion]\nhover = \"lift\"\n").unwrap();
-        assert_eq!((liquid.material, liquid.indicator, liquid.grain.style, liquid.motion.hover), (DockMaterial::Liquid, DockIndicator::Glow, crate::grain::GrainStyle::Paper, HoverMotion::Lift));
-        assert_eq!(toml::from_str::<DockConfig>(&toml::to_string(&liquid).unwrap()).unwrap(), liquid);
+        assert_eq!(
+            (
+                liquid.material,
+                liquid.indicator,
+                liquid.grain.style,
+                liquid.motion.hover
+            ),
+            (
+                DockMaterial::Liquid,
+                DockIndicator::Glow,
+                crate::grain::GrainStyle::Paper,
+                HoverMotion::Lift
+            )
+        );
+        assert_eq!(
+            toml::from_str::<DockConfig>(&toml::to_string(&liquid).unwrap()).unwrap(),
+            liquid
+        );
     }
 
     #[test]

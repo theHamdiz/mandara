@@ -83,6 +83,8 @@ pub enum Section {
     General,
     Typography,
     Plugins,
+    /// Apps and libraries built with GPUI.
+    GpuiUniverse,
     Compositor,
     Performance,
     /// Settings profiles, export / import, recent changes (W6).
@@ -92,7 +94,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 33] = [
+    pub const ALL: [Section; 34] = [
         Section::AiShellAgent,
         Section::Home,
         Section::Themes,
@@ -121,6 +123,7 @@ impl Section {
         Section::General,
         Section::Typography,
         Section::Plugins,
+        Section::GpuiUniverse,
         Section::Compositor,
         Section::Performance,
         Section::Profiles,
@@ -161,6 +164,7 @@ impl Section {
             Section::General => tk("General"),
             Section::Typography => tk("Typography"),
             Section::Plugins => tk("Plugins"),
+            Section::GpuiUniverse => tk("GPUI Universe"),
             Section::Compositor => tk("Compositor"),
             Section::Performance => tk("Performance"),
             Section::Maintenance => tk("Maintenance"),
@@ -208,6 +212,7 @@ impl Section {
             Section::General => tk("Language, keyrings and the basics"),
             Section::Typography => tk("Fonts and text sizes everywhere"),
             Section::Plugins => tk("Discover, install and manage plugins"),
+            Section::GpuiUniverse => tk("Apps and libraries built with GPUI"),
             Section::Compositor => tk("Window rules, layouts and your compositor's settings"),
             Section::Performance => tk("What the shell uses, live"),
             Section::Maintenance => tk("Health checks, downloads, caches and backups"),
@@ -246,6 +251,7 @@ impl Section {
             Section::LockScreen => "lock",
             Section::Privacy => "shield",
             Section::Plugins => "zap",
+            Section::GpuiUniverse => "globe",
             Section::Compositor => "tiles",
             Section::General => "globe",
             Section::Profiles => "download",
@@ -360,7 +366,7 @@ impl NavGroup {
                 Applications,
             ],
             NavGroup::Security => &[Users, LoginScreen, Privacy],
-            NavGroup::Extend => &[Plugins, Compositor, AiShellAgent],
+            NavGroup::Extend => &[Plugins, GpuiUniverse, Compositor, AiShellAgent],
             NavGroup::Mandara => &[General, Profiles, Performance, Maintenance, About],
         }
     }
@@ -1145,6 +1151,7 @@ pub fn choice_hidden(path: &str, raw: &str) -> bool {
                     | mandara_config::compositor::Target::KWin
                     | mandara_config::compositor::Target::Labwc
                     | mandara_config::compositor::Target::Cosmic
+                    | mandara_config::compositor::Target::Drift
             )
         )
 }

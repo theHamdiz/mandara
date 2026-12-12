@@ -77,8 +77,10 @@ pub struct ShellConfig {
     pub launcher: LauncherConfig,
     /// Grain over Studio, cards, bars, the launcher and panels (each off
     /// until a style is picked).
+    #[serde(default = "crate::grain::absent_surfaces")]
     pub grain: crate::grain::SurfaceGrain,
     /// The app dock (`crate::workflow`).
+    #[serde(default = "crate::dock::absent_table")]
     pub dock: crate::workflow::DockConfig,
     /// The Alt-Tab window switcher.
     pub switcher: crate::workflow::SwitcherConfig,

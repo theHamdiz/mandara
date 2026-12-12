@@ -13,7 +13,7 @@ mod studio_looks;
 /// `mandara msg studio <section>`: every slug of the launcher's Studio
 /// entries (`crate::overlays::STUDIO_SECTIONS`, checked by a test).
 pub const STUDIO_SECTION_ARG: &str = mandara_i18n::tk(
-    "a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>",
+    "a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>",
 );
 
 /// Lets the `restart` reply reach the client before the process exits.
@@ -1135,8 +1135,14 @@ pub fn register(r: &mut PluginRegistry) {
             mandara_i18n::tk("bar id or name"),
         ))
         .arg(
-            ArgSpec::required("layout", ArgKind::Enum, mandara_i18n::tk("layout"))
-                .choices(&["edge-frame", "glass-pills", "island", "hairline", "micro", "notch"]),
+            ArgSpec::required("layout", ArgKind::Enum, mandara_i18n::tk("layout")).choices(&[
+                "edge-frame",
+                "glass-pills",
+                "island",
+                "hairline",
+                "micro",
+                "notch",
+            ]),
         )
         .example("bars layout bar-2 hairline"),
     );

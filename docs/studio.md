@@ -276,7 +276,7 @@ and verifies models, and provides a dry-run test bench. See
 | Page | What it covers |
 |---|---|
 | **Plugins** | A plugin store: Discover (featured hero, curated shelves, search with filter chips), Installed, Updates, Community (the GitHub marketplace) and Develop (the authoring handbook and validator); per-plugin product pages and settings modals, which hold each plugin's own options (clipboard history, screenshot, weather, prayer times…) — including refresh intervals, how many rows a list shows and alert thresholds (Resources, Process hunter, Containers, Services, Drives, Network speed, Network, Clock, To-do, Bluetooth, Authenticator). To-do adds its default list, show completed, sort order and what the bar counts; Notes its default topic, the notes folder (point it at a synced folder or an Obsidian vault), preview by default and the editor font and size. [Configuration](configuration.md) lists every setting by page. Every Mandara plugin can be switched off (it then stops everything it runs: bar item, sidebar card, launcher entries, background polling) or **removed** from the detail modal: off, out of the bar and sidebar, and parked under *Removed Mandara plugins* (their store cards offer *Add back*) until **Restore** puts it back where it was. Core plugins (launcher, session menu, main menu) show *Always on*. The dock, mini stats, screen time and prayer times ship off. |
-| **Compositor** | The **Config doctor** (your compositor's own checker on your config: problems by file and line, explained, with reversible fixes), then MangoWM / Niri / Hyprland / Umbriel / Sway / River gaps, borders, rounding, blur, rules, tags, layouts; written to `~/.config/mandara/generated/`. KWin uses native Plasma protocols; its compositor settings remain in Plasma System Settings and Studio explains the locked controls. Aqueous is followed over its IPC socket; its settings stay in its own files in `~/.config/aqueous`, which Mandara never writes, and Studio locks those controls with that reason. labwc and COSMIC are followed over standard Wayland protocols; their settings stay in `~/.config/labwc` and in COSMIC Settings, and Studio locks those controls the same way. |
+| **Compositor** | The **Config doctor** (your compositor's own checker on your config: problems by file and line, explained, with reversible fixes), then MangoWM / Niri / Hyprland / Umbriel / Sway / River gaps, borders, rounding, blur, rules, tags, layouts; written to `~/.config/mandara/generated/`. KWin uses native Plasma protocols; its compositor settings remain in Plasma System Settings and Studio explains the locked controls. Aqueous is followed over its IPC socket; its settings stay in its own files in `~/.config/aqueous`, which Mandara never writes, and Studio locks those controls with that reason. labwc and COSMIC are followed over standard Wayland protocols; their settings stay in `~/.config/labwc` and in COSMIC Settings, and Studio locks those controls the same way. DriftWM is followed over its IPC socket; its settings stay in `~/.config/driftwm/config.toml`, and Studio locks those controls the same way. |
 
 ### Mandara
 
@@ -795,7 +795,20 @@ their store cards turn **Get / On** into **Update**, and the product page offers
 a patch for `plugin.wasm` when the plugin's release publishes one, the full
 archive otherwise; the plugin hot-reloads and stays enabled.
 
+### GPUI Universe
+
+**GPUI Universe** (Extend) lists the apps and libraries collected by
+[awesome-gpui](https://github.com/zed-industries/awesome-gpui). Search by
+name or description, or pick a category. A card opens the project's
+repository, its website when it has one, or a new issue. The list and its
+pictures load in the background, and pictures are decoded only for cards
+that are on screen.
+
 ### What's new (About)
+
+**Contributors** lists the people who have contributed to Mandara, with
+their picture and contribution count. Automated accounts are left out.
+The list loads in the background.
 
 Right under the update card, **What's new** lists every release with its
 date and a one-line summary. The version you're running starts open; click

@@ -156,6 +156,7 @@ impl UmbrielWindow {
                 (Some(x), Some(y), Some(w), Some(h)) => Some((x, y, w, h)),
                 _ => None,
             },
+            ..Default::default()
         }
     }
 }

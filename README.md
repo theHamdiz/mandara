@@ -36,7 +36,7 @@
   <a href="docs/building.md#build-fingerprint"><img src="https://img.shields.io/badge/100%25-Rust-8B5CF6?logo=rust&logoColor=E9E5FF&labelColor=0B1026" alt="100% Rust"/></a>
   <a href="docs/desktop.md"><img src="https://img.shields.io/badge/Wayland-native-22D3EE?logo=wayland&logoColor=E9E5FF&labelColor=0B1026" alt="Wayland native"/></a>
   <a href="docs/performance.md"><img src="https://img.shields.io/badge/GPU-GPUI%20%C2%B7%20wgpu%20%C2%B7%20Vulkan-8B5CF6?labelColor=0B1026" alt="GPU rendered"/></a>
-  <a href="docs/install.md#compositors"><img src="https://img.shields.io/badge/MangoWM%20%C2%B7%20Niri%20%C2%B7%20Hyprland%20%C2%B7%20Umbriel%20%C2%B7%20Sway%20%C2%B7%20River%20Classic%20%C2%B7%20KWin%20%C2%B7%20Aqueous%20%C2%B7%20labwc%20%C2%B7%20COSMIC-first--class-22D3EE?labelColor=0B1026" alt="MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC"/></a>
+  <a href="docs/install.md#compositors"><img src="https://img.shields.io/badge/MangoWM%20%C2%B7%20Niri%20%C2%B7%20Hyprland%20%C2%B7%20Umbriel%20%C2%B7%20Sway%20%C2%B7%20River%20Classic%20%C2%B7%20KWin%20%C2%B7%20Aqueous%20%C2%B7%20labwc%20%C2%B7%20COSMIC%20%C2%B7%20DriftWM-first--class-22D3EE?labelColor=0B1026" alt="MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM"/></a>
   <a href="docs/plugins.md"><img src="https://img.shields.io/badge/plugins-88%20built--in%20%2B%20WebAssembly-8B5CF6?labelColor=0B1026" alt="88 built-in plugins plus WebAssembly"/></a>
   <a href="docs/languages.md"><img src="https://img.shields.io/badge/languages-21%20%C2%B7%20RTL%20Arabic%2C%20Persian%2C%20Urdu-22D3EE?labelColor=0B1026" alt="21 languages"/></a>
   <br/>
@@ -67,7 +67,7 @@ Studio. Panels move with spring physics, and changes appear as you make them.
 
 Written in Rust on [GPUI](https://github.com/zed-industries/zed), Mandara brings
 the bar, dock, launcher, widgets and everyday desktop tools together in one
-native program. It runs on **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc and COSMIC**.
+native program. It runs on **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC and DriftWM**.
 
 You can ask for changes, too. Enable optional local AI control and type
 `!switch to dark mode` in the launcher. Review the action, then press Enter.
@@ -95,7 +95,7 @@ and tick off tasks where they sit.
 | | |
 |---|---|
 | **What** | Bar, dynamic island, dock, launcher, side bars, sidebar, notifications, on-screen displays, wallpapers, widgets, lock screen, login manager and settings app |
-| **Compositors** | Ten native drivers, including River Classic 0.3; your compositor's own tags, workspaces and windows |
+| **Compositors** | Eleven native drivers, including River Classic 0.3 and DriftWM bookmarks; your compositor's own tags, workspaces and windows |
 | **Built with** | 100 % Rust, one binary (`mandara`), GPU-rendered with GPUI and wgpu |
 | **Resources** | [Measurements and current limits](docs/performance.md); the 100 MiB startup and operation target remains open |
 | **Settings** | Live in Mandara Studio (`mandara studio`), saved to `~/.config/mandara/config.toml`; [thirteen colour launcher icons](docs/configuration.md#launcher-button-artwork) |
@@ -110,13 +110,14 @@ and tick off tasks where they sit.
 1. **Your compositor, understood.** Native drivers follow MangoWM and River
    tags, Niri's scrolling columns, Hyprland, Umbriel and Sway workspaces,
    KWin's Plasma windows, virtual desktops, clipboard and capture,
-   Aqueous's live state stream, and labwc and COSMIC's ext-workspace protocol.
+   Aqueous's live state stream, labwc and COSMIC's ext-workspace protocol,
+   and DriftWM's canvas bookmarks.
    Version-aware setup follows MangoWM's conf or TOML defaults and
    Hyprland 0.57's Lua config.
 2. **Your setup stays yours.** At most one include line; generated settings
    live in their own drop-ins, with the compositor's validator and rollback.
-   River uses its native protocol instead. KWin, Aqueous, labwc and COSMIC
-   keep configuration in their own files or settings apps.
+   River uses its native protocol instead. KWin, Aqueous, labwc, COSMIC and
+   DriftWM keep configuration in their own files or settings apps.
 3. **Everyday tools, already here.** Clipboard history, screenshots across
    all displays, screen recording, offline OCR and polkit prompts come built
    in. Copy any plugin panel to the clipboard with its camera button,
@@ -133,7 +134,7 @@ and tick off tasks where they sit.
    Corniche tide, Lighthouse sweep, Felucca drift, Magnetic, Mercury,
    Raindrop and five classic springs, with live previews, per-surface speeds
    and optional system accessibility preferences. [Motion controls](docs/motion.md).
-6. **Make changes and see them.** Mandara Studio has 33 pages of live
+6. **Make changes and see them.** Mandara Studio has 34 pages of live
    settings and previews. Give Studio its own shaped window and controls, or
    edit your compositor's shortcuts in a roomy split editor with conflict checks and Undo. Save bar arrangements as profiles;
    Studio remembers its window size. Community plugins show their names and
