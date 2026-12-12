@@ -6,6 +6,10 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Fixed
+
+- Apps whose icon comes in only one unusual size, like DevilutionX or Zed from Flathub (512 × 512 only), now show their icon in the launcher, dock and elsewhere.
+
 ## 0.49.1 — 2026-12-13
 
 The shell holds less memory behind a still wallpaper and after text recognition.
