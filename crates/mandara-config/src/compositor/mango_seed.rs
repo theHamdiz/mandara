@@ -179,8 +179,9 @@ fn mirror_relative_includes(text: &str, source: &Path, probe_dir: &Path) -> Resu
 fn relative_includes(text: &str) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('#') {
+        let code = code_before_comment(line);
+        let trimmed = code.trim();
+        if trimmed.is_empty() {
             continue;
         }
         let key = trimmed
@@ -206,6 +207,36 @@ fn relative_includes(text: &str) -> Vec<std::path::PathBuf> {
                 out.push(path);
             }
         }
+    }
+    out
+}
+
+/// Drops an inline `#` comment, leaving `#` characters inside quoted strings.
+fn code_before_comment(line: &str) -> String {
+    let mut out = String::new();
+    let mut chars = line.chars();
+    let mut quote: Option<char> = None;
+    while let Some(ch) = chars.next() {
+        if let Some(mark) = quote {
+            out.push(ch);
+            if ch == '\\' && mark == '"' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+                continue;
+            }
+            if ch == mark {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '#' {
+            break;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        }
+        out.push(ch);
     }
     out
 }
@@ -517,5 +548,15 @@ mod tests {
             std::fs::read_to_string(probe.path().join("check.conf")).unwrap(),
             "included\n"
         );
+        std::fs::write(dir.path().join("config.toml"), "unfiltered\n").unwrap();
+        let toml_probe = probe_path(probe.path(), std::path::Path::new("/etc/mango/config.toml"));
+        std::fs::write(&toml_probe, "filtered\n").unwrap();
+        mirror_relative_includes(
+            "[global]\nsource = \"/etc/mango/shared.conf\" # ./config.toml\ndrag_tile_small = 1\n",
+            &dir.path().join("config.toml"),
+            probe.path(),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&toml_probe).unwrap(), "filtered\n");
     }
 }
