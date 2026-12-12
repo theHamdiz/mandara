@@ -9,7 +9,7 @@
 //! the memory back.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mandara_i18n::{t, tf, tr};
@@ -60,30 +60,44 @@ struct Warm {
 }
 
 fn warm() -> &'static Mutex<Option<Warm>> {
-    static WARM: OnceLock<Mutex<Option<Warm>>> = OnceLock::new();
-    WARM.get_or_init(|| {
-        // Reaper: frees idle engines.
-        std::thread::Builder::new()
-            .name("mandara-ocr-reaper".into())
-            .spawn(|| loop {
-                std::thread::sleep(REAP_EVERY);
-                let mut w = warm().lock().unwrap_or_else(|e| e.into_inner());
-                if w.as_ref().is_some_and(|w| w.used.elapsed() > IDLE) {
+    static WARM: Mutex<Option<Warm>> = Mutex::new(None);
+    &WARM
+}
+
+/// Starts the reaper that frees idle engines. It ends with them, so no
+/// thread stays behind once OCR has gone quiet; the next engine starts a
+/// new one. Returns whether it started: without a reaper nothing could
+/// free cached engines, so the caller must not cache them.
+fn spawn_reaper() -> bool {
+    std::thread::Builder::new()
+        .name("mandara-ocr-reaper".into())
+        .spawn(|| loop {
+            std::thread::sleep(REAP_EVERY);
+            let mut w = warm().lock().unwrap_or_else(|e| e.into_inner());
+            match w.as_ref() {
+                Some(warm) if warm.used.elapsed() <= IDLE => {}
+                Some(_) => {
                     *w = None;
                     tracing::debug!("ocr engines released");
+                    return;
                 }
-            })
-            .ok();
-        Mutex::new(None)
-    })
+                None => return,
+            }
+        })
+        .inspect_err(|e| tracing::warn!("ocr reaper: {e}"))
+        .is_ok()
 }
 
 fn engine(rec: &'static str) -> Result<Arc<OcrEngine>, String> {
     let mut guard = warm().lock().unwrap_or_else(|e| e.into_inner());
-    let w = guard.get_or_insert_with(|| Warm { engines: HashMap::new(), used: Instant::now() });
-    w.used = Instant::now();
-    if let Some(e) = w.engines.get(rec) {
-        return Ok(e.clone());
+    if guard.is_none() && spawn_reaper() {
+        *guard = Some(Warm { engines: HashMap::new(), used: Instant::now() });
+    }
+    if let Some(w) = guard.as_mut() {
+        w.used = Instant::now();
+        if let Some(e) = w.engines.get(rec) {
+            return Ok(e.clone());
+        }
     }
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
     let built = OcrEngineBuilder::new()
@@ -96,7 +110,9 @@ fn engine(rec: &'static str) -> Result<Arc<OcrEngine>, String> {
         .build()
         .map_err(|e| tf("Could not load the OCR models: {error}", &[("error", &e)]))?;
     let built = Arc::new(built);
-    w.engines.insert(rec, built.clone());
+    if let Some(w) = guard.as_mut() {
+        w.engines.insert(rec, built.clone());
+    }
     Ok(built)
 }
 

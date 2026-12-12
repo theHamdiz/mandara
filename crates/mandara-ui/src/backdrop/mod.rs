@@ -2229,14 +2229,17 @@ fn show(
     let slot = Slot { want: want.clone(), tone: bg.tone, cut, cut_key, cut_fade: CutFade::Shown, cut_loading: None, cut_refresh: false };
     let pixmap = bg.pixmap;
     // Live scenes sit on Background under a transparent canvas; an opaque
-    // root would cover them. Otherwise the root carries the wallpaper for
-    // Umbriel's overview, which mirrors only that buffer. Hyprland's fallback
-    // is opaque black so the wallpaper planes still composite when no copy
-    // can be painted.
+    // root would cover them. Otherwise, on Umbriel, the root carries the
+    // wallpaper for its overview, which mirrors only that buffer; elsewhere
+    // nothing reads it, so it stays a 1 × 1 fill instead of a full-output
+    // copy of the plane's pixels. Hyprland's fallback is opaque black so the
+    // wallpaper planes still composite.
     if want.live {
         host.set_base(id, None);
-    } else {
+    } else if overview_mirrors_root() {
         paint_overview_root(host, id, &pixmap, hyprland_opaque_root());
+    } else {
+        host.set_base(id, hyprland_opaque_root());
     }
     // Niri's Overview / between-workspace backdrop is a separate surface:
     // keep it filled even when the interactive root stays transparent.
@@ -2279,9 +2282,16 @@ fn show(
     Ok(())
 }
 
+/// Whether the compositor's overview shows only the canvas root (Umbriel),
+/// so the root must hold the wallpaper's pixels.
+fn overview_mirrors_root() -> bool {
+    mandara_compositor::detected() == Some(mandara_compositor::CompositorKind::Umbriel)
+}
+
 /// Opaque black root under wallpaper planes on Hyprland; elsewhere the
-/// root carries the wallpaper copy. Used only when that copy cannot be
-/// painted; live scenes keep a transparent root.
+/// root is transparent, or carries the wallpaper copy on Umbriel. On
+/// Umbriel it is used only when that copy cannot be painted; live scenes
+/// keep a transparent root.
 fn hyprland_opaque_root() -> Option<[u8; 4]> {
     std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").map(|_| [0, 0, 0, 255])
 }
