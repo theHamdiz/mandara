@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.48.0 — 2026-12-12
+
 Studio lists contributors and GPUI projects, new installs start with film grain, and Mandara follows DriftWM bookmarks.
 
 ### New
