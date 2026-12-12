@@ -6,6 +6,49 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Studio lists contributors and GPUI projects, new installs start with film grain, and Mandara follows DriftWM bookmarks.
+
+### New
+
+- **DriftWM.** Mandara now follows DriftWM over its own socket. The bar
+  shows canvas bookmarks by name, switches to one when you click it, and
+  can move a window to a bookmark. DriftWM keeps its settings in
+  `~/.config/driftwm/config.toml`, so Mandara writes nothing there. Add
+  `mandara` to `autostart` in that file to start the shell with DriftWM.
+- **Contributors on About.** Studio → About lists the people who have
+  contributed to Mandara, with their picture and how many changes they
+  made. Automated accounts are left out. The list loads in the background
+  and is kept for a few hours so opening About again stays quiet.
+- **GPUI Universe.** Studio → GPUI Universe shows the apps and libraries
+  collected by awesome-gpui, with their pictures, descriptions and
+  categories. Search and category chips narrow the grid. Each card can
+  open the project, its website, or a new issue, the same way the Plugins
+  store does. The catalog and its pictures load off the interface thread,
+  and pictures decode only for cards on screen.
+
+### Improved
+
+- **Film grain on new installs.** New configurations start with the film
+  grain Mandara ships now: a light neutral film on Studio, cards, bars,
+  the launcher and panels, and a slightly stronger surface-tinted film on
+  the dock. Settings you already saved stay as they are.
+- **MangoWM's new configs leave out `drag_tile_small`.** A new MangoWM
+  user config copied from the system defaults no longer receives that
+  rejected setting, including a copy the config doctor had commented out.
+  Existing MangoWM configs are not rewritten.
+
+### Fixed
+
+- **About lists line up.** On Studio → About, each row of This installation
+  is the same height as a row of Project, and the two lists share one height
+  when they sit side by side.
+- **Named Hyprland workspaces.** Hyprland workspaces that have a name and
+  no number now appear on the bar, and a window stays with its workspace
+  when you switch away.
+- **Workspace numbers stay complete.** A vertical bar shows the whole
+  workspace number, so 12 and 123 stay distinct. Long names, including
+  wide letters, stay inside their pill.
+
 ## 0.47.4 — 2026-12-12
 
 Studio can now change the passwords of systemd-homed users.

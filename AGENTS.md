@@ -23,7 +23,7 @@ write a third-party plugin, [PLUGINS.md](PLUGINS.md) is all you need.
 ## What Mandara is
 
 Mandara is a Wayland desktop shell for **MangoWM, Niri, Hyprland, Umbriel, Sway,
-River Classic, KWin, Aqueous, labwc and COSMIC**: the
+River Classic, KWin, Aqueous, labwc, COSMIC and DriftWM**: the
 bar, panels, sidebar, dock, launcher, notifications, on-screen displays,
 wallpaper engine, lock screen, login manager and more, shipped as **one
 native Rust binary** (`mandara`) built on [GPUI](https://github.com/zed-industries/zed),
@@ -43,12 +43,12 @@ Zed's GPU-accelerated UI framework.
   plugins: 88 built-in plugins compiled into the shell, and third-party ones
   written in Rust, compiled to WebAssembly and run sandboxed.
 - **Ready-made desktops.** Studio offers 19 bar presets and 19 Looks, with
-  light and dark palettes and live settings across 33 pages.
-- **Every compositor is first-class.** All ten supported compositors are
+  light and dark palettes and live settings across 34 pages.
+- **Every compositor is first-class.** All eleven supported compositors are
   modelled natively, not squeezed into a lowest common denominator: MangoWM's
   and River's bitmask tags; Niri's, Hyprland's, Umbriel's, Sway's and Aqueous's
-  workspaces; KWin's virtual desktops; and labwc's and COSMIC's workspaces over
-  the standard ext-workspace protocol.
+  workspaces; KWin's virtual desktops; labwc's and COSMIC's workspaces over
+  the standard ext-workspace protocol; and DriftWM's canvas bookmarks.
 
 ## Repository map
 
@@ -58,7 +58,7 @@ Zed's GPU-accelerated UI framework.
 | `crates/mandara-core` | GPUI layer-shell surface specs, the analytical spring solver, OKLCH tweening, frame-synced input-region masking, the chromatic-glass material, output geometry and the software (`wl_shm`) canvas. |
 | `crates/mandara-config` | The TOML schema and defaults, the reactive `ConfigStore` with its file watcher, XDG paths, and the non-destructive MangoWM / Niri / Hyprland / Umbriel / Sway / River emitters and conflict scanner. |
 | `crates/mandara-theme` | The color engine: `Color` (OKLCH, gamut mapping, WCAG contrast), `MandaraPalette` tokens, HCT wallpaper quantization, the theme catalog (`themes/*.toml`) and app theme templates. |
-| `crates/mandara-compositor` | The `CompositorBackend` trait, the navigation model, and the drivers for all ten compositors: MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc and COSMIC (`ext_workspace/` serves labwc and COSMIC; River's, KWin's (Plasma virtual desktops) and COSMIC's protocols are generated from `protocols/*.xml`). |
+| `crates/mandara-compositor` | The `CompositorBackend` trait, the navigation model, and the drivers for all eleven compositors: MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC and DriftWM (`ext_workspace/` serves labwc and COSMIC; DriftWM uses its JSON socket; River's, KWin's (Plasma virtual desktops) and COSMIC's protocols are generated from `protocols/*.xml`). |
 | `crates/mandara-services` | D-Bus and system service actors (MPRIS, notifications, tray, UPower, NetworkManager, polkit, audio, keyrings, …), the marketplace client and the self-updater. |
 | `crates/mandara-plugins` | The plugin runtime: manifests, the registry, `CommandSpec` and the command catalog, plugin lifecycle, the wasmtime host and the WIT contract (`wit/plugin.wit`). |
 | `crates/mandara-ui` | The shell's views: bar, panels, sidebar, launcher, OSDs, lock screen, desktop and backdrop, the UI kit and every first-party plugin (`src/plugins/`). |

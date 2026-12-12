@@ -36,15 +36,17 @@ pub mod state;
 pub mod theme;
 mod theme_backups;
 
+mod aqueous;
+mod cosmic;
+mod drift;
 mod hyprland;
+mod kwin;
+mod labwc;
 mod mango;
 mod niri;
 mod river;
-mod kwin;
-mod aqueous;
-mod labwc;
-mod cosmic;
 pub use cosmic::NOTE as COSMIC_NOTE;
+pub use drift::NOTE as DRIFT_NOTE;
 pub use labwc::NOTE as LABWC_NOTE;
 mod sway;
 pub(crate) use sway::has_error as sway_has_error;
@@ -79,7 +81,11 @@ pub const CONFIG_PLACEHOLDER: &str = "{config}";
 /// What `sway --validate` needs: sway sets up a backend before it reads the
 /// config, so it gets a headless one with the software renderer and no
 /// input devices (it never touches a display, seat or GPU).
-pub const SWAY_CHECK_ENV: &[(&str, &str)] = &[("WLR_BACKENDS", "headless"), ("WLR_RENDERER", "pixman"), ("WLR_LIBINPUT_NO_DEVICES", "1")];
+pub const SWAY_CHECK_ENV: &[(&str, &str)] = &[
+    ("WLR_BACKENDS", "headless"),
+    ("WLR_RENDERER", "pixman"),
+    ("WLR_LIBINPUT_NO_DEVICES", "1"),
+];
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -181,7 +187,21 @@ pub struct Diagnostic {
 impl Diagnostic {
     /// A diagnostic with only a message (parsers fill in the rest).
     pub fn new(severity: Severity, message: impl Into<String>) -> Self {
-        Self { id: String::new(), severity, file: None, line: None, column: None, message: message.into(), kind: DiagKind::Other, owner: Owner::User, key: None, text: None, related: Vec::new(), guessed: false, read_only: false }
+        Self {
+            id: String::new(),
+            severity,
+            file: None,
+            line: None,
+            column: None,
+            message: message.into(),
+            kind: DiagKind::Other,
+            owner: Owner::User,
+            key: None,
+            text: None,
+            related: Vec::new(),
+            guessed: false,
+            read_only: false,
+        }
     }
 
     pub fn at(mut self, file: impl Into<PathBuf>, line: usize, column: Option<usize>) -> Self {
@@ -252,16 +272,25 @@ pub struct Report {
 
 impl Report {
     pub fn errors(&self) -> usize {
-        self.diagnostics.iter().filter(|d| d.severity == Severity::Error).count()
+        self.diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .count()
     }
 
     pub fn warnings(&self) -> usize {
-        self.diagnostics.iter().filter(|d| d.severity == Severity::Warning).count()
+        self.diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Warning)
+            .count()
     }
 
     /// Errors and warnings (deprecations and notes aside).
     pub fn problems(&self) -> usize {
-        self.diagnostics.iter().filter(|d| d.severity != Severity::Info).count()
+        self.diagnostics
+            .iter()
+            .filter(|d| d.severity != Severity::Info)
+            .count()
     }
 
     /// The checker ran and found nothing to fix.
@@ -283,10 +312,17 @@ impl Report {
     /// with its plain-language explanation and the fixes it offers.
     pub fn to_json(&self) -> serde_json::Value {
         let mut v = serde_json::to_value(self).unwrap_or_default();
-        if let Some(list) = v.get_mut("diagnostics").and_then(serde_json::Value::as_array_mut) {
+        if let Some(list) = v
+            .get_mut("diagnostics")
+            .and_then(serde_json::Value::as_array_mut)
+        {
             for (json, d) in list.iter_mut().zip(&self.diagnostics) {
                 json["explanation"] = explain(d, self.target, self.version.as_deref()).into();
-                json["fixes"] = fixes_for(d).iter().map(|f| f.id()).collect::<Vec<_>>().into();
+                json["fixes"] = fixes_for(d)
+                    .iter()
+                    .map(|f| f.id())
+                    .collect::<Vec<_>>()
+                    .into();
             }
         }
         v["errors"] = self.errors().into();
@@ -302,12 +338,22 @@ impl Report {
                 order.push(d.file.clone());
             }
         }
-        let rank = |f: &Option<PathBuf>| f.as_ref().map_or(usize::MAX, |f| self.files.iter().position(|x| x == f).unwrap_or(usize::MAX - 1));
+        let rank = |f: &Option<PathBuf>| {
+            f.as_ref().map_or(usize::MAX, |f| {
+                self.files
+                    .iter()
+                    .position(|x| x == f)
+                    .unwrap_or(usize::MAX - 1)
+            })
+        };
         order.sort_by_key(rank);
-        order.into_iter().map(|f| {
-            let list = self.diagnostics.iter().filter(|d| d.file == f).collect();
-            (f, list)
-        }).collect()
+        order
+            .into_iter()
+            .map(|f| {
+                let list = self.diagnostics.iter().filter(|d| d.file == f).collect();
+                (f, list)
+            })
+            .collect()
     }
 }
 
@@ -336,7 +382,11 @@ pub struct ParseContext {
 
 impl ParseContext {
     pub fn new(target: Target, root: &Path) -> Self {
-        Self { target, root: root.to_path_buf(), files: config_tree(target, root) }
+        Self {
+            target,
+            root: root.to_path_buf(),
+            files: config_tree(target, root),
+        }
     }
 
     /// The file a checker means by `name`: absolute as is; relative to the
@@ -355,12 +405,20 @@ impl ParseContext {
         if tail == name && (joined.exists() || self.files.contains(&joined)) {
             return joined;
         }
-        if let Some(f) = self.files.iter().find(|f| f.to_string_lossy().ends_with(tail) && !tail.is_empty()) {
+        if let Some(f) = self
+            .files
+            .iter()
+            .find(|f| f.to_string_lossy().ends_with(tail) && !tail.is_empty())
+        {
             return f.clone();
         }
         // The only tree file with that name (never a guess between two).
         let file_name = Path::new(tail).file_name();
-        let named: Vec<&PathBuf> = self.files.iter().filter(|f| f.file_name() == file_name).collect();
+        let named: Vec<&PathBuf> = self
+            .files
+            .iter()
+            .filter(|f| f.file_name() == file_name)
+            .collect();
         match named.as_slice() {
             [only] => (*only).clone(),
             _ => joined,
@@ -385,7 +443,12 @@ pub struct CheckEnv {
 
 impl Default for CheckEnv {
     fn default() -> Self {
-        Self { home: None, argv: None, version: None, timeout: CHECK_TIMEOUT }
+        Self {
+            home: None,
+            argv: None,
+            version: None,
+            timeout: CHECK_TIMEOUT,
+        }
     }
 }
 
@@ -443,6 +506,7 @@ pub fn checker(target: Target) -> &'static dyn CompositorCheck {
         Target::Aqueous => &aqueous::Aqueous,
         Target::Labwc => &labwc::Labwc,
         Target::Cosmic => &cosmic::Cosmic,
+        Target::Drift => &drift::Drift,
     }
 }
 
@@ -457,7 +521,10 @@ pub fn config_tree(target: Target, root: &Path) -> Vec<PathBuf> {
             continue;
         }
         let text = read_small(&file).unwrap_or_default();
-        let mut children: Vec<PathBuf> = included_files(target, &file, &text).into_iter().map(|p| normalize(&p)).collect();
+        let mut children: Vec<PathBuf> = included_files(target, &file, &text)
+            .into_iter()
+            .map(|p| normalize(&p))
+            .collect();
         children.reverse();
         out.push(file);
         stack.extend(children);
@@ -487,7 +554,9 @@ pub fn normalize(path: &Path) -> PathBuf {
 /// Reads a config file unless it is suspiciously large.
 pub(crate) fn read_small(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
-    (meta.len() <= MAX_FILE_BYTES).then(|| std::fs::read_to_string(path).ok()).flatten()
+    (meta.len() <= MAX_FILE_BYTES)
+        .then(|| std::fs::read_to_string(path).ok())
+        .flatten()
 }
 
 /// Checks the user's real config for `target` (blocking: call it off the
@@ -498,6 +567,16 @@ pub fn check(target: Target) -> Report {
 
 /// [`check`] of any config tree.
 pub fn check_with(target: Target, root: &Path, env: &CheckEnv) -> Report {
+    check_with_cwd(target, root, None, env)
+}
+
+/// [`check_with`], resolving relative includes from `cwd` when one is given.
+pub(crate) fn check_with_cwd(
+    target: Target,
+    root: &Path,
+    cwd: Option<&Path>,
+    env: &CheckEnv,
+) -> Report {
     let started = Instant::now();
     let check = checker(target);
     let ctx = ParseContext::new(target, root);
@@ -520,10 +599,24 @@ pub fn check_with(target: Target, root: &Path, env: &CheckEnv) -> Report {
     }
     report.version = env.version.clone().or_else(|| probe_version(check, env));
     let argv = match &env.argv {
-        Some(argv) => argv.iter().map(|a| if a == CONFIG_PLACEHOLDER { root.as_os_str().to_owned() } else { a.clone() }).collect(),
-        None => std::iter::once(OsString::from(check.program())).chain(check.args(root)).collect::<Vec<_>>(),
+        Some(argv) => argv
+            .iter()
+            .map(|a| {
+                if a == CONFIG_PLACEHOLDER {
+                    root.as_os_str().to_owned()
+                } else {
+                    a.clone()
+                }
+            })
+            .collect(),
+        None => std::iter::once(OsString::from(check.program()))
+            .chain(check.args(root))
+            .collect::<Vec<_>>(),
     };
-    let cwd = root.parent().filter(|p| p.is_dir()).unwrap_or(Path::new("/"));
+    let cwd = cwd
+        .filter(|p| p.is_dir())
+        .or_else(|| root.parent().filter(|p| p.is_dir()))
+        .unwrap_or(Path::new("/"));
     match run(&argv, cwd, env, check.env()) {
         Err(RunError::NotFound) => report.status = CheckerStatus::NotInstalled,
         Err(RunError::TimedOut) => report.status = CheckerStatus::TimedOut,
@@ -548,9 +641,22 @@ pub fn check_with(target: Target, root: &Path, env: &CheckEnv) -> Report {
                     let lines: Vec<&str> = full.lines().filter(|l| !l.trim().is_empty()).collect();
                     lines[lines.len().saturating_sub(MAX_RAW_LINES)..].join("\n")
                 } else {
-                    report.raw.lines().filter(|l| !l.trim().is_empty()).take(MAX_RAW_LINES).collect::<Vec<_>>().join("\n")
+                    report
+                        .raw
+                        .lines()
+                        .filter(|l| !l.trim().is_empty())
+                        .take(MAX_RAW_LINES)
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 };
-                diags.push(Diagnostic::new(Severity::Error, if text.is_empty() { t("The checker rejected the config without saying why.").to_string() } else { text }));
+                diags.push(Diagnostic::new(
+                    Severity::Error,
+                    if text.is_empty() {
+                        t("The checker rejected the config without saying why.").to_string()
+                    } else {
+                        text
+                    },
+                ));
             }
             report.diagnostics = finish(target, diags, &ctx, check);
         }
@@ -564,20 +670,45 @@ const MAX_RAW_LINES: usize = 12;
 
 fn command_line(check: &dyn CompositorCheck, env: &CheckEnv) -> String {
     match &env.argv {
-        Some(argv) => argv.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "),
-        None => std::iter::once(check.program().to_string()).chain(check.args(Path::new(CONFIG_PLACEHOLDER)).into_iter().map(|a| a.to_string_lossy().into_owned())).collect::<Vec<_>>().join(" "),
+        Some(argv) => argv
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" "),
+        None => std::iter::once(check.program().to_string())
+            .chain(
+                check
+                    .args(Path::new(CONFIG_PLACEHOLDER))
+                    .into_iter()
+                    .map(|a| a.to_string_lossy().into_owned()),
+            )
+            .collect::<Vec<_>>()
+            .join(" "),
     }
 }
 
 pub(crate) fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default()
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
 }
 
 /// The installed version as the program prints it (`mango 0.18.4(release)`
 /// → `0.18.4`).
 fn probe_version(check: &dyn CompositorCheck, env: &CheckEnv) -> Option<String> {
-    let program = env.argv.as_ref().and_then(|a| a.first().cloned()).unwrap_or_else(|| check.program().into());
-    let out = run(&[program, check.version_flag().into()], Path::new("/"), env, &[]).ok()?;
+    let program = env
+        .argv
+        .as_ref()
+        .and_then(|a| a.first().cloned())
+        .unwrap_or_else(|| check.program().into());
+    let out = run(
+        &[program, check.version_flag().into()],
+        Path::new("/"),
+        env,
+        &[],
+    )
+    .ok()?;
     version_in(&out.text())
 }
 
@@ -585,7 +716,10 @@ fn probe_version(check: &dyn CompositorCheck, env: &CheckEnv) -> Option<String> 
 pub fn version_in(text: &str) -> Option<String> {
     text.split_whitespace().find_map(|w| {
         let w = w.trim_start_matches('v');
-        let v: String = w.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+        let v: String = w
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
         let v = v.trim_end_matches('.');
         (v.contains('.') && v.starts_with(|c: char| c.is_ascii_digit())).then(|| v.to_string())
     })
@@ -594,8 +728,11 @@ pub fn version_in(text: &str) -> Option<String> {
 /// The installed compositor's version (`None` when it isn't installed),
 /// asked once per process.
 pub fn installed_version(target: Target) -> Option<String> {
-    static CACHE: [std::sync::OnceLock<Option<String>>; Target::ALL.len()] = [const { std::sync::OnceLock::new() }; Target::ALL.len()];
-    CACHE[target.index()].get_or_init(|| probe_version(checker(target), &CheckEnv::default())).clone()
+    static CACHE: [std::sync::OnceLock<Option<String>>; Target::ALL.len()] =
+        [const { std::sync::OnceLock::new() }; Target::ALL.len()];
+    CACHE[target.index()]
+        .get_or_init(|| probe_version(checker(target), &CheckEnv::default()))
+        .clone()
 }
 
 enum RunError {
@@ -607,13 +744,34 @@ enum RunError {
 /// Runs `argv` read-only: stdin closed, a private empty runtime dir, no
 /// display, a timeout; both pipes drained on their own threads so a chatty
 /// checker never blocks. `extra` is the checker's own environment.
-fn run(argv: &[OsString], cwd: &Path, env: &CheckEnv, extra: &[(&str, &str)]) -> Result<Output, RunError> {
+fn run(
+    argv: &[OsString],
+    cwd: &Path,
+    env: &CheckEnv,
+    extra: &[(&str, &str)],
+) -> Result<Output, RunError> {
     use std::process::{Command, Stdio};
     let (program, args) = argv.split_first().ok_or(RunError::NotFound)?;
     let runtime = PrivateDir::new().map_err(|e| RunError::Other(e.to_string()))?;
     let mut cmd = Command::new(program);
-    cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env_clear();
-    for var in ["PATH", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "LANG", "LC_ALL", "USER", "LOGNAME"] {
+    cmd.args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_clear();
+    for var in [
+        "PATH",
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_DATA_DIRS",
+        "XDG_CONFIG_DIRS",
+        "LANG",
+        "LC_ALL",
+        "USER",
+        "LOGNAME",
+    ] {
         if let Some(v) = std::env::var_os(var) {
             cmd.env(var, v);
         }
@@ -622,8 +780,18 @@ fn run(argv: &[OsString], cwd: &Path, env: &CheckEnv, extra: &[(&str, &str)]) ->
         cmd.env("HOME", home);
     }
     // Plain output: no colours, and Niri's narrated (line-exact) reports.
-    cmd.env("XDG_RUNTIME_DIR", runtime.path()).env("NO_COLOR", "1").env("NO_GRAPHICS", "1").env("TERM", "dumb").envs(extra.iter().copied());
-    let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { RunError::NotFound } else { RunError::Other(e.to_string()) })?;
+    cmd.env("XDG_RUNTIME_DIR", runtime.path())
+        .env("NO_COLOR", "1")
+        .env("NO_GRAPHICS", "1")
+        .env("TERM", "dumb")
+        .envs(extra.iter().copied());
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            RunError::NotFound
+        } else {
+            RunError::Other(e.to_string())
+        }
+    })?;
     let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -633,8 +801,18 @@ fn run(argv: &[OsString], cwd: &Path, env: &CheckEnv, extra: &[(&str, &str)]) ->
             String::from_utf8_lossy(&buf).into_owned()
         })
     };
-    let out_thread = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
-    let err_thread = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+    let out_thread = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
+    let err_thread = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
     let deadline = Instant::now() + env.timeout;
     let status = loop {
         match child.try_wait() {
@@ -650,7 +828,11 @@ fn run(argv: &[OsString], cwd: &Path, env: &CheckEnv, extra: &[(&str, &str)]) ->
     };
     let stdout = out_thread.join().unwrap_or_default();
     let stderr = err_thread.join().unwrap_or_default();
-    Ok(Output { stdout, stderr, success: status.success() })
+    Ok(Output {
+        stdout,
+        stderr,
+        success: status.success(),
+    })
 }
 
 /// Runs `argv` the way checkers run (no display, a private runtime dir,
@@ -666,11 +848,16 @@ pub(crate) struct PrivateDir(tempfile::TempDir);
 impl PrivateDir {
     pub(crate) fn new() -> std::io::Result<Self> {
         use std::os::unix::fs::PermissionsExt as _;
-        tempfile::Builder::new().prefix("mandara-doctor-")
-            .permissions(std::fs::Permissions::from_mode(0o700)).tempdir().map(Self)
+        tempfile::Builder::new()
+            .prefix("mandara-doctor-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .map(Self)
     }
 
-    pub(crate) fn path(&self) -> &Path { self.0.path() }
+    pub(crate) fn path(&self) -> &Path {
+        self.0.path()
+    }
 }
 
 /// Removes ANSI colour / cursor sequences.
@@ -706,13 +893,22 @@ pub(crate) fn is_comment_line(target: Target, line: &str) -> bool {
 }
 
 /// Resolves, places, attributes and classifies parsed diagnostics.
-fn finish(target: Target, diags: Vec<Diagnostic>, ctx: &ParseContext, check: &dyn CompositorCheck) -> Vec<Diagnostic> {
+fn finish(
+    target: Target,
+    diags: Vec<Diagnostic>,
+    ctx: &ParseContext,
+    check: &dyn CompositorCheck,
+) -> Vec<Diagnostic> {
     let mut cache: Vec<(PathBuf, Vec<String>)> = Vec::new();
     let mut lines_of = |file: &Path| -> Vec<String> {
         if let Some((_, lines)) = cache.iter().find(|(f, _)| f == file) {
             return lines.clone();
         }
-        let lines: Vec<String> = read_small(file).unwrap_or_default().lines().map(str::to_string).collect();
+        let lines: Vec<String> = read_small(file)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect();
         cache.push((file.to_path_buf(), lines.clone()));
         lines
     };
@@ -724,7 +920,10 @@ fn finish(target: Target, diags: Vec<Diagnostic>, ctx: &ParseContext, check: &dy
         {
             for file in &ctx.files {
                 let lines = lines_of(file);
-                if let Some(i) = lines.iter().position(|l| !is_comment_line(target, l) && contains_word(l, &key)) {
+                if let Some(i) = lines
+                    .iter()
+                    .position(|l| !is_comment_line(target, l) && contains_word(l, &key))
+                {
                     d.file = Some(file.clone());
                     d.line = Some(i + 1);
                     d.guessed = true;
@@ -735,7 +934,10 @@ fn finish(target: Target, diags: Vec<Diagnostic>, ctx: &ParseContext, check: &dy
         if let (Some(file), Some(line)) = (d.file.clone(), d.line) {
             let lines = lines_of(&file);
             if d.text.is_none() {
-                d.text = lines.get(line.saturating_sub(1)).map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
+                d.text = lines
+                    .get(line.saturating_sub(1))
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty());
             }
             if d.key.is_none() {
                 d.key = d.text.as_deref().and_then(|l| check.line_key(l));
@@ -747,7 +949,9 @@ fn finish(target: Target, diags: Vec<Diagnostic>, ctx: &ParseContext, check: &dy
             None if d.message.contains("/mandara/generated/") => Owner::Mandara,
             None => Owner::User,
         };
-        if d.owner == Owner::Mandara && matches!(d.kind, DiagKind::UnknownOption | DiagKind::InvalidValue) {
+        if d.owner == Owner::Mandara
+            && matches!(d.kind, DiagKind::UnknownOption | DiagKind::InvalidValue)
+        {
             d.kind = DiagKind::UnsupportedByVersion;
         }
         d.id = diagnostic_id(target, &d);
@@ -773,8 +977,19 @@ fn contains_word(line: &str, word: &str) -> bool {
 fn diagnostic_id(target: Target, d: &Diagnostic) -> String {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
-    let key = format!("{}|{}|{}|{}", target.name(), d.file.as_ref().map(|f| f.display().to_string()).unwrap_or_default(), d.line.unwrap_or_default(), d.message);
-    let hash = key.bytes().fold(OFFSET, |h, b| (h ^ u64::from(b)).wrapping_mul(PRIME));
+    let key = format!(
+        "{}|{}|{}|{}",
+        target.name(),
+        d.file
+            .as_ref()
+            .map(|f| f.display().to_string())
+            .unwrap_or_default(),
+        d.line.unwrap_or_default(),
+        d.message
+    );
+    let hash = key
+        .bytes()
+        .fold(OFFSET, |h, b| (h ^ u64::from(b)).wrapping_mul(PRIME));
     format!("{hash:016x}")[..ID_DIGITS].to_string()
 }
 
@@ -784,17 +999,64 @@ pub fn explain(d: &Diagnostic, target: Target, version: Option<&str>) -> String 
     let key = d.key.as_deref().unwrap_or("?");
     let version = version.unwrap_or("?");
     match d.kind {
-        DiagKind::UnknownOption => tf("{compositor} doesn't know `{key}`. It may be misspelled, or it was renamed or removed in a newer version.", &[("compositor", &compositor), ("key", &key)]),
-        DiagKind::RemovedOption => tf("`{key}` worked with your previous version, but {compositor} {version} no longer accepts it: it was probably renamed or removed in this update.", &[("compositor", &compositor), ("key", &key), ("version", &version)]),
-        DiagKind::UnsupportedByVersion => tf("Mandara wrote `{key}`, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.", &[("compositor", &compositor), ("key", &key), ("version", &version)]),
-        DiagKind::Deprecated => tf("`{key}` still works, but {compositor} has deprecated it and a future version may drop it.", &[("compositor", &compositor), ("key", &key)]),
-        DiagKind::SyntaxError => tf("{compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or `=`), so it may skip everything after it.", &[("compositor", &compositor)]),
-        DiagKind::InvalidValue => tf("{compositor} knows `{key}`, but not the value it is given here.", &[("compositor", &compositor), ("key", &key)]),
-        DiagKind::BindConflict => tf("This key combination is bound more than once; {compositor} uses only one of the binds.", &[("compositor", &compositor)]),
-        DiagKind::MissingInclude => tf("This line includes a file that isn't there, so {compositor} can't load it.", &[("compositor", &compositor)]),
+        DiagKind::UnknownOption => tf(
+            "{compositor} doesn't know `{key}`. It may be misspelled, or it was renamed or removed in a newer version.",
+            &[("compositor", &compositor), ("key", &key)],
+        ),
+        DiagKind::RemovedOption => tf(
+            "`{key}` worked with your previous version, but {compositor} {version} no longer accepts it: it was probably renamed or removed in this update.",
+            &[
+                ("compositor", &compositor),
+                ("key", &key),
+                ("version", &version),
+            ],
+        ),
+        DiagKind::UnsupportedByVersion => tf(
+            "Mandara wrote `{key}`, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.",
+            &[
+                ("compositor", &compositor),
+                ("key", &key),
+                ("version", &version),
+            ],
+        ),
+        DiagKind::Deprecated => tf(
+            "`{key}` still works, but {compositor} has deprecated it and a future version may drop it.",
+            &[("compositor", &compositor), ("key", &key)],
+        ),
+        DiagKind::SyntaxError => tf(
+            "{compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or `=`), so it may skip everything after it.",
+            &[("compositor", &compositor)],
+        ),
+        DiagKind::InvalidValue => tf(
+            "{compositor} knows `{key}`, but not the value it is given here.",
+            &[("compositor", &compositor), ("key", &key)],
+        ),
+        DiagKind::BindConflict => tf(
+            "This key combination is bound more than once; {compositor} uses only one of the binds.",
+            &[("compositor", &compositor)],
+        ),
+        DiagKind::MissingInclude => tf(
+            "This line includes a file that isn't there, so {compositor} can't load it.",
+            &[("compositor", &compositor)],
+        ),
         // Mandara's own findings (River has no checker) explain themselves.
-        DiagKind::Other if matches!(target, Target::River | Target::KWin | Target::Aqueous | Target::Labwc | Target::Cosmic) => d.message.clone(),
-        DiagKind::Other => tf("{compositor} reported a problem here.", &[("compositor", &compositor)]),
+        DiagKind::Other
+            if matches!(
+                target,
+                Target::River
+                    | Target::KWin
+                    | Target::Aqueous
+                    | Target::Labwc
+                    | Target::Cosmic
+                    | Target::Drift
+            ) =>
+        {
+            d.message.clone()
+        }
+        DiagKind::Other => tf(
+            "{compositor} reported a problem here.",
+            &[("compositor", &compositor)],
+        ),
     }
 }
 
@@ -815,4 +1077,3 @@ pub fn fixes_for(d: &Diagnostic) -> Vec<fix::Fix> {
     }
     out
 }
-

@@ -18,6 +18,7 @@ pub enum CompositorKind {
     Aqueous,
     Labwc,
     Cosmic,
+    DriftWM,
 }
 
 impl CompositorKind {
@@ -35,6 +36,7 @@ impl CompositorKind {
             CompositorKind::Aqueous => Target::Aqueous,
             CompositorKind::Labwc => Target::Labwc,
             CompositorKind::Cosmic => Target::Cosmic,
+            CompositorKind::DriftWM => Target::Drift,
         }
     }
 }
@@ -83,8 +85,14 @@ pub struct WorkspaceStatus {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NavigationModel {
-    BitmaskTags { tags: Vec<TagStatus>, active_layout: String, keymode: String },
-    Workspaces { workspaces: Vec<WorkspaceStatus> },
+    BitmaskTags {
+        tags: Vec<TagStatus>,
+        active_layout: String,
+        keymode: String,
+    },
+    Workspaces {
+        workspaces: Vec<WorkspaceStatus>,
+    },
 }
 
 impl NavigationModel {
@@ -94,7 +102,10 @@ impl NavigationModel {
             Self::BitmaskTags { tags, .. } => (tags, &[]),
             Self::Workspaces { workspaces } => (&[], workspaces),
         };
-        tags.iter().filter(|t| t.active).map(|t| t.id).chain(workspaces.iter().filter(|w| w.active).map(|w| w.id))
+        tags.iter()
+            .filter(|t| t.active)
+            .map(|t| t.id)
+            .chain(workspaces.iter().filter(|w| w.active).map(|w| w.id))
     }
 
     /// At least one of these client tags is currently active.
@@ -105,7 +116,9 @@ impl NavigationModel {
     /// Bit `n-1` for active numeric tags in the range 1..=32.
     /// Named-workspace membership uses [`Self::contains_active`].
     pub fn active_mask(&self) -> u32 {
-        self.active_ids().filter_map(|id| id.checked_sub(1).and_then(|bit| 1u32.checked_shl(bit))).fold(0, |mask, bit| mask | bit)
+        self.active_ids()
+            .filter_map(|id| id.checked_sub(1).and_then(|bit| 1u32.checked_shl(bit)))
+            .fold(0, |mask, bit| mask | bit)
     }
 }
 
@@ -116,14 +129,25 @@ mod navigation_tests {
     #[test]
     fn active_membership_preserves_named_and_large_numbered_workspaces() {
         let model = NavigationModel::Workspaces {
-            workspaces: [7, 64, UNNUMBERED_ID_BASE].into_iter().map(|id| WorkspaceStatus {
-                id, name: id.to_string(), active: id != 7, occupied: true, urgent: false, layout: String::new(),
-            }).collect(),
+            workspaces: [7, 64, UNNUMBERED_ID_BASE]
+                .into_iter()
+                .map(|id| WorkspaceStatus {
+                    id,
+                    name: id.to_string(),
+                    active: id != 7,
+                    occupied: true,
+                    urgent: false,
+                    layout: String::new(),
+                })
+                .collect(),
         };
         assert!(model.contains_active(&[64]));
         assert!(model.contains_active(&[UNNUMBERED_ID_BASE]));
         assert!(!model.contains_active(&[7]));
-        assert_eq!(model.active_ids().collect::<Vec<_>>(), [64, UNNUMBERED_ID_BASE]);
+        assert_eq!(
+            model.active_ids().collect::<Vec<_>>(),
+            [64, UNNUMBERED_ID_BASE]
+        );
         assert_eq!(model.active_mask(), 0);
     }
 }
@@ -161,7 +185,10 @@ pub struct MonitorInfo {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CompositorEvent {
     /// Navigation state for a monitor changed.
-    Navigation { monitor: String, model: NavigationModel },
+    Navigation {
+        monitor: String,
+        model: NavigationModel,
+    },
     /// The focused client changed (or its title did).
     FocusedClient(Option<ClientInfo>),
     /// The full window list changed.

@@ -682,6 +682,12 @@ pub const STUDIO_SECTIONS: &[(&str, &str, &str, &str)] = &[
     // Extend
     ("plugins", tk("Plugins"), "zap", "extensions add-ons"),
     (
+        "gpui-universe",
+        tk("GPUI Universe"),
+        "globe",
+        "gpui apps libraries awesome universe projects repository",
+    ),
+    (
         "compositor",
         tk("Compositor"),
         "tiles",

@@ -1095,7 +1095,7 @@ mod tests {
         let old: ShellConfig = toml::from_str("[launcher]\nmax_results = 9\n").unwrap();
         assert_eq!(old.launcher.max_results, 9);
         assert_eq!(old.launcher.providers.emoji.prefix, ":");
-        assert_eq!(old.dock, DockConfig::default());
+        assert_eq!(old.dock, crate::dock::absent_table());
         assert_eq!(old.clipboard.max_entries, defaults::CLIPBOARD_MAX_ENTRIES);
         assert!(old.switcher.release_commits);
         assert_eq!(old.clipboard.pinned_shown, defaults::CLIPBOARD_PINNED_SHOWN);

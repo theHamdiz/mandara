@@ -9,10 +9,11 @@
 
 pub mod aqueous;
 pub mod backend;
+pub mod drift;
 pub mod ext_workspace;
 pub mod hyprland;
-pub mod mango;
 pub mod kwin;
+pub mod mango;
 pub mod model;
 pub mod native_config;
 pub mod niri;
@@ -26,10 +27,11 @@ use std::sync::Arc;
 
 pub use aqueous::AqueousDriver;
 pub use backend::CompositorBackend;
+pub use drift::DriftDriver;
 pub use ext_workspace::ExtWorkspaceDriver;
 pub use hyprland::HyprlandDriver;
-pub use mango::{MangoDriver, WorkspaceOverviewMode};
 pub use kwin::KWinDriver;
+pub use mango::{MangoDriver, WorkspaceOverviewMode};
 pub use model::*;
 pub use niri::NiriDriver;
 pub use river::RiverDriver;
@@ -71,11 +73,19 @@ pub use umbriel::UmbrielDriver;
 /// above apply when it can't be told.
 pub fn detect() -> Option<CompositorKind> {
     let env = |name: &str| std::env::var_os(name);
-    detect_with_owner(env, display_owner).or_else(|| (std::env::var_os("WAYLAND_DISPLAY").is_some() && river::running()).then_some(CompositorKind::River))
+    detect_with_owner(env, display_owner)
+        .or_else(|| drift::present().then_some(CompositorKind::DriftWM))
+        .or_else(|| {
+            (std::env::var_os("WAYLAND_DISPLAY").is_some() && river::running())
+                .then_some(CompositorKind::River)
+        })
 }
 
 /// Prefer the display's actual server, even with just one stale socket variable.
-fn detect_with_owner(var: impl Fn(&str) -> Option<std::ffi::OsString>, owner: impl FnOnce() -> Option<CompositorKind>) -> Option<CompositorKind> {
+fn detect_with_owner(
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+    owner: impl FnOnce() -> Option<CompositorKind>,
+) -> Option<CompositorKind> {
     owner().or_else(|| detect_from(var))
 }
 
@@ -93,7 +103,11 @@ fn display_owner() -> Option<CompositorKind> {
 #[cfg(target_os = "linux")]
 pub fn display_server_pid() -> Option<u32> {
     let display = std::path::PathBuf::from(std::env::var_os("WAYLAND_DISPLAY")?);
-    let path = if display.is_absolute() { display } else { std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(display) };
+    let path = if display.is_absolute() {
+        display
+    } else {
+        std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(display)
+    };
     let stream = std::os::unix::net::UnixStream::connect(path).ok()?;
     peer_pid(&stream)
 }
@@ -107,18 +121,32 @@ fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
     // SAFETY: the connected socket is live, and the kernel receives an aligned
     // writable ucred buffer and its exact size. Its PID remains a raw integer:
     // zero is a valid response when the peer is outside our PID namespace.
-    let result = unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, credentials.as_mut_ptr().cast(), &mut length) };
-    if result != 0 || length != expected { return None; }
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            credentials.as_mut_ptr().cast(),
+            &mut length,
+        )
+    };
+    if result != 0 || length != expected {
+        return None;
+    }
     // SAFETY: successful SO_PEERCRED initialized the complete ucred above.
     let credentials = unsafe { credentials.assume_init() };
     visible_pid(credentials.pid)
 }
 
 #[cfg(target_os = "linux")]
-fn visible_pid(pid: libc::pid_t) -> Option<u32> { u32::try_from(pid).ok().filter(|pid| *pid != 0) }
+fn visible_pid(pid: libc::pid_t) -> Option<u32> {
+    u32::try_from(pid).ok().filter(|pid| *pid != 0)
+}
 
 #[cfg(not(target_os = "linux"))]
-pub fn display_server_pid() -> Option<u32> { None }
+pub fn display_server_pid() -> Option<u32> {
+    None
+}
 
 #[cfg(not(target_os = "linux"))]
 fn display_owner() -> Option<CompositorKind> {
@@ -139,6 +167,7 @@ fn kind_of_process(name: &str) -> Option<CompositorKind> {
         "aqueous" => Some(CompositorKind::Aqueous),
         "labwc" => Some(CompositorKind::Labwc),
         "cosmic-comp" => Some(CompositorKind::Cosmic),
+        "driftwm" => Some(CompositorKind::DriftWM),
         _ => None,
     }
 }
@@ -151,18 +180,29 @@ pub fn detected() -> Option<CompositorKind> {
     detected_with(&KIND, detect)
 }
 
-fn detected_with(cache: &std::sync::OnceLock<Option<CompositorKind>>, detect: impl FnOnce() -> Option<CompositorKind>) -> Option<CompositorKind> {
+fn detected_with(
+    cache: &std::sync::OnceLock<Option<CompositorKind>>,
+    detect: impl FnOnce() -> Option<CompositorKind>,
+) -> Option<CompositorKind> {
     *cache.get_or_init(detect)
 }
 
 /// [`detect`] over any environment.
 pub fn detect_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<CompositorKind> {
     let set = |name: &str| var(name).is_some_and(|v| !v.is_empty());
-    let desktop = |name: &str| var("XDG_CURRENT_DESKTOP").is_some_and(|d| d.to_string_lossy().split(':').any(|d| d.eq_ignore_ascii_case(name)));
+    let desktop = |name: &str| {
+        var("XDG_CURRENT_DESKTOP").is_some_and(|d| {
+            d.to_string_lossy()
+                .split(':')
+                .any(|d| d.eq_ignore_ascii_case(name))
+        })
+    };
     // A Niri nested inside Aqueous inherits Aqueous's socket and desktop
     // name (Niri names itself only when it runs a whole session), but its
     // own socket names the Wayland display it serves.
-    let niri_here = var("NIRI_SOCKET").zip(var("WAYLAND_DISPLAY")).is_some_and(|(socket, display)| niri_serves(&socket, &display));
+    let niri_here = var("NIRI_SOCKET")
+        .zip(var("WAYLAND_DISPLAY"))
+        .is_some_and(|(socket, display)| niri_serves(&socket, &display));
     // An inherited Niri socket that names another display: Niri is the
     // outer compositor, not the one Mandara is on.
     let niri_outer = set("NIRI_SOCKET") && set("WAYLAND_DISPLAY") && !niri_here;
@@ -194,6 +234,8 @@ pub fn detect_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<C
         Some(CompositorKind::Cosmic)
     } else if desktop("river") {
         Some(CompositorKind::River)
+    } else if set("DRIFTWM_SOCKET") || desktop("driftwm") {
+        Some(CompositorKind::DriftWM)
     } else {
         None
     }
@@ -202,9 +244,19 @@ pub fn detect_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<C
 /// Whether Niri's IPC socket belongs to the Wayland display `display`:
 /// Niri names it `niri.<display>.<pid>.sock` (`display` may also be a path).
 fn niri_serves(socket: &std::ffi::OsStr, display: &std::ffi::OsStr) -> bool {
-    let name = |p: &std::ffi::OsStr| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned());
-    let (Some(socket), Some(display)) = (name(socket), name(display)) else { return false };
-    !display.is_empty() && socket.strip_prefix("niri.").and_then(|rest| rest.strip_prefix(display.as_str())).is_some_and(|rest| rest.starts_with('.'))
+    let name = |p: &std::ffi::OsStr| {
+        std::path::Path::new(p)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+    };
+    let (Some(socket), Some(display)) = (name(socket), name(display)) else {
+        return false;
+    };
+    !display.is_empty()
+        && socket
+            .strip_prefix("niri.")
+            .and_then(|rest| rest.strip_prefix(display.as_str()))
+            .is_some_and(|rest| rest.starts_with('.'))
 }
 
 /// Starts an interactive move of the window under the pointer, for client-
@@ -213,7 +265,8 @@ fn niri_serves(socket: &std::ffi::OsStr, display: &std::ffi::OsStr) -> bool {
 /// button). Returns `false` where the standard request already works.
 pub fn begin_interactive_move() -> bool {
     match detected() {
-        Some(CompositorKind::MangoWM) => mango::MangoDriver::from_env().is_some_and(|c| c.dispatch("moveresize", &["curmove"]).is_ok()),
+        Some(CompositorKind::MangoWM) => mango::MangoDriver::from_env()
+            .is_some_and(|c| c.dispatch("moveresize", &["curmove"]).is_ok()),
         _ => false,
     }
 }
@@ -221,15 +274,36 @@ pub fn begin_interactive_move() -> bool {
 /// Connects to the running compositor's native IPC.
 pub fn connect() -> Option<Arc<dyn CompositorBackend>> {
     match detected()? {
-        CompositorKind::MangoWM => MangoDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>),
-        CompositorKind::Niri => NiriDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>),
-        CompositorKind::Hyprland => HyprlandDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>),
-        CompositorKind::Umbriel => UmbrielDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>),
-        CompositorKind::Sway => SwayDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>),
-        CompositorKind::River => RiverDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>),
-        CompositorKind::KWin => KWinDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>),
-        CompositorKind::Aqueous => AqueousDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>),
-        kind @ (CompositorKind::Labwc | CompositorKind::Cosmic) => ExtWorkspaceDriver::from_env(kind).map(|d| Arc::new(d) as Arc<dyn CompositorBackend>),
+        CompositorKind::MangoWM => {
+            MangoDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
+        CompositorKind::Niri => {
+            NiriDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
+        CompositorKind::Hyprland => {
+            HyprlandDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
+        CompositorKind::Umbriel => {
+            UmbrielDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
+        CompositorKind::Sway => {
+            SwayDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
+        CompositorKind::River => {
+            RiverDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
+        CompositorKind::KWin => {
+            KWinDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
+        CompositorKind::Aqueous => {
+            AqueousDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
+        CompositorKind::DriftWM => {
+            DriftDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
+        kind @ (CompositorKind::Labwc | CompositorKind::Cosmic) => {
+            ExtWorkspaceDriver::from_env(kind).map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
     }
 }
 
@@ -249,7 +323,13 @@ mod tests {
             let cache = std::sync::OnceLock::new();
             let calls = std::cell::Cell::new(0);
             for _ in 0..3 {
-                assert_eq!(super::detected_with(&cache, || { calls.set(calls.get() + 1); expected }), expected);
+                assert_eq!(
+                    super::detected_with(&cache, || {
+                        calls.set(calls.get() + 1);
+                        expected
+                    }),
+                    expected
+                );
             }
             assert_eq!(calls.get(), 1);
         }
@@ -272,74 +352,192 @@ mod tests {
     #[test]
     fn detection_never_mistakes_one_compositor_for_another() {
         assert_eq!(detect_with(&[]), None);
-        assert_eq!(detect_with(&[("SWAYSOCK", "/run/user/1000/sway-ipc.1000.42.sock"), ("I3SOCK", "/run/user/1000/sway-ipc.1000.42.sock")]), Some(CompositorKind::Sway));
+        assert_eq!(
+            detect_with(&[
+                ("SWAYSOCK", "/run/user/1000/sway-ipc.1000.42.sock"),
+                ("I3SOCK", "/run/user/1000/sway-ipc.1000.42.sock")
+            ]),
+            Some(CompositorKind::Sway)
+        );
         // Niri or Hyprland nested in sway inherit SWAYSOCK: their own
         // variable wins.
-        assert_eq!(detect_with(&[("SWAYSOCK", "/s"), ("NIRI_SOCKET", "/n")]), Some(CompositorKind::Niri));
-        assert_eq!(detect_with(&[("SWAYSOCK", "/s"), ("HYPRLAND_INSTANCE_SIGNATURE", "abc")]), Some(CompositorKind::Hyprland));
-        assert_eq!(detect_with(&[("SWAYSOCK", "/s"), ("MANGO_INSTANCE_SIGNATURE", "/m")]), Some(CompositorKind::MangoWM));
+        assert_eq!(
+            detect_with(&[("SWAYSOCK", "/s"), ("NIRI_SOCKET", "/n")]),
+            Some(CompositorKind::Niri)
+        );
+        assert_eq!(
+            detect_with(&[("SWAYSOCK", "/s"), ("HYPRLAND_INSTANCE_SIGNATURE", "abc")]),
+            Some(CompositorKind::Hyprland)
+        );
+        assert_eq!(
+            detect_with(&[("SWAYSOCK", "/s"), ("MANGO_INSTANCE_SIGNATURE", "/m")]),
+            Some(CompositorKind::MangoWM)
+        );
         // Sway nested in Niri, with a session that names it.
-        assert_eq!(detect_with(&[("SWAYSOCK", "/s"), ("NIRI_SOCKET", "/n"), ("XDG_CURRENT_DESKTOP", "sway")]), Some(CompositorKind::Sway));
+        assert_eq!(
+            detect_with(&[
+                ("SWAYSOCK", "/s"),
+                ("NIRI_SOCKET", "/n"),
+                ("XDG_CURRENT_DESKTOP", "sway")
+            ]),
+            Some(CompositorKind::Sway)
+        );
         // The desktop name alone isn't a running sway.
         assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "sway")]), None);
-        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "sway:wlroots"), ("SWAYSOCK", "/s")]), Some(CompositorKind::Sway));
-        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "umbriel"), ("SWAYSOCK", "/s")]), Some(CompositorKind::Umbriel));
-        assert_eq!(detect_with(&[("SWAYSOCK", "")]), None, "an empty variable is unset");
+        assert_eq!(
+            detect_with(&[("XDG_CURRENT_DESKTOP", "sway:wlroots"), ("SWAYSOCK", "/s")]),
+            Some(CompositorKind::Sway)
+        );
+        assert_eq!(
+            detect_with(&[("XDG_CURRENT_DESKTOP", "umbriel"), ("SWAYSOCK", "/s")]),
+            Some(CompositorKind::Umbriel)
+        );
+        assert_eq!(
+            detect_with(&[("SWAYSOCK", "")]),
+            None,
+            "an empty variable is unset"
+        );
         // River sets nothing itself; a session naming it is River, and a
         // compositor nested in it (inheriting that name) is still found by
         // its own variable.
-        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "river")]), Some(CompositorKind::River));
-        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "river"), ("NIRI_SOCKET", "/n")]), Some(CompositorKind::Niri));
-        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "river"), ("SWAYSOCK", "/s")]), Some(CompositorKind::Sway));
-        assert_eq!(detect_with(&[("NIRI_SOCKET", "/n")]), Some(CompositorKind::Niri));
-        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "KDE")]), Some(CompositorKind::KWin));
-        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "Plasma")]), Some(CompositorKind::KWin));
-        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "KDE"), ("NIRI_SOCKET", "/n")]), Some(CompositorKind::Niri));
+        assert_eq!(
+            detect_with(&[("XDG_CURRENT_DESKTOP", "river")]),
+            Some(CompositorKind::River)
+        );
+        assert_eq!(
+            detect_with(&[("XDG_CURRENT_DESKTOP", "river"), ("NIRI_SOCKET", "/n")]),
+            Some(CompositorKind::Niri)
+        );
+        assert_eq!(
+            detect_with(&[("XDG_CURRENT_DESKTOP", "river"), ("SWAYSOCK", "/s")]),
+            Some(CompositorKind::Sway)
+        );
+        assert_eq!(
+            detect_with(&[("NIRI_SOCKET", "/n")]),
+            Some(CompositorKind::Niri)
+        );
+        assert_eq!(
+            detect_with(&[("XDG_CURRENT_DESKTOP", "KDE")]),
+            Some(CompositorKind::KWin)
+        );
+        assert_eq!(
+            detect_with(&[("XDG_CURRENT_DESKTOP", "Plasma")]),
+            Some(CompositorKind::KWin)
+        );
+        assert_eq!(
+            detect_with(&[("XDG_CURRENT_DESKTOP", "KDE"), ("NIRI_SOCKET", "/n")]),
+            Some(CompositorKind::Niri)
+        );
         // Aqueous: its socket, never its desktop name alone (and never
         // River, which it derives from).
         let socket = ("AQUEOUS_SOCKET", "/run/user/1000/aqueous/0f3c/ipc.sock");
         assert_eq!(detect_with(&[socket]), Some(CompositorKind::Aqueous));
-        assert_eq!(detect_with(&[socket, ("XDG_CURRENT_DESKTOP", "Aqueous")]), Some(CompositorKind::Aqueous));
+        assert_eq!(
+            detect_with(&[socket, ("XDG_CURRENT_DESKTOP", "Aqueous")]),
+            Some(CompositorKind::Aqueous)
+        );
         assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "Aqueous")]), None);
         assert_eq!(detect_with(&[("AQUEOUS_SOCKET", "")]), None);
         // A compositor nested in Aqueous inherits its socket: its own
         // variable wins; Aqueous nested elsewhere names itself.
-        assert_eq!(detect_with(&[socket, ("NIRI_SOCKET", "/n")]), Some(CompositorKind::Niri));
-        assert_eq!(detect_with(&[socket, ("SWAYSOCK", "/s")]), Some(CompositorKind::Sway));
-        assert_eq!(detect_with(&[socket, ("NIRI_SOCKET", "/n"), ("XDG_CURRENT_DESKTOP", "Aqueous")]), Some(CompositorKind::Aqueous));
+        assert_eq!(
+            detect_with(&[socket, ("NIRI_SOCKET", "/n")]),
+            Some(CompositorKind::Niri)
+        );
+        assert_eq!(
+            detect_with(&[socket, ("SWAYSOCK", "/s")]),
+            Some(CompositorKind::Sway)
+        );
+        assert_eq!(
+            detect_with(&[
+                socket,
+                ("NIRI_SOCKET", "/n"),
+                ("XDG_CURRENT_DESKTOP", "Aqueous")
+            ]),
+            Some(CompositorKind::Aqueous)
+        );
         // Niri nested inside Aqueous (Aqueous's markers inherited): Niri's
         // socket names the display Mandara is on. Aqueous nested inside
         // Niri: the inherited Niri socket names the outer display.
-        let inner_niri = [socket, ("XDG_CURRENT_DESKTOP", "Aqueous"), ("NIRI_SOCKET", "/run/user/1000/niri.wayland-2.4242.sock"), ("WAYLAND_DISPLAY", "wayland-2")];
+        let inner_niri = [
+            socket,
+            ("XDG_CURRENT_DESKTOP", "Aqueous"),
+            ("NIRI_SOCKET", "/run/user/1000/niri.wayland-2.4242.sock"),
+            ("WAYLAND_DISPLAY", "wayland-2"),
+        ];
         assert_eq!(detect_with(&inner_niri), Some(CompositorKind::Niri));
-        let inner_aqueous = [socket, ("XDG_CURRENT_DESKTOP", "Aqueous"), ("NIRI_SOCKET", "/run/user/1000/niri.wayland-1.77.sock"), ("WAYLAND_DISPLAY", "wayland-2")];
+        let inner_aqueous = [
+            socket,
+            ("XDG_CURRENT_DESKTOP", "Aqueous"),
+            ("NIRI_SOCKET", "/run/user/1000/niri.wayland-1.77.sock"),
+            ("WAYLAND_DISPLAY", "wayland-2"),
+        ];
         assert_eq!(detect_with(&inner_aqueous), Some(CompositorKind::Aqueous));
         // `wayland-1` is not `wayland-10`.
-        let near_miss = [socket, ("XDG_CURRENT_DESKTOP", "Aqueous"), ("NIRI_SOCKET", "/run/user/1000/niri.wayland-10.77.sock"), ("WAYLAND_DISPLAY", "wayland-1")];
+        let near_miss = [
+            socket,
+            ("XDG_CURRENT_DESKTOP", "Aqueous"),
+            ("NIRI_SOCKET", "/run/user/1000/niri.wayland-10.77.sock"),
+            ("WAYLAND_DISPLAY", "wayland-1"),
+        ];
         assert_eq!(detect_with(&near_miss), Some(CompositorKind::Aqueous));
-        let absolute = [socket, ("XDG_CURRENT_DESKTOP", "Aqueous"), ("NIRI_SOCKET", "/run/user/1000/niri.wayland-2.1.sock"), ("WAYLAND_DISPLAY", "/run/user/1000/wayland-2")];
+        let absolute = [
+            socket,
+            ("XDG_CURRENT_DESKTOP", "Aqueous"),
+            ("NIRI_SOCKET", "/run/user/1000/niri.wayland-2.1.sock"),
+            ("WAYLAND_DISPLAY", "/run/user/1000/wayland-2"),
+        ];
         assert_eq!(detect_with(&absolute), Some(CompositorKind::Niri));
         // Sway nested inside Aqueous and Aqueous nested inside Sway carry
         // the same variables (Sway doesn't rename the desktop): the process
         // serving the display decides, both ways round.
-        let both = [socket, ("XDG_CURRENT_DESKTOP", "Aqueous"), ("SWAYSOCK", "/run/user/1000/sway-ipc.1000.42.sock")];
-        let lookup = |name: &str| both.iter().find(|(n, _)| *n == name).map(|(_, v)| std::ffi::OsString::from(v));
-        assert_eq!(detect_with_owner(lookup, || kind_of_process("sway")), Some(CompositorKind::Sway));
-        assert_eq!(detect_with_owner(lookup, || kind_of_process("aqueous")), Some(CompositorKind::Aqueous));
+        let both = [
+            socket,
+            ("XDG_CURRENT_DESKTOP", "Aqueous"),
+            ("SWAYSOCK", "/run/user/1000/sway-ipc.1000.42.sock"),
+        ];
+        let lookup = |name: &str| {
+            both.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| std::ffi::OsString::from(v))
+        };
+        assert_eq!(
+            detect_with_owner(lookup, || kind_of_process("sway")),
+            Some(CompositorKind::Sway)
+        );
+        assert_eq!(
+            detect_with_owner(lookup, || kind_of_process("aqueous")),
+            Some(CompositorKind::Aqueous)
+        );
         // An unknown display owner leaves the variable rules in charge.
-        assert_eq!(detect_with_owner(lookup, || kind_of_process("weston")), Some(CompositorKind::Aqueous));
+        assert_eq!(
+            detect_with_owner(lookup, || kind_of_process("weston")),
+            Some(CompositorKind::Aqueous)
+        );
         // One inherited socket is still weaker evidence than the display server.
         let alone = |name: &str| (name == "SWAYSOCK").then(|| std::ffi::OsString::from("/s"));
-        assert_eq!(detect_with_owner(alone, || kind_of_process("kwin_wayland")), Some(CompositorKind::KWin));
-        assert_eq!(detect_with_owner(alone, || None), Some(CompositorKind::Sway));
-        assert_eq!(detect_with_owner(|_| None, || kind_of_process("cosmic-comp")), Some(CompositorKind::Cosmic));
+        assert_eq!(
+            detect_with_owner(alone, || kind_of_process("kwin_wayland")),
+            Some(CompositorKind::KWin)
+        );
+        assert_eq!(
+            detect_with_owner(alone, || None),
+            Some(CompositorKind::Sway)
+        );
+        assert_eq!(
+            detect_with_owner(|_| None, || kind_of_process("cosmic-comp")),
+            Some(CompositorKind::Cosmic)
+        );
         // Sway nested inside Hyprland (Hyprland's variable comes first).
         let hypr = |name: &str| match name {
             "HYPRLAND_INSTANCE_SIGNATURE" => Some(std::ffi::OsString::from("abc")),
             "SWAYSOCK" => Some("/s".into()),
             _ => None,
         };
-        assert_eq!(detect_with_owner(hypr, || kind_of_process("sway")), Some(CompositorKind::Sway));
+        assert_eq!(
+            detect_with_owner(hypr, || kind_of_process("sway")),
+            Some(CompositorKind::Sway)
+        );
         assert_eq!(kind_of_process("Hyprland"), Some(CompositorKind::Hyprland));
         assert_eq!(kind_of_process("kwin_wayland"), Some(CompositorKind::KWin));
         assert_eq!(
@@ -361,34 +559,87 @@ mod tests {
         let labwc = ("LABWC_PID", "4242");
         let desktop = ("XDG_CURRENT_DESKTOP", "labwc:wlroots");
         assert_eq!(detect_with(&[labwc]), Some(CompositorKind::Labwc));
-        assert_eq!(detect_with(&[labwc, desktop, ("LABWC_VER", "0.20.2")]), Some(CompositorKind::Labwc));
+        assert_eq!(
+            detect_with(&[labwc, desktop, ("LABWC_VER", "0.20.2")]),
+            Some(CompositorKind::Labwc)
+        );
         // The desktop name alone isn't a running labwc.
         assert_eq!(detect_with(&[desktop]), None);
         assert_eq!(detect_with(&[("LABWC_PID", "")]), None);
         // Compositors nested in labwc inherit LABWC_PID (and its desktop
         // name): their own variables win.
-        for own in [("NIRI_SOCKET", "/n"), ("SWAYSOCK", "/s"), ("HYPRLAND_INSTANCE_SIGNATURE", "abc"), ("MANGO_INSTANCE_SIGNATURE", "/m"), ("UMBRIEL_SOCKET", "/u")] {
-            assert_ne!(detect_with(&[labwc, desktop, own]), Some(CompositorKind::Labwc), "{own:?}");
+        for own in [
+            ("NIRI_SOCKET", "/n"),
+            ("SWAYSOCK", "/s"),
+            ("HYPRLAND_INSTANCE_SIGNATURE", "abc"),
+            ("MANGO_INSTANCE_SIGNATURE", "/m"),
+            ("UMBRIEL_SOCKET", "/u"),
+        ] {
+            assert_ne!(
+                detect_with(&[labwc, desktop, own]),
+                Some(CompositorKind::Labwc),
+                "{own:?}"
+            );
         }
-        assert_eq!(detect_with(&[labwc, desktop, ("SWAYSOCK", "/s")]), Some(CompositorKind::Sway));
-        let inner_niri = [labwc, desktop, ("NIRI_SOCKET", "/run/user/1000/niri.wayland-2.7.sock"), ("WAYLAND_DISPLAY", "wayland-2")];
+        assert_eq!(
+            detect_with(&[labwc, desktop, ("SWAYSOCK", "/s")]),
+            Some(CompositorKind::Sway)
+        );
+        let inner_niri = [
+            labwc,
+            desktop,
+            ("NIRI_SOCKET", "/run/user/1000/niri.wayland-2.7.sock"),
+            ("WAYLAND_DISPLAY", "wayland-2"),
+        ];
         assert_eq!(detect_with(&inner_niri), Some(CompositorKind::Niri));
         // labwc nested inside Niri, Plasma or COSMIC keeps its own name.
-        let in_niri = [labwc, ("XDG_CURRENT_DESKTOP", "niri"), ("NIRI_SOCKET", "/run/user/1000/niri.wayland-1.7.sock"), ("WAYLAND_DISPLAY", "wayland-2")];
+        let in_niri = [
+            labwc,
+            ("XDG_CURRENT_DESKTOP", "niri"),
+            ("NIRI_SOCKET", "/run/user/1000/niri.wayland-1.7.sock"),
+            ("WAYLAND_DISPLAY", "wayland-2"),
+        ];
         assert_eq!(detect_with(&in_niri), Some(CompositorKind::Labwc));
-        assert_eq!(detect_with(&[labwc, ("XDG_CURRENT_DESKTOP", "KDE")]), Some(CompositorKind::Labwc));
-        assert_eq!(detect_with(&[labwc, ("XDG_CURRENT_DESKTOP", "COSMIC")]), Some(CompositorKind::Labwc));
+        assert_eq!(
+            detect_with(&[labwc, ("XDG_CURRENT_DESKTOP", "KDE")]),
+            Some(CompositorKind::Labwc)
+        );
+        assert_eq!(
+            detect_with(&[labwc, ("XDG_CURRENT_DESKTOP", "COSMIC")]),
+            Some(CompositorKind::Labwc)
+        );
 
         let cosmic = ("XDG_CURRENT_DESKTOP", "COSMIC");
         assert_eq!(detect_with(&[cosmic]), Some(CompositorKind::Cosmic));
-        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "cosmic")]), Some(CompositorKind::Cosmic));
+        assert_eq!(
+            detect_with(&[("XDG_CURRENT_DESKTOP", "cosmic")]),
+            Some(CompositorKind::Cosmic)
+        );
         // Compositors nested in COSMIC inherit its desktop name only.
-        assert_eq!(detect_with(&[cosmic, ("NIRI_SOCKET", "/n")]), Some(CompositorKind::Niri));
-        assert_eq!(detect_with(&[cosmic, ("SWAYSOCK", "/s")]), Some(CompositorKind::Sway));
-        assert_eq!(detect_with(&[cosmic, ("HYPRLAND_INSTANCE_SIGNATURE", "abc")]), Some(CompositorKind::Hyprland));
-        assert_eq!(detect_with(&[cosmic, ("AQUEOUS_SOCKET", "/a")]), Some(CompositorKind::Aqueous));
+        assert_eq!(
+            detect_with(&[cosmic, ("NIRI_SOCKET", "/n")]),
+            Some(CompositorKind::Niri)
+        );
+        assert_eq!(
+            detect_with(&[cosmic, ("SWAYSOCK", "/s")]),
+            Some(CompositorKind::Sway)
+        );
+        assert_eq!(
+            detect_with(&[cosmic, ("HYPRLAND_INSTANCE_SIGNATURE", "abc")]),
+            Some(CompositorKind::Hyprland)
+        );
+        assert_eq!(
+            detect_with(&[cosmic, ("AQUEOUS_SOCKET", "/a")]),
+            Some(CompositorKind::Aqueous)
+        );
         // COSMIC is neither Plasma nor River.
-        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "COSMIC:river")]), Some(CompositorKind::Cosmic));
-        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "KDE")]), Some(CompositorKind::KWin));
+        assert_eq!(
+            detect_with(&[("XDG_CURRENT_DESKTOP", "COSMIC:river")]),
+            Some(CompositorKind::Cosmic)
+        );
+        assert_eq!(
+            detect_with(&[("XDG_CURRENT_DESKTOP", "KDE")]),
+            Some(CompositorKind::KWin)
+        );
     }
 }

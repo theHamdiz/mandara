@@ -30,7 +30,10 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gpui::{AnyElement, App, Context, Global, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Task, div, px};
+use gpui::{
+    AnyElement, App, Context, Global, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Task, div, px,
+};
 use mandara_config::ShellConfig;
 use mandara_config::desktop::{CornerAction, ScreenCorner};
 use mandara_core::{FlareCenter, InputMaskRegistry, concave_flare};
@@ -116,7 +119,10 @@ impl CornerGate {
     fn settle(&mut self, corner: ScreenCorner, now: Instant) {
         let s = self.slot(corner);
         if s.phase == Phase::Covered && s.reenter_until.is_some_and(|t| now > t) {
-            *s = Slot { token: s.token, ..Slot::default() };
+            *s = Slot {
+                token: s.token,
+                ..Slot::default()
+            };
         }
     }
 
@@ -124,7 +130,13 @@ impl CornerGate {
     /// the corner has an action and may fire now (on, not suppressed by a
     /// fullscreen window). Returns the dwell token to pass to [`Self::due`]
     /// once the delay is up.
-    pub fn enter(&mut self, corner: ScreenCorner, pressed: bool, allowed: bool, now: Instant) -> Option<u64> {
+    pub fn enter(
+        &mut self,
+        corner: ScreenCorner,
+        pressed: bool,
+        allowed: bool,
+        now: Instant,
+    ) -> Option<u64> {
         self.settle(corner, now);
         let next = self.next_token + 1;
         let s = self.slot(corner);
@@ -134,7 +146,12 @@ impl CornerGate {
                 None
             }
             Phase::Idle if allowed => {
-                *s = Slot { phase: Phase::Dwelling, token: next, since: Some(now), reenter_until: None };
+                *s = Slot {
+                    phase: Phase::Dwelling,
+                    token: next,
+                    since: Some(now),
+                    reenter_until: None,
+                };
                 self.next_token = next;
                 Some(next)
             }
@@ -155,12 +172,22 @@ impl CornerGate {
         self.settle(corner, now);
         let s = self.slot(corner);
         match s.phase {
-            Phase::Dwelling | Phase::Blocked => *s = Slot { token: s.token, ..Slot::default() },
+            Phase::Dwelling | Phase::Blocked => {
+                *s = Slot {
+                    token: s.token,
+                    ..Slot::default()
+                }
+            }
             Phase::Fired if covered => {
                 s.phase = Phase::Covered;
                 s.reenter_until = None;
             }
-            Phase::Fired => *s = Slot { token: s.token, ..Slot::default() },
+            Phase::Fired => {
+                *s = Slot {
+                    token: s.token,
+                    ..Slot::default()
+                }
+            }
             Phase::Idle | Phase::Covered => {}
         }
     }
@@ -179,7 +206,9 @@ impl CornerGate {
     /// fires now (it then counts as [`Phase::Fired`]).
     pub fn due(&mut self, corner: ScreenCorner, token: u64, delay: Duration, now: Instant) -> bool {
         let s = self.slot(corner);
-        let ripe = s.since.is_some_and(|since| now + DUE_SLACK >= since + delay);
+        let ripe = s
+            .since
+            .is_some_and(|since| now + DUE_SLACK >= since + delay);
         if s.phase == Phase::Dwelling && s.token == token && ripe {
             s.phase = Phase::Fired;
             s.since = None;
@@ -192,7 +221,10 @@ impl CornerGate {
     pub fn cancel(&mut self, corner: ScreenCorner) {
         let s = self.slot(corner);
         if s.phase == Phase::Dwelling {
-            *s = Slot { token: s.token, ..Slot::default() };
+            *s = Slot {
+                token: s.token,
+                ..Slot::default()
+            };
         }
     }
 
@@ -234,15 +266,40 @@ pub fn corner_is_bound(corner: ScreenCorner, this: LayoutRect, others: &[LayoutR
     let (x, y, w, h) = this;
     // A point just outside the corner along each axis (half a pixel out).
     const OUT: f32 = 0.5;
-    let px_in = if corner.is_right() { x + w - OUT } else { x + OUT };
-    let py_in = if corner.is_bottom() { y + h - OUT } else { y + OUT };
-    let px_out = if corner.is_right() { x + w + OUT } else { x - OUT };
-    let py_out = if corner.is_bottom() { y + h + OUT } else { y - OUT };
-    !others.iter().any(|o| contains(o, px_out, py_in) || contains(o, px_in, py_out))
+    let px_in = if corner.is_right() {
+        x + w - OUT
+    } else {
+        x + OUT
+    };
+    let py_in = if corner.is_bottom() {
+        y + h - OUT
+    } else {
+        y + OUT
+    };
+    let px_out = if corner.is_right() {
+        x + w + OUT
+    } else {
+        x - OUT
+    };
+    let py_out = if corner.is_bottom() {
+        y + h + OUT
+    } else {
+        y - OUT
+    };
+    !others
+        .iter()
+        .any(|o| contains(o, px_out, py_in) || contains(o, px_in, py_out))
 }
 
-fn rounded_corner_visible(config: &mandara_config::desktop::ScreenCornersConfig, corner: ScreenCorner, this: Option<LayoutRect>, others: &[LayoutRect]) -> bool {
-    config.corner_enabled(corner) && (!config.hide_between_displays || this.is_none_or(|rect| corner_is_bound(corner, rect, others)))
+fn rounded_corner_visible(
+    config: &mandara_config::desktop::ScreenCornersConfig,
+    corner: ScreenCorner,
+    this: Option<LayoutRect>,
+    others: &[LayoutRect],
+) -> bool {
+    config.corner_enabled(corner)
+        && (!config.hide_between_displays
+            || this.is_none_or(|rect| corner_is_bound(corner, rect, others)))
 }
 
 /// The flare whose filled part sits in `corner` (hollow toward the screen).
@@ -256,13 +313,18 @@ fn flare_center(corner: ScreenCorner) -> FlareCenter {
 }
 
 fn index(corner: ScreenCorner) -> usize {
-    ScreenCorner::ALL.iter().position(|c| *c == corner).unwrap_or(0)
+    ScreenCorner::ALL
+        .iter()
+        .position(|c| *c == corner)
+        .unwrap_or(0)
 }
 
 /// Whether `corner` may fire under `cfg` while a fullscreen window is (or
 /// isn't) shown on its display.
 pub fn corner_allowed(cfg: &ShellConfig, corner: ScreenCorner, fullscreen: bool) -> bool {
-    cfg.hot_corners.enabled && cfg.hot_corners.corner(corner).is_active() && (cfg.hot_corners.over_fullscreen || !fullscreen)
+    cfg.hot_corners.enabled
+        && cfg.hot_corners.corner(corner).is_active()
+        && (cfg.hot_corners.over_fullscreen || !fullscreen)
 }
 
 /// Hit square size for `cfg`, clamped to sane bounds.
@@ -300,7 +362,13 @@ fn covering(cx: &App) -> bool {
 }
 
 /// Runs a corner's action (`monitor` is recorded in the fire log).
-pub fn fire(corner: ScreenCorner, action: CornerAction, command: &str, monitor: &str, cx: &mut App) {
+pub fn fire(
+    corner: ScreenCorner,
+    action: CornerAction,
+    command: &str,
+    monitor: &str,
+    cx: &mut App,
+) {
     let dry = dry_run() && action == CornerAction::Lock;
     tracing::info!(target: "mandara::hot_corners", "{} on {monitor}: {action:?}{}", corner.id(), if dry { " (dry run)" } else { "" });
     let log = cx.default_global::<FireLog>();
@@ -308,8 +376,17 @@ pub fn fire(corner: ScreenCorner, action: CornerAction, command: &str, monitor: 
     if log.recent.len() >= FIRE_LOG_CAP {
         log.recent.pop_front();
     }
-    let at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    log.recent.push_back(FireRecord { corner, action, monitor: monitor.to_string(), at_ms, dry_run: dry });
+    let at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    log.recent.push_back(FireRecord {
+        corner,
+        action,
+        monitor: monitor.to_string(),
+        at_ms,
+        dry_run: dry,
+    });
     if !dry {
         run(action, command, cx);
     }
@@ -338,7 +415,8 @@ pub fn overview_dispatch(
         | CompositorKind::River
         | CompositorKind::KWin
         | CompositorKind::Labwc
-        | CompositorKind::Cosmic => return None,
+        | CompositorKind::Cosmic
+        | CompositorKind::DriftWM => return None,
     })
 }
 
@@ -355,18 +433,30 @@ pub fn run(action: CornerAction, command: &str, cx: &mut App) {
             let open = !shell.read(cx).sidebar_visible();
             shell.update(cx, |s, cx| s.set_sidebar(open, cx));
         }
-        CornerAction::Notifications => shell.update(cx, |s, cx| s.toggle_panel(crate::plugins::notifications::ID, cx)),
+        CornerAction::Notifications => shell.update(cx, |s, cx| {
+            s.toggle_panel(crate::plugins::notifications::ID, cx)
+        }),
         CornerAction::Lock => request_lock(crate::lock::lock_now),
         CornerAction::Overview => {
             mandara_core::shake::reset_all();
-            let Some(backend) = crate::hub::hub(cx).read(cx).compositor.clone() else { return };
-            let mango_style = crate::state::config(cx).read(cx).snapshot().compositor.mango_overview.style;
+            let Some(backend) = crate::hub::hub(cx).read(cx).compositor.clone() else {
+                return;
+            };
+            let mango_style = crate::state::config(cx)
+                .read(cx)
+                .snapshot()
+                .compositor
+                .mango_overview
+                .style;
             if let Some((cmd, args)) = overview_dispatch(backend.kind(), mango_style) {
                 if let Err(err) = backend.dispatch_raw(cmd, args) {
                     tracing::warn!("overview: {err:#}");
                 }
             } else {
-                tracing::info!("overview is unavailable through the {:?} backend", backend.kind());
+                tracing::info!(
+                    "overview is unavailable through the {:?} backend",
+                    backend.kind()
+                );
             }
         }
         CornerAction::Command => {
@@ -374,7 +464,12 @@ pub fn run(action: CornerAction, command: &str, cx: &mut App) {
             if command.is_empty() {
                 return;
             }
-            match std::process::Command::new("sh").arg("-c").arg(command).stdin(std::process::Stdio::null()).spawn() {
+            match std::process::Command::new("sh")
+                .arg("-c")
+                .arg(command)
+                .stdin(std::process::Stdio::null())
+                .spawn()
+            {
                 // Reap in the background so no zombie is left behind.
                 Ok(child) => mandara_services::reaper::adopt(child),
                 Err(err) => tracing::warn!("corner / bar command: {err}"),
@@ -408,7 +503,11 @@ impl Global for Gates {}
 impl HotCorners {
     /// Hot corners of the shell surface on `monitor`; `get` reaches this
     /// state inside the host view.
-    pub fn new<V: 'static>(monitor: String, get: fn(&mut V) -> &mut HotCorners, cx: &mut Context<V>) -> Self {
+    pub fn new<V: 'static>(
+        monitor: String,
+        get: fn(&mut V) -> &mut HotCorners,
+        cx: &mut Context<V>,
+    ) -> Self {
         let shell = crate::state::shell(cx);
         cx.observe(&shell, move |this, _, cx| {
             if !covering(cx) {
@@ -416,7 +515,11 @@ impl HotCorners {
             }
         })
         .detach();
-        Self { gate: CornerGate::default(), monitor, dwell: Default::default() }
+        Self {
+            gate: CornerGate::default(),
+            monitor,
+            dwell: Default::default(),
+        }
     }
 
     fn publish(&self, cx: &mut App) {
@@ -431,7 +534,13 @@ impl HotCorners {
         crate::bar::autohide::coverage(crate::hub::hub(cx).read(cx), &self.monitor).1
     }
 
-    fn on_hover<V: 'static>(&mut self, corner: ScreenCorner, hovered: bool, get: fn(&mut V) -> &mut HotCorners, cx: &mut Context<V>) {
+    fn on_hover<V: 'static>(
+        &mut self,
+        corner: ScreenCorner,
+        hovered: bool,
+        get: fn(&mut V) -> &mut HotCorners,
+        cx: &mut Context<V>,
+    ) {
         let now = Instant::now();
         if !hovered {
             let covered = covering(cx);
@@ -486,24 +595,53 @@ impl HotCorners {
         cx: &mut Context<V>,
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        let layout: Vec<(String, LayoutRect)> = if cfg.hot_corners.enabled || (cfg.screen_corners.enabled && cfg.screen_corners.hide_between_displays) {
+        let layout: Vec<(String, LayoutRect)> = if cfg.hot_corners.enabled
+            || (cfg.screen_corners.enabled && cfg.screen_corners.hide_between_displays)
+        {
             cx.try_global::<crate::overlays::Outputs>()
-                .map(|o| o.0.iter().map(|g| (g.name.clone(), (g.x as f32, g.y as f32, g.width as f32, g.height as f32))).collect())
+                .map(|o| {
+                    o.0.iter()
+                        .map(|g| {
+                            (
+                                g.name.clone(),
+                                (g.x as f32, g.y as f32, g.width as f32, g.height as f32),
+                            )
+                        })
+                        .collect()
+                })
                 .unwrap_or_default()
-        } else { Vec::new() };
-        let this = layout.iter().find(|(n, _)| *n == self.monitor).map(|(_, r)| *r);
-        let others: Vec<LayoutRect> = layout.iter().filter(|(n, _)| *n != self.monitor).map(|(_, r)| *r).collect();
+        } else {
+            Vec::new()
+        };
+        let this = layout
+            .iter()
+            .find(|(n, _)| *n == self.monitor)
+            .map(|(_, r)| *r);
+        let others: Vec<LayoutRect> = layout
+            .iter()
+            .filter(|(n, _)| *n != self.monitor)
+            .map(|(_, r)| *r)
+            .collect();
         if cfg.screen_corners.enabled && cfg.screen_corners.radius > 0.0 {
-            let r = cfg.screen_corners.radius.min(surface.0.min(surface.1) / 2.0);
+            let r = cfg
+                .screen_corners
+                .radius
+                .min(surface.0.min(surface.1) / 2.0);
             let ink = gpui::black();
-            for corner in ScreenCorner::ALL.into_iter().filter(|c| rounded_corner_visible(&cfg.screen_corners, *c, this, &others)) {
+            for corner in ScreenCorner::ALL
+                .into_iter()
+                .filter(|c| rounded_corner_visible(&cfg.screen_corners, *c, this, &others))
+            {
                 let (x, y) = corner_origin(corner, r, surface);
                 out.push(concave_flare(x, y, r, flare_center(corner), ink));
             }
         }
         if cfg.hot_corners.enabled {
             let size = hot_size(cfg);
-            for corner in ScreenCorner::ALL.into_iter().filter(|c| cfg.hot_corners.corner(*c).is_active()) {
+            for corner in ScreenCorner::ALL
+                .into_iter()
+                .filter(|c| cfg.hot_corners.corner(*c).is_active())
+            {
                 if this.is_some_and(|r| !corner_is_bound(corner, r, &others)) {
                     continue;
                 }
@@ -522,24 +660,32 @@ impl HotCorners {
                         // counts (else the top-left corner fired at startup,
                         // and any corner fired again on the next repaint
                         // after the pointer left it).
-                        .on_hover(cx.listener(move |this: &mut V, hovered: &bool, window, cx| {
-                            if *hovered && !window.is_window_hovered() {
-                                return;
-                            }
-                            get(this).on_hover(corner, *hovered, get, cx);
-                        }))
+                        .on_hover(
+                            cx.listener(move |this: &mut V, hovered: &bool, window, cx| {
+                                if *hovered && !window.is_window_hovered() {
+                                    return;
+                                }
+                                get(this).on_hover(corner, *hovered, get, cx);
+                            }),
+                        )
                         // Real motion in the corner: the arrival GPUI's hover
                         // state can miss after a stale repaint. A drag through
                         // the corner (button held) or a click there is never
                         // a request for its action.
-                        .on_mouse_move(cx.listener(move |this: &mut V, e: &gpui::MouseMoveEvent, window, cx| {
-                            if e.pressed_button.is_some() {
-                                get(this).on_press(corner, cx);
-                            } else if window.is_window_hovered() {
-                                get(this).on_hover(corner, true, get, cx);
-                            }
-                        }))
-                        .on_any_mouse_down(cx.listener(move |this: &mut V, _: &gpui::MouseDownEvent, _, cx| get(this).on_press(corner, cx)))
+                        .on_mouse_move(cx.listener(
+                            move |this: &mut V, e: &gpui::MouseMoveEvent, window, cx| {
+                                if e.pressed_button.is_some() {
+                                    get(this).on_press(corner, cx);
+                                } else if window.is_window_hovered() {
+                                    get(this).on_hover(corner, true, get, cx);
+                                }
+                            },
+                        ))
+                        .on_any_mouse_down(cx.listener(
+                            move |this: &mut V, _: &gpui::MouseDownEvent, _, cx| {
+                                get(this).on_press(corner, cx)
+                            },
+                        ))
                         .child(mask.region())
                         .into_any_element(),
                 );
@@ -552,7 +698,12 @@ impl HotCorners {
 // ── Commands ─────────────────────────────────────────────────────────────
 
 fn corner_arg() -> ArgSpec {
-    ArgSpec::required("corner", ArgKind::Enum, mandara_i18n::tk("which corner")).choices(&["top-left", "top-right", "bottom-left", "bottom-right"])
+    ArgSpec::required("corner", ArgKind::Enum, mandara_i18n::tk("which corner")).choices(&[
+        "top-left",
+        "top-right",
+        "bottom-left",
+        "bottom-right",
+    ])
 }
 
 pub fn register(r: &mut PluginRegistry) {
@@ -592,16 +743,27 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         "core",
-        CommandSpec::new("hotcorners trigger", mandara_i18n::tk("Run a hot corner's action now, as if the pointer rested there"), |a, cx| {
-            let corner = ScreenCorner::parse(a.str(0)?).ok_or_else(|| mandara_i18n::t("Corners: top-left, top-right, bottom-left, bottom-right").to_string())?;
-            let cfg = crate::state::config(cx).read(cx).snapshot();
-            let c = cfg.hot_corners.corner(corner).clone();
-            if !c.is_active() {
-                return Err(mandara_i18n::tf("The {corner} corner has no action", &[("corner", &corner.id())]).to_string());
-            }
-            fire(corner, c.action, &c.command, "ipc", cx);
-            Ok(json!({ "corner": corner.id(), "action": c.action }))
-        })
+        CommandSpec::new(
+            "hotcorners trigger",
+            mandara_i18n::tk("Run a hot corner's action now, as if the pointer rested there"),
+            |a, cx| {
+                let corner = ScreenCorner::parse(a.str(0)?).ok_or_else(|| {
+                    mandara_i18n::t("Corners: top-left, top-right, bottom-left, bottom-right")
+                        .to_string()
+                })?;
+                let cfg = crate::state::config(cx).read(cx).snapshot();
+                let c = cfg.hot_corners.corner(corner).clone();
+                if !c.is_active() {
+                    return Err(mandara_i18n::tf(
+                        "The {corner} corner has no action",
+                        &[("corner", &corner.id())],
+                    )
+                    .to_string());
+                }
+                fire(corner, c.action, &c.command, "ipc", cx);
+                Ok(json!({ "corner": corner.id(), "action": c.action }))
+            },
+        )
         .arg(corner_arg())
         .example("hotcorners trigger top-left"),
     );
@@ -636,8 +798,14 @@ mod tests {
         let s = (2560.0, 1440.0);
         assert_eq!(corner_origin(ScreenCorner::TopLeft, 3.0, s), (0.0, 0.0));
         assert_eq!(corner_origin(ScreenCorner::TopRight, 3.0, s), (2557.0, 0.0));
-        assert_eq!(corner_origin(ScreenCorner::BottomLeft, 3.0, s), (0.0, 1437.0));
-        assert_eq!(corner_origin(ScreenCorner::BottomRight, 3.0, s), (2557.0, 1437.0));
+        assert_eq!(
+            corner_origin(ScreenCorner::BottomLeft, 3.0, s),
+            (0.0, 1437.0)
+        );
+        assert_eq!(
+            corner_origin(ScreenCorner::BottomRight, 3.0, s),
+            (2557.0, 1437.0)
+        );
         assert_eq!(index(ScreenCorner::BottomRight), 3);
     }
 
@@ -646,13 +814,38 @@ mod tests {
         let mut config = mandara_config::desktop::ScreenCornersConfig::default();
         let this = Some((0.0, 0.0, 1920.0, 1080.0));
         let others = [(1920.0, 0.0, 1280.0, 720.0)];
-        assert!(rounded_corner_visible(&config, ScreenCorner::TopRight, this, &others));
+        assert!(rounded_corner_visible(
+            &config,
+            ScreenCorner::TopRight,
+            this,
+            &others
+        ));
         config.hide_between_displays = true;
-        assert!(!rounded_corner_visible(&config, ScreenCorner::TopRight, this, &others));
-        assert!(rounded_corner_visible(&config, ScreenCorner::BottomRight, this, &others));
+        assert!(!rounded_corner_visible(
+            &config,
+            ScreenCorner::TopRight,
+            this,
+            &others
+        ));
+        assert!(rounded_corner_visible(
+            &config,
+            ScreenCorner::BottomRight,
+            this,
+            &others
+        ));
         config.bottom_right = false;
-        assert!(!rounded_corner_visible(&config, ScreenCorner::BottomRight, this, &others));
-        assert!(rounded_corner_visible(&config, ScreenCorner::BottomLeft, this, &others));
+        assert!(!rounded_corner_visible(
+            &config,
+            ScreenCorner::BottomRight,
+            this,
+            &others
+        ));
+        assert!(rounded_corner_visible(
+            &config,
+            ScreenCorner::BottomLeft,
+            this,
+            &others
+        ));
     }
 
     #[test]
@@ -664,7 +857,10 @@ mod tests {
         assert!(!g.due(TL, token, DELAY, ms(t0, 50)), "too early");
         assert!(g.due(TL, token, DELAY, ms(t0, 120)));
         assert_eq!(g.phase(TL), Phase::Fired);
-        assert!(!g.due(TL, token, DELAY, ms(t0, 400)), "a timer never fires twice");
+        assert!(
+            !g.due(TL, token, DELAY, ms(t0, 400)),
+            "a timer never fires twice"
+        );
         // Still there: entering again (e.g. a synthetic enter) does nothing.
         assert_eq!(g.enter(TL, false, true, ms(t0, 500)), None);
     }
@@ -678,8 +874,14 @@ mod tests {
         assert_eq!(g.phase(TL), Phase::Idle);
         let second = g.enter(TL, false, true, ms(t0, 100)).unwrap();
         assert_ne!(first, second);
-        assert!(!g.due(TL, first, DELAY, ms(t0, 130)), "the first dwell's timer");
-        assert!(!g.due(TL, second, DELAY, ms(t0, 130)), "second dwell not ripe yet");
+        assert!(
+            !g.due(TL, first, DELAY, ms(t0, 130)),
+            "the first dwell's timer"
+        );
+        assert!(
+            !g.due(TL, second, DELAY, ms(t0, 130)),
+            "second dwell not ripe yet"
+        );
         assert!(g.due(TL, second, DELAY, ms(t0, 220)));
     }
 
@@ -724,7 +926,9 @@ mod tests {
         g.uncover(ms(t0, 3000));
         // No re-entry within the grace: the pointer is elsewhere (MangoWM
         // doesn't re-enter a still pointer at all).
-        let t = g.enter(TL, false, true, ms(t0, 9000)).expect("fires on a real return");
+        let t = g
+            .enter(TL, false, true, ms(t0, 9000))
+            .expect("fires on a real return");
         assert!(g.due(TL, t, DELAY, ms(t0, 9120)));
     }
 
@@ -787,16 +991,28 @@ mod tests {
     fn mango_overview_style_picks_the_dispatcher() {
         use mandara_compositor::CompositorKind;
         use mandara_config::compositor::MangoOverviewStyle;
-        assert_eq!(overview_dispatch(CompositorKind::MangoWM, MangoOverviewStyle::Classic), Some(("toggleoverview", &[] as &[&str])));
         assert_eq!(
-            overview_dispatch(CompositorKind::MangoWM, MangoOverviewStyle::WorkspaceOccupied),
+            overview_dispatch(CompositorKind::MangoWM, MangoOverviewStyle::Classic),
+            Some(("toggleoverview", &[] as &[&str]))
+        );
+        assert_eq!(
+            overview_dispatch(
+                CompositorKind::MangoWM,
+                MangoOverviewStyle::WorkspaceOccupied
+            ),
             Some(("toggleworkspaceoverview", &["occupied"] as &[&str]))
         );
         assert_eq!(
-            overview_dispatch(CompositorKind::MangoWM, MangoOverviewStyle::WorkspaceScrollAll),
+            overview_dispatch(
+                CompositorKind::MangoWM,
+                MangoOverviewStyle::WorkspaceScrollAll
+            ),
             Some(("toggleworkspaceoverview", &["scroll_all"] as &[&str]))
         );
-        assert_eq!(overview_dispatch(CompositorKind::Niri, MangoOverviewStyle::WorkspaceAll), Some(("ToggleOverview", &[] as &[&str])));
+        assert_eq!(
+            overview_dispatch(CompositorKind::Niri, MangoOverviewStyle::WorkspaceAll),
+            Some(("ToggleOverview", &[] as &[&str]))
+        );
         assert!(overview_dispatch(CompositorKind::Sway, MangoOverviewStyle::Classic).is_none());
     }
 
@@ -806,12 +1022,21 @@ mod tests {
         assert!(!corner_allowed(&cfg, TL, false), "off by default");
         cfg.hot_corners.enabled = true;
         assert!(corner_allowed(&cfg, TL, false), "default top-left overview");
-        assert!(!corner_allowed(&cfg, TL, true), "not over fullscreen windows");
+        assert!(
+            !corner_allowed(&cfg, TL, true),
+            "not over fullscreen windows"
+        );
         cfg.hot_corners.over_fullscreen = true;
         assert!(corner_allowed(&cfg, TL, true));
         assert!(!corner_allowed(&cfg, BR, false), "no action");
-        cfg.hot_corners.bottom_right = Corner { action: CornerAction::Command, command: String::new() };
-        assert!(!corner_allowed(&cfg, BR, false), "a command corner needs a command");
+        cfg.hot_corners.bottom_right = Corner {
+            action: CornerAction::Command,
+            command: String::new(),
+        };
+        assert!(
+            !corner_allowed(&cfg, BR, false),
+            "a command corner needs a command"
+        );
         cfg.hot_corners.bottom_right.command = "true".into();
         assert!(corner_allowed(&cfg, BR, false));
         cfg.hot_corners.size = 0.0;
@@ -824,7 +1049,12 @@ mod tests {
     fn only_outer_corners_of_the_layout_are_hot() {
         let left: LayoutRect = (0.0, 0.0, 2560.0, 1440.0);
         let right: LayoutRect = (2560.0, 0.0, 1920.0, 1080.0);
-        assert!(ScreenCorner::ALL.iter().all(|c| corner_is_bound(*c, left, &[])), "a single display");
+        assert!(
+            ScreenCorner::ALL
+                .iter()
+                .all(|c| corner_is_bound(*c, left, &[])),
+            "a single display"
+        );
         // Left display: its right corners touch the right display…
         assert!(!corner_is_bound(ScreenCorner::TopRight, left, &[right]));
         // …but its bottom-right is below the shorter right display.
@@ -832,7 +1062,10 @@ mod tests {
         assert!(corner_is_bound(ScreenCorner::TopLeft, left, &[right]));
         // Right display: its left corners touch the left one.
         assert!(!corner_is_bound(ScreenCorner::TopLeft, right, &[left]));
-        assert!(!corner_is_bound(ScreenCorner::BottomLeft, right, &[left]), "1080 < 1440: still beside the left display");
+        assert!(
+            !corner_is_bound(ScreenCorner::BottomLeft, right, &[left]),
+            "1080 < 1440: still beside the left display"
+        );
         assert!(corner_is_bound(ScreenCorner::TopRight, right, &[left]));
         // Stacked displays.
         let below: LayoutRect = (0.0, 1440.0, 2560.0, 1440.0);

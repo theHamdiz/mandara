@@ -44,6 +44,12 @@ pub const ID: &str = "workspaces";
 
 const PILL_H: f32 = 22.0;
 const NUMBER_W: f32 = 22.0;
+/// Approximate width of one character in a named workspace pill.
+/// Fixed because the pill is sized before its label is measured.
+const LABEL_CHAR_W_PX: f32 = 8.0;
+/// Horizontal padding around a named workspace label.
+/// Fixed so a named pill keeps the same inset on every bar.
+const LABEL_PAD_PX: f32 = 12.0;
 const ICON: f32 = 14.0;
 const ICON_GAP: f32 = 3.0;
 const MAX_ICONS: usize = 3;
@@ -521,14 +527,51 @@ struct Pill<'a> {
     extra: usize,
 }
 
+/// East Asian wide and fullwidth letters, which draw about one em across.
+fn wide_letter(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x1100..=0x115F
+            | 0x2E80..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19
+            | 0xFE30..=0xFE6F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1FAFF
+            | 0x20000..=0x3FFFD
+    )
+}
+
+/// Width of a named label. Latin keeps the narrow estimate; wide letters use the label em.
+fn label_span(label: &str) -> f32 {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let mut chars = 0usize;
+    let mut width = 0.0;
+    for grapheme in label.graphemes(true) {
+        chars += 1;
+        width += if grapheme.chars().any(wide_letter) {
+            text::LABEL
+        } else {
+            LABEL_CHAR_W_PX
+        };
+    }
+    if chars > SHORT_NAME_CHARS {
+        (width + LABEL_PAD_PX).max(NUMBER_W)
+    } else {
+        NUMBER_W
+    }
+}
+
 impl Pill<'_> {
     fn width(&self) -> f32 {
         if self.apps.is_empty() {
-            NUMBER_W
+            label_span(&self.label)
         } else {
             let n = self.apps.len() as f32;
             let extra = if self.extra > 0 { OVERFLOW_W_PX } else { 0.0 };
-            NUMBER_W - NUMBER_TUCK_PX
+            label_span(&self.label) - NUMBER_TUCK_PX
                 + n * crate::style::bar_icon(ICON)
                 + (n - 1.0) * ICON_GAP
                 + extra
@@ -591,6 +634,9 @@ impl Look {
 const APPS_INLINE: usize = 8;
 /// Workspace names this short are shown instead of their number.
 const SHORT_NAME_CHARS: usize = 2;
+/// Longest unnumbered name drawn in full on a pill, in graphemes.
+/// Fixed so a long bookmark name cannot crowd the rest of the bar.
+const NAME_LABEL_CHARS: usize = 16;
 
 fn pills<'a>(
     model: &'a NavigationModel,
@@ -616,6 +662,14 @@ fn pills<'a>(
             (Labels::Dots, _) => DOT_LABEL.into(),
             (Labels::Auto, Some(n)) if !n.is_empty() && n.chars().count() <= SHORT_NAME_CHARS => {
                 n.to_string().into()
+            }
+            // Named places, including DriftWM bookmarks, show their name.
+            (Labels::Auto, Some(n)) if mandara_compositor::is_unnumbered(id) && !n.is_empty() => {
+                use unicode_segmentation::UnicodeSegmentation as _;
+                n.graphemes(true)
+                    .take(NAME_LABEL_CHARS)
+                    .collect::<String>()
+                    .into()
             }
             // A workspace without a number (Sway's `web`): its id is made
             // up, so the start of its name stands in for the number.
@@ -1054,6 +1108,15 @@ fn shaped_strip(
             ));
         let button = match face(p, square) {
             Face::Icon(app) => button.child(app_icon(app, icon_px, fg, monochrome, palette)),
+            Face::Label if square && mandara_compositor::is_unnumbered(p.id) => {
+                use unicode_segmentation::UnicodeSegmentation as _;
+                button.child(SharedString::from(
+                    p.label
+                        .graphemes(true)
+                        .take(SHORT_NAME_CHARS)
+                        .collect::<String>(),
+                ))
+            }
             Face::Label if square => button.child(p.label.clone()),
             Face::Label => {
                 let mut button = button.child(
@@ -1231,7 +1294,21 @@ pub fn register(r: &mut PluginRegistry) {
                                             } else {
                                                 NUMBER_PAD_PX
                                             }))
-                                            .child(p.label.clone()),
+                                            .child(
+                                                if vertical
+                                                    && mandara_compositor::is_unnumbered(p.id)
+                                                {
+                                                    use unicode_segmentation::UnicodeSegmentation as _;
+                                                    SharedString::from(
+                                                        p.label
+                                                            .graphemes(true)
+                                                            .take(SHORT_NAME_CHARS)
+                                                            .collect::<String>(),
+                                                    )
+                                                } else {
+                                                    p.label.clone()
+                                                },
+                                            ),
                                     );
                                 for app in p.apps.iter().filter(|_| !vertical) {
                                     pill = pill.child(app_icon(
@@ -1864,6 +1941,30 @@ mod tests {
         settle(&mut l);
         assert_eq!(pills_of(&l), [Some(0)]);
         assert_eq!(l.blobs[0].span(), s[0], "the remaining blob never moved");
+    }
+
+    #[test]
+    fn wide_names_reserve_the_label_em() {
+        let wide = Pill {
+            id: mandara_compositor::UNNUMBERED_ID_BASE,
+            label: "界界界界界界界界界界界界界界界界".into(),
+            active: false,
+            urgent: false,
+            occupied: false,
+            apps: SmallVec::new(),
+            extra: 0,
+        };
+        assert!(wide.width() >= 16.0 * text::LABEL + LABEL_PAD_PX);
+        let latin = Pill {
+            id: mandara_compositor::UNNUMBERED_ID_BASE,
+            label: "web".into(),
+            active: false,
+            urgent: false,
+            occupied: false,
+            apps: SmallVec::new(),
+            extra: 0,
+        };
+        assert_eq!(latin.width(), 3.0 * LABEL_CHAR_W_PX + LABEL_PAD_PX);
     }
 
     #[test]

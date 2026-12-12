@@ -109,12 +109,26 @@ fn secs(s: u32) -> Option<Duration> {
 }
 
 /// The timers to arm for this situation.
-pub fn plan(cfg: &IdleConfig, on_battery: bool, inhibitors: Inhibitors, locked: bool) -> Vec<(Stage, IdleTimer)> {
+pub fn plan(
+    cfg: &IdleConfig,
+    on_battery: bool,
+    inhibitors: Inhibitors,
+    locked: bool,
+) -> Vec<(Stage, IdleTimer)> {
     let mut out = Vec::new();
     if !cfg.enabled {
         return out;
     }
-    let mut push = |stage: Stage, timeout: Duration, ignore_inhibitors: bool| out.push((stage, IdleTimer { id: stage.id(), timeout, ignore_inhibitors }));
+    let mut push = |stage: Stage, timeout: Duration, ignore_inhibitors: bool| {
+        out.push((
+            stage,
+            IdleTimer {
+                id: stage.id(),
+                timeout,
+                ignore_inhibitors,
+            },
+        ))
+    };
     push(Stage::Status, STATUS_PROBE, false);
     let locked_off = secs(cfg.locked_screen_off_s);
     if locked && let Some(d) = locked_off {
@@ -128,7 +142,8 @@ pub fn plan(cfg: &IdleConfig, on_battery: bool, inhibitors: Inhibitors, locked: 
     let lock = secs(t.lock_s).filter(|_| !locked);
     // Playing media holds the screens and sleep back, never the lock: a
     // background tab playing audio must not leave the session unlocked.
-    let screens = secs(t.screen_off_s).filter(|_| !(locked && locked_off.is_some()) && !inhibitors.media);
+    let screens =
+        secs(t.screen_off_s).filter(|_| !(locked && locked_off.is_some()) && !inhibitors.media);
     if let Some(fade) = secs(cfg.fade_s)
         && let Some(first) = [lock, screens].into_iter().flatten().min()
         && first > fade
@@ -145,7 +160,10 @@ pub fn plan(cfg: &IdleConfig, on_battery: bool, inhibitors: Inhibitors, locked: 
         push(Stage::Suspend, d, false);
     }
     for (i, b) in cfg.behaviors.iter().enumerate() {
-        if !inhibitors.media && b.enabled && !b.command.trim().is_empty() && b.power.applies(on_battery)
+        if !inhibitors.media
+            && b.enabled
+            && !b.command.trim().is_empty()
+            && b.power.applies(on_battery)
             && let Some(d) = secs(b.timeout_s)
         {
             push(Stage::Custom(i), d, false);
@@ -188,13 +206,20 @@ pub fn manager(cx: &App) -> Option<Entity<IdleManager>> {
 }
 
 fn media_playing(cx: &App) -> bool {
-    crate::hub::hub(cx).read(cx).media.as_ref().is_some_and(|m| m.status == mandara_services::PlaybackStatus::Playing)
+    crate::hub::hub(cx)
+        .read(cx)
+        .media
+        .as_ref()
+        .is_some_and(|m| m.status == mandara_services::PlaybackStatus::Playing)
 }
 
 impl IdleManager {
     fn current_inhibitors(cx: &App) -> Inhibitors {
         let cfg = config(cx).read(cx).get();
-        Inhibitors { keep_awake: crate::plugins::quick_settings::keep_awake_active(cx), media: cfg.idle.respect_media && media_playing(cx) }
+        Inhibitors {
+            keep_awake: crate::plugins::quick_settings::keep_awake_active(cx),
+            media: cfg.idle.respect_media && media_playing(cx),
+        }
     }
 
     /// Recomputes the plan; re-arms only when it changed.
@@ -210,7 +235,12 @@ impl IdleManager {
         if cfg.idle.enabled && self.handle.is_none() && self.retry.is_none() {
             self.start(cx);
         }
-        let next = plan(&cfg.idle, super::battery::on_battery(cx), self.inhibitors, self.locked);
+        let next = plan(
+            &cfg.idle,
+            super::battery::on_battery(cx),
+            self.inhibitors,
+            self.locked,
+        );
         if !force && next == self.armed {
             return;
         }
@@ -264,7 +294,9 @@ impl IdleManager {
                 self.handle = None;
                 // Back off: `rearm` runs on every hub notification and must
                 // not reconnect (thread, eventfd, Wayland connect) each time.
-                let wait = RETRY_FIRST.saturating_mul(1u32 << self.failures.min(6)).min(RETRY_MAX);
+                let wait = RETRY_FIRST
+                    .saturating_mul(1u32 << self.failures.min(6))
+                    .min(RETRY_MAX);
                 self.failures = self.failures.saturating_add(1);
                 self.retry = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(wait).await;
@@ -279,10 +311,22 @@ impl IdleManager {
                     screens_via_compositor(on, cx);
                 }
             }
-            IdleEvent::Idled(id) if Stage::from_id(id).is_some_and(|s| s != Stage::Status) && !self.idle_announced => {
+            IdleEvent::Idled(id)
+                if Stage::from_id(id).is_some_and(|s| s != Stage::Status)
+                    && !self.idle_announced =>
+            {
                 // `idle` hooks: once the first real stage is reached.
                 self.idle_announced = true;
-                hooks::emit(HookEvent::Idle, &[("stage", serde_json::to_value(Stage::from_id(id)).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default())]);
+                hooks::emit(
+                    HookEvent::Idle,
+                    &[(
+                        "stage",
+                        serde_json::to_value(Stage::from_id(id))
+                            .ok()
+                            .and_then(|v| v.as_str().map(str::to_string))
+                            .unwrap_or_default(),
+                    )],
+                );
                 self.on_event(IdleEvent::Idled(id), cx);
                 return;
             }
@@ -290,7 +334,14 @@ impl IdleManager {
                 Some(Stage::Status) => self.idle_since = Some(Instant::now() - STATUS_PROBE),
                 Some(Stage::Fade) => {
                     let t = cfg.idle.timeouts(super::battery::on_battery(cx));
-                    let stage = if t.lock_s > 0 && !self.locked && (t.screen_off_s == 0 || t.lock_s <= t.screen_off_s) { DimStage::Lock } else { DimStage::ScreensOff };
+                    let stage = if t.lock_s > 0
+                        && !self.locked
+                        && (t.screen_off_s == 0 || t.lock_s <= t.screen_off_s)
+                    {
+                        DimStage::Lock
+                    } else {
+                        DimStage::ScreensOff
+                    };
                     dim::start(Duration::from_secs(u64::from(cfg.idle.fade_s)), stage, cx);
                 }
                 Some(Stage::Lock) => {
@@ -309,7 +360,9 @@ impl IdleManager {
                     // The overlay has done its job; where the compositor cannot
                     // switch outputs off it would otherwise stay up.
                     dim::stop(cx);
-                    if Stage::from_id(id) == Some(Stage::LockedScreensOff) && !crate::lock::is_locked() {
+                    if Stage::from_id(id) == Some(Stage::LockedScreensOff)
+                        && !crate::lock::is_locked()
+                    {
                         return;
                     }
                     self.set_screens(false, cx);
@@ -337,9 +390,16 @@ impl IdleManager {
                 }
                 match Stage::from_id(id) {
                     Some(Stage::Status) => self.idle_since = None,
-                    Some(Stage::ScreensOff) | Some(Stage::LockedScreensOff) if self.screens_off => self.set_screens(true, cx),
+                    Some(Stage::ScreensOff) | Some(Stage::LockedScreensOff) if self.screens_off => {
+                        self.set_screens(true, cx)
+                    }
                     Some(Stage::Custom(i)) => {
-                        if let Some(b) = cfg.idle.behaviors.get(i).filter(|b| !b.resume_command.trim().is_empty()) {
+                        if let Some(b) = cfg
+                            .idle
+                            .behaviors
+                            .get(i)
+                            .filter(|b| !b.resume_command.trim().is_empty())
+                        {
                             run_behavior(&b.resume_command, &b.name, "resume", cfg.hooks.timeout_s);
                         }
                     }
@@ -352,7 +412,14 @@ impl IdleManager {
 
     fn set_screens(&mut self, on: bool, cx: &mut Context<Self>) {
         self.screens_off = !on;
-        hooks::emit(if on { HookEvent::ScreensOn } else { HookEvent::ScreensOff }, &[]);
+        hooks::emit(
+            if on {
+                HookEvent::ScreensOn
+            } else {
+                HookEvent::ScreensOff
+            },
+            &[],
+        );
         if mandara_services::sleep::dry_run() {
             tracing::info!("dry run: screens {}", if on { "on" } else { "off" });
             return;
@@ -368,7 +435,10 @@ impl IdleManager {
         let on_battery = super::battery::on_battery(cx);
         // Timers count from the later of re-arming and the last input; while
         // active, the last input was just now.
-        let counted = self.idle_since.map(|i| i.elapsed().min(self.armed_at.elapsed())).unwrap_or_default();
+        let counted = self
+            .idle_since
+            .map(|i| i.elapsed().min(self.armed_at.elapsed()))
+            .unwrap_or_default();
         let next: Vec<_> = self
             .armed
             .iter()
@@ -432,7 +502,16 @@ fn run_behavior(command: &str, name: &str, phase: &'static str, timeout_s: u32) 
         return;
     }
     let timeout = Duration::from_secs(u64::from(timeout_s.max(1)));
-    hooks::run_command(if phase == "idle" { "idle-behavior" } else { "idle-behavior-resume" }, command, &[("behavior", name.to_string())], timeout);
+    hooks::run_command(
+        if phase == "idle" {
+            "idle-behavior"
+        } else {
+            "idle-behavior-resume"
+        },
+        command,
+        &[("behavior", name.to_string())],
+        timeout,
+    );
 }
 
 /// Compositor fallback when wlr-output-power-management is missing.
@@ -443,16 +522,37 @@ fn screens_via_compositor(on: bool, cx: &App) {
         return;
     };
     let result = match backend.kind() {
-        CompositorKind::Niri => backend.dispatch_raw(if on { "PowerOnMonitors" } else { "PowerOffMonitors" }, &[]),
-        CompositorKind::Hyprland | CompositorKind::KWin => backend.dispatch_raw("dpms", &[if on { "on" } else { "off" }]),
+        CompositorKind::Niri => backend.dispatch_raw(
+            if on {
+                "PowerOnMonitors"
+            } else {
+                "PowerOffMonitors"
+            },
+            &[],
+        ),
+        CompositorKind::Hyprland | CompositorKind::KWin => {
+            backend.dispatch_raw("dpms", &[if on { "on" } else { "off" }])
+        }
         // Bare `dpms-on` / `dpms-off` act on every output.
-        CompositorKind::Umbriel => backend.dispatch_raw(if on { "dpms-on" } else { "dpms-off" }, &[]),
+        CompositorKind::Umbriel => {
+            backend.dispatch_raw(if on { "dpms-on" } else { "dpms-off" }, &[])
+        }
         // `output * power on|off` (sway-output(5)).
-        CompositorKind::Sway => backend.dispatch_raw("output", &["*", "power", if on { "on" } else { "off" }]),
+        CompositorKind::Sway => {
+            backend.dispatch_raw("output", &["*", "power", if on { "on" } else { "off" }])
+        }
         // Aqueous's IPC has no output power action; labwc and COSMIC have
         // no IPC (both offer wlr-output-power-management, tried first).
-        CompositorKind::MangoWM | CompositorKind::River | CompositorKind::Aqueous | CompositorKind::Labwc | CompositorKind::Cosmic => {
-            tracing::warn!("idle: {:?} without wlr-output-power-management; screens stay on", backend.kind());
+        CompositorKind::MangoWM
+        | CompositorKind::River
+        | CompositorKind::Aqueous
+        | CompositorKind::Labwc
+        | CompositorKind::Cosmic
+        | CompositorKind::DriftWM => {
+            tracing::warn!(
+                "idle: {:?} without wlr-output-power-management; screens stay on",
+                backend.kind()
+            );
             Ok(())
         }
     };
@@ -463,7 +563,9 @@ fn screens_via_compositor(on: bool, cx: &App) {
 
 /// Keep-awake for `minutes` (`0` switches it off, `None` = until off).
 fn keep_awake(minutes: Option<u64>, cx: &mut App) -> Result<serde_json::Value, String> {
-    let Some(m) = manager(cx) else { return Err(t("The idle manager is not running").into()) };
+    let Some(m) = manager(cx) else {
+        return Err(t("The idle manager is not running").into());
+    };
     let on = minutes != Some(0);
     crate::plugins::quick_settings::set_keep_awake(on, cx)?;
     m.update(cx, |m, cx| {
@@ -513,13 +615,15 @@ pub fn init(cx: &mut App) {
     let e = entity.clone();
     cx.observe(&config(cx), move |_, cx| rearm(&e, cx)).detach();
     let e = entity.clone();
-    cx.observe(&crate::hub::hub(cx), move |_, cx| rearm(&e, cx)).detach();
+    cx.observe(&crate::hub::hub(cx), move |_, cx| rearm(&e, cx))
+        .detach();
     if let Some(p) = super::battery::policy(cx) {
         let e = entity.clone();
         cx.observe(&p, move |_, cx| rearm(&e, cx)).detach();
     }
     let e = entity.clone();
-    cx.observe_global::<crate::plugins::quick_settings::KeepAwake>(move |cx| rearm(&e, cx)).detach();
+    cx.observe_global::<crate::plugins::quick_settings::KeepAwake>(move |cx| rearm(&e, cx))
+        .detach();
     let locks = crate::lock::subscribe();
     let e = entity.downgrade();
     cx.spawn(async move |cx| {
@@ -535,52 +639,76 @@ pub fn init(cx: &mut App) {
 pub fn register(r: &mut PluginRegistry) {
     r.command(
         OWNER,
-        CommandSpec::new("idle status", tk("Idle state: idle time, inhibitors, power source and the stages to come (JSON)"), |_, cx| {
-            let m = manager(cx).ok_or_else(|| t("The idle manager is not running").to_string())?;
-            Ok(m.read(cx).status(cx))
-        })
+        CommandSpec::new(
+            "idle status",
+            tk("Idle state: idle time, inhibitors, power source and the stages to come (JSON)"),
+            |_, cx| {
+                let m =
+                    manager(cx).ok_or_else(|| t("The idle manager is not running").to_string())?;
+                Ok(m.read(cx).status(cx))
+            },
+        )
         .example("idle status"),
     );
     r.command(
         OWNER,
-        CommandSpec::new("idle enable", tk("Turn Mandara's idle stages (fade, lock, screens off, sleep) on or off"), |a, cx| {
-            let current = config(cx).read(cx).get().idle.enabled;
-            let on = match a.str(0)? {
-                "on" => true,
-                "off" => false,
-                _ => !current,
-            };
-            crate::state::update_config(cx, |c| c.idle.enabled = on);
-            Ok(json!({ "enabled": on }))
-        })
-        .arg(ArgSpec::required("state", ArgKind::Enum, tk("on, off or toggle")).choices(&["on", "off", "toggle"]))
+        CommandSpec::new(
+            "idle enable",
+            tk("Turn Mandara's idle stages (fade, lock, screens off, sleep) on or off"),
+            |a, cx| {
+                let current = config(cx).read(cx).get().idle.enabled;
+                let on = match a.str(0)? {
+                    "on" => true,
+                    "off" => false,
+                    _ => !current,
+                };
+                crate::state::update_config(cx, |c| c.idle.enabled = on);
+                Ok(json!({ "enabled": on }))
+            },
+        )
+        .arg(
+            ArgSpec::required("state", ArgKind::Enum, tk("on, off or toggle"))
+                .choices(&["on", "off", "toggle"]),
+        )
         .example("idle enable on"),
     );
     r.command(
         OWNER,
-        CommandSpec::new("idle keep-awake", tk("Keep the computer awake for N minutes (0 stops; no number = until turned off)"), |a, cx| {
-            let minutes = match a.get(0) {
-                None => None,
-                Some(_) => Some(a.int(0)?.clamp(0, MAX_KEEP_AWAKE_MIN) as u64),
-            };
-            keep_awake(minutes, cx)
-        })
-        .arg(ArgSpec::optional("minutes", ArgKind::Integer, tk("how long, in minutes")))
+        CommandSpec::new(
+            "idle keep-awake",
+            tk("Keep the computer awake for N minutes (0 stops; no number = until turned off)"),
+            |a, cx| {
+                let minutes = match a.get(0) {
+                    None => None,
+                    Some(_) => Some(a.int(0)?.clamp(0, MAX_KEEP_AWAKE_MIN) as u64),
+                };
+                keep_awake(minutes, cx)
+            },
+        )
+        .arg(ArgSpec::optional(
+            "minutes",
+            ArgKind::Integer,
+            tk("how long, in minutes"),
+        ))
         .example("idle keep-awake 30")
         .example("idle keep-awake 0"),
     );
     r.command(
         OWNER,
-        CommandSpec::new("idle fade-preview", tk("Preview the fade shown before locking (move the mouse or wait to end it)"), |_, cx| {
-            let fade = secs(config(cx).read(cx).get().idle.fade_s).unwrap_or(PREVIEW_FADE);
-            dim::start(fade, DimStage::Preview, cx);
-            cx.spawn(async move |cx| {
-                cx.background_executor().timer(fade + PREVIEW_FADE).await;
-                cx.update(dim::stop);
-            })
-            .detach();
-            Ok(json!({ "seconds": fade.as_secs() }))
-        })
+        CommandSpec::new(
+            "idle fade-preview",
+            tk("Preview the fade shown before locking (move the mouse or wait to end it)"),
+            |_, cx| {
+                let fade = secs(config(cx).read(cx).get().idle.fade_s).unwrap_or(PREVIEW_FADE);
+                dim::start(fade, DimStage::Preview, cx);
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(fade + PREVIEW_FADE).await;
+                    cx.update(dim::stop);
+                })
+                .detach();
+                Ok(json!({ "seconds": fade.as_secs() }))
+            },
+        )
         .example("idle fade-preview"),
     );
 }
@@ -597,8 +725,16 @@ mod tests {
     fn cfg() -> IdleConfig {
         IdleConfig {
             enabled: true,
-            ac: IdleTimeouts { lock_s: 600, screen_off_s: 900, suspend_s: 0 },
-            battery: IdleTimeouts { lock_s: 300, screen_off_s: 240, suspend_s: 900 },
+            ac: IdleTimeouts {
+                lock_s: 600,
+                screen_off_s: 900,
+                suspend_s: 0,
+            },
+            battery: IdleTimeouts {
+                lock_s: 300,
+                screen_off_s: 240,
+                suspend_s: 900,
+            },
             fade_s: 10,
             locked_screen_off_s: 30,
             ..Default::default()
@@ -608,37 +744,118 @@ mod tests {
     #[test]
     fn plans_follow_power_source() {
         let c = cfg();
-        assert_eq!(stages(&plan(&c, false, Inhibitors::default(), false)), [(Stage::Status, 5), (Stage::Fade, 590), (Stage::Lock, 600), (Stage::ScreensOff, 900)]);
+        assert_eq!(
+            stages(&plan(&c, false, Inhibitors::default(), false)),
+            [
+                (Stage::Status, 5),
+                (Stage::Fade, 590),
+                (Stage::Lock, 600),
+                (Stage::ScreensOff, 900)
+            ]
+        );
         // On battery the screens go off first: the fade leads to that.
-        assert_eq!(stages(&plan(&c, true, Inhibitors::default(), false)), [(Stage::Status, 5), (Stage::Fade, 230), (Stage::Lock, 300), (Stage::ScreensOff, 240), (Stage::Suspend, 900)]);
-        assert!(plan(&IdleConfig { enabled: false, ..c }, false, Inhibitors::default(), false).is_empty());
+        assert_eq!(
+            stages(&plan(&c, true, Inhibitors::default(), false)),
+            [
+                (Stage::Status, 5),
+                (Stage::Fade, 230),
+                (Stage::Lock, 300),
+                (Stage::ScreensOff, 240),
+                (Stage::Suspend, 900)
+            ]
+        );
+        assert!(
+            plan(
+                &IdleConfig {
+                    enabled: false,
+                    ..c
+                },
+                false,
+                Inhibitors::default(),
+                false
+            )
+            .is_empty()
+        );
     }
 
     #[test]
     fn inhibitors_and_lock_shape_the_plan() {
         let c = cfg();
-        let held = Inhibitors { keep_awake: false, media: true };
+        let held = Inhibitors {
+            keep_awake: false,
+            media: true,
+        };
         // Media holds the screens and sleep back, but the session still locks.
-        assert_eq!(stages(&plan(&c, false, held, false)), [(Stage::Status, 5), (Stage::Fade, 590), (Stage::Lock, 600)]);
-        assert_eq!(stages(&plan(&c, true, held, false)), [(Stage::Status, 5), (Stage::Fade, 290), (Stage::Lock, 300)]);
+        assert_eq!(
+            stages(&plan(&c, false, held, false)),
+            [(Stage::Status, 5), (Stage::Fade, 590), (Stage::Lock, 600)]
+        );
+        assert_eq!(
+            stages(&plan(&c, true, held, false)),
+            [(Stage::Status, 5), (Stage::Fade, 290), (Stage::Lock, 300)]
+        );
         // Keep-awake holds everything back.
-        assert_eq!(stages(&plan(&c, false, Inhibitors { keep_awake: true, media: false }, false)), [(Stage::Status, 5)]);
+        assert_eq!(
+            stages(&plan(
+                &c,
+                false,
+                Inhibitors {
+                    keep_awake: true,
+                    media: false
+                },
+                false
+            )),
+            [(Stage::Status, 5)]
+        );
         // Locked: the short screens-off timer ignores app inhibitors.
         let locked = plan(&c, false, held, true);
-        assert_eq!(stages(&locked), [(Stage::Status, 5), (Stage::LockedScreensOff, 30)]);
+        assert_eq!(
+            stages(&locked),
+            [(Stage::Status, 5), (Stage::LockedScreensOff, 30)]
+        );
         assert!(locked[1].1.ignore_inhibitors);
-        assert_eq!(stages(&plan(&c, false, Inhibitors::default(), true)), [(Stage::Status, 5), (Stage::LockedScreensOff, 30)]);
+        assert_eq!(
+            stages(&plan(&c, false, Inhibitors::default(), true)),
+            [(Stage::Status, 5), (Stage::LockedScreensOff, 30)]
+        );
     }
 
     #[test]
     fn custom_behaviours_respect_source_and_ids_round_trip() {
         let mut c = cfg();
         c.fade_s = 0;
-        c.behaviors.push(IdleBehavior { name: "dim kbd".into(), timeout_s: 60, command: "brightnessctl -d kbd set 0".into(), power: PowerSource::Battery, ..Default::default() });
-        c.behaviors.push(IdleBehavior { name: "empty".into(), timeout_s: 60, command: " ".into(), ..Default::default() });
-        assert!(!plan(&c, false, Inhibitors::default(), false).iter().any(|(s, _)| matches!(s, Stage::Custom(_))));
-        assert!(plan(&c, true, Inhibitors::default(), false).iter().any(|(s, t)| *s == Stage::Custom(0) && t.timeout.as_secs() == 60));
-        for s in [Stage::Status, Stage::Fade, Stage::Lock, Stage::ScreensOff, Stage::Suspend, Stage::LockedScreensOff, Stage::Custom(3)] {
+        c.behaviors.push(IdleBehavior {
+            name: "dim kbd".into(),
+            timeout_s: 60,
+            command: "brightnessctl -d kbd set 0".into(),
+            power: PowerSource::Battery,
+            ..Default::default()
+        });
+        c.behaviors.push(IdleBehavior {
+            name: "empty".into(),
+            timeout_s: 60,
+            command: " ".into(),
+            ..Default::default()
+        });
+        assert!(
+            !plan(&c, false, Inhibitors::default(), false)
+                .iter()
+                .any(|(s, _)| matches!(s, Stage::Custom(_)))
+        );
+        assert!(
+            plan(&c, true, Inhibitors::default(), false)
+                .iter()
+                .any(|(s, t)| *s == Stage::Custom(0) && t.timeout.as_secs() == 60)
+        );
+        for s in [
+            Stage::Status,
+            Stage::Fade,
+            Stage::Lock,
+            Stage::ScreensOff,
+            Stage::Suspend,
+            Stage::LockedScreensOff,
+            Stage::Custom(3),
+        ] {
             assert_eq!(Stage::from_id(s.id()), Some(s));
         }
     }

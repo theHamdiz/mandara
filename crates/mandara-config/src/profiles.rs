@@ -598,6 +598,7 @@ pub fn export_text(cfg: &ShellConfig, opts: ExportOptions) -> Result<(String, Ve
         table = diff(&table, &to_table(&ShellConfig::default())?);
         // A table that made it into the export says which defaults it was
         // written for, or importing it would upgrade it as a 0.1 table.
+        keep_export_grain(&mut table, &full);
         for (section, key) in VERSIONED {
             // Sections nest with dots (`desktop.widgets`).
             let mut out = Some(&mut table);
@@ -643,6 +644,95 @@ const VERSIONED: &[(&str, &str)] = &[
     ("dock", "pins_version"),
 ];
 
+/// Writes grain in full so a later import can tell this export from an older
+/// one, which omitted grain that matched the previous defaults.
+fn keep_export_grain(table: &mut Table, full: &Table) {
+    if let Some(grain) = full.get("grain") {
+        table.insert("grain".into(), grain.clone());
+    }
+    let Some(grain) = full
+        .get("dock")
+        .and_then(Value::as_table)
+        .and_then(|dock| dock.get("grain"))
+    else {
+        return;
+    };
+    match table.get_mut("dock") {
+        Some(Value::Table(dock)) => {
+            dock.insert("grain".into(), grain.clone());
+        }
+        None => {
+            let mut dock = Table::new();
+            dock.insert("grain".into(), grain.clone());
+            table.insert("dock".into(), Value::Table(dock));
+        }
+        Some(_) => {}
+    }
+}
+
+/// Grain omitted from an import keeps the look older exports left out.
+/// A changes-only export now writes grain in full, so omitted grain means
+/// the file predates the shipped film defaults.
+fn fill_import_grain(table: &mut Table) {
+    let Ok(defaults) = to_table(&crate::ShellConfig {
+        grain: crate::grain::absent_surfaces(),
+        dock: crate::dock::absent_table(),
+        ..crate::ShellConfig::default()
+    }) else {
+        return;
+    };
+    if !table.contains_key("grain") {
+        if let Some(grain) = defaults.get("grain") {
+            table.insert("grain".into(), grain.clone());
+        }
+    } else if let (Some(Value::Table(grain)), Some(Value::Table(base))) =
+        (table.get_mut("grain"), defaults.get("grain"))
+    {
+        for (name, value) in base {
+            match grain.get_mut(name) {
+                None => {
+                    grain.insert(name.clone(), value.clone());
+                }
+                Some(Value::Table(have)) => {
+                    if let Value::Table(want) = value {
+                        for (key, fallback) in want {
+                            have.entry(key.clone()).or_insert_with(|| fallback.clone());
+                        }
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    match table.get_mut("dock") {
+        None => {
+            if let Some(dock) = defaults.get("dock") {
+                table.insert("dock".into(), dock.clone());
+            }
+        }
+        Some(Value::Table(dock)) => match dock.get_mut("grain") {
+            None => {
+                if let Some(Value::Table(base)) = defaults.get("dock")
+                    && let Some(grain) = base.get("grain")
+                {
+                    dock.insert("grain".into(), grain.clone());
+                }
+            }
+            Some(Value::Table(have)) => {
+                if let Some(Value::Table(base)) = defaults.get("dock")
+                    && let Some(Value::Table(want)) = base.get("grain")
+                {
+                    for (key, fallback) in want {
+                        have.entry(key.clone()).or_insert_with(|| fallback.clone());
+                    }
+                }
+            }
+            Some(_) => {}
+        },
+        Some(_) => {}
+    }
+}
+
 /// Parses an exported (or hand-written) config. Missing values take their
 /// defaults, so a changes-only export imports as "defaults + changes"; an
 /// export from an older version is upgraded like a config file.
@@ -659,6 +749,8 @@ pub fn import_text(text: &str, current: &ShellConfig) -> Result<ShellConfig> {
             "this export was redacted (personal values replaced); import an unredacted export instead"
         );
     }
+    let mut table = table;
+    fill_import_grain(&mut table);
     let mut cfg: ShellConfig = Value::Table(table)
         .try_into()
         .context("the file is not a Mandara config")?;
@@ -690,7 +782,16 @@ pub fn salvage(text: &str) -> (ShellConfig, Vec<String>) {
             .try_into::<ShellConfig>()
             .is_ok()
     };
-    let defaults = to_table(&ShellConfig::default()).unwrap_or_default();
+    let mut defaults = to_table(&ShellConfig::default()).unwrap_or_default();
+    // A damaged file is an existing config: omitted grain keeps the older look.
+    if let Ok(grain) = Value::try_from(crate::grain::absent_surfaces()) {
+        defaults.insert("grain".into(), grain);
+    }
+    if let Some(Value::Table(dock)) = defaults.get_mut("dock")
+        && let Ok(grain) = Value::try_from(crate::grain::absent())
+    {
+        dock.insert("grain".into(), grain);
+    }
     let mut out = defaults.clone();
     let mut dropped = Vec::new();
     for (section, value) in found {
@@ -835,7 +936,13 @@ mod tests {
         );
         assert_eq!(sensitive, vec!["plugins.settings.prayer-times.latitude"]);
         let current = ShellConfig::default();
-        assert_eq!(import_text(&text, &current).unwrap(), tweaked());
+        let imported = import_text(&text, &current).unwrap();
+        assert_eq!(
+            imported.grain, current.grain,
+            "omitted grain imports as the shipped defaults"
+        );
+        assert_eq!(imported.dock.grain, current.dock.grain);
+        assert_eq!(imported, tweaked());
         let (full, _) = export_text(&tweaked(), ExportOptions::default()).unwrap();
         assert_eq!(import_text(&full, &current).unwrap(), tweaked());
     }
@@ -1053,6 +1160,10 @@ mod tests {
         let good = toml::to_string(&tweaked()).unwrap();
         assert_eq!(salvage(&good), (tweaked(), Vec::new()));
         assert_eq!(salvage("not = [toml").0, ShellConfig::default());
+        let (damaged, _) =
+            salvage("[general]\nclock_24h = false\n[motion]\nstiffness = \"stiff\"\n");
+        assert_eq!(damaged.grain, crate::grain::absent_surfaces());
+        assert_eq!(damaged.dock.grain, crate::grain::absent());
     }
 
     #[test]

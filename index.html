@@ -4,12 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Mandara — a design-first Wayland desktop</title>
-  <meta name="description" content="A design-first Wayland desktop shell in Rust for ten compositors, with Looks, a live design studio, 88 plugins and optional offline AI control in natural language." />
+  <meta name="description" content="A design-first Wayland desktop shell in Rust for eleven compositors, with Looks, a live design studio, 88 plugins and optional offline AI control in natural language." />
   <meta name="color-scheme" content="dark light" />
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a1520" />
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f8f8" />
   <meta property="og:title" content="Mandara — your desktop, your rhythm" />
-  <meta property="og:description" content="A design-first Wayland desktop in Rust: Looks, a live design studio, ten compositors and optional local AI control in natural language." />
+  <meta property="og:description" content="A design-first Wayland desktop in Rust: Looks, a live design studio, eleven compositors and optional local AI control in natural language." />
   <meta property="og:image" content="https://thehamdiz.github.io/mandara/docs/screenshots/hero.webp" />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -106,7 +106,7 @@
     <section class="facts" aria-label="Mandara in numbers">
       <ul class="fact-row">
         <li class="fact rail-1"><span class="fact-figure">0.1<small>ms</small></span> <span class="fact-label">typical frame build</span></li>
-        <li class="fact rail-2"><span class="fact-figure">10</span> <span class="fact-label">compositors, each in its own language</span></li>
+        <li class="fact rail-2"><span class="fact-figure">11</span> <span class="fact-label">compositors, each in its own language</span></li>
         <li class="fact rail-3"><span class="fact-figure">88</span> <span class="fact-label">plugins, switched on as you need them</span></li>
         <li class="fact rail-4"><span class="fact-figure">21</span> <span class="fact-label">languages, right to left included</span></li>
       </ul>
@@ -583,7 +583,7 @@
     <!-- The compositors. -->
     <section class="section compositors" id="compositors" aria-labelledby="compositors-title">
       <header class="section-head">
-        <h2 id="compositors-title" class="display-2"><span class="d-heavy">Ten</span> <em>compositors.</em></h2>
+        <h2 id="compositors-title" class="display-2"><span class="d-heavy">Eleven</span> <em>compositors.</em></h2>
         <p>Each driver speaks its compositor’s own language. Your config gets one include line at most, checked by the compositor’s own validator and rolled back if it objects.</p>
       </header>
       <ul class="departures">
@@ -597,6 +597,7 @@
         <li class="departure"><span class="dep-name">Aqueous</span><span class="dep-fact">Workspaces</span><span class="dep-status live">Live protocol</span><p>Each output’s workspaces, windows and outputs over Aqueous’s own socket. Its settings stay in its own files; Mandara writes nothing there.</p></li>
         <li class="departure"><span class="dep-name">labwc</span><span class="dep-fact">Workspaces</span><span class="dep-status live">Live protocol</span><p>Workspaces over the standard ext-workspace protocol and windows over foreign-toplevel. Its settings stay in <code>rc.xml</code>; you add one autostart line.</p></li>
         <li class="departure"><span class="dep-name">COSMIC</span><span class="dep-fact">Workspaces</span><span class="dep-status live">Live protocol</span><p>Each output’s workspaces over ext-workspace, and windows with their workspaces over COSMIC’s own protocols. Its settings stay in COSMIC Settings.</p></li>
+        <li class="departure"><span class="dep-name">DriftWM</span><span class="dep-fact">Bookmarks</span><span class="dep-status live">Live protocol</span><p>Infinite-canvas bookmarks, windows and outputs over DriftWM’s own socket. Its settings stay in <code>~/.config/driftwm/config.toml</code>.</p></li>
       </ul>
     </section>
 
