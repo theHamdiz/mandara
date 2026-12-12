@@ -92,7 +92,7 @@ impl State {
                 w.desktops.iter().filter_map(|uuid| self.desktop_id(uuid)).collect()
             };
             ClientInfo { id: window_id(uuid), title: w.title.clone(), app_id: w.app_id.clone(), monitor: self.monitor_for(w), tags,
-                focused: w.has(WindowFlag::Active), floating: !w.has(WindowFlag::Maximized), fullscreen: w.has(WindowFlag::Fullscreen), minimized: w.has(WindowFlag::Minimized), geometry: w.geometry }
+                focused: w.has(WindowFlag::Active), floating: !w.has(WindowFlag::Maximized), fullscreen: w.has(WindowFlag::Fullscreen), minimized: w.has(WindowFlag::Minimized), geometry: w.geometry, ..Default::default() }
         }).collect()
     }
 

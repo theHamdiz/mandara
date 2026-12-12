@@ -248,6 +248,7 @@ impl RiverState {
                 fullscreen: w.fullscreen,
                 minimized: false,
                 geometry: None,
+                ..Default::default()
             })
             .collect()
     }

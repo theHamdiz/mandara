@@ -145,8 +145,9 @@ pub fn coverage(hub: &Hub, monitor: &str) -> (bool, bool) {
             n.active_ids()
                 .any(mandara_compositor::is_unnumbered)
         });
-        let visible = navigation.is_some_and(|n| n.contains_active(&c.tags))
-            || (c.fullscreen && c.tags.is_empty() && !named_active);
+        let visible = c.special_shown
+            || navigation.is_some_and(|n| n.contains_active(&c.tags))
+            || (c.fullscreen && c.tags.is_empty() && !named_active && !c.on_special);
         if !visible {
             continue;
         }
@@ -513,6 +514,13 @@ mod tests {
         hub.clients[0].tags = vec![UNNUMBERED_ID_BASE + 1];
         assert_eq!(coverage(&hub, "DP-1"), (false, false));
         assert!(!crate::switcher::client_visible(&hub.clients[0], &hub));
+        hub.clients[0].tags.clear();
+        hub.clients[0].on_special = true;
+        hub.clients[0].special_shown = true;
+        hub.clients[0].fullscreen = true;
+        assert_eq!(coverage(&hub, "DP-1"), (true, true));
+        hub.clients[0].special_shown = false;
+        assert_eq!(coverage(&hub, "DP-1"), (false, false));
     }
 
     #[test]

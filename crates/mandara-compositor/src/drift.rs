@@ -196,6 +196,7 @@ fn window_client(
             .and_then(Value::as_bool)
             .unwrap_or(false),
         geometry,
+        ..Default::default()
     })
 }
 

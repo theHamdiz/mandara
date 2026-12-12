@@ -168,6 +168,12 @@ pub struct ClientInfo {
     /// Layout-space geometry `(x, y, width, height)` when the compositor
     /// reports it (used for window screenshots).
     pub geometry: Option<(i32, i32, i32, i32)>,
+    /// The window belongs to a special workspace.
+    #[serde(default)]
+    pub on_special: bool,
+    /// That special workspace is currently shown on the window's output.
+    #[serde(default)]
+    pub special_shown: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -68,6 +68,7 @@ impl NiriWindow {
             fullscreen: false,
             minimized: false,
             geometry: None,
+            ..Default::default()
         }
     }
 }

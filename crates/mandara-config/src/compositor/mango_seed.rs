@@ -88,7 +88,8 @@ pub(super) fn seed_in(
                     .create_new(true)
                     .open(&path)
                     .context(mandara_i18n::t("creating the configuration check file"))?;
-                file.write_all(text.as_bytes())?;
+                let probe_text = anchor_relative_includes(&text, &source);
+                file.write_all(probe_text.as_bytes())?;
             }
             Some((dir, path))
         };
@@ -143,12 +144,69 @@ pub(super) fn seed_in(
     Ok(true)
 }
 
+/// Rewrites `./` includes so the probe resolves them beside the source file.
+fn anchor_relative_includes(text: &str, source: &std::path::Path) -> String {
+    let Some(dir) = source.parent() else {
+        return text.to_string();
+    };
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        out.push_str(&anchor_include_line(line, dir));
+    }
+    out
+}
+
+fn anchor_include_line(line: &str, dir: &std::path::Path) -> String {
+    let trimmed = line.trim_start();
+    let raw = trimmed
+        .strip_prefix("source_optional")
+        .or_else(|| trimmed.strip_prefix("source"))
+        .map(str::trim_start);
+    let Some(rest) = raw.and_then(|rest| rest.strip_prefix('=')) else {
+        return line.to_string();
+    };
+    let value = rest.trim().trim_end_matches('\n').trim();
+    let quoted = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+        .unwrap_or(value);
+    let Some(relative) = quoted.strip_prefix("./") else {
+        return line.to_string();
+    };
+    let absolute = dir.join(relative);
+    let prefix_len = line.len() - trimmed.len();
+    let newline = if line.ends_with('\n') { "\n" } else { "" };
+    let key = if trimmed.starts_with("source_optional") {
+        "source_optional"
+    } else {
+        "source"
+    };
+    format!(
+        "{}{key}={}{newline}",
+        &line[..prefix_len],
+        absolute.display()
+    )
+}
+
 /// Drops `drag_tile_small`, including a doctor-commented copy. Current
 /// MangoWM rejects the key, and a new installation should not receive it.
 fn without_rejected_drag_tile_small(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_var = false;
+    let mut multiline: Option<&'static str> = None;
+    let mut drop_multiline = false;
     for line in text.split_inclusive('\n') {
+        if let Some(delim) = multiline {
+            if !drop_multiline || in_var {
+                out.push_str(line);
+            }
+            if line.matches(delim).count() % 2 == 1 {
+                multiline = None;
+                drop_multiline = false;
+            }
+            continue;
+        }
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
             let header = trimmed.split('#').next().unwrap_or(trimmed).trim();
@@ -160,12 +218,27 @@ fn without_rejected_drag_tile_small(text: &str) -> String {
                 .trim();
             in_var = name.trim_matches(|c: char| c == '"' || c == '\'') == "var";
         }
+        let opening = multiline_delim(line);
         if !in_var && is_drag_tile_small_line(line) {
+            if let Some(delim) = opening {
+                multiline = Some(delim);
+                drop_multiline = true;
+            }
             continue;
+        }
+        if let Some(delim) = opening {
+            multiline = Some(delim);
+            drop_multiline = false;
         }
         out.push_str(line);
     }
     out
+}
+
+fn multiline_delim(line: &str) -> Option<&'static str> {
+    ["\"\"\"", "'''"]
+        .into_iter()
+        .find(|&delim| line.matches(delim).count() % 2 == 1)
 }
 
 fn is_drag_tile_small_line(line: &str) -> bool {
@@ -175,7 +248,22 @@ fn is_drag_tile_small_line(line: &str) -> bool {
         .strip_prefix("mandara-doctor:")
         .map(str::trim)
         .unwrap_or(body);
-    let Some(rest) = body.strip_prefix("drag_tile_small") else {
+    let body = body.trim();
+    let body = body
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_prefix("drag_tile_small"))
+        .and_then(|rest| rest.strip_prefix('"'))
+        .or_else(|| {
+            body.strip_prefix('\'')
+                .and_then(|rest| rest.strip_prefix("drag_tile_small"))
+                .and_then(|rest| rest.strip_prefix('\''))
+        })
+        .unwrap_or(body);
+    let rest = if let Some(rest) = body.strip_prefix("drag_tile_small") {
+        rest
+    } else if body.trim_start().starts_with('=') {
+        body.trim_start()
+    } else {
         return false;
     };
     let rest = rest.trim_start();
@@ -229,5 +317,20 @@ mod tests {
             without_rejected_drag_tile_small(single),
             "['var']\ndrag_tile_small = 1\n"
         );
+        let quoted = "[global]\n\"drag_tile_small\" = 1\n'something' = 1\n";
+        assert_eq!(
+            without_rejected_drag_tile_small(quoted),
+            "[global]\n'something' = 1\n"
+        );
+        let multiline = "[var]\nnote = \"\"\"\n[global]\ndrag_tile_small=1\n\"\"\"\ndrag_tile_small = 1\n[global]\ndrag_tile_small = 1\n";
+        assert_eq!(
+            without_rejected_drag_tile_small(multiline),
+            "[var]\nnote = \"\"\"\n[global]\ndrag_tile_small=1\n\"\"\"\ndrag_tile_small = 1\n[global]\n"
+        );
+        let anchored = anchor_relative_includes(
+            "source=./shared.conf\nborder_radius=6\n",
+            std::path::Path::new("/etc/mango/config.conf"),
+        );
+        assert_eq!(anchored, "source=/etc/mango/shared.conf\nborder_radius=6\n");
     }
 }
