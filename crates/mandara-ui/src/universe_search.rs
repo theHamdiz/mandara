@@ -199,24 +199,35 @@ fn load_error(cx: &App) -> Option<String> {
         .and_then(catalog_load_error)
 }
 
-fn try_load_error_reply(cx: &mut App) -> Option<Result<Output, String>> {
-    let error = catalog_load_error(cx.try_global::<UniverseCatalog>()?)?;
-    release_command(cx);
-    Some(Err(error))
+enum AfterRetain {
+    Cached(Arc<Vec<UniverseProject>>),
+    Failed(String),
+    Wait,
+}
+
+/// Steps shared by [`search_command`] and [`open_command`] after [`retain_command`].
+fn after_retain(cx: &mut App) -> AfterRetain {
+    let state = cx.default_global::<UniverseCatalog>();
+    if let Some(projects) = state.projects.clone() {
+        return AfterRetain::Cached(projects);
+    }
+    if let Some(error) = catalog_load_error(state) {
+        release_command(cx);
+        return AfterRetain::Failed(error);
+    }
+    AfterRetain::Wait
 }
 
 fn search_command(query: String, cx: &mut App) -> Result<Output, String> {
     retain_command(cx);
-    if let Some(projects) = cx
-        .try_global::<UniverseCatalog>()
-        .and_then(|catalog| catalog.projects.clone())
-    {
-        let value = rows(&projects, &query);
-        release_command(cx);
-        return Ok(value.into());
-    }
-    if let Some(reply) = try_load_error_reply(cx) {
-        return reply;
+    match after_retain(cx) {
+        AfterRetain::Cached(projects) => {
+            let value = rows(&projects, &query);
+            release_command(cx);
+            return Ok(value.into());
+        }
+        AfterRetain::Failed(error) => return Err(error),
+        AfterRetain::Wait => {}
     }
     let ready = ready(cx);
     let (tx, rx) = async_channel::bounded(1);
@@ -267,20 +278,16 @@ fn open_target(projects: &[UniverseProject], query: &str) -> Result<String, Stri
 
 fn open_command(query: String, cx: &mut App) -> Result<Output, String> {
     retain_command(cx);
-    if let Some(projects) = cx
-        .try_global::<UniverseCatalog>()
-        .and_then(|catalog| catalog.projects.clone())
-    {
-        match open_target(&projects, &query) {
+    match after_retain(cx) {
+        AfterRetain::Cached(projects) => match open_target(&projects, &query) {
             Ok(url) => return start_open(url, cx),
             Err(error) => {
                 release_command(cx);
                 return Err(error);
             }
-        }
-    }
-    if let Some(reply) = try_load_error_reply(cx) {
-        return reply;
+        },
+        AfterRetain::Failed(error) => return Err(error),
+        AfterRetain::Wait => {}
     }
     let ready = ready(cx);
     let (tx, rx) = async_channel::bounded(1);
@@ -430,40 +437,30 @@ mod tests {
         );
     }
 
-    #[test]
-    fn concurrent_command_does_not_erase_failure_before_waiter_reads() {
-        // First `universe search` is still waiting while the catalog is in a settled failure.
-        let mut catalog = UniverseCatalog {
-            failed: true,
-            commands: 1,
-            ..Default::default()
-        };
-        let first_error = catalog_load_error(&catalog).expect("waiter pending");
+    #[gpui::test]
+    async fn second_search_command_while_first_waiter_pending(cx: &gpui::TestAppContext) {
+        let first = cx.update(|app| {
+            let state = app.default_global::<UniverseCatalog>();
+            state.loading = true;
+            search_command(String::new(), app)
+        });
+        assert!(first.is_ok(), "first command waits on the in-flight load");
 
-        // Second command joins before the first waiter runs (old code cleared `failed` here).
-        catalog.commands += 1;
+        cx.update(|app| finish(app, 0, Err("offline".into())));
+
+        let second = cx.update(|app| search_command("git".into(), app));
         assert!(
-            catalog_load_error(&catalog).is_some(),
-            "second command should hit the settled-error reply path"
-        );
-        assert!(catalog.failed, "failed must stay set until idle cleanup");
-
-        assert_eq!(
-            catalog_load_error(&catalog).as_deref(),
-            Some(first_error.as_str()),
-            "first waiter must still see the load error"
+            second.is_err(),
+            "second command should return the settled load error"
         );
 
-        let old_bug = UniverseCatalog {
-            failed: false,
-            loading: true,
-            commands: catalog.commands,
-            ..Default::default()
-        };
-        assert!(
-            catalog_load_error(&old_bug).is_none(),
-            "resetting failed before the first waiter runs would return an empty catalog"
-        );
+        cx.update(|app| {
+            let state = app.default_global::<UniverseCatalog>();
+            assert!(state.failed, "a concurrent command must not clear failed");
+            assert!(catalog_load_error(state).is_some());
+        });
+
+        cx.run_until_parked();
     }
 
     #[test]
