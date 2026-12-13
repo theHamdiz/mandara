@@ -185,10 +185,20 @@ fn rows(projects: &[UniverseProject], query: &str) -> serde_json::Value {
     json!(found)
 }
 
-fn load_error(cx: &App) -> Option<String> {
-    let state = cx.try_global::<UniverseCatalog>()?;
-    (state.failed && state.projects.is_none())
+fn catalog_load_error(state: &UniverseCatalog) -> Option<String> {
+    (state.failed && !state.loading && state.projects.is_none())
         .then(|| mandara_i18n::t("Couldn't load GPUI projects").to_string())
+}
+
+fn load_error(cx: &App) -> Option<String> {
+    cx.try_global::<UniverseCatalog>()
+        .and_then(catalog_load_error)
+}
+
+fn try_load_error_reply(cx: &mut App) -> Option<Result<Output, String>> {
+    let error = catalog_load_error(cx.try_global::<UniverseCatalog>()?)?;
+    release_command(cx);
+    Some(Err(error))
 }
 
 fn search_command(query: String, cx: &mut App) -> Result<Output, String> {
@@ -201,10 +211,8 @@ fn search_command(query: String, cx: &mut App) -> Result<Output, String> {
         release_command(cx);
         return Ok(value.into());
     }
-    if let Some(state) = cx.try_global::<UniverseCatalog>()
-        && state.failed
-    {
-        cx.default_global::<UniverseCatalog>().failed = false;
+    if let Some(reply) = try_load_error_reply(cx) {
+        return reply;
     }
     let ready = ready(cx);
     let (tx, rx) = async_channel::bounded(1);
@@ -267,10 +275,8 @@ fn open_command(query: String, cx: &mut App) -> Result<Output, String> {
             }
         }
     }
-    if let Some(state) = cx.try_global::<UniverseCatalog>()
-        && state.failed
-    {
-        cx.default_global::<UniverseCatalog>().failed = false;
+    if let Some(reply) = try_load_error_reply(cx) {
+        return reply;
     }
     let ready = ready(cx);
     let (tx, rx) = async_channel::bounded(1);
@@ -380,6 +386,22 @@ mod tests {
             hits[0].action,
             HitAction::Url("https://github.com/Auto-Explore/GitComet".into())
         );
+    }
+
+    #[test]
+    fn settled_failure_stays_visible_to_late_waiters() {
+        let catalog = UniverseCatalog {
+            failed: true,
+            ..Default::default()
+        };
+        assert!(catalog_load_error(&catalog).is_some());
+        // A second command used to clear `failed` and restart the fetch, so the first
+        // waiter would read an empty catalog instead of the error.
+        let reloading = UniverseCatalog {
+            loading: true,
+            ..Default::default()
+        };
+        assert!(catalog_load_error(&reloading).is_none());
     }
 
     #[test]
