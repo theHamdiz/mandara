@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.49.2 — 2026-12-13
+
 App icons that come in only one unusual size now show up.
 
 ### Fixed
