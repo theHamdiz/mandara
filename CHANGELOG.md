@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.49.3 — 2026-12-13
+
 GPUI Universe cards now share one height, and the page starts by showing the projects that have a picture.
 
 ### Improved
