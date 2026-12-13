@@ -22,9 +22,10 @@ the SIL Open Font License. Its pictures are light and dark pairs of the demo
 screenshots in `docs/screenshots/`, and its footer draws the sea at El-Mandara
 in the page's own palette. The site uses no outside images or fonts.
 The [banner source](artwork/banner.html) renders at 1280×400 CSS pixels
-with a scale factor of two and a transparent background. Export it in each
-colour scheme after the fonts and logo have loaded; keep the output lossless
-so small lettering stays clean.
+with a scale factor of two and a transparent background. Run
+`cargo xtask banners` (headless Chromium or `MANDARA_SITE_BROWSER`) after
+the fonts and logo change; it writes lossless WebP so small lettering stays
+clean. Pass `--check` in CI when a browser is available to catch stale exports.
 
 ## Plugins
 

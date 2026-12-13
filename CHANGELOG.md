@@ -10,6 +10,9 @@ GPUI Universe cards now share one height, and the page starts by showing the pro
 
 ### Improved
 
+- **README banner refreshed.** The header image uses the current phoenix
+  logo, higher-contrast lettering on GitHub's light theme, and the
+  eleven-compositor / twenty-one-language facts baked into the artwork.
 - **GPUI Universe cards share one height.** Every project card is the same
   height. Names and categories stay on one line, and a longer description
   ends in an ellipsis after three lines, so the grid stays even. The
