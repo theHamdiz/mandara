@@ -30,8 +30,8 @@ const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_IMAGE_REDIRECTS: usize = 5;
 /// JSON response ceiling.
 const MAX_JSON_BYTES: u64 = 2 * 1024 * 1024;
-/// Request timeout.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// Request timeout for remote catalog and picture fetches.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Logins that are automation, not people.
 const BOT_LOGINS: &[&str] = &[
@@ -221,6 +221,65 @@ pub fn projects_from_zip(bytes: &[u8]) -> Result<Vec<UniverseProject>, String> {
             .then_with(|| a.name.cmp(&b.name))
     });
     Ok(out)
+}
+
+/// Link that opens a project: its repository, otherwise its website.
+pub fn project_link(project: &UniverseProject) -> Option<&str> {
+    let repo = project.repo_url.trim();
+    if repo.starts_with("https://") {
+        return Some(repo);
+    }
+    let site = project.website_url.trim();
+    site.starts_with("https://").then_some(site)
+}
+
+/// Whether every search word appears in the name, description, category or repository.
+pub fn universe_matches(project: &UniverseProject, query: &str) -> bool {
+    let hay = format!(
+        "{} {} {} {}",
+        project.name, project.description, project.category, project.repo_url
+    )
+    .to_lowercase();
+    query
+        .split_whitespace()
+        .all(|term| hay.contains(&term.to_lowercase()))
+}
+
+/// Projects matching `query`, in catalog order, at most `limit`.
+pub fn search_universe<'a>(
+    projects: &'a [UniverseProject],
+    query: &str,
+    limit: usize,
+) -> Vec<&'a UniverseProject> {
+    projects
+        .iter()
+        .filter(|project| universe_matches(project, query))
+        .take(limit)
+        .collect()
+}
+
+/// Like [`search_universe`], but skips projects with no HTTPS link to open.
+pub fn search_universe_linked<'a>(
+    projects: &'a [UniverseProject],
+    query: &str,
+    limit: usize,
+) -> Vec<&'a UniverseProject> {
+    projects
+        .iter()
+        .filter(|project| universe_matches(project, query) && project_link(project).is_some())
+        .take(limit)
+        .collect()
+}
+
+/// Whether `url` is a repository, website or new-issue link of a project in `projects`.
+pub fn catalog_link(projects: &[UniverseProject], url: &str) -> bool {
+    let url = url.trim();
+    url.starts_with("https://")
+        && projects.iter().any(|project| {
+            project.repo_url.trim() == url
+                || project.website_url.trim() == url
+                || issues_url(&project.repo_url).as_deref() == Some(url)
+        })
 }
 
 /// Issue page for a repository URL, when one can be formed.
@@ -569,6 +628,63 @@ mod tests {
             projects.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
             ["arc", "GitComet"]
         );
+    }
+
+    #[test]
+    fn universe_search_matches_words_and_prefers_the_repository_link() {
+        let projects = [
+            UniverseProject {
+                name: "GitComet".into(),
+                category: "Apps".into(),
+                repo_url: "https://github.com/Auto-Explore/GitComet".into(),
+                website_url: "https://gitcomet.example".into(),
+                icon: String::new(),
+                screenshot: String::new(),
+                description: "Git interface".into(),
+            },
+            UniverseProject {
+                name: "Docs".into(),
+                category: "Libraries".into(),
+                repo_url: String::new(),
+                website_url: "https://example.com/docs".into(),
+                icon: String::new(),
+                screenshot: String::new(),
+                description: "Reference".into(),
+            },
+        ];
+        let found = search_universe(&projects, "git INTERFACE", 8);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "GitComet");
+        assert_eq!(
+            project_link(&projects[0]),
+            Some("https://github.com/Auto-Explore/GitComet")
+        );
+        assert_eq!(project_link(&projects[1]), Some("https://example.com/docs"));
+        assert!(catalog_link(
+            &projects,
+            "https://github.com/Auto-Explore/GitComet"
+        ));
+        assert!(catalog_link(
+            &projects,
+            "https://github.com/Auto-Explore/GitComet/issues/new"
+        ));
+        assert!(!catalog_link(&projects, "https://example.com/other"));
+        assert!(search_universe(&projects, "missing", 8).is_empty());
+        assert_eq!(search_universe(&projects, "", 1).len(), 1);
+        let mut unlinked = projects.to_vec();
+        unlinked.push(UniverseProject {
+            name: "Placeholder".into(),
+            category: "Apps".into(),
+            repo_url: String::new(),
+            website_url: String::new(),
+            icon: String::new(),
+            screenshot: String::new(),
+            description: "Git sketch without a link".into(),
+        });
+        let linked = search_universe_linked(&unlinked, "git", 1);
+        assert_eq!(linked.len(), 1);
+        assert_eq!(linked[0].name, "GitComet");
+        assert_eq!(search_universe_linked(&unlinked, "git", 2).len(), 1);
     }
 
     #[test]

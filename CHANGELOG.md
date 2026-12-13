@@ -6,6 +6,31 @@ About → What's new shows it too.
 
 ## Unreleased
 
+GPUI Universe cards now share one height, and the page starts by showing the projects that have a picture.
+
+### Improved
+
+- **README banner refreshed.** The header image uses the current phoenix
+  logo, higher-contrast lettering on GitHub's light theme, and the
+  eleven-compositor / twenty-one-language facts baked into the artwork.
+- **GPUI Universe cards share one height.** Every project card is the same
+  height. Names and categories stay on one line, and a longer description
+  ends in an ellipsis after three lines, so the grid stays even. The
+  repository, issue and website buttons stay at the bottom of the card,
+  each on its own row, so two buttons and three buttons both fit and a
+  long label shortens instead of spilling out.
+- **GPUI Universe starts with projects that have a picture.** The
+  **With a picture** filter is on when the page opens. Turn it off to see
+  projects that have no screenshot or icon.
+
+### New
+
+- **Search GPUI Universe from the launcher and the command line.** Type a
+  project name in the launcher, or `&` first to search only GPUI projects.
+  Each result shows the link it opens. `mandara msg universe search` lists
+  the same matches with their links, and `mandara msg universe open` opens
+  one.
+
 ## 0.49.2 — 2026-12-13
 
 App icons that come in only one unusual size now show up.

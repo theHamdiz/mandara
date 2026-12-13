@@ -799,10 +799,17 @@ archive otherwise; the plugin hot-reloads and stays enabled.
 
 **GPUI Universe** (Extend) lists the apps and libraries collected by
 [awesome-gpui](https://github.com/zed-industries/awesome-gpui). Search by
-name or description, or pick a category. A card opens the project's
-repository, its website when it has one, or a new issue. The list and its
-pictures load in the background, and pictures are decoded only for cards
-that are on screen.
+name or description, or pick a category. **With a picture** starts on and
+shows the projects that have a screenshot or an icon; turn it off to see
+the rest. Every card is the same height: the name and category stay on one
+line, and a longer description ends in an ellipsis after three lines. A
+card opens the project's repository, its website when it has one, or a new
+issue. Those buttons stay at the bottom of the card, each on its own row,
+so a card with two buttons and a card with three both fit, and a long
+label shortens instead of spilling out. The list and its pictures load in the background, and pictures
+are decoded only for cards that are on screen. The launcher finds the same
+projects (type `&` first to search only them), and each result shows the
+link it opens.
 
 ### What's new (About)
 

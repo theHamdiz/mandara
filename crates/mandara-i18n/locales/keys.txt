@@ -2733,6 +2733,7 @@ Filter by kind
 Filter by name
 Filter packages…
 Find
+Find GPUI projects by name; Enter opens the project link
 Find Steam Workshop folders
 Find a surah by name or number…
 Find a window by title or app; Enter focuses it
@@ -3052,6 +3053,8 @@ GPU {n}
 GPU {n} power
 GPU {n} temp
 GPUI Universe
+GPUI Universe in plain searches
+GPUI Universe prefix
 GRAPHICS
 GRUB's menu is hidden on this system (GRUB_TIMEOUT_STYLE=hidden or GRUB_TIMEOUT=0): the theme shows when you hold Shift or press Esc while it starts.
 GTK
@@ -4630,6 +4633,7 @@ Missing file
 Missing {fonts} — another Nerd Font or JetBrains Mono is substituted until you Download
 Missing {fonts} — fallbacks in use
 Mistakes: {count}
+Mix matching GPUI projects into every search
 Mix matching copies into every search
 Mix matching emoji into every search
 Mix matching files into every search
@@ -4791,6 +4795,7 @@ Naguib Mahfouz
 Name
 Name (empty uses the feed's own)
 Name (optional)
+Name a GPUI project or its link
 Name a VPN: no VPN was used yet
 Name a folder, e.g. ~/Documents
 Name a model
@@ -4953,6 +4958,7 @@ No DDC/CI monitors answered
 No Docker or Podman socket found
 No Flatpak apps found
 No GPU
+No GPUI project matches that name
 No Longer at Ease
 No Mandara command given
 No Mandara plugin `{id}`; see `mandara msg plugins list`
@@ -5138,6 +5144,7 @@ No profiles yet
 No program to run was found in this archive
 No project folders found
 No projects match this search
+No projects with a picture match this search
 No randomness available: {error}
 No readable volumes — insert media or format the drive
 No release yet
@@ -5533,6 +5540,7 @@ Open Reddit's app page
 Open Reddit's app page and choose “create another app”.
 Open Studio
 Open Studio to download the required models
+Open a GPUI Universe project link
 Open a community or a post in the Reddit panel
 Open a copied image in your image editor (`[clipboard] image_command`)
 Open a hadith in the panel's reader and return it
@@ -6929,6 +6937,7 @@ Search
 Search & results
 Search Arabic or meaning…
 Search Arabic, meaning or reference…
+Search GPUI Universe projects and return each match with the link that opens it
 Search GPUI projects…
 Search Wallhaven
 Search accounts…
@@ -7942,8 +7951,10 @@ That hadith isn't in the collection
 That isn't a download link
 That isn't a valid https:// address
 That isn't an archive Mandara can read (.tar.gz, .tar.xz, .tar.zst, .tar.bz2 or .zip)
+That link is not a GPUI Universe project
 That local time does not exist today
 That made {compositor} report more problems, so it was undone.
+That project has no link to open
 That station isn't in your list
 That theme is already in your sounds folder
 That user no longer exists
@@ -8939,6 +8950,7 @@ Type this code on the device
 Type to filter
 Type your password
 Typed first to list only actions and commands
+Typed first to search only GPUI projects
 Typed first to search only emoji
 Typed first to search only files; ~/ paths match whole paths
 Typed first to search only open windows
@@ -9557,6 +9569,7 @@ Wired
 Wired and Wi-Fi adapters appear here.
 Wired connection
 With Apply to apps: GTK's sound theme (gsettings and existing settings.ini files) and KDE's kdeglobals. Turning the plugin off puts them back.
+With a picture
 With its chain of narrators
 With my image as the wallpaper
 With the anchor
@@ -10167,6 +10180,7 @@ primary, secondary, tertiary, success, warning, urgent or hue:<0-359>
 process ID
 profile name
 profile to switch to
+project name or https link
 quoted by Eve Curie
 quoted in Bahgory (2008)
 r/name, a community address or a post address
@@ -10799,6 +10813,7 @@ your default
 “{id}” is a built-in plugin id, and built-ins can't be overridden: rename it
 “{name}” is not a valid container name
 “{name}” isn't a theme folder name Mandara installs
+“{prefix}” GPUI Universe
 “{prefix}” actions
 “{prefix}” ask the AI agent
 “{prefix}” clipboard

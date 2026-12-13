@@ -44,9 +44,24 @@ const BANNER_DECODE_PX: u32 = 480;
 const SEARCH_H_PX: f32 = 40.0;
 /// Category chip height, matching the plugin store tabs.
 const CHIP_H_PX: f32 = 36.0;
+/// Description lines kept on every card; longer text ends in an ellipsis.
+const DESCRIPTION_LINES: usize = 3;
+/// Small store pills are this tall, so wrapped actions cannot change a card's height.
+const ACTION_ROW_H_PX: f32 = DIM_30_PX;
+/// Rows reserved at the bottom: one full-width action per row, so two and three actions both fit.
+const ACTION_ROWS: usize = 3;
+/// Height of the action block pinned to the bottom of every card.
+const ACTION_BLOCK_H_PX: f32 =
+    ACTION_ROW_H_PX * ACTION_ROWS as f32 + SPACE_6_PX * (ACTION_ROWS as f32 - 1.0);
+/// Height of the text block under the banner, the same on every card.
+const CARD_BODY_H_PX: f32 = SPACE_14_PX * 2.0
+    + ICON_PX
+    + SPACE_8_PX
+    + LEADING_19_PX * DESCRIPTION_LINES as f32
+    + SPACE_8_PX
+    + ACTION_BLOCK_H_PX;
 
 /// Page state, kept only while Studio is open.
-#[derive(Default)]
 pub(super) struct Universe {
     pub projects: Vec<UniverseProject>,
     pub loading: bool,
@@ -54,8 +69,26 @@ pub(super) struct Universe {
     pub started: bool,
     pub query: String,
     pub category: String,
+    /// Show only projects that have a picture. On until the person turns it off.
+    pub with_picture: bool,
     pub search: Option<Entity<TextField>>,
     pub(super) generation: u64,
+}
+
+impl Default for Universe {
+    fn default() -> Self {
+        Self {
+            projects: Vec::new(),
+            loading: false,
+            error: None,
+            started: false,
+            query: String::new(),
+            category: String::new(),
+            with_picture: true,
+            search: None,
+            generation: 0,
+        }
+    }
 }
 
 enum Art {
@@ -92,8 +125,35 @@ pub(super) fn release(cx: &mut App) {
     }
 }
 
-/// Whether a project matches every search term and the category chip.
-pub(super) fn matches(project: &UniverseProject, query: &str, category: &str) -> bool {
+/// Whether the card can show a picture: a screenshot or an icon over https.
+pub(super) fn has_picture(project: &UniverseProject) -> bool {
+    pictured(&project.screenshot) || pictured(&project.icon)
+}
+
+fn pictured(url: &str) -> bool {
+    url.trim().starts_with("https://")
+}
+
+/// Banner height for a card of this width.
+fn banner_height(width: f32) -> f32 {
+    (width * BANNER_RATIO).round()
+}
+
+/// Shared height of every project card at this card width.
+pub(super) fn card_height(width: f32) -> f32 {
+    banner_height(width) + CARD_BODY_H_PX
+}
+
+/// Whether a project matches every search term, the category chip, and the picture filter.
+pub(super) fn matches(
+    project: &UniverseProject,
+    query: &str,
+    category: &str,
+    pictures_only: bool,
+) -> bool {
+    if pictures_only && !has_picture(project) {
+        return false;
+    }
     if !category.is_empty() && !project.category.eq_ignore_ascii_case(category) {
         return false;
     }
@@ -182,12 +242,12 @@ impl StudioView {
         categories.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
         let current = self.universe.category.clone();
         let query = self.universe.query.clone();
-        let shown: Vec<UniverseProject> = self
+        let pictures_only = self.universe.with_picture;
+        let shown: Vec<&UniverseProject> = self
             .universe
             .projects
             .iter()
-            .filter(|project| matches(project, &query, &current))
-            .cloned()
+            .filter(|project| matches(project, &query, &current, pictures_only))
             .collect();
         let column = self.page.column_w;
 
@@ -284,7 +344,37 @@ impl StudioView {
                     .child(icon("search", ICON_14_PX, p.on_surface_variant))
                     .child(search),
             )
-            .child(div().row().flex_wrap().gap(px(SPACE_6_PX)).children(chips));
+            .child(
+                div()
+                    .row()
+                    .flex_wrap()
+                    .gap(px(SPACE_6_PX))
+                    .child(
+                        div()
+                            .id("universe-with-picture")
+                            .h(px(CHIP_H_PX))
+                            .px(px(SPACE_12_PX))
+                            .rounded_full()
+                            .row()
+                            .items_center()
+                            .cursor_pointer()
+                            .text_size(px(TEXT_12_5_PX))
+                            .when(pictures_only, |el| {
+                                el.bg(p.surface_container_high.hsla())
+                                    .text_color(p.on_surface.hsla())
+                            })
+                            .when(!pictures_only, |el| {
+                                el.text_color(p.on_surface_variant.hsla())
+                                    .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla()))
+                            })
+                            .child(t("With a picture"))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.universe.with_picture = !this.universe.with_picture;
+                                cx.notify();
+                            })),
+                    )
+                    .children(chips),
+            );
 
         let body = if self.universe.loading && self.universe.projects.is_empty() {
             div()
@@ -329,7 +419,11 @@ impl StudioView {
             div()
                 .text_size(px(TEXT_13_PX))
                 .text_color(p.on_surface_variant.hsla())
-                .child(t("No projects match this search"))
+                .child(if pictures_only {
+                    t("No projects with a picture match this search")
+                } else {
+                    t("No projects match this search")
+                })
                 .into_any_element()
         } else {
             let fit = grid::fit(column, CARD_GRID);
@@ -371,7 +465,8 @@ fn project_card(
     width: f32,
     p: &MandaraPalette,
 ) -> AnyElement {
-    let banner_h = (width * BANNER_RATIO).round();
+    let banner_h = banner_height(width);
+    let card_h = card_height(width);
     let banner_url = if project.screenshot.is_empty() {
         project.icon.clone()
     } else {
@@ -380,50 +475,51 @@ fn project_card(
     let repo = project.repo_url.clone();
     let site = project.website_url.clone();
     let issues = studio_feed::issues_url(&project.repo_url);
-    let mut actions = div().row().flex_wrap().gap(px(SPACE_6_PX));
+    let mut buttons = Vec::new();
     if repo.starts_with("https://") {
         let href = repo.clone();
-        actions = actions.child(
-            store_page::pill(
+        buttons.push(
+            action_button(
                 SharedString::from(format!("universe-repo-{index}")),
-                Some("github"),
+                "github",
                 t("Visit repository"),
-                Tone::Glass,
-                ButtonSize::Small,
                 p,
             )
-            .on_click(move |_, _, _| open_url(href.clone())),
+            .on_click(move |_, _, _| open_url(href.clone()))
+            .into_any_element(),
         );
     }
     if let Some(href) = issues {
-        actions = actions.child(
-            store_page::pill(
+        buttons.push(
+            action_button(
                 SharedString::from(format!("universe-issue-{index}")),
-                Some("alert"),
+                "alert",
                 t("File an issue"),
-                Tone::Glass,
-                ButtonSize::Small,
                 p,
             )
-            .on_click(move |_, _, _| open_url(href.clone())),
+            .on_click(move |_, _, _| open_url(href.clone()))
+            .into_any_element(),
         );
     }
     if site.starts_with("https://") {
         let href = site.clone();
-        actions = actions.child(
-            store_page::pill(
+        buttons.push(
+            action_button(
                 SharedString::from(format!("universe-site-{index}")),
-                Some("external"),
+                "external",
                 t("Visit website"),
-                Tone::Glass,
-                ButtonSize::Small,
                 p,
             )
-            .on_click(move |_, _, _| open_url(href.clone())),
+            .on_click(move |_, _, _| open_url(href.clone()))
+            .into_any_element(),
         );
     }
+    let actions = action_rows(buttons);
     div()
         .w(px(width))
+        .h(px(card_h))
+        .flex_none()
+        .overflow_hidden()
         .clipped_card_surface(RADIUS_20_PX, Fill(p.surface_container, None), Vec::new(), p)
         .row()
         .flex_col()
@@ -437,12 +533,17 @@ fn project_card(
         ))
         .child(
             div()
+                .h(px(CARD_BODY_H_PX))
                 .p(px(SPACE_14_PX))
                 .row()
                 .flex_col()
                 .gap(px(SPACE_8_PX))
+                .overflow_hidden()
                 .child(
                     div()
+                        .h(px(ICON_PX))
+                        .flex_none()
+                        .overflow_hidden()
                         .row()
                         .items_center()
                         .gap(px(SPACE_10_PX))
@@ -470,6 +571,7 @@ fn project_card(
                                 )
                                 .child(
                                     div()
+                                        .truncate()
                                         .text_size(px(TEXT_11_5_PX))
                                         .text_color(p.primary.hsla())
                                         .child(project.category.clone()),
@@ -478,17 +580,71 @@ fn project_card(
                 )
                 .child(
                     div()
+                        .h(px(LEADING_19_PX * DESCRIPTION_LINES as f32))
+                        .flex_none()
+                        .overflow_hidden()
                         .text_size(px(TEXT_12_5_PX))
                         .line_height(px(LEADING_19_PX))
                         .text_color(p.on_surface.with_alpha(ALPHA_85).hsla())
+                        .line_clamp(DESCRIPTION_LINES)
+                        .text_ellipsis()
                         .child(mandara_ui::bidi::paragraph(project.description.clone())),
                 )
-                .child(actions),
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .h(px(ACTION_BLOCK_H_PX))
+                        .w_full()
+                        .flex_none()
+                        .overflow_hidden()
+                        .row()
+                        .flex_col()
+                        .justify_end()
+                        .child(actions),
+                ),
         )
         .into_any_element()
 }
 
+/// A card action that spans the card and keeps a long label inside the pill.
+fn action_button(
+    id: SharedString,
+    glyph: &'static str,
+    label: impl Into<SharedString>,
+    p: &MandaraPalette,
+) -> gpui::Stateful<gpui::Div> {
+    store_page::pill(id, Some(glyph), label, Tone::Glass, ButtonSize::Small, p)
+        .w_full()
+        .min_w(px(0.0))
+        .max_w_full()
+        .overflow_hidden()
+}
+
+/// Each action takes its own full-width row, pinned to the bottom of the reserved block.
+fn action_rows(buttons: Vec<AnyElement>) -> gpui::Div {
+    let mut rows = div()
+        .w_full()
+        .row()
+        .flex_col()
+        .gap(px(SPACE_6_PX))
+        .overflow_hidden();
+    for button in buttons.into_iter().take(ACTION_ROWS) {
+        rows = rows.child(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .h(px(ACTION_ROW_H_PX))
+                .flex_none()
+                .overflow_hidden()
+                .row()
+                .child(button),
+        );
+    }
+    rows
+}
+
 fn picture(url: &str, w: f32, h: f32, decode_w: u32, p: &MandaraPalette, name: &str) -> AnyElement {
+    let url = url.trim();
     let letter = name
         .chars()
         .next()
@@ -648,10 +804,50 @@ mod tests {
     #[test]
     fn search_matches_name_description_and_category() {
         let project = sample();
-        assert!(matches(&project, "", ""));
-        assert!(matches(&project, "git", "Apps"));
-        assert!(matches(&project, "INTERFACE", ""));
-        assert!(!matches(&project, "git", "Libraries"));
-        assert!(!matches(&project, "weather", ""));
+        assert!(matches(&project, "", "", false));
+        assert!(matches(&project, "git", "Apps", false));
+        assert!(matches(&project, "INTERFACE", "", false));
+        assert!(!matches(&project, "git", "Libraries", false));
+        assert!(!matches(&project, "weather", "", false));
+        assert!(!matches(&project, "", "", true));
+    }
+
+    #[test]
+    fn picture_filter_keeps_https_screenshots_and_icons() {
+        let mut project = sample();
+        assert!(!has_picture(&project));
+        project.screenshot = " https://example.com/shot.png ".into();
+        assert!(has_picture(&project));
+        assert!(matches(&project, "", "", true));
+        project.screenshot.clear();
+        project.icon = "https://example.com/icon.png".into();
+        assert!(has_picture(&project));
+        project.icon = "http://example.com/icon.png".into();
+        assert!(!has_picture(&project));
+        project.icon = "https://example.com/icon.png".into();
+        project.screenshot = "not-a-url".into();
+        assert!(has_picture(&project));
+    }
+
+    #[test]
+    fn picture_filter_starts_on() {
+        assert!(Universe::default().with_picture);
+    }
+
+    #[test]
+    fn cards_share_one_height_at_a_given_width() {
+        let narrow = card_height(260.0);
+        let wide = card_height(380.0);
+        assert_eq!(narrow, card_height(260.0));
+        assert_eq!(wide, card_height(380.0));
+        assert!(wide > narrow);
+        assert_eq!(wide - narrow, banner_height(380.0) - banner_height(260.0));
+        assert_eq!(card_height(260.0) - banner_height(260.0), CARD_BODY_H_PX);
+    }
+
+    #[test]
+    fn action_block_holds_two_or_three_full_width_rows() {
+        assert_eq!(ACTION_ROWS, 3);
+        assert_eq!(ACTION_BLOCK_H_PX, ACTION_ROW_H_PX * 3.0 + SPACE_6_PX * 2.0);
     }
 }

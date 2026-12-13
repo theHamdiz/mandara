@@ -86,6 +86,9 @@ fn reply_timeout(args: &[String]) -> Duration {
         (Some("agent"), Some("preview")) => {
             mandara_services::command_agent::IDLE_TIMEOUT + CLIENT_READ_TIMEOUT
         }
+        (Some("universe"), _) => {
+            mandara_services::studio_feed::REQUEST_TIMEOUT + CLIENT_READ_TIMEOUT
+        }
         _ => REPLY_TIMEOUT,
     }
 }
@@ -368,6 +371,10 @@ mod tests {
         );
         assert_eq!(reply_timeout(&words("boot apply splash rings")),BOOT_REPLY_TIMEOUT);
         assert_eq!(reply_timeout(&words("boot status")),REPLY_TIMEOUT);
+        assert_eq!(
+            reply_timeout(&words("universe search git")),
+            mandara_services::studio_feed::REQUEST_TIMEOUT + CLIENT_READ_TIMEOUT
+        );
     }
 
     #[test]

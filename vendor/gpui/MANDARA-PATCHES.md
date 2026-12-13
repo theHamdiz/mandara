@@ -387,6 +387,14 @@ read on Windows). The dev-dependencies only examples, doc tests and benches use
 (`gpui_platform`, `reqwest_client`, `bench_metrics`) are dropped; the rest are
 kept for the library tests.
 
+## N. `test-support` omits X11 (`Cargo.toml`)
+
+Mandara's `xtask` X11 guard rejects any `x11` / `xcb` (and related) crate in
+`Cargo.lock`. Upstream `test-support` enabled GPUI's `x11` feature, which
+optional-depends on `zed-scap` with X11 and polluted the lockfile when a crate
+added `gpui` with `features = ["test-support"]` in dev-dependencies. The vendored
+feature list keeps Wayland for the test platform and drops `"x11"`.
+
 ## Upstreaming notes
 
 The change is behaviour-preserving for rectangular masks (identical clip

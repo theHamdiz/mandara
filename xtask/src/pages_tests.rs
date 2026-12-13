@@ -225,6 +225,24 @@ fn transparent_banners_keep_solid_readable_wordmarks() {
             solid > 20_000,
             "{theme}: the wordmark lost its solid interior"
         );
+        // All-caps metadata ("Rust · GPUI · …") sits below the tagline in the export.
+        let meta = image::imageops::crop_imm(&banner, 1180, 642, 900, 28).to_image();
+        let mut meta_solid = 0;
+        for pixel in meta.pixels() {
+            if pixel[3] < 200 {
+                continue;
+            }
+            let color = format!("#{:02x}{:02x}{:02x}", pixel[0], pixel[1], pixel[2]);
+            assert!(
+                contrast(&color, background) >= 4.5,
+                "{theme}: meta strip {color} on {background}"
+            );
+            meta_solid += 1;
+        }
+        assert!(
+            meta_solid > 800,
+            "{theme}: the meta strip lost its letterforms"
+        );
     }
 }
 

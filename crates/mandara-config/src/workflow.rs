@@ -51,6 +51,8 @@ pub mod defaults {
     pub const PREFIX_WALLPAPERS: &str = "*";
     pub const PREFIX_FILES: &str = "~";
     pub const PREFIX_ACTIONS: &str = ">";
+    /// GPUI Universe projects.
+    pub const PREFIX_UNIVERSE: &str = "&";
 
     // ── Window switcher ──
     /// Width of one window preview, logical px.
@@ -156,6 +158,13 @@ pub struct LauncherProviders {
     pub files: ProviderConfig,
     /// Actions, plugins, commands, Studio sections and skills.
     pub actions: ProviderConfig,
+    /// GPUI Universe projects; Enter opens the project's link.
+    #[serde(default = "default_universe")]
+    pub universe: ProviderConfig,
+}
+
+fn default_universe() -> ProviderConfig {
+    provider(defaults::PREFIX_UNIVERSE, true)
 }
 
 impl Default for LauncherProviders {
@@ -167,13 +176,14 @@ impl Default for LauncherProviders {
             wallpapers: provider(defaults::PREFIX_WALLPAPERS, false),
             files: provider(defaults::PREFIX_FILES, false),
             actions: provider(defaults::PREFIX_ACTIONS, true),
+            universe: default_universe(),
         }
     }
 }
 
 impl LauncherProviders {
     /// `(id, provider)` pairs, in display order.
-    pub fn all(&self) -> [(&'static str, &ProviderConfig); 6] {
+    pub fn all(&self) -> [(&'static str, &ProviderConfig); 7] {
         [
             ("emoji", &self.emoji),
             ("windows", &self.windows),
@@ -181,6 +191,7 @@ impl LauncherProviders {
             ("wallpapers", &self.wallpapers),
             ("files", &self.files),
             ("actions", &self.actions),
+            ("universe", &self.universe),
         ]
     }
 }
