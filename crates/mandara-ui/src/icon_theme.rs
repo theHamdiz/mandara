@@ -237,7 +237,66 @@ fn lookup_in(dir: &Path, name: &str, symbolic: bool) -> Option<PathBuf> {
             }
         }
     }
-    None
+    lookup_any_size(dir, name)
+}
+
+/// Pixel size the any-size fallback aims for: the largest size the common
+/// list tries, so big launcher and dock icons stay sharp.
+const PREFERRED_PIXELS: u32 = 256;
+
+/// Pixel size of a theme size directory (`512x512`, `512x512@2`, `512`,
+/// `scalable`), or `None` for anything else.
+fn dir_pixels(dir: &str) -> Option<u32> {
+    if dir == "scalable" {
+        return Some(u32::MAX);
+    }
+    let (size, scale) = dir.split_once('@').map_or((dir, "1"), |(s, k)| (s, k));
+    let side = size.split_once('x').map_or(size, |(w, _)| w);
+    Some(side.parse::<u32>().ok()?.saturating_mul(scale.parse().ok()?))
+}
+
+/// Lower is better: scalable, then the smallest size at or above
+/// [`PREFERRED_PIXELS`], then the largest below it.
+fn size_rank(pixels: u32) -> (u8, u32) {
+    match pixels {
+        u32::MAX => (0, 0),
+        p if p >= PREFERRED_PIXELS => (1, p),
+        p => (2, u32::MAX - p),
+    }
+}
+
+/// Every size a theme has, not only [`SIZES`] (icon theme spec: a theme's
+/// directories are whatever it declares). Apps that ship one unusual size,
+/// such as Flatpaks with only `512x512`, resolve here. Runs only after the
+/// common sizes miss, and results are cached by [`resolve`].
+fn lookup_any_size(dir: &Path, name: &str) -> Option<PathBuf> {
+    let mut best: Option<((u8, u32), PathBuf)> = None;
+    let mut consider = |pixels: u32, folder: PathBuf| {
+        let rank = size_rank(pixels);
+        if best.as_ref().is_some_and(|(r, _)| *r <= rank) {
+            return;
+        }
+        if let Some(p) = ["svg", "png"].iter().map(|ext| folder.join(format!("{name}.{ext}"))).find(|p| p.exists()) {
+            best = Some((rank, p));
+        }
+    };
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let entry_name = entry.file_name();
+        let Some(entry_name) = entry_name.to_str() else { continue };
+        if let Some(pixels) = dir_pixels(entry_name) {
+            for cat in CATEGORIES {
+                consider(pixels, entry.path().join(cat));
+            }
+        } else if CATEGORIES.contains(&entry_name) {
+            // `apps/512`-style themes.
+            for sized in std::fs::read_dir(entry.path()).into_iter().flatten().flatten() {
+                if let Some(pixels) = sized.file_name().to_str().and_then(dir_pixels) {
+                    consider(pixels, sized.path());
+                }
+            }
+        }
+    }
+    best.map(|(_, p)| p)
 }
 
 /// Resolves an icon name in `theme` (or the user's GTK theme). With
@@ -396,4 +455,23 @@ mod tests {
         assert!(resolve(name, None, false).is_none());
     }
 
+    #[test]
+    fn icons_shipped_only_at_uncommon_sizes_resolve() {
+        let dir = tempfile::tempdir().unwrap();
+        let theme = dir.path();
+        std::fs::create_dir_all(theme.join("512x512/apps")).unwrap();
+        std::fs::write(theme.join("512x512/apps/org.example.Game.png"), b"png").unwrap();
+        assert_eq!(lookup_in(theme, "org.example.Game", false), Some(theme.join("512x512/apps/org.example.Game.png")));
+        // Closest at or above the preferred size wins over a bigger one.
+        std::fs::create_dir_all(theme.join("1024x1024/apps")).unwrap();
+        std::fs::write(theme.join("1024x1024/apps/org.example.Game.png"), b"png").unwrap();
+        assert_eq!(lookup_in(theme, "org.example.Game", false), Some(theme.join("512x512/apps/org.example.Game.png")));
+        // Small-only icons and category-first layouts are found too.
+        std::fs::create_dir_all(theme.join("apps/16")).unwrap();
+        std::fs::write(theme.join("apps/16/tiny.svg"), b"svg").unwrap();
+        assert_eq!(lookup_in(theme, "tiny", false), Some(theme.join("apps/16/tiny.svg")));
+        assert_eq!(lookup_in(theme, "missing", false), None);
+        assert_eq!(dir_pixels("256x256@2"), Some(512));
+        assert_eq!(dir_pixels("symbolic"), None);
+    }
 }
