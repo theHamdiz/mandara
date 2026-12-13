@@ -25,7 +25,7 @@ pub fn scope_name(app: &str, pid: u32) -> String {
 }
 
 async fn start(app: &str, pid: u32, description: &str) -> zbus::Result<()> {
-    let conn = zbus::Connection::session().await?;
+    let conn = crate::runtime::session().await?;
     let m = crate::actor::proxy(&conn, DEST, PATH, MANAGER).await?;
     let props: Vec<(&str, Value<'_>)> = vec![("PIDs", Value::from(vec![pid])), ("Description", Value::from(description)), ("CollectMode", Value::from("inactive-or-failed"))];
     let aux: Vec<(&str, Vec<(&str, Value<'_>)>)> = Vec::new();

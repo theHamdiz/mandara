@@ -77,8 +77,10 @@ resources through these controls:
   surface needs about half the video memory of stock GPUI.
 - **A wallpaper that costs no video memory.** The desktop background is
   painted in software on a separate thread into shared-memory buffers.
-  Crossfades run inside the compositor (`wp_alpha_modifier_v1`), and once
-  the compositor has the pixels, the shell keeps no copy. That removed a GPU
+  Crossfades run inside the compositor (`wp_alpha_modifier_v1`). A still
+  wallpaper's buffer is dropped once the compositor releases it. Only two
+  surfaces keep a full-size copy: Niri's Overview backdrop, and on Umbriel,
+  whose overview mirrors only the root surface, that root. That removed a GPU
   window per display, about 130 MiB of swapchain at 4K.
 - **A lean start.** Fallback fonts
   for other scripts load one face each until text in that script appears
