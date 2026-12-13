@@ -225,7 +225,8 @@ fn transparent_banners_keep_solid_readable_wordmarks() {
             solid > 20_000,
             "{theme}: the wordmark lost its solid interior"
         );
-        let meta = image::imageops::crop_imm(&banner, 1180, 520, 900, 80).to_image();
+        // All-caps metadata ("Rust · GPUI · …") sits below the tagline in the export.
+        let meta = image::imageops::crop_imm(&banner, 1180, 642, 900, 28).to_image();
         let mut meta_solid = 0;
         for pixel in meta.pixels() {
             if pixel[3] < 200 {

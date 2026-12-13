@@ -430,6 +430,22 @@ mod tests {
     }
 
     #[test]
+    fn command_lease_keeps_catalog_through_finish() {
+        let mut catalog = UniverseCatalog {
+            loading: true,
+            commands: 1,
+            ..Default::default()
+        };
+        catalog.loading = false;
+        catalog.projects = Some(Arc::new(vec![sample()]));
+        clear_if_idle(&mut catalog);
+        assert!(
+            catalog.projects.is_some(),
+            "a plain launcher search lease must survive finish/clear until release_command"
+        );
+    }
+
+    #[test]
     fn open_launcher_keeps_catalog_after_idle_clear() {
         let mut catalog = UniverseCatalog {
             loading: false,

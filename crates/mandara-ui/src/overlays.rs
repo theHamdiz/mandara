@@ -2229,14 +2229,17 @@ fn with_results(
         .then(|| launcher_ext::RecentFiles::refresh(cx, (), launcher_ext::read_recent_files));
     let usage = (config(cx).read(cx).get().launcher.usage.sort && ctx.uses(&query, "usage"))
         .then(launcher_ext::usage_ready);
-    if ctx.uses(&query, "universe") {
+    let uses_universe = ctx.uses(&query, "universe");
+    if uses_universe {
         crate::universe_search::ensure(cx);
     }
     let universe = launcher_ext::route(&query, &ctx.providers)
         .is_some_and(|(id, _)| id == "universe")
         .then(|| crate::universe_search::ready(cx))
         .flatten();
-    let universe_lease = universe.is_some();
+    // Plain searches include Universe hits without waiting on the feed; a lease
+    // keeps a finished load visible through the snapshot.
+    let universe_lease = uses_universe;
     if universe_lease {
         crate::universe_search::retain_command(cx);
     }
@@ -2293,6 +2296,9 @@ fn with_results(
     }
     if requests.is_empty() {
         ctx.universe = crate::universe_search::snapshot(cx);
+        if universe_lease {
+            crate::universe_search::release_command(cx);
+        }
         return finish(&query, search_with(&query, &[], &index, &ctx), cx).map(Into::into);
     }
     let (reply, result) = async_channel::bounded(1);
