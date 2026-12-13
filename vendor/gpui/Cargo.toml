@@ -35,7 +35,8 @@ test-support = [
     "collections/test-support",
     "http_client/test-support",
     "wayland",
-    "x11",
+    # Mandara patch: omit `x11` so workspace dev-deps with `test-support` do not
+    # resolve X11 crates into `Cargo.lock` (pure-Wayland guard in xtask).
     "proptest",
     "dep:futures-concurrency",
     "dep:postage",

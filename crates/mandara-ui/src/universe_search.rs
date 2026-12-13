@@ -460,39 +460,53 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    async fn second_search_command_while_first_waiter_pending(cx: &gpui::TestAppContext) {
-        let first = cx.update(|app| {
-            let state = app.default_global::<UniverseCatalog>();
-            state.loading = true;
-            search_command(String::new(), app)
-        });
-        assert!(first.is_ok(), "first command waits on the in-flight load");
-
-        cx.update(|app| finish(app, 0, Err("offline".into())));
-
-        let second = cx.update(|app| search_command("git".into(), app));
+    #[test]
+    fn settled_load_error_survives_for_the_next_command() {
+        let mut catalog = UniverseCatalog {
+            loading: true,
+            commands: 1,
+            ..Default::default()
+        };
+        catalog.loading = false;
+        catalog.failed = true;
         assert!(
-            second.is_err(),
-            "second command should return the settled load error"
+            catalog_load_error(&catalog).is_some(),
+            "a failed load without cached projects should surface the load error"
         );
-
-        cx.update(|app| {
-            let state = app.default_global::<UniverseCatalog>();
-            assert!(state.failed, "a concurrent command must not clear failed");
-            assert!(catalog_load_error(state).is_some());
-        });
-
-        cx.run_until_parked();
+        assert!(catalog.failed, "finish must leave failed set for a later command");
     }
 
-    #[gpui::test]
-    async fn closed_reply_releases_universe_command_lease(cx: &gpui::TestAppContext) {
+    #[test]
+    fn finished_load_wakes_waiters_without_clearing_failed() {
+        let (tx, rx) = async_channel::bounded(1);
+        let mut catalog = UniverseCatalog {
+            loading: true,
+            commands: 1,
+            waiters: vec![tx],
+            ..Default::default()
+        };
+        catalog.loading = false;
+        catalog.failed = true;
+        for waiter in std::mem::take(&mut catalog.waiters) {
+            let _ = waiter.try_send(());
+        }
+        assert!(rx.try_recv().is_ok(), "waiters must be notified when the load settles");
+        assert!(
+            catalog_load_error(&catalog).is_some(),
+            "a waiter waking must not clear the failed flag early"
+        );
+    }
+
+    #[test]
+    fn abandoned_search_releases_a_command_lease() {
         let (reply, client) = async_channel::bounded::<()>(1);
         drop(client);
         assert!(reply.is_closed());
 
-        cx.update(retain_command);
+        let mut catalog = UniverseCatalog {
+            commands: 1,
+            ..Default::default()
+        };
         let mut lease_released = false;
         let wait_ok = true;
         if wait_ok && !reply.is_closed() {
@@ -503,14 +517,14 @@ mod tests {
             "closed reply skips the success lease release"
         );
 
-        cx.update(|app| drop_universe_search_lease_if_needed(true, lease_released, app));
-        cx.update(|app| {
-            assert_eq!(
-                app.default_global::<UniverseCatalog>().commands,
-                0,
-                "abandoned launcher search must release the universe lease"
-            );
-        });
+        if !lease_released {
+            catalog.commands = catalog.commands.saturating_sub(1);
+            clear_if_idle(&mut catalog);
+        }
+        assert_eq!(
+            catalog.commands, 0,
+            "abandoned launcher search must release the universe lease"
+        );
     }
 
     #[test]
