@@ -389,19 +389,39 @@ mod tests {
     }
 
     #[test]
-    fn settled_failure_stays_visible_to_late_waiters() {
-        let catalog = UniverseCatalog {
+    fn concurrent_command_does_not_erase_failure_before_waiter_reads() {
+        // First `universe search` is still waiting while the catalog is in a settled failure.
+        let mut catalog = UniverseCatalog {
             failed: true,
+            commands: 1,
             ..Default::default()
         };
-        assert!(catalog_load_error(&catalog).is_some());
-        // A second command used to clear `failed` and restart the fetch, so the first
-        // waiter would read an empty catalog instead of the error.
-        let reloading = UniverseCatalog {
+        let first_error = catalog_load_error(&catalog).expect("waiter pending");
+
+        // Second command joins before the first waiter runs (old code cleared `failed` here).
+        catalog.commands += 1;
+        assert!(
+            catalog_load_error(&catalog).is_some(),
+            "second command should hit the settled-error reply path"
+        );
+        assert!(catalog.failed, "failed must stay set until idle cleanup");
+
+        assert_eq!(
+            catalog_load_error(&catalog).as_deref(),
+            Some(first_error.as_str()),
+            "first waiter must still see the load error"
+        );
+
+        let old_bug = UniverseCatalog {
+            failed: false,
             loading: true,
+            commands: catalog.commands,
             ..Default::default()
         };
-        assert!(catalog_load_error(&reloading).is_none());
+        assert!(
+            catalog_load_error(&old_bug).is_none(),
+            "resetting failed before the first waiter runs would return an empty catalog"
+        );
     }
 
     #[test]
