@@ -2942,8 +2942,26 @@ impl LauncherView {
         }));
     }
 
+    /// Holds or releases the Universe catalog lease from launcher settings.
+    fn sync_universe_lease(&mut self, cx: &mut Context<Self>) {
+        if self.ctx.providers.universe.enabled {
+            if !self.universe_retained {
+                crate::universe_search::retain_view(cx);
+                self.universe_retained = true;
+            } else {
+                crate::universe_search::ensure(cx);
+            }
+            self.ctx.universe = crate::universe_search::snapshot(cx);
+        } else if self.universe_retained {
+            crate::universe_search::release_view(cx);
+            self.universe_retained = false;
+            self.ctx.universe = Default::default();
+        }
+    }
+
     /// Refresh the active provider, keeping bang queries outside ordinary search.
     fn refilter(&mut self, cx: &mut Context<Self>) {
+        self.sync_universe_lease(cx);
         if self.agent_refilter(cx) {
             return;
         }
@@ -2959,19 +2977,6 @@ impl LauncherView {
             Default::default()
         };
         let query = self.effective_query();
-        if self.ctx.providers.universe.enabled {
-            if !self.universe_retained {
-                crate::universe_search::retain_view(cx);
-                self.universe_retained = true;
-            } else {
-                crate::universe_search::ensure(cx);
-            }
-            self.ctx.universe = crate::universe_search::snapshot(cx);
-        } else if self.universe_retained {
-            crate::universe_search::release_view(cx);
-            self.universe_retained = false;
-            self.ctx.universe = Default::default();
-        }
         self.ctx.ask_plugins(&query, cx);
         self.schedule_spilled_clipboard(&query, cx);
         let mut results = search_with(&query, &self.ctx.catalog.apps, &self.index, &self.ctx);
