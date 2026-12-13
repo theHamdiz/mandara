@@ -82,6 +82,7 @@ fn finish(cx: &mut App, generation: u64, result: Result<Vec<UniverseProject>, St
     }
     let revision = cx.default_global::<UniverseRevision>();
     revision.0 = revision.0.wrapping_add(1);
+    drop_if_idle(cx);
 }
 
 /// Waits until the in-flight load finishes. `None` when the catalog is already settled.
@@ -133,16 +134,19 @@ pub fn release_command(cx: &mut App) {
     drop_if_idle(cx);
 }
 
+fn clear_if_idle(state: &mut UniverseCatalog) {
+    if state.views == 0 && state.commands == 0 && state.waiters.is_empty() && !state.loading {
+        state.projects = None;
+        state.failed = false;
+    }
+}
+
 /// Drops a catalog that only a finished command needed.
 pub fn drop_if_idle(cx: &mut App) {
     if !cx.has_global::<UniverseCatalog>() {
         return;
     }
-    let state = cx.global_mut::<UniverseCatalog>();
-    if state.views == 0 && state.commands == 0 && state.waiters.is_empty() && !state.loading {
-        state.projects = None;
-        state.failed = false;
-    }
+    clear_if_idle(cx.global_mut::<UniverseCatalog>());
 }
 
 /// Launcher rows for GPUI Universe matches. Each row carries the link that opens the project.
@@ -385,6 +389,44 @@ mod tests {
         assert_eq!(
             hits[0].action,
             HitAction::Url("https://github.com/Auto-Explore/GitComet".into())
+        );
+    }
+
+    #[test]
+    fn late_load_drops_catalog_when_no_leases_remain() {
+        let mut catalog = UniverseCatalog {
+            loading: true,
+            commands: 0,
+            views: 0,
+            ..Default::default()
+        };
+        clear_if_idle(&mut catalog);
+        assert!(
+            catalog.projects.is_none(),
+            "in-flight load keeps the slot until it settles"
+        );
+
+        catalog.loading = false;
+        catalog.projects = Some(Arc::new(vec![sample()]));
+        clear_if_idle(&mut catalog);
+        assert!(
+            catalog.projects.is_none(),
+            "a load that finishes after the command lease ended must not stay resident"
+        );
+    }
+
+    #[test]
+    fn open_launcher_keeps_catalog_after_idle_clear() {
+        let mut catalog = UniverseCatalog {
+            loading: false,
+            views: 1,
+            projects: Some(Arc::new(vec![sample()])),
+            ..Default::default()
+        };
+        clear_if_idle(&mut catalog);
+        assert!(
+            catalog.projects.is_some(),
+            "an open launcher view must keep the catalog"
         );
     }
 

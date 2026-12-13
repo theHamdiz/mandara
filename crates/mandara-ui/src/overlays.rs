@@ -2299,13 +2299,9 @@ fn with_results(
     cx.spawn(async move |cx| {
         let timed_out = || t("The service did not reply").to_string();
         let timer = cx.background_executor().timer(LAUNCHER_DATA_TIMEOUT);
+        let mut lease_released = false;
         if !wait_for_catalogs(requests, timer).await {
             let _ = reply.try_send(Err(timed_out()));
-            cx.update(|cx| {
-                if universe_lease {
-                    crate::universe_search::release_command(cx);
-                }
-            });
         } else if !reply.is_closed() {
             let spilled_matched = match spilled_task {
                 Some(task) => Some(task.await),
@@ -2329,6 +2325,7 @@ fn with_results(
                 ctx.universe = crate::universe_search::snapshot(cx);
                 if universe_lease {
                     crate::universe_search::release_command(cx);
+                    lease_released = true;
                 }
                 finish(
                     &query,
@@ -2337,6 +2334,9 @@ fn with_results(
                 )
             });
             let _ = reply.try_send(output.map(|value| value.to_string()));
+        }
+        if universe_lease && !lease_released {
+            cx.update(crate::universe_search::release_command);
         }
     })
     .detach();
