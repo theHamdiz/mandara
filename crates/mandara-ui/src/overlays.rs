@@ -2967,6 +2967,10 @@ impl LauncherView {
                 crate::universe_search::ensure(cx);
             }
             self.ctx.universe = crate::universe_search::snapshot(cx);
+        } else if self.universe_retained {
+            crate::universe_search::release_view(cx);
+            self.universe_retained = false;
+            self.ctx.universe = Default::default();
         }
         self.ctx.ask_plugins(&query, cx);
         self.schedule_spilled_clipboard(&query, cx);
