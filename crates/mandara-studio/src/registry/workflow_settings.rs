@@ -145,6 +145,9 @@ pub fn entries() -> Vec<Setting> {
         s(Launcher, PROVIDERS, "/launcher/providers/actions/enabled", tk("Actions & settings"), tk("Themes, session actions, plugins, Studio pages, commands and skills"), Toggle),
         s(Launcher, PROVIDERS, "/launcher/providers/actions/prefix", tk("Actions prefix"), tk("Typed first to list only actions and commands"), Text { placeholder: ">" }),
         s(Launcher, PROVIDERS, "/launcher/providers/actions/global", tk("Actions in plain searches"), tk("Off: plain searches list apps (and the providers above) only"), Toggle),
+        s(Launcher, PROVIDERS, "/launcher/providers/universe/enabled", tk("GPUI Universe"), tk("Find GPUI projects by name; Enter opens the project link"), Toggle),
+        s(Launcher, PROVIDERS, "/launcher/providers/universe/prefix", tk("GPUI Universe prefix"), tk("Typed first to search only GPUI projects"), Text { placeholder: "&" }),
+        s(Launcher, PROVIDERS, "/launcher/providers/universe/global", tk("GPUI Universe in plain searches"), tk("Mix matching GPUI projects into every search"), Toggle),
         // Launcher: ranking.
         s(Launcher, RANKING, "/launcher/usage/track", tk("Remember what you open"), tk("Counted on this computer only (~/.local/state/mandara)"), Toggle),
         s(Launcher, RANKING, "/launcher/usage/sort", tk("Rank by use"), tk("Frequently and recently used results come first"), Toggle),

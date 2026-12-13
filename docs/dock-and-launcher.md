@@ -87,7 +87,11 @@
   and command, a calculator, **slash commands** (`/g`, `/yt`, `/wiki`,
   `/gh`, `/todo`, `/note` and your own) and **skills** (named routines).
   **Providers** with their own prefixes: `:` emoji (English or Arabic
-  names), `@` open windows, `#` clipboard history, `*` wallpapers, `~` files.
+  names), `@` open windows, `#` clipboard history, `*` wallpapers, `~` files,
+  `&` GPUI Universe projects. Universe results show the project link, and
+  Enter opens it. `mandara msg universe search <words>` returns the same
+  matches with their links, and `mandara msg universe open <name|link>`
+  opens one.
   The empty search field lists what a query can start with, the same in
   every look: `/`, `=`, the AI Shell Agent's `!` while it is switched on
   ([Local shell commands](command-agent.md)), then each provider that is on

@@ -470,6 +470,7 @@ impl StudioView {
                 self.universe.error = None;
                 self.universe.query.clear();
                 self.universe.search = None;
+                self.universe.with_picture = true;
             }
             // The recorder's device and display lists are read afresh.
             self.recorder_row.new_visit();
@@ -2765,6 +2766,7 @@ impl Render for StudioView {
                 self.universe.generation = self.universe.generation.wrapping_add(1);
                 self.universe.projects.clear();
                 self.universe.error = None;
+                self.universe.with_picture = true;
                 cx.defer(universe_page::release);
             }
         }

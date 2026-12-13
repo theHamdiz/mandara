@@ -1073,6 +1073,8 @@ struct SearchCtx {
     plugin_routed: bool,
     /// Providers queried for this text, including those still waiting for data.
     plugin_sources: Vec<String>,
+    /// GPUI Universe catalog used by launcher search.
+    universe: Arc<Vec<mandara_services::studio_feed::UniverseProject>>,
 }
 
 /// Providers whose live data [`SearchCtx`] gathers; the others search
@@ -1237,6 +1239,7 @@ impl SearchCtx {
             }
             "wallpapers" => launcher_ext::wallpaper_hits(q, &self.wallpapers, limit),
             "files" => launcher_ext::file_hits(q, &self.recent_files, limit),
+            "universe" => crate::universe_search::hits(q, &self.universe, limit),
             _ => Vec::new(),
         }
     }
@@ -1614,6 +1617,7 @@ fn plan(item: &Item, query: &str) -> Effect {
         Item::Hit(h) => match &h.action {
             HitAction::Copy(text) => Effect::Copy(text.clone()),
             HitAction::Command(words) => Effect::Commands(vec![words.clone()]),
+            HitAction::Url(url) => Effect::Url(url.clone()),
             HitAction::Open(path) => Effect::Open(path.clone()),
             HitAction::AppAction(app, action) => Effect::AppAction(app.clone(), action.clone()),
         },
@@ -2225,6 +2229,10 @@ fn with_results(
         .then(|| launcher_ext::RecentFiles::refresh(cx, (), launcher_ext::read_recent_files));
     let usage = (config(cx).read(cx).get().launcher.usage.sort && ctx.uses(&query, "usage"))
         .then(launcher_ext::usage_ready);
+    let universe = ctx
+        .uses(&query, "universe")
+        .then(|| crate::universe_search::ready(cx))
+        .flatten();
     let spilled_clip = clipboard_subquery(&query, &ctx).and_then(|(subq, limit)| {
         let (_, candidates) = launcher_ext::clipboard_hits_nonblocking(
             subq,
@@ -2273,7 +2281,11 @@ fn with_results(
     if spilled_task.is_some() {
         requests.push(clip_done_rx);
     }
+    if let Some(universe) = universe {
+        requests.push(universe);
+    }
     if requests.is_empty() {
+        ctx.universe = crate::universe_search::snapshot(cx);
         return finish(&query, search_with(&query, &[], &index, &ctx), cx).map(Into::into);
     }
     let (reply, result) = async_channel::bounded(1);
@@ -2302,6 +2314,7 @@ fn with_results(
                     ctx.spilled_clipboard = Some((key, matched));
                 }
                 ctx.usage = launcher_ext::usage_snapshot(config(cx).read(cx).get());
+                ctx.universe = crate::universe_search::snapshot(cx);
                 finish(
                     &query,
                     search_with(&query, &ctx.catalog.apps, &index, &ctx),
@@ -2326,7 +2339,11 @@ fn result_json(item: &Item, query: &str, cx: &App) -> serde_json::Value {
             serde_json::json!({ "kind": "calc", "label": format_number(*value), "detail": expr, "effect": effect })
         }
         Item::Hit(h) => {
-            serde_json::json!({ "kind": h.provider, "label": h.label, "detail": h.detail, "effect": effect })
+            let mut value = serde_json::json!({ "kind": h.provider, "label": h.label, "detail": h.detail, "effect": effect });
+            if let crate::launcher_ext::HitAction::Url(url) = &h.action {
+                value["link"] = serde_json::json!(url);
+            }
+            value
         }
         Item::Entry(e) => {
             serde_json::json!({ "kind": e.badge.to_lowercase(), "label": e.label, "detail": e.detail, "effect": effect })
@@ -2461,6 +2478,8 @@ pub struct LauncherView {
     scale: f32,
     /// What it decoded has been freed (it is closing).
     released: bool,
+    /// This launcher retained the GPUI Universe catalog.
+    universe_retained: bool,
     /// Thumbnails of image results (`None` while being made).
     thumbs: std::collections::HashMap<std::path::PathBuf, Option<std::path::PathBuf>>,
     /// The launcher redraws when the thumbnail worker finishes a plugin
@@ -2653,6 +2672,13 @@ impl LauncherView {
             }
         })
         .detach();
+        cx.observe_global::<crate::universe_search::UniverseRevision>(|this, cx| {
+            if this.ctx.providers.universe.enabled {
+                this.ctx.universe = crate::universe_search::snapshot(cx);
+                this.refilter_on_data("universe", cx);
+            }
+        })
+        .detach();
         cx.observe_global::<AppCatalog>(|this, cx| {
             if let Some(catalog) = AppCatalog::get(cx, &this.catalog_key)
                 && !Arc::ptr_eq(&catalog, &this.ctx.catalog)
@@ -2719,6 +2745,7 @@ impl LauncherView {
             icons: IconLedger::default(),
             scale: window.scale_factor(),
             released: false,
+            universe_retained: false,
             thumbs: Default::default(),
             pictures_observed: false,
             clock: FrameClock::new(),
@@ -2746,6 +2773,11 @@ impl LauncherView {
             this.caret = q.chars().count();
             this.query = q;
             this.select_all = !this.query.is_empty();
+        }
+        if this.ctx.providers.universe.enabled {
+            crate::universe_search::retain_view(cx);
+            this.universe_retained = true;
+            this.ctx.universe = crate::universe_search::snapshot(cx);
         }
         this.refilter(cx);
         // Opening is the drawer's animation; tiles don't also reflow in.
@@ -2912,6 +2944,15 @@ impl LauncherView {
             Default::default()
         };
         let query = self.effective_query();
+        if self.ctx.providers.universe.enabled {
+            if !self.universe_retained {
+                crate::universe_search::retain_view(cx);
+                self.universe_retained = true;
+            } else {
+                crate::universe_search::ensure(cx);
+            }
+            self.ctx.universe = crate::universe_search::snapshot(cx);
+        }
         self.ctx.ask_plugins(&query, cx);
         self.schedule_spilled_clipboard(&query, cx);
         let mut results = search_with(&query, &self.ctx.catalog.apps, &self.index, &self.ctx);
@@ -3023,6 +3064,11 @@ impl LauncherView {
         AppCatalog::release_view(cx);
         Wallpapers::release_view(cx);
         launcher_ext::RecentFiles::release_view(cx);
+        if self.universe_retained {
+            crate::universe_search::release_view(cx);
+            self.universe_retained = false;
+        }
+        self.ctx.universe = Default::default();
         let keep = dock_icon_paths(cx);
         for (path, edge) in self.icons.drain() {
             if !keep.contains(&path) {
@@ -3045,6 +3091,11 @@ impl LauncherView {
         AppCatalog::release_view(cx);
         Wallpapers::release_view(cx);
         launcher_ext::RecentFiles::release_view(cx);
+        if self.universe_retained {
+            crate::universe_search::release_view(cx);
+            self.universe_retained = false;
+        }
+        self.ctx.universe = Default::default();
         let keep = dock_icon_paths(cx);
         for (path, edge) in self.icons.drain() {
             if !keep.contains(&path) {

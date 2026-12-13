@@ -45,6 +45,7 @@ fn provider_entry(id: &str) -> Option<&'static str> {
         "wallpapers" => tk("“{prefix}” wallpapers"),
         "files" => tk("“{prefix}” files"),
         "actions" => tk("“{prefix}” actions"),
+        "universe" => tk("“{prefix}” GPUI Universe"),
         _ => return None,
     })
 }
@@ -64,7 +65,10 @@ pub(super) fn compose(providers: &LauncherProviders, agent: bool, form: Form) ->
     push(t("“/” slash commands"));
     push(t("“=” calculate"));
     if agent {
-        push(&tf("“{prefix}” ask the AI agent", &[("prefix", &mandara_services::command_agent::PREFIX)]));
+        push(&tf(
+            "“{prefix}” ask the AI agent",
+            &[("prefix", &mandara_services::command_agent::PREFIX)],
+        ));
     }
     for (id, p) in providers.all() {
         if p.enabled
@@ -111,16 +115,35 @@ impl PrefixHelp {
     /// The help for a field `width` px wide (as laid out last frame) at
     /// `font_px`, in the current language. Composes only when the revision
     /// or the language differ from the cached ones.
-    pub(super) fn get(&mut self, providers: &LauncherProviders, agent: bool, width: Option<f32>, font_px: f32) -> SharedString {
+    pub(super) fn get(
+        &mut self,
+        providers: &LauncherProviders,
+        agent: bool,
+        width: Option<f32>,
+        font_px: f32,
+    ) -> SharedString {
         let lang = mandara_i18n::language();
-        let stale = self.cached.as_ref().is_none_or(|c| (c.revision, c.lang) != (self.revision, lang));
+        let stale = self
+            .cached
+            .as_ref()
+            .is_none_or(|c| (c.revision, c.lang) != (self.revision, lang));
         if stale {
             let full = compose(providers, agent, Form::Full);
             let full_chars = full.chars().count();
-            self.cached = Some(Composed { revision: self.revision, lang, full: full.into(), full_chars, compact: compose(providers, agent, Form::Compact).into() });
+            self.cached = Some(Composed {
+                revision: self.revision,
+                lang,
+                full: full.into(),
+                full_chars,
+                compact: compose(providers, agent, Form::Compact).into(),
+            });
         }
         let c = self.cached.as_ref().expect("composed above");
-        if fits(c.full_chars, font_px, width) { c.full.clone() } else { c.compact.clone() }
+        if fits(c.full_chars, font_px, width) {
+            c.full.clone()
+        } else {
+            c.compact.clone()
+        }
     }
 }
 
@@ -129,7 +152,12 @@ mod tests {
     use super::*;
 
     fn prefixes(providers: &LauncherProviders) -> Vec<&str> {
-        providers.all().into_iter().filter(|(_, p)| p.enabled && !p.prefix.is_empty()).map(|(_, p)| p.prefix.as_str()).collect()
+        providers
+            .all()
+            .into_iter()
+            .filter(|(_, p)| p.enabled && !p.prefix.is_empty())
+            .map(|(_, p)| p.prefix.as_str())
+            .collect()
     }
 
     /// Every enabled prefix is listed, in both forms; the agent's `!` only
@@ -141,10 +169,17 @@ mod tests {
             for agent in [false, true] {
                 let text = compose(&providers, agent, form);
                 for prefix in prefixes(&providers).into_iter().chain(["/", "="]) {
-                    assert!(text.contains(&format!("“{prefix}”")), "{form:?} {agent}: {prefix} missing from {text:?}");
+                    assert!(
+                        text.contains(&format!("“{prefix}”")),
+                        "{form:?} {agent}: {prefix} missing from {text:?}"
+                    );
                 }
                 assert_eq!(text.contains("“!”"), agent, "{form:?}: {text:?}");
-                assert_eq!(text.starts_with("Apps, settings, commands"), form == Form::Full, "{text:?}");
+                assert_eq!(
+                    text.starts_with("Apps, settings, commands"),
+                    form == Form::Full,
+                    "{text:?}"
+                );
             }
         }
         // A switched-off provider and an emptied prefix leave the list; a
@@ -153,12 +188,21 @@ mod tests {
         providers.files.prefix.clear();
         providers.windows.prefix = "w:".into();
         let text = compose(&providers, true, Form::Full);
-        assert!(!text.contains("clipboard") && !text.contains("files"), "{text:?}");
-        assert!(text.contains("“w:” windows") && !text.contains("“@”"), "{text:?}");
+        assert!(
+            !text.contains("clipboard") && !text.contains("files"),
+            "{text:?}"
+        );
+        assert!(
+            text.contains("“w:” windows") && !text.contains("“@”"),
+            "{text:?}"
+        );
         // Built-in syntax and the agent lead the providers (so they stay
         // visible when the field ellipsizes).
         let agent = text.find("“!”").unwrap();
-        assert!(text.find("“=”").unwrap() < agent && agent < text.find("“:”").unwrap(), "{text:?}");
+        assert!(
+            text.find("“=”").unwrap() < agent && agent < text.find("“:”").unwrap(),
+            "{text:?}"
+        );
     }
 
     /// Every look shows the same prefixes, the agent's included while it
@@ -173,21 +217,46 @@ mod tests {
         // body type, Beacon at its bar width and large type; then a field
         // with room for everything.
         let look = LauncherLook::default();
-        for (name, width, font) in [("classic", look.width, 14.0), ("beacon", look.beacon_width, 20.0), ("roomy", full_chars as f32 * 14.0, 14.0)] {
+        for (name, width, font) in [
+            ("classic", look.width, 14.0),
+            ("beacon", look.beacon_width, 20.0),
+            ("roomy", full_chars as f32 * 14.0, 14.0),
+        ] {
             let text = help.get(&providers, true, Some(width), font);
             for prefix in prefixes(&providers).into_iter().chain(["/", "=", "!"]) {
-                assert!(text.contains(&format!("“{prefix}”")), "{name}: {prefix} missing from {text:?}");
+                assert!(
+                    text.contains(&format!("“{prefix}”")),
+                    "{name}: {prefix} missing from {text:?}"
+                );
             }
-            assert_eq!(text.starts_with("Apps, settings, commands"), name == "roomy", "{name}: {text:?}");
+            assert_eq!(
+                text.starts_with("Apps, settings, commands"),
+                name == "roomy",
+                "{name}: {text:?}"
+            );
         }
-        assert!(!help.get(&providers, true, None, 14.0).starts_with("Apps"), "not laid out yet: the prefixes first");
+        assert!(
+            !help.get(&providers, true, None, 14.0).starts_with("Apps"),
+            "not laid out yet: the prefixes first"
+        );
         // Few prefixes fit with the lead at the default width.
         let mut few = LauncherProviders::default();
-        for p in [&mut few.emoji, &mut few.windows, &mut few.clipboard, &mut few.wallpapers, &mut few.files, &mut few.actions] {
+        for p in [
+            &mut few.emoji,
+            &mut few.windows,
+            &mut few.clipboard,
+            &mut few.wallpapers,
+            &mut few.files,
+            &mut few.actions,
+            &mut few.universe,
+        ] {
             p.enabled = false;
         }
         help.invalidate();
-        assert!(help.get(&few, false, Some(look.width), 14.0).starts_with("Apps, settings, commands"));
+        assert!(
+            help.get(&few, false, Some(look.width), 14.0)
+                .starts_with("Apps, settings, commands")
+        );
     }
 
     /// Both renderers draw their empty field from this module (Beacon's
@@ -197,7 +266,12 @@ mod tests {
     fn every_renderer_takes_its_placeholder_from_the_shared_help() {
         let classic = include_str!("../overlays.rs");
         let looks = include_str!("launcher_looks.rs");
-        assert_eq!(classic.matches("self.query_field(").count() + looks.matches("self.query_field(").count(), 2, "one search field per renderer");
+        assert_eq!(
+            classic.matches("self.query_field(").count()
+                + looks.matches("self.query_field(").count(),
+            2,
+            "one search field per renderer"
+        );
         assert!(classic.contains("let hint = self.prefix_help(text::BODY + 1.0);"));
         assert!(looks.contains("None => self.prefix_help(BAR_TEXT),"));
     }
@@ -211,9 +285,15 @@ mod tests {
         // An unannounced edit is not seen: nothing is composed per frame.
         providers.emoji.enabled = false;
         let again = help.get(&providers, false, Some(400.0), 14.0);
-        assert!(std::ptr::eq(first.as_ref(), again.as_ref()), "the cached text is shared, not composed again");
+        assert!(
+            std::ptr::eq(first.as_ref(), again.as_ref()),
+            "the cached text is shared, not composed again"
+        );
         help.invalidate();
         let edited = help.get(&providers, true, Some(400.0), 14.0);
-        assert!(!edited.contains("emoji") && edited.contains("“!”"), "{edited:?}");
+        assert!(
+            !edited.contains("emoji") && edited.contains("“!”"),
+            "{edited:?}"
+        );
     }
 }

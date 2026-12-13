@@ -73,6 +73,8 @@ pub enum HitAction {
     Copy(String),
     /// A documented `mandara msg` command line.
     Command(Vec<String>),
+    /// Open an https link.
+    Url(String),
     /// Open a file or folder with its default app.
     Open(PathBuf),
     /// Run an app's desktop action.

@@ -227,6 +227,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     displays::register(registry);
     // Launcher personalization and window commands (Mandara workflow).
     crate::launcher_ext::register(registry);
+    crate::universe_search::register(registry);
     crate::windows::register(registry);
     crate::switcher::register(registry);
     dock::register(registry);

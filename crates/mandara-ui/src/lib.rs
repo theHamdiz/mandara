@@ -48,6 +48,7 @@ pub mod kit;
 pub mod components;
 pub mod launcher_icons;
 pub mod launcher_ext;
+pub mod universe_search;
 pub mod launcher_place;
 pub mod location;
 pub mod timezone;
