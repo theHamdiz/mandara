@@ -587,6 +587,7 @@ fn project_card(
                         .line_height(px(LEADING_19_PX))
                         .text_color(p.on_surface.with_alpha(ALPHA_85).hsla())
                         .line_clamp(DESCRIPTION_LINES)
+                        .text_ellipsis()
                         .child(mandara_ui::bidi::paragraph(project.description.clone())),
                 )
                 .child(div().flex_1())
@@ -643,6 +644,7 @@ fn action_rows(buttons: Vec<AnyElement>) -> gpui::Div {
 }
 
 fn picture(url: &str, w: f32, h: f32, decode_w: u32, p: &MandaraPalette, name: &str) -> AnyElement {
+    let url = url.trim();
     let letter = name
         .chars()
         .next()

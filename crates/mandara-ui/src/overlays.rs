@@ -2229,10 +2229,17 @@ fn with_results(
         .then(|| launcher_ext::RecentFiles::refresh(cx, (), launcher_ext::read_recent_files));
     let usage = (config(cx).read(cx).get().launcher.usage.sort && ctx.uses(&query, "usage"))
         .then(launcher_ext::usage_ready);
-    let universe = ctx
-        .uses(&query, "universe")
+    if ctx.uses(&query, "universe") {
+        crate::universe_search::ensure(cx);
+    }
+    let universe = launcher_ext::route(&query, &ctx.providers)
+        .is_some_and(|(id, _)| id == "universe")
         .then(|| crate::universe_search::ready(cx))
         .flatten();
+    let universe_lease = universe.is_some();
+    if universe_lease {
+        crate::universe_search::retain_command(cx);
+    }
     let spilled_clip = clipboard_subquery(&query, &ctx).and_then(|(subq, limit)| {
         let (_, candidates) = launcher_ext::clipboard_hits_nonblocking(
             subq,
@@ -2294,6 +2301,11 @@ fn with_results(
         let timer = cx.background_executor().timer(LAUNCHER_DATA_TIMEOUT);
         if !wait_for_catalogs(requests, timer).await {
             let _ = reply.try_send(Err(timed_out()));
+            cx.update(|cx| {
+                if universe_lease {
+                    crate::universe_search::release_command(cx);
+                }
+            });
         } else if !reply.is_closed() {
             let spilled_matched = match spilled_task {
                 Some(task) => Some(task.await),
@@ -2315,6 +2327,9 @@ fn with_results(
                 }
                 ctx.usage = launcher_ext::usage_snapshot(config(cx).read(cx).get());
                 ctx.universe = crate::universe_search::snapshot(cx);
+                if universe_lease {
+                    crate::universe_search::release_command(cx);
+                }
                 finish(
                     &query,
                     search_with(&query, &ctx.catalog.apps, &index, &ctx),

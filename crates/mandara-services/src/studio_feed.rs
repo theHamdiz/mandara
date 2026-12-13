@@ -30,8 +30,8 @@ const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_IMAGE_REDIRECTS: usize = 5;
 /// JSON response ceiling.
 const MAX_JSON_BYTES: u64 = 2 * 1024 * 1024;
-/// Request timeout.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// Request timeout for remote catalog and picture fetches.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Logins that are automation, not people.
 const BOT_LOGINS: &[&str] = &[
@@ -254,6 +254,19 @@ pub fn search_universe<'a>(
     projects
         .iter()
         .filter(|project| universe_matches(project, query))
+        .take(limit)
+        .collect()
+}
+
+/// Like [`search_universe`], but skips projects with no HTTPS link to open.
+pub fn search_universe_linked<'a>(
+    projects: &'a [UniverseProject],
+    query: &str,
+    limit: usize,
+) -> Vec<&'a UniverseProject> {
+    projects
+        .iter()
+        .filter(|project| universe_matches(project, query) && project_link(project).is_some())
         .take(limit)
         .collect()
 }
@@ -658,6 +671,20 @@ mod tests {
         assert!(!catalog_link(&projects, "https://example.com/other"));
         assert!(search_universe(&projects, "missing", 8).is_empty());
         assert_eq!(search_universe(&projects, "", 1).len(), 1);
+        let mut unlinked = projects.to_vec();
+        unlinked.push(UniverseProject {
+            name: "Placeholder".into(),
+            category: "Apps".into(),
+            repo_url: String::new(),
+            website_url: String::new(),
+            icon: String::new(),
+            screenshot: String::new(),
+            description: "Git sketch without a link".into(),
+        });
+        let linked = search_universe_linked(&unlinked, "git", 1);
+        assert_eq!(linked.len(), 1);
+        assert_eq!(linked[0].name, "GitComet");
+        assert_eq!(search_universe_linked(&unlinked, "git", 2).len(), 1);
     }
 
     #[test]

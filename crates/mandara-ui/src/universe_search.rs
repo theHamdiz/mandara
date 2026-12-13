@@ -19,6 +19,8 @@ pub struct UniverseCatalog {
     failed: bool,
     generation: u64,
     views: usize,
+    /// Command-only searches that need the catalog without an open launcher.
+    commands: usize,
     waiters: Vec<async_channel::Sender<()>>,
 }
 
@@ -64,11 +66,6 @@ fn start(cx: &mut App) {
 fn finish(cx: &mut App, generation: u64, result: Result<Vec<UniverseProject>, String>) {
     let state = cx.default_global::<UniverseCatalog>();
     if state.generation != generation {
-        state.loading = false;
-        let waiters = std::mem::take(&mut state.waiters);
-        for waiter in waiters {
-            let _ = waiter.try_send(());
-        }
         return;
     }
     state.loading = false;
@@ -112,12 +109,28 @@ pub fn release_view(cx: &mut App) {
     }
     let state = cx.global_mut::<UniverseCatalog>();
     state.views = state.views.saturating_sub(1);
-    if state.views == 0 && state.waiters.is_empty() {
+    if state.views == 0 && state.commands == 0 && state.waiters.is_empty() {
         state.generation = state.generation.wrapping_add(1);
         state.projects = None;
         state.failed = false;
         state.loading = false;
     }
+}
+
+/// Keeps the catalog while a `universe` command is in flight.
+pub fn retain_command(cx: &mut App) {
+    cx.default_global::<UniverseCatalog>().commands += 1;
+    ensure(cx);
+}
+
+/// Releases a command catalog lease.
+pub fn release_command(cx: &mut App) {
+    if !cx.has_global::<UniverseCatalog>() {
+        return;
+    }
+    let state = cx.global_mut::<UniverseCatalog>();
+    state.commands = state.commands.saturating_sub(1);
+    drop_if_idle(cx);
 }
 
 /// Drops a catalog that only a finished command needed.
@@ -126,7 +139,7 @@ pub fn drop_if_idle(cx: &mut App) {
         return;
     }
     let state = cx.global_mut::<UniverseCatalog>();
-    if state.views == 0 && state.waiters.is_empty() && !state.loading {
+    if state.views == 0 && state.commands == 0 && state.waiters.is_empty() && !state.loading {
         state.projects = None;
         state.failed = false;
     }
@@ -134,11 +147,11 @@ pub fn drop_if_idle(cx: &mut App) {
 
 /// Launcher rows for GPUI Universe matches. Each row carries the link that opens the project.
 pub fn hits(query: &str, projects: &[UniverseProject], limit: usize) -> Vec<Hit> {
-    studio_feed::search_universe(projects, query, limit)
+    studio_feed::search_universe_linked(projects, query, limit)
         .into_iter()
-        .filter_map(|project| {
-            let link = studio_feed::project_link(project)?;
-            Some(Hit {
+        .map(|project| {
+            let link = studio_feed::project_link(project).expect("linked projects only");
+            Hit {
                 provider: "universe",
                 key: link.to_string(),
                 label: project.name.clone(),
@@ -147,18 +160,18 @@ pub fn hits(query: &str, projects: &[UniverseProject], limit: usize) -> Vec<Hit>
                 badge: tk("GPUI Universe"),
                 keywords: format!("{} {}", project.category, project.description),
                 action: HitAction::Url(link.to_string()),
-            })
+            }
         })
         .collect()
 }
 
 fn rows(projects: &[UniverseProject], query: &str) -> serde_json::Value {
     let found: Vec<serde_json::Value> =
-        studio_feed::search_universe(projects, query, PROVIDER_LIMIT)
+        studio_feed::search_universe_linked(projects, query, PROVIDER_LIMIT)
             .into_iter()
-            .filter_map(|project| {
-                let link = studio_feed::project_link(project)?;
-                Some(json!({
+            .map(|project| {
+                let link = studio_feed::project_link(project).expect("linked projects only");
+                json!({
                     "name": project.name,
                     "category": project.category,
                     "description": project.description,
@@ -166,7 +179,7 @@ fn rows(projects: &[UniverseProject], query: &str) -> serde_json::Value {
                     "repo_url": project.repo_url,
                     "website_url": project.website_url,
                     "issues_url": studio_feed::issues_url(&project.repo_url),
-                }))
+                })
             })
             .collect();
     json!(found)
@@ -179,12 +192,13 @@ fn load_error(cx: &App) -> Option<String> {
 }
 
 fn search_command(query: String, cx: &mut App) -> Result<Output, String> {
+    retain_command(cx);
     if let Some(projects) = cx
         .try_global::<UniverseCatalog>()
         .and_then(|catalog| catalog.projects.clone())
     {
         let value = rows(&projects, &query);
-        drop_if_idle(cx);
+        release_command(cx);
         return Ok(value.into());
     }
     if let Some(state) = cx.try_global::<UniverseCatalog>()
@@ -200,13 +214,13 @@ fn search_command(query: String, cx: &mut App) -> Result<Output, String> {
         }
         cx.update(|cx| {
             if let Some(error) = load_error(cx) {
-                drop_if_idle(cx);
+                release_command(cx);
                 let _ = tx.try_send(Err(error));
                 return;
             }
             let projects = snapshot(cx);
             let value = rows(&projects, &query);
-            drop_if_idle(cx);
+            release_command(cx);
             let _ = tx.try_send(Ok(value.to_string()));
         });
     })
@@ -229,7 +243,7 @@ fn open_target(projects: &[UniverseProject], query: &str) -> Result<String, Stri
         .iter()
         .find(|project| project.name.eq_ignore_ascii_case(query))
         .or_else(|| {
-            studio_feed::search_universe(projects, query, 1)
+            studio_feed::search_universe_linked(projects, query, 1)
                 .into_iter()
                 .next()
         })
@@ -240,14 +254,18 @@ fn open_target(projects: &[UniverseProject], query: &str) -> Result<String, Stri
 }
 
 fn open_command(query: String, cx: &mut App) -> Result<Output, String> {
+    retain_command(cx);
     if let Some(projects) = cx
         .try_global::<UniverseCatalog>()
         .and_then(|catalog| catalog.projects.clone())
     {
-        let url = open_target(&projects, &query)?;
-        drop_if_idle(cx);
-        open_url(url.clone());
-        return Ok(json!({ "opened": url }).into());
+        match open_target(&projects, &query) {
+            Ok(url) => return start_open(url, cx),
+            Err(error) => {
+                release_command(cx);
+                return Err(error);
+            }
+        }
     }
     if let Some(state) = cx.try_global::<UniverseCatalog>()
         && state.failed
@@ -262,19 +280,15 @@ fn open_command(query: String, cx: &mut App) -> Result<Output, String> {
         }
         cx.update(|cx| {
             if let Some(error) = load_error(cx) {
-                drop_if_idle(cx);
+                release_command(cx);
                 let _ = tx.try_send(Err(error));
                 return;
             }
             let projects = snapshot(cx);
             match open_target(&projects, &query) {
-                Ok(url) => {
-                    open_url(url.clone());
-                    drop_if_idle(cx);
-                    let _ = tx.try_send(Ok(json!({ "opened": url }).to_string()));
-                }
+                Ok(url) => start_open_inner(url, cx, tx),
                 Err(error) => {
-                    drop_if_idle(cx);
+                    release_command(cx);
                     let _ = tx.try_send(Err(error));
                 }
             }
@@ -284,12 +298,28 @@ fn open_command(query: String, cx: &mut App) -> Result<Output, String> {
     Ok(rx.into())
 }
 
-fn open_url(url: String) {
-    std::thread::spawn(move || {
-        if let Err(err) = mandara_services::session::open_uri(&url) {
-            tracing::warn!("opening {url}: {err}");
-        }
-    });
+fn start_open(url: String, cx: &mut App) -> Result<Output, String> {
+    let (tx, rx) = async_channel::bounded(1);
+    start_open_inner(url, cx, tx);
+    Ok(rx.into())
+}
+
+fn start_open_inner(url: String, cx: &mut App, tx: async_channel::Sender<Result<String, String>>) {
+    cx.spawn(async move |cx| {
+        let opened = cx
+            .background_executor()
+            .spawn(async move {
+                mandara_services::session::open_uri(&url)
+                    .map(|_| url)
+                    .map_err(|e| e.to_string())
+            })
+            .await;
+        cx.update(|cx| {
+            release_command(cx);
+            let _ = tx.try_send(opened.map(|u| json!({ "opened": u }).to_string()));
+        });
+    })
+    .detach();
 }
 
 /// `universe search` and `universe open`.
