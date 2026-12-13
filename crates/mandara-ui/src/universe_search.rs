@@ -124,6 +124,13 @@ pub fn retain_command(cx: &mut App) {
     ensure(cx);
 }
 
+/// Drops a launcher-search lease when the wait ended without sending a reply.
+pub(crate) fn drop_universe_search_lease_if_needed(leased: bool, released: bool, cx: &mut App) {
+    if leased && !released {
+        release_command(cx);
+    }
+}
+
 /// Releases a command catalog lease.
 pub fn release_command(cx: &mut App) {
     if !cx.has_global::<UniverseCatalog>() {
@@ -461,6 +468,33 @@ mod tests {
         });
 
         cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    async fn closed_reply_releases_universe_command_lease(cx: &gpui::TestAppContext) {
+        let (reply, client) = async_channel::bounded::<()>(1);
+        drop(client);
+        assert!(reply.is_closed());
+
+        cx.update(retain_command);
+        let mut lease_released = false;
+        let wait_ok = true;
+        if wait_ok && !reply.is_closed() {
+            lease_released = true;
+        }
+        assert!(
+            !lease_released,
+            "closed reply skips the success lease release"
+        );
+
+        cx.update(|app| drop_universe_search_lease_if_needed(true, lease_released, app));
+        cx.update(|app| {
+            assert_eq!(
+                app.default_global::<UniverseCatalog>().commands,
+                0,
+                "abandoned launcher search must release the universe lease"
+            );
+        });
     }
 
     #[test]

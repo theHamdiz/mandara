@@ -2335,9 +2335,13 @@ fn with_results(
             });
             let _ = reply.try_send(output.map(|value| value.to_string()));
         }
-        if universe_lease && !lease_released {
-            cx.update(crate::universe_search::release_command);
-        }
+        cx.update(|cx| {
+            crate::universe_search::drop_universe_search_lease_if_needed(
+                universe_lease,
+                lease_released,
+                cx,
+            );
+        });
     })
     .detach();
     Ok(result.into())
