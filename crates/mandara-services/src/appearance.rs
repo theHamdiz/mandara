@@ -16,6 +16,8 @@ pub struct Preferences {
     pub reduced_motion: bool,
     /// What `dark` is in this update.
     pub scheme: Reading,
+    /// When the start-up reading was taken (it may arrive later).
+    pub captured: Option<std::time::Instant>,
 }
 
 /// Whether an update carries a new color-scheme reading.
@@ -82,10 +84,14 @@ pub fn watch() -> async_channel::Receiver<Preferences> {
             let conn = crate::runtime::session().await?;
             let settings = crate::actor::proxy(&conn, PORTAL, PORTAL_PATH, SETTINGS_IFACE).await?;
             let mut changes = settings.receive_signal("SettingChanged").await?;
+            // Stamped before asking: the reading is no older than this.
+            let captured = Some(std::time::Instant::now());
+            let dark = read(&settings, KEY).await.as_ref().and_then(decode);
             let mut current = Preferences {
-                dark: read(&settings, KEY).await.as_ref().and_then(decode),
+                dark,
                 reduced_motion: read(&settings, MOTION_KEY).await.as_ref().is_some_and(reduced_motion),
                 scheme: Reading::Initial,
+                captured,
             };
             if tx.send(current).await.is_err() {
                 return Ok(());

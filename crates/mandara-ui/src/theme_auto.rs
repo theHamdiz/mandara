@@ -121,6 +121,8 @@ struct SystemSync {
     /// The newest request that changed (or may have changed) the desktop's
     /// color-scheme.
     newest_changed: u64,
+    /// When the writer finished it.
+    newest_changed_at: Option<Instant>,
 }
 
 /// Where a portal reading comes from.
@@ -138,6 +140,8 @@ enum Source {
 #[derive(Clone, Copy, Debug)]
 struct Deferred {
     reading: Preference,
+    /// When the watcher took it.
+    captured: Instant,
     /// The start-up fallback's request: a later one is the user's newer choice.
     after: u64,
     /// Read then unless a newer reading came (`None`: once the shell's
@@ -291,24 +295,26 @@ impl SystemSync {
     /// for [`Self::finished`]; after one changed the color-scheme it waits
     /// out that write's echo (`Some(Some(until))`), which replaces it when
     /// the portal reflects the change; with nothing written it is read now.
-    fn defer(&mut self, source: Source, reading: Preference) -> Option<Option<Instant>> {
+    fn defer(&mut self, source: Source, reading: Preference, captured: Instant) -> Option<Option<Instant>> {
         if source != Source::Initial || self.seen.is_some() || self.pushed.is_none() {
             return None;
         }
         // The reading was taken before it arrived here: only the fallback
         // is surely older, a choice requested meanwhile is newer.
         let after = self.fallback.unwrap_or(self.generation);
-        if self.newest_changed > after {
-            // A newer choice reached the desktop, echoed or not, whatever
-            // is left in flight: the reading is stale.
+        // A newer choice reached the desktop, echoed or not, after the
+        // reading was taken: it is stale. One taken after that write is
+        // fresh, however late it arrives.
+        if self.newest_changed > after && self.newest_changed_at.is_some_and(|written| captured <= written) {
             return Some(None);
         }
-        let markers = || self.outstanding.iter().flatten();
+        // Writes finished before the reading was taken are in it already.
+        let markers = || self.outstanding.iter().flatten().filter(|o| !o.ran || o.at >= captured);
         let echoes_until = markers().filter(|o| o.ran).map(|o| o.at + ECHO_WINDOW).max();
         if echoes_until.is_none() && markers().next().is_none() {
             return None;
         }
-        self.deferred = Some(Deferred { reading, after, until: echoes_until });
+        self.deferred = Some(Deferred { reading, captured, after, until: echoes_until });
         Some(echoes_until)
     }
 
@@ -334,7 +340,9 @@ impl SystemSync {
             // Its timer is running.
             return None;
         }
-        let markers = || self.outstanding.iter().flatten();
+        // Writes finished before the reading was taken are in it already.
+        let captured = deferred.captured;
+        let markers = || self.outstanding.iter().flatten().filter(|o| !o.ran || o.at >= captured);
         if markers().any(|o| !o.ran) {
             return None;
         }
@@ -352,8 +360,12 @@ impl SystemSync {
     /// writer put on the desktop replaces it, echoed or not.
     fn finished(&mut self, generation: u64, dark: bool, scheme_changed: bool, now: Instant) -> Option<Release> {
         if scheme_changed {
-            self.newest_changed = self.newest_changed.max(generation);
-            self.deferred.take_if(|d| generation > d.after);
+            if generation > self.newest_changed {
+                self.newest_changed = generation;
+                self.newest_changed_at = Some(now);
+            }
+            // A newer choice written after the reading was taken replaces it.
+            self.deferred.take_if(|d| generation > d.after && d.captured <= now);
         }
         let mine = &mut self.outstanding[usize::from(dark)];
         if let Some(i) = mine.iter().position(|o| o.generation == generation) {
@@ -464,11 +476,12 @@ fn push(state: &Rc<RefCell<AutoState>>, sync: bool, dark: bool) -> Option<Releas
 }
 
 /// The portal reported the desktop's preference.
-fn system_changed(state: &Rc<RefCell<AutoState>>, reported: Preference, source: Source, cx: &mut App) {
+/// `captured`: when the watcher read it.
+fn system_changed(state: &Rc<RefCell<AutoState>>, reported: Preference, source: Source, captured: Instant, cx: &mut App) {
     let theme = config(cx).read(cx).get().theme.clone();
     let adopt = {
         let mut st = state.borrow_mut();
-        match st.sync.defer(source, reported) {
+        match st.sync.defer(source, reported, captured) {
             Some(Some(until)) => {
                 drop(st);
                 release_at(state, until, cx);
@@ -496,15 +509,16 @@ fn system_changed(state: &Rc<RefCell<AutoState>>, reported: Preference, source: 
 
 /// The writer finished a desktop write. Only portal readings say what the
 /// desktop prefers, so nothing else changes here.
-fn desktop_written(state: &Rc<RefCell<AutoState>>, generation: u64, dark: bool, scheme_changed: bool, cx: &mut App) {
-    let release = state.borrow_mut().sync.finished(generation, dark, scheme_changed, Instant::now());
+/// `at`: when the writer finished.
+fn desktop_written(state: &Rc<RefCell<AutoState>>, generation: u64, dark: bool, scheme_changed: bool, at: Instant, cx: &mut App) {
+    let release = state.borrow_mut().sync.finished(generation, dark, scheme_changed, at);
     released(state, release, cx);
 }
 
 /// Reads a kept start-up reading now, or at its time.
 fn released(state: &Rc<RefCell<AutoState>>, release: Option<Release>, cx: &mut App) {
     match release {
-        Some(Release::Now(reading)) => system_changed(state, reading, Source::Replayed, cx),
+        Some(Release::Now(reading)) => system_changed(state, reading, Source::Replayed, Instant::now(), cx),
         Some(Release::At(until)) => release_at(state, until, cx),
         None => {}
     }
@@ -552,7 +566,7 @@ pub fn init(cx: &mut App) {
     let wanted = Arc::new(AtomicU64::new(0));
     let claimed = Arc::new(Mutex::new((0, Instant::now())));
     let (wake, woken) = async_channel::bounded::<()>(1);
-    let (done, finished) = async_channel::bounded::<(u64, bool, bool)>(1);
+    let (done, finished) = async_channel::bounded::<(u64, bool, bool, Instant)>(1);
     let slot = wanted.clone();
     let taken = claimed.clone();
     cx.background_executor().spawn(async move {
@@ -571,7 +585,9 @@ pub fn init(cx: &mut App) {
             }
             // An unconfirmed change may echo too: its marker stays for the window.
             let scheme_changed = report.scheme_unconfirmed || report.changed.iter().any(|c| c.ends_with("color-scheme"));
-            if done.send((generation, dark, scheme_changed)).await.is_err() {
+            // Stamped here, like a portal reading when it is taken: the UI
+            // may hear of either first.
+            if done.send((generation, dark, scheme_changed, Instant::now())).await.is_err() {
                 break;
             }
         }
@@ -579,8 +595,8 @@ pub fn init(cx: &mut App) {
     let state = Rc::new(RefCell::new(AutoState { system: None, decision: None, persist, clock: None, sync: SystemSync::default(), wanted, claimed, wake }));
     let s = state.clone();
     cx.spawn(async move |cx| {
-        while let Ok((generation, dark, scheme_changed)) = finished.recv().await {
-            cx.update(|cx| desktop_written(&s, generation, dark, scheme_changed, cx));
+        while let Ok((generation, dark, scheme_changed, at)) = finished.recv().await {
+            cx.update(|cx| desktop_written(&s, generation, dark, scheme_changed, at, cx));
         }
     })
     .detach();
@@ -599,8 +615,8 @@ pub fn init(cx: &mut App) {
                 // A motion-only update repeats the last scheme reading,
                 // which a newer choice of the shell's may have replaced.
                 match pref.scheme {
-                    Reading::Initial => system_changed(&s, pref.dark, Source::Initial, cx),
-                    Reading::Changed => system_changed(&s, pref.dark, Source::Live, cx),
+                    Reading::Initial => system_changed(&s, pref.dark, Source::Initial, pref.captured.unwrap_or_else(Instant::now), cx),
+                    Reading::Changed => system_changed(&s, pref.dark, Source::Live, Instant::now(), cx),
                     Reading::Unchanged => {}
                 }
             });
@@ -933,15 +949,15 @@ mod tests {
         // The portal was late: the shell asked to write light first.
         let mut sync = SystemSync { ready: true, ..SystemSync::default() };
         let light = sync.push(true, false, now).unwrap();
-        assert_eq!(sync.defer(Source::Initial, Some(true)), Some(None), "the dark start-up reading may predate the write");
-        assert_eq!(sync.defer(Source::Live, Some(true)), None, "a live report is always read");
+        assert_eq!(sync.defer(Source::Initial, Some(true), now), Some(None), "the dark start-up reading may predate the write");
+        assert_eq!(sync.defer(Source::Live, Some(true), now), None, "a live report is always read");
         let until = now + ECHO_WINDOW;
         assert_eq!(sync.finished(light.generation, false, true, now), Some(Release::At(until)), "the write changed it: wait for its echo");
         assert_eq!(sync.reported_from(&system, Some(false), Source::Live, now), (true, None), "the light echo is the observation");
         assert_eq!(sync.release_due(until), None, "replaced by the echo");
         assert!(sync.deferred.is_none());
         // Read before any write, the start-up reading counts.
-        assert_eq!(SystemSync::default().defer(Source::Initial, Some(true)), None);
+        assert_eq!(SystemSync::default().defer(Source::Initial, Some(true), now), None);
     }
 
     #[test]
@@ -953,7 +969,7 @@ mod tests {
         let light = sync.push(true, false, now).unwrap();
         assert_eq!(sync.finished(light.generation, false, true, now), None, "nothing kept yet");
         let until = now + ECHO_WINDOW;
-        assert_eq!(sync.defer(Source::Initial, Some(true)), Some(Some(until)), "after the write: wait out its echo");
+        assert_eq!(sync.defer(Source::Initial, Some(true), now), Some(Some(until)), "after the write: wait out its echo");
         assert_eq!(sync.release_due(now), Some(Release::At(until)), "too early: wait again");
         assert_eq!(sync.release_due(until), Some(Release::Now(Some(true))));
         assert_eq!(sync.reported_from(&system, Some(true), Source::Replayed, until), (true, None), "observed, left to the decision");
@@ -965,7 +981,7 @@ mod tests {
         let now = Instant::now();
         let mut sync = SystemSync { ready: true, ..SystemSync::default() };
         let light = sync.push(true, false, now).unwrap();
-        assert_eq!(sync.defer(Source::Initial, Some(false)), Some(None));
+        assert_eq!(sync.defer(Source::Initial, Some(false), now), Some(None));
         let until = now + ECHO_WINDOW;
         assert_eq!(sync.finished(light.generation, false, true, now), Some(Release::At(until)));
         // The user picks dark; its write runs past the window.
@@ -983,7 +999,7 @@ mod tests {
         let light = sync.push(true, false, now).unwrap();
         let dark = sync.push(true, true, now).unwrap();
         sync.forget(light.generation, light.dark); // replaced in the slot
-        assert_eq!(sync.defer(Source::Initial, Some(false)), Some(None));
+        assert_eq!(sync.defer(Source::Initial, Some(false), now), Some(None));
         sync.claimed(dark.encode(), now);
         assert_eq!(sync.finished(dark.generation, true, true, now), None, "dark, written without an echo, wins");
         assert!(sync.deferred.is_none());
@@ -1000,7 +1016,7 @@ mod tests {
         sync.claimed(dark.encode(), now);
         assert!(sync.finished(dark.generation, true, true, now).is_none());
         // Only now the light snapshot arrives, with dark already written.
-        assert_eq!(sync.defer(Source::Initial, Some(false)), Some(None), "not read");
+        assert_eq!(sync.defer(Source::Initial, Some(false), now), Some(None), "not read");
         assert!(sync.deferred.is_none(), "nor kept");
     }
 
@@ -1025,8 +1041,50 @@ mod tests {
         sync.outstanding.iter_mut().for_each(|side| side.retain(|o| o.expects_echo(later)));
         assert!(sync.outstanding.iter().all(Vec::is_empty), "no markers remain");
         // Only now the light snapshot arrives.
-        assert_eq!(sync.defer(Source::Initial, Some(false)), Some(None), "stale: dropped");
+        assert_eq!(sync.defer(Source::Initial, Some(false), now), Some(None), "stale: dropped");
         assert!(sync.deferred.is_none());
+    }
+
+    #[test]
+    fn a_start_up_reading_taken_after_a_newer_choice_is_fresh() {
+        let now = Instant::now();
+        let system = theme(ThemeAuto::System, true);
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        // The portal is slow: the fallback writes light, then the user's dark lands.
+        let light = sync.push(true, false, now).unwrap();
+        assert!(sync.finished(light.generation, false, true, now).is_none());
+        let dark = sync.push(true, true, now).unwrap();
+        sync.claimed(dark.encode(), now);
+        assert!(sync.finished(dark.generation, true, true, now).is_none());
+        // The desktop goes back to light, and only then is the start-up reading taken.
+        let captured = now + ECHO_WINDOW * 2;
+        assert_eq!(sync.defer(Source::Initial, Some(false), captured), None, "fresh: read now");
+        assert_eq!(sync.reported_from(&system, Some(false), Source::Initial, captured), (true, None), "observed");
+        assert_eq!(sync.seen, Some(Some(false)));
+        // Taken before dark was written, the same reading is stale.
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        let light = sync.push(true, false, now).unwrap();
+        assert!(sync.finished(light.generation, false, true, now).is_none());
+        let dark = sync.push(true, true, now).unwrap();
+        let written = now + ECHO_WINDOW;
+        assert!(sync.finished(dark.generation, true, true, written).is_none());
+        assert_eq!(sync.defer(Source::Initial, Some(false), now), Some(None), "stale: dropped");
+    }
+
+    #[test]
+    fn a_fresh_reading_heard_before_the_finish_notice_is_kept() {
+        let start = Instant::now();
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        let light = sync.push(true, false, start).unwrap();
+        assert!(sync.finished(light.generation, false, true, start).is_none());
+        let dark = sync.push(true, true, start).unwrap();
+        sync.claimed(dark.encode(), start);
+        // Dark lands at `written`, the desktop goes back to light, the reading
+        // is taken at `captured`, and the UI hears of it before dark's notice.
+        let written = start + ECHO_WINDOW;
+        let captured = written + ECHO_WINDOW;
+        assert_eq!(sync.defer(Source::Initial, Some(false), captured), Some(None), "dark is still in flight here");
+        assert_eq!(sync.finished(dark.generation, true, true, written), Some(Release::Now(Some(false))), "taken after dark landed: read");
     }
 
     #[test]
@@ -1034,7 +1092,7 @@ mod tests {
         let now = Instant::now();
         let mut sync = SystemSync { ready: true, ..SystemSync::default() };
         let light = sync.push(true, false, now).unwrap();
-        assert_eq!(sync.defer(Source::Initial, Some(false)), Some(None));
+        assert_eq!(sync.defer(Source::Initial, Some(false), now), Some(None));
         assert!(sync.finished(light.generation, false, true, now).is_some());
         // The user picks dark; it is written and changes the color-scheme, but no echo comes.
         let dark = sync.push(true, true, now).unwrap();
@@ -1051,7 +1109,7 @@ mod tests {
         // No gsettings (or it failed): the write leaves no echo.
         let mut sync = SystemSync { ready: true, ..SystemSync::default() };
         let light = sync.push(true, false, now).unwrap();
-        assert_eq!(sync.defer(Source::Initial, Some(true)), Some(None));
+        assert_eq!(sync.defer(Source::Initial, Some(true), now), Some(None));
         assert_eq!(sync.finished(light.generation, false, false, now), Some(Release::Now(Some(true))), "read after all");
         assert_eq!(sync.reported_from(&theme(ThemeAuto::System, false), Some(true), Source::Replayed, now), (true, None));
         assert_eq!(sync.pushed, Some(true), "the desktop's dark is what the shell follows");
@@ -1059,7 +1117,7 @@ mod tests {
         let mut sync = SystemSync { ready: true, ..SystemSync::default() };
         let light = sync.push(true, false, now).unwrap();
         assert_eq!(sync.finished(light.generation, false, false, now), None);
-        assert_eq!(sync.defer(Source::Initial, Some(true)), None);
+        assert_eq!(sync.defer(Source::Initial, Some(true), now), None);
     }
 
     #[test]
@@ -1067,7 +1125,7 @@ mod tests {
         let now = Instant::now();
         let mut sync = SystemSync { ready: true, ..SystemSync::default() };
         let light = sync.push(true, false, now).unwrap();
-        assert_eq!(sync.defer(Source::Initial, Some(true)), Some(None));
+        assert_eq!(sync.defer(Source::Initial, Some(true), now), Some(None));
         assert_eq!(sync.settle(now), None, "the write is still queued");
         // Turned off before the writer took it: it leaves the slot unclaimed.
         assert!(sync.push(false, false, now).is_none());
