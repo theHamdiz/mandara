@@ -216,7 +216,10 @@ fn acknowledge_switches(switches: &mut Vec<(u64, u64, Instant)>, seen: &mut Opti
         return;
     }
     *seen = active;
-    if let Some(i) = switches.iter().rposition(|&(_, to, _)| Some(to) == active) {
+    // The oldest switch to that window: a late report of an earlier
+    // activation must not acknowledge the switches after it (A → B → A → B
+    // reporting the first B). Later ones expire or replay as no-ops.
+    if let Some(i) = switches.iter().position(|&(_, to, _)| Some(to) == active) {
         switches.drain(..=i);
     }
 }
@@ -1213,6 +1216,13 @@ mod tests {
         assert_eq!(switches, [(3, 1, t0)], "C reported: A → C is done");
         acknowledge_switches(&mut switches, &mut seen, Some(1));
         assert!(switches.is_empty());
+        let mut switches = vec![(1, 2, t0), (2, 1, t0), (1, 2, t0)];
+        let mut seen = Some(1);
+        acknowledge_switches(&mut switches, &mut seen, Some(2));
+        assert_eq!(switches, [(2, 1, t0), (1, 2, t0)], "a repeated target acknowledges only its first switch");
+        let mut list = vec![win(2, "b", "DP-1"), win(1, "a", "DP-1")];
+        put_recent_switches_first(&mut list, &switches, t0);
+        assert_eq!(list.iter().map(|t| t.id).collect::<Vec<_>>(), [2, 1], "the rest replay to the same order");
     }
 
     #[test]

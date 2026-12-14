@@ -534,6 +534,9 @@ struct Drag {
     remove: bool,
     /// Apps and stacks move; other slots only take the click.
     movable: bool,
+    /// Where the dragged icon would rest along the dock (its drawn rect
+    /// follows the pointer), set each frame.
+    home: Option<f32>,
 }
 
 /// A removed icon's poof: when, where (surface coords).
@@ -1109,7 +1112,7 @@ impl DockView {
             MouseButton::Left => {
                 // A click is a press and a release on the same slot.
                 let movable = self.item(key).is_some_and(|i| i.movable());
-                self.drag = Some(Drag { key: key.to_string(), start: at, at, active: false, remove: false, movable });
+                self.drag = Some(Drag { key: key.to_string(), start: at, at, active: false, remove: false, movable, home: None });
             }
             MouseButton::Middle => {
                 if let Some(item) = self.item(key).filter(|i| i.is_app()) {
@@ -1192,8 +1195,9 @@ impl DockView {
                 // An unpinned app dropped outside the pinned group moves
                 // among the running apps instead of pinning.
                 let others: Vec<(&str, f32)> = self.list.iter().filter(|i| !i.pinned && !i.recent && i.kind == Kind::App && i.running() && i.key != d.key).filter_map(|i| self.rect(&i.key).map(|r| (i.key.as_str(), axis_centre(pos, r)))).collect();
-                // The first running slot after the pins, the dragged app's own included.
-                let first_running = self.list.iter().filter(|i| !i.pinned && !i.recent && i.kind == Kind::App && i.running()).find_map(|i| self.rect(&i.key).map(|r| axis_centre(pos, r)));
+                // The first running slot after the pins, the dragged app's own
+                // included: its resting slot, since its drawn rect follows the pointer.
+                let first_running = self.list.iter().filter(|i| !i.pinned && !i.recent && i.kind == Kind::App && i.running()).find_map(|i| if i.key == d.key { d.home } else { self.rect(&i.key).map(|r| axis_centre(pos, r)) });
                 if !item.pinned && !model::drops_into_pins(&centres, first_running, along, self.cfg.icon_size) {
                     if !item.running() {
                         return;
@@ -1564,8 +1568,9 @@ impl Render for DockView {
             let mut rect = model::place(cfg.position, surface, cfg.margin, centre - along_px / 2.0 + wobble, cross, along_px, drawn);
             let mut removing = false;
             if dragging.as_deref() == Some(it.key.as_str())
-                && let Some(d) = &self.drag
+                && let Some(d) = &mut self.drag
             {
+                d.home = Some(axis_centre(cfg.position, snap(z(rect), scale)));
                 removing = d.remove;
                 if d.remove {
                     // Follows the pointer, kept inside the surface (with room
