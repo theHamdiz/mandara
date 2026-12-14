@@ -58,8 +58,8 @@ Alt+Tab switches faster and back again reliably, running apps can be arranged in
   longer takes the selection away from the keyboard. Thanks to @mqrkin
   for the detailed report (#308).
 - **Pinning apps whose id ends in `.desktop`.** Telegram Desktop
-  (`org.telegram.desktop`) and other apps whose two-part id ends in
-  `.desktop` can be kept in the dock again, and "Open at login" uses the right file
+  (`org.telegram.desktop`) and other apps whose id is `.desktop` after a
+  two-part prefix can be kept in the dock again, and "Open at login" uses the right file
   for them. A pin that an earlier version saved cut short is recognised
   automatically, so there is nothing to re-pin. Thanks to @mqrkin for the
   report (#306).
