@@ -261,11 +261,15 @@ const SWITCH_HISTORY: usize = 8;
 /// start with the window a switch left. A switch already reported (its
 /// window is first) is skipped; once `list` starts with a window no switch
 /// expects, focus moved elsewhere and the compositor wins.
+///
+/// A switch expires with the newer ones that start where it ended: A → C
+/// then C → A keeps both while C → A is recent, so C stays second.
 fn put_recent_switches_first(list: &mut [Toplevel], switches: &[(u64, u64, Instant)], now: Instant) {
-    for &(from, to, at) in switches {
-        if now.saturating_duration_since(at) > RECENT_SWITCH {
-            continue;
-        }
+    let Some(mut start) = switches.iter().position(|&(_, _, at)| now.saturating_duration_since(at) <= RECENT_SWITCH) else { return };
+    while start > 0 && switches[start - 1].1 == switches[start].0 {
+        start -= 1;
+    }
+    for &(from, to, _) in &switches[start..] {
         match list.first().map(|t| t.id) {
             Some(first) if first == to => continue,
             Some(first) if first == from => {
@@ -1219,6 +1223,19 @@ mod tests {
         let mut list = vec![win(3, "c", "DP-1"), win(1, "a", "DP-1"), win(2, "b", "DP-1")];
         put_recent_switches_first(&mut list, &switches, t0);
         assert_eq!(ids(&list), [1, 3, 2], "only A → C reported");
+        // A → C long enough ago to expire alone, C → A still recent.
+        let switches = [(1, 3, t0), (3, 1, t0 + Duration::from_millis(500))];
+        let mut list = vec![win(1, "a", "DP-1"), win(2, "b", "DP-1"), win(3, "c", "DP-1")];
+        put_recent_switches_first(&mut list, &switches, t0 + Duration::from_millis(1600));
+        assert_eq!(ids(&list), [1, 3, 2], "A → C expires with the C → A it led to");
+        let mut list = vec![win(1, "a", "DP-1"), win(2, "b", "DP-1"), win(3, "c", "DP-1")];
+        put_recent_switches_first(&mut list, &switches, t0 + Duration::from_millis(2100));
+        assert_eq!(ids(&list), [1, 2, 3], "the whole chain expired");
+        // An expired switch the recent one doesn't start from stays expired.
+        let switches = [(2, 3, t0), (1, 2, t0 + Duration::from_millis(500))];
+        let mut list = vec![win(1, "a", "DP-1"), win(2, "b", "DP-1"), win(3, "c", "DP-1")];
+        put_recent_switches_first(&mut list, &switches, t0 + Duration::from_millis(1600));
+        assert_eq!(ids(&list), [2, 1, 3]);
     }
 
     #[test]

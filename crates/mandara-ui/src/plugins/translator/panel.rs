@@ -157,8 +157,9 @@ fn copy(text: &str, cx: &mut App) {
 /// Preserve typed input while service work runs and submit only from explicit controls.
 pub(super) fn render(state: &State, context: &PanelCx, p: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     // Opening the panel puts the keyboard in the editor, so typing goes
-    // straight into the text to translate.
-    if context.progress() > 0.0 && state.focused.replace(context.opening()) != context.opening() && state.model.borrow().picker.is_none() {
+    // straight into the text to translate. While the language picker is
+    // open it keeps the keyboard, and the editor takes it once it closes.
+    if context.progress() > 0.0 && state.model.borrow().picker.is_none() && state.focused.replace(context.opening()) != context.opening() {
         state.input.update(cx, |field, cx| field.focus(window, cx));
     }
     let preferences = settings(&crate::state::config(cx).read(cx).snapshot());

@@ -6178,6 +6178,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "現在の壁紙の深度マスクを表示または再生成します（深度プラグインの `depth status` / `depth regenerate`）"
 "The depth effect's mode, model, current mask and last model run" = "奥行き効果のモード、モデル、現在のマスク、最後のモデル実行"
 "Turn on the depth effect first" = "先に奥行き効果をオンにしてください"
+"Turn on the launcher first" = "先にランチャーをオンにしてください"
 "Wallpaper depth" = "壁紙の奥行き"
 
 # ── Desktop widget shapes, clocks and productivity ──

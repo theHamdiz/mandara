@@ -6172,6 +6172,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "显示或重新生成当前壁纸的深度蒙版（深度插件的 `depth status` / `depth regenerate`）"
 "The depth effect's mode, model, current mask and last model run" = "深度效果的模式、模型、当前蒙版和最近一次模型运行"
 "Turn on the depth effect first" = "请先开启深度效果"
+"Turn on the launcher first" = "请先开启启动器"
 "Wallpaper depth" = "壁纸深度"
 
 # ── Desktop widget shapes, clocks and productivity ──

@@ -6116,6 +6116,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "सध्याच्या वॉलपेपरचा खोली मास्क दाखवा किंवा पुन्हा तयार करा (खोली प्लगइनचे `depth status` / `depth regenerate`)"
 "The depth effect's mode, model, current mask and last model run" = "खोली प्रभावाचा मोड, मॉडेल, सध्याचा मास्क आणि शेवटची मॉडेल धाव"
 "Turn on the depth effect first" = "आधी खोली प्रभाव सुरू करा"
+"Turn on the launcher first" = "आधी लॉन्चर सुरू करा"
 "Wallpaper depth" = "वॉलपेपर खोली"
 "A line under the greeting (optional)" = "अभिवादनाखाली ओळ (ऐच्छिक)"
 "A list's name (empty: every list)" = "यादीचे नाव (रिकामे: प्रत्येक यादी)"

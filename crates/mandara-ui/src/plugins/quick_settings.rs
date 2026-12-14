@@ -338,7 +338,7 @@ fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
             let key = gpui::ElementId::from(CHIP_SCROLL_KEY);
             // From the level last stepped to, so notches faster than the
             // hardware reports back still add up.
-            let current = crate::osd::brightness_level(cx).map(|level| crate::slider_model::shown(&key, level));
+            let current = crate::osd::brightness_level(cx).map(|level| crate::slider_model::target(&key, level));
             if let Some(level) = current.and_then(|level| scrolled_brightness(level, notches)) {
                 crate::slider_model::nudge(&key, level, Rc::new(|level, _, cx| crate::osd::set_brightness(level, cx)), window, cx);
             }

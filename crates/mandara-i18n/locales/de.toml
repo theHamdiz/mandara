@@ -6176,6 +6176,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "Die Tiefenmaske des aktuellen Hintergrundbilds anzeigen oder neu erzeugen (`depth status` / `depth regenerate` des Tiefen-Plugins)"
 "The depth effect's mode, model, current mask and last model run" = "Modus, Modell, aktuelle Maske und letzter Modelllauf des Tiefeneffekts"
 "Turn on the depth effect first" = "Schalte zuerst den Tiefeneffekt ein"
+"Turn on the launcher first" = "Schalte zuerst den Starter ein"
 "Wallpaper depth" = "Hintergrundtiefe"
 
 # ── Desktop widget shapes, clocks and productivity ──

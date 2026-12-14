@@ -6116,6 +6116,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "ప్రస్తుత వాల్‌పేపర్ లోతు మాస్క్‌ను చూపు లేదా మళ్ళీ రూపొందించండి (లోతు ప్లగిన్ `depth status` / `depth regenerate`)"
 "The depth effect's mode, model, current mask and last model run" = "లోతు ప్రభావం రీతి, మోడల్, ప్రస్తుత మాస్క్ మరియు చివరి మోడల్ నడుపు"
 "Turn on the depth effect first" = "ముందు లోతు ప్రభావం ఆన్ చేయండి"
+"Turn on the launcher first" = "ముందు లాంచర్ ఆన్ చేయండి"
 "Wallpaper depth" = "వాల్‌పేపర్ లోతు"
 "A line under the greeting (optional)" = "శుభాకాంక్ష కింద ఒక పంక్తి (ఐచ్ఛికం)"
 "A list's name (empty: every list)" = "జాబితా పేరు (ఖాళీ: ప్రతి జాబితా)"

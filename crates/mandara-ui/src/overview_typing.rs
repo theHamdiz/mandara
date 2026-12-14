@@ -17,6 +17,8 @@ use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use gpui::{AnyWindowHandle, App, AppContext as _, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Modifiers, Render, Styled, Window, div};
 use mandara_compositor::OverviewStep;
 use mandara_core::SurfaceRole;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::hub::hub;
 use crate::state::{config, shell};
@@ -91,9 +93,13 @@ struct OverviewTyping {
     /// The open launcher was opened by typing in the overview.
     from_overview: bool,
     /// The queue of overview steps, sent one at a time in key order (a
-    /// Close must never overtake the move before it). Dropped once the
-    /// overview has closed; its worker ends after the last queued step.
+    /// Close must never overtake the move before it). Closed and dropped
+    /// once the overview has closed: steps still in it are thrown away, so
+    /// none can reach an overview opened later (the compositor's overview
+    /// requests don't say which overview they mean).
     steps: Option<async_channel::Sender<OverviewStep>>,
+    /// Set when `steps` is given up: its worker sends nothing more.
+    stale: Option<Arc<AtomicBool>>,
     /// A Close waiting for room in a full queue: steps until it is queued
     /// are dropped, so none can take the slot ahead of it (they would act
     /// on an overview that is closing anyway).
@@ -133,9 +139,14 @@ fn sync(cx: &mut App) {
         }
     }
     if !overview {
-        // Steps still queued are sent before the worker ends.
         let t = cx.global_mut::<OverviewTyping>();
-        t.steps = None;
+        if let Some(stale) = t.stale.take() {
+            stale.store(true, Ordering::Relaxed);
+        }
+        // A Close waiting for room gives up too.
+        if let Some(tx) = t.steps.take() {
+            tx.close();
+        }
         t.close_pending = false;
     }
     if !launcher && !overview {
@@ -191,14 +202,21 @@ fn step(step: OverviewStep, cx: &mut App) {
             Err(async_channel::TrySendError::Closed(_)) => {}
         }
     }
-    let Some(backend) = hub(cx).read(cx).compositor.clone() else { return };
+    // A key handled after the overview reported closing starts no queue:
+    // its step would act on whatever overview opens next.
+    let Some(backend) = hub(cx).read(cx).overview_open.then(|| hub(cx).read(cx).compositor.clone()).flatten() else { return };
     let (tx, rx) = async_channel::bounded(STEP_QUEUE);
     let _ = tx.try_send(step);
+    let stale = Arc::new(AtomicBool::new(false));
     let t = cx.global_mut::<OverviewTyping>();
     t.steps = Some(tx);
+    t.stale = Some(stale.clone());
     t.queue += 1;
     cx.background_spawn(async move {
         while let Ok(step) = rx.recv().await {
+            if stale.load(Ordering::Relaxed) {
+                break;
+            }
             let backend = backend.clone();
             if let Err(err) = mandara_services::runtime::unblock(move || backend.overview(step)).await {
                 tracing::debug!("overview {step:?}: {err:#}");

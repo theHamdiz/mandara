@@ -6180,6 +6180,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "عرض قناع العمق للخلفية الحالية أو إعادة إنشائه (`depth status` / `depth regenerate` في إضافة العمق)"
 "The depth effect's mode, model, current mask and last model run" = "وضع تأثير العمق ونموذجه وقناعه الحالي وآخر تشغيل للنموذج"
 "Turn on the depth effect first" = "فعّل تأثير العمق أولًا"
+"Turn on the launcher first" = "فعّل المشغّل أولًا"
 "Wallpaper depth" = "عمق الخلفية"
 
 # ── Desktop widget shapes, clocks and productivity ──

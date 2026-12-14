@@ -6177,6 +6177,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "Показать или пересоздать маску глубины текущих обоев (`depth status` / `depth regenerate` плагина глубины)"
 "The depth effect's mode, model, current mask and last model run" = "Режим, модель, текущая маска и последний запуск модели для эффекта глубины"
 "Turn on the depth effect first" = "Сначала включите эффект глубины"
+"Turn on the launcher first" = "Сначала включите лаунчер"
 "Wallpaper depth" = "Глубина обоев"
 
 # ── Desktop widget shapes, clocks and productivity ──

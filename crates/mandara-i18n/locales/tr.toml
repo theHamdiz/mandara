@@ -6177,6 +6177,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "Geçerli duvar kâğıdının derinlik maskesini göster veya yeniden oluştur (derinlik eklentisinin `depth status` / `depth regenerate` komutları)"
 "The depth effect's mode, model, current mask and last model run" = "Derinlik efektinin modu, modeli, geçerli maskesi ve son model çalıştırması"
 "Turn on the depth effect first" = "Önce derinlik efektini açın"
+"Turn on the launcher first" = "Önce başlatıcıyı açın"
 "Wallpaper depth" = "Duvar kâğıdı derinliği"
 
 # ── Desktop widget shapes, clocks and productivity ──

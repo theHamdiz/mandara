@@ -6116,6 +6116,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "Hiện hoặc tạo lại mặt nạ chiều sâu của hình nền hiện tại (`depth status` / `depth regenerate` của plugin chiều sâu)"
 "The depth effect's mode, model, current mask and last model run" = "Chế độ, mô hình, mặt nạ hiện tại và lần chạy mô hình gần nhất của hiệu ứng chiều sâu"
 "Turn on the depth effect first" = "Hãy bật hiệu ứng chiều sâu trước"
+"Turn on the launcher first" = "Hãy bật trình khởi chạy trước"
 "Wallpaper depth" = "Chiều sâu hình nền"
 "A line under the greeting (optional)" = "Một dòng dưới lời chào (không bắt buộc)"
 "A list's name (empty: every list)" = "Tên một danh sách (trống: mọi danh sách)"

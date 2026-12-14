@@ -6116,6 +6116,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "Mostra o rigenera la maschera di profondità dello sfondo attuale (`depth status` / `depth regenerate` del plugin di profondità)"
 "The depth effect's mode, model, current mask and last model run" = "Modalità, modello, maschera attuale e ultima esecuzione del modello dell'effetto di profondità"
 "Turn on the depth effect first" = "Attiva prima l'effetto di profondità"
+"Turn on the launcher first" = "Attiva prima il launcher"
 "Wallpaper depth" = "Profondità dello sfondo"
 "A line under the greeting (optional)" = "Una riga sotto il saluto (facoltativa)"
 "A list's name (empty: every list)" = "Il nome di un elenco (vuoto: ogni elenco)"

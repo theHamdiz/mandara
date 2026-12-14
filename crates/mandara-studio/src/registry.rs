@@ -981,7 +981,7 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
         {
             Some(tk("This design uses its own avatar silhouette."))
         }
-        "/launcher/look/type_in_overview" => overview_typing_locked(running_compositor()),
+        "/launcher/look/type_in_overview" => overview_typing_locked(running_compositor(), cfg.launcher.enabled),
         "/edges/launcher_bottom" if cfg.dock_enabled() => {
             Some(tk("Click only while the dock is on"))
         }
@@ -1159,10 +1159,12 @@ pub fn choice_hidden(path: &str, raw: &str) -> bool {
 
 /// Type in the overview needs a compositor that reports its own overview
 /// opening and closing (Niri, Umbriel).
-fn overview_typing_locked(running: Option<mandara_config::compositor::Target>) -> Option<&'static str> {
+fn overview_typing_locked(running: Option<mandara_config::compositor::Target>, launcher: bool) -> Option<&'static str> {
     use mandara_config::compositor::Target;
     match running {
-        Some(Target::Niri | Target::Umbriel) => None,
+        Some(Target::Niri | Target::Umbriel) if launcher => None,
+        // Typing in the overview opens the launcher, so it needs it on.
+        Some(Target::Niri | Target::Umbriel) => Some(tk("Turn on the launcher first")),
         _ => Some(tk("Niri and Umbriel only: other compositors don't report when their overview opens")),
     }
 }
@@ -4887,10 +4889,13 @@ mod tests {
     #[test]
     fn type_in_the_overview_is_only_offered_where_the_overview_is_reported() {
         use mandara_config::compositor::Target;
-        assert_eq!(overview_typing_locked(Some(Target::Niri)), None);
-        assert_eq!(overview_typing_locked(Some(Target::Umbriel)), None);
-        assert!(overview_typing_locked(Some(Target::Hyprland)).is_some());
-        assert!(overview_typing_locked(None).is_some());
+        assert_eq!(overview_typing_locked(Some(Target::Niri), true), None);
+        assert_eq!(overview_typing_locked(Some(Target::Umbriel), true), None);
+        assert!(overview_typing_locked(Some(Target::Hyprland), true).is_some());
+        assert!(overview_typing_locked(None, true).is_some());
+        // With the launcher off there is nothing for the typing to open.
+        assert_eq!(overview_typing_locked(Some(Target::Niri), false), Some("Turn on the launcher first"));
+        assert_ne!(overview_typing_locked(Some(Target::Hyprland), false), Some("Turn on the launcher first"));
     }
 
     #[test]

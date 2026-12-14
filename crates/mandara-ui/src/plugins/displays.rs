@@ -164,6 +164,12 @@ impl Global for DdcLevel {}
 struct DdcConfirmed(Option<f32>);
 impl Global for DdcConfirmed {}
 
+/// Counts `sync_external` writes, so a write that ends knows whether a
+/// newer one has been asked for since, even one for the same level.
+#[derive(Default)]
+struct DdcRequest(u64);
+impl Global for DdcRequest {}
+
 /// Whether DDC access has actually succeeded, as opposed to a level merely
 /// queued by `sync_external`. Software dimming must not treat a queued request
 /// as hardware it can reach.
@@ -202,6 +208,11 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
         return None;
     }
     cx.default_global::<DdcLevel>().0 = Some(level);
+    let request = {
+        let latest = &mut cx.default_global::<DdcRequest>().0;
+        *latest += 1;
+        *latest
+    };
     // Keep any earlier confirmed capability while the write is in flight: a
     // brief `false` here would treat a known DDC monitor as software-only and
     // flash the overlay for the duration of the job.
@@ -237,8 +248,9 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
                 cx.default_global::<DdcConfirmed>().0 = Some(level);
             }
             let confirmed = cx.default_global::<DdcConfirmed>().0;
+            let latest = cx.default_global::<DdcRequest>().0 == request;
             let known = &mut cx.default_global::<DdcLevel>().0;
-            *known = level_after_write(*known, level, confirmed, result.is_ok());
+            *known = level_after_write(*known, latest, confirmed, result.is_ok());
             cx.default_global::<DdcCapable>().0 = result.as_ref().is_ok_and(|(_, capable, _)| *capable);
             // soft_brightness::alpha reads DdcCapable; force a redraw so an
             // overlay that was software-only clears once hardware confirms.
@@ -258,12 +270,13 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
     Some(Output::Pending(rx))
 }
 
-/// The known DDC level once a write of `requested` ends: a write the
-/// monitors (or a full display queue) rejected puts back the last level a
-/// monitor took, so the readout never shows a value no monitor took,
-/// unless a newer request has replaced it since.
-fn level_after_write(known: Option<f32>, requested: f32, confirmed: Option<f32>, ok: bool) -> Option<f32> {
-    if ok || known != Some(requested) { known } else { confirmed }
+/// The known DDC level once a write ends: when the monitors (or a full
+/// display queue) rejected the `latest` write, the readout goes back to the
+/// last level a monitor took, so it never shows a value no monitor took. A
+/// rejected older write leaves the newer request standing, even when both
+/// asked for the same level.
+fn level_after_write(known: Option<f32>, latest: bool, confirmed: Option<f32>, ok: bool) -> Option<f32> {
+    if ok || !latest { known } else { confirmed }
 }
 
 /// Reads the external monitors' brightness once in the background so the
@@ -634,12 +647,15 @@ mod tests {
     fn a_rejected_ddc_write_puts_the_level_back() {
         use super::level_after_write;
         // The monitor last took 0.95.
-        assert_eq!(level_after_write(Some(1.0), 1.0, Some(0.95), true), Some(1.0), "taken");
-        assert_eq!(level_after_write(Some(1.0), 1.0, Some(0.95), false), Some(0.95), "a full queue rejected it");
-        assert_eq!(level_after_write(Some(0.9), 1.0, Some(0.95), false), Some(0.9), "a newer request stands");
+        assert_eq!(level_after_write(Some(1.0), true, Some(0.95), true), Some(1.0), "taken");
+        assert_eq!(level_after_write(Some(1.0), true, Some(0.95), false), Some(0.95), "a full queue rejected it");
+        assert_eq!(level_after_write(Some(0.9), false, Some(0.95), false), Some(0.9), "a newer request stands");
+        // 0.6, 0.8 and 0.6 again from 0.5: the first one failing leaves the
+        // third standing although it asked for the same level.
+        assert_eq!(level_after_write(Some(0.6), false, Some(0.5), false), Some(0.6));
         // 0.5 then 0.6 both rejected: back to what a monitor took, not 0.5.
-        assert_eq!(level_after_write(Some(0.6), 0.6, Some(0.95), false), Some(0.95));
-        assert_eq!(level_after_write(Some(0.5), 0.5, None, false), None, "nothing was confirmed yet");
+        assert_eq!(level_after_write(Some(0.6), true, Some(0.95), false), Some(0.95));
+        assert_eq!(level_after_write(Some(0.5), true, None, false), None, "nothing was confirmed yet");
     }
 
     use super::*;

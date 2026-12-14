@@ -193,6 +193,14 @@ impl LiveValue {
         self.holding(now).then_some(self.value)
     }
 
+    /// Your value while it is held or still waiting to be written: a slow
+    /// write past [`WRITE_TIMEOUT`] ends the hold, but the value queued
+    /// behind it stays the one to step from until it has had its own turn.
+    pub fn target(&self, now: Instant) -> Option<f32> {
+        let queued = self.pending.is_some() && self.in_flight.is_some_and(|t| now.saturating_duration_since(t) < 2 * WRITE_TIMEOUT);
+        (self.holding(now) || queued).then_some(self.value)
+    }
+
     /// How long until the hold ends on its own (released, nothing left to
     /// write); `None` while dragging, writing or already idle.
     pub fn hold_ends_in(&self, now: Instant) -> Option<Duration> {
@@ -301,6 +309,12 @@ pub fn held(key: &ElementId) -> Option<f32> {
 /// The value to draw for the slider `key`: yours while held, else `server`.
 pub fn shown(key: &ElementId, server: f32) -> f32 {
     held(key).unwrap_or(server)
+}
+
+/// The value to step from for `key` (see [`LiveValue::target`]): yours while
+/// held or queued, else `server`.
+pub fn target(key: &ElementId, server: f32) -> f32 {
+    SLOTS.with(|s| s.borrow().get(key).and_then(|slot| slot.model.target(Instant::now()))).unwrap_or(server)
 }
 
 /// Whether the slider `key` is being dragged (pressed).
@@ -431,7 +445,7 @@ fn release(key: &ElementId, window: &mut Window, cx: &mut App) {
 /// chip): written like a press and release on a slider, so one write is in
 /// flight at a time, the newest step goes out next, and [`shown`] keeps
 /// returning the stepped value until the owner has caught up. Step from
-/// [`shown`], not from the owner's value, so quick notches add up.
+/// [`target`], not from the owner's value, so quick notches add up.
 pub fn nudge(key: &ElementId, value: f32, writer: Writer, window: &mut Window, cx: &mut App) {
     press(key, value, None, writer, window, cx);
     release(key, window, cx);
@@ -702,6 +716,31 @@ mod tests {
         assert!(m.holding(t0 + WRITE_TIMEOUT / 2));
         assert!(!m.holding(t0 + WRITE_TIMEOUT + SETTLE), "never answered: the owner's value again");
         assert_eq!(m.press(0.8, t0 + WRITE_TIMEOUT + SETTLE), Some(0.8), "and the next drag writes");
+    }
+
+    #[test]
+    fn notches_behind_a_slow_write_still_add_up() {
+        let t0 = Instant::now();
+        let mut m = LiveValue::default();
+        let notch = |m: &mut LiveValue, now: Instant| {
+            let from = m.target(now).unwrap_or(0.5);
+            let sent = m.press(from + 0.05, now);
+            m.release(now);
+            sent
+        };
+        assert_eq!(notch(&mut m, t0), Some(0.55));
+        assert_eq!(notch(&mut m, t0 + Duration::from_millis(100)), None, "0.6 waits behind 0.55");
+        // The first write is still out after WRITE_TIMEOUT: the hold ends,
+        // but 0.6 is still the level the next notch steps from.
+        let late = t0 + WRITE_TIMEOUT + SETTLE;
+        assert!(!m.holding(late));
+        let third = notch(&mut m, late).expect("written");
+        assert!((third - 0.65).abs() < 1e-6, "{third}");
+        // An owner that never answers still lets go in the end.
+        let mut m = LiveValue::default();
+        notch(&mut m, t0);
+        notch(&mut m, t0);
+        assert_eq!(m.target(t0 + 2 * WRITE_TIMEOUT), None);
     }
 
     #[test]

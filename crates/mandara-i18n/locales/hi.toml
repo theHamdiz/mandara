@@ -6178,6 +6178,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "मौजूदा वॉलपेपर का गहराई मास्क दिखाएँ या फिर से बनाएँ (गहराई प्लगइन का `depth status` / `depth regenerate`)"
 "The depth effect's mode, model, current mask and last model run" = "गहराई प्रभाव का मोड, मॉडल, मौजूदा मास्क और मॉडल का पिछला रन"
 "Turn on the depth effect first" = "पहले गहराई प्रभाव चालू करें"
+"Turn on the launcher first" = "पहले लॉन्चर चालू करें"
 "Wallpaper depth" = "वॉलपेपर गहराई"
 
 # ── Desktop widget shapes, clocks and productivity ──

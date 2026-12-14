@@ -1112,7 +1112,11 @@ impl DockView {
             MouseButton::Left => {
                 // A click is a press and a release on the same slot.
                 let movable = self.item(key).is_some_and(|i| i.movable());
-                self.drag = Some(Drag { key: key.to_string(), start: at, at, active: false, remove: false, movable, home: None });
+                // The slot is still at rest, so its drawn rect is its home
+                // until a drag frame measures it, even when the button is
+                // released before the next render.
+                let home = self.rect(key).map(|r| axis_centre(self.cfg.position, r));
+                self.drag = Some(Drag { key: key.to_string(), start: at, at, active: false, remove: false, movable, home });
             }
             MouseButton::Middle => {
                 if let Some(item) = self.item(key).filter(|i| i.is_app()) {
