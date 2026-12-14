@@ -9,7 +9,7 @@ mod decision;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Task};
@@ -33,9 +33,19 @@ struct AutoState {
     persist: async_channel::Sender<decision::Saved>,
     clock: Option<Task<()>>,
     sync: SystemSync,
-    /// The latest mode for the desktop writer (`0` none, `1` light, `2` dark).
-    wanted: Arc<AtomicU8>,
+    /// The latest request for the desktop writer: its number shifted
+    /// left by one, plus `1` for dark (`0`: none).
+    wanted: Arc<AtomicU64>,
     wake: async_channel::Sender<()>,
+}
+
+/// A desktop write whose echo may still come back from the portal.
+#[derive(Clone, Copy)]
+struct Outstanding {
+    generation: u64,
+    at: Instant,
+    /// The writer ran it and it changed the desktop's color-scheme.
+    ran: bool,
 }
 
 /// The shell → desktop half of `theme.sync_system`, without the app so
@@ -47,55 +57,90 @@ struct SystemSync {
     ready: bool,
     /// The portal's last reading (`None`: none yet).
     seen: Option<Preference>,
-    /// The mode last sent to the desktop.
+    /// The mode the desktop should hold: last written, or read from it.
     pushed: Option<bool>,
-    /// When light (`[0]`) and dark (`[1]`) were last written.
-    written_at: [Option<Instant>; 2],
+    /// Write `pushed` again although unchanged (a mode taken from the
+    /// desktop still swaps the GTK 3 theme's variant).
+    refresh: bool,
+    /// Numbers every write request.
+    generation: u64,
+    /// Writes of light (`[0]`) and dark (`[1]`) not yet echoed.
+    outstanding: [Option<Outstanding>; 2],
 }
 
 impl SystemSync {
-    /// `dark` is the portal reporting a write of the shell's own.
-    fn is_echo(&self, dark: bool, now: Instant) -> bool {
-        self.written_at[usize::from(dark)].is_some_and(|at| now.saturating_duration_since(at) < ECHO_WINDOW)
-    }
-
-    /// A portal reading: whether it is news (not a repeat or an echo) and
-    /// the mode the shell takes from it.
+    /// A portal reading: whether it is an observation of the desktop (an
+    /// older write's late echo isn't) and the mode the shell takes from it.
     fn reported(&mut self, theme: &mandara_config::ThemeConfig, reported: Preference, now: Instant) -> (bool, Option<bool>) {
+        if let Some(dark) = reported {
+            let echo = self.outstanding[usize::from(dark)].take();
+            if self.pushed != Some(dark) && echo.is_some_and(|o| now.saturating_duration_since(o.at) < ECHO_WINDOW) {
+                return (false, None);
+            }
+        }
         let first = self.seen.is_none();
         let repeat = self.seen == Some(reported);
         self.seen = Some(reported);
         self.ready = true;
-        let echo = reported.is_some_and(|dark| self.is_echo(dark, now));
-        // At start only a manual mode takes the desktop's, and only while
+        if reported.is_some() && reported == self.pushed {
+            // The shell's own write coming back, or already in step.
+            return (true, None);
+        }
+        // A start-up reading is taken only by a manual mode, and only while
         // the shell hasn't written its own yet (a late portal).
-        let startup = !first || (theme.auto == ThemeAuto::Manual && self.pushed.is_none());
-        let news = !repeat && !echo;
-        let adopt = adopts(theme, reported, !news || !startup);
-        (news, adopt)
+        let ignore = repeat || (first && (theme.auto != ThemeAuto::Manual || self.pushed.is_some()));
+        let adopt = adopts(theme, reported, ignore);
+        let followed = adopt.or_else(|| reported.filter(|_| theme.sync_system && theme.auto == ThemeAuto::System));
+        if let Some(dark) = followed {
+            // The desktop holds it already: following it writes no
+            // color-scheme, only the GTK 3 variant.
+            self.refresh = self.pushed.is_some_and(|p| p != dark) || adopt.is_some();
+            self.pushed = Some(dark);
+        }
+        (true, adopt)
     }
 
-    /// Whether `dark` is sent to the desktop now.
-    fn push(&mut self, sync: bool, dark: bool, now: Instant) -> bool {
+    /// The request number when `dark` is sent to the desktop now.
+    fn push(&mut self, sync: bool, dark: bool, now: Instant) -> Option<u64> {
         if !sync {
             // Turned back on, the shell's mode is written again.
             self.pushed = None;
-            return false;
+            self.refresh = false;
+            return None;
         }
-        if !self.ready || self.pushed == Some(dark) {
-            return false;
+        if !self.ready {
+            return None;
         }
+        let changed = self.pushed != Some(dark);
+        if !changed && !std::mem::take(&mut self.refresh) {
+            return None;
+        }
+        self.refresh = false;
         self.pushed = Some(dark);
-        self.written_at[usize::from(dark)] = Some(now);
-        true
+        self.generation += 1;
+        if changed {
+            self.outstanding[usize::from(dark)] = Some(Outstanding { generation: self.generation, at: now, ran: false });
+        }
+        Some(self.generation)
     }
 
-    /// The writer finished `dark`. A failure is logged and tried again with
-    /// the next change of mode, not on every check (a read-only file would
-    /// otherwise be retried forever).
-    fn written(&mut self, dark: bool, ok: bool, now: Instant) {
-        if ok {
-            self.written_at[usize::from(dark)] = Some(now);
+    /// The writer finished request `generation` for `dark`. Without a
+    /// change of the desktop's color-scheme no echo of it will come, and an
+    /// earlier request it replaced before running never echoes either.
+    fn finished(&mut self, generation: u64, dark: bool, scheme_changed: bool) {
+        let mine = &mut self.outstanding[usize::from(dark)];
+        if let Some(o) = mine
+            && o.generation == generation
+        {
+            if scheme_changed {
+                o.ran = true;
+            } else {
+                *mine = None;
+            }
+        }
+        let other = &mut self.outstanding[usize::from(!dark)];
+        if other.is_some_and(|o| o.generation < generation && !o.ran) {
+            *other = None;
         }
     }
 }
@@ -162,8 +207,12 @@ fn evaluate(state: &Rc<RefCell<AutoState>>, cx: &mut App) {
 /// Writes the shell's mode to the desktop when it changed since the last write.
 fn push(state: &Rc<RefCell<AutoState>>, sync: bool, dark: bool) {
     let mut st = state.borrow_mut();
-    if st.sync.push(sync, dark, Instant::now()) {
-        st.wanted.store(1 + u8::from(dark), Ordering::Release);
+    if !sync {
+        // A write still waiting must not run once the switch is off.
+        st.wanted.store(0, Ordering::Release);
+    }
+    if let Some(generation) = st.sync.push(sync, dark, Instant::now()) {
+        st.wanted.store((generation << 1) | u64::from(dark), Ordering::Release);
         // Full: the writer is already woken and reads the latest mode.
         if let Err(async_channel::TrySendError::Closed(())) = st.wake.try_send(()) {
             tracing::error!("desktop theme writer stopped");
@@ -176,8 +225,8 @@ fn system_changed(state: &Rc<RefCell<AutoState>>, reported: Preference, cx: &mut
     let theme = config(cx).read(cx).get().theme.clone();
     let adopt = {
         let mut st = state.borrow_mut();
-        let (news, adopt) = st.sync.reported(&theme, reported, Instant::now());
-        if news {
+        let (observed, adopt) = st.sync.reported(&theme, reported, Instant::now());
+        if observed {
             st.system = Some(reported);
         }
         adopt
@@ -190,19 +239,10 @@ fn system_changed(state: &Rc<RefCell<AutoState>>, reported: Preference, cx: &mut
     evaluate(state, cx);
 }
 
-/// The writer finished a desktop write.
-fn desktop_written(state: &Rc<RefCell<AutoState>>, dark: bool, ok: bool, cx: &mut App) {
-    {
-        let mut st = state.borrow_mut();
-        st.sync.written(dark, ok, Instant::now());
-        if ok {
-            // The desktop now prefers this; following it (`auto = system`) agrees.
-            st.system = Some(Some(dark));
-        }
-    }
-    if ok {
-        evaluate(state, cx);
-    }
+/// The writer finished a desktop write. Only portal readings say what the
+/// desktop prefers, so nothing else changes here.
+fn desktop_written(state: &Rc<RefCell<AutoState>>, generation: u64, dark: bool, scheme_changed: bool) {
+    state.borrow_mut().sync.finished(generation, dark, scheme_changed);
 }
 
 /// Restore automatic theme state off-thread and follow shared appearance preferences.
@@ -229,40 +269,36 @@ pub fn init(cx: &mut App) {
     }).detach();
     // Latest-wins: one wake slot and the wanted mode, so a stalled
     // `gsettings` never queues work.
-    let wanted = Arc::new(AtomicU8::new(0));
+    let wanted = Arc::new(AtomicU64::new(0));
     let (wake, woken) = async_channel::bounded::<()>(1);
-    let (done, finished) = async_channel::bounded::<(bool, bool)>(2);
+    let (done, finished) = async_channel::bounded::<(u64, bool, bool)>(2);
     let slot = wanted.clone();
     cx.background_executor().spawn(async move {
         let env = system_theme::Env::current();
         while woken.recv().await.is_ok() {
-            let dark = match slot.swap(0, Ordering::AcqRel) {
-                1 => false,
-                2 => true,
-                _ => continue,
-            };
-            let ok = match system_theme::apply(dark, &env, &system_theme::GsettingsCommand) {
-                Ok(report) => {
-                    if !report.changed.is_empty() {
-                        tracing::info!("desktop theme: {} ({})", if dark { "dark" } else { "light" }, report.changed.join(", "));
-                    }
-                    true
-                }
-                Err(error) => {
-                    tracing::warn!("desktop theme: {error}");
-                    false
-                }
-            };
-            if done.send((dark, ok)).await.is_err() {
+            let request = slot.swap(0, Ordering::AcqRel);
+            if request == 0 {
+                continue;
+            }
+            let (generation, dark) = (request >> 1, request & 1 == 1);
+            let report = system_theme::apply(dark, &env, &system_theme::GsettingsCommand);
+            if !report.changed.is_empty() {
+                tracing::info!("desktop theme: {} ({})", if dark { "dark" } else { "light" }, report.changed.join(", "));
+            }
+            if let Some(error) = &report.error {
+                tracing::warn!("desktop theme: {error}");
+            }
+            let scheme_changed = report.changed.iter().any(|c| c.ends_with("color-scheme"));
+            if done.send((generation, dark, scheme_changed)).await.is_err() {
                 break;
             }
         }
     }).detach();
     let state = Rc::new(RefCell::new(AutoState { system: None, decision: None, persist, clock: None, sync: SystemSync::default(), wanted, wake }));
     let s = state.clone();
-    cx.spawn(async move |cx| {
-        while let Ok((dark, ok)) = finished.recv().await {
-            cx.update(|cx| desktop_written(&s, dark, ok, cx));
+    cx.spawn(async move |_| {
+        while let Ok((generation, dark, scheme_changed)) = finished.recv().await {
+            desktop_written(&s, generation, dark, scheme_changed);
         }
     })
     .detach();
@@ -338,9 +374,11 @@ mod tests {
         let now = Instant::now();
         let mut sync = SystemSync::default();
         assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(true), now), (true, Some(true)));
+        assert!(sync.push(true, true, now).is_some(), "the GTK 3 variant still follows");
+        assert!(sync.push(true, true, now).is_none());
         let mut sync = SystemSync::default();
         assert_eq!(sync.reported(&theme(ThemeAuto::Schedule, false), Some(true), now), (true, None));
-        assert!(sync.push(true, false, now), "the schedule's mode is then written");
+        assert!(sync.push(true, false, now).is_some(), "the schedule's mode is then written");
     }
 
     #[test]
@@ -348,48 +386,100 @@ mod tests {
         let now = Instant::now();
         let light = theme(ThemeAuto::Manual, false);
         let mut sync = SystemSync::default();
-        assert!(!sync.push(true, false, now), "nothing is written before the desktop was read");
+        assert!(sync.push(true, false, now).is_none(), "nothing is written before the desktop was read");
         sync.ready = true; // the portal wait ran out
-        assert!(sync.push(true, false, now));
+        assert!(sync.push(true, false, now).is_some());
         // The stale first reading arrives long after.
         let later = now + ECHO_WINDOW * 2;
         assert_eq!(sync.reported(&light, Some(true), later), (true, None));
-        // A real change after that is followed.
-        assert_eq!(sync.reported(&light, Some(false), later), (true, None), "already light");
-        assert_eq!(sync.reported(&light, Some(true), later), (true, Some(true)));
+        assert_eq!(sync.reported(&light, Some(false), later), (true, None), "the write landing");
+        assert_eq!(sync.reported(&light, Some(true), later), (true, Some(true)), "a real change");
     }
 
     #[test]
-    fn repeats_and_echoes_are_not_changes() {
+    fn repeats_and_superseded_echoes_are_not_changes() {
         let now = Instant::now();
         let light = theme(ThemeAuto::Manual, false);
-        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
-        sync.reported(&light, Some(false), now);
         // The portal re-sends an unchanged dark value with a motion change:
         // the shell was toggled light in between and keeps it.
-        let mut dark_seen = SystemSync { ready: true, seen: Some(Some(true)), ..SystemSync::default() };
-        assert_eq!(dark_seen.reported(&light, Some(true), now), (false, None));
-        // Toggle dark then light quickly: both echoes are ignored.
-        assert!(sync.push(true, true, now));
-        assert!(sync.push(true, false, now));
+        let mut sync = SystemSync { ready: true, seen: Some(Some(true)), ..SystemSync::default() };
+        assert!(sync.push(true, false, now).is_some());
+        assert_eq!(sync.reported(&light, Some(true), now), (true, None));
+        // Toggle dark then light quickly: the dark write's echo is ignored.
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), ..SystemSync::default() };
+        assert!(sync.push(true, true, now).is_some());
+        assert!(sync.push(true, false, now).is_some());
         assert_eq!(sync.reported(&light, Some(true), now), (false, None));
-        assert_eq!(sync.reported(&light, Some(false), now), (false, None));
-        // Long after, the same value is a change made elsewhere.
-        assert_eq!(sync.reported(&light, Some(true), now + ECHO_WINDOW), (true, Some(true)));
+        assert_eq!(sync.reported(&light, Some(false), now), (true, None));
+        // The echo was used up: a real change to dark afterwards is followed.
+        assert_eq!(sync.reported(&light, Some(true), now), (true, Some(true)));
     }
 
     #[test]
-    fn failed_writes_and_switching_off_write_again() {
+    fn a_desktop_change_right_after_a_write_is_followed() {
+        let now = Instant::now();
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), ..SystemSync::default() };
+        assert!(sync.push(true, true, now).is_some());
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, true), Some(true), now), (true, None), "echo");
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, true), Some(false), now), (true, Some(false)));
+        assert!(sync.push(true, false, now).is_some(), "refresh the GTK 3 variant");
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(true), now), (true, Some(true)), "back to dark at once");
+    }
+
+    #[test]
+    fn a_write_that_changed_nothing_leaves_no_echo_behind() {
+        let now = Instant::now();
+        let light = theme(ThemeAuto::Manual, false);
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), ..SystemSync::default() };
+        let dark = sync.push(true, true, now).unwrap();
+        assert!(sync.push(true, false, now).is_some());
+        sync.finished(dark, true, false);
+        assert_eq!(sync.reported(&light, Some(true), now), (true, Some(true)));
+    }
+
+    #[test]
+    fn switching_off_and_on_writes_again() {
         let now = Instant::now();
         let mut sync = SystemSync { ready: true, ..SystemSync::default() };
-        assert!(sync.push(true, true, now));
-        assert!(!sync.push(true, true, now), "unchanged: no second write");
-        sync.written(true, false, now);
-        assert!(!sync.push(true, true, now), "a failure isn't retried on every check");
-        assert!(sync.push(true, false, now), "the next change writes again");
-        sync.written(false, true, now);
-        assert!(sync.push(true, true, now));
-        assert!(!sync.push(false, true, now));
-        assert!(sync.push(true, true, now), "turned back on, the mode is written");
+        assert!(sync.push(true, true, now).is_some());
+        assert!(sync.push(true, true, now).is_none(), "unchanged: no second write");
+        assert!(sync.push(false, true, now).is_none());
+        assert!(sync.push(true, true, now).is_some(), "turned back on, the mode is written");
+    }
+
+    #[test]
+    fn a_replaced_write_that_never_ran_leaves_no_echo_behind() {
+        let now = Instant::now();
+        let light = theme(ThemeAuto::Manual, false);
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), ..SystemSync::default() };
+        sync.push(true, true, now).unwrap();
+        let second = sync.push(true, false, now).unwrap();
+        sync.finished(second, false, false); // only the newest ran
+        assert_eq!(sync.reported(&light, Some(true), now), (true, Some(true)));
+    }
+
+    #[test]
+    fn an_answered_echo_never_hides_a_later_change() {
+        let now = Instant::now();
+        let mut sync = SystemSync { ready: true, seen: Some(Some(true)), ..SystemSync::default() };
+        let first = sync.push(true, false, now).unwrap();
+        sync.finished(first, false, true);
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(false), now), (true, None), "its echo");
+        assert!(sync.push(true, true, now).is_some());
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, true), Some(true), now), (true, None), "the dark echo");
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, true), Some(false), now), (true, Some(false)), "a real change");
+    }
+
+    #[test]
+    fn following_the_desktop_writes_no_color_scheme_back() {
+        let now = Instant::now();
+        let system = theme(ThemeAuto::System, false);
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
+        assert_eq!(sync.reported(&system, Some(true), now), (true, None), "the decision follows it");
+        let refresh = sync.push(true, true, now);
+        assert!(refresh.is_some(), "one write, for the GTK 3 variant");
+        assert!(sync.outstanding[1].is_none(), "no echo expected");
+        assert_eq!(sync.reported(&system, Some(false), now), (true, None), "and the next flip is seen");
+        assert_eq!(sync.pushed, Some(false));
     }
 }

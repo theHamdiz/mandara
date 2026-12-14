@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::icons::apply::{ini_get, ini_set};
+use crate::icons::apply::ini_get;
 
 const SCHEMA: &str = "org.gnome.desktop.interface";
 const SCHEME_KEY: &str = "color-scheme";
@@ -27,6 +27,10 @@ const THEME_NAME_KEY: &str = "gtk-theme-name";
 const SETTINGS_FILES: [&str; 2] = ["gtk-3.0/settings.ini", "gtk-4.0/settings.ini"];
 /// GTK 3 draws Adwaita and its dark variant without any files.
 const BUILTIN_THEMES: [&str; 3] = ["Adwaita", "Adwaita-dark", "HighContrast"];
+/// A theme name is a folder name; longer ones can't be installed.
+const MAX_THEME_NAME: usize = 255;
+/// More words than any real theme name has.
+const MAX_THEME_WORDS: usize = 16;
 
 /// The `gsettings` tool for [`SCHEMA`], replaceable in tests.
 pub trait Gsettings {
@@ -95,6 +99,11 @@ impl Env {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub changed: Vec<String>,
+    /// The desktop's color-scheme now holds the mode (it was set, or
+    /// already was). `false` without gsettings or when setting it failed.
+    pub scheme: bool,
+    /// The first target that failed, after every other one had its turn.
+    pub error: Option<String>,
 }
 
 /// The `color-scheme` value for a mode.
@@ -124,7 +133,13 @@ fn same_case(model: &str, word: &str) -> String {
 /// and `installed` has it. `Orchis-Dark-Compact` ↔ `Orchis-Compact`,
 /// `adw-gtk3` ↔ `adw-gtk3-dark`, `Layan-Light` ↔ `Layan-Dark`.
 pub fn gtk_variant(name: &str, dark: bool, installed: impl Fn(&str) -> bool) -> Option<String> {
+    if name.is_empty() || name.len() > MAX_THEME_NAME || name.contains('/') {
+        return None;
+    }
     let parts = words(name);
+    if parts.len() > MAX_THEME_WORDS {
+        return None;
+    }
     let position = |word: &str| parts.iter().position(|w| w.eq_ignore_ascii_case(word));
     // `parts` with the word at `at` replaced (`Some`) or removed (`None`).
     let with = |at: usize, word: Option<&str>| {
@@ -172,19 +187,19 @@ pub fn gtk_variant(name: &str, dark: bool, installed: impl Fn(&str) -> bool) -> 
 }
 
 /// Makes `dark` the desktop's mode. Every target is tried; the first error
-/// is returned after the others had their turn.
-pub fn apply(dark: bool, env: &Env, gs: &dyn Gsettings) -> Result<Report, String> {
+/// is kept in the report.
+pub fn apply(dark: bool, env: &Env, gs: &dyn Gsettings) -> Report {
     let mut report = Report::default();
     let mut errors: Vec<String> = Vec::new();
     let scheme = scheme_value(dark);
-    if let Some(current) = gs.get(SCHEME_KEY)
-        && current != scheme
-    {
-        if gs.set(SCHEME_KEY, scheme) {
+    match gs.get(SCHEME_KEY) {
+        Some(current) if current == scheme => report.scheme = true,
+        Some(_) if gs.set(SCHEME_KEY, scheme) => {
+            report.scheme = true;
             report.changed.push(format!("gsettings:{SCHEME_KEY}"));
-        } else {
-            errors.push(format!("gsettings set {SCHEMA} {SCHEME_KEY} {scheme} failed"));
         }
+        Some(_) => errors.push(format!("gsettings set {SCHEMA} {SCHEME_KEY} {scheme} failed")),
+        None => {}
     }
     if let Some(current) = gs.get(GTK_THEME_KEY)
         && let Some(variant) = gtk_variant(&current, dark, |n| env.has_gtk3_theme(n))
@@ -202,10 +217,37 @@ pub fn apply(dark: bool, env: &Env, gs: &dyn Gsettings) -> Result<Report, String
             Err(error) => errors.push(error),
         }
     }
-    match errors.into_iter().next() {
-        Some(error) => Err(error),
-        None => Ok(report),
+    report.error = errors.into_iter().next();
+    report
+}
+
+/// `text` with the value of every `[section] key` line replaced by `value`.
+/// Every other byte stays, line endings and a missing final newline
+/// included.
+fn replace_value(text: &str, section: &str, key: &str, value: &str) -> String {
+    let mut out = String::with_capacity(text.len() + value.len());
+    let mut active = false;
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let ending = &line[body.len()..];
+        let trimmed = body.trim();
+        if let Some(name) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            active = name == section;
+        } else if active
+            && !trimmed.starts_with(['#', ';'])
+            && let Some((k, old)) = body.split_once('=')
+            && k.trim() == key
+        {
+            out.push_str(k);
+            out.push('=');
+            out.push_str(&old[..old.len() - old.trim_start().len()]);
+            out.push_str(value);
+            out.push_str(ending);
+            continue;
+        }
+        out.push_str(line);
     }
+    out
 }
 
 /// `true`/`false` in the style the file already uses (`1`/`0` stays numeric).
@@ -224,13 +266,13 @@ fn settings_ini_text(text: &str, dark: bool, installed: impl Fn(&str) -> bool) -
     if let Some(current) = ini_get(text, SECTION, PREFER_DARK_KEY) {
         let value = prefer_dark_value(&current, dark);
         if current != value {
-            next = ini_set(&next, SECTION, PREFER_DARK_KEY, Some(value));
+            next = replace_value(&next, SECTION, PREFER_DARK_KEY, value);
         }
     }
     if let Some(theme) = ini_get(text, SECTION, THEME_NAME_KEY)
         && let Some(variant) = gtk_variant(&theme, dark, &installed)
     {
-        next = ini_set(&next, SECTION, THEME_NAME_KEY, Some(&variant));
+        next = replace_value(&next, SECTION, THEME_NAME_KEY, &variant);
     }
     (next != text).then_some(next)
 }
@@ -321,12 +363,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = env(dir.path(), &["adw-gtk3", "adw-gtk3-dark"]);
         let gs = FakeGsettings::with(&[(SCHEME_KEY, "prefer-dark"), (GTK_THEME_KEY, "adw-gtk3-dark")]);
-        let report = apply(false, &env, &gs).unwrap();
+        let report = apply(false, &env, &gs);
         assert_eq!(gs.get(SCHEME_KEY).as_deref(), Some("prefer-light"));
         assert_eq!(gs.get(GTK_THEME_KEY).as_deref(), Some("adw-gtk3"));
         assert_eq!(report.changed, ["gsettings:color-scheme", "gsettings:gtk-theme"]);
-        assert_eq!(apply(false, &env, &gs).unwrap(), Report::default(), "nothing left to change");
-        apply(true, &env, &gs).unwrap();
+        assert!(report.scheme && report.error.is_none());
+        assert_eq!(apply(false, &env, &gs), Report { scheme: true, ..Report::default() }, "nothing left to change");
+        apply(true, &env, &gs);
         assert_eq!(gs.get(SCHEME_KEY).as_deref(), Some("prefer-dark"));
         assert_eq!(gs.get(GTK_THEME_KEY).as_deref(), Some("adw-gtk3-dark"));
     }
@@ -336,7 +379,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = env(dir.path(), &[]);
         let gs = FakeGsettings::default();
-        assert_eq!(apply(true, &env, &gs).unwrap(), Report::default());
+        assert_eq!(apply(true, &env, &gs), Report::default(), "no scheme to hold the mode");
         assert!(!env.config.exists(), "no settings file is created");
     }
 
@@ -351,13 +394,30 @@ mod tests {
         let body3 = "# mine\n[Settings]\ngtk-application-prefer-dark-theme=true\ngtk-font-name=Inter 11\ngtk-theme-name=Orchis-Red-Dark\n";
         std::fs::write(&gtk3, body3).unwrap();
         std::fs::write(&gtk4, "[Settings]\ngtk-cursor-blink=true\n").unwrap();
-        let report = apply(false, &env, &FakeGsettings::default()).unwrap();
+        let report = apply(false, &env, &FakeGsettings::default());
         assert_eq!(report.changed, ["gtk-3.0/settings.ini"]);
         assert_eq!(
             std::fs::read_to_string(&gtk3).unwrap(),
             "# mine\n[Settings]\ngtk-application-prefer-dark-theme=false\ngtk-font-name=Inter 11\ngtk-theme-name=Orchis-Red\n"
         );
         assert_eq!(std::fs::read_to_string(&gtk4).unwrap(), "[Settings]\ngtk-cursor-blink=true\n", "no key added");
+    }
+
+    #[test]
+    fn crlf_files_and_missing_final_newlines_keep_their_bytes() {
+        let text = "; mine\r\n[Settings]\r\ngtk-theme-name = Orchis-Red-Dark\r\ngtk-application-prefer-dark-theme=true";
+        assert_eq!(
+            settings_ini_text(text, false, |n| n == "Orchis-Red").as_deref(),
+            Some("; mine\r\n[Settings]\r\ngtk-theme-name = Orchis-Red\r\ngtk-application-prefer-dark-theme=false")
+        );
+    }
+
+    #[test]
+    fn oversized_theme_names_are_never_searched() {
+        let long = "a-".repeat(40_000);
+        assert_eq!(gtk_variant(&long, true, |_| true), None);
+        assert_eq!(gtk_variant(&"x".repeat(300), true, |_| true), None);
+        assert_eq!(gtk_variant("../evil-Dark", false, |_| true), None);
     }
 
     #[test]
@@ -377,7 +437,7 @@ mod tests {
         let link = env.config.join("gtk-4.0/settings.ini");
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        apply(true, &env, &FakeGsettings::default()).unwrap();
+        assert_eq!(apply(true, &env, &FakeGsettings::default()).error, None);
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "[Settings]\ngtk-application-prefer-dark-theme=true\n");
     }
@@ -390,7 +450,8 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "[Settings]\ngtk-application-prefer-dark-theme=false\n").unwrap();
         let gs = FakeGsettings { refuse: true, ..FakeGsettings::with(&[(SCHEME_KEY, "prefer-light")]) };
-        assert!(apply(true, &env, &gs).is_err());
+        let report = apply(true, &env, &gs);
+        assert!(report.error.is_some() && !report.scheme);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "[Settings]\ngtk-application-prefer-dark-theme=true\n");
     }
 

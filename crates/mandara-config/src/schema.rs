@@ -24,6 +24,8 @@ pub mod defaults {
     pub const SIDEBAR_WIDTH_PX: f32 = 392.0;
     /// Palette cross-fade when the theme changes, ms (CLAUDE.md: 450 ms).
     pub const THEME_TRANSITION_MS: u64 = 450;
+    /// Light / dark travels between the shell and the desktop.
+    pub const THEME_SYNC_SYSTEM: bool = true;
     /// Bar geometry, logical px: height (slim, ~30 px), gaps to the screen
     /// edge and sides, pill corner radius, the flare joining a panel to the
     /// bar, and panel corner radius.
@@ -1314,7 +1316,7 @@ impl Default for ThemeConfig {
             auto: ThemeAuto::Manual,
             light_at: "07:00".into(),
             dark_at: "19:00".into(),
-            sync_system: true,
+            sync_system: defaults::THEME_SYNC_SYSTEM,
         }
     }
 }

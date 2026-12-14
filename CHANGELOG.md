@@ -10,14 +10,14 @@ Light and dark now stay in step with the rest of your desktop, in both direction
 
 ### New
 
-- **Light and dark match your whole desktop.** Switching the shell between
-  light and dark now switches your apps and the desktop too: the desktop's
-  color-scheme preference that GTK 4, Qt, browsers and Electron apps follow,
-  the light or dark variant of your GTK 3 theme when it is installed, and
-  the dark-theme switch in your GTK settings files. Change light or dark
-  somewhere else, in another app's settings or with `gsettings`, and the
-  shell follows. Turn it off with **Studio → Themes → Match the desktop**
-  (`theme.sync_system`).
+- **Light and dark match your desktop.** Switching the shell between light
+  and dark now sets the desktop's color-scheme preference, which GTK 4, Qt,
+  browsers and Electron apps follow, swaps in the light or dark version of
+  your GTK 3 theme when it is installed, and flips the dark-theme switch your
+  GTK settings files already have. When the desktop's preference changes
+  elsewhere, for example in a settings app or with `gsettings`, the shell
+  follows. Apps with their own appearance setting keep it. Turn it off with
+  **Studio → Themes → Match the desktop** (`theme.sync_system`).
 
 ## 0.49.3 — 2026-12-13
 
