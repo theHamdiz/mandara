@@ -94,6 +94,13 @@ struct OverviewTyping {
     /// Close must never overtake the move before it). Dropped once the
     /// overview has closed; its worker ends after the last queued step.
     steps: Option<async_channel::Sender<OverviewStep>>,
+    /// A Close waiting for room in a full queue: steps until it is queued
+    /// are dropped, so none can take the slot ahead of it (they would act
+    /// on an overview that is closing anyway).
+    close_pending: bool,
+    /// Counts step queues, so a Close left over from an earlier overview
+    /// cannot clear a newer one's `close_pending`.
+    queue: u64,
 }
 impl gpui::Global for OverviewTyping {}
 
@@ -127,7 +134,9 @@ fn sync(cx: &mut App) {
     }
     if !overview {
         // Steps still queued are sent before the worker ends.
-        cx.global_mut::<OverviewTyping>().steps = None;
+        let t = cx.global_mut::<OverviewTyping>();
+        t.steps = None;
+        t.close_pending = false;
     }
     if !launcher && !overview {
         cx.global_mut::<OverviewTyping>().from_overview = false;
@@ -151,7 +160,10 @@ fn sync(cx: &mut App) {
 /// each an IPC round trip off the UI thread, waiting for one to finish
 /// before the next.
 fn step(step: OverviewStep, cx: &mut App) {
-    if let Some(tx) = &cx.global::<OverviewTyping>().steps {
+    if cx.global::<OverviewTyping>().close_pending {
+        return;
+    }
+    if let Some(tx) = cx.global::<OverviewTyping>().steps.clone() {
         match tx.try_send(step) {
             Ok(()) => return,
             // A held arrow key outrunning the compositor drops the extra
@@ -159,9 +171,18 @@ fn step(step: OverviewStep, cx: &mut App) {
             // a Close always waits its turn.
             Err(async_channel::TrySendError::Full(step)) => {
                 if step == OverviewStep::Close {
-                    let tx = tx.clone();
-                    cx.background_spawn(async move {
+                    // Steps after it wait until it has its place in the
+                    // queue, so they stay behind it.
+                    let queue = cx.global::<OverviewTyping>().queue;
+                    cx.global_mut::<OverviewTyping>().close_pending = true;
+                    cx.spawn(async move |cx| {
                         let _ = tx.send(step).await;
+                        cx.update(|cx| {
+                            let t = cx.global_mut::<OverviewTyping>();
+                            if t.queue == queue {
+                                t.close_pending = false;
+                            }
+                        });
                     })
                     .detach();
                 }
@@ -173,7 +194,9 @@ fn step(step: OverviewStep, cx: &mut App) {
     let Some(backend) = hub(cx).read(cx).compositor.clone() else { return };
     let (tx, rx) = async_channel::bounded(STEP_QUEUE);
     let _ = tx.try_send(step);
-    cx.global_mut::<OverviewTyping>().steps = Some(tx);
+    let t = cx.global_mut::<OverviewTyping>();
+    t.steps = Some(tx);
+    t.queue += 1;
     cx.background_spawn(async move {
         while let Ok(step) = rx.recv().await {
             let backend = backend.clone();

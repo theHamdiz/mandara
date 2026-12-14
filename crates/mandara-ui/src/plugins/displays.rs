@@ -158,6 +158,12 @@ pub fn keep(cx: &mut App) -> gpui::Task<Result<bool, String>> {
 struct DdcLevel(Option<f32>);
 impl Global for DdcLevel {}
 
+/// The last level a monitor took (or was read at): what a rejected write
+/// falls back to.
+#[derive(Default)]
+struct DdcConfirmed(Option<f32>);
+impl Global for DdcConfirmed {}
+
 /// Whether DDC access has actually succeeded, as opposed to a level merely
 /// queued by `sync_external`. Software dimming must not treat a queued request
 /// as hardware it can reach.
@@ -227,6 +233,12 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
         })
         .await;
         cx.update(|cx| {
+            if result.is_ok() {
+                cx.default_global::<DdcConfirmed>().0 = Some(level);
+            }
+            let confirmed = cx.default_global::<DdcConfirmed>().0;
+            let known = &mut cx.default_global::<DdcLevel>().0;
+            *known = level_after_write(*known, level, confirmed, result.is_ok());
             cx.default_global::<DdcCapable>().0 = result.as_ref().is_ok_and(|(_, capable, _)| *capable);
             // soft_brightness::alpha reads DdcCapable; force a redraw so an
             // overlay that was software-only clears once hardware confirms.
@@ -246,6 +258,14 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
     Some(Output::Pending(rx))
 }
 
+/// The known DDC level once a write of `requested` ends: a write the
+/// monitors (or a full display queue) rejected puts back the last level a
+/// monitor took, so the readout never shows a value no monitor took,
+/// unless a newer request has replaced it since.
+fn level_after_write(known: Option<f32>, requested: f32, confirmed: Option<f32>, ok: bool) -> Option<f32> {
+    if ok || known != Some(requested) { known } else { confirmed }
+}
+
 /// Reads the external monitors' brightness once in the background so the
 /// first brightness key on a desktop starts from the real level.
 fn prime_ddc_level(cx: &mut App) {
@@ -258,6 +278,7 @@ fn prime_ddc_level(cx: &mut App) {
             .await;
         cx.update(|cx| {
             cx.default_global::<DdcLevel>().0 = level;
+            cx.default_global::<DdcConfirmed>().0 = level;
             cx.default_global::<DdcCapable>().0 = level.is_some();
         });
     })
@@ -609,6 +630,18 @@ pub fn register(r: &mut PluginRegistry) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_rejected_ddc_write_puts_the_level_back() {
+        use super::level_after_write;
+        // The monitor last took 0.95.
+        assert_eq!(level_after_write(Some(1.0), 1.0, Some(0.95), true), Some(1.0), "taken");
+        assert_eq!(level_after_write(Some(1.0), 1.0, Some(0.95), false), Some(0.95), "a full queue rejected it");
+        assert_eq!(level_after_write(Some(0.9), 1.0, Some(0.95), false), Some(0.9), "a newer request stands");
+        // 0.5 then 0.6 both rejected: back to what a monitor took, not 0.5.
+        assert_eq!(level_after_write(Some(0.6), 0.6, Some(0.95), false), Some(0.95));
+        assert_eq!(level_after_write(Some(0.5), 0.5, None, false), None, "nothing was confirmed yet");
+    }
+
     use super::*;
 
     #[test]

@@ -1136,6 +1136,19 @@ fn set_level(level: f32, cx: &mut App) -> Result<Output, String> {
             // monitors answer, so a slider or the bar chip sends its next
             // value only then instead of flooding the display queue.
             Some(pending @ Output::Pending(_)) if !soft => Ok(pending),
+            // With software dimming the overlay already took the level, so
+            // the request succeeds either way, but still only once the
+            // monitors have answered.
+            Some(Output::Pending(ddc)) => {
+                let (tx, rx) = async_channel::bounded(1);
+                let reply = json!({ "brightness": hardware }).to_string();
+                cx.background_spawn(async move {
+                    let _ = ddc.recv().await;
+                    let _ = tx.send(Ok(reply)).await;
+                })
+                .detach();
+                Ok(Output::Pending(rx))
+            }
             Some(_) => Ok(Output::Value(json!({ "brightness": hardware }))),
             None if soft => Ok(Output::Value(json!({ "brightness": hardware }))),
             None => Err(t("This machine has no backlight").to_string()),
