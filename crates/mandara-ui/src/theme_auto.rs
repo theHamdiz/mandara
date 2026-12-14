@@ -295,17 +295,18 @@ impl SystemSync {
         if source != Source::Initial || self.seen.is_some() || self.pushed.is_none() {
             return None;
         }
-        let markers = || self.outstanding.iter().flatten();
-        let echoes_until = markers().filter(|o| o.ran).map(|o| o.at + ECHO_WINDOW).max();
-        if echoes_until.is_none() && markers().next().is_none() {
-            return None;
-        }
         // The reading was taken before it arrived here: only the fallback
         // is surely older, a choice requested meanwhile is newer.
         let after = self.fallback.unwrap_or(self.generation);
         if self.newest_changed > after {
-            // A newer choice is on the desktop already: the reading is stale.
+            // A newer choice reached the desktop, echoed or not, whatever
+            // is left in flight: the reading is stale.
             return Some(None);
+        }
+        let markers = || self.outstanding.iter().flatten();
+        let echoes_until = markers().filter(|o| o.ran).map(|o| o.at + ECHO_WINDOW).max();
+        if echoes_until.is_none() && markers().next().is_none() {
+            return None;
         }
         self.deferred = Some(Deferred { reading, after, until: echoes_until });
         Some(echoes_until)
@@ -1001,6 +1002,31 @@ mod tests {
         // Only now the light snapshot arrives, with dark already written.
         assert_eq!(sync.defer(Source::Initial, Some(false)), Some(None), "not read");
         assert!(sync.deferred.is_none(), "nor kept");
+    }
+
+    #[test]
+    fn a_late_reading_after_newer_choices_settled_is_dropped() {
+        let now = Instant::now();
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        // Light 1 is the fallback; dark 2 changes the desktop, no echo comes.
+        let light1 = sync.push(true, false, now).unwrap();
+        assert!(sync.finished(light1.generation, false, true, now).is_none());
+        let dark2 = sync.push(true, true, now).unwrap();
+        sync.claimed(dark2.encode(), now);
+        assert!(sync.finished(dark2.generation, true, true, now).is_none());
+        // Past dark 2's echo window: light 3, then dark 4 before light 3 is claimed.
+        let later = now + ECHO_WINDOW * 2;
+        let light3 = sync.push(true, false, later).unwrap();
+        let dark4 = sync.push(true, true, later).unwrap();
+        sync.forget(light3.generation, light3.dark);
+        sync.claimed(dark4.encode(), later);
+        assert!(sync.finished(dark4.generation, true, false, later).is_none(), "dark 4 changed nothing");
+        // The finished requests' markers are gone or expired: no echo is due.
+        sync.outstanding.iter_mut().for_each(|side| side.retain(|o| o.expects_echo(later)));
+        assert!(sync.outstanding.iter().all(Vec::is_empty), "no markers remain");
+        // Only now the light snapshot arrives.
+        assert_eq!(sync.defer(Source::Initial, Some(false)), Some(None), "stale: dropped");
+        assert!(sync.deferred.is_none());
     }
 
     #[test]
