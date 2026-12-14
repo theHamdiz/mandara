@@ -15,6 +15,8 @@
 //! added, and a theme without an installed variant is left alone.
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::icons::apply::ini_get;
 
@@ -31,36 +33,67 @@ const BUILTIN_THEMES: [&str; 3] = ["Adwaita", "Adwaita-dark", "HighContrast"];
 const MAX_THEME_NAME: usize = 255;
 /// More words than any real theme name has.
 const MAX_THEME_WORDS: usize = 16;
+/// A `gsettings` call still running after this is stopped.
+const GSETTINGS_TIMEOUT: Duration = Duration::from_secs(5);
+/// How often a running `gsettings` call is checked.
+const GSETTINGS_POLL: Duration = Duration::from_millis(10);
 
 /// The `gsettings` tool for [`SCHEMA`], replaceable in tests.
 pub trait Gsettings {
-    /// The current value, `None` when the schema or key isn't installed.
-    fn get(&self, key: &str) -> Option<String>;
-    fn set(&self, key: &str, value: &str) -> bool;
+    /// The current value, `Ok(None)` when the schema or key isn't
+    /// installed, `Err` when asking failed.
+    fn get(&self, key: &str) -> Result<Option<String>, String>;
+    fn set(&self, key: &str, value: &str) -> Result<(), String>;
 }
 
 /// The real `gsettings` command (absent: nothing to do).
 pub struct GsettingsCommand;
 
 impl Gsettings for GsettingsCommand {
-    fn get(&self, key: &str) -> Option<String> {
-        let out = std::process::Command::new("gsettings")
-            .args(["get", SCHEMA, key])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()?;
-        out.status.success().then(|| unquote(String::from_utf8_lossy(&out.stdout).trim()))
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        match run("gsettings", &["get", SCHEMA, key], GSETTINGS_TIMEOUT) {
+            // Not installed, or no such schema or key.
+            Run::Missing => Ok(None),
+            Run::Done(out) => Ok(out.status.success().then(|| unquote(String::from_utf8_lossy(&out.stdout).trim()))),
+            Run::TimedOut => Err(format!("gsettings get {SCHEMA} {key} timed out")),
+        }
     }
 
-    fn set(&self, key: &str, value: &str) -> bool {
-        std::process::Command::new("gsettings")
-            .args(["set", SCHEMA, key, value])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        match run("gsettings", &["set", SCHEMA, key, value], GSETTINGS_TIMEOUT) {
+            Run::Done(out) if out.status.success() => Ok(()),
+            Run::TimedOut => Err(format!("gsettings set {SCHEMA} {key} {value} timed out")),
+            Run::Missing | Run::Done(_) => Err(format!("gsettings set {SCHEMA} {key} {value} failed")),
+        }
+    }
+}
+
+/// How a command with a deadline ended.
+enum Run {
+    /// It couldn't be started.
+    Missing,
+    Done(Output),
+    /// Stopped at the deadline (killed and reaped).
+    TimedOut,
+}
+
+/// Runs `program` with `args` for at most `timeout`. Its output is a
+/// short value, well inside a pipe's buffer, so it is read once it exits.
+fn run(program: &str, args: &[&str], timeout: Duration) -> Run {
+    let child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+    let Ok(mut child) = child else { return Run::Missing };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return child.wait_with_output().map_or(Run::Missing, Run::Done),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(GSETTINGS_POLL),
+            Ok(None) | Err(_) => {
+                // Already gone is fine: wait reaps it either way.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Run::TimedOut;
+            }
+        }
     }
 }
 
@@ -194,23 +227,32 @@ pub fn apply(dark: bool, color_scheme: bool, env: &Env, gs: &dyn Gsettings) -> R
     let mut report = Report::default();
     let mut errors: Vec<String> = Vec::new();
     let scheme = scheme_value(dark);
-    match gs.get(SCHEME_KEY).filter(|_| color_scheme) {
-        Some(current) if current == scheme => report.scheme = true,
-        Some(_) if gs.set(SCHEME_KEY, scheme) => {
-            report.scheme = true;
-            report.changed.push(format!("gsettings:{SCHEME_KEY}"));
+    // Each target fails on its own: the others still get their turn.
+    if color_scheme {
+        match gs.get(SCHEME_KEY) {
+            Ok(Some(current)) if current == scheme => report.scheme = true,
+            Ok(Some(_)) => match gs.set(SCHEME_KEY, scheme) {
+                Ok(()) => {
+                    report.scheme = true;
+                    report.changed.push(format!("gsettings:{SCHEME_KEY}"));
+                }
+                Err(error) => errors.push(error),
+            },
+            Ok(None) => {}
+            Err(error) => errors.push(error),
         }
-        Some(_) => errors.push(format!("gsettings set {SCHEMA} {SCHEME_KEY} {scheme} failed")),
-        None => {}
     }
-    if let Some(current) = gs.get(GTK_THEME_KEY)
-        && let Some(variant) = gtk_variant(&current, dark, |n| env.has_gtk3_theme(n))
-    {
-        if gs.set(GTK_THEME_KEY, &variant) {
-            report.changed.push(format!("gsettings:{GTK_THEME_KEY}"));
-        } else {
-            errors.push(format!("gsettings set {SCHEMA} {GTK_THEME_KEY} {variant} failed"));
+    match gs.get(GTK_THEME_KEY) {
+        Ok(Some(current)) => {
+            if let Some(variant) = gtk_variant(&current, dark, |n| env.has_gtk3_theme(n)) {
+                match gs.set(GTK_THEME_KEY, &variant) {
+                    Ok(()) => report.changed.push(format!("gsettings:{GTK_THEME_KEY}")),
+                    Err(error) => errors.push(error),
+                }
+            }
         }
+        Ok(None) => {}
+        Err(error) => errors.push(error),
     }
     for file in SETTINGS_FILES {
         match apply_settings_ini(&env.config.join(file), dark, env) {
@@ -310,25 +352,34 @@ mod tests {
     struct FakeGsettings {
         values: RefCell<HashMap<String, String>>,
         refuse: bool,
+        /// The color-scheme key never answers.
+        scheme_hangs: bool,
     }
 
     impl FakeGsettings {
+        fn value(&self, key: &str) -> Option<String> {
+            self.values.borrow().get(key).cloned()
+        }
+
         fn with(pairs: &[(&str, &str)]) -> Self {
-            Self { values: RefCell::new(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()), refuse: false }
+            Self { values: RefCell::new(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()), refuse: false, scheme_hangs: false }
         }
     }
 
     impl Gsettings for FakeGsettings {
-        fn get(&self, key: &str) -> Option<String> {
-            self.values.borrow().get(key).cloned()
+        fn get(&self, key: &str) -> Result<Option<String>, String> {
+            if self.scheme_hangs && key == SCHEME_KEY {
+                return Err("timed out".into());
+            }
+            Ok(self.value(key))
         }
 
-        fn set(&self, key: &str, value: &str) -> bool {
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
             if self.refuse {
-                return false;
+                return Err(format!("gsettings set {SCHEMA} {key} {value} failed"));
             }
             self.values.borrow_mut().insert(key.into(), value.into());
-            true
+            Ok(())
         }
     }
 
@@ -369,14 +420,14 @@ mod tests {
         let env = env(dir.path(), &["adw-gtk3", "adw-gtk3-dark"]);
         let gs = FakeGsettings::with(&[(SCHEME_KEY, "prefer-dark"), (GTK_THEME_KEY, "adw-gtk3-dark")]);
         let report = apply(false, true, &env, &gs);
-        assert_eq!(gs.get(SCHEME_KEY).as_deref(), Some("prefer-light"));
-        assert_eq!(gs.get(GTK_THEME_KEY).as_deref(), Some("adw-gtk3"));
+        assert_eq!(gs.value(SCHEME_KEY).as_deref(), Some("prefer-light"));
+        assert_eq!(gs.value(GTK_THEME_KEY).as_deref(), Some("adw-gtk3"));
         assert_eq!(report.changed, ["gsettings:color-scheme", "gsettings:gtk-theme"]);
         assert!(report.scheme && report.error.is_none());
         assert_eq!(apply(false, true, &env, &gs), Report { scheme: true, ..Report::default() }, "nothing left to change");
         apply(true, true, &env, &gs);
-        assert_eq!(gs.get(SCHEME_KEY).as_deref(), Some("prefer-dark"));
-        assert_eq!(gs.get(GTK_THEME_KEY).as_deref(), Some("adw-gtk3-dark"));
+        assert_eq!(gs.value(SCHEME_KEY).as_deref(), Some("prefer-dark"));
+        assert_eq!(gs.value(GTK_THEME_KEY).as_deref(), Some("adw-gtk3-dark"));
     }
 
     #[test]
@@ -385,8 +436,8 @@ mod tests {
         let env = env(dir.path(), &["adw-gtk3", "adw-gtk3-dark"]);
         let gs = FakeGsettings::with(&[(SCHEME_KEY, "prefer-light"), (GTK_THEME_KEY, "adw-gtk3")]);
         let report = apply(true, false, &env, &gs);
-        assert_eq!(gs.get(SCHEME_KEY).as_deref(), Some("prefer-light"));
-        assert_eq!(gs.get(GTK_THEME_KEY).as_deref(), Some("adw-gtk3-dark"));
+        assert_eq!(gs.value(SCHEME_KEY).as_deref(), Some("prefer-light"));
+        assert_eq!(gs.value(GTK_THEME_KEY).as_deref(), Some("adw-gtk3-dark"));
         assert_eq!(report.changed, ["gsettings:gtk-theme"]);
     }
 
@@ -461,6 +512,27 @@ mod tests {
         assert_eq!(apply(true, true, &env, &FakeGsettings::default()).error, None);
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "[Settings]\ngtk-application-prefer-dark-theme=true\n");
+    }
+
+    #[test]
+    fn a_hung_color_scheme_leaves_the_gtk_targets_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path(), &["adw-gtk3", "adw-gtk3-dark"]);
+        let gs = FakeGsettings { scheme_hangs: true, ..FakeGsettings::with(&[(SCHEME_KEY, "prefer-light"), (GTK_THEME_KEY, "adw-gtk3")]) };
+        let report = apply(true, true, &env, &gs);
+        assert_eq!(report.error.as_deref(), Some("timed out"));
+        assert!(!report.scheme);
+        assert_eq!(report.changed, ["gsettings:gtk-theme"]);
+        assert_eq!(gs.value(GTK_THEME_KEY).as_deref(), Some("adw-gtk3-dark"));
+    }
+
+    #[test]
+    fn a_command_past_its_deadline_is_stopped_and_reaped() {
+        let start = Instant::now();
+        assert!(matches!(run("sleep", &["30"], Duration::from_millis(50)), Run::TimedOut));
+        assert!(start.elapsed() < Duration::from_secs(5), "it didn't wait for the command");
+        assert!(matches!(run("true", &[], Duration::from_secs(5)), Run::Done(out) if out.status.success()));
+        assert!(matches!(run("/nonexistent/gsettings", &[], Duration::from_secs(5)), Run::Missing));
     }
 
     #[test]

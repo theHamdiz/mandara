@@ -8,13 +8,13 @@ mod decision;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Task};
 use mandara_config::ThemeAuto;
-use mandara_services::appearance::{self, Preference, parse_hm, scheduled_dark};
+use mandara_services::appearance::{self, Preference, Reading, parse_hm, scheduled_dark};
 use mandara_services::system_theme;
 
 use crate::state::{config, update_config};
@@ -40,9 +40,12 @@ struct AutoState {
     wanted: Arc<AtomicU64>,
     /// The request the writer last took from `wanted`, stored before it
     /// writes: a portal echo can't overtake the news that it started.
-    claimed: Arc<AtomicU64>,
+    claimed: Arc<Mutex<Claim>>,
     wake: async_channel::Sender<()>,
 }
+
+/// The request the writer took last (`Request::encode`, `0`: none) and when.
+type Claim = (u64, Instant);
 
 /// A desktop write request, as `wanted` and `claimed` hold it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,12 +112,17 @@ struct SystemSync {
     /// A manual override kept across a restart: the shell shows it, the
     /// desktop keeps its own preference until the shell's mode changes.
     held: Option<bool>,
+    /// A late start-up reading kept while the shell's own write runs: the
+    /// write's echo replaces it, or it is read once no echo can come.
+    deferred: Option<Preference>,
 }
 
 impl SystemSync {
     /// A portal reading: whether it is an observation of the desktop (an
     /// older write's late echo isn't) and the mode the shell takes from it.
     fn reported(&mut self, theme: &mandara_config::ThemeConfig, reported: Preference, now: Instant) -> (bool, Option<bool>) {
+        // A live reading is newer than a deferred start-up one.
+        self.deferred = None;
         if let Some(dark) = reported {
             let side = &mut self.outstanding[usize::from(dark)];
             // The oldest write still expecting an echo is the one answered.
@@ -213,23 +221,45 @@ impl SystemSync {
     }
 
     /// The writer's last claimed request (`Request::encode`, `0`: none),
-    /// read before each portal reading: its echo is expected from now
-    /// until it finishes. An older marker still kept was claimed too (a
+    /// read before each portal reading, and when it claimed it: its echo
+    /// is expected from then until it finishes. An older marker still kept was claimed too (a
     /// displaced one is forgotten at once), its finish notice not yet here.
-    fn claimed(&mut self, claimed: u64, now: Instant) {
+    fn claimed(&mut self, claimed: u64, at: Instant) {
         let Some(request) = Request::decode(claimed) else { return };
         for o in self.outstanding.iter_mut().flatten() {
             if o.generation <= request.generation && !o.running && !o.ran {
                 o.running = true;
-                o.at = now;
+                o.at = at;
             }
         }
+    }
+
+    /// Whether the watcher's start-up reading waits: it came after the
+    /// shell asked to write its mode (the portal was late), so it may
+    /// predate that write. A write that changed the color-scheme echoes
+    /// the desktop's state, so the reading is dropped; while one runs it is
+    /// kept for [`Self::finished`]; with nothing written it is read now.
+    fn defer(&mut self, initial: bool, reported: Preference) -> bool {
+        if !initial || self.seen.is_some() || self.pushed.is_none() {
+            return false;
+        }
+        let markers = || self.outstanding.iter().flatten();
+        if markers().any(|o| o.ran) {
+            return true;
+        }
+        if markers().next().is_none() {
+            return false;
+        }
+        self.deferred = Some(reported);
+        true
     }
 
     /// The writer finished request `generation` for `dark`. Without a
     /// change of the desktop's color-scheme no echo of it will come, and an
     /// earlier request it replaced before running never echoes either.
-    fn finished(&mut self, generation: u64, dark: bool, scheme_changed: bool, now: Instant) {
+    /// Returns a deferred start-up reading to read now that no write of
+    /// the shell's will echo.
+    fn finished(&mut self, generation: u64, dark: bool, scheme_changed: bool, now: Instant) -> Option<Preference> {
         let mine = &mut self.outstanding[usize::from(dark)];
         if let Some(i) = mine.iter().position(|o| o.generation == generation) {
             if scheme_changed {
@@ -243,6 +273,12 @@ impl SystemSync {
         for side in &mut self.outstanding {
             side.retain(|o| o.generation >= generation || o.ran);
         }
+        if scheme_changed {
+            // Its echo is the newer reading.
+            self.deferred = None;
+            return None;
+        }
+        self.outstanding.iter().all(Vec::is_empty).then(|| self.deferred.take()).flatten()
     }
 }
 
@@ -334,13 +370,16 @@ fn push(state: &Rc<RefCell<AutoState>>, sync: bool, dark: bool) {
 }
 
 /// The portal reported the desktop's preference.
-fn system_changed(state: &Rc<RefCell<AutoState>>, reported: Preference, cx: &mut App) {
+fn system_changed(state: &Rc<RefCell<AutoState>>, reported: Preference, initial: bool, cx: &mut App) {
     let theme = config(cx).read(cx).get().theme.clone();
     let adopt = {
         let mut st = state.borrow_mut();
+        if st.sync.defer(initial, reported) {
+            return;
+        }
         let now = Instant::now();
-        let claimed = st.claimed.load(Ordering::Acquire);
-        st.sync.claimed(claimed, now);
+        let (claimed, at) = *st.claimed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        st.sync.claimed(claimed, at);
         let (observed, adopt) = st.sync.reported(&theme, reported, now);
         if observed {
             st.system = Some(reported);
@@ -357,8 +396,11 @@ fn system_changed(state: &Rc<RefCell<AutoState>>, reported: Preference, cx: &mut
 
 /// The writer finished a desktop write. Only portal readings say what the
 /// desktop prefers, so nothing else changes here.
-fn desktop_written(state: &Rc<RefCell<AutoState>>, generation: u64, dark: bool, scheme_changed: bool) {
-    state.borrow_mut().sync.finished(generation, dark, scheme_changed, Instant::now());
+fn desktop_written(state: &Rc<RefCell<AutoState>>, generation: u64, dark: bool, scheme_changed: bool, cx: &mut App) {
+    let deferred = state.borrow_mut().sync.finished(generation, dark, scheme_changed, Instant::now());
+    if let Some(reported) = deferred {
+        system_changed(state, reported, false, cx);
+    }
 }
 
 /// Restore automatic theme state off-thread and follow shared appearance preferences.
@@ -386,7 +428,7 @@ pub fn init(cx: &mut App) {
     // Latest-wins: one wake slot and the wanted mode, so a stalled
     // `gsettings` never queues work.
     let wanted = Arc::new(AtomicU64::new(0));
-    let claimed = Arc::new(AtomicU64::new(0));
+    let claimed = Arc::new(Mutex::new((0, Instant::now())));
     let (wake, woken) = async_channel::bounded::<()>(1);
     let (done, finished) = async_channel::bounded::<(u64, bool, bool)>(1);
     let slot = wanted.clone();
@@ -397,7 +439,7 @@ pub fn init(cx: &mut App) {
             let encoded = slot.swap(0, Ordering::AcqRel);
             let Some(Request { generation, gtk_only, dark }) = Request::decode(encoded) else { continue };
             // Before writing, so the UI sees it with the first echo.
-            taken.store(encoded, Ordering::Release);
+            *taken.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (encoded, Instant::now());
             let report = system_theme::apply(dark, !gtk_only, &env, &system_theme::GsettingsCommand);
             if !report.changed.is_empty() {
                 tracing::info!("desktop theme: {} ({})", if dark { "dark" } else { "light" }, report.changed.join(", "));
@@ -413,9 +455,9 @@ pub fn init(cx: &mut App) {
     }).detach();
     let state = Rc::new(RefCell::new(AutoState { system: None, decision: None, persist, clock: None, sync: SystemSync::default(), wanted, claimed, wake }));
     let s = state.clone();
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
         while let Ok((generation, dark, scheme_changed)) = finished.recv().await {
-            desktop_written(&s, generation, dark, scheme_changed);
+            cx.update(|cx| desktop_written(&s, generation, dark, scheme_changed, cx));
         }
     })
     .detach();
@@ -431,7 +473,11 @@ pub fn init(cx: &mut App) {
         while let Ok(pref) = prefs.recv().await {
             cx.update(|cx| {
                 crate::style::system_motion_changed(pref.reduced_motion, cx);
-                system_changed(&s, pref.dark, cx);
+                // A motion-only update repeats the last scheme reading,
+                // which a newer choice of the shell's may have replaced.
+                if pref.scheme != Reading::Unchanged {
+                    system_changed(&s, pref.dark, pref.scheme == Reading::Initial, cx);
+                }
             });
         }
     })
@@ -550,7 +596,7 @@ mod tests {
         let mut sync = SystemSync { ready: true, seen: Some(Some(false)), ..SystemSync::default() };
         let dark = sync.push(true, true, now).unwrap().generation;
         assert!(sync.push(true, false, now).is_some());
-        sync.finished(dark, true, false, now);
+        let _ = sync.finished(dark, true, false, now);
         assert_eq!(sync.reported(&light, Some(true), now), (true, Some(true)));
     }
 
@@ -580,7 +626,7 @@ mod tests {
         let now = Instant::now();
         let mut sync = SystemSync { ready: true, seen: Some(Some(true)), ..SystemSync::default() };
         let first = sync.push(true, false, now).unwrap().generation;
-        sync.finished(first, false, true, now);
+        let _ = sync.finished(first, false, true, now);
         assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(false), now), (true, None), "its echo");
         assert!(sync.push(true, true, now).is_some());
         assert_eq!(sync.reported(&theme(ThemeAuto::Manual, true), Some(true), now), (true, None), "the dark echo");
@@ -751,8 +797,57 @@ mod tests {
         let light = sync.push(true, false, later).unwrap();
         sync.claimed(light.encode(), later);
         assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(true), later), (false, None));
-        sync.finished(dark.generation, true, true, later);
+        let _ = sync.finished(dark.generation, true, true, later);
         assert!(sync.outstanding[1].iter().all(|o| o.generation != dark.generation || o.ran));
+    }
+
+    #[test]
+    fn a_late_start_up_reading_never_replaces_a_newer_write() {
+        let now = Instant::now();
+        let system = theme(ThemeAuto::System, false);
+        // The portal was late: the shell asked to write light first.
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        let light = sync.push(true, false, now).unwrap();
+        assert!(sync.defer(true, Some(true)), "the dark start-up reading may predate the write");
+        assert!(!sync.defer(false, Some(true)), "a live report is always read");
+        assert_eq!(sync.finished(light.generation, false, true, now), None, "the write changed it: its echo follows");
+        assert_eq!(sync.reported(&system, Some(false), now), (true, None), "the light echo is the observation");
+        assert!(!sync.defer(true, Some(true)));
+        // Read before any write, the start-up reading counts.
+        assert!(!SystemSync::default().defer(true, Some(true)));
+    }
+
+    #[test]
+    fn a_late_start_up_reading_counts_when_the_write_changed_nothing() {
+        let now = Instant::now();
+        // No gsettings (or it failed): the write leaves no echo.
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        let light = sync.push(true, false, now).unwrap();
+        assert!(sync.defer(true, Some(true)));
+        assert_eq!(sync.finished(light.generation, false, false, now), Some(Some(true)), "read after all");
+        assert_eq!(sync.reported(&theme(ThemeAuto::System, false), Some(true), now), (true, None));
+        assert_eq!(sync.pushed, Some(true), "the desktop's dark is what the shell follows");
+        // Written already and finished without an echo: read at once.
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        let light = sync.push(true, false, now).unwrap();
+        assert_eq!(sync.finished(light.generation, false, false, now), None);
+        assert!(!sync.defer(true, Some(true)));
+    }
+
+    #[test]
+    fn the_running_limit_counts_from_the_claim() {
+        let claim = Instant::now();
+        let light = theme(ThemeAuto::Manual, false);
+        for (seen_after, echo) in [(RUNNING_LIMIT, false), (ECHO_WINDOW / 2, true)] {
+            let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
+            let dark = sync.push(true, true, claim).unwrap();
+            sync.push(true, false, claim).unwrap();
+            // First seen at the reading, claimed long before.
+            let now = claim + seen_after;
+            sync.claimed(dark.encode(), claim);
+            let expected = if echo { (false, None) } else { (true, Some(true)) };
+            assert_eq!(sync.reported(&light, Some(true), now), expected, "seen {seen_after:?} after the claim");
+        }
     }
 
     #[test]

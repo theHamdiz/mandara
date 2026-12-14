@@ -14,6 +14,20 @@ pub type Preference = Option<bool>;
 pub struct Preferences {
     pub dark: Preference,
     pub reduced_motion: bool,
+    /// What `dark` is in this update.
+    pub scheme: Reading,
+}
+
+/// Whether an update carries a new color-scheme reading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reading {
+    /// Read once when the watcher started (it may predate later changes).
+    Initial,
+    /// The portal reported a color-scheme change.
+    Changed,
+    /// Only another preference changed: `dark` is the last known value.
+    #[default]
+    Unchanged,
 }
 
 /// `color-scheme` values.
@@ -71,6 +85,7 @@ pub fn watch() -> async_channel::Receiver<Preferences> {
             let mut current = Preferences {
                 dark: read(&settings, KEY).await.as_ref().and_then(decode),
                 reduced_motion: read(&settings, MOTION_KEY).await.as_ref().is_some_and(reduced_motion),
+                scheme: Reading::Initial,
             };
             if tx.send(current).await.is_err() {
                 return Ok(());
@@ -81,8 +96,14 @@ pub fn watch() -> async_channel::Receiver<Preferences> {
                 let Ok((ns, key, value)) = body.deserialize::<(&str, &str, OwnedValue)>() else { continue };
                 if ns == NAMESPACE {
                     match key {
-                        KEY => current.dark = decode(&value),
-                        MOTION_KEY => current.reduced_motion = reduced_motion(&value),
+                        KEY => {
+                            current.dark = decode(&value);
+                            current.scheme = Reading::Changed;
+                        }
+                        MOTION_KEY => {
+                            current.reduced_motion = reduced_motion(&value);
+                            current.scheme = Reading::Unchanged;
+                        }
                         _ => continue,
                     }
                     if tx.send(current).await.is_err() {
