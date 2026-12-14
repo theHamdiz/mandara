@@ -132,6 +132,8 @@ enum Source {
 #[derive(Clone, Copy, Debug)]
 struct Deferred {
     reading: Preference,
+    /// The last request when it came: a later one is the user's newer choice.
+    after: u64,
     /// Read then unless a newer reading came (`None`: once the shell's
     /// writes finish without changing the color-scheme).
     until: Option<Instant>,
@@ -289,7 +291,7 @@ impl SystemSync {
         if echoes_until.is_none() && markers().next().is_none() {
             return None;
         }
-        self.deferred = Some(Deferred { reading, until: echoes_until });
+        self.deferred = Some(Deferred { reading, after: self.generation, until: echoes_until });
         Some(echoes_until)
     }
 
@@ -329,8 +331,12 @@ impl SystemSync {
     /// The writer finished request `generation` for `dark`. Without a
     /// change of the desktop's color-scheme no echo of it will come, and an
     /// earlier request it replaced before running never echoes either.
-    /// Returns what becomes of a kept start-up reading.
+    /// Returns what becomes of a kept start-up reading: a newer choice the
+    /// writer put on the desktop replaces it, echoed or not.
     fn finished(&mut self, generation: u64, dark: bool, scheme_changed: bool, now: Instant) -> Option<Release> {
+        if scheme_changed {
+            self.deferred.take_if(|d| generation > d.after);
+        }
         let mine = &mut self.outstanding[usize::from(dark)];
         if let Some(i) = mine.iter().position(|o| o.generation == generation) {
             if scheme_changed {
@@ -949,6 +955,22 @@ mod tests {
         sync.claimed(dark.encode(), now);
         assert_eq!(sync.release_due(until), None, "dark is still being written");
         assert_eq!(sync.finished(dark.generation, true, false, until), Some(Release::Now(Some(false))), "read once it is done");
+    }
+
+    #[test]
+    fn a_newer_choice_written_without_an_echo_replaces_the_kept_reading() {
+        let now = Instant::now();
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        let light = sync.push(true, false, now).unwrap();
+        assert_eq!(sync.defer(Source::Initial, Some(false)), Some(None));
+        assert!(sync.finished(light.generation, false, true, now).is_some());
+        // The user picks dark; it is written and changes the color-scheme, but no echo comes.
+        let dark = sync.push(true, true, now).unwrap();
+        sync.claimed(dark.encode(), now);
+        assert_eq!(sync.finished(dark.generation, true, true, now), None, "the newer choice wins");
+        assert!(sync.deferred.is_none());
+        assert_eq!(sync.release_due(now + ECHO_WINDOW * 2), None, "nothing replayed later");
+        assert_eq!(sync.pushed, Some(true));
     }
 
     #[test]
