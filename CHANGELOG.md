@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.50.0 — 2026-12-14
+
 The snipping tool now lets you choose which windows to include before
 taking a screenshot.
 
