@@ -115,6 +115,12 @@ struct SystemSync {
     /// A late start-up reading kept while the shell's own write runs: the
     /// write's echo replaces it, or it is read once no echo can come.
     deferred: Option<Deferred>,
+    /// The request that wrote the shell's mode before the portal answered
+    /// (the start-up fallback): later ones are the user's choices.
+    fallback: Option<u64>,
+    /// The newest request that changed (or may have changed) the desktop's
+    /// color-scheme.
+    newest_changed: u64,
 }
 
 /// Where a portal reading comes from.
@@ -132,7 +138,7 @@ enum Source {
 #[derive(Clone, Copy, Debug)]
 struct Deferred {
     reading: Preference,
-    /// The last request when it came: a later one is the user's newer choice.
+    /// The start-up fallback's request: a later one is the user's newer choice.
     after: u64,
     /// Read then unless a newer reading came (`None`: once the shell's
     /// writes finish without changing the color-scheme).
@@ -238,6 +244,9 @@ impl SystemSync {
         self.refresh = false;
         self.pushed = Some(target);
         self.generation += 1;
+        if self.seen.is_none() && self.fallback.is_none() {
+            self.fallback = Some(self.generation);
+        }
         if changed {
             for side in &mut self.outstanding {
                 // Claimed writes past their echo: an unclaimed one stays
@@ -291,7 +300,14 @@ impl SystemSync {
         if echoes_until.is_none() && markers().next().is_none() {
             return None;
         }
-        self.deferred = Some(Deferred { reading, after: self.generation, until: echoes_until });
+        // The reading was taken before it arrived here: only the fallback
+        // is surely older, a choice requested meanwhile is newer.
+        let after = self.fallback.unwrap_or(self.generation);
+        if self.newest_changed > after {
+            // A newer choice is on the desktop already: the reading is stale.
+            return Some(None);
+        }
+        self.deferred = Some(Deferred { reading, after, until: echoes_until });
         Some(echoes_until)
     }
 
@@ -335,6 +351,7 @@ impl SystemSync {
     /// writer put on the desktop replaces it, echoed or not.
     fn finished(&mut self, generation: u64, dark: bool, scheme_changed: bool, now: Instant) -> Option<Release> {
         if scheme_changed {
+            self.newest_changed = self.newest_changed.max(generation);
             self.deferred.take_if(|d| generation > d.after);
         }
         let mine = &mut self.outstanding[usize::from(dark)];
@@ -955,6 +972,35 @@ mod tests {
         sync.claimed(dark.encode(), now);
         assert_eq!(sync.release_due(until), None, "dark is still being written");
         assert_eq!(sync.finished(dark.generation, true, false, until), Some(Release::Now(Some(false))), "read once it is done");
+    }
+
+    #[test]
+    fn a_choice_made_before_the_late_reading_arrives_still_replaces_it() {
+        let now = Instant::now();
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        // The fallback writes light; the user picks dark; then the light snapshot arrives.
+        let light = sync.push(true, false, now).unwrap();
+        let dark = sync.push(true, true, now).unwrap();
+        sync.forget(light.generation, light.dark); // replaced in the slot
+        assert_eq!(sync.defer(Source::Initial, Some(false)), Some(None));
+        sync.claimed(dark.encode(), now);
+        assert_eq!(sync.finished(dark.generation, true, true, now), None, "dark, written without an echo, wins");
+        assert!(sync.deferred.is_none());
+        assert_eq!(sync.release_due(now + ECHO_WINDOW * 2), None);
+    }
+
+    #[test]
+    fn a_late_reading_after_a_newer_choice_was_written_is_dropped() {
+        let now = Instant::now();
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        let light = sync.push(true, false, now).unwrap();
+        assert!(sync.finished(light.generation, false, true, now).is_none());
+        let dark = sync.push(true, true, now).unwrap();
+        sync.claimed(dark.encode(), now);
+        assert!(sync.finished(dark.generation, true, true, now).is_none());
+        // Only now the light snapshot arrives, with dark already written.
+        assert_eq!(sync.defer(Source::Initial, Some(false)), Some(None), "not read");
+        assert!(sync.deferred.is_none(), "nor kept");
     }
 
     #[test]
