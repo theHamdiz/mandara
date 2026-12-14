@@ -37,6 +37,8 @@ pub struct Hub {
     pub keymode: String,
     /// Active keyboard layout name ("English (US)"), when reported.
     pub keyboard_layout: String,
+    /// The compositor's own overview is open (Niri, Umbriel).
+    pub overview_open: bool,
 
     pub media_service: Option<MediaService>,
     pub network_service: Option<NetworkService>,
@@ -205,6 +207,7 @@ fn apply_compositor(hub: &mut Hub, event: CompositorEvent) -> Domains {
         CompositorEvent::Clients(clients) => (Domains::CLIENTS, set(&mut hub.clients, clients)),
         CompositorEvent::Keymode(mode) => (Domains::KEYBOARD, set(&mut hub.keymode, mode)),
         CompositorEvent::KeyboardLayout(layout) => (Domains::KEYBOARD, set(&mut hub.keyboard_layout, layout)),
+        CompositorEvent::Overview(open) => (Domains::NAVIGATION, set(&mut hub.overview_open, open)),
         CompositorEvent::Monitors(_) => return Domains::NONE,
     };
     if changed { source } else { Domains::NONE }
@@ -467,6 +470,8 @@ mod tests {
         assert_eq!(apply_compositor(&mut hub, focused()), Domains::NONE);
         assert_eq!(apply_compositor(&mut hub, CompositorEvent::KeyboardLayout("English".into())), Domains::KEYBOARD);
         assert_eq!(apply_compositor(&mut hub, CompositorEvent::Keymode("resize".into())), Domains::KEYBOARD);
+        assert_eq!(apply_compositor(&mut hub, CompositorEvent::Overview(true)), Domains::NAVIGATION);
+        assert_eq!(apply_compositor(&mut hub, CompositorEvent::Overview(true)), Domains::NONE);
         assert_eq!(apply_compositor(&mut hub, CompositorEvent::Clients(vec![ClientInfo { id: 1, ..Default::default() }])), Domains::CLIENTS);
     }
 

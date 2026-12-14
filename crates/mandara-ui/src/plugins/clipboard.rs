@@ -1297,7 +1297,22 @@ impl View {
                 let focus = self.focus.clone();
                 let search = self.search.clone();
                 move |e: &KeyDownEvent, window, cx| {
-                    match keys::action(&e.keystroke.key, focus.is_focused(window), search.read(cx).is_focused(window), e.keystroke.modifiers == Default::default()) {
+                    let m = &e.keystroke.modifiers;
+                    let text = (!m.control && !m.alt && !m.platform && !m.function).then_some(e.keystroke.key_char.as_deref()).flatten();
+                    if let Some(text) = keys::typed(focus.is_focused(window), text) {
+                        // Typing on the results starts a search with it.
+                        cx.stop_propagation();
+                        let text = text.to_string();
+                        search.update(cx, |field, cx| {
+                            let value = format!("{}{text}", field.value);
+                            field.set(&value);
+                            field.focus(window, cx);
+                            cx.notify();
+                        });
+                        ui.borrow().views.notify(cx);
+                        return;
+                    }
+                    match keys::action(&e.keystroke.key, focus.is_focused(window), search.read(cx).is_focused(window), *m == Default::default()) {
                         keys::Action::Results => {
                             cx.stop_propagation();
                             focus.focus(window, cx);

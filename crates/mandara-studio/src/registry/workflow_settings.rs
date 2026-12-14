@@ -178,6 +178,7 @@ pub fn entries() -> Vec<Setting> {
         s(Launcher, GENERAL, "/launcher/look/dim", tk("Dim the screen"), tk("Darken everything behind the launcher (a bar it hangs from stays bright)"), slider(0.0, 0.7, 0.05, "")),
         s(Launcher, GENERAL, "/launcher/look/ignore_mouse", tk("Keyboard only"), tk("Hovering never moves the selection"), Toggle),
         s(Launcher, GENERAL, "/launcher/look/remember_query", tk("Remember the last search"), tk("Reopen with what you typed last (selected, so typing replaces it)"), Toggle),
+        s(Launcher, GENERAL, "/launcher/look/type_in_overview", tk("Type in the overview"), tk("Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview"), Toggle),
         s(Launcher, RESULTS, "/launcher/look/app_actions", tk("App actions"), tk("List desktop actions such as New Private Window"), Toggle),
         s(Launcher, RESULTS, "/launcher/look/origin_badges", tk("Packaging badges"), tk("Mark Flatpak, Snap, AppImage and your own apps"), Toggle),
         // Launcher: starting apps.

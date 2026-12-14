@@ -107,6 +107,12 @@
   It learns what you open (frecency, kept on this computer, with up to 1,024
   recent ranking entries), shows pinned
   and recent apps first, and lists desktop actions (*New Private Window*).
+  **Type in the overview** (Studio → Launcher, off by default): on Niri and
+  Umbriel, typing while the compositor's own overview is open opens the
+  launcher with what you typed. The arrow keys still move through the
+  overview, Esc and Enter close it, and your compositor shortcuts keep
+  working. Leaving the overview closes that launcher, and starting an app
+  from it (or closing it) leaves the overview too.
   **Put it anywhere:** float it in the middle of the screen or attach it to
   the top or bottom edge at the left, middle or right. On the bar's edge it
   grows out of the bar like a panel (flares on the edge frame, a floating

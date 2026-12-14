@@ -38,7 +38,8 @@ The rest of what's built in.
   space back when it closes, or **Pinned** open with its space reserved.
 - **Clipboard history** with pins that survive clears, size and image
   limits, per-app exclusions (password managers), clear on lock / after N
-  hours, and keep-copies-from-closed-apps.
+  hours, and keep-copies-from-closed-apps. Start typing anywhere in the
+  panel to search it; Down or Tab moves from the search field to the list.
   - **Sorted by kind as you copy.** Each copy is recognised once, off the
     UI thread, and the kind is saved with it: plain text, links (shown by
     their site), Markdown (rendered), code with a best-guess language
@@ -302,7 +303,8 @@ The rest of what's built in.
   panels with submenus, check and radio items. Left-click activates,
   middle-click is the secondary action, the wheel scrolls.
 - **Brightness**: a slider in the sidebar's quick settings (also available as
-  a sun-and-percentage chip if you add *Quick settings* to your bar items).
+  a sun-and-percentage chip if you add *Quick settings* to your bar items;
+  scroll over the chip to change the brightness).
   The laptop brightness keys work out of the box (`mandara msg brightness up|down`
   through logind, no root needed; a key your compositor config already
   binds is left alone). External monitors follow over DDC/CI. With software

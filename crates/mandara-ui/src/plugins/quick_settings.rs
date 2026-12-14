@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Bounds, Global, IntoElement, ParentElement, Styled, canvas, div, point, prelude::FluentBuilder as _, px};
+use gpui::{App, Bounds, Global, InteractiveElement as _, IntoElement, ParentElement, ScrollDelta, ScrollEvent, Styled, canvas, div, point, prelude::FluentBuilder as _, px};
 use mandara_core::ToGpui as _;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginInstance, PluginManifest, PluginRegistry};
 use mandara_services::{BluetoothCommand, NetworkCommand};
@@ -27,6 +27,11 @@ const BRIGHTNESS_SLIDER: &str = "qs-brightness";
 /// Gap between the brightness label line and its slider.
 const BRIGHTNESS_ROW_GAP_PX: f32 = 6.0;
 const PERCENT: f32 = 100.0;
+/// Scrolling on the bar chip moves the brightness by this much a notch,
+/// like the brightness keys' default step.
+const CHIP_SCROLL_STEP: f32 = 0.05;
+/// Scroll smaller than this (a touchpad's settle) changes nothing.
+const CHIP_SCROLL_DEAD_ZONE: f32 = 0.01;
 /// Ink of the band over the software part of the brightness track: visible
 /// against both the fill and the rest of the track without hiding either.
 const SOFTWARE_BAND_ALPHA: f32 = 0.14;
@@ -304,8 +309,14 @@ fn brightness_chip_text(level: f32) -> String {
     format!("{}%", (level * PERCENT).round())
 }
 
-/// A small bar chip so brightness is reachable without opening the sidebar.
-/// The sun turns accent-coloured while part of the dimming is software-based.
+/// The brightness after scrolling `notches` (up is brighter) from `level`.
+fn scrolled_brightness(level: f32, notches: f32) -> Option<f32> {
+    (notches.abs() > CHIP_SCROLL_DEAD_ZONE).then(|| (level + notches.signum() * CHIP_SCROLL_STEP).clamp(0.0, 1.0))
+}
+
+/// A small bar chip so brightness is reachable without opening the sidebar:
+/// scroll on it to change the brightness. The sun turns accent-coloured
+/// while part of the dimming is software-based.
 fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
     let level = crate::osd::brightness_level(cx).unwrap_or(0.0);
     let soft = crate::soft_brightness::software(cx);
@@ -316,6 +327,15 @@ fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
         .gap(px(BAR_GAP_PX))
         .child(crate::icons::icon("sun", BAR_ICON_PX, ink))
         .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface.hsla()).child(brightness_chip_text(level)))
+        .on_scroll(|e: &ScrollEvent, _, cx| {
+            let notches = match e.delta {
+                ScrollDelta::Lines(l) => l.y,
+                ScrollDelta::Pixels(p) => f32::from(p.y) / super::audio::SCROLL_PX_PER_LINE,
+            };
+            if let Some(level) = crate::osd::brightness_level(cx).and_then(|level| scrolled_brightness(level, notches)) {
+                crate::osd::set_brightness(level, cx);
+            }
+        })
         .into_any_element()
 }
 
@@ -356,6 +376,16 @@ mod tests {
         assert_eq!(brightness_chip_text(0.5), "50%");
         assert_eq!(brightness_chip_text(0.0), "0%");
         assert_eq!(brightness_chip_text(1.0), "100%");
+    }
+
+    #[test]
+    fn scrolling_the_chip_steps_the_brightness() {
+        let percent = |level: f32, notches: f32| scrolled_brightness(level, notches).map(|v| (v * PERCENT).round());
+        assert_eq!(percent(0.5, 1.0), Some(55.0));
+        assert_eq!(percent(0.5, -3.0), Some(45.0), "one step per scroll event, whatever its size");
+        assert_eq!(percent(0.98, 1.0), Some(100.0));
+        assert_eq!(percent(0.02, -1.0), Some(0.0));
+        assert_eq!(scrolled_brightness(0.5, 0.005), None, "a touchpad's settle changes nothing");
     }
 
     /// The chip tracks the displayed value, not a delayed hardware echo.

@@ -559,6 +559,7 @@ fn run_shell() -> Result<()> {
         mandara_ui::hub::init_hub(cx);
         cx.set_global(mandara_ui::overlays::Outputs(outputs.clone()));
         mandara_ui::overlays::init_overlays(cx);
+        mandara_ui::overview_typing::init(cx);
         mandara_ui::lock::init(cx);
         mandara_ui::powerctl::init(cx);
         // Interface style, calendar reminders, shared location, slideshow,

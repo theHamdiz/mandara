@@ -26,8 +26,9 @@ changes finish one at a time, even if settings are closed and reopened.
 
 Choose source and target languages from your provider’s current list.
 **Detect automatically** leaves the source to the provider. Type or explicitly
-paste text, then press **Translate**. Typing never submits text, and
-copying a result needs an explicit click. Text and results stay in memory.
+paste text, then press **Translate** or Enter (Shift+Enter starts a new
+line). The text box is focused when the panel opens. Nothing else submits
+text, and copying a result needs an explicit click. Text and results stay in memory.
 A translation can contain up to 5,000 characters. Your selected provider
 receives the submitted text; its account limits and privacy policy apply.
 

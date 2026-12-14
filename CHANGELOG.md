@@ -6,9 +6,27 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Alt+Tab switches faster and back again reliably, running apps can be arranged in the dock, and apps such as Telegram can be pinned again.
+Alt+Tab switches faster and back again reliably, running apps can be arranged in the dock, apps such as Telegram can be pinned again, and typing in the Niri or Umbriel overview can open the launcher.
+
+### New
+
+- **Type in the overview.** Turn on Studio → Launcher → Type in the
+  overview, and typing while Niri's or Umbriel's own overview is open
+  opens the launcher with what you typed. The arrow keys still move
+  through the overview, Esc and Enter close it, and your compositor
+  shortcuts keep working. Leaving the overview closes that launcher, and
+  starting an app from it leaves the overview too. Thanks to @ike-fyi for
+  the request (#288).
 
 ### Improved
+
+- **Smoother everyday panels.** The Translator's text box is focused when
+  its panel opens, Enter translates and Shift+Enter starts a new line.
+  Typing anywhere in the clipboard panel searches it, and Down moves from
+  the search field to the list. Scrolling over the brightness chip in the
+  bar changes the brightness. The clock widget's own settings now include
+  whether the bar shows the date, and its time and date formats. Thanks
+  to @linuxmobile for the suggestions (#260).
 
 - **Drag running apps into your own order in the dock.** Apps that are
   running but not pinned can now be dragged among themselves, and the

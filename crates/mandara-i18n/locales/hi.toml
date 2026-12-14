@@ -3525,6 +3525,8 @@
 "Rename apps or give them your own icon" = "ऐप्स का नाम बदलें या उन्हें अपना आइकन दें"
 "Renamed to {name}" = "नाम बदलकर {name} किया गया"
 "Reopen with what you typed last (selected, so typing replaces it)" = "पिछली बार टाइप किए गए के साथ फिर से खोलें (चयनित, ताकि टाइप करने पर बदल जाए)"
+"Type in the overview" = "ओवरव्यू में टाइप करें"
+"Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "कंपोज़िटर का ओवरव्यू खुला होने पर (Niri, Umbriel) टाइप करने से आपके लिखे के साथ लॉन्चर खुलता है; तीर कुंजियाँ अब भी ओवरव्यू में घूमती हैं"
 "Repeat delay" = "दोहराव में देरी"
 "Repeat rate" = "दोहराव दर"
 "Replace my settings?" = "मेरी सेटिंग्स बदलें?"
@@ -8690,7 +8692,7 @@
 
 "Text is sent only when you press Translate" = "पाठ केवल अनुवाद करें दबाने पर भेजा जाता है"
 
-"Text is sent only when you press Translate." = "पाठ केवल अनुवाद करें दबाने पर भेजा जाता है।"
+"Text is sent only when you press Translate or Enter. Shift+Enter starts a new line." = "टेक्स्ट केवल तभी भेजा जाता है जब आप अनुवाद या Enter दबाते हैं। Shift+Enter नई पंक्ति शुरू करता है।"
 
 "Text to send" = "भेजने के लिए पाठ"
 

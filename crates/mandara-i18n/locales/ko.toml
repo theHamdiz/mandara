@@ -4246,6 +4246,8 @@
 "Render the desktop canvas (wallpaper, clock, subject) to a PNG" = "데스크톱 캔버스(배경화면, 시계, 피사체)를 PNG로 렌더링"
 "Rendering at full size…" = "원본 크기로 렌더링하는 중…"
 "Reopen with what you typed last (selected, so typing replaces it)" = "마지막으로 입력한 내용으로 다시 열기(선택된 상태라 입력하면 바뀜)"
+"Type in the overview" = "개요에서 입력"
+"Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "컴포지터의 개요가 열려 있을 때 입력하면 (Niri, Umbriel) 입력한 내용으로 런처가 열립니다. 화살표 키는 계속 개요 안에서 이동합니다"
 "Repair" = "복구"
 "Repair all" = "모두 복구"
 "Repeat delay" = "반복 지연"
@@ -8443,7 +8445,7 @@
 
 "Text is sent only when you press Translate" = "번역을 눌러야만 텍스트가 전송됩니다"
 
-"Text is sent only when you press Translate." = "번역을 눌러야만 텍스트가 전송됩니다."
+"Text is sent only when you press Translate or Enter. Shift+Enter starts a new line." = "번역 또는 Enter를 누를 때만 텍스트가 전송됩니다. Shift+Enter를 누르면 줄이 바뀝니다."
 
 "Text to send" = "보낼 텍스트"
 

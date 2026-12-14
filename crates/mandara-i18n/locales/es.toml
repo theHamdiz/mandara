@@ -3469,6 +3469,8 @@
 "Rename apps or give them your own icon" = "Renombrar apps o darles tu propio icono"
 "Renamed to {name}" = "Renombrado a {name}"
 "Reopen with what you typed last (selected, so typing replaces it)" = "Reabrir con lo último que escribiste (seleccionado, así que al escribir se sustituye)"
+"Type in the overview" = "Escribir en la vista general"
+"Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "Escribir con la vista general del compositor abierta (Niri, Umbriel) abre el lanzador con lo que escribiste; las flechas siguen moviéndose por la vista general"
 "Repeat delay" = "Retardo de repetición"
 "Repeat rate" = "Velocidad de repetición"
 "Replace my settings?" = "¿Sustituir mis ajustes?"
@@ -8684,7 +8686,7 @@
 
 "Text is sent only when you press Translate" = "El texto solo se envía al pulsar Traducir"
 
-"Text is sent only when you press Translate." = "El texto solo se envía al pulsar Traducir."
+"Text is sent only when you press Translate or Enter. Shift+Enter starts a new line." = "El texto solo se envía al pulsar Traducir o Intro. Mayús+Intro empieza una línea nueva."
 
 "Text to send" = "Texto para enviar"
 

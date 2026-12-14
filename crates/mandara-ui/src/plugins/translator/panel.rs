@@ -1,6 +1,6 @@
 //! The translation editor and searchable provider language picker.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -37,6 +37,8 @@ struct Model {
     target: String,
     picker: Option<Side>,
     query: String,
+    /// Enter was pressed in the editor: translate on the next frame.
+    submit: bool,
     catalog: Rc<RefCell<Data<Preferences, Vec<Language>>>>,
     output: Rc<RefCell<Data<Work, Translation>>>,
 }
@@ -45,20 +47,27 @@ pub(super) struct State {
     model: Rc<RefCell<Model>>,
     input: Entity<TextField>,
     search: Entity<TextField>,
+    /// The panel is open: the editor took the keyboard once on opening.
+    shown: Cell<bool>,
 }
 
 impl State {
     /// Keep editor input and language search independent of network requests.
     pub fn new(cx: &mut App) -> Self {
-        let model = Rc::new(RefCell::new(Model { preferences: None, source: None, target: super::DEFAULT_TARGET.into(), picker: None, query: String::new(), catalog: Rc::default(), output: Rc::default() }));
+        let model = Rc::new(RefCell::new(Model { preferences: None, source: None, target: super::DEFAULT_TARGET.into(), picker: None, query: String::new(), submit: false, catalog: Rc::default(), output: Rc::default() }));
         let change = model.clone();
-        let input = cx.new(|cx| TextField::new(String::new(), t("Text to translate"), true, Rc::new(move |_, _, cx| notify(&change, cx)), cx).multiline());
+        let submit = model.clone();
+        // Enter translates, Shift+Enter starts a new line.
+        let input = cx.new(|cx| TextField::new(String::new(), t("Text to translate"), true, Rc::new(move |_, _, cx| notify(&change, cx)), cx).multiline().submits_on_enter(Rc::new(move |_, cx| {
+            submit.borrow_mut().submit = true;
+            notify(&submit, cx);
+        })));
         let change = model.clone();
         let search = cx.new(|cx| TextField::new(String::new(), t("Search languages"), true, Rc::new(move |value, _, cx| {
             change.borrow_mut().query = value;
             notify(&change, cx);
         }), cx));
-        Self { model, input, search }
+        Self { model, input, search, shown: Cell::new(false) }
     }
 }
 
@@ -129,8 +138,32 @@ fn counter(text: &str) -> String {
     tf("{counter}", &[("counter", &format!("{} / {}", text.chars().count(), service::MAX_TEXT_CHARS))])
 }
 
+/// Sends `request` to the provider (the Translate button and Enter).
+fn translate(output: &Rc<RefCell<Data<Work, Translation>>>, request: Work, cx: &mut App) {
+    integration::load(output, request.clone(), true, Duration::ZERO, move |_| super::translate(&request.preferences, &request.text, request.source.as_deref(), &request.target), cx);
+}
+
+/// Copies through the clipboard service, which owns the selection itself:
+/// a copy from a panel that is closing must not depend on its keyboard
+/// focus. Falls back to the surface's own clipboard.
+fn copy(text: &str, cx: &mut App) {
+    if let Err(error) = mandara_services::clipboard::serve(text.as_bytes().to_vec(), None) {
+        tracing::debug!("translator copy through the clipboard service failed: {error}");
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
+    }
+}
+
 /// Preserve typed input while service work runs and submit only from explicit controls.
 pub(super) fn render(state: &State, context: &PanelCx, p: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
+    // Opening the panel puts the keyboard in the editor, so typing goes
+    // straight into the text to translate.
+    if context.progress() > 0.0 {
+        if !state.shown.replace(true) && state.model.borrow().picker.is_none() {
+            state.input.update(cx, |field, cx| field.focus(window, cx));
+        }
+    } else {
+        state.shown.set(false);
+    }
     let preferences = settings(&crate::state::config(cx).read(cx).snapshot());
     let (catalog, output) = {
         let mut model = state.model.borrow_mut();
@@ -148,6 +181,10 @@ pub(super) fn render(state: &State, context: &PanelCx, p: &MandaraPalette, windo
     let model = state.model.borrow();
     let work = Work { preferences: preferences.clone(), text: state.input.read(cx).value.clone(), source: model.source.clone(), target: model.target.clone() };
     output.borrow_mut().select(work.clone());
+    let submit = std::mem::take(&mut state.model.borrow_mut().submit);
+    if submit && !work.text.trim().is_empty() && !output.borrow().busy() {
+        translate(&output, work.clone(), cx);
+    }
     let accent = readable(p.primary, p);
     let setup = pill_button("translator-settings", Some("sliders"), t("Settings"), accent, p, |_, cx| crate::state::open_studio_at(Some("plugins/translator/settings".into()), cx)).focusable().tab_index(0).into_any_element();
     let mut column = div().size_full().p(px(tokens::LG)).row().flex_col().gap(px(tokens::SM))
@@ -176,10 +213,7 @@ pub(super) fn render(state: &State, context: &PanelCx, p: &MandaraPalette, windo
         if let Some(value) = cx.read_from_clipboard().and_then(|item| item.text()) { input.update(cx, |field, cx| { field.set(&value); cx.notify(); }); }
     }).focusable().tab_index(0);
     let send = output.clone(); let request = work.clone();
-    let translate = pill_button("translation-submit", Some("translate"), if output.borrow().busy() { t("Translating…") } else { t("Translate") }, accent, p, move |_, cx| {
-        let request = request.clone();
-        integration::load(&send, request.clone(), true, Duration::ZERO, move |_| super::translate(&request.preferences, &request.text, request.source.as_deref(), &request.target), cx);
-    }).focusable().tab_index(0);
+    let translate = pill_button("translation-submit", Some("translate"), if output.borrow().busy() { t("Translating…") } else { t("Translate") }, accent, p, move |_, cx| translate(&send, request.clone(), cx)).focusable().tab_index(0);
     column = column.child(div().row().items_center().justify_between().child(paste).child(div().text_size(px(text::LABEL)).child(counter(&work.text))).child(translate));
     let result = output.borrow();
     if let Some(error) = &result.error { column = column.child(div().text_size(px(text::BODY_S)).text_color(readable(p.warning_amber, p).hsla()).child(crate::bidi::paragraph(error.clone()))); }
@@ -187,9 +221,9 @@ pub(super) fn render(state: &State, context: &PanelCx, p: &MandaraPalette, windo
     if let Some(value) = &result.value {
         let text = value.text.clone();
         translated = translated.child(crate::bidi::paragraph(text.clone()));
-        column = column.child(translated).child(pill_button("translation-copy", Some("copy"), t("Copy translation"), accent, p, move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))).focusable().tab_index(0));
+        column = column.child(translated).child(pill_button("translation-copy", Some("copy"), t("Copy translation"), accent, p, move |_, cx| copy(&text, cx)).focusable().tab_index(0));
     } else { column = column.child(translated.child(t("Your translation appears here"))); }
-    column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Text is sent only when you press Translate.")))).into_any_element()
+    column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Text is sent only when you press Translate or Enter. Shift+Enter starts a new line.")))).into_any_element()
 }
 
 #[cfg(test)]
@@ -213,7 +247,7 @@ mod tests {
         ];
         assert_eq!(targets(&languages, Some("EN")).map(|language| language.code.as_str()).collect::<Vec<_>>(), ["ar"]);
         assert_eq!(targets(&languages, None).count(), 2);
-        let mut model = Model { preferences: None, source: Some("en".into()), target: "EN".into(), picker: None, query: String::new(), catalog: Rc::default(), output: Rc::default() };
+        let mut model = Model { preferences: None, source: Some("en".into()), target: "EN".into(), picker: None, query: String::new(), submit: false, catalog: Rc::default(), output: Rc::default() };
         normalize(&mut model, &languages);
         assert_eq!(model.target, "ar");
         model.source = Some("missing".into());

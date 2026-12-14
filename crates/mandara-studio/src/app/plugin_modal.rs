@@ -208,7 +208,14 @@ const OWNED_SETTINGS: &[(&str, &[&str])] = &[
         &[
             "/general/clock_24h",
             "/general/week_start",
+            "/datetime/leading_zero_12h",
             "/bar/show_seconds",
+            // What the bar widget shows: its own settings page must offer
+            // turning the date off (#260).
+            "/datetime/bar_show_date",
+            "/datetime/bar_time_format",
+            "/datetime/bar_date_format",
+            "/datetime/time_locale",
             "/datetime/week_numbers",
             "/datetime/weekend",
             "/datetime/hijri_dates",
