@@ -2739,6 +2739,7 @@
 "Clear at startup" = "起動時に消去"
 "Clear when locking" = "ロック時に消去"
 "Clears today's screen time" = "今日の画面使用時間を消去します"
+"Click windows to select or deselect · {enter}" = "ウィンドウをクリックして選択または選択解除 · {enter}"
 "Click" = "クリック"
 "Click again to delete this VPN" = "もう一度クリックするとこの VPN を削除します"
 "Click opens the app" = "クリックでアプリを開く"

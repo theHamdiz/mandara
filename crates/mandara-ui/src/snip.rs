@@ -13,6 +13,7 @@
 mod dock;
 mod flow;
 mod grab;
+mod picks;
 mod session;
 
 pub(crate) use session::{Job, begin};
@@ -190,6 +191,7 @@ pub struct SnipView {
     frozen: Arc<RenderImage>,
     /// Window rects in this output's logical coordinates.
     windows: Vec<(String, Rect)>,
+    picks: picks::Picks,
     mode: SnipMode,
     /// The region drag in progress: a new selection, a handle or a move.
     drag: Option<grab::Drag>,
@@ -284,6 +286,7 @@ impl SnipView {
             drag: None,
             touch: false,
             selection,
+            picks: picks::Picks::default(),
             pointer: (0.0, 0.0),
             tool: Tool::Select,
             ink: INKS[0],
@@ -306,6 +309,20 @@ impl SnipView {
         self.windows.iter().find(|(_, r)| r.contains(p)).map(|(_, r)| *r)
     }
 
+    fn set_mode(&mut self, mode: SnipMode, cx: &mut Context<Self>) {
+        if self.mode == mode {
+            return;
+        }
+        self.picks = if mode == SnipMode::Window && !self.record {
+            picks::Picks::from_selection(self.selection, &self.windows)
+        } else {
+            picks::Picks::default()
+        };
+        self.selection = None;
+        self.mode = mode;
+        cx.notify();
+    }
+
     fn full(&self) -> Rect {
         Rect { x: 0.0, y: 0.0, w: self.capture.logical.2 as f32, h: self.capture.logical.3 as f32 }
     }
@@ -314,7 +331,8 @@ impl SnipView {
     fn candidate(&self) -> Option<Rect> {
         match self.mode {
             SnipMode::Region => self.selection.filter(|r| r.w >= 2.0 && r.h >= 2.0),
-            SnipMode::Window => self.selection.or_else(|| self.window_at(self.pointer)),
+            SnipMode::Window if self.record => self.selection.or_else(|| self.window_at(self.pointer)),
+            SnipMode::Window => self.picks.candidate(|| self.window_at(self.pointer)),
             SnipMode::Screen => Some(self.full()),
         }
     }
@@ -341,8 +359,12 @@ impl SnipView {
                 let reach = if touch { grab::GRIP_TOUCH_PX } else { grab::GRIP_MOUSE_PX };
                 self.drag = Some(grab::Drag::begin(self.selection, p, reach));
             }
-            // First click picks a window (then choose an action);
-            // clicking the picked window again captures it.
+            // Recording still needs a single rectangular target.
+            SnipMode::Window if !self.record => {
+                if let Some(r) = self.window_at(p) {
+                    self.picks.toggle(r);
+                }
+            }
             SnipMode::Window => {
                 if let Some(r) = self.window_at(p) {
                     if self.selection == Some(r) {
@@ -418,6 +440,10 @@ impl SnipView {
         cursor_for(grip, self.drag.is_some())
     }
 
+    fn capture_gaps(&self) -> Vec<Rect> {
+        if self.mode == SnipMode::Window { self.picks.gaps.clone() } else { Vec::new() }
+    }
+
     fn confirm(&mut self, cx: &mut Context<Self>) {
         self.act(Action::Capture, cx);
     }
@@ -483,9 +509,11 @@ impl SnipView {
         };
         // Encode / save / copy off the UI thread; close the overlay at once.
         let shutter = crate::alerts::deferred_sound(mandara_services::sounds::SoundEvent::Screenshot, cx);
+        let gaps = self.capture_gaps();
         let task = cx.background_executor().spawn(async move {
             mandara_plugins::guard("screenshot encode", || {
                 let mut image = crate::capture_pixels::crop(&capture, frozen.as_bytes(0).unwrap_or_default(), (r.x, r.y, r.w, r.h));
+                picks::mask(&mut image, r, scale, &gaps);
                 annotate(&mut image, &shapes);
                 let delivered = deliver_with(&image, &shot, save, copy).map(|res| describe(&res));
                 if delivered.is_ok() {
@@ -527,6 +555,7 @@ impl SnipView {
     /// OCR of the selection (without annotations) into the clipboard.
     /// Missing models are downloaded first, with progress on the button.
     fn read_text(&mut self, r: Rect, cx: &mut Context<Self>) {
+        let gaps = self.capture_gaps();
         let capture = self.capture.clone();
         let frozen = self.frozen.clone();
         let script = mandara_services::ocr::Script::parse(&crate::state::config(cx).read(cx).snapshot().plugins.setting(crate::plugins::screenshot::ID, "ocr_language", String::from("auto")));
@@ -539,7 +568,8 @@ impl SnipView {
                     model.download(&move |done, total| f.store((done * 1000 / total.max(1)) as u32, Ordering::Relaxed))?;
                 }
                 fetching.store(u32::MAX, Ordering::Relaxed);
-                let image = crate::capture_pixels::crop(&capture, frozen.as_bytes(0).unwrap_or_default(), (r.x, r.y, r.w, r.h));
+                let mut image = crate::capture_pixels::crop(&capture, frozen.as_bytes(0).unwrap_or_default(), (r.x, r.y, r.w, r.h));
+                picks::mask(&mut image, r, capture.scale(), &gaps);
                 let text = mandara_services::ocr::recognize(&image, script)?;
                 mandara_services::clipboard::serve(text.clone().into_bytes(), None)?;
                 Ok(text)
@@ -754,7 +784,8 @@ impl Render for SnipView {
         let candidate = self.candidate();
 
         // Dim everything outside the candidate rect with four bands.
-        let bands = match candidate {
+        let picking = self.mode == SnipMode::Window && !self.record;
+        let mut bands = match candidate {
             Some(r) => vec![
                 (0.0, 0.0, sw, r.y),
                 (0.0, r.y + r.h, sw, sh - r.y - r.h),
@@ -763,6 +794,9 @@ impl Render for SnipView {
             ],
             None => vec![(0.0, 0.0, sw, sh)],
         };
+        if picking {
+            bands.extend(self.picks.gaps.iter().map(|r| (r.x, r.y, r.w, r.h)));
+        }
         let mut root = div()
             .id("snip")
             .size_full()
@@ -786,9 +820,9 @@ impl Render for SnipView {
                     this.shapes.pop();
                     cx.notify();
                 }
-                "r" => this.mode = SnipMode::Region,
-                "w" => this.mode = SnipMode::Window,
-                "s" => this.mode = SnipMode::Screen,
+                "r" => this.set_mode(SnipMode::Region, cx),
+                "w" => this.set_mode(SnipMode::Window, cx),
+                "s" => this.set_mode(SnipMode::Screen, cx),
                 "v" => this.tool = Tool::Select,
                 "a" => this.tool = Tool::Draw(AnnotationKind::Arrow),
                 "b" => this.tool = Tool::Draw(AnnotationKind::Rect),
@@ -805,7 +839,10 @@ impl Render for SnipView {
                 root = root.child(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).bg(dim));
             }
         }
-        if let Some(r) = candidate {
+        // After clearing the last pick, show only the hover outline, not a capture target.
+        let preview = if picking && candidate.is_none() { self.window_at(self.pointer) } else { candidate };
+        let outlines = if picking && !self.picks.windows.is_empty() { self.picks.windows.as_slice() } else { preview.as_slice() };
+        for &r in outlines {
             let accent = palette.primary;
             // Selection outline (outside the rect so it never eats pixels).
             root = root.child(
@@ -841,12 +878,12 @@ impl Render for SnipView {
                     );
                 }
             }
-            // Size label.
-            let show_size = self.shot.show_size;
-            let scale = self.capture.scale();
-            let label = format!("{} × {}", (r.w * scale).round() as u32, (r.h * scale).round() as u32);
+        }
+        if let Some(r) = candidate.filter(|_| self.shot.show_size) {
+            let (_, _, width, height) = crate::capture_pixels::crop_bounds(&self.capture, (r.x, r.y, r.w, r.h));
+            let label = format!("{width} × {height}");
             let ly = if r.y > BADGE_ROOM_PX + BADGE_GAP_PX / 2.0 { r.y - BADGE_H_PX - BADGE_GAP_PX } else { r.y + r.h + BADGE_GAP_PX };
-            root = root.when(show_size, |root| root.child(
+            root = root.child(
                 div()
                     .absolute()
                     .left(px(r.x))
@@ -860,7 +897,7 @@ impl Render for SnipView {
                     .font_features(tabular_nums())
                     .text_size(px(text::BODY_S))
                     .child(label),
-            ));
+            );
         }
 
         // Annotations (and the one being drawn), painted live.
@@ -922,9 +959,7 @@ impl Render for SnipView {
         let corner = move |v: f32| px(crate::style::radius(v) * ts);
         let mode_btn = |id: &'static str, m: SnipMode, cx: &mut Context<Self>| {
             dock::mode_chip(id, m, self.mode == m, &palette, ts).keep_inside().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.mode = m;
-                this.selection = None;
-                cx.notify();
+                this.set_mode(m, cx);
             }))
         };
         let can_confirm = candidate.is_some() && (self.record || self.copy || self.save);
@@ -1118,6 +1153,7 @@ impl Render for SnipView {
             (_, SnipMode::Region) if self.record => t("Drag to choose the area to record · Enter to start · Esc to cancel").into(),
             (_, SnipMode::Region) if self.tool != Tool::Select && candidate.is_some() => tf("Drag inside the selection to annotate · Ctrl+Z undo · {enter}", &[("enter", &enter)]).into(),
             (_, SnipMode::Region) => tf("Drag to select · A arrow · B box · C circle · Ctrl+C copy · Ctrl+S save · Ctrl+T text · {enter}", &[("enter", &enter)]).into(),
+            (_, SnipMode::Window) if !self.record => tf("Click windows to select or deselect · {enter}", &[("enter", &enter)]).into(),
             (_, SnipMode::Window) => tf("Click a window to pick it, again to capture · {enter}", &[("enter", &enter)]).into(),
             (_, SnipMode::Screen) => tf("Click anywhere to capture the whole screen · Ctrl+C copy · {enter}", &[("enter", &enter)]).into(),
         };

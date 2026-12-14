@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The snipping tool now lets you choose which windows to include before
+taking a screenshot.
+
+### Improved
+
+- **Pick multiple windows in one screenshot.** Click each window to select
+  it or click again to deselect it. Press Enter when ready. Gaps between
+  selected windows are transparent in the PNG.
+
 ## 0.49.3 — 2026-12-13
 
 GPUI Universe cards now share one height, and the page starts by showing the projects that have a picture.
