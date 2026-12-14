@@ -607,6 +607,43 @@ mod tests {
         assert_eq!(m.pointer_moved(0.55, true, t0), Some(0.55));
     }
 
+    /// The bar chip's brightness nudges on DDC/CI monitors (with or without
+    /// a backlight): each step is a press and release, and its write ends
+    /// only when the monitors answer. A display queue that holds 8 jobs
+    /// and rejects the rest never fills, and the last step lands.
+    #[test]
+    fn nudges_never_fill_the_display_queue() {
+        const QUEUE: usize = 8;
+        let t0 = Instant::now();
+        let mut m = LiveValue::default();
+        let (mut queued, mut rejected, mut landed) = (Vec::new(), 0, None);
+        let mut submit = |v: f32, queued: &mut Vec<f32>| if queued.len() < QUEUE { queued.push(v) } else { rejected += 1 };
+        // 40 notches far faster than the monitors answer.
+        for i in 1..=40 {
+            let step = 0.5 + i as f32 * 0.0125;
+            if let Some(v) = m.press(step, t0) {
+                submit(v, &mut queued);
+            }
+            m.release(t0);
+            // A monitor answers the oldest job every tenth notch.
+            if i % 10 == 0 && !queued.is_empty() {
+                landed = Some(queued.remove(0));
+                if let Some(v) = m.write_done(t0) {
+                    submit(v, &mut queued);
+                }
+            }
+            assert!(queued.len() <= 1, "one write in flight");
+        }
+        while !queued.is_empty() {
+            landed = Some(queued.remove(0));
+            if let Some(v) = m.write_done(t0) {
+                submit(v, &mut queued);
+            }
+        }
+        assert_eq!(rejected, 0, "the queue never rejected a step");
+        assert!((landed.unwrap() - 1.0).abs() < EPS, "the last notch lands");
+    }
+
     /// A Studio setting slider ([`next_frame`]): each write completes when
     /// the window draws its next frame. A 1000 Hz mouse sends ~16 pointer
     /// events a 60 Hz frame; each used to copy, compare, serialise and
