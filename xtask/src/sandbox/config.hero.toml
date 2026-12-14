@@ -1,12 +1,14 @@
 # `cargo xtask sandbox up --config hero --size 2880x1620 --scale 1.5`: the
 # README hero shot — a greeting clock, a taped to-do list on torn paper,
 # two sticky notes, the month and the agenda, over violet mountain ridges
-# at moonrise (dark) and lilac ridges at dawn (light). Everything else keeps the shell's defaults.
+# at sunset (dark) and lilac ridges at dawn (light). Everything else keeps the shell's defaults.
 #
 # The shot needs its two wallpapers once (the generator is on in this
 # config):
 #   sandbox msg wallgen generate landscape --palette montaza-twilight --seed 0x41 --size 2880x1620 --format png --no-apply
 #   sandbox msg wallgen generate landscape --palette montaza-twilight --seed 0x51 --size 2880x1620 --format png --no-apply --light
+#   sandbox shell restart   (a running view keeps a failed load and never
+#                            retries it, so restart once both files exist)
 # and some demo content:
 #   sandbox msg todo add "Water the basil"   (then four more; `todo done 1`)
 #   sandbox msg notes add "Weekend plans⏎…"  and  notes add "Ideas⏎…"
