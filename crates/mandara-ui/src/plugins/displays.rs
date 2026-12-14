@@ -211,13 +211,7 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
         }
         return None;
     }
-    cx.default_global::<DdcLevel>().0 = Some(level);
-    let request = {
-        let requests = cx.default_global::<DdcRequest>();
-        requests.latest += 1;
-        requests.open += 1;
-        requests.latest
-    };
+    let request = begin_ddc_write(level, cx);
     // Keep any earlier confirmed capability while the write is in flight: a
     // brief `false` here would treat a known DDC monitor as software-only and
     // flash the overlay for the duration of the job.
@@ -249,15 +243,7 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
         })
         .await;
         cx.update(|cx| {
-            if result.is_ok() {
-                cx.default_global::<DdcConfirmed>().0 = Some(level);
-            }
-            let confirmed = cx.default_global::<DdcConfirmed>().0;
-            let requests = cx.default_global::<DdcRequest>();
-            requests.open = requests.open.saturating_sub(1);
-            let end = WriteEnd { latest: requests.latest == request, settled: requests.open == 0, ok: result.is_ok() };
-            let known = &mut cx.default_global::<DdcLevel>().0;
-            *known = level_after_write(*known, level, confirmed, end);
+            end_ddc_write(request, level, result.is_ok(), cx);
             cx.default_global::<DdcCapable>().0 = result.as_ref().is_ok_and(|(_, capable, _)| *capable);
             // soft_brightness::alpha reads DdcCapable; force a redraw so an
             // overlay that was software-only clears once hardware confirms.
@@ -275,6 +261,29 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
     })
     .detach();
     Some(Output::Pending(rx))
+}
+
+/// Starts a write of `level` to every DDC monitor: the brightness keys
+/// continue from it. Returns its request number for [`end_ddc_write`].
+fn begin_ddc_write(level: f32, cx: &mut App) -> u64 {
+    cx.default_global::<DdcLevel>().0 = Some(level);
+    let requests = cx.default_global::<DdcRequest>();
+    requests.latest += 1;
+    requests.open += 1;
+    requests.latest
+}
+
+/// Settles the readout once the write `request` of `level` has ended.
+fn end_ddc_write(request: u64, level: f32, ok: bool, cx: &mut App) {
+    if ok {
+        cx.default_global::<DdcConfirmed>().0 = Some(level);
+    }
+    let confirmed = cx.default_global::<DdcConfirmed>().0;
+    let requests = cx.default_global::<DdcRequest>();
+    requests.open = requests.open.saturating_sub(1);
+    let end = WriteEnd { latest: requests.latest == request, settled: requests.open == 0, ok };
+    let known = &mut cx.default_global::<DdcLevel>().0;
+    *known = level_after_write(*known, level, confirmed, end);
 }
 
 /// How a DDC write ended.
@@ -645,11 +654,13 @@ pub fn register(r: &mut PluginRegistry) {
                 return Err(t("External monitor brightness is off (Studio → Displays)").into());
             }
             let min = cfg.displays.brightness.floor_percent();
-            // `all` moves the level the brightness keys continue from.
-            if target == "all" && percent.is_finite() {
-                cx.default_global::<DdcLevel>().0 = Some((ddc::floored_percent(percent, min) as f32) / PERCENT);
-            }
-            Ok(pending(move || {
+            // `all` moves the level the brightness keys continue from, as a
+            // write the readout follows like the keys' own.
+            let all = (target == "all" && percent.is_finite()).then(|| {
+                let level = (ddc::floored_percent(percent, min) as f32) / PERCENT;
+                (begin_ddc_write(level, cx), level)
+            });
+            let write = move || {
                 if let ddc::Access::NoPermission { group } = ddc::access() {
                     return Err(tf("No access to /dev/i2c-*: add yourself to the {group} group and log in again", &[("group", &group.unwrap_or_else(|| "i2c".into()))]));
                 }
@@ -659,7 +670,18 @@ pub fn register(r: &mut PluginRegistry) {
                     set.insert(n.clone(), json!(ddc::set_percent(&n, percent, min)?));
                 }
                 Ok(json!({ "brightness": set }))
-            }))
+            };
+            let Some((request, level)) = all else { return Ok(pending(write)) };
+            let (tx, rx) = async_channel::bounded(1);
+            cx.spawn(async move |cx| {
+                let result = outputs::jobs::run(write).await;
+                // Only a monitor that answered confirms the level.
+                let took = result.as_ref().is_ok_and(|v| v["brightness"].as_object().is_some_and(|set| !set.is_empty()));
+                cx.update(|cx| end_ddc_write(request, level, took, cx));
+                let _ = tx.send(result.map(|v| v.to_string())).await;
+            })
+            .detach();
+            Ok(Output::Pending(rx))
         })
         .arg(ArgSpec::required("output", ArgKind::String, tk("connector or all")))
         .arg(ArgSpec::required("percent", ArgKind::Number, "1-100"))
