@@ -293,16 +293,37 @@ impl SystemSync {
         Some(echoes_until)
     }
 
-    /// The kept start-up reading, once its wait is over.
-    fn release_due(&mut self, now: Instant) -> Option<Preference> {
-        self.deferred.take_if(|d| d.until.is_some_and(|until| until <= now)).map(|d| d.reading)
+    /// The kept start-up reading's timer ran out.
+    fn release_due(&mut self, now: Instant) -> Option<Release> {
+        let deferred = self.deferred.as_mut()?;
+        match deferred.until {
+            None => return None,
+            // Woken early: wait again rather than leave it stuck.
+            Some(until) if until > now => return Some(Release::At(until)),
+            Some(_) => deferred.until = None,
+        }
+        self.settle(now)
     }
 
-    /// The kept start-up reading, once no write it waited for is left (a
-    /// queued one was cancelled).
-    fn release_unblocked(&mut self) -> Option<Preference> {
-        let unblocked = self.outstanding.iter().all(Vec::is_empty);
-        self.deferred.take_if(|d| d.until.is_none() && unblocked).map(|d| d.reading)
+    /// What becomes of the kept start-up reading now. A write still queued
+    /// or running carries a newer choice: the reading waits for it to
+    /// finish. One that changed the color-scheme may still echo: it waits
+    /// out that echo. With neither, it is read now.
+    fn settle(&mut self, now: Instant) -> Option<Release> {
+        let deferred = self.deferred.as_mut()?;
+        if deferred.until.is_some() {
+            // Its timer is running.
+            return None;
+        }
+        let markers = || self.outstanding.iter().flatten();
+        if markers().any(|o| !o.ran) {
+            return None;
+        }
+        if let Some(until) = markers().filter(|o| o.expects_echo(now)).map(|o| o.at + ECHO_WINDOW).max() {
+            deferred.until = Some(until);
+            return Some(Release::At(until));
+        }
+        self.deferred.take().map(|d| Release::Now(d.reading))
     }
 
     /// The writer finished request `generation` for `dark`. Without a
@@ -323,14 +344,7 @@ impl SystemSync {
         for side in &mut self.outstanding {
             side.retain(|o| o.generation >= generation || o.ran);
         }
-        let deferred = self.deferred.as_mut()?;
-        if scheme_changed {
-            // Its echo is the newer reading, when the portal reflects it.
-            let until = now + ECHO_WINDOW;
-            deferred.until = Some(deferred.until.map_or(until, |t| t.max(until)));
-            return Some(Release::At(until));
-        }
-        self.release_unblocked().map(Release::Now)
+        self.settle(now)
     }
 }
 
@@ -394,15 +408,14 @@ fn evaluate(state: &Rc<RefCell<AutoState>>, cx: &mut App) {
     if t.auto != ThemeAuto::System {
         state.borrow_mut().sync.unhold();
     }
-    if let Some(reading) = push(state, t.sync_system, t.mode.is_dark()) {
-        system_changed(state, reading, Source::Replayed, cx);
-    }
+    let release = push(state, t.sync_system, t.mode.is_dark());
+    released(state, release, cx);
 }
 
 /// Writes the shell's mode to the desktop when it changed since the last
-/// write. Returns a kept start-up reading the write it waited for no
-/// longer holds back (it was cancelled).
-fn push(state: &Rc<RefCell<AutoState>>, sync: bool, dark: bool) -> Option<Preference> {
+/// write. Returns what becomes of a kept start-up reading the write it
+/// waited for no longer holds back (it was cancelled).
+fn push(state: &Rc<RefCell<AutoState>>, sync: bool, dark: bool) -> Option<Release> {
     let mut st = state.borrow_mut();
     // A request taken out of the slot before the writer claimed it never
     // runs and leaves no echo to wait for (a claimed one is `finished`).
@@ -423,7 +436,7 @@ fn push(state: &Rc<RefCell<AutoState>>, sync: bool, dark: bool) -> Option<Prefer
             tracing::error!("desktop theme writer stopped");
         }
     }
-    st.sync.release_unblocked()
+    st.sync.settle(Instant::now())
 }
 
 /// The portal reported the desktop's preference.
@@ -461,6 +474,11 @@ fn system_changed(state: &Rc<RefCell<AutoState>>, reported: Preference, source: 
 /// desktop prefers, so nothing else changes here.
 fn desktop_written(state: &Rc<RefCell<AutoState>>, generation: u64, dark: bool, scheme_changed: bool, cx: &mut App) {
     let release = state.borrow_mut().sync.finished(generation, dark, scheme_changed, Instant::now());
+    released(state, release, cx);
+}
+
+/// Reads a kept start-up reading now, or at its time.
+fn released(state: &Rc<RefCell<AutoState>>, release: Option<Release>, cx: &mut App) {
     match release {
         Some(Release::Now(reading)) => system_changed(state, reading, Source::Replayed, cx),
         Some(Release::At(until)) => release_at(state, until, cx),
@@ -477,9 +495,7 @@ fn release_at(state: &Rc<RefCell<AutoState>>, until: Instant, cx: &mut App) {
         cx.background_executor().timer(until.saturating_duration_since(Instant::now())).await;
         cx.update(|cx| {
             let due = state.borrow_mut().sync.release_due(Instant::now());
-            if let Some(reading) = due {
-                system_changed(&state, reading, Source::Replayed, cx);
-            }
+            released(&state, due, cx);
         });
     })
     .detach();
@@ -529,7 +545,8 @@ pub fn init(cx: &mut App) {
             if let Some(error) = &report.error {
                 tracing::warn!("desktop theme: {error}");
             }
-            let scheme_changed = report.changed.iter().any(|c| c.ends_with("color-scheme"));
+            // An unconfirmed change may echo too: its marker stays for the window.
+            let scheme_changed = report.scheme_unconfirmed || report.changed.iter().any(|c| c.ends_with("color-scheme"));
             if done.send((generation, dark, scheme_changed)).await.is_err() {
                 break;
             }
@@ -898,6 +915,7 @@ mod tests {
         assert_eq!(sync.finished(light.generation, false, true, now), Some(Release::At(until)), "the write changed it: wait for its echo");
         assert_eq!(sync.reported_from(&system, Some(false), Source::Live, now), (true, None), "the light echo is the observation");
         assert_eq!(sync.release_due(until), None, "replaced by the echo");
+        assert!(sync.deferred.is_none());
         // Read before any write, the start-up reading counts.
         assert_eq!(SystemSync::default().defer(Source::Initial, Some(true)), None);
     }
@@ -912,10 +930,25 @@ mod tests {
         assert_eq!(sync.finished(light.generation, false, true, now), None, "nothing kept yet");
         let until = now + ECHO_WINDOW;
         assert_eq!(sync.defer(Source::Initial, Some(true)), Some(Some(until)), "after the write: wait out its echo");
-        assert_eq!(sync.release_due(now), None);
-        assert_eq!(sync.release_due(until), Some(Some(true)));
+        assert_eq!(sync.release_due(now), Some(Release::At(until)), "too early: wait again");
+        assert_eq!(sync.release_due(until), Some(Release::Now(Some(true))));
         assert_eq!(sync.reported_from(&system, Some(true), Source::Replayed, until), (true, None), "observed, left to the decision");
         assert_eq!(sync.seen, Some(Some(true)));
+    }
+
+    #[test]
+    fn a_kept_reading_waits_for_a_newer_write_in_flight() {
+        let now = Instant::now();
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        let light = sync.push(true, false, now).unwrap();
+        assert_eq!(sync.defer(Source::Initial, Some(false)), Some(None));
+        let until = now + ECHO_WINDOW;
+        assert_eq!(sync.finished(light.generation, false, true, now), Some(Release::At(until)));
+        // The user picks dark; its write runs past the window.
+        let dark = sync.push(true, true, now).unwrap();
+        sync.claimed(dark.encode(), now);
+        assert_eq!(sync.release_due(until), None, "dark is still being written");
+        assert_eq!(sync.finished(dark.generation, true, false, until), Some(Release::Now(Some(false))), "read once it is done");
     }
 
     #[test]
@@ -941,11 +974,11 @@ mod tests {
         let mut sync = SystemSync { ready: true, ..SystemSync::default() };
         let light = sync.push(true, false, now).unwrap();
         assert_eq!(sync.defer(Source::Initial, Some(true)), Some(None));
-        assert_eq!(sync.release_unblocked(), None, "the write is still queued");
+        assert_eq!(sync.settle(now), None, "the write is still queued");
         // Turned off before the writer took it: it leaves the slot unclaimed.
         assert!(sync.push(false, false, now).is_none());
         sync.forget(light.generation, light.dark);
-        assert_eq!(sync.release_unblocked(), Some(Some(true)));
+        assert_eq!(sync.settle(now), Some(Release::Now(Some(true))));
     }
 
     #[test]

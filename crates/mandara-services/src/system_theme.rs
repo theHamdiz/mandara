@@ -129,11 +129,14 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Run {
 /// Sets `key` and reads it back: `gsettings set` succeeds once dconf
 /// takes the write, before it is saved, so only a fresh read shows that
 /// it was.
-fn set_confirmed(gs: &dyn Gsettings, key: &str, value: &str) -> Result<(), String> {
-    gs.set(key, value)?;
-    match gs.get(key)? {
-        Some(saved) if saved == value => Ok(()),
-        _ => Err(format!("gsettings {SCHEMA} {key} {value} was not saved")),
+/// The error says whether `gsettings set` itself succeeded: the value may
+/// then have landed (and be reported back by the portal) all the same.
+fn set_confirmed(gs: &dyn Gsettings, key: &str, value: &str) -> Result<(), (String, bool)> {
+    gs.set(key, value).map_err(|error| (error, false))?;
+    match gs.get(key) {
+        Ok(Some(saved)) if saved == value => Ok(()),
+        Ok(_) => Err((format!("gsettings {SCHEMA} {key} {value} was not saved"), true)),
+        Err(error) => Err((format!("gsettings {SCHEMA} {key} {value} unconfirmed: {error}"), true)),
     }
 }
 
@@ -184,6 +187,9 @@ pub struct Report {
     /// The desktop's color-scheme now holds the mode (it was set, or
     /// already was). `false` without gsettings or when setting it failed.
     pub scheme: bool,
+    /// Setting the color-scheme succeeded but reading it back didn't show
+    /// it: it may have changed all the same, so its echo may still come.
+    pub scheme_unconfirmed: bool,
     /// The first target that failed, after every other one had its turn.
     pub error: Option<String>,
 }
@@ -285,7 +291,10 @@ pub fn apply(dark: bool, color_scheme: bool, env: &Env, gs: &dyn Gsettings) -> R
                     report.scheme = true;
                     report.changed.push(format!("gsettings:{SCHEME_KEY}"));
                 }
-                Err(error) => errors.push(error),
+                Err((error, sent)) => {
+                    report.scheme_unconfirmed = sent;
+                    errors.push(error);
+                }
             },
             Ok(None) => {}
             Err(error) => errors.push(error),
@@ -296,7 +305,7 @@ pub fn apply(dark: bool, color_scheme: bool, env: &Env, gs: &dyn Gsettings) -> R
             if let Some(variant) = gtk_variant(&current, dark, |n| env.has_gtk3_theme(n)) {
                 match set_confirmed(gs, GTK_THEME_KEY, &variant) {
                     Ok(()) => report.changed.push(format!("gsettings:{GTK_THEME_KEY}")),
-                    Err(error) => errors.push(error),
+                    Err((error, _)) => errors.push(error),
                 }
             }
         }
@@ -604,7 +613,11 @@ mod tests {
         let gs = FakeGsettings { loses_writes: true, ..FakeGsettings::with(&[(SCHEME_KEY, "prefer-light")]) };
         let report = apply(true, true, &env, &gs);
         assert!(!report.scheme && report.changed.is_empty());
+        assert!(report.scheme_unconfirmed, "it may still have landed");
         assert!(report.error.is_some_and(|e| e.contains("not saved")));
+        // Refused outright, it never landed.
+        let gs = FakeGsettings { refuse: true, ..FakeGsettings::with(&[(SCHEME_KEY, "prefer-light")]) };
+        assert!(!apply(true, true, &env, &gs).scheme_unconfirmed);
     }
 
     #[test]
