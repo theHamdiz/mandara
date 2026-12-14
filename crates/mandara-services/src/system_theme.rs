@@ -190,6 +190,9 @@ pub struct Report {
     /// Setting the color-scheme succeeded but reading it back didn't show
     /// it: it may have changed all the same, so its echo may still come.
     pub scheme_unconfirmed: bool,
+    /// When the color-scheme write returned, if it was sent: the GTK
+    /// targets after it may take much longer.
+    pub scheme_at: Option<std::time::Instant>,
     /// The first target that failed, after every other one had its turn.
     pub error: Option<String>,
 }
@@ -286,13 +289,14 @@ pub fn apply(dark: bool, color_scheme: bool, env: &Env, gs: &dyn Gsettings) -> R
     if color_scheme {
         match gs.get(SCHEME_KEY) {
             Ok(Some(current)) if current == scheme => report.scheme = true,
-            Ok(Some(_)) => match set_confirmed(gs, SCHEME_KEY, scheme) {
+            Ok(Some(_)) => match set_confirmed(gs, SCHEME_KEY, scheme).inspect(|()| report.scheme_at = Some(std::time::Instant::now())) {
                 Ok(()) => {
                     report.scheme = true;
                     report.changed.push(format!("gsettings:{SCHEME_KEY}"));
                 }
                 Err((error, sent)) => {
                     report.scheme_unconfirmed = sent;
+                    report.scheme_at = sent.then(std::time::Instant::now);
                     errors.push(error);
                 }
             },
@@ -504,6 +508,7 @@ mod tests {
         assert_eq!(gs.value(GTK_THEME_KEY).as_deref(), Some("adw-gtk3"));
         assert_eq!(report.changed, ["gsettings:color-scheme", "gsettings:gtk-theme"]);
         assert!(report.scheme && report.error.is_none());
+        assert!(report.scheme_at.is_some(), "the color-scheme write is stamped");
         assert_eq!(apply(false, true, &env, &gs), Report { scheme: true, ..Report::default() }, "nothing left to change");
         apply(true, true, &env, &gs);
         assert_eq!(gs.value(SCHEME_KEY).as_deref(), Some("prefer-dark"));

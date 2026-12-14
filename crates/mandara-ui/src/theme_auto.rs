@@ -601,7 +601,10 @@ pub fn init(cx: &mut App) {
             let scheme_changed = report.scheme_unconfirmed || report.changed.iter().any(|c| c.ends_with("color-scheme"));
             // Stamped here, like a portal reading when it is taken: the UI
             // may hear of either first.
-            if done.send((generation, dark, scheme_changed, Instant::now())).await.is_err() {
+            // The color-scheme write's own time, when it was made: the GTK
+            // targets after it don't hold a reading taken in between back.
+            let at = report.scheme_at.unwrap_or_else(Instant::now);
+            if done.send((generation, dark, scheme_changed, at)).await.is_err() {
                 break;
             }
         }
@@ -1104,6 +1107,34 @@ mod tests {
         assert_eq!(sync.reported_from(&system, Some(false), Source::Initial, Some(captured), captured), (true, None), "observed, not light's echo");
         assert_eq!(sync.seen, Some(Some(false)));
         assert_eq!(sync.pushed, Some(false), "the shell's write target follows the desktop");
+    }
+
+    #[test]
+    fn a_reading_taken_while_the_gtk_targets_are_written_is_fresh() {
+        let start = Instant::now();
+        let system = theme(ThemeAuto::System, true);
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        let light = sync.push(true, false, start).unwrap();
+        assert!(sync.finished(light.generation, false, true, start).is_none());
+        let dark = sync.push(true, true, start).unwrap();
+        sync.claimed(dark.encode(), start);
+        // Dark's color-scheme lands at `scheme_at`; the desktop goes back to
+        // light and the reading is taken while dark's GTK writes still run.
+        let scheme_at = start + Duration::from_millis(50);
+        let captured = scheme_at + Duration::from_millis(50);
+        assert_eq!(sync.defer(Source::Initial, Some(false), captured), Some(None), "dark is still running");
+        // The finish notice carries the color-scheme time, not the end of apply.
+        let release = sync.finished(dark.generation, true, true, scheme_at);
+        let Some(Release::Now(reading, taken)) = release else { panic!("kept and released: {release:?}") };
+        assert_eq!((reading, taken), (Some(false), captured));
+        assert_eq!(sync.reported_from(&system, reading, Source::Replayed, Some(taken), captured + ECHO_WINDOW), (true, None), "observed");
+        // One taken before dark's color-scheme landed is still stale.
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        let light = sync.push(true, false, start).unwrap();
+        assert!(sync.finished(light.generation, false, true, start).is_none());
+        let dark = sync.push(true, true, start).unwrap();
+        assert!(sync.finished(dark.generation, true, true, scheme_at).is_none());
+        assert_eq!(sync.defer(Source::Initial, Some(false), start), Some(None), "stale: dropped");
     }
 
     #[test]
