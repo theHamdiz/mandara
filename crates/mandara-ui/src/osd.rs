@@ -1159,7 +1159,32 @@ fn set_level(level: f32, cx: &mut App) -> Result<Output, String> {
     crate::soft_brightness::note_own_write(written);
     remember_backlight(written);
     show(brightness_event(shown, cx), cx);
-    Ok(Output::Pending(backlight::set_brightness(&b.name, raw)))
+    let backlight = backlight::set_brightness(&b.name, raw);
+    Ok(Output::Pending(match external {
+        // Monitors following the backlight over DDC/CI: the write finishes
+        // only once both have answered, so quick steps can't outrun the
+        // slower monitors and fill the display queue.
+        Some(Output::Pending(ddc)) => {
+            let (tx, rx) = async_channel::bounded(1);
+            cx.background_spawn(async move {
+                // A backlight service gone closes the reply, as it would alone.
+                if let Some(reply) = first_after_both(backlight, ddc).await {
+                    let _ = tx.send(reply).await;
+                }
+            })
+            .detach();
+            rx
+        }
+        _ => backlight,
+    }))
+}
+
+/// The first reply once both have come (or their senders are gone): the
+/// backlight's answer, held until the DDC/CI monitors have answered too.
+async fn first_after_both<T>(first: async_channel::Receiver<T>, then: async_channel::Receiver<T>) -> Option<T> {
+    let reply = first.recv().await.ok();
+    let _ = then.recv().await;
+    reply
 }
 
 /// Kinds `osd <what>` reads live.
@@ -1251,6 +1276,27 @@ pub fn register(r: &mut PluginRegistry) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_backlight_write_with_ddc_monitors_ends_when_both_answer() {
+        use std::time::Duration;
+        let (backlight_tx, backlight) = async_channel::bounded(1);
+        let (ddc_tx, ddc) = async_channel::bounded::<u8>(1);
+        let (done_tx, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done_tx.send(mandara_services::runtime::block_on(super::first_after_both(backlight, ddc)));
+        });
+        backlight_tx.try_send(1).unwrap();
+        assert!(done.recv_timeout(Duration::from_millis(100)).is_err(), "the backlight alone doesn't end the write");
+        ddc_tx.try_send(2).unwrap();
+        assert_eq!(done.recv_timeout(Duration::from_secs(5)).unwrap(), Some(1), "the backlight's answer, once DDC answered too");
+        // A DDC job whose reply is gone still ends it (a rejection answers like any reply).
+        let (backlight_tx, backlight) = async_channel::bounded(1);
+        let (ddc_tx, ddc) = async_channel::bounded::<u8>(1);
+        backlight_tx.try_send(1).unwrap();
+        drop(ddc_tx);
+        assert_eq!(mandara_services::runtime::block_on(super::first_after_both(backlight, ddc)), Some(1));
+    }
+
     use super::*;
     use mandara_services::audio::Channel;
 
