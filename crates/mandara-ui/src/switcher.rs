@@ -134,8 +134,7 @@ pub(crate) fn retain_previews(live: &[Toplevel], cx: &mut App) {
     // Only a focus change counts: a title update that still reports the
     // old active window says nothing about the switches since.
     if cx.has_global::<Switcher>() {
-        let s = cx.global_mut::<Switcher>();
-        acknowledge_switches(&mut s.switches, &mut s.active, live.iter().find(|w| w.activated).map(|w| w.id));
+        cx.global_mut::<Switcher>().native_update(live.iter().find(|w| w.activated).map(|w| w.id));
     }
     if cx.has_global::<Thumbs>() {
         cx.global_mut::<Thumbs>().retain_live(live);
@@ -152,6 +151,36 @@ struct Switcher {
     active: Option<u64>,
 }
 impl Global for Switcher {}
+
+impl Switcher {
+    /// Learns the native active window before the first switch is recorded,
+    /// so the first native update after it can tell a focus change from a
+    /// title change.
+    fn seed_active(&mut self, active: Option<u64>) {
+        if self.active.is_none() {
+            self.active = active;
+        }
+    }
+
+    /// Records a committed switch for replay until the compositor reports it.
+    fn record_switch(&mut self, from: u64, to: u64, now: Instant) {
+        // Already reported active with nothing pending: nothing to correct
+        // (and no later focus change would clear it). Pending switches
+        // expire after RECENT_SWITCH, so a chain back to the active
+        // window is still replayed.
+        if self.active != Some(to) || !self.switches.is_empty() {
+            self.switches.push((from, to, now));
+            if self.switches.len() > SWITCH_HISTORY {
+                self.switches.remove(0);
+            }
+        }
+    }
+
+    /// A native window-list update reporting `active` as focused.
+    fn native_update(&mut self, active: Option<u64>) {
+        acknowledge_switches(&mut self.switches, &mut self.active, active);
+    }
+}
 
 /// Whether an input method runs: unknown until checked, then no / yes.
 static INPUT_METHOD: AtomicU8 = AtomicU8::new(INPUT_METHOD_UNKNOWN);
@@ -561,17 +590,7 @@ impl SwitcherView {
         {
             self.committed = Some(t.id);
             let from = self.list.first().map_or(t.id, |f| f.id);
-            let sw = cx.default_global::<Switcher>();
-            // Already reported active with nothing pending: nothing to correct
-            // (and no later focus change would clear it). Pending switches
-            // expire after RECENT_SWITCH, so a chain back to the active
-            // window is still replayed.
-            if sw.active != Some(t.id) || !sw.switches.is_empty() {
-                sw.switches.push((from, t.id, Instant::now()));
-                if sw.switches.len() > SWITCH_HISTORY {
-                    sw.switches.remove(0);
-                }
-            }
+            cx.default_global::<Switcher>().record_switch(from, t.id, Instant::now());
         }
         self.closing = true;
         self.snap_close = self.mode == Mode::Hold;
@@ -740,10 +759,7 @@ pub fn show(mode: Mode, forward: bool, cx: &mut App) -> Result<serde_json::Value
     // Know the active window before recording a switch, so the first
     // native update after it can tell a focus change from a title change.
     let active = windows.read(cx).list().iter().find(|w| w.activated).map(|w| w.id);
-    let sw = cx.default_global::<Switcher>();
-    if sw.active.is_none() {
-        sw.active = active;
-    }
+    cx.default_global::<Switcher>().seed_active(active);
     let mut list = candidates(windows.read(cx).list(), &cfg, crate::hub::hub(cx).read(cx));
     if let Some(s) = cx.try_global::<Switcher>() {
         put_recent_switches_first(&mut list, &s.switches, Instant::now());
@@ -1203,6 +1219,25 @@ mod tests {
         let mut list = vec![win(3, "c", "DP-1"), win(1, "a", "DP-1"), win(2, "b", "DP-1")];
         put_recent_switches_first(&mut list, &switches, t0);
         assert_eq!(ids(&list), [1, 3, 2], "only A → C reported");
+    }
+
+    #[test]
+    fn a_fresh_switcher_keeps_its_first_switches_through_a_title_update() {
+        let t0 = Instant::now();
+        let mut sw = Switcher::default();
+        // Opening learns that A is active before anything is recorded.
+        sw.seed_active(Some(1));
+        sw.record_switch(1, 3, t0);
+        sw.record_switch(3, 1, t0);
+        // A title update that still reports A says nothing about A → C → A.
+        sw.native_update(Some(1));
+        assert_eq!(sw.switches, [(1, 3, t0), (3, 1, t0)]);
+        // Without the seed, that same update would have been read as a focus change.
+        let mut unseeded = Switcher::default();
+        unseeded.record_switch(1, 3, t0);
+        unseeded.record_switch(3, 1, t0);
+        unseeded.native_update(Some(1));
+        assert!(unseeded.switches.is_empty());
     }
 
     #[test]

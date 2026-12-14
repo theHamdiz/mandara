@@ -312,6 +312,14 @@ pub fn drops_into_pins(pinned_centres: &[f32], first_running: Option<f32>, point
     }
 }
 
+/// The first running slot after the pins, for [`drops_into_pins`]: each
+/// running app in dock order as (is the dragged one, drawn centre). The
+/// dragged app counts at `home`, its resting slot, since it is drawn under
+/// the pointer.
+pub fn first_running_slot(running: impl IntoIterator<Item = (bool, Option<f32>)>, home: Option<f32>) -> Option<f32> {
+    running.into_iter().find_map(|(dragged, drawn)| if dragged { home } else { drawn })
+}
+
 /// The saved running-app order after a reorder on one dock: `visible` (that
 /// dock's new order, in sequence) takes the slots its apps held, apps it
 /// doesn't show (another display's dock) keep theirs, and the rest of
@@ -1069,6 +1077,15 @@ mod tests {
         assert!(!drops_into_pins(&[], Some(100.0), 110.0, 48.0), "no pins: drops among running apps still reorder");
         assert!(!drops_into_pins(&[], Some(100.0), 60.0, 48.0), "just before the first running app moves it first");
         assert!(drops_into_pins(&[], Some(100.0), 40.0, 48.0), "a full icon before the running apps pins");
+    }
+
+    #[test]
+    fn dragging_the_first_running_app_measures_from_its_resting_slot() {
+        // No pins; A rests at 100 and B at 150. A is drawn under the pointer.
+        let drop = |pointer: f32| drops_into_pins(&[], first_running_slot([(true, Some(pointer)), (false, Some(150.0))], Some(100.0)), pointer, 48.0);
+        assert!(!drop(93.0), "a small move reorders");
+        assert!(drop(40.0), "more than an icon before its own slot pins");
+        assert_eq!(first_running_slot([(false, Some(150.0))], Some(100.0)), Some(150.0), "the dragged app elsewhere doesn't count");
     }
 
     #[test]
