@@ -6,7 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Light and dark now stay in step with the rest of your desktop, in both directions.
+Light and dark now stay in step with the rest of your desktop, in both
+directions, and the README is shorter, with a fresh desktop and Studio
+screenshots.
 
 ### New
 
@@ -18,6 +20,14 @@ Light and dark now stay in step with the rest of your desktop, in both direction
   elsewhere, for example in a settings app or with `gsettings`, the shell
   follows. Apps with their own appearance setting keep it. Turn it off with
   **Studio → Themes → Match the desktop** (`theme.sync_system`).
+
+### Improved
+
+- **A shorter README.** What sets Mandara apart and Why you'll like it
+  are now quick reads, the common questions live in the FAQ, and the bar
+  presets gallery stays on the website. The hero shows a greeting clock
+  over violet mountain ridges, in dark and light, on the README and the
+  website, and Studio's Login & Lock Screens page has a new screenshot.
 
 ## 0.50.0 — 2026-12-14
 
