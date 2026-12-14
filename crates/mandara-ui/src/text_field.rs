@@ -30,6 +30,8 @@ const SELECTION_ALPHA: f32 = 0.3;
 const DESIGNED_PAD_X_PX: f32 = 12.0;
 
 pub type OnCommit = Rc<dyn Fn(String, &mut Window, &mut App)>;
+/// Enter in a multi-line field that submits ([`TextField::submits_on_enter`]).
+pub type OnSubmit = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct TextField {
     pub value: String,
@@ -46,6 +48,8 @@ pub struct TextField {
     /// Commit on every keystroke (search boxes) instead of Enter/blur.
     live: bool,
     multiline: bool,
+    /// Multi-line, but Enter submits and Shift+Enter breaks the line.
+    on_submit: Option<OnSubmit>,
     /// Empty the field after each Enter commit ("Add a task…" inputs).
     clear_on_commit: bool,
     /// Password entry: shows dots, never the text.
@@ -94,6 +98,7 @@ impl TextField {
             on_commit,
             live,
             multiline: false,
+            on_submit: None,
             clear_on_commit: false,
             masked: false,
             markdown: false,
@@ -155,6 +160,13 @@ impl TextField {
 
     pub fn multiline(mut self) -> Self {
         self.multiline = true;
+        self
+    }
+
+    /// In a multi-line field, Enter calls `submit` (after committing the
+    /// text) and Shift+Enter starts a new line.
+    pub fn submits_on_enter(mut self, submit: OnSubmit) -> Self {
+        self.on_submit = Some(submit);
         self
     }
 
@@ -274,6 +286,12 @@ impl TextField {
             self.commit(window, cx);
         }
     }
+}
+
+/// Whether Enter submits: only in a submitting field, and never with Shift
+/// (which breaks the line there).
+fn submits_on(submitting: bool, shift: bool) -> bool {
+    submitting && !shift
 }
 
 /// Removes the last word (and any whitespace after it), like Ctrl+Backspace.
@@ -690,6 +708,17 @@ impl TextField {
                     edited = true;
                 }
             }
+            "enter" if self.multiline && !ctrl && submits_on(self.on_submit.is_some(), shift) => {
+                self.store(ed);
+                if self.dirty {
+                    self.commit(window, cx);
+                }
+                cx.stop_propagation();
+                if let Some(submit) = self.on_submit.clone() {
+                    submit(window, cx);
+                }
+                return true;
+            }
             "enter" if self.multiline && !ctrl => {
                 ed.insert_limited("\n", self.max_bytes);
                 edited = true;
@@ -947,6 +976,13 @@ impl Render for TextField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enter_submits_and_shift_enter_breaks_the_line() {
+        assert!(submits_on(true, false), "Enter submits a submitting field");
+        assert!(!submits_on(true, true), "Shift+Enter is a new line there");
+        assert!(!submits_on(false, false), "other multi-line fields keep Enter as a new line");
+    }
 
     #[test]
     fn caret_moves_by_char_word_and_line() {

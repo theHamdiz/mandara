@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use mandara_config::compositor::{BorderColors, CompositorConfig, Emitted, ManagedConfig, Target, emit, existing_chords, write_generated};
 
-use crate::model::{ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel};
+use crate::model::{ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel, OverviewStep};
 
 pub trait CompositorBackend: Send + Sync {
     fn kind(&self) -> CompositorKind;
@@ -41,6 +41,12 @@ pub trait CompositorBackend: Send + Sync {
     /// requests.
     fn switch_keyboard_layout(&self) -> Result<()> {
         self.dispatch_raw("switch_keyboard_layout", &[])
+    }
+
+    /// Closes the compositor's own overview, or moves focus inside it.
+    /// Nothing on compositors without one; Niri and Umbriel override it.
+    fn overview(&self, _step: OverviewStep) -> Result<()> {
+        Ok(())
     }
 
     /// Applies a cursor theme / size to the cursor the compositor is drawing

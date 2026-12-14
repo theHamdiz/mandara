@@ -3526,6 +3526,9 @@
 "Rename apps or give them your own icon" = "ऐप्स का नाम बदलें या उन्हें अपना आइकन दें"
 "Renamed to {name}" = "नाम बदलकर {name} किया गया"
 "Reopen with what you typed last (selected, so typing replaces it)" = "पिछली बार टाइप किए गए के साथ फिर से खोलें (चयनित, ताकि टाइप करने पर बदल जाए)"
+"Type in the overview" = "ओवरव्यू में टाइप करें"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "केवल Niri और Umbriel: अन्य कंपोज़िटर अपना ओवरव्यू खुलने की सूचना नहीं देते"
+"Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "कंपोज़िटर का ओवरव्यू खुला होने पर (Niri, Umbriel) टाइप करने से आपके लिखे के साथ लॉन्चर खुलता है; तीर कुंजियाँ अब भी ओवरव्यू में घूमती हैं"
 "Repeat delay" = "दोहराव में देरी"
 "Repeat rate" = "दोहराव दर"
 "Replace my settings?" = "मेरी सेटिंग्स बदलें?"
@@ -6176,6 +6179,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "मौजूदा वॉलपेपर का गहराई मास्क दिखाएँ या फिर से बनाएँ (गहराई प्लगइन का `depth status` / `depth regenerate`)"
 "The depth effect's mode, model, current mask and last model run" = "गहराई प्रभाव का मोड, मॉडल, मौजूदा मास्क और मॉडल का पिछला रन"
 "Turn on the depth effect first" = "पहले गहराई प्रभाव चालू करें"
+"Turn on the launcher first" = "पहले लॉन्चर चालू करें"
 "Wallpaper depth" = "वॉलपेपर गहराई"
 
 # ── Desktop widget shapes, clocks and productivity ──
@@ -8691,7 +8695,7 @@
 
 "Text is sent only when you press Translate" = "पाठ केवल अनुवाद करें दबाने पर भेजा जाता है"
 
-"Text is sent only when you press Translate." = "पाठ केवल अनुवाद करें दबाने पर भेजा जाता है।"
+"Text is sent only when you press Translate or Enter. Shift+Enter starts a new line." = "टेक्स्ट केवल तभी भेजा जाता है जब आप अनुवाद या Enter दबाते हैं। Shift+Enter नई पंक्ति शुरू करता है।"
 
 "Text to send" = "भेजने के लिए पाठ"
 

@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::backend::CompositorBackend;
-use crate::model::{ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel, WorkspaceStatus};
+use crate::model::{ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel, OverviewStep, WorkspaceStatus};
 use crate::stream::{Backoff, Dedup, Inbox, Next, SkipLog};
 
 mod keyboard;
@@ -144,6 +144,9 @@ impl NiriState {
     pub fn apply(&mut self, mut event: Value) -> Result<Vec<CompositorEvent>> {
         if let Some(layout) = self.keyboard.apply(&mut event)? {
             return Ok(vec![CompositorEvent::KeyboardLayout(layout)]);
+        }
+        if let Some(open) = event.pointer("/OverviewOpenedOrClosed/is_open").and_then(Value::as_bool) {
+            return Ok(vec![CompositorEvent::Overview(open)]);
         }
         // What changed: the focused window, the window list (also carries
         // each window's output and workspace index), the workspaces.
@@ -436,6 +439,23 @@ impl CompositorBackend for NiriDriver {
     fn switch_keyboard_layout(&self) -> Result<()> {
         self.action(switch_layout_action())
     }
+
+    fn overview(&self, step: OverviewStep) -> Result<()> {
+        self.action(overview_action(step))
+    }
+}
+
+/// The niri action a key pressed in its overview stands for: the same
+/// moves its own overview bindings make.
+fn overview_action(step: OverviewStep) -> Value {
+    let name = match step {
+        OverviewStep::Close => "CloseOverview",
+        OverviewStep::Left => "FocusColumnLeft",
+        OverviewStep::Right => "FocusColumnRight",
+        OverviewStep::Up => "FocusWindowOrWorkspaceUp",
+        OverviewStep::Down => "FocusWindowOrWorkspaceDown",
+    };
+    json!({ name: {} })
 }
 
 #[cfg(test)]
@@ -533,6 +553,15 @@ mod tests {
         assert!(workspaces[1].active && !workspaces[0].active && workspaces[0].urgent && workspaces[0].occupied);
         // A switch without an initial layout list cannot resolve a name.
         assert!(st.apply(ev(r#"{"KeyboardLayoutSwitched":{"idx":1}}"#)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_overview_opening_and_closing_reaches_the_shell() {
+        let mut state = NiriState::default();
+        assert_eq!(state.apply(json!({"OverviewOpenedOrClosed":{"is_open":true}})).unwrap(), [CompositorEvent::Overview(true)]);
+        assert_eq!(state.apply(json!({"OverviewOpenedOrClosed":{"is_open":false}})).unwrap(), [CompositorEvent::Overview(false)]);
+        assert_eq!(overview_action(OverviewStep::Close), json!({"CloseOverview":{}}));
+        assert_eq!(overview_action(OverviewStep::Down), json!({"FocusWindowOrWorkspaceDown":{}}));
     }
 
     #[test]

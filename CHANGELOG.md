@@ -6,15 +6,63 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The README is shorter, with a fresh desktop and Studio screenshots.
+Alt+Tab switches faster and back again reliably, running apps can be arranged in the dock, apps such as Telegram can be pinned again, typing in the Niri or Umbriel overview can open the launcher, and the README is shorter, with fresh desktop and Studio screenshots.
+
+### New
+
+- **Type in the overview.** Turn on Studio → Launcher → Type in the
+  overview, and typing while Niri's or Umbriel's own overview is open
+  opens the launcher with what you typed. The arrow keys still move
+  through the overview, Esc and Enter close it, and your compositor
+  shortcuts keep working. Leaving the overview closes that launcher, and
+  starting an app from it leaves the overview too. Thanks to @ike-fyi for
+  the request (#288).
 
 ### Improved
 
+- **Smoother everyday panels.** The Translator's text box is focused when
+  its panel opens, Enter translates and Shift+Enter starts a new line.
+  Typing anywhere in the clipboard panel searches it, and Down moves from
+  the search field to the list. Scrolling over the brightness chip in the
+  bar changes the brightness. The clock widget's own settings now include
+  whether the bar shows the date, and its time and date formats. Thanks
+  to @linuxmobile for the suggestions (#260).
+
+- **Drag running apps into your own order in the dock.** Apps that are
+  running but not pinned can now be dragged among themselves, and the
+  dock keeps that order until they quit. `mandara msg dock status` lists
+  them in the same order. Dropping one on the first running slot no
+  longer pins it by accident: the pinned group now ends at the edge of
+  the last pinned icon. Thanks to @mqrkin for the proposal (#307).
 - **A shorter README.** What sets Mandara apart and Why you'll like it
   are now quick reads, the common questions live in the FAQ, and the bar
   presets gallery stays on the website. The hero shows a greeting clock
   over violet mountain ridges, in dark and light, on the README and the
   website, and Studio's Login & Lock Screens page has a new screenshot.
+
+### Fixed
+
+- **Quick brightness changes on external monitors.** On a desktop whose
+  monitors are dimmed over DDC/CI, dragging the brightness slider or
+  scrolling the bar chip quickly now always lands on the last level you
+  chose, instead of stopping a step or two short. `mandara msg
+  brightness` reports an error there when no monitor answers.
+- **Alt+Tab switches faster and ping-pongs reliably.** A quick Alt+Tab
+  switches as soon as you let go, instead of waiting up to half a second,
+  once Mandara has checked that no input method such as fcitx5 or IBus is
+  running (the very first switch after login can still take the longer
+  wait, and with an input method running it is still needed). The window you pick with Alt held is
+  focused right away rather than after the closing animation. Tapping Alt+Tab again straight
+  after a switch goes back to the window you came from, instead of
+  jumping to a third window or being ignored. A slightly nudged mouse no
+  longer takes the selection away from the keyboard. Thanks to @mqrkin
+  for the detailed report (#308).
+- **Pinning apps whose id ends in `.desktop`.** Telegram Desktop
+  (`org.telegram.desktop`) and other apps whose id is `.desktop` after a
+  two-part prefix can be kept in the dock again, and "Open at login" uses the right file
+  for them. A pin that an earlier version saved cut short is recognised
+  automatically, so there is nothing to re-pin. Thanks to @mqrkin for the
+  report (#306).
 
 ## 0.50.0 — 2026-12-14
 

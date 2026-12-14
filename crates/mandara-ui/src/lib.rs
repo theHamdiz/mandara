@@ -58,6 +58,7 @@ pub mod night_light;
 pub mod osd;
 pub mod opener;
 pub mod overlays;
+pub mod overview_typing;
 pub mod polkit;
 pub mod powerctl;
 pub mod plugin_art;

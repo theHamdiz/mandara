@@ -2425,6 +2425,33 @@ pub fn run_json(args: &[String], cx: &mut App) -> Result<mandara_plugins::Output
     })
 }
 
+/// Text the next launcher opening starts with (typing in the compositor's
+/// overview opens it with the first character).
+#[derive(Default)]
+struct LauncherSeed(Option<String>);
+impl gpui::Global for LauncherSeed {}
+
+/// Opens the launcher with `text` already typed into its search; `false`
+/// when it could not open (switched off in Studio).
+pub fn open_launcher_with(text: String, cx: &mut App) -> bool {
+    cx.default_global::<LauncherSeed>().0 = Some(text);
+    let s = shell(cx);
+    s.update(cx, |s, cx| s.set_launcher(true, cx));
+    if !s.read(cx).launcher_open {
+        // Never left for a later opening.
+        cx.default_global::<LauncherSeed>().0 = None;
+        return false;
+    }
+    // An open launcher (or one still closing) takes it at once.
+    let open = cx.try_global::<Overlays>().and_then(|o| o.launcher).filter(|h| is_open(&Some(*h), cx));
+    if let Some(h) = open
+        && let Some(seed) = cx.default_global::<LauncherSeed>().0.take()
+    {
+        let _ = h.update(cx, |v, _, cx| v.take_seed(seed, cx));
+    }
+    true
+}
+
 pub struct LauncherView {
     agent: Option<launcher_agent::Agent>,
     /// The AI Shell Agent is switched on (`!` goes to it), as of the last
@@ -2590,7 +2617,9 @@ impl LauncherView {
             if !this.closing {
                 this.entered = false;
                 this.leave_task = None;
-                if was_closing {
+                if let Some(seed) = cx.default_global::<LauncherSeed>().0.take() {
+                    this.take_seed(seed, cx);
+                } else if was_closing {
                     this.refilter_preserving_selection(cx);
                 }
             }
@@ -2798,6 +2827,11 @@ impl LauncherView {
             this.caret = q.chars().count();
             this.query = q;
             this.select_all = !this.query.is_empty();
+        }
+        if let Some(seed) = cx.default_global::<LauncherSeed>().0.take() {
+            this.caret = seed.chars().count();
+            this.query = seed;
+            this.select_all = false;
         }
         if this.ctx.providers.universe.enabled {
             crate::universe_search::retain_view(cx);
@@ -3183,6 +3217,14 @@ impl LauncherView {
         self.caret = q.chars().count();
         self.query = q;
         self.refilter(cx);
+    }
+
+    /// Starts the search with `seed` (see [`open_launcher_with`]).
+    fn take_seed(&mut self, seed: String, cx: &mut Context<Self>) {
+        self.select_all = false;
+        self.blink_from = Instant::now();
+        self.set_query(seed, cx);
+        cx.notify();
     }
 
     /// Byte offset of the caret.

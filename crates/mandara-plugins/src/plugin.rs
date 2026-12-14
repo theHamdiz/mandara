@@ -358,6 +358,8 @@ impl PluginManifest {
 #[derive(Clone, Default)]
 pub struct PanelCx {
     progress: Rc<Cell<f32>>,
+    /// Times the panel has started opening ([`Self::opening`]).
+    openings: Rc<Cell<u32>>,
     monitor: Rc<str>,
     /// Built for a sidebar card ([`Self::is_card`]).
     card: bool,
@@ -393,7 +395,7 @@ impl PanelCx {
 
     /// Context for a surface on output `monitor` (compositor output name).
     pub fn for_monitor(monitor: &str) -> Self {
-        Self { progress: Rc::default(), monitor: Rc::from(monitor), card: false }
+        Self { progress: Rc::default(), openings: Rc::default(), monitor: Rc::from(monitor), card: false }
     }
 
     /// Compositor output name of the surface (empty if unknown).
@@ -403,7 +405,7 @@ impl PanelCx {
 
     /// A fresh progress cell on the same monitor (one per panel).
     pub fn fork(&self) -> Self {
-        Self { progress: Rc::default(), monitor: self.monitor.clone(), card: false }
+        Self { progress: Rc::default(), openings: Rc::default(), monitor: self.monitor.clone(), card: false }
     }
 
     /// A context for building a sidebar card on the same monitor. The host
@@ -411,7 +413,7 @@ impl PanelCx {
     /// sidebar opens, dropped when it closes), so a plugin may skip the
     /// bar item, the panel and their background work.
     pub fn for_card(&self) -> Self {
-        Self { progress: Rc::default(), monitor: self.monitor.clone(), card: true }
+        Self { progress: Rc::default(), openings: Rc::default(), monitor: self.monitor.clone(), card: true }
     }
 
     /// Whether this build is for a sidebar card only ([`Self::for_card`]).
@@ -424,9 +426,20 @@ impl PanelCx {
         self.progress.get()
     }
 
-    /// Host-side setter, called every frame.
+    /// Host-side setter, called every frame (also while the panel's
+    /// content is not drawn, so a close is seen even when it snaps shut).
     pub fn set_progress(&self, progress: f32) {
-        self.progress.set(progress.clamp(0.0, 1.0));
+        let progress = progress.clamp(0.0, 1.0);
+        if self.progress.replace(progress) <= 0.0 && progress > 0.0 {
+            self.openings.set(self.openings.get().wrapping_add(1));
+        }
+    }
+
+    /// Which opening of the panel this is: it changes each time the panel
+    /// starts opening from closed, so a view can act once per opening
+    /// (take the keyboard) without seeing the close.
+    pub fn opening(&self) -> u32 {
+        self.openings.get()
     }
 
     /// Staggered entrance for the `index`-th block of a panel: each block
@@ -785,6 +798,23 @@ pub fn discover_third_party(dir: &std::path::Path) -> Vec<PluginManifest> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_opening_from_closed_counts_once() {
+        let panel = super::PanelCx::for_monitor("demo");
+        assert_eq!(panel.opening(), 0);
+        for p in [0.2, 0.7, 1.0, 0.4] {
+            panel.set_progress(p);
+        }
+        assert_eq!(panel.opening(), 1, "one opening, however many frames");
+        // Snapped shut and open again without a frame in between.
+        panel.set_progress(0.0);
+        panel.set_progress(1.0);
+        assert_eq!(panel.opening(), 2);
+        panel.set_progress(0.0);
+        panel.set_progress(0.0);
+        assert_eq!(panel.opening(), 2, "closing is not an opening");
+    }
+
     #[test]
     fn weak_panel_observers_release_replaced_hosts_and_keep_forks_distinct() {
         let panel = super::PanelCx::for_monitor("demo");

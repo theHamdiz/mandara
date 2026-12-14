@@ -27,11 +27,11 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::backend::CompositorBackend;
-use crate::model::{ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel, WorkspaceStatus};
+use crate::model::{ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel, OverviewStep, WorkspaceStatus};
 use crate::stream::{Backoff, Dedup, Inbox, Next, SkipLog};
 
 /// The event families the shell follows (Umbriel's subscription names).
-pub const EVENT_FAMILIES: [&str; 5] = ["workspaces", "windows", "outputs", "submap", "keyboard_layout"];
+pub const EVENT_FAMILIES: [&str; 6] = ["workspaces", "windows", "outputs", "submap", "keyboard_layout", "overview"];
 
 /// One entry of `{"cmd":"workspaces"}` / the `workspaces` event.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -283,6 +283,8 @@ impl UmbrielState {
                 let outputs = Vec::<UmbrielOutput>::deserialize(data)?;
                 out.push(CompositorEvent::Monitors(monitors(&outputs)));
             }
+            // `open` turns false as soon as closing starts.
+            Some("overview") => out.push(CompositorEvent::Overview(data.get("open").and_then(Value::as_bool).unwrap_or(false))),
             // The active submap's name, or null outside one.
             Some("submap") => out.push(CompositorEvent::Keymode(data.as_str().unwrap_or_default().to_string())),
             Some("keyboard_layout") => {
@@ -545,11 +547,35 @@ impl CompositorBackend for UmbrielDriver {
     fn switch_keyboard_layout(&self) -> Result<()> {
         self.action("keyboard-layout-next", Value::Null)
     }
+
+    fn overview(&self, step: OverviewStep) -> Result<()> {
+        self.action(overview_action(step), Value::Null)
+    }
+}
+
+/// The Umbriel action a key pressed in its overview stands for.
+fn overview_action(step: OverviewStep) -> &'static str {
+    match step {
+        OverviewStep::Close => "overview-close",
+        OverviewStep::Left => "window-focus-or-output-left",
+        OverviewStep::Right => "window-focus-or-output-right",
+        OverviewStep::Up => "window-focus-or-workspace-up",
+        OverviewStep::Down => "window-focus-or-workspace-down",
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_overview_opening_and_closing_reaches_the_shell() {
+        let mut st = UmbrielState::default();
+        assert_eq!(st.apply(&json!({"event":"overview","data":{"open":true,"mode":"workspaces"}})).unwrap(), [CompositorEvent::Overview(true)]);
+        assert_eq!(st.apply(&json!({"event":"overview","data":{"open":false,"mode":"spread"}})).unwrap(), [CompositorEvent::Overview(false)]);
+        assert_eq!(overview_action(OverviewStep::Close), "overview-close");
+        assert_eq!(action_request(overview_action(OverviewStep::Left), Value::Null), json!({"cmd":"action","action":"window-focus-or-output-left"}));
+    }
 
     /// `{"cmd":"workspaces"}` in Umbriel's shape (two outputs, a named
     /// workspace, the focused one with its last focused window).
@@ -623,7 +649,7 @@ mod tests {
         assert_eq!(workspace_switch(3, ""), json!({"cmd":"action","action":"workspace-switch","workspace":3}));
         assert_eq!(action_request("workspace-set-layout", json!({"layout":"toggle","action":"x"})), json!({"cmd":"action","action":"workspace-set-layout","layout":"toggle"}));
         assert_eq!(action_request("config-reload", Value::Null), json!({"cmd":"action","action":"config-reload"}));
-        assert_eq!(subscribe_request(&EVENT_FAMILIES), json!({"cmd":"subscribe","events":["workspaces","windows","outputs","submap","keyboard_layout"]}));
+        assert_eq!(subscribe_request(&EVENT_FAMILIES), json!({"cmd":"subscribe","events":["workspaces","windows","outputs","submap","keyboard_layout","overview"]}));
     }
 
     #[test]
@@ -632,10 +658,13 @@ mod tests {
         assert!(!drop_unsupported(&json!({"event":"submap","data":null}), &mut families), "an ordinary event");
         assert!(!drop_unsupported(&json!({"err":"something unrelated"}), &mut families));
         assert!(drop_unsupported(&json!({"err":"unknown subscription event: keyboard_layout"}), &mut families));
-        assert_eq!(families, ["workspaces", "windows", "outputs", "submap"]);
+        assert_eq!(families, ["workspaces", "windows", "outputs", "submap", "overview"]);
         // Names inside other words are not matches.
         assert!(!drop_unsupported(&json!({"err":"unknown subscription event: windows2"}), &mut families));
-        assert_eq!(subscribe_request(&families), json!({"cmd":"subscribe","events":["workspaces","windows","outputs","submap"]}));
+        assert_eq!(subscribe_request(&families), json!({"cmd":"subscribe","events":["workspaces","windows","outputs","submap","overview"]}));
+        // An older Umbriel without the overview family keeps the rest.
+        assert!(drop_unsupported(&json!({"err":"unknown subscription event: overview"}), &mut families));
+        assert_eq!(families, ["workspaces", "windows", "outputs", "submap"]);
     }
 
     #[test]

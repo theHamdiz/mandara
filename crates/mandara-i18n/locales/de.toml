@@ -3473,6 +3473,9 @@
 "Rename apps or give them your own icon" = "Apps umbenennen oder ihnen ein eigenes Symbol geben"
 "Renamed to {name}" = "Umbenannt in {name}"
 "Reopen with what you typed last (selected, so typing replaces it)" = "Mit der zuletzt eingegebenen Suche wieder öffnen (markiert, sodass Tippen sie ersetzt)"
+"Type in the overview" = "In der Übersicht tippen"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Nur Niri und Umbriel: Andere Compositoren melden nicht, wann ihre Übersicht öffnet"
+"Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "Tippen bei geöffneter Übersicht des Compositors (Niri, Umbriel) öffnet den Starter mit dem Getippten; die Pfeiltasten bewegen sich weiter durch die Übersicht"
 "Repeat delay" = "Verzögerung bis zur Wiederholung"
 "Repeat rate" = "Wiederholrate"
 "Replace my settings?" = "Meine Einstellungen ersetzen?"
@@ -6174,6 +6177,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "Die Tiefenmaske des aktuellen Hintergrundbilds anzeigen oder neu erzeugen (`depth status` / `depth regenerate` des Tiefen-Plugins)"
 "The depth effect's mode, model, current mask and last model run" = "Modus, Modell, aktuelle Maske und letzter Modelllauf des Tiefeneffekts"
 "Turn on the depth effect first" = "Schalte zuerst den Tiefeneffekt ein"
+"Turn on the launcher first" = "Schalte zuerst den Starter ein"
 "Wallpaper depth" = "Hintergrundtiefe"
 
 # ── Desktop widget shapes, clocks and productivity ──
@@ -8689,7 +8693,7 @@
 
 "Text is sent only when you press Translate" = "Text wird erst beim Drücken von Übersetzen gesendet"
 
-"Text is sent only when you press Translate." = "Text wird erst beim Drücken von Übersetzen gesendet."
+"Text is sent only when you press Translate or Enter. Shift+Enter starts a new line." = "Der Text wird nur gesendet, wenn du Übersetzen oder die Eingabetaste drückst. Umschalt+Eingabe beginnt eine neue Zeile."
 
 "Text to send" = "Zu sendender Text"
 

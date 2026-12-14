@@ -789,18 +789,18 @@ pub fn open_app(desktop_id: &str, cx: &mut App) -> Result<(), String> {
 
 /// Pins an app to the dock.
 pub fn pin_to_dock(desktop_id: &str, cx: &mut App) {
-    let id = desktop_id.trim_end_matches(".desktop").to_string();
+    let id = desktop_id.to_string();
     crate::state::update_config(cx, move |c| {
-        if !c.dock.pinned.iter().any(|p| p == &id) {
-            c.dock.pinned.push(id);
-        }
+        c.dock.pin(&id);
     });
 }
 
 /// Takes an app off the dock.
 pub fn unpin_from_dock(desktop_id: &str, cx: &mut App) {
-    let id = desktop_id.trim_end_matches(".desktop").to_string();
-    crate::state::update_config(cx, move |c| c.dock.pinned.retain(|p| p != &id));
+    let id = desktop_id.to_string();
+    crate::state::update_config(cx, move |c| {
+        c.dock.unpin(&id);
+    });
 }
 
 /// `[paths…, flags…]` → paths and options.
