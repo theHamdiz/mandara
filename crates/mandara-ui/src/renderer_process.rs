@@ -311,7 +311,7 @@ mod tests {
             "/bin/sh".into(),
             vec![
                 "-c".into(),
-                "sleep 30 & echo $$ $! > \"$1\"; wait".into(),
+                "sleep 30 & echo $$ $! > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"; wait".into(),
                 "renderer".into(),
                 marker.clone().into(),
             ],
@@ -359,14 +359,18 @@ mod tests {
             "/bin/sh".into(),
             vec![
                 "-c".into(),
-                "sleep 30 & echo $$ $! > \"$1\"; wait".into(),
+                "sleep 30 & echo $$ $! > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"; wait".into(),
                 "renderer".into(),
                 marker.clone(),
             ],
             tx,
         );
         let Report::Spawned(Ok(guardian)) = report(&rx, &group) else { panic!("guardian did not start") };
-        std::fs::write(Path::new(&marker).with_extension("guardian"), guardian.to_string()).unwrap();
+        // Rename into place so the test never sees the file before its id is written.
+        let guardian_file = Path::new(&marker).with_extension("guardian");
+        let staged = guardian_file.with_extension("guardian.tmp");
+        std::fs::write(&staged, guardian.to_string()).unwrap();
+        std::fs::rename(&staged, &guardian_file).unwrap();
         if std::env::var("MANDARA_RENDERER_TEST_PAUSED").is_ok_and(|value| value == "1") {
             let marker =
                 Path::new(&std::env::var_os("MANDARA_RENDERER_TEST_PARENT").unwrap()).to_path_buf();
@@ -420,9 +424,12 @@ mod tests {
                     .split_whitespace()
                     .filter_map(|pid| pid.parse().ok())
                     .collect();
-                if pids.len() == 2 && marker.with_extension("guardian").exists() && (!paused || marker.with_extension("paused").exists()) {
+                let guardian = std::fs::read_to_string(marker.with_extension("guardian"))
+                    .ok()
+                    .and_then(|text| text.trim().parse::<u32>().ok());
+                if let Some(guardian) = guardian.filter(|_| pids.len() == 2 && (!paused || marker.with_extension("paused").exists())) {
                     let mut pids = pids;
-                    pids.push(std::fs::read_to_string(marker.with_extension("guardian")).unwrap().parse().unwrap());
+                    pids.push(guardian);
                     break pids;
                 }
             }
