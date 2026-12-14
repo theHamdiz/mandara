@@ -111,6 +111,8 @@ pub struct LiveValue {
     pending: Option<f32>,
     /// When the last write completed.
     last_done: Option<Instant>,
+    /// Counts the writes handed out: the latest one's number.
+    writes: u64,
 }
 
 fn same(a: f32, b: Option<f32>) -> bool {
@@ -160,6 +162,7 @@ impl LiveValue {
             Some(next) => {
                 self.sent = Some(next);
                 self.in_flight = Some(now);
+                self.writes += 1;
                 Some(next)
             }
             None => {
@@ -167,6 +170,22 @@ impl LiveValue {
                 None
             }
         }
+    }
+
+    /// The number of the latest write handed out (see [`Self::answered`]).
+    pub fn latest_write(&self) -> u64 {
+        self.writes
+    }
+
+    /// Write number `write` was answered. Only the latest write's answer
+    /// completes it: an earlier one, given up after [`WRITE_TIMEOUT`],
+    /// answering late must not settle the write that replaced it. Returns
+    /// the next value to write, as [`Self::write_done`].
+    pub fn answered(&mut self, write: u64, now: Instant) -> Option<f32> {
+        if write != self.writes || self.in_flight.is_none() {
+            return None;
+        }
+        self.write_done(now)
     }
 
     /// Whether you are dragging.
@@ -212,6 +231,24 @@ impl LiveValue {
         Some(SETTLE.saturating_sub(now.saturating_duration_since(quiet)))
     }
 
+    /// How long until the state next needs a look once released: the hold
+    /// ends (also a write that never answers, after [`WRITE_TIMEOUT`]), or
+    /// a step queued behind a slow write stops being one to step from.
+    /// `None` while dragging.
+    pub fn reconcile_in(&self, now: Instant) -> Option<Duration> {
+        let Phase::Released(at) = self.phase else { return None };
+        let quiet = self.last_done.map_or(at, |d| d.max(at)) + SETTLE;
+        let until = |t: Instant| t.saturating_duration_since(now);
+        if self.holding(now) {
+            let lost = self.in_flight.filter(|_| self.writing(now)).map(|t| t + WRITE_TIMEOUT);
+            return Some(until(lost.map_or(quiet, |l| l.max(quiet))));
+        }
+        match self.in_flight.filter(|_| !self.idle(now)) {
+            Some(t) => Some(until(t + 2 * WRITE_TIMEOUT)),
+            None => Some(Duration::ZERO),
+        }
+    }
+
     /// Nothing held and nothing being written: the state can be dropped.
     pub fn finished(&self, now: Instant) -> bool {
         !self.holding(now) && !self.writing(now)
@@ -249,6 +286,7 @@ impl LiveValue {
         }
         self.sent = Some(value);
         self.in_flight = Some(now);
+        self.writes += 1;
         Some(value)
     }
 }
@@ -296,6 +334,9 @@ impl IntoWrite for Write {
 
 struct Slot {
     model: LiveValue,
+    /// Tells this slot from an earlier one under the same key, so a reply
+    /// meant for a dropped slot never settles a newer one.
+    id: u64,
     writer: Writer,
     /// The view that draws the slider (re-rendered as the value changes).
     view: Option<EntityId>,
@@ -305,6 +346,8 @@ struct Slot {
 thread_local! {
     /// Sliders being dragged or settling, by key (the slider's element id).
     static SLOTS: RefCell<HashMap<ElementId, Slot>> = RefCell::new(HashMap::new());
+    /// The id the next slot gets.
+    static NEXT_SLOT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Your value for the slider `key` while it is held (dragging or settling).
@@ -336,17 +379,25 @@ fn notify(view: Option<EntityId>, window: &mut Window, cx: &mut App) {
 }
 
 /// Hands `value` to the slot's writer and follows the write to completion.
+/// `value` is the slot's latest write, just handed out.
 fn write(key: &ElementId, value: f32, window: &mut Window, cx: &mut App) {
-    let Some((writer, handle)) = SLOTS.with(|s| s.borrow().get(key).map(|slot| (slot.writer.clone(), slot.window))) else { return };
+    let Some((writer, handle, write)) = SLOTS.with(|s| s.borrow().get(key).map(|slot| (slot.writer.clone(), slot.window, (slot.id, slot.model.latest_write())))) else { return };
     match writer(value, window, cx) {
-        None => write_done(key, window, cx),
+        None => write_done(key, write, window, cx),
         Some(reply) => {
             let key = key.clone();
             cx.spawn(async move |cx| {
                 // A dropped reply (service gone) also ends the write.
                 let _ = reply.recv().await;
-                if cx.update_window(handle, |_, window, cx| write_done(&key, window, cx)).is_err() {
-                    SLOTS.with(|s| s.borrow_mut().remove(&key));
+                if cx.update_window(handle, |_, window, cx| write_done(&key, write, window, cx)).is_err() {
+                    // The window is gone: drop the slot, unless a newer
+                    // write or slot has taken over since.
+                    SLOTS.with(|s| {
+                        let mut s = s.borrow_mut();
+                        if s.get(&key).is_some_and(|slot| (slot.id, slot.model.latest_write()) == write) {
+                            s.remove(&key);
+                        }
+                    });
                 }
             })
             .detach();
@@ -354,8 +405,9 @@ fn write(key: &ElementId, value: f32, window: &mut Window, cx: &mut App) {
     }
 }
 
-fn write_done(key: &ElementId, window: &mut Window, cx: &mut App) {
-    let Some((next, view)) = SLOTS.with(|s| s.borrow_mut().get_mut(key).map(|slot| (slot.model.write_done(Instant::now()), slot.view))) else { return };
+/// Write `write` (slot id, write number) was answered.
+fn write_done(key: &ElementId, (slot, number): (u64, u64), window: &mut Window, cx: &mut App) {
+    let Some((next, view)) = SLOTS.with(|s| s.borrow_mut().get_mut(key).filter(|it| it.id == slot).map(|it| (it.model.answered(number, Instant::now()), it.view))) else { return };
     match next {
         Some(value) => write(key, value, window, cx),
         None => {
@@ -366,9 +418,10 @@ fn write_done(key: &ElementId, window: &mut Window, cx: &mut App) {
 }
 
 /// Redraws the slider once its hold has expired (so it shows the owner's
-/// value again) and drops its state.
+/// value again) and drops its state once nothing is queued either, looking
+/// again until then.
 fn schedule_reconcile(key: &ElementId, cx: &mut App) {
-    let Some(delay) = SLOTS.with(|s| s.borrow().get(key).and_then(|slot| slot.model.hold_ends_in(Instant::now()))) else { return };
+    let Some(delay) = SLOTS.with(|s| s.borrow().get(key).and_then(|slot| slot.model.reconcile_in(Instant::now()))) else { return };
     let key = key.clone();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(delay + RECONCILE_MARGIN).await;
@@ -376,13 +429,23 @@ fn schedule_reconcile(key: &ElementId, cx: &mut App) {
             let done = SLOTS.with(|s| {
                 let mut s = s.borrow_mut();
                 let slot = s.get(&key)?;
-                let finished = slot.model.finished(Instant::now());
+                let now = Instant::now();
+                let finished = slot.model.finished(now);
                 let (view, window) = (slot.view, slot.window);
-                if finished {
+                // The hold has ended (redraw), but a step still queued
+                // behind a slow write keeps the slot to step from.
+                let idle = slot.model.idle(now);
+                if idle {
                     s.remove(&key);
                 }
-                finished.then_some((view, window))
+                // Still held or queued: look again when that ends.
+                let again = !idle && !slot_dragging(&s, &key);
+                Some((finished.then_some((view, window)), again))
             });
+            let Some((done, again)) = done else { return };
+            if again {
+                schedule_reconcile(&key, cx);
+            }
             match done {
                 Some((Some(view), _)) => cx.notify(view),
                 // A value with no view of its own (a bar chip's nudges):
@@ -397,17 +460,42 @@ fn schedule_reconcile(key: &ElementId, cx: &mut App) {
     .detach();
 }
 
+fn slot_dragging(slots: &HashMap<ElementId, Slot>, key: &ElementId) -> bool {
+    slots.get(key).is_some_and(|slot| slot.model.dragging())
+}
+
 fn press(key: &ElementId, value: f32, view: Option<EntityId>, writer: Writer, window: &mut Window, cx: &mut App) {
     let now = Instant::now();
+    let mut dropped = Vec::new();
     let to_write = SLOTS.with(|s| {
         let mut s = s.borrow_mut();
-        s.retain(|_, slot| !slot.model.idle(now));
-        let slot = s.entry(key.clone()).or_insert_with(|| Slot { model: LiveValue::default(), writer: writer.clone(), view, window: window.window_handle() });
+        s.retain(|k, slot| {
+            let idle = slot.model.idle(now);
+            if idle && k != key {
+                dropped.push((slot.view, slot.window));
+            }
+            !idle
+        });
+        let slot = s.entry(key.clone()).or_insert_with(|| {
+            let id = NEXT_SLOT.with(|n| n.replace(n.get() + 1));
+            Slot { model: LiveValue::default(), id, writer: writer.clone(), view, window: window.window_handle() }
+        });
         slot.writer = writer;
         slot.view = view.or(slot.view);
         slot.window = window.window_handle();
         slot.model.press(value, now)
     });
+    // A dropped slider whose own reconcile timer has not fired yet shows
+    // the owner's value again from here.
+    for (dropped_view, handle) in dropped {
+        match dropped_view {
+            Some(v) => cx.notify(v),
+            None if handle == window.window_handle() => window.refresh(),
+            None => {
+                let _ = cx.update_window(handle, |_, window, _| window.refresh());
+            }
+        }
+    }
     notify(view, window, cx);
     if let Some(v) = to_write {
         write(key, v, window, cx);
@@ -748,6 +836,43 @@ mod tests {
         notch(&mut m, t0);
         assert_eq!(m.target(t0 + 2 * WRITE_TIMEOUT), None);
         assert!(m.idle(t0 + 2 * WRITE_TIMEOUT), "and its state can go");
+    }
+
+    #[test]
+    fn a_late_answer_never_settles_the_write_that_replaced_it() {
+        let t0 = Instant::now();
+        let mut m = LiveValue::default();
+        assert_eq!(m.press(0.4, t0), Some(0.4));
+        m.release(t0);
+        let a = m.latest_write();
+        // A never answers in time: C goes out in its place.
+        let late = t0 + WRITE_TIMEOUT + SETTLE;
+        assert_eq!(m.press(0.6, late), Some(0.6));
+        m.release(late);
+        let c = m.latest_write();
+        assert_ne!(a, c);
+        // A answers now: C is still in flight, so the next notch waits.
+        assert_eq!(m.answered(a, late), None);
+        assert_eq!(m.press(0.65, late), None, "waits behind C");
+        // C's own answer sends it.
+        assert_eq!(m.answered(c, late), Some(0.65));
+    }
+
+    #[test]
+    fn a_released_value_is_looked_at_again_until_it_can_go() {
+        let t0 = Instant::now();
+        let mut m = LiveValue::default();
+        m.press(0.55, t0);
+        assert_eq!(m.reconcile_in(t0), None, "dragging");
+        m.release(t0);
+        // Never answered: the hold ends at the write timeout, not before.
+        assert_eq!(m.reconcile_in(t0), Some(WRITE_TIMEOUT));
+        m.press(0.6, t0);
+        m.release(t0);
+        // Past it, 0.6 is still queued until twice the timeout.
+        let late = t0 + WRITE_TIMEOUT + SETTLE;
+        assert_eq!(m.reconcile_in(late), Some(2 * WRITE_TIMEOUT - (WRITE_TIMEOUT + SETTLE)));
+        assert_eq!(m.reconcile_in(t0 + 2 * WRITE_TIMEOUT), Some(Duration::ZERO), "idle: drop it now");
     }
 
     #[test]
