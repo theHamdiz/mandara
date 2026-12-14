@@ -26,9 +26,20 @@ const GTK_THEME_KEY: &str = "gtk-theme";
 const SECTION: &str = "Settings";
 const PREFER_DARK_KEY: &str = "gtk-application-prefer-dark-theme";
 const THEME_NAME_KEY: &str = "gtk-theme-name";
-const SETTINGS_FILES: [&str; 2] = ["gtk-3.0/settings.ini", "gtk-4.0/settings.ini"];
+/// Each GTK's settings file, and the folder its themes keep their CSS in.
+const SETTINGS_FILES: [(&str, Gtk); 2] = [("gtk-3.0/settings.ini", Gtk::Three), ("gtk-4.0/settings.ini", Gtk::Four)];
+
+/// A GTK major version: each loads only its own themes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gtk {
+    Three,
+    Four,
+}
 /// GTK 3 draws Adwaita and its dark variant without any files.
 const BUILTIN_THEMES: [&str; 3] = ["Adwaita", "Adwaita-dark", "HighContrast"];
+/// The themes GTK 4 draws without any files (`Default` from 4.14 on).
+const BUILTIN_GTK4_THEMES: [&str; 8] =
+    ["Adwaita", "Adwaita-dark", "HighContrast", "HighContrastInverse", "Default", "Default-dark", "Default-hc", "Default-hc-dark"];
 /// A theme name is a folder name; longer ones can't be installed.
 const MAX_THEME_NAME: usize = 255;
 /// More words than any real theme name has.
@@ -56,6 +67,7 @@ impl Gsettings for GsettingsCommand {
             Run::Missing => Ok(None),
             Run::Done(out) => Ok(out.status.success().then(|| unquote(String::from_utf8_lossy(&out.stdout).trim()))),
             Run::TimedOut => Err(format!("gsettings get {SCHEMA} {key} timed out")),
+            Run::Unreadable => Err(format!("gsettings get {SCHEMA} {key}: unreadable output")),
         }
     }
 
@@ -63,7 +75,7 @@ impl Gsettings for GsettingsCommand {
         match run("gsettings", &["set", SCHEMA, key, value], GSETTINGS_TIMEOUT) {
             Run::Done(out) if out.status.success() => Ok(()),
             Run::TimedOut => Err(format!("gsettings set {SCHEMA} {key} {value} timed out")),
-            Run::Missing | Run::Done(_) => Err(format!("gsettings set {SCHEMA} {key} {value} failed")),
+            Run::Missing | Run::Unreadable | Run::Done(_) => Err(format!("gsettings set {SCHEMA} {key} {value} failed")),
         }
     }
 }
@@ -75,25 +87,53 @@ enum Run {
     Done(Output),
     /// Stopped at the deadline (killed and reaped).
     TimedOut,
+    /// It ran, but its output couldn't be read.
+    Unreadable,
 }
 
-/// Runs `program` with `args` for at most `timeout`. Its output is a
-/// short value, well inside a pipe's buffer, so it is read once it exits.
+/// Runs `program` with `args` for at most `timeout`, its output included:
+/// a process it started may hold the output open after it exits.
 fn run(program: &str, args: &[&str], timeout: Duration) -> Run {
     let child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
     let Ok(mut child) = child else { return Run::Missing };
     let deadline = Instant::now() + timeout;
-    loop {
+    // A short-lived reader: it ends when the output closes, and is left
+    // behind (never joined) if that outlasts the deadline.
+    let (sent, output) = std::sync::mpsc::sync_channel(1);
+    if let Some(mut stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = sent.send(std::io::Read::read_to_end(&mut stdout, &mut bytes).map(|_| bytes));
+        });
+    }
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => return child.wait_with_output().map_or(Run::Missing, Run::Done),
+            Ok(Some(status)) => break Some(status),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(GSETTINGS_POLL),
-            Ok(None) | Err(_) => {
-                // Already gone is fine: wait reaps it either way.
-                let _ = child.kill();
-                let _ = child.wait();
-                return Run::TimedOut;
-            }
+            Ok(None) | Err(_) => break None,
         }
+    };
+    let stdout = status.and_then(|_| output.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok());
+    match (status, stdout) {
+        (Some(status), Some(Ok(stdout))) => Run::Done(Output { status, stdout, stderr: Vec::new() }),
+        (Some(_), Some(Err(_))) => Run::Unreadable,
+        _ => {
+            // Already gone is fine: wait reaps it either way.
+            let _ = child.kill();
+            let _ = child.wait();
+            Run::TimedOut
+        }
+    }
+}
+
+/// Sets `key` and reads it back: `gsettings set` succeeds once dconf
+/// takes the write, before it is saved, so only a fresh read shows that
+/// it was.
+fn set_confirmed(gs: &dyn Gsettings, key: &str, value: &str) -> Result<(), String> {
+    gs.set(key, value)?;
+    match gs.get(key)? {
+        Some(saved) if saved == value => Ok(()),
+        _ => Err(format!("gsettings {SCHEMA} {key} {value} was not saved")),
     }
 }
 
@@ -124,7 +164,16 @@ impl Env {
 
     /// A GTK 3 theme by this name can be loaded.
     fn has_gtk3_theme(&self, name: &str) -> bool {
-        BUILTIN_THEMES.contains(&name) || self.theme_dirs.iter().any(|dir| dir.join(name).join("gtk-3.0").is_dir())
+        self.has_theme(name, Gtk::Three)
+    }
+
+    /// A theme by this name can be loaded by that GTK.
+    fn has_theme(&self, name: &str, gtk: Gtk) -> bool {
+        let (builtin, folder): (&[&str], _) = match gtk {
+            Gtk::Three => (&BUILTIN_THEMES, "gtk-3.0"),
+            Gtk::Four => (&BUILTIN_GTK4_THEMES, "gtk-4.0"),
+        };
+        builtin.contains(&name) || self.theme_dirs.iter().any(|dir| dir.join(name).join(folder).is_dir())
     }
 }
 
@@ -231,7 +280,7 @@ pub fn apply(dark: bool, color_scheme: bool, env: &Env, gs: &dyn Gsettings) -> R
     if color_scheme {
         match gs.get(SCHEME_KEY) {
             Ok(Some(current)) if current == scheme => report.scheme = true,
-            Ok(Some(_)) => match gs.set(SCHEME_KEY, scheme) {
+            Ok(Some(_)) => match set_confirmed(gs, SCHEME_KEY, scheme) {
                 Ok(()) => {
                     report.scheme = true;
                     report.changed.push(format!("gsettings:{SCHEME_KEY}"));
@@ -245,7 +294,7 @@ pub fn apply(dark: bool, color_scheme: bool, env: &Env, gs: &dyn Gsettings) -> R
     match gs.get(GTK_THEME_KEY) {
         Ok(Some(current)) => {
             if let Some(variant) = gtk_variant(&current, dark, |n| env.has_gtk3_theme(n)) {
-                match gs.set(GTK_THEME_KEY, &variant) {
+                match set_confirmed(gs, GTK_THEME_KEY, &variant) {
                     Ok(()) => report.changed.push(format!("gsettings:{GTK_THEME_KEY}")),
                     Err(error) => errors.push(error),
                 }
@@ -254,11 +303,15 @@ pub fn apply(dark: bool, color_scheme: bool, env: &Env, gs: &dyn Gsettings) -> R
         Ok(None) => {}
         Err(error) => errors.push(error),
     }
-    for file in SETTINGS_FILES {
-        match apply_settings_ini(&env.config.join(file), dark, env) {
+    for (file, gtk) in SETTINGS_FILES {
+        match apply_settings_ini(&env.config.join(file), dark, env, gtk) {
             Ok(true) => report.changed.push(file.to_string()),
             Ok(false) => {}
-            Err(error) => errors.push(error),
+            Err(FileError::Landed(error)) => {
+                report.changed.push(file.to_string());
+                errors.push(error);
+            }
+            Err(FileError::Failed(error)) => errors.push(error),
         }
     }
     report.error = errors.into_iter().next();
@@ -324,13 +377,14 @@ fn settings_ini_text(text: &str, dark: bool, installed: impl Fn(&str) -> bool) -
     (next != text).then_some(next)
 }
 
-fn apply_settings_ini(path: &Path, dark: bool, env: &Env) -> Result<bool, String> {
+fn apply_settings_ini(path: &Path, dark: bool, env: &Env, gtk: Gtk) -> Result<bool, FileError> {
+    use FileError::{Failed, Landed};
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(format!("{}: {error}", path.display())),
+        Err(error) => return Err(Failed(format!("{}: {error}", path.display()))),
     };
-    let Some(next) = settings_ini_text(&text, dark, |n| env.has_gtk3_theme(n)) else { return Ok(false) };
+    let Some(next) = settings_ini_text(&text, dark, |n| env.has_theme(n, gtk)) else { return Ok(false) };
     // Read-compare-write under the file's lock: an edit made meanwhile by
     // another app is never overwritten.
     let written = (|| -> anyhow::Result<()> {
@@ -338,8 +392,21 @@ fn apply_settings_ini(path: &Path, dark: bool, env: &Env) -> Result<bool, String
         let before = lock.check(text.as_bytes())?;
         mandara_config::store::write_atomic_checked(&lock, before, next.as_bytes()).map(|_| ())
     })();
-    written.map_err(|error| format!("{}: {error:#}", path.display()))?;
-    Ok(true)
+    match written {
+        Ok(()) => Ok(true),
+        // The new text is in place (only saving the folder failed, say):
+        // the change happened, and the error is still reported.
+        Err(error) if std::fs::read_to_string(path).is_ok_and(|now| now == next) => Err(Landed(format!("{}: {error:#}", path.display()))),
+        Err(error) => Err(Failed(format!("{}: {error:#}", path.display()))),
+    }
+}
+
+/// Why a settings file wasn't cleanly written.
+enum FileError {
+    /// The file wasn't changed.
+    Failed(String),
+    /// The file holds the new text, but finishing the write failed.
+    Landed(String),
 }
 
 #[cfg(test)]
@@ -354,6 +421,8 @@ mod tests {
         refuse: bool,
         /// The color-scheme key never answers.
         scheme_hangs: bool,
+        /// `set` succeeds but the value is never saved (a failed dconf commit).
+        loses_writes: bool,
     }
 
     impl FakeGsettings {
@@ -362,7 +431,7 @@ mod tests {
         }
 
         fn with(pairs: &[(&str, &str)]) -> Self {
-            Self { values: RefCell::new(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()), refuse: false, scheme_hangs: false }
+            Self { values: RefCell::new(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()), refuse: false, scheme_hangs: false, loses_writes: false }
         }
     }
 
@@ -378,7 +447,9 @@ mod tests {
             if self.refuse {
                 return Err(format!("gsettings set {SCHEMA} {key} {value} failed"));
             }
-            self.values.borrow_mut().insert(key.into(), value.into());
+            if !self.loses_writes {
+                self.values.borrow_mut().insert(key.into(), value.into());
+            }
             Ok(())
         }
     }
@@ -524,6 +595,42 @@ mod tests {
         assert!(!report.scheme);
         assert_eq!(report.changed, ["gsettings:gtk-theme"]);
         assert_eq!(gs.value(GTK_THEME_KEY).as_deref(), Some("adw-gtk3-dark"));
+    }
+
+    #[test]
+    fn an_unsaved_write_is_no_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path(), &[]);
+        let gs = FakeGsettings { loses_writes: true, ..FakeGsettings::with(&[(SCHEME_KEY, "prefer-light")]) };
+        let report = apply(true, true, &env, &gs);
+        assert!(!report.scheme && report.changed.is_empty());
+        assert!(report.error.is_some_and(|e| e.contains("not saved")));
+    }
+
+    #[test]
+    fn gtk_4_settings_only_get_a_theme_gtk_4_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path(), &["Foo", "Foo-Dark"]); // GTK 3 CSS only
+        std::fs::create_dir_all(dir.path().join("themes/Foo-Dark/gtk-4.0")).unwrap();
+        for name in ["gtk-3.0", "gtk-4.0"] {
+            let path = env.config.join(name).join("settings.ini");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "[Settings]\ngtk-theme-name=Foo-Dark\n").unwrap();
+        }
+        apply(false, true, &env, &FakeGsettings::default());
+        let read = |name: &str| std::fs::read_to_string(env.config.join(name).join("settings.ini")).unwrap();
+        assert_eq!(read("gtk-3.0"), "[Settings]\ngtk-theme-name=Foo\n");
+        assert_eq!(read("gtk-4.0"), "[Settings]\ngtk-theme-name=Foo-Dark\n", "Foo has no GTK 4 CSS");
+        assert!(env.has_theme("Default-dark", Gtk::Four) && !env.has_theme("Default-dark", Gtk::Three));
+    }
+
+    #[test]
+    fn output_held_open_by_a_leftover_process_still_times_out() {
+        let start = Instant::now();
+        let run = run("sh", &["-c", "sleep 3 & echo started"], Duration::from_millis(200));
+        assert!(matches!(run, Run::TimedOut));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(matches!(super::run("echo", &["prefer-dark"], Duration::from_secs(5)), Run::Done(out) if out.stdout == b"prefer-dark\n"));
     }
 
     #[test]
