@@ -100,6 +100,8 @@ struct OverviewTyping {
     steps: Option<async_channel::Sender<OverviewStep>>,
     /// Set when `steps` is given up: its worker sends nothing more.
     stale: Option<Arc<AtomicBool>>,
+    /// The overview opening (`Hub::overview_openings`) `steps` belongs to.
+    opening: u64,
     /// A Close waiting for room in a full queue: steps until it is queued
     /// are dropped, so none can take the slot ahead of it (they would act
     /// on an overview that is closing anyway).
@@ -120,7 +122,20 @@ pub fn init(cx: &mut App) {
 }
 
 fn sync(cx: &mut App) {
-    let overview = hub(cx).read(cx).overview_open;
+    let (overview, openings) = { let hub = hub(cx).read(cx); (hub.overview_open, hub.overview_openings) };
+    // Steps from an overview that has closed are thrown away before
+    // anything new is queued, also when it reopened within one batch.
+    if queue_is_stale(overview, cx.global::<OverviewTyping>().opening, openings) {
+        let t = cx.global_mut::<OverviewTyping>();
+        if let Some(stale) = t.stale.take() {
+            stale.store(true, Ordering::Relaxed);
+        }
+        // A Close waiting for room gives up too.
+        if let Some(tx) = t.steps.take() {
+            tx.close();
+        }
+        t.close_pending = false;
+    }
     let launcher = shell(cx).read(cx).launcher_open;
     let enabled = {
         let cfg = config(cx).read(cx).snapshot();
@@ -137,17 +152,6 @@ fn sync(cx: &mut App) {
             cx.global_mut::<OverviewTyping>().from_overview = false;
             step(OverviewStep::Close, cx);
         }
-    }
-    if !overview {
-        let t = cx.global_mut::<OverviewTyping>();
-        if let Some(stale) = t.stale.take() {
-            stale.store(true, Ordering::Relaxed);
-        }
-        // A Close waiting for room gives up too.
-        if let Some(tx) = t.steps.take() {
-            tx.close();
-        }
-        t.close_pending = false;
     }
     if !launcher && !overview {
         cx.global_mut::<OverviewTyping>().from_overview = false;
@@ -204,13 +208,15 @@ fn step(step: OverviewStep, cx: &mut App) {
     }
     // A key handled after the overview reported closing starts no queue:
     // its step would act on whatever overview opens next.
-    let Some(backend) = hub(cx).read(cx).overview_open.then(|| hub(cx).read(cx).compositor.clone()).flatten() else { return };
+    let (open, opening, backend) = { let hub = hub(cx).read(cx); (hub.overview_open, hub.overview_openings, hub.compositor.clone()) };
+    let Some(backend) = backend.filter(|_| open) else { return };
     let (tx, rx) = async_channel::bounded(STEP_QUEUE);
     let _ = tx.try_send(step);
     let stale = Arc::new(AtomicBool::new(false));
     let t = cx.global_mut::<OverviewTyping>();
     t.steps = Some(tx);
     t.stale = Some(stale.clone());
+    t.opening = opening;
     t.queue += 1;
     cx.background_spawn(async move {
         while let Ok(step) = rx.recv().await {
@@ -224,6 +230,12 @@ fn step(step: OverviewStep, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Whether the step queue made during overview opening `queue` must be
+/// given up: the overview has closed, or closed and opened again since.
+fn queue_is_stale(open: bool, queue: u64, openings: u64) -> bool {
+    !open || queue != openings
 }
 
 fn pressed(action: KeyAction, cx: &mut App) {
@@ -318,6 +330,13 @@ mod tests {
         assert!(!wants_catcher(false, true, false), "the setting is off");
         assert!(!wants_catcher(true, false, false), "no overview");
         assert!(!wants_catcher(true, true, true), "the launcher has the keyboard");
+    }
+
+    #[test]
+    fn steps_never_outlive_their_overview() {
+        assert!(!queue_is_stale(true, 3, 3), "the same overview: steps keep their order");
+        assert!(queue_is_stale(false, 3, 3), "closed");
+        assert!(queue_is_stale(true, 3, 4), "closed and reopened before the shell looked");
     }
 
     #[test]

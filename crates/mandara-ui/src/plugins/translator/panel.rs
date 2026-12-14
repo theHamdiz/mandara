@@ -50,6 +50,9 @@ pub(super) struct State {
     /// The panel opening ([`PanelCx::opening`]) the editor last took the
     /// keyboard on: once per opening, however the panel closed.
     focused: Cell<u32>,
+    /// The language picker was open on the last render: the editor takes
+    /// the keyboard back once it closes (a language chosen, or Back).
+    picking: Cell<bool>,
 }
 
 impl State {
@@ -68,7 +71,7 @@ impl State {
             change.borrow_mut().query = value;
             notify(&change, cx);
         }), cx));
-        Self { model, input, search, focused: Cell::new(0) }
+        Self { model, input, search, focused: Cell::new(0), picking: Cell::new(false) }
     }
 }
 
@@ -159,8 +162,13 @@ pub(super) fn render(state: &State, context: &PanelCx, p: &MandaraPalette, windo
     // Opening the panel puts the keyboard in the editor, so typing goes
     // straight into the text to translate. While the language picker is
     // open it keeps the keyboard, and the editor takes it once it closes.
-    if context.progress() > 0.0 && state.model.borrow().picker.is_none() && state.focused.replace(context.opening()) != context.opening() {
-        state.input.update(cx, |field, cx| field.focus(window, cx));
+    let picking = state.model.borrow().picker.is_some();
+    let dismissed = state.picking.replace(picking) && !picking;
+    if context.progress() > 0.0 && !picking {
+        let opened = state.focused.replace(context.opening()) != context.opening();
+        if opened || dismissed {
+            state.input.update(cx, |field, cx| field.focus(window, cx));
+        }
     }
     let preferences = settings(&crate::state::config(cx).read(cx).snapshot());
     let (catalog, output) = {
