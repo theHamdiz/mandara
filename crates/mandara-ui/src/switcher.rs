@@ -21,6 +21,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
@@ -83,8 +84,20 @@ const OPEN_SCALE_FROM: f32 = 0.94;
 /// modifier held, the release happened before it mapped: commit. The held
 /// state can arrive well after focus: through an input method (fcitx5) it
 /// was measured at ~225 ms, so a shorter grace switched windows on a held
-/// Alt+Tab without showing the switcher. A quick tap shows it this long.
+/// Alt+Tab without showing the switcher. Used while an input method runs,
+/// and until the first check for one has finished.
 const RELEASE_GRACE: Duration = Duration::from_millis(500);
+/// The grace without an input method: the compositor sends the modifier
+/// state together with keyboard focus, so a quick tap switches at once.
+const RELEASE_GRACE_DIRECT: Duration = Duration::from_millis(120);
+/// The pointer must travel this far (logical px) before hovering a card
+/// takes the selection from the keyboard.
+const HOVER_TRAVEL: f32 = 12.0;
+/// A new Alt+Tab this soon after a switch counts the window it switched
+/// to as the most recent, even before the compositor reports it.
+const RECENT_SWITCH: Duration = Duration::from_millis(1500);
+/// Input method daemons whose key routing delays the modifier state.
+const INPUT_METHODS: [&str; 8] = ["fcitx5", "fcitx", "ibus-daemon", "kime", "uim-xim", "scim", "hime", "gcin"];
 /// Demo mode closes by itself after this long (never commits).
 const DEMO_TIMEOUT: Duration = Duration::from_millis(2600);
 /// Demo mode steps the selection this often.
@@ -116,6 +129,13 @@ impl Thumbs {
 
 /// Release closed-window previews on native window-list events, even while hidden.
 pub(crate) fn retain_previews(live: &[Toplevel], cx: &mut App) {
+    // Once the compositor reports the switched-to window as focused, the
+    // order needs no more correcting (a later click must win).
+    // Only a focus change counts: a title update that still reports the
+    // old active window says nothing about the switches since.
+    if cx.has_global::<Switcher>() {
+        cx.global_mut::<Switcher>().native_update(live.iter().find(|w| w.activated).map(|w| w.id));
+    }
     if cx.has_global::<Thumbs>() {
         cx.global_mut::<Thumbs>().retain_live(live);
     }
@@ -124,8 +144,143 @@ pub(crate) fn retain_previews(live: &[Toplevel], cx: &mut App) {
 #[derive(Default)]
 struct Switcher {
     handle: Option<WindowHandle<SwitcherView>>,
+    /// Recent switches the compositor may not have reported yet, oldest
+    /// first: (from the window then most recent, to the window chosen, when).
+    switches: Vec<(u64, u64, Instant)>,
+    /// The active window in the last native window list.
+    active: Option<u64>,
 }
 impl Global for Switcher {}
+
+impl Switcher {
+    /// Learns the native active window before the first switch is recorded,
+    /// so the first native update after it can tell a focus change from a
+    /// title change.
+    fn seed_active(&mut self, active: Option<u64>) {
+        if self.active.is_none() {
+            self.active = active;
+        }
+    }
+
+    /// Records a committed switch for replay until the compositor reports it.
+    fn record_switch(&mut self, from: u64, to: u64, now: Instant) {
+        // Already reported active with nothing pending: nothing to correct
+        // (and no later focus change would clear it). Pending switches
+        // expire after RECENT_SWITCH, so a chain back to the active
+        // window is still replayed.
+        if self.active != Some(to) || !self.switches.is_empty() {
+            self.switches.push((from, to, now));
+            if self.switches.len() > SWITCH_HISTORY {
+                self.switches.remove(0);
+            }
+        }
+    }
+
+    /// A native window-list update reporting `active` as focused.
+    fn native_update(&mut self, active: Option<u64>) {
+        acknowledge_switches(&mut self.switches, &mut self.active, active);
+    }
+}
+
+/// Whether an input method runs: unknown until checked, then no / yes.
+static INPUT_METHOD: AtomicU8 = AtomicU8::new(INPUT_METHOD_UNKNOWN);
+const INPUT_METHOD_UNKNOWN: u8 = 0;
+const INPUT_METHOD_NONE: u8 = 1;
+const INPUT_METHOD_FOUND: u8 = 2;
+/// A check is in flight (checks are coalesced).
+static INPUT_METHOD_CHECKING: AtomicBool = AtomicBool::new(false);
+/// When the last check started: checks run at most this often.
+static INPUT_METHOD_CHECKED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+const INPUT_METHOD_RECHECK: Duration = Duration::from_secs(30);
+
+/// The release grace for the next opening: short only once a check found
+/// no input method.
+fn release_grace() -> Duration {
+    if INPUT_METHOD.load(Ordering::Relaxed) == INPUT_METHOD_NONE { RELEASE_GRACE_DIRECT } else { RELEASE_GRACE }
+}
+
+/// Whether the environment or a running process names an input method.
+fn names_input_method(env: impl IntoIterator<Item = (String, String)>, processes: impl IntoIterator<Item = String>) -> bool {
+    const KEYS: [&str; 6] = ["XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE", "SDL_IM_MODULE", "GLFW_IM_MODULE", "INPUT_METHOD"];
+    let configured = env.into_iter().any(|(key, value)| {
+        let value = value.trim();
+        KEYS.contains(&key.as_str()) && !value.is_empty() && !value.eq_ignore_ascii_case("none") && !value.eq_ignore_ascii_case("@im=none") && !value.eq_ignore_ascii_case("simple")
+    });
+    configured || processes.into_iter().any(|comm| INPUT_METHODS.contains(&comm.trim()))
+}
+
+/// Checks for an input method off the UI thread (the result applies from
+/// the next opening, so one started after the shell is noticed too).
+fn refresh_input_method(cx: &mut App) {
+    {
+        let Ok(mut checked) = INPUT_METHOD_CHECKED.lock() else { return };
+        let now = Instant::now();
+        if checked.is_some_and(|t| now.saturating_duration_since(t) < INPUT_METHOD_RECHECK) {
+            return;
+        }
+        if INPUT_METHOD_CHECKING.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        *checked = Some(now);
+    }
+    cx.spawn(async move |_| {
+        let found = mandara_services::runtime::unblock(|| {
+            let processes = std::fs::read_dir("/proc").into_iter().flatten().flatten().filter(|e| e.file_name().as_encoded_bytes().iter().all(u8::is_ascii_digit)).filter_map(|e| std::fs::read_to_string(e.path().join("comm")).ok());
+            // `vars_os`: a variable that isn't UTF-8 must not panic the check.
+            let env = std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()));
+            names_input_method(env, processes)
+        })
+        .await;
+        INPUT_METHOD.store(if found { INPUT_METHOD_FOUND } else { INPUT_METHOD_NONE }, Ordering::Relaxed);
+        INPUT_METHOD_CHECKING.store(false, Ordering::Release);
+    })
+    .detach();
+}
+
+/// Drops the switches a focus change to `active` reports: that one and
+/// every older one (newer ones may not be reported yet). An unchanged
+/// active window, such as a title update, acknowledges nothing.
+fn acknowledge_switches(switches: &mut Vec<(u64, u64, Instant)>, seen: &mut Option<u64>, active: Option<u64>) {
+    if *seen == active {
+        return;
+    }
+    *seen = active;
+    // The oldest switch to that window: a late report of an earlier
+    // activation must not acknowledge the switches after it (A → B → A → B
+    // reporting the first B). Later ones expire or replay as no-ops.
+    if let Some(i) = switches.iter().position(|&(_, to, _)| Some(to) == active) {
+        switches.drain(..=i);
+    }
+}
+
+/// At most this many unreported switches are replayed.
+const SWITCH_HISTORY: usize = 8;
+
+/// Replays recent switches the compositor has not reported yet, oldest
+/// first, so each one's window counts as most recent: `list` may still
+/// start with the window a switch left. A switch already reported (its
+/// window is first) is skipped; once `list` starts with a window no switch
+/// expects, focus moved elsewhere and the compositor wins.
+///
+/// A switch expires with the newer ones that start where it ended: A → C
+/// then C → A keeps both while C → A is recent, so C stays second.
+fn put_recent_switches_first(list: &mut [Toplevel], switches: &[(u64, u64, Instant)], now: Instant) {
+    let Some(mut start) = switches.iter().position(|&(_, _, at)| now.saturating_duration_since(at) <= RECENT_SWITCH) else { return };
+    while start > 0 && switches[start - 1].1 == switches[start].0 {
+        start -= 1;
+    }
+    for &(from, to, _) in &switches[start..] {
+        match list.first().map(|t| t.id) {
+            Some(first) if first == to => continue,
+            Some(first) if first == from => {
+                if let Some(i) = list.iter().position(|t| t.id == to) {
+                    list[..=i].rotate_right(1);
+                }
+            }
+            _ => return,
+        }
+    }
+}
 
 /// How the overlay was opened.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -208,10 +363,14 @@ pub enum HoldVerdict {
 /// [`crate::dismiss::DEACTIVATE_SETTLE`] of a focus change is re-checked
 /// once that settles (MangoWM's leave/enter on a click carries it), and once
 /// the pointer has pressed on the panel the click decides instead.
-#[derive(Copy, Clone, Debug, Default)]
+#[derive(Copy, Clone, Debug)]
 pub struct HoldGesture {
+    /// How long to wait for a held modifier after first getting the keyboard.
+    grace: Duration,
     /// A switching modifier was seen held since opening.
     saw_held: bool,
+    /// The first held modifier came after a finished tap: a new Alt+Tab.
+    repressed: bool,
     /// When the surface first got the keyboard.
     focused_at: Option<Instant>,
     focus: FocusSettle,
@@ -219,13 +378,41 @@ pub struct HoldGesture {
     pointer_owned: bool,
 }
 
+impl Default for HoldGesture {
+    fn default() -> Self {
+        Self::with_grace(RELEASE_GRACE)
+    }
+}
+
 impl HoldGesture {
-    /// The surface's keyboard focus changed.
+    /// A gesture that waits `grace` for a held modifier after first focus.
+    pub fn with_grace(grace: Duration) -> Self {
+        Self { grace, saw_held: false, repressed: false, focused_at: None, focus: FocusSettle::default(), pointer_owned: false }
+    }
+
+    /// The surface's keyboard focus changed. The first enter is the
+    /// overlay mapping, not a click's leave/enter pair: its modifier state
+    /// is trusted at once.
     pub fn focus_changed(&mut self, active: bool, now: Instant) {
-        self.focus.changed(now);
         if active && self.focused_at.is_none() {
             self.focused_at = Some(now);
+            return;
         }
+        self.focus.changed(now);
+    }
+
+    /// Whether the gesture was a tap that is only waiting out its grace:
+    /// nothing held for three quarters of it with the keyboard (well past
+    /// the ~225 ms an input method was measured to delay the state). Another Alt+Tab then
+    /// starts a new switch instead of moving this selection.
+    pub fn tapped(&self, now: Instant) -> bool {
+        !self.saw_held && !self.pointer_owned && self.focus.remaining(now).is_none() && self.focused_at.is_some_and(|t| now.saturating_duration_since(t) >= self.grace * 3 / 4)
+    }
+
+    /// Whether another Alt+Tab now begins a new switch: this one was a
+    /// tap, or Alt went down again after it.
+    pub fn restarts(&self, now: Instant) -> bool {
+        self.repressed || self.tapped(now)
     }
 
     /// A button went down on the panel.
@@ -237,6 +424,9 @@ impl HoldGesture {
     /// a switching modifier is down.
     pub fn update(&mut self, held: bool, now: Instant) -> HoldVerdict {
         if held {
+            if !self.saw_held && self.tapped(now) {
+                self.repressed = true;
+            }
             self.saw_held = true;
             return HoldVerdict::Wait;
         }
@@ -252,8 +442,8 @@ impl HoldGesture {
         // Released before the overlay had the keyboard: commit once it has
         // had it a moment with nothing held.
         match self.focused_at.map(|t| now.saturating_duration_since(t)) {
-            Some(had) if had >= RELEASE_GRACE => HoldVerdict::Commit,
-            Some(had) => HoldVerdict::Recheck(RELEASE_GRACE - had),
+            Some(had) if had >= self.grace => HoldVerdict::Commit,
+            Some(had) => HoldVerdict::Recheck(self.grace - had),
             None => HoldVerdict::Wait,
         }
     }
@@ -272,7 +462,12 @@ pub struct SwitcherView {
     /// since: a cursor resting where a card maps must not pick that card.
     pointer_origin: Option<gpui::Point<gpui::Pixels>>,
     pointer_moved: bool,
+    /// The card under the pointer, selected once the pointer travelled.
+    hovered: Option<usize>,
     closing: bool,
+    /// Close without the outro (a hold-mode switch: the window you chose
+    /// should not wait for an animation).
+    snap_close: bool,
     /// Focus is handed over only once the exclusive overlay is gone.
     committed: Option<u64>,
     open: SpringValue<f32>,
@@ -317,11 +512,13 @@ impl SwitcherView {
             mode,
             list,
             selected,
-            hold: HoldGesture::default(),
+            hold: HoldGesture::with_grace(release_grace()),
             recheck: None,
             pointer_origin: None,
             pointer_moved: false,
+            hovered: None,
             closing: false,
+            snap_close: false,
             committed: None,
             open: SpringValue::new(0.0, OPEN_SPRING),
             hx: SpringValue::new(0.0, HIGHLIGHT_SPRING),
@@ -357,11 +554,23 @@ impl SwitcherView {
         }
     }
 
-    /// The pointer moved to `at`; hover only selects once it really moved.
-    fn pointer_at(&mut self, at: gpui::Point<gpui::Pixels>) {
+    /// The pointer moved to `at`; hover only selects once it travelled
+    /// [`HOVER_TRAVEL`] (a nudged mouse must not override the keyboard).
+    /// The hover callback does not fire again for a card the pointer is
+    /// already over, so the card it is on is selected when travel first
+    /// qualifies.
+    fn pointer_at(&mut self, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         match self.pointer_origin {
             None => self.pointer_origin = Some(at),
-            Some(origin) if origin != at => self.pointer_moved = true,
+            Some(origin) if !self.pointer_moved && travelled(origin, at) => {
+                self.pointer_moved = true;
+                if self.mode != Mode::Demo
+                    && let Some(i) = self.hovered.filter(|&i| i < self.list.len())
+                {
+                    self.selected = i;
+                    cx.notify();
+                }
+            }
             Some(_) => {}
         }
     }
@@ -384,9 +593,27 @@ impl SwitcherView {
             && let Some(t) = self.list.get(self.selected)
         {
             self.committed = Some(t.id);
+            let from = self.list.first().map_or(t.id, |f| f.id);
+            cx.default_global::<Switcher>().record_switch(from, t.id, Instant::now());
         }
         self.closing = true;
+        self.snap_close = self.mode == Mode::Hold;
         cx.notify();
+    }
+
+    /// Ends this switch right now (a new Alt+Tab arrived while it was
+    /// finishing or waiting out a tap): commits a pending tap, activates
+    /// the chosen window and removes the overlay.
+    fn finish_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.closing {
+            self.commit(cx);
+        }
+        // The exclusive overlay goes first: its keyboard grab can block
+        // the activation.
+        window.remove_window();
+        if let Some(id) = self.committed.take() {
+            crate::windows::activate(id, cx);
+        }
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -415,6 +642,8 @@ impl SwitcherView {
                 if let Some(t) = self.list.get(self.selected) {
                     crate::windows::close(t.id, cx);
                     self.list.remove(self.selected);
+                    // Indices shifted: the next hover event says which card is under the pointer.
+                    self.hovered = None;
                     self.selected = self.selected.min(self.list.len().saturating_sub(1));
                     if self.list.is_empty() {
                         self.cancel(cx);
@@ -434,6 +663,12 @@ impl SwitcherView {
 /// A switching modifier (not Shift, which only reverses) is down.
 fn holding(m: &gpui::Modifiers) -> bool {
     m.alt || m.control || m.platform
+}
+
+/// Whether the pointer went at least [`HOVER_TRAVEL`] from `origin`.
+fn travelled(origin: gpui::Point<gpui::Pixels>, at: gpui::Point<gpui::Pixels>) -> bool {
+    let (dx, dy) = (f32::from(at.x - origin.x), f32::from(at.y - origin.y));
+    dx * dx + dy * dy >= HOVER_TRAVEL * HOVER_TRAVEL
 }
 
 fn release_commits(cx: &App) -> bool {
@@ -503,11 +738,39 @@ pub fn show(mode: Mode, forward: bool, cx: &mut App) -> Result<serde_json::Value
     }
     if is_open(cx) {
         let h = cx.global::<Switcher>().handle.ok_or("switcher")?;
-        h.update(cx, |v, _, cx| v.step(if forward { 1 } else { -1 }, cx)).map_err(|e| e.to_string())?;
-        return status(cx);
+        // Held Alt + another Tab moves the selection; a press after the
+        // last one ended (released, or tapped and still in its grace)
+        // starts a new switch from the updated order.
+        let now = Instant::now();
+        let restarted = h
+            .update(cx, |v, window, cx| {
+                // A pending tap only restarts when releasing commits: with
+                // "Switch on release" off, Enter or a click must choose.
+                let fresh = mode == Mode::Hold && v.mode == Mode::Hold && (v.closing || (release_commits(cx) && v.hold.restarts(now)));
+                if fresh {
+                    v.finish_now(window, cx);
+                } else {
+                    v.step(if forward { 1 } else { -1 }, cx);
+                }
+                fresh
+            })
+            .map_err(|e| e.to_string())?;
+        if !restarted {
+            return status(cx);
+        }
     }
     let windows = crate::windows::init(cx);
-    let list = candidates(windows.read(cx).list(), &cfg, crate::hub::hub(cx).read(cx));
+    // Know the active window before recording a switch, so the first
+    // native update after it can tell a focus change from a title change.
+    let active = windows.read(cx).list().iter().find(|w| w.activated).map(|w| w.id);
+    cx.default_global::<Switcher>().seed_active(active);
+    let mut list = candidates(windows.read(cx).list(), &cfg, crate::hub::hub(cx).read(cx));
+    if let Some(s) = cx.try_global::<Switcher>() {
+        put_recent_switches_first(&mut list, &s.switches, Instant::now());
+    }
+    if mode == Mode::Hold {
+        refresh_input_method(cx);
+    }
     if list.is_empty() {
         return Ok(json!({ "open": false, "windows": 0 }));
     }
@@ -520,7 +783,7 @@ pub fn show(mode: Mode, forward: bool, cx: &mut App) -> Result<serde_json::Value
     }
     let n = list.len();
     let handle = cx.open_window(surface(mode, cx), move |window, cx| cx.new(|cx| SwitcherView::new(mode, list, selected, window, cx))).map_err(|e| format!("{e:#}"))?;
-    cx.set_global(Switcher { handle: Some(handle) });
+    cx.default_global::<Switcher>().handle = Some(handle);
     Ok(json!({ "open": true, "windows": n, "selected": selected, "mode": format!("{mode:?}").to_lowercase() }))
 }
 
@@ -636,7 +899,7 @@ impl Render for SwitcherView {
         self.hy.set_target((sel / cols) as f32 * (card_h + CARD_GAP));
         moving |= self.hx.step(dt);
         moving |= self.hy.step(dt);
-        if self.closing && self.open.value() <= 0.02 {
+        if self.closing && (self.snap_close || self.open.value() <= 0.02) {
             window.remove_window();
         } else if moving {
             window.request_animation_frame();
@@ -709,6 +972,11 @@ impl Render for SwitcherView {
                     .opacity(if selected || !t.minimized { 1.0 } else { MINIMIZED_ALPHA })
                     .child(body)
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.hovered = Some(i);
+                        } else if this.hovered == Some(i) {
+                            this.hovered = None;
+                        }
                         if *hovered && this.mode != Mode::Demo && this.pointer_moved {
                             this.selected = i;
                             cx.notify();
@@ -782,7 +1050,7 @@ impl Render for SwitcherView {
             .id("switcher-panel")
             .occlude()
             .on_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, _| this.hold.pointer_pressed()))
-            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, _| this.pointer_at(e.position)))
+            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| this.pointer_at(e.position, cx)))
             .child(
                 div()
                     .p(px(PANEL_PAD))
@@ -802,7 +1070,7 @@ impl Render for SwitcherView {
             .text_color(palette.on_surface.hsla())
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.on_key(e, cx)))
             .on_modifiers_changed(cx.listener(|this, e: &ModifiersChangedEvent, _, cx| this.on_modifiers(e, cx)))
-            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, _| this.pointer_at(e.position)))
+            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| this.pointer_at(e.position, cx)))
             // The scrim is the outside catcher: any press on it cancels.
             .child(
                 div()
@@ -880,6 +1148,133 @@ mod tests {
         let settled = t0 + crate::dismiss::DEACTIVATE_SETTLE;
         assert_eq!(g.update(true, settled), HoldVerdict::Wait);
         assert_eq!(g.update(false, settled), HoldVerdict::Commit, "letting go of Alt switches");
+    }
+
+    #[test]
+    fn a_quick_tap_switches_without_waiting_for_the_focus_settle() {
+        let t0 = Instant::now();
+        let mut g = HoldGesture::with_grace(RELEASE_GRACE_DIRECT);
+        g.focus_changed(true, t0);
+        assert_eq!(g.update(true, t0), HoldVerdict::Wait);
+        assert_eq!(g.update(false, t0 + Duration::from_millis(20)), HoldVerdict::Commit, "the first enter is trusted at once");
+        let mut tap = HoldGesture::with_grace(RELEASE_GRACE_DIRECT);
+        tap.focus_changed(true, t0);
+        assert_eq!(tap.update(false, t0 + RELEASE_GRACE_DIRECT), HoldVerdict::Commit, "released before mapping: switches after the short grace");
+    }
+
+    #[test]
+    fn a_second_tap_during_the_grace_starts_over() {
+        let t0 = Instant::now();
+        let mut g = HoldGesture::with_grace(RELEASE_GRACE);
+        assert!(!g.tapped(t0), "no keyboard yet: Alt may still be down");
+        g.focus_changed(true, t0);
+        assert!(!g.tapped(t0 + Duration::from_millis(260)), "the held state may still be on its way through an input method");
+        assert!(g.tapped(t0 + RELEASE_GRACE * 3 / 4));
+        let mut held = HoldGesture::with_grace(RELEASE_GRACE);
+        held.focus_changed(true, t0);
+        held.update(true, t0 + Duration::from_millis(260));
+        assert!(!held.restarts(t0 + RELEASE_GRACE * 3 / 4), "Alt held all along (its state came late): Tab keeps stepping");
+        let mut again = g;
+        assert_eq!(again.update(true, t0 + Duration::from_millis(400)), HoldVerdict::Wait);
+        assert!(again.restarts(t0 + Duration::from_millis(410)), "Alt pressed again after the tap: a new switch");
+        g.pointer_pressed();
+        assert!(!g.tapped(t0 + RELEASE_GRACE), "a click decides instead");
+    }
+
+    #[test]
+    fn input_methods_keep_the_long_grace() {
+        let env = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+        assert!(names_input_method(env("XMODIFIERS", "@im=fcitx"), []));
+        assert!(names_input_method(env("GTK_IM_MODULE", "ibus"), []));
+        assert!(!names_input_method(env("GTK_IM_MODULE", "simple"), []));
+        assert!(!names_input_method(env("XMODIFIERS", "@im=none"), []));
+        assert!(!names_input_method(env("PATH", "/usr/bin"), ["foot\n".to_string()]));
+        assert!(names_input_method([], ["fcitx5\n".to_string()]), "a running daemon counts without any variable");
+    }
+
+    #[test]
+    fn hover_needs_real_travel() {
+        let at = |x: f32, y: f32| gpui::point(px(x), px(y));
+        assert!(!travelled(at(100.0, 100.0), at(101.0, 100.0)), "a 1 px nudge keeps the keyboard's choice");
+        assert!(!travelled(at(100.0, 100.0), at(108.0, 108.0)));
+        assert!(travelled(at(100.0, 100.0), at(112.0, 100.0)));
+    }
+
+    #[test]
+    fn the_window_just_switched_to_counts_as_most_recent() {
+        let t0 = Instant::now();
+        let ids = |l: &[Toplevel]| l.iter().map(|t| t.id).collect::<Vec<_>>();
+        let mut list = vec![win(1, "a", "DP-1"), win(2, "b", "DP-1"), win(3, "c", "DP-1")];
+        put_recent_switches_first(&mut list, &[(1, 2, t0)], t0 + Duration::from_millis(80));
+        assert_eq!(ids(&list), [2, 1, 3], "A → B not reported yet: the next tap goes back to A");
+        let mut list = vec![win(2, "b", "DP-1"), win(1, "a", "DP-1"), win(3, "c", "DP-1")];
+        put_recent_switches_first(&mut list, &[(1, 2, t0)], t0);
+        assert_eq!(ids(&list), [2, 1, 3], "already reported: unchanged");
+        let mut list = vec![win(3, "c", "DP-1"), win(1, "a", "DP-1"), win(2, "b", "DP-1")];
+        put_recent_switches_first(&mut list, &[(1, 2, t0)], t0);
+        assert_eq!(ids(&list), [3, 1, 2], "focus moved elsewhere since: trust the compositor");
+        let mut list = vec![win(1, "a", "DP-1"), win(2, "b", "DP-1")];
+        put_recent_switches_first(&mut list, &[(1, 2, t0)], t0 + RECENT_SWITCH + Duration::from_millis(1));
+        assert_eq!(ids(&list), [1, 2], "too long ago");
+        let switches = [(1, 3, t0), (3, 1, t0)];
+        let mut list = vec![win(1, "a", "DP-1"), win(2, "b", "DP-1"), win(3, "c", "DP-1")];
+        put_recent_switches_first(&mut list, &switches, t0);
+        assert_eq!(ids(&list), [1, 3, 2], "A → C → A, neither reported: the next tap goes back to C");
+        let mut list = vec![win(3, "c", "DP-1"), win(1, "a", "DP-1"), win(2, "b", "DP-1")];
+        put_recent_switches_first(&mut list, &switches, t0);
+        assert_eq!(ids(&list), [1, 3, 2], "only A → C reported");
+        // A → C long enough ago to expire alone, C → A still recent.
+        let switches = [(1, 3, t0), (3, 1, t0 + Duration::from_millis(500))];
+        let mut list = vec![win(1, "a", "DP-1"), win(2, "b", "DP-1"), win(3, "c", "DP-1")];
+        put_recent_switches_first(&mut list, &switches, t0 + Duration::from_millis(1600));
+        assert_eq!(ids(&list), [1, 3, 2], "A → C expires with the C → A it led to");
+        let mut list = vec![win(1, "a", "DP-1"), win(2, "b", "DP-1"), win(3, "c", "DP-1")];
+        put_recent_switches_first(&mut list, &switches, t0 + Duration::from_millis(2100));
+        assert_eq!(ids(&list), [1, 2, 3], "the whole chain expired");
+        // An expired switch the recent one doesn't start from stays expired.
+        let switches = [(2, 3, t0), (1, 2, t0 + Duration::from_millis(500))];
+        let mut list = vec![win(1, "a", "DP-1"), win(2, "b", "DP-1"), win(3, "c", "DP-1")];
+        put_recent_switches_first(&mut list, &switches, t0 + Duration::from_millis(1600));
+        assert_eq!(ids(&list), [2, 1, 3]);
+    }
+
+    #[test]
+    fn a_fresh_switcher_keeps_its_first_switches_through_a_title_update() {
+        let t0 = Instant::now();
+        let mut sw = Switcher::default();
+        // Opening learns that A is active before anything is recorded.
+        sw.seed_active(Some(1));
+        sw.record_switch(1, 3, t0);
+        sw.record_switch(3, 1, t0);
+        // A title update that still reports A says nothing about A → C → A.
+        sw.native_update(Some(1));
+        assert_eq!(sw.switches, [(1, 3, t0), (3, 1, t0)]);
+        // Without the seed, that same update would have been read as a focus change.
+        let mut unseeded = Switcher::default();
+        unseeded.record_switch(1, 3, t0);
+        unseeded.record_switch(3, 1, t0);
+        unseeded.native_update(Some(1));
+        assert!(unseeded.switches.is_empty());
+    }
+
+    #[test]
+    fn only_a_focus_change_acknowledges_switches() {
+        let t0 = Instant::now();
+        let mut switches = vec![(1, 3, t0), (3, 1, t0)];
+        let mut seen = Some(1);
+        acknowledge_switches(&mut switches, &mut seen, Some(1));
+        assert_eq!(switches.len(), 2, "a title update still reporting A acknowledges nothing");
+        acknowledge_switches(&mut switches, &mut seen, Some(3));
+        assert_eq!(switches, [(3, 1, t0)], "C reported: A → C is done");
+        acknowledge_switches(&mut switches, &mut seen, Some(1));
+        assert!(switches.is_empty());
+        let mut switches = vec![(1, 2, t0), (2, 1, t0), (1, 2, t0)];
+        let mut seen = Some(1);
+        acknowledge_switches(&mut switches, &mut seen, Some(2));
+        assert_eq!(switches, [(2, 1, t0), (1, 2, t0)], "a repeated target acknowledges only its first switch");
+        let mut list = vec![win(2, "b", "DP-1"), win(1, "a", "DP-1")];
+        put_recent_switches_first(&mut list, &switches, t0);
+        assert_eq!(list.iter().map(|t| t.id).collect::<Vec<_>>(), [2, 1], "the rest replay to the same order");
     }
 
     #[test]

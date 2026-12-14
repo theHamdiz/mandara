@@ -202,4 +202,17 @@ pub enum CompositorEvent {
     Monitors(Vec<MonitorInfo>),
     Keymode(String),
     KeyboardLayout(String),
+    /// The compositor's own overview opened (`true`) or began to close
+    /// (Niri's `OverviewOpenedOrClosed`, Umbriel's `overview`).
+    Overview(bool),
+}
+
+/// What a key pressed while the compositor's overview is open asks of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverviewStep {
+    Close,
+    Left,
+    Right,
+    Up,
+    Down,
 }

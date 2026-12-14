@@ -4247,6 +4247,9 @@
 "Render the desktop canvas (wallpaper, clock, subject) to a PNG" = "ڈیسک ٹاپ کینوس (وال پیپر، گھڑی، مرکزی عنصر) کو PNG میں رینڈر کریں"
 "Rendering at full size…" = "پورے سائز میں رینڈر ہو رہا ہے…"
 "Reopen with what you typed last (selected, so typing replaces it)" = "آخری بار ٹائپ کیے گئے کے ساتھ دوبارہ کھولیں (منتخب، اس لیے ٹائپ کرنے سے بدل جاتا ہے)"
+"Type in the overview" = "اوور ویو میں ٹائپ کریں"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "صرف Niri اور Umbriel: دوسرے کمپوزیٹر اوور ویو کھلنے کی اطلاع نہیں دیتے"
+"Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "کمپوزیٹر کا اوور ویو کھلا ہونے پر (Niri، Umbriel) ٹائپ کرنے سے آپ کے لکھے کے ساتھ لانچر کھلتا ہے؛ تیر والی کلیدیں اب بھی اوور ویو میں چلتی ہیں"
 "Repair" = "مرمت کریں"
 "Repair all" = "سب کی مرمت کریں"
 "Repeat delay" = "دہرانے میں تاخیر"
@@ -5606,6 +5609,7 @@
 "Turn on Shadow first" = "پہلے «سایہ» آن کریں"
 "Turn on group or item capsules first" = "پہلے گروپ یا آئٹم کیپسولز آن کریں"
 "Turn on the depth effect first" = "پہلے گہرائی کا اثر آن کریں"
+"Turn on the launcher first" = "پہلے لانچر آن کریں"
 "Turn on while an app shares your screen, and off again when sharing stops" = "جب کوئی ایپ آپ کی اسکرین شیئر کرے تو آن، اور شیئرنگ رکنے پر دوبارہ آف"
 "Turn on “Control external monitors” below." = "نیچے “بیرونی مانیٹرز کنٹرول کریں” آن کریں۔"
 "Turn on “Manage compositor drop-in” (Compositor page) first: Mandara writes no drop-in while it's off" = "پہلے “کمپوزیٹر ڈراپ اِن منظم کریں” (کمپوزیٹر صفحہ) آن کریں: اس کے آف ہوتے ہوئے Mandara کوئی ڈراپ اِن نہیں لکھتا"
@@ -8445,7 +8449,7 @@
 
 "Text is sent only when you press Translate" = "متن صرف ترجمہ کریں دبانے پر بھیجا جاتا ہے"
 
-"Text is sent only when you press Translate." = "متن صرف ترجمہ کریں دبانے پر بھیجا جاتا ہے۔"
+"Text is sent only when you press Translate or Enter. Shift+Enter starts a new line." = "متن صرف تب بھیجا جاتا ہے جب آپ ترجمہ یا Enter دبائیں۔ Shift+Enter نئی سطر شروع کرتا ہے۔"
 
 "Text to send" = "بھیجنے کے لیے متن"
 

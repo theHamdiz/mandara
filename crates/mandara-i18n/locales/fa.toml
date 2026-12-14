@@ -4247,6 +4247,9 @@
 "Render the desktop canvas (wallpaper, clock, subject) to a PNG" = "رندر بوم میز کار (تصویر زمینه، ساعت، سوژه) در یک فایل PNG"
 "Rendering at full size…" = "در حال رندر در اندازهٔ کامل…"
 "Reopen with what you typed last (selected, so typing replaces it)" = "باز شدن دوباره با آخرین چیزی که تایپ کرده‌اید (انتخاب‌شده، تا تایپ کردن جایگزینش کند)"
+"Type in the overview" = "تایپ در نمای کلی"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "فقط Niri و Umbriel: کامپوزیتورهای دیگر باز شدن نمای کلی خود را گزارش نمی‌کنند"
+"Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "تایپ کردن وقتی نمای کلی کامپوزیتور باز است (Niri، Umbriel) لانچر را با متن تایپ‌شده باز می‌کند؛ کلیدهای جهت‌نما همچنان در نمای کلی جابه‌جا می‌شوند"
 "Repair" = "تعمیر"
 "Repair all" = "تعمیر همه"
 "Repeat delay" = "تأخیر تکرار"
@@ -5606,6 +5609,7 @@
 "Turn on Shadow first" = "ابتدا «سایه» را روشن کنید"
 "Turn on group or item capsules first" = "ابتدا کپسول‌های گروه یا مورد را روشن کنید"
 "Turn on the depth effect first" = "ابتدا جلوهٔ عمق را روشن کنید"
+"Turn on the launcher first" = "ابتدا اجراگر را روشن کنید"
 "Turn on while an app shares your screen, and off again when sharing stops" = "وقتی برنامه‌ای صفحهٔ شما را به اشتراک می‌گذارد روشن شود و با پایان اشتراک‌گذاری دوباره خاموش شود"
 "Turn on “Control external monitors” below." = "«کنترل نمایشگرهای خارجی» را در پایین روشن کنید."
 "Turn on “Manage compositor drop-in” (Compositor page) first: Mandara writes no drop-in while it's off" = "ابتدا «مدیریت فایل الحاقی کامپوزیتور» (صفحهٔ کامپوزیتور) را روشن کنید: تا وقتی خاموش است، Mandara هیچ فایل الحاقی نمی‌نویسد"
@@ -8445,7 +8449,7 @@
 
 "Text is sent only when you press Translate" = "متن فقط با فشردن ترجمه ارسال می‌شود"
 
-"Text is sent only when you press Translate." = "متن فقط با فشردن ترجمه ارسال می‌شود."
+"Text is sent only when you press Translate or Enter. Shift+Enter starts a new line." = "متن فقط وقتی فرستاده می‌شود که ترجمه یا Enter را بزنید. Shift+Enter یک خط تازه شروع می‌کند."
 
 "Text to send" = "متن ارسالی"
 

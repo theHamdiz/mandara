@@ -429,6 +429,9 @@ pub struct LauncherLook {
     pub ignore_mouse: bool,
     /// Reopen with the last query.
     pub remember_query: bool,
+    /// Typing while the compositor's own overview is open (Niri, Umbriel)
+    /// opens the launcher with what you typed.
+    pub type_in_overview: bool,
     /// List desktop actions ("New Window", "New Private Window") as results.
     pub app_actions: bool,
     /// Small badges for Flatpak, Snap, AppImage and your own (~/.local) apps.
@@ -458,6 +461,7 @@ impl Default for LauncherLook {
             dim: defaults::LAUNCHER_DIM,
             ignore_mouse: false,
             remember_query: false,
+            type_in_overview: false,
             app_actions: true,
             origin_badges: true,
         }

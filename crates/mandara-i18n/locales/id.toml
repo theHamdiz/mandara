@@ -4246,6 +4246,9 @@
 "Render the desktop canvas (wallpaper, clock, subject) to a PNG" = "Render kanvas desktop (wallpaper, jam, subjek) ke PNG"
 "Rendering at full size…" = "Merender dalam ukuran penuh…"
 "Reopen with what you typed last (selected, so typing replaces it)" = "Buka kembali dengan yang terakhir Anda ketik (terpilih, jadi mengetik akan menggantinya)"
+"Type in the overview" = "Ketik di ikhtisar"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Hanya Niri dan Umbriel: kompositor lain tidak memberi tahu saat ikhtisarnya terbuka"
+"Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "Mengetik saat ikhtisar kompositor terbuka (Niri, Umbriel) membuka peluncur dengan yang Anda ketik; tombol panah tetap bergerak di ikhtisar"
 "Repair" = "Perbaiki"
 "Repair all" = "Perbaiki semua"
 "Repeat delay" = "Jeda pengulangan"
@@ -5605,6 +5608,7 @@
 "Turn on Shadow first" = "Aktifkan Bayangan terlebih dahulu"
 "Turn on group or item capsules first" = "Aktifkan kapsul grup atau item terlebih dahulu"
 "Turn on the depth effect first" = "Aktifkan efek kedalaman terlebih dahulu"
+"Turn on the launcher first" = "Aktifkan peluncur terlebih dahulu"
 "Turn on while an app shares your screen, and off again when sharing stops" = "Aktif saat aplikasi berbagi layar Anda, dan nonaktif lagi saat berbagi berhenti"
 "Turn on “Control external monitors” below." = "Aktifkan “Kontrol monitor eksternal” di bawah."
 "Turn on “Manage compositor drop-in” (Compositor page) first: Mandara writes no drop-in while it's off" = "Aktifkan “Kelola drop-in compositor” (halaman Compositor) terlebih dahulu: Mandara tidak menulis drop-in selama opsi ini nonaktif"
@@ -8445,7 +8449,7 @@
 
 "Text is sent only when you press Translate" = "Teks hanya dikirim saat Anda menekan Terjemahkan"
 
-"Text is sent only when you press Translate." = "Teks hanya dikirim saat Anda menekan Terjemahkan."
+"Text is sent only when you press Translate or Enter. Shift+Enter starts a new line." = "Teks hanya dikirim saat Anda menekan Terjemahkan atau Enter. Shift+Enter memulai baris baru."
 
 "Text to send" = "Teks untuk dikirim"
 

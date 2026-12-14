@@ -3474,6 +3474,9 @@
 "Rename apps or give them your own icon" = "Uygulamaları yeniden adlandırın veya onlara kendi simgenizi verin"
 "Renamed to {name}" = "{name} olarak yeniden adlandırıldı"
 "Reopen with what you typed last (selected, so typing replaces it)" = "Son yazdığınızla yeniden açılır (seçili olarak, yazmak onu değiştirir)"
+"Type in the overview" = "Genel bakışta yaz"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Yalnızca Niri ve Umbriel: diğer bileşiciler genel bakışlarının açıldığını bildirmez"
+"Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "Bileşicinin genel bakışı açıkken (Niri, Umbriel) yazmak, yazdıklarınızla başlatıcıyı açar; ok tuşları genel bakışta gezinmeye devam eder"
 "Repeat delay" = "Tekrar gecikmesi"
 "Repeat rate" = "Tekrar hızı"
 "Replace my settings?" = "Ayarlarım değiştirilsin mi?"
@@ -6175,6 +6178,7 @@
 "Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)" = "Geçerli duvar kâğıdının derinlik maskesini göster veya yeniden oluştur (derinlik eklentisinin `depth status` / `depth regenerate` komutları)"
 "The depth effect's mode, model, current mask and last model run" = "Derinlik efektinin modu, modeli, geçerli maskesi ve son model çalıştırması"
 "Turn on the depth effect first" = "Önce derinlik efektini açın"
+"Turn on the launcher first" = "Önce başlatıcıyı açın"
 "Wallpaper depth" = "Duvar kâğıdı derinliği"
 
 # ── Desktop widget shapes, clocks and productivity ──
@@ -8690,7 +8694,7 @@
 
 "Text is sent only when you press Translate" = "Metin yalnızca Çevir’e bastığınızda gönderilir"
 
-"Text is sent only when you press Translate." = "Metin yalnızca Çevir’e bastığınızda gönderilir."
+"Text is sent only when you press Translate or Enter. Shift+Enter starts a new line." = "Metin yalnızca Çevir'e veya Enter'a bastığınızda gönderilir. Shift+Enter yeni bir satır başlatır."
 
 "Text to send" = "Gönderilecek metin"
 

@@ -4247,6 +4247,9 @@
 "Render the desktop canvas (wallpaper, clock, subject) to a PNG" = "데스크톱 캔버스(배경화면, 시계, 피사체)를 PNG로 렌더링"
 "Rendering at full size…" = "원본 크기로 렌더링하는 중…"
 "Reopen with what you typed last (selected, so typing replaces it)" = "마지막으로 입력한 내용으로 다시 열기(선택된 상태라 입력하면 바뀜)"
+"Type in the overview" = "개요에서 입력"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Niri와 Umbriel만: 다른 컴포지터는 개요가 열릴 때 알리지 않습니다"
+"Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "컴포지터의 개요가 열려 있을 때 입력하면 (Niri, Umbriel) 입력한 내용으로 런처가 열립니다. 화살표 키는 계속 개요 안에서 이동합니다"
 "Repair" = "복구"
 "Repair all" = "모두 복구"
 "Repeat delay" = "반복 지연"
@@ -5606,6 +5609,7 @@
 "Turn on Shadow first" = "먼저 그림자를 켜세요"
 "Turn on group or item capsules first" = "먼저 그룹 또는 항목 캡슐을 켜세요"
 "Turn on the depth effect first" = "먼저 깊이 효과를 켜세요"
+"Turn on the launcher first" = "먼저 런처를 켜세요"
 "Turn on while an app shares your screen, and off again when sharing stops" = "앱이 화면을 공유하는 동안 켜고, 공유가 끝나면 다시 끕니다"
 "Turn on “Control external monitors” below." = "아래에서 “외부 모니터 제어”를 켜세요."
 "Turn on “Manage compositor drop-in” (Compositor page) first: Mandara writes no drop-in while it's off" = "먼저 “컴포지터 드롭인 관리”(컴포지터 페이지)를 켜세요. 이 옵션이 꺼져 있으면 Mandara는 드롭인 파일을 쓰지 않습니다"
@@ -8444,7 +8448,7 @@
 
 "Text is sent only when you press Translate" = "번역을 눌러야만 텍스트가 전송됩니다"
 
-"Text is sent only when you press Translate." = "번역을 눌러야만 텍스트가 전송됩니다."
+"Text is sent only when you press Translate or Enter. Shift+Enter starts a new line." = "번역 또는 Enter를 누를 때만 텍스트가 전송됩니다. Shift+Enter를 누르면 줄이 바뀝니다."
 
 "Text to send" = "보낼 텍스트"
 
