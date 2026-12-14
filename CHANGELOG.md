@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The README is shorter, with a fresh desktop and Studio screenshots.
+
+### Improved
+
+- **A shorter README.** What sets Mandara apart and Why you'll like it
+  are now quick reads, the common questions live in the FAQ, and the bar
+  presets gallery stays on the website. The hero shows a greeting clock
+  over violet mountain ridges, in dark and light, on the README and the
+  website, and Studio's Login & Lock Screens page has a new screenshot.
+
 ## 0.50.0 — 2026-12-14
 
 The snipping tool now lets you choose which windows to include before

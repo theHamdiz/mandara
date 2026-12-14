@@ -46,7 +46,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/hero.webp" alt="Mandara Shell desktop over sculpted glass ribbons: the edge-frame bar with rounded screen corners and the song playing, a headline clock, a to-do list taped on torn paper, two sticky notes (Weekend plans and Ideas), a month calendar, the agenda of upcoming events and the dock" width="100%"/>
+  <img src="docs/screenshots/hero.webp" alt="Mandara Shell desktop over violet mountain ridges at sunset: the bar with the song playing, a greeting clock that wishes you a good afternoon with the day, date and time, a to-do list taped on torn paper, two sticky notes (Weekend plans and Ideas), a month calendar, the agenda of upcoming events and the dock" width="100%"/>
 </p>
 
 <p align="center">
@@ -107,97 +107,39 @@ and tick off tasks where they sit.
 
 ## What sets Mandara apart
 
-1. **Your compositor, understood.** Native drivers follow MangoWM and River
-   tags, Niri's scrolling columns, Hyprland, Umbriel and Sway workspaces,
-   KWin's Plasma windows, virtual desktops, clipboard and capture,
-   Aqueous's live state stream, labwc and COSMIC's ext-workspace protocol,
-   and DriftWM's canvas bookmarks.
-   Version-aware setup follows MangoWM's conf or TOML defaults and
-   Hyprland 0.57's Lua config.
-2. **Your setup stays yours.** At most one include line; generated settings
-   live in their own drop-ins, with the compositor's validator and rollback.
-   River uses its native protocol instead. KWin, Aqueous, labwc, COSMIC and
-   DriftWM keep configuration in their own files or settings apps.
-3. **Everyday tools, already here.** Clipboard history, screenshots across
-   all displays, screen recording, offline OCR and polkit prompts come built
-   in. Copy any plugin panel to the clipboard with its camera button,
-   including floating and third-party panels. [Panel images](docs/panel-images.md).
-   Vulkan or OpenGL uses your GPU, including older OpenGL hardware and
-   3D-accelerated virtual machines.
-4. **Performance you can check.** Plugins load when needed; hidden panels
-   stop refreshing, and image previews release their caches after closing.
-   Your display, driver and widgets affect resource use; the performance
-   guide records release measurements and current limits.
-   [See the measurements](docs/performance.md).
-5. **Motion with character.** Interruptible springs and OKLCH colour blends
-   keep transitions smooth. Choose from eleven motion presets, including
-   Corniche tide, Lighthouse sweep, Felucca drift, Magnetic, Mercury,
-   Raindrop and five classic springs, with live previews, per-surface speeds
-   and optional system accessibility preferences. [Motion controls](docs/motion.md).
-6. **Make changes and see them.** Mandara Studio has 34 pages of live
-   settings and previews. Give Studio its own shaped window and controls, or
-   edit your compositor's shortcuts in a roomy split editor with conflict checks and Undo. Save bar arrangements as profiles;
-   Studio remembers its window size. Community plugins show their names and
-   descriptions before installation and ask for permissions when installed.
-   Approve detected Steam Workshop folders, scoped file reads and individual
-   HTTPS hosts; plugin tabs can control live wallpapers through the shell.
-   Plugin updates recheck their release before downloading and keep the installed
-   version when its source is unavailable.
-   Bluetooth resyncs after sleep; `bluetooth refresh` also rereads its state
-   without restarting the shell.
-   Maintenance spots missing icon themes and takes you to the right settings.
-7. **Colours that belong together.** Choose a hand-tuned theme or a Material
-   You (HCT) palette from your wallpaper. Opt in to matching Ghostty, GTK 3/4,
-   Qt 5/6, Kvantum, Zed, kitty, foot, Alacritty, btop, Cava, tmux, Zellij and
-   Spicetify. Review community app templates or write your own; enabled apps
-   follow every Mandara theme, including Helium; GTK covers Celluloid and
-   Rufin with its System appearance. [App setup](docs/app-themes.md).
-8. **Room for your own style.** Start with 19 bar presets, six bar layouts
-   on any edge, side bars that join into a frame, one-click Looks and
-   per-monitor widgets. Choose a launcher list, icon grid or centred
-   Spotlight-style search, with attached placement for compact bars and a
-   placement map. [Boot look](docs/boot-look.md)
-   styles GRUB, Limine, rEFInd and Plymouth, or uses your image, with a plan,
-   backups and one-click restore. Display changes have a keep-or-revert countdown.
-9. **Extensions with room to experiment.** Choose from 88 built-in plugins
-   or write your own in Rust. Sandboxed WebAssembly keeps a crashing plugin
-   from taking down your desktop. With auto-restart enabled, the supervisor
-   restarts the shell after an unexpected display-loop shutdown until its
-   crash-loop limit is reached, with warnings and crash errors saved in the system journal where available.
-   Optional [backups](docs/backups.md) bring
-   encrypted backups, private restore copies, Btrfs snapshots and reviewed cleanup;
-   [app permissions](docs/app-permissions.md) puts Flatpak controls and clear access limits within reach.
-10. **Ready for your routines.** Documented commands with JSON replies let
-    scripts and AI agents drive the desktop and report live progress to the
-    bar. [Automation](docs/agent-ready.md).
-11. **Updates without the guesswork.** Signed binary patches arrive in
-    Studio. The Updates panel also handles system and AUR packages with live
-    progress and Mandara's password dialog, plus NixOS generations.
-    [System updates](docs/apps-and-updates.md#system-updates).
-12. **At home in your language.** Twenty-one interface languages, fonts chosen
-    for each script, right-to-left Arabic, Persian and Urdu, and a live
-    keyboard-layout badge.
+1. **Your compositor, understood.** Native drivers follow each compositor's
+   own tags, workspaces, columns or bookmarks. Your config gets at most one
+   include line, checked by the compositor's validator and rolled back on error.
+2. **Everyday tools, built in.** Clipboard history, screenshots across all
+   displays, screen recording, offline OCR, polkit prompts,
+   [panel images](docs/panel-images.md), encrypted [backups](docs/backups.md)
+   with Btrfs snapshots, [app permissions](docs/app-permissions.md) and signed
+   updates.
+3. **See every change.** Mandara Studio's 34 pages preview settings live.
+   Save bar arrangements as profiles and pick from eleven
+   [motion presets](docs/motion.md).
+4. **Colours that belong together.** Hand-tuned themes or a palette from your
+   wallpaper, optionally shared with Ghostty, GTK 3/4, Qt 5/6, Kvantum, Zed,
+   kitty, foot, Alacritty, btop, Cava, tmux, Zellij, Spicetify, Helium,
+   Celluloid and Rufin. [App setup](docs/app-themes.md)
+5. **Room for your own style.** 19 bar presets, six bar layouts on any edge,
+   one-click Looks, per-monitor widgets and a [boot look](docs/boot-look.md)
+   for GRUB, Limine, rEFInd and Plymouth.
+6. **Made to extend.** 88 built-in plugins, your own in sandboxed WebAssembly,
+   and documented commands with JSON replies for scripts and AI agents.
+   [Automation](docs/agent-ready.md)
 
 ## Why you'll like it
 
-- **A calmer desktop.** Open the tools you need and let hidden panels rest.
+- **A calmer desktop.** Plugins load when needed and hidden panels rest.
   [Resource use](docs/performance.md)
-- **A look that feels like you.** Try glass pills, a flower rail, a taskbar
-  or a full screen frame. Tune the corners, colours, glass and motion.
-  [Your desktop](docs/desktop.md)
-- **Settings you can see.** Preview a change in Studio before making it
-  part of your day. [Mandara Studio](docs/studio.md)
-- **Less app-hopping.** Lyrics, per-app sound, capture tools, a sorted
-  clipboard, night light with software dimming below the hardware brightness
-  floor, and sound themes are close by. Drop files onto
-  [floating shelves](docs/plugins.md#stash-floating-shelves), summon a drop zone
-  with a shake, or install an app by dragging its package in. [More features](docs/more-features.md)
-- **A welcome of your own.** Matching lock and login screens, with your
-  wallpaper and ready-made looks. [Lock and login](docs/lock-and-login.md)
-- **Words that feel familiar.** Choose your language and reading direction.
+- **A look that feels like you.** Glass pills, a flower rail, a taskbar or a
+  full screen frame, with matching [lock and login screens](docs/lock-and-login.md).
+- **Less app-hopping.** Lyrics, per-app sound, capture tools, night light and
+  [floating shelves](docs/plugins.md#stash-floating-shelves) are close by.
+  [More features](docs/more-features.md)
+- **Words that feel familiar.** Twenty-one languages, right-to-left included.
   [Languages](docs/languages.md)
-- **Easy to make your own tools.** Connect commands to scripts and AI agents.
-  [Scripting guide](docs/agent-ready.md)
 
 ## A look around
 
@@ -209,38 +151,6 @@ and tick off tasks where they sit.
 <tr>
 <td width="50%" valign="top"><img src="docs/screenshots/weather.png" alt="Weather" width="100%"/><br/><sub><b>Weather</b>: an animated sky, hourly and five-day forecasts.</sub></td>
 <td width="50%" valign="top"><img src="docs/screenshots/notifications.png" alt="The notification center: notifications grouped by app (Mail with Reply and Archive actions, Corniche Radio, Calendar), do not disturb and clear" width="100%"/><br/><sub><b>Notifications</b>: grouped by app, with do not disturb.</sub></td>
-</tr>
-</table>
-
-### Bar styles
-
-Nine named styles sit among Studio's 19 bar presets. Pick one in
-**Studio → Bars → Bar**, or run `mandara msg bar style <name>`.
-Taskbar centres your launcher and apps along the bottom. Every style shows
-app icons on workspace buttons; rails run them down the side, with the
-launcher in the corner. Your own bar items
-and desktop widgets stay. Side bars can wear their own style too
-(`mandara msg side-bar style right <name>`).
-
-<table>
-<tr>
-<td width="50%" valign="top"><img src="docs/screenshots/bar-style-expressive.webp" alt="The Expressive bar style: a tall bottom bar inside a thin frame round the screen, joined to a rail on the left, with round accent buttons, tonal tiles and scalloped badges" width="100%"/><br/><sub><b>Expressive</b> (<code>expressive</code>): round buttons and tonal tiles in a framed bar, with a scalloped rail.</sub></td>
-<td width="50%" valign="top"><img src="docs/screenshots/bar-style-tile-dock.webp" alt="The Tile dock bar style: one floating island of large squircle tiles at the bottom of the screen" width="100%"/><br/><sub><b>Tile dock</b> (<code>tile-dock</code>): one floating island of large squircle tiles.</sub></td>
-</tr>
-<tr>
-<td width="50%" valign="top"><img src="docs/screenshots/bar-style-rail.webp" alt="The Rail bar style: a wide rail on the left edge with flower-shaped buttons and tiles, inside a thin screen frame" width="100%"/><br/><sub><b>Rail</b> (<code>rail</code>): a wide left rail of flower buttons in a screen frame.</sub></td>
-<td width="50%" valign="top"><img src="docs/screenshots/bar-style-segmented.webp" alt="The Segmented bar style: no bar, just rows of connected tiles under the top edge" width="100%"/><br/><sub><b>Segmented</b> (<code>segmented</code>): no bar, just rows of connected tiles.</sub></td>
-</tr>
-<tr>
-<td width="50%" valign="top"><img src="docs/screenshots/bar-style-system-monitor.webp" alt="The System monitor bar style: a slim bar along the bottom of the screen where every reading sits on a square stat block in a monospace font, with CPU and memory rings, network rates and app icons on the workspace buttons" width="100%"/><br/><sub><b>System monitor</b> (<code>system-monitor</code>): a slim bottom status line of stat blocks, meters and rates.</sub></td>
-<td width="50%" valign="top"><img src="docs/screenshots/bar-style-stanley-bridge.webp" alt="The Stanley Bridge bar style: three floating docks of squircle tiles spanning the bottom of the screen, with app icons on the workspace tiles" width="100%"/><br/><sub><b>Stanley Bridge</b> (<code>stanley-bridge</code>): three floating docks of squircle tiles along the bottom.</sub></td>
-</tr>
-<tr>
-<td width="50%" valign="top"><img src="docs/screenshots/bar-style-pharos-beam.webp" alt="The Pharos Beam bar style: a half-width notch hanging from the top edge, with scalloped accent buttons, tonal tiles and app icons on the workspace buttons" width="100%"/><br/><sub><b>Pharos Beam</b> (<code>pharos-beam</code>): a notch of scalloped buttons and tonal tiles hanging from the top.</sub></td>
-<td width="50%" valign="top"><img src="docs/screenshots/bar-style-raml-tram.webp" alt="The Raml Tram bar style: a top bar joined to a rail down the left edge, with flower-shaped buttons and app icons on the workspace buttons" width="100%"/><br/><sub><b>Raml Tram</b> (<code>raml-tram</code>): a top bar joined to a left rail of flower buttons.</sub></td>
-</tr>
-<tr>
-<td colspan="2" align="center"><img src="docs/screenshots/bar-style-side-bars.webp" alt="A Segmented top bar of connected tiles beside a right side bar styled as a Tile dock, with squircle tiles" width="50%"/><br/><sub><b>Side bars</b> take a style of their own: here a Tile dock rail beside a Segmented bar.</sub></td>
 </tr>
 </table>
 
@@ -275,7 +185,7 @@ and desktop widgets stay. Side bars can wear their own style too
 </table>
 
 <p align="center">
-  <img src="docs/screenshots/studio-login.webp" alt="Studio: the login screen designer with a live preview of the Chrome Halo look, the Try it buttons and the six Looks: Mandara, Midnight card, Material You, Ghostline, Chrome Halo and Meridian" width="100%"/>
+  <img src="docs/screenshots/studio-login.webp" alt="Studio: the Login and Lock Screens page with a live preview of the Chrome Halo look, the Try it buttons and the six Looks: Mandara, Midnight card, Material You, Ghostline, Chrome Halo and Meridian" width="100%"/>
   <br/>
   <sub><b>Mandara Studio</b>: every setting, live, with previews like this login screen designer.</sub>
 </p>
@@ -347,24 +257,10 @@ Skip the compile with the [binary cache](docs/install.md#binary-cache).
 → **[Install guide](docs/install.md)**: packages, setup options and moving
 from an existing desktop.
 
-## Common questions
-
-**Does Mandara change my compositor config?** At most one include line;
-validated settings live separately in `~/.config/mandara/generated/`.
-
-**How do I update?** Studio → About → **Update now**. NixOS uses your flake.
-
-**Can I script it or use an AI agent?** Yes: `mandara msg` gives you JSON
-replies, and scripts can show progress in the bar.
-
-**Can I write plugins?** Yes: Rust to sandboxed WebAssembly, with hot reload
-and a GitHub marketplace. [Start here](PLUGINS.md).
-[Store moderation rules](PLUGINS.md#store-moderation) update independently of releases.
-
 ## Learn more
 
 - **[Documentation](docs/README.md)**: every feature, one topic per page
-- **[FAQ](docs/faq.md)**: short answers to common questions
+- **[FAQ](docs/faq.md)**: common questions about config, updates, scripting and plugins
 - **[Using Mandara](docs/usage.md)**: commands and default shortcuts
 - **[Plugins](docs/plugins.md)** and **[writing your own](PLUGINS.md)**
 - **[Why Mandara](docs/why-mandara.md)**: how it compares with other shells

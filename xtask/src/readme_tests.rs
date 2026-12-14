@@ -34,7 +34,7 @@ fn the_readme_keeps_its_images_badges_and_gallery_layout() {
     // Update only when a deliberate visual change has been reviewed.
     assert_eq!(
         format!("{:x}", Sha256::digest(tags.join("\n"))),
-        "565deaa3bcf06065acda58e30fcadb862d4371a5f0d70c0edf4047b7e052887e"
+        "8f50c148463e314ee5921f433e824f1e45ab3c44069f68dfe47a7b8667901210"
     );
 }
 
@@ -57,13 +57,13 @@ fn the_readme_keeps_its_feature_lists_and_key_capabilities() {
         .filter_map(|line| line.split_once(". **"))
         .filter_map(|(number, _)| number.parse::<usize>().ok())
         .collect();
-    assert_eq!(numbered, (1..=12).collect::<Vec<_>>());
+    assert_eq!(numbered, (1..=6).collect::<Vec<_>>());
     assert_eq!(
         section(&source, "Why you'll like it")
             .lines()
             .filter(|line| line.starts_with("- **"))
             .count(),
-        7
+        4
     );
     assert_eq!(
         section(&source, "At a glance")
