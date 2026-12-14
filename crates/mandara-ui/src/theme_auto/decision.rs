@@ -41,7 +41,8 @@ impl Saved {
 
 pub(super) struct Decision {
     saved: Saved,
-    /// Older installs have no boundary record; keep their selected mode.
+    /// Older installs have no boundary record; keep their selected mode
+    /// (only while not matching the desktop).
     preserve_first: bool,
 }
 
@@ -53,7 +54,9 @@ pub(super) struct Change {
 
 impl Decision {
     pub fn new(theme: &ThemeConfig, saved: Option<Saved>) -> Self {
-        let preserve_first = saved.is_none();
+        // Matching the desktop, the shell can't keep a mode the schedule
+        // or the desktop disagrees with: it would be written there too.
+        let preserve_first = saved.is_none() && !theme.sync_system;
         Self { saved: saved.unwrap_or_else(|| Saved { key: theme.into(), applied: None }), preserve_first }
     }
 
@@ -85,7 +88,14 @@ mod tests {
     use super::*;
 
     fn scheduled_light() -> ThemeConfig {
-        ThemeConfig { mode: ThemeMode::Light, auto: ThemeAuto::Schedule, ..ThemeConfig::default() }
+        ThemeConfig { mode: ThemeMode::Light, auto: ThemeAuto::Schedule, sync_system: false, ..ThemeConfig::default() }
+    }
+
+    #[test]
+    fn matching_the_desktop_applies_the_schedule_at_once() {
+        let theme = ThemeConfig { sync_system: true, ..scheduled_light() };
+        let mut decision = Decision::new(&theme, None);
+        assert_eq!(decision.evaluate(&theme, Some(true)).mode, Some(ThemeMode::Dark));
     }
 
     #[test]

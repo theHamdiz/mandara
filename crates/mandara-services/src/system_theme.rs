@@ -240,8 +240,11 @@ fn replace_value(text: &str, section: &str, key: &str, value: &str) -> String {
         {
             out.push_str(k);
             out.push('=');
-            out.push_str(&old[..old.len() - old.trim_start().len()]);
+            let lead = old.len() - old.trim_start().len();
+            let tail = lead + old.trim().len();
+            out.push_str(&old[..lead]);
             out.push_str(value);
+            out.push_str(&old[tail..]);
             out.push_str(ending);
             continue;
         }
@@ -405,11 +408,16 @@ mod tests {
 
     #[test]
     fn crlf_files_and_missing_final_newlines_keep_their_bytes() {
-        let text = "; mine\r\n[Settings]\r\ngtk-theme-name = Orchis-Red-Dark\r\ngtk-application-prefer-dark-theme=true";
+        let text = "; mine\r\n[Settings]\r\ngtk-theme-name = Orchis-Red-Dark\r\ngtk-application-prefer-dark-theme=true  ";
         assert_eq!(
             settings_ini_text(text, false, |n| n == "Orchis-Red").as_deref(),
-            Some("; mine\r\n[Settings]\r\ngtk-theme-name = Orchis-Red\r\ngtk-application-prefer-dark-theme=false")
+            Some("; mine\r\n[Settings]\r\ngtk-theme-name = Orchis-Red\r\ngtk-application-prefer-dark-theme=false  ")
         );
+    }
+
+    #[test]
+    fn a_blank_value_is_filled_without_doubling_its_spaces() {
+        assert_eq!(replace_value("[Settings]\nk=   \n", "Settings", "k", "v"), "[Settings]\nk=   v\n");
     }
 
     #[test]
