@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The README is shorter, with a fresh desktop and Studio screenshots.
+
+### Improved
+
+- **A shorter README.** What sets Mandara apart and Why you'll like it
+  are now quick reads, the common questions live in the FAQ, and the bar
+  presets gallery stays on the website. The hero shows a greeting clock
+  over violet mountain ridges, in dark and light, on the README and the
+  website, and Studio's Login & Lock Screens page has a new screenshot.
+
 ## 0.49.3 — 2026-12-13
 
 GPUI Universe cards now share one height, and the page starts by showing the projects that have a picture.

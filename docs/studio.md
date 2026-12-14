@@ -51,7 +51,7 @@ rests, so windows move once instead of on every step. Studio
 opens on **Home**, a widget dashboard (a greeting over your wallpaper, live
 shell CPU / memory / VRAM, the theme with one-click switching, quick toggles,
 recent changes with Undo, and a card per group), and
-its sidebar groups 31 pages into **Look & Feel**, **Desktop**, **System**,
+its sidebar groups 34 pages into **Look & Feel**, **Desktop**, **System**,
 **Security & Accounts**, **Extend** and **Mandara**: collapsible, searchable
 across every setting, keyboard-driven (Ctrl+F, Alt+↑/↓) and mirrored for
 Arabic, Persian and Urdu. Every page is responsive, from an icon rail and one column to
