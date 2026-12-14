@@ -1192,7 +1192,9 @@ impl DockView {
                 // An unpinned app dropped outside the pinned group moves
                 // among the running apps instead of pinning.
                 let others: Vec<(&str, f32)> = self.list.iter().filter(|i| !i.pinned && !i.recent && i.kind == Kind::App && i.running() && i.key != d.key).filter_map(|i| self.rect(&i.key).map(|r| (i.key.as_str(), axis_centre(pos, r)))).collect();
-                if !item.pinned && !model::drops_into_pins(&centres, others.first().map(|(_, c)| *c), along, self.cfg.icon_size) {
+                // The first running slot after the pins, the dragged app's own included.
+                let first_running = self.list.iter().filter(|i| !i.pinned && !i.recent && i.kind == Kind::App && i.running()).find_map(|i| self.rect(&i.key).map(|r| axis_centre(pos, r)));
+                if !item.pinned && !model::drops_into_pins(&centres, first_running, along, self.cfg.icon_size) {
                     if !item.running() {
                         return;
                     }

@@ -74,7 +74,13 @@ impl Item {
     /// The id "Keep in Dock" pins: the desktop id when the app is
     /// installed, else the window's app id.
     pub fn pin_key(&self) -> String {
-        self.desktop.as_ref().map(|d| d.id.clone()).unwrap_or_else(|| self.key.clone())
+        match &self.desktop {
+            // A file name pin (`foo.bar.desktop` shown as `foo.bar`) keeps
+            // its saved form, so unpinning and moving it find it.
+            Some(d) if self.pinned && !mandara_config::dock::pin_matches(&self.key, &d.id) => self.key.clone(),
+            Some(d) => d.id.clone(),
+            None => self.key.clone(),
+        }
     }
 
     fn fixed(kind: Kind, key: &str) -> Self {
@@ -186,7 +192,7 @@ pub fn items(input: &Inputs) -> Vec<Item> {
         }
         if entry.is_none() && mine.is_empty() { continue; }
         let name = entry.as_ref().map(|e| e.name.clone()).unwrap_or_else(|| app_name(id, input.apps));
-        let icon_id = entry.as_ref().and_then(|e| e.wm_class.clone()).filter(|_| mine.is_empty()).or_else(|| mine.first().map(|w| w.app_id.clone())).unwrap_or_else(|| id.clone());
+        let icon_id = entry.as_ref().and_then(|e| e.wm_class.clone()).filter(|_| mine.is_empty()).or_else(|| mine.first().map(|w| w.app_id.clone())).unwrap_or_else(|| entry.as_ref().map_or_else(|| id.clone(), |e| e.id.clone()));
         out.push(Item { key: id.clone(), icon_id, name, desktop: entry, windows: mine, pinned: true, recent: false, kind: Kind::App });
     }
     // Other running apps, grouped by app id in window-creation order
