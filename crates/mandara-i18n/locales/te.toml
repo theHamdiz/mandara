@@ -3466,6 +3466,7 @@
 "Renamed to {name}" = "{name}గా పేరు మారింది"
 "Reopen with what you typed last (selected, so typing replaces it)" = "మీరు చివరిగా టైప్ చేసిందితో మళ్ళీ తెరవండి (ఎంచుకుని ఉంటుంది, టైప్ చేస్తే మారుతుంది)"
 "Type in the overview" = "ఓవర్‌వ్యూలో టైప్ చేయండి"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Niri మరియు Umbriel మాత్రమే: ఇతర కంపోజిటర్‌లు తమ ఓవర్‌వ్యూ తెరుచుకున్నప్పుడు తెలియజేయవు"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "కంపోజిటర్ ఓవర్‌వ్యూ తెరిచి ఉన్నప్పుడు (Niri, Umbriel) టైప్ చేస్తే మీరు టైప్ చేసిన దానితో లాంచర్ తెరుచుకుంటుంది; బాణం కీలు ఇంకా ఓవర్‌వ్యూలో కదులుతాయి"
 "Repeat delay" = "పునరావృత ఆలస్యం"
 "Repeat rate" = "పునరావృత రేటు"

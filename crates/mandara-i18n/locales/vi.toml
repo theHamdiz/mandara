@@ -3466,6 +3466,7 @@
 "Renamed to {name}" = "Đã đổi tên thành {name}"
 "Reopen with what you typed last (selected, so typing replaces it)" = "Mở lại với chữ bạn gõ lần trước (đang được chọn, nên gõ tiếp sẽ thay thế)"
 "Type in the overview" = "Gõ trong chế độ tổng quan"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Chỉ Niri và Umbriel: các compositor khác không báo khi chế độ tổng quan mở"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "Gõ khi chế độ tổng quan của compositor đang mở (Niri, Umbriel) sẽ mở trình khởi chạy với nội dung bạn gõ; phím mũi tên vẫn di chuyển trong tổng quan"
 "Repeat delay" = "Độ trễ trước khi lặp"
 "Repeat rate" = "Tốc độ lặp phím"

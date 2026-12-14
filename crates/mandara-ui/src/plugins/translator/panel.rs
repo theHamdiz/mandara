@@ -47,8 +47,9 @@ pub(super) struct State {
     model: Rc<RefCell<Model>>,
     input: Entity<TextField>,
     search: Entity<TextField>,
-    /// The panel is open: the editor took the keyboard once on opening.
-    shown: Cell<bool>,
+    /// The panel opening ([`PanelCx::opening`]) the editor last took the
+    /// keyboard on: once per opening, however the panel closed.
+    focused: Cell<u32>,
 }
 
 impl State {
@@ -67,7 +68,7 @@ impl State {
             change.borrow_mut().query = value;
             notify(&change, cx);
         }), cx));
-        Self { model, input, search, shown: Cell::new(false) }
+        Self { model, input, search, focused: Cell::new(0) }
     }
 }
 
@@ -157,12 +158,8 @@ fn copy(text: &str, cx: &mut App) {
 pub(super) fn render(state: &State, context: &PanelCx, p: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     // Opening the panel puts the keyboard in the editor, so typing goes
     // straight into the text to translate.
-    if context.progress() > 0.0 {
-        if !state.shown.replace(true) && state.model.borrow().picker.is_none() {
-            state.input.update(cx, |field, cx| field.focus(window, cx));
-        }
-    } else {
-        state.shown.set(false);
+    if context.progress() > 0.0 && state.focused.replace(context.opening()) != context.opening() && state.model.borrow().picker.is_none() {
+        state.input.update(cx, |field, cx| field.focus(window, cx));
     }
     let preferences = settings(&crate::state::config(cx).read(cx).snapshot());
     let (catalog, output) = {
@@ -178,10 +175,11 @@ pub(super) fn render(state: &State, context: &PanelCx, p: &MandaraPalette, windo
     if context.progress() > 0.0 { load_languages(&state.model, preferences.clone(), false, cx); }
     let languages = catalog.borrow().value.clone().unwrap_or_default();
     if !languages.is_empty() { normalize(&mut state.model.borrow_mut(), &languages); }
+    // Taken before the model is borrowed for rendering below.
+    let submit = std::mem::take(&mut state.model.borrow_mut().submit);
     let model = state.model.borrow();
     let work = Work { preferences: preferences.clone(), text: state.input.read(cx).value.clone(), source: model.source.clone(), target: model.target.clone() };
     output.borrow_mut().select(work.clone());
-    let submit = std::mem::take(&mut state.model.borrow_mut().submit);
     if submit && !work.text.trim().is_empty() && !output.borrow().busy() {
         translate(&output, work.clone(), cx);
     }

@@ -25,6 +25,9 @@ use crate::state::{config, shell};
 const CATCHER_PX: f32 = 1.0;
 /// Placed against the whole output, ignoring the bar's exclusive zone.
 const IGNORE_ZONES: f32 = -1.0;
+/// Overview steps waiting for the compositor: a few presses ahead of it,
+/// so typed moves are kept but a held key's repeats can't pile up.
+const STEP_QUEUE: usize = 8;
 
 /// What one key pressed in the overview does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +90,10 @@ struct OverviewTyping {
     catcher: Option<AnyWindowHandle>,
     /// The open launcher was opened by typing in the overview.
     from_overview: bool,
+    /// The queue of overview steps, sent one at a time in key order (a
+    /// Close must never overtake the move before it). Dropped once the
+    /// overview has closed; its worker ends after the last queued step.
+    steps: Option<async_channel::Sender<OverviewStep>>,
 }
 impl gpui::Global for OverviewTyping {}
 
@@ -118,6 +125,10 @@ fn sync(cx: &mut App) {
             step(OverviewStep::Close, cx);
         }
     }
+    if !overview {
+        // Steps still queued are sent before the worker ends.
+        cx.global_mut::<OverviewTyping>().steps = None;
+    }
     if !launcher && !overview {
         cx.global_mut::<OverviewTyping>().from_overview = false;
     }
@@ -136,13 +147,39 @@ fn sync(cx: &mut App) {
     }
 }
 
-/// Sends `step` to the compositor off the UI thread (an IPC round trip).
+/// Queues `step` for the compositor. One worker sends the steps in order,
+/// each an IPC round trip off the UI thread, waiting for one to finish
+/// before the next.
 fn step(step: OverviewStep, cx: &mut App) {
+    if let Some(tx) = &cx.global::<OverviewTyping>().steps {
+        match tx.try_send(step) {
+            Ok(()) => return,
+            // A held arrow key outrunning the compositor drops the extra
+            // repeats rather than queueing moves the user has let go of;
+            // a Close always waits its turn.
+            Err(async_channel::TrySendError::Full(step)) => {
+                if step == OverviewStep::Close {
+                    let tx = tx.clone();
+                    cx.background_spawn(async move {
+                        let _ = tx.send(step).await;
+                    })
+                    .detach();
+                }
+                return;
+            }
+            Err(async_channel::TrySendError::Closed(_)) => {}
+        }
+    }
     let Some(backend) = hub(cx).read(cx).compositor.clone() else { return };
+    let (tx, rx) = async_channel::bounded(STEP_QUEUE);
+    let _ = tx.try_send(step);
+    cx.global_mut::<OverviewTyping>().steps = Some(tx);
     cx.background_spawn(async move {
-        let result = mandara_services::runtime::unblock(move || backend.overview(step)).await;
-        if let Err(err) = result {
-            tracing::debug!("overview {step:?}: {err:#}");
+        while let Ok(step) = rx.recv().await {
+            let backend = backend.clone();
+            if let Err(err) = mandara_services::runtime::unblock(move || backend.overview(step)).await {
+                tracing::debug!("overview {step:?}: {err:#}");
+            }
         }
     })
     .detach();

@@ -30,6 +30,8 @@ const PERCENT: f32 = 100.0;
 /// Scrolling on the bar chip moves the brightness by this much a notch,
 /// like the brightness keys' default step.
 const CHIP_SCROLL_STEP: f32 = 0.05;
+/// The bar chip's brightness writes, coalesced like a slider's.
+const CHIP_SCROLL_KEY: &str = "quick-settings-brightness-chip";
 /// Scroll smaller than this (a touchpad's settle) changes nothing.
 const CHIP_SCROLL_DEAD_ZONE: f32 = 0.01;
 /// Ink of the band over the software part of the brightness track: visible
@@ -318,7 +320,8 @@ fn scrolled_brightness(level: f32, notches: f32) -> Option<f32> {
 /// scroll on it to change the brightness. The sun turns accent-coloured
 /// while part of the dimming is software-based.
 fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
-    let level = crate::osd::brightness_level(cx).unwrap_or(0.0);
+    // The level scrolled to while the hardware catches up.
+    let level = crate::slider_model::shown(&gpui::ElementId::from(CHIP_SCROLL_KEY), crate::osd::brightness_level(cx).unwrap_or(0.0));
     let soft = crate::soft_brightness::software(cx);
     let ink = if soft { palette.primary } else { palette.on_surface };
     div()
@@ -327,13 +330,17 @@ fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
         .gap(px(BAR_GAP_PX))
         .child(crate::icons::icon("sun", BAR_ICON_PX, ink))
         .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface.hsla()).child(brightness_chip_text(level)))
-        .on_scroll(|e: &ScrollEvent, _, cx| {
+        .on_scroll(|e: &ScrollEvent, window, cx| {
             let notches = match e.delta {
                 ScrollDelta::Lines(l) => l.y,
                 ScrollDelta::Pixels(p) => f32::from(p.y) / super::audio::SCROLL_PX_PER_LINE,
             };
-            if let Some(level) = crate::osd::brightness_level(cx).and_then(|level| scrolled_brightness(level, notches)) {
-                crate::osd::set_brightness(level, cx);
+            let key = gpui::ElementId::from(CHIP_SCROLL_KEY);
+            // From the level last stepped to, so notches faster than the
+            // hardware reports back still add up.
+            let current = crate::osd::brightness_level(cx).map(|level| crate::slider_model::shown(&key, level));
+            if let Some(level) = current.and_then(|level| scrolled_brightness(level, notches)) {
+                crate::slider_model::nudge(&key, level, Rc::new(|level, _, cx| crate::osd::set_brightness(level, cx)), window, cx);
             }
         })
         .into_any_element()

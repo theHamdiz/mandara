@@ -3473,6 +3473,7 @@
 "Renamed to {name}" = "Переименовано в {name}"
 "Reopen with what you typed last (selected, so typing replaces it)" = "Открывать с последним введённым текстом (он выделен, так что ввод его заменит)"
 "Type in the overview" = "Ввод в обзоре"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Только Niri и Umbriel: другие композиторы не сообщают об открытии обзора"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "Ввод при открытом обзоре композитора (Niri, Umbriel) открывает лаунчер с набранным текстом; стрелки по-прежнему перемещают по обзору"
 "Repeat delay" = "Задержка повтора"
 "Repeat rate" = "Частота повтора"

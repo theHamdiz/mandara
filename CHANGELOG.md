@@ -37,6 +37,11 @@ Alt+Tab switches faster and back again reliably, running apps can be arranged in
 
 ### Fixed
 
+- **Quick brightness changes on external monitors.** On a desktop whose
+  monitors are dimmed over DDC/CI, dragging the brightness slider or
+  scrolling the bar chip quickly now always lands on the last level you
+  chose, instead of stopping a step or two short. `mandara msg
+  brightness` reports an error there when no monitor answers.
 - **Alt+Tab switches faster and ping-pongs reliably.** A quick Alt+Tab
   switches as soon as you let go, instead of waiting up to half a second,
   unless an input method such as fcitx5 or IBus is running, where the

@@ -3466,6 +3466,7 @@
 "Renamed to {name}" = "Renomeado para {name}"
 "Reopen with what you typed last (selected, so typing replaces it)" = "Reabrir com o que você digitou por último (já selecionado, então digitar substitui)"
 "Type in the overview" = "Digitar na visão geral"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Só Niri e Umbriel: outros compositores não avisam quando a visão geral abre"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "Digitar com a visão geral do compositor aberta (Niri, Umbriel) abre o lançador com o que você digitou; as setas continuam a navegar pela visão geral"
 "Repeat delay" = "Atraso da repetição"
 "Repeat rate" = "Taxa de repetição"

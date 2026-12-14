@@ -3474,6 +3474,7 @@
 "Renamed to {name}" = "Renommé en {name}"
 "Reopen with what you typed last (selected, so typing replaces it)" = "Rouvrir avec votre dernière saisie (sélectionnée, pour qu'une nouvelle saisie la remplace)"
 "Type in the overview" = "Taper dans la vue d’ensemble"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Niri et Umbriel uniquement : les autres compositeurs ne signalent pas l’ouverture de leur vue d’ensemble"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "Taper quand la vue d’ensemble du compositeur est ouverte (Niri, Umbriel) ouvre le lanceur avec ce que vous avez tapé ; les flèches continuent de parcourir la vue d’ensemble"
 "Repeat delay" = "Délai de répétition"
 "Repeat rate" = "Vitesse de répétition"

@@ -3466,6 +3466,7 @@
 "Renamed to {name}" = "Imebadilishwa jina kuwa {name}"
 "Reopen with what you typed last (selected, so typing replaces it)" = "Fungua tena na ulichoandika mwisho (imechaguliwa, hivyo kuandika hubadilisha)"
 "Type in the overview" = "Andika kwenye muhtasari"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Niri na Umbriel pekee: kompoziti nyingine haziripoti muhtasari wao unapofunguliwa"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "Kuandika wakati muhtasari wa kompoziti umefunguliwa (Niri, Umbriel) hufungua kizinduzi na ulichoandika; vitufe vya mishale bado husogea kwenye muhtasari"
 "Repeat delay" = "Ucheleweshaji wa kurudia"
 "Repeat rate" = "Kasi ya kurudia"

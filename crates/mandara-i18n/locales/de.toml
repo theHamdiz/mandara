@@ -3473,6 +3473,7 @@
 "Renamed to {name}" = "Umbenannt in {name}"
 "Reopen with what you typed last (selected, so typing replaces it)" = "Mit der zuletzt eingegebenen Suche wieder öffnen (markiert, sodass Tippen sie ersetzt)"
 "Type in the overview" = "In der Übersicht tippen"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Nur Niri und Umbriel: Andere Compositoren melden nicht, wann ihre Übersicht öffnet"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "Tippen bei geöffneter Übersicht des Compositors (Niri, Umbriel) öffnet den Starter mit dem Getippten; die Pfeiltasten bewegen sich weiter durch die Übersicht"
 "Repeat delay" = "Verzögerung bis zur Wiederholung"
 "Repeat rate" = "Wiederholrate"

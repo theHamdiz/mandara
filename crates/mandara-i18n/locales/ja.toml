@@ -3525,6 +3525,7 @@
 "Renamed to {name}" = "{name} に名前を変更しました"
 "Reopen with what you typed last (selected, so typing replaces it)" = "最後に入力した内容で再度開く（選択状態なので入力すると置き換わります）"
 "Type in the overview" = "オーバービューで入力"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Niri と Umbriel のみ: ほかのコンポジターはオーバービューを開いたことを通知しません"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "コンポジターのオーバービューを開いている間に入力すると (Niri、Umbriel)、入力した文字でランチャーが開きます。矢印キーは引き続きオーバービュー内を移動します"
 "Repeat delay" = "リピート開始までの時間"
 "Repeat rate" = "リピート速度"

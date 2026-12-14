@@ -1131,10 +1131,14 @@ fn set_level(level: f32, cx: &mut App) -> Result<Output, String> {
     let shown = if soft { requested } else { hardware };
     let Some(b) = primary else {
         show(brightness_event(shown, cx), cx);
-        return if soft || external.is_some() {
-            Ok(Output::Value(json!({ "brightness": hardware })))
-        } else {
-            Err(t("This machine has no backlight").to_string())
+        return match external {
+            // Monitors driven over DDC/CI alone: the write finishes when the
+            // monitors answer, so a slider or the bar chip sends its next
+            // value only then instead of flooding the display queue.
+            Some(pending @ Output::Pending(_)) if !soft => Ok(pending),
+            Some(_) => Ok(Output::Value(json!({ "brightness": hardware }))),
+            None if soft => Ok(Output::Value(json!({ "brightness": hardware }))),
+            None => Err(t("This machine has no backlight").to_string()),
         };
     };
     let raw = b.raw_for(hardware);

@@ -4247,6 +4247,7 @@
 "Rendering at full size…" = "পূর্ণ আকারে রেন্ডার করা হচ্ছে…"
 "Reopen with what you typed last (selected, so typing replaces it)" = "শেষবার যা টাইপ করেছিলেন তা নিয়ে আবার খুলুন (নির্বাচিত থাকে, তাই টাইপ করলে বদলে যায়)"
 "Type in the overview" = "ওভারভিউতে টাইপ করুন"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "শুধু Niri ও Umbriel: অন্য কম্পোজিটর তাদের ওভারভিউ খোলার খবর দেয় না"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "কম্পোজিটরের ওভারভিউ খোলা থাকা অবস্থায় (Niri, Umbriel) টাইপ করলে আপনার লেখা নিয়ে লঞ্চার খোলে; তীর কী দিয়ে এখনও ওভারভিউতে চলাফেরা করা যায়"
 "Repair" = "মেরামত করুন"
 "Repair all" = "সব মেরামত করুন"

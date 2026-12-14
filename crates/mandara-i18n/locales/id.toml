@@ -4246,6 +4246,7 @@
 "Rendering at full size…" = "Merender dalam ukuran penuh…"
 "Reopen with what you typed last (selected, so typing replaces it)" = "Buka kembali dengan yang terakhir Anda ketik (terpilih, jadi mengetik akan menggantinya)"
 "Type in the overview" = "Ketik di ikhtisar"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Hanya Niri dan Umbriel: kompositor lain tidak memberi tahu saat ikhtisarnya terbuka"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "Mengetik saat ikhtisar kompositor terbuka (Niri, Umbriel) membuka peluncur dengan yang Anda ketik; tombol panah tetap bergerak di ikhtisar"
 "Repair" = "Perbaiki"
 "Repair all" = "Perbaiki semua"

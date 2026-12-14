@@ -3466,6 +3466,7 @@
 "Renamed to {name}" = "{name} असे नाव बदलले"
 "Reopen with what you typed last (selected, so typing replaces it)" = "आपण शेवटी टाइप केलेल्याने पुन्हा उघडा (निवडलेले, त्यामुळे टाइपिंग ते बदलते)"
 "Type in the overview" = "ओव्हरव्ह्यूमध्ये टाइप करा"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "फक्त Niri आणि Umbriel: इतर कंपोझिटर त्यांचा ओव्हरव्ह्यू उघडल्याचे कळवत नाहीत"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "कंपोझिटरचा ओव्हरव्ह्यू उघडा असताना (Niri, Umbriel) टाइप केल्यास तुम्ही लिहिलेल्यासह लाँचर उघडतो; बाण की अजूनही ओव्हरव्ह्यूमध्ये फिरतात"
 "Repeat delay" = "पुनरावृत्ती विलंब"
 "Repeat rate" = "पुनरावृत्ती दर"

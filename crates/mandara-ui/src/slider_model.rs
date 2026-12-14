@@ -353,18 +353,24 @@ fn schedule_reconcile(key: &ElementId, cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(delay + RECONCILE_MARGIN).await;
         cx.update(|cx| {
-            let view = SLOTS.with(|s| {
+            let done = SLOTS.with(|s| {
                 let mut s = s.borrow_mut();
                 let slot = s.get(&key)?;
                 let finished = slot.model.finished(Instant::now());
-                let view = slot.view;
+                let (view, window) = (slot.view, slot.window);
                 if finished {
                     s.remove(&key);
                 }
-                finished.then_some(view).flatten()
+                finished.then_some((view, window))
             });
-            if let Some(view) = view {
-                cx.notify(view);
+            match done {
+                Some((Some(view), _)) => cx.notify(view),
+                // A value with no view of its own (a bar chip's nudges):
+                // redraw its window so it shows the owner's value again.
+                Some((None, window)) => {
+                    let _ = cx.update_window(window, |_, window, _| window.refresh());
+                }
+                None => {}
             }
         });
     })
@@ -419,6 +425,16 @@ fn release(key: &ElementId, window: &mut Window, cx: &mut App) {
         notify(view, window, cx);
         schedule_reconcile(key, cx);
     }
+}
+
+/// A single step to `value` for the value `key` (a scroll notch on a bar
+/// chip): written like a press and release on a slider, so one write is in
+/// flight at a time, the newest step goes out next, and [`shown`] keeps
+/// returning the stepped value until the owner has caught up. Step from
+/// [`shown`], not from the owner's value, so quick notches add up.
+pub fn nudge(key: &ElementId, value: f32, writer: Writer, window: &mut Window, cx: &mut App) {
+    press(key, value, None, writer, window, cx);
+    release(key, window, cx);
 }
 
 /// Makes `el` (the slider's root, positioned `relative`) a slider: a press

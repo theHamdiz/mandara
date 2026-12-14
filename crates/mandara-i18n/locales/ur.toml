@@ -4247,6 +4247,7 @@
 "Rendering at full size…" = "پورے سائز میں رینڈر ہو رہا ہے…"
 "Reopen with what you typed last (selected, so typing replaces it)" = "آخری بار ٹائپ کیے گئے کے ساتھ دوبارہ کھولیں (منتخب، اس لیے ٹائپ کرنے سے بدل جاتا ہے)"
 "Type in the overview" = "اوور ویو میں ٹائپ کریں"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "صرف Niri اور Umbriel: دوسرے کمپوزیٹر اوور ویو کھلنے کی اطلاع نہیں دیتے"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "کمپوزیٹر کا اوور ویو کھلا ہونے پر (Niri، Umbriel) ٹائپ کرنے سے آپ کے لکھے کے ساتھ لانچر کھلتا ہے؛ تیر والی کلیدیں اب بھی اوور ویو میں چلتی ہیں"
 "Repair" = "مرمت کریں"
 "Repair all" = "سب کی مرمت کریں"

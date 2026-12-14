@@ -4946,6 +4946,7 @@ Night light: on (warm now and follow the schedule), off, toggle until the next c
 Night temperature
 Nine
 Niri
+Niri and Umbriel only: other compositors don't report when their overview opens
 Niri, Umbriel
 NixOS
 NixOS system generations (and home-manager's), newest first

@@ -3474,6 +3474,7 @@
 "Renamed to {name}" = "{name} olarak yeniden adlandırıldı"
 "Reopen with what you typed last (selected, so typing replaces it)" = "Son yazdığınızla yeniden açılır (seçili olarak, yazmak onu değiştirir)"
 "Type in the overview" = "Genel bakışta yaz"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Yalnızca Niri ve Umbriel: diğer bileşiciler genel bakışlarının açıldığını bildirmez"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "Bileşicinin genel bakışı açıkken (Niri, Umbriel) yazmak, yazdıklarınızla başlatıcıyı açar; ok tuşları genel bakışta gezinmeye devam eder"
 "Repeat delay" = "Tekrar gecikmesi"
 "Repeat rate" = "Tekrar hızı"

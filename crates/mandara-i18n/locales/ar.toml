@@ -3478,6 +3478,7 @@
 "Renamed to {name}" = "أُعيدت التسمية إلى {name}"
 "Reopen with what you typed last (selected, so typing replaces it)" = "إعادة الفتح بآخر ما كتبته (محدَّدًا، فتستبدله الكتابة)"
 "Type in the overview" = "الكتابة في النظرة العامة"
+"Niri and Umbriel only: other compositors don't report when their overview opens" = "Niri وUmbriel فقط: المديرون الآخرون لا يُبلغون عند فتح النظرة العامة"
 "Typing while the compositor's overview is open (Niri, Umbriel) opens the launcher with what you typed; the arrow keys still move through the overview" = "الكتابة أثناء فتح النظرة العامة للمدير (Niri وUmbriel) تفتح المشغّل بما كتبته؛ وتبقى مفاتيح الأسهم تتنقّل في النظرة العامة"
 "Repeat delay" = "تأخير التكرار"
 "Repeat rate" = "معدل التكرار"

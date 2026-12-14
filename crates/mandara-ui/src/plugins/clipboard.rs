@@ -1061,8 +1061,9 @@ struct View {
     /// The panel's own focus, taken when it opens so the arrows work
     /// without a click first.
     focus: gpui::FocusHandle,
-    /// Whether the panel was open on the last frame (take focus once).
-    opened: Cell<bool>,
+    /// The panel opening ([`mandara_plugins::PanelCx::opening`]) focus was
+    /// last taken on: once per opening, however the panel closed.
+    opened: Cell<u32>,
 }
 
 /// The list as laid out: what passes the filter and search, its pages and
@@ -1120,12 +1121,8 @@ impl View {
         ui.borrow().views.track(window);
         // Take the keyboard as the panel opens, so Up / Down and Enter work
         // without a click; clicking a field takes focus from here.
-        if self.p.progress() > 0.0 {
-            if !self.opened.replace(true) {
-                self.focus.focus(window, cx);
-            }
-        } else {
-            self.opened.set(false);
+        if self.p.progress() > 0.0 && self.opened.replace(self.p.opening()) != self.p.opening() {
+            self.focus.focus(window, cx);
         }
         let look = Look::of(&crate::state::config(cx).read(cx).get().clipboard);
         let query = self.search.read(cx).value.clone();
@@ -1437,7 +1434,7 @@ pub fn register(r: &mut PluginRegistry) {
             p.push((Rc::downgrade(&ui), search.clone()));
         });
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(INITIAL_H))));
-        let view = View { p: panel_cx.clone(), ui, search, name, size_cell: size_cell.clone(), focus: cx.focus_handle(), opened: Cell::new(false) };
+        let view = View { p: panel_cx.clone(), ui, search, name, size_cell: size_cell.clone(), focus: cx.focus_handle(), opened: Cell::new(0) };
         let panel = domain_view(Domains::CLIPBOARD, None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
