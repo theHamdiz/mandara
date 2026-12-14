@@ -91,7 +91,7 @@ package recipes. [Install](install.md)
 Open Studio → About and click **Update now**. Updates are small binary
 patches, signed and checked before they're applied. From a terminal,
 `mandara update apply` does the same, and `mandara update rollback` goes
-back. [Apps and updates](apps-and-updates.md)
+back. On NixOS, update through your flake instead. [Apps and updates](apps-and-updates.md)
 
 ## How much memory does Mandara use?
 
@@ -105,7 +105,7 @@ not current ceilings. Studio is a separate process.
 
 All settings live in `~/.config/mandara/config.toml`, which Mandara
 watches live. Mandara Studio (`mandara studio`) edits the same file, with
-31 pages and every change applied instantly. You can also read or change a
+34 pages and every change applied instantly. You can also read or change a
 single setting from the command line, for example
 `mandara msg config set /bar/height 30`. [Configuration](configuration.md)
 
@@ -134,7 +134,8 @@ component (`wasm32-wasip2`) that implements Mandara's WIT interface. They
 run sandboxed, with no file, network or environment access, and they
 hot-reload while you work. Plugins can add bar items, panels, sidebar
 cards, desktop widgets, settings and commands, and you can publish them to
-the GitHub marketplace. [Writing plugins](../PLUGINS.md)
+the GitHub marketplace. Its [store moderation rules](../PLUGINS.md#store-moderation)
+update independently of releases. [Writing plugins](../PLUGINS.md)
 
 ## Does Mandara work on GNOME, KDE Plasma or X11?
 

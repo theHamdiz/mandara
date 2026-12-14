@@ -2637,6 +2637,7 @@
 "Clear at startup" = "المسح عند بدء التشغيل"
 "Clear when locking" = "المسح عند القفل"
 "Clears today's screen time" = "يمسح وقت الشاشة لليوم"
+"Click windows to select or deselect · {enter}" = "انقر على النوافذ لتحديدها أو إلغاء تحديدها · {enter}"
 "Click" = "النقر"
 "Click again to delete this VPN" = "انقر مرة أخرى لحذف شبكة VPN هذه"
 "Click opens the app" = "النقر يفتح التطبيق"

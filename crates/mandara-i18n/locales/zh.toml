@@ -2739,6 +2739,7 @@
 "Clear at startup" = "启动时清除"
 "Clear when locking" = "锁定时清除"
 "Clears today's screen time" = "清除今天的屏幕使用时间"
+"Click windows to select or deselect · {enter}" = "点击窗口以选中或取消选中 · {enter}"
 "Click" = "点击"
 "Click again to delete this VPN" = "再次点击以删除此 VPN"
 "Click opens the app" = "点击打开应用"

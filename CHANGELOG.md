@@ -6,7 +6,7 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Alt+Tab switches faster and back again reliably, running apps can be arranged in the dock, apps such as Telegram can be pinned again, and typing in the Niri or Umbriel overview can open the launcher.
+Alt+Tab switches faster and back again reliably, running apps can be arranged in the dock, apps such as Telegram can be pinned again, typing in the Niri or Umbriel overview can open the launcher, and the README is shorter, with fresh desktop and Studio screenshots.
 
 ### New
 
@@ -34,6 +34,11 @@ Alt+Tab switches faster and back again reliably, running apps can be arranged in
   them in the same order. Dropping one on the first running slot no
   longer pins it by accident: the pinned group now ends at the edge of
   the last pinned icon. Thanks to @mqrkin for the proposal (#307).
+- **A shorter README.** What sets Mandara apart and Why you'll like it
+  are now quick reads, the common questions live in the FAQ, and the bar
+  presets gallery stays on the website. The hero shows a greeting clock
+  over violet mountain ridges, in dark and light, on the README and the
+  website, and Studio's Login & Lock Screens page has a new screenshot.
 
 ### Fixed
 
@@ -57,6 +62,17 @@ Alt+Tab switches faster and back again reliably, running apps can be arranged in
   for them. A pin that an earlier version saved cut short is recognised
   automatically, so there is nothing to re-pin. Thanks to @mqrkin for the
   report (#306).
+
+## 0.50.0 — 2026-12-14
+
+The snipping tool now lets you choose which windows to include before
+taking a screenshot.
+
+### Improved
+
+- **Pick multiple windows in one screenshot.** Click each window to select
+  it or click again to deselect it. Press Enter when ready. Gaps between
+  selected windows are transparent in the PNG.
 
 ## 0.49.3 — 2026-12-13
 

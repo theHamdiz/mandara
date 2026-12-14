@@ -143,7 +143,7 @@ changes; an empty collection starts no painter or weather service.
   (`lock.greeting`, supporting `{user}` for your display name).
 
 <p align="center">
-  <img src="screenshots/studio-login.webp" alt="Studio: the login screen designer with a live preview, the Try it buttons and the three Looks: Mandara, Midnight card and Material You" width="100%"/>
+  <img src="screenshots/studio-login.webp" alt="Studio: the Login and Lock Screens page with a live preview of the Chrome Halo look, the Try it buttons and the six Looks: Mandara, Midnight card, Material You, Ghostline, Chrome Halo and Meridian" width="100%"/>
   <br/>
   <sub>Studio → Login & Lock Screens → Login: the designer with a live preview.</sub>
 </p>

@@ -2629,6 +2629,7 @@
 "Clear at startup" = "Borrar al iniciar"
 "Clear when locking" = "Borrar al bloquear"
 "Clears today's screen time" = "Borra el tiempo de uso de hoy"
+"Click windows to select or deselect · {enter}" = "Haz clic en las ventanas para seleccionarlas o deseleccionarlas · {enter}"
 "Click" = "Clic"
 "Click again to delete this VPN" = "Haz clic de nuevo para eliminar esta VPN"
 "Click opens the app" = "Al hacer clic se abre la app"
