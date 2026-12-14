@@ -22,6 +22,10 @@ directions.
   follows. Apps with their own appearance setting keep it. Turn it off with
   **Studio → Themes → Match the desktop** (`theme.sync_system`).
 
+## 0.51.1 — 2026-12-14
+
+A maintenance release: a test that could fail at random on slower build machines is fixed. Nothing changes in the shell itself.
+
 ## 0.51.0 — 2026-12-14
 
 Alt+Tab switches faster and back again reliably, running apps can be arranged in the dock, apps such as Telegram can be pinned again, typing in the Niri or Umbriel overview can open the launcher, and the README is shorter, with fresh desktop and Studio screenshots.

@@ -4,8 +4,8 @@
 
 [mandara-app]
 kind = "binary"
-version = "0.51.0"
-hash = "68da847ed845c557cea6fccb474cfc9d"
+version = "0.51.1"
+hash = "067d67e59046b44f8ee557d9524dddb2"
 
 [mandara-compositor]
 kind = "library"
@@ -29,8 +29,8 @@ hash = "9ad24a052b86016b404a07ecdae2c1c8"
 
 [mandara-greeter]
 kind = "library"
-version = "0.48.0"
-hash = "c11f4e150d4e0ebabe25070f7db81366"
+version = "0.48.1"
+hash = "091db45d4bf4e86deef278fcd1b573c5"
 
 [mandara-i18n]
 kind = "library"
@@ -59,8 +59,8 @@ hash = "3c38cc3acf023ecfffbd6a98a83fa8b1"
 
 [mandara-studio]
 kind = "library"
-version = "0.50.0"
-hash = "62c13a094a03b2f73fc2e6e8e3311edf"
+version = "0.50.1"
+hash = "43fe4a924204f66fc55476ba6468cc14"
 
 [mandara-theme]
 kind = "library"
@@ -69,8 +69,8 @@ hash = "1c848743ce61de325f23d09d9542eec7"
 
 [mandara-ui]
 kind = "library"
-version = "0.48.0"
-hash = "efb92e81e6c5e03f11966e630617446c"
+version = "0.48.1"
+hash = "5552d20414960e7574673c0c3e24613d"
 
 [mandara-version]
 kind = "library"
