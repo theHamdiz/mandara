@@ -217,6 +217,12 @@ impl LiveValue {
         !self.holding(now) && !self.writing(now)
     }
 
+    /// Finished, and no value queued to step from either: a press on
+    /// another slider drops it then, never while a step still waits.
+    pub fn idle(&self, now: Instant) -> bool {
+        self.finished(now) && self.target(now).is_none()
+    }
+
     fn writing(&self, now: Instant) -> bool {
         self.in_flight.is_some_and(|t| now.saturating_duration_since(t) < WRITE_TIMEOUT)
     }
@@ -395,7 +401,7 @@ fn press(key: &ElementId, value: f32, view: Option<EntityId>, writer: Writer, wi
     let now = Instant::now();
     let to_write = SLOTS.with(|s| {
         let mut s = s.borrow_mut();
-        s.retain(|_, slot| !slot.model.finished(now));
+        s.retain(|_, slot| !slot.model.idle(now));
         let slot = s.entry(key.clone()).or_insert_with(|| Slot { model: LiveValue::default(), writer: writer.clone(), view, window: window.window_handle() });
         slot.writer = writer;
         slot.view = view.or(slot.view);
@@ -741,6 +747,24 @@ mod tests {
         notch(&mut m, t0);
         notch(&mut m, t0);
         assert_eq!(m.target(t0 + 2 * WRITE_TIMEOUT), None);
+        assert!(m.idle(t0 + 2 * WRITE_TIMEOUT), "and its state can go");
+    }
+
+    #[test]
+    fn a_queued_step_survives_the_cleanup_another_slider_press_runs() {
+        let t0 = Instant::now();
+        let mut m = LiveValue::default();
+        m.press(0.55, t0);
+        m.release(t0);
+        m.press(0.6, t0);
+        m.release(t0);
+        // Past WRITE_TIMEOUT the hold has ended, but 0.6 is still queued:
+        // the slot is kept when another slider's press drops finished ones.
+        let late = t0 + WRITE_TIMEOUT + SETTLE;
+        assert!(!m.holding(late));
+        assert!(m.finished(late), "the readout shows the owner's value again");
+        assert!(!m.idle(late));
+        assert_eq!(m.target(late), Some(0.6));
     }
 
     #[test]

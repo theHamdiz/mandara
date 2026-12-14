@@ -223,13 +223,20 @@ fn step(step: OverviewStep, cx: &mut App) {
             if stale.load(Ordering::Relaxed) {
                 break;
             }
-            let backend = backend.clone();
-            if let Err(err) = mandara_services::runtime::unblock(move || backend.overview(step)).await {
+            let (backend, stale) = (backend.clone(), stale.clone());
+            // Checked again on the blocking thread, right before the step
+            // goes out: the overview can close while it waits for one.
+            if let Some(Err(err)) = mandara_services::runtime::unblock(move || dispatch(step, &stale, |step| backend.overview(step))).await {
                 tracing::debug!("overview {step:?}: {err:#}");
             }
         }
     })
     .detach();
+}
+
+/// Sends `step` unless its queue has been given up (`None` then).
+fn dispatch<R>(step: OverviewStep, stale: &AtomicBool, send: impl FnOnce(OverviewStep) -> R) -> Option<R> {
+    (!stale.load(Ordering::Relaxed)).then(|| send(step))
 }
 
 /// Whether the step queue made during overview opening `queue` must be
@@ -337,6 +344,17 @@ mod tests {
         assert!(!queue_is_stale(true, 3, 3), "the same overview: steps keep their order");
         assert!(queue_is_stale(false, 3, 3), "closed");
         assert!(queue_is_stale(true, 3, 4), "closed and reopened before the shell looked");
+    }
+
+    #[test]
+    fn a_step_waiting_for_its_thread_is_dropped_once_its_overview_closes() {
+        let stale = AtomicBool::new(false);
+        let mut sent = Vec::new();
+        dispatch(OverviewStep::Left, &stale, |step| sent.push(step));
+        // The overview closes while the Close waits for a blocking thread.
+        stale.store(true, Ordering::Relaxed);
+        assert_eq!(dispatch(OverviewStep::Close, &stale, |step| sent.push(step)), None);
+        assert_eq!(sent, [OverviewStep::Left]);
     }
 
     #[test]
