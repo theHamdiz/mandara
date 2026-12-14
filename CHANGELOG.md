@@ -6,6 +6,17 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### New
+
+- **Light and dark match your whole desktop.** Switching the shell between
+  light and dark now switches your apps and the desktop too: the desktop's
+  color-scheme preference that GTK 4, Qt, browsers and Electron apps follow,
+  the light or dark variant of your GTK 3 theme when it is installed, and
+  the dark-theme switch in your GTK settings files. Change light or dark
+  somewhere else, in another app's settings or with `gsettings`, and the
+  shell follows. Turn it off with **Studio → Themes → Match the desktop**
+  (`theme.sync_system`).
+
 ## 0.49.3 — 2026-12-13
 
 GPUI Universe cards now share one height, and the page starts by showing the projects that have a picture.

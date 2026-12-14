@@ -151,7 +151,9 @@ and tick off tasks where they sit.
    Qt 5/6, Kvantum, Zed, kitty, foot, Alacritty, btop, Cava, tmux, Zellij and
    Spicetify. Review community app templates or write your own; enabled apps
    follow every Mandara theme, including Helium; GTK covers Celluloid and
-   Rufin with its System appearance. [App setup](docs/app-themes.md).
+   Rufin with its System appearance. Light and dark switch the whole
+   desktop, and a change made elsewhere switches the shell.
+   [App setup](docs/app-themes.md).
 8. **Room for your own style.** Start with 19 bar presets, six bar layouts
    on any edge, side bars that join into a frame, one-click Looks and
    per-monitor widgets. Choose a launcher list, icon grid or centred

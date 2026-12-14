@@ -8,16 +8,23 @@ mod decision;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::{Duration, Instant};
 
 use gpui::{App, Task};
 use mandara_config::ThemeAuto;
 use mandara_services::appearance::{self, Preference, parse_hm, scheduled_dark};
+use mandara_services::system_theme;
 
 use crate::state::{config, update_config};
 
 /// The light / dark schedule is checked this often (minute resolution; config changes apply at once).
 const EVALUATE_EVERY: Duration = Duration::from_secs(30);
+/// Without an answer from the portal by then, the shell's mode is written anyway.
+const PORTAL_WAIT: Duration = Duration::from_secs(2);
+/// The portal reports the shell's own writes back within this time.
+const ECHO_WINDOW: Duration = Duration::from_secs(3);
 
 struct AutoState {
     /// The desktop preference last reported by the portal.
@@ -25,6 +32,81 @@ struct AutoState {
     decision: Option<decision::Decision>,
     persist: async_channel::Sender<decision::Saved>,
     clock: Option<Task<()>>,
+    sync: SystemSync,
+    /// The latest mode for the desktop writer (`0` none, `1` light, `2` dark).
+    wanted: Arc<AtomicU8>,
+    wake: async_channel::Sender<()>,
+}
+
+/// The shell → desktop half of `theme.sync_system`, without the app so
+/// its sequences can be tested.
+#[derive(Default)]
+struct SystemSync {
+    /// The desktop's preference was read (or the portal didn't answer in
+    /// time), so writing the shell's mode can't overwrite it unread.
+    ready: bool,
+    /// The portal's last reading (`None`: none yet).
+    seen: Option<Preference>,
+    /// The mode last sent to the desktop.
+    pushed: Option<bool>,
+    /// When light (`[0]`) and dark (`[1]`) were last written.
+    written_at: [Option<Instant>; 2],
+}
+
+impl SystemSync {
+    /// `dark` is the portal reporting a write of the shell's own.
+    fn is_echo(&self, dark: bool, now: Instant) -> bool {
+        self.written_at[usize::from(dark)].is_some_and(|at| now.saturating_duration_since(at) < ECHO_WINDOW)
+    }
+
+    /// A portal reading: whether it is news (not a repeat or an echo) and
+    /// the mode the shell takes from it.
+    fn reported(&mut self, theme: &mandara_config::ThemeConfig, reported: Preference, now: Instant) -> (bool, Option<bool>) {
+        let first = self.seen.is_none();
+        let repeat = self.seen == Some(reported);
+        self.seen = Some(reported);
+        self.ready = true;
+        let echo = reported.is_some_and(|dark| self.is_echo(dark, now));
+        // At start only a manual mode takes the desktop's, and only while
+        // the shell hasn't written its own yet (a late portal).
+        let startup = !first || (theme.auto == ThemeAuto::Manual && self.pushed.is_none());
+        let news = !repeat && !echo;
+        let adopt = adopts(theme, reported, !news || !startup);
+        (news, adopt)
+    }
+
+    /// Whether `dark` is sent to the desktop now.
+    fn push(&mut self, sync: bool, dark: bool, now: Instant) -> bool {
+        if !sync {
+            // Turned back on, the shell's mode is written again.
+            self.pushed = None;
+            return false;
+        }
+        if !self.ready || self.pushed == Some(dark) {
+            return false;
+        }
+        self.pushed = Some(dark);
+        self.written_at[usize::from(dark)] = Some(now);
+        true
+    }
+
+    /// The writer finished `dark`. A failure is logged and tried again with
+    /// the next change of mode, not on every check (a read-only file would
+    /// otherwise be retried forever).
+    fn written(&mut self, dark: bool, ok: bool, now: Instant) {
+        if ok {
+            self.written_at[usize::from(dark)] = Some(now);
+        }
+    }
+}
+
+/// Whether a preference the desktop reports becomes the shell's mode
+/// (`ignore`: a repeat, an echo of the shell's own write, or a start-up
+/// reading the shell's own choice wins over).
+fn adopts(theme: &mandara_config::ThemeConfig, reported: Preference, ignore: bool) -> Option<bool> {
+    let dark = reported?;
+    let follows = theme.sync_system && !ignore && theme.auto != ThemeAuto::System;
+    (follows && dark != theme.mode.is_dark()).then_some(dark)
 }
 
 fn follows_clock(auto: ThemeAuto) -> bool {
@@ -71,6 +153,55 @@ fn evaluate(state: &Rc<RefCell<AutoState>>, cx: &mut App) {
     if let Some(mode) = change.mode {
         tracing::info!("theme: switching to {} ({:?})", if mode.is_dark() { "dark" } else { "light" }, t.auto);
         update_config(cx, |c| c.theme.mode = mode);
+        // The store's observer evaluates again with the new mode and writes it.
+        return;
+    }
+    push(state, t.sync_system, t.mode.is_dark());
+}
+
+/// Writes the shell's mode to the desktop when it changed since the last write.
+fn push(state: &Rc<RefCell<AutoState>>, sync: bool, dark: bool) {
+    let mut st = state.borrow_mut();
+    if st.sync.push(sync, dark, Instant::now()) {
+        st.wanted.store(1 + u8::from(dark), Ordering::Release);
+        // Full: the writer is already woken and reads the latest mode.
+        if let Err(async_channel::TrySendError::Closed(())) = st.wake.try_send(()) {
+            tracing::error!("desktop theme writer stopped");
+        }
+    }
+}
+
+/// The portal reported the desktop's preference.
+fn system_changed(state: &Rc<RefCell<AutoState>>, reported: Preference, cx: &mut App) {
+    let theme = config(cx).read(cx).get().theme.clone();
+    let adopt = {
+        let mut st = state.borrow_mut();
+        let (news, adopt) = st.sync.reported(&theme, reported, Instant::now());
+        if news {
+            st.system = Some(reported);
+        }
+        adopt
+    };
+    if let Some(dark) = adopt {
+        tracing::info!("theme: following the desktop to {}", if dark { "dark" } else { "light" });
+        // The observer writes it back too, which swaps the GTK 3 variant.
+        update_config(cx, |c| c.theme.mode = if dark { mandara_config::ThemeMode::Dark } else { mandara_config::ThemeMode::Light });
+    }
+    evaluate(state, cx);
+}
+
+/// The writer finished a desktop write.
+fn desktop_written(state: &Rc<RefCell<AutoState>>, dark: bool, ok: bool, cx: &mut App) {
+    {
+        let mut st = state.borrow_mut();
+        st.sync.written(dark, ok, Instant::now());
+        if ok {
+            // The desktop now prefers this; following it (`auto = system`) agrees.
+            st.system = Some(Some(dark));
+        }
+    }
+    if ok {
+        evaluate(state, cx);
     }
 }
 
@@ -96,7 +227,45 @@ pub fn init(cx: &mut App) {
             }
         }
     }).detach();
-    let state = Rc::new(RefCell::new(AutoState { system: None, decision: None, persist, clock: None }));
+    // Latest-wins: one wake slot and the wanted mode, so a stalled
+    // `gsettings` never queues work.
+    let wanted = Arc::new(AtomicU8::new(0));
+    let (wake, woken) = async_channel::bounded::<()>(1);
+    let (done, finished) = async_channel::bounded::<(bool, bool)>(2);
+    let slot = wanted.clone();
+    cx.background_executor().spawn(async move {
+        let env = system_theme::Env::current();
+        while woken.recv().await.is_ok() {
+            let dark = match slot.swap(0, Ordering::AcqRel) {
+                1 => false,
+                2 => true,
+                _ => continue,
+            };
+            let ok = match system_theme::apply(dark, &env, &system_theme::GsettingsCommand) {
+                Ok(report) => {
+                    if !report.changed.is_empty() {
+                        tracing::info!("desktop theme: {} ({})", if dark { "dark" } else { "light" }, report.changed.join(", "));
+                    }
+                    true
+                }
+                Err(error) => {
+                    tracing::warn!("desktop theme: {error}");
+                    false
+                }
+            };
+            if done.send((dark, ok)).await.is_err() {
+                break;
+            }
+        }
+    }).detach();
+    let state = Rc::new(RefCell::new(AutoState { system: None, decision: None, persist, clock: None, sync: SystemSync::default(), wanted, wake }));
+    let s = state.clone();
+    cx.spawn(async move |cx| {
+        while let Ok((dark, ok)) = finished.recv().await {
+            cx.update(|cx| desktop_written(&s, dark, ok, cx));
+        }
+    })
+    .detach();
     let s = state.clone();
     cx.spawn(async move |cx| {
         let saved = loaded.await;
@@ -107,12 +276,22 @@ pub fn init(cx: &mut App) {
     let s = state.clone();
     cx.spawn(async move |cx| {
         while let Ok(pref) = prefs.recv().await {
-            s.borrow_mut().system = Some(pref.dark);
             cx.update(|cx| {
                 crate::style::system_motion_changed(pref.reduced_motion, cx);
-                evaluate(&s, cx);
+                system_changed(&s, pref.dark, cx);
             });
         }
+    })
+    .detach();
+    let s = state.clone();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(PORTAL_WAIT).await;
+        cx.update(|cx| {
+            let late = !std::mem::replace(&mut s.borrow_mut().sync.ready, true);
+            if late {
+                evaluate(&s, cx);
+            }
+        });
     })
     .detach();
     let s = state;
@@ -133,5 +312,84 @@ mod tests {
         assert!(!follows_clock(ThemeAuto::Manual));
         assert!(!follows_clock(ThemeAuto::System));
         assert!(follows_clock(ThemeAuto::Schedule));
+    }
+
+    fn theme(auto: ThemeAuto, dark: bool) -> mandara_config::ThemeConfig {
+        let mode = if dark { mandara_config::ThemeMode::Dark } else { mandara_config::ThemeMode::Light };
+        mandara_config::ThemeConfig { auto, mode, ..Default::default() }
+    }
+
+    #[test]
+    fn a_desktop_change_becomes_the_shell_mode() {
+        for auto in [ThemeAuto::Manual, ThemeAuto::Schedule] {
+            assert_eq!(adopts(&theme(auto, false), Some(true), false), Some(true), "{auto:?}");
+            assert_eq!(adopts(&theme(auto, true), Some(false), false), Some(false), "{auto:?}");
+            assert_eq!(adopts(&theme(auto, true), Some(true), false), None, "{auto:?}: already");
+            assert_eq!(adopts(&theme(auto, true), None, false), None, "{auto:?}: no preference");
+        }
+        // Following the desktop already has its own decision.
+        assert_eq!(adopts(&theme(ThemeAuto::System, false), Some(true), false), None);
+        let off = mandara_config::ThemeConfig { sync_system: false, ..theme(ThemeAuto::Manual, false) };
+        assert_eq!(adopts(&off, Some(true), false), None);
+    }
+
+    #[test]
+    fn start_up_manual_takes_the_desktop_and_a_schedule_keeps_its_own() {
+        let now = Instant::now();
+        let mut sync = SystemSync::default();
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(true), now), (true, Some(true)));
+        let mut sync = SystemSync::default();
+        assert_eq!(sync.reported(&theme(ThemeAuto::Schedule, false), Some(true), now), (true, None));
+        assert!(sync.push(true, false, now), "the schedule's mode is then written");
+    }
+
+    #[test]
+    fn a_late_portal_never_undoes_the_shell_write() {
+        let now = Instant::now();
+        let light = theme(ThemeAuto::Manual, false);
+        let mut sync = SystemSync::default();
+        assert!(!sync.push(true, false, now), "nothing is written before the desktop was read");
+        sync.ready = true; // the portal wait ran out
+        assert!(sync.push(true, false, now));
+        // The stale first reading arrives long after.
+        let later = now + ECHO_WINDOW * 2;
+        assert_eq!(sync.reported(&light, Some(true), later), (true, None));
+        // A real change after that is followed.
+        assert_eq!(sync.reported(&light, Some(false), later), (true, None), "already light");
+        assert_eq!(sync.reported(&light, Some(true), later), (true, Some(true)));
+    }
+
+    #[test]
+    fn repeats_and_echoes_are_not_changes() {
+        let now = Instant::now();
+        let light = theme(ThemeAuto::Manual, false);
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        sync.reported(&light, Some(false), now);
+        // The portal re-sends an unchanged dark value with a motion change:
+        // the shell was toggled light in between and keeps it.
+        let mut dark_seen = SystemSync { ready: true, seen: Some(Some(true)), ..SystemSync::default() };
+        assert_eq!(dark_seen.reported(&light, Some(true), now), (false, None));
+        // Toggle dark then light quickly: both echoes are ignored.
+        assert!(sync.push(true, true, now));
+        assert!(sync.push(true, false, now));
+        assert_eq!(sync.reported(&light, Some(true), now), (false, None));
+        assert_eq!(sync.reported(&light, Some(false), now), (false, None));
+        // Long after, the same value is a change made elsewhere.
+        assert_eq!(sync.reported(&light, Some(true), now + ECHO_WINDOW), (true, Some(true)));
+    }
+
+    #[test]
+    fn failed_writes_and_switching_off_write_again() {
+        let now = Instant::now();
+        let mut sync = SystemSync { ready: true, ..SystemSync::default() };
+        assert!(sync.push(true, true, now));
+        assert!(!sync.push(true, true, now), "unchanged: no second write");
+        sync.written(true, false, now);
+        assert!(!sync.push(true, true, now), "a failure isn't retried on every check");
+        assert!(sync.push(true, false, now), "the next change writes again");
+        sync.written(false, true, now);
+        assert!(sync.push(true, true, now));
+        assert!(!sync.push(false, true, now));
+        assert!(sync.push(true, true, now), "turned back on, the mode is written");
     }
 }

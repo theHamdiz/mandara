@@ -11552,3 +11552,5 @@
 "Unsupported image address" = "Desteklenmeyen görüntü adresi"
 "creating a private directory for the configuration check" = "yapılandırma denetimi için özel bir klasör oluşturma"
 "creating the configuration check file" = "yapılandırma denetim dosyasını oluşturma"
+"Match the desktop" = "Masaüstüyle eşleştir"
+"Apps and the desktop switch light or dark with the shell, and the other way round" = "Uygulamalar ve masaüstü kabukla birlikte açık ya da koyu olur, tersi de geçerli"

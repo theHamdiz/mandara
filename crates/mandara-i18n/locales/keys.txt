@@ -744,6 +744,7 @@ Apps & tools
 Apps (desktop ids) or web addresses, comma separated (empty: your dock's apps)
 Apps and libraries built with GPUI
 Apps and packages
+Apps and the desktop switch light or dark with the shell, and the other way round
 Apps appear here with their own volume while they play.
 Apps asking for attention
 Apps can ask for their own sound
@@ -4519,6 +4520,7 @@ Master-Stack
 Match colors
 Match colors to wallpaper
 Match display
+Match the desktop
 Match theme
 Match windows by app id or title (regular expressions) and choose what happens to them. Options a compositor can't do are dimmed for it and left out of its file.
 Match windows to apps

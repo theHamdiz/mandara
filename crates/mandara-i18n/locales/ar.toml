@@ -11556,3 +11556,5 @@
 "Unsupported image address" = "عنوان صورة غير مدعوم"
 "creating a private directory for the configuration check" = "إنشاء مجلد خاص لفحص الإعداد"
 "creating the configuration check file" = "إنشاء ملف فحص الإعداد"
+"Match the desktop" = "مطابقة سطح المكتب"
+"Apps and the desktop switch light or dark with the shell, and the other way round" = "تتبدّل التطبيقات وسطح المكتب بين الفاتح والداكن مع الواجهة، والعكس كذلك"

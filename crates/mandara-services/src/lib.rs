@@ -112,6 +112,7 @@ pub mod steam_libraries;
 pub mod studio_feed;
 pub mod system_events;
 pub mod system_fonts;
+pub mod system_theme;
 pub mod systemd;
 pub mod sysupdate;
 pub mod tailscale;

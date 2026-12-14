@@ -1,0 +1,403 @@
+//! The shell's light/dark mode made the desktop's (`theme.sync_system`).
+//!
+//! | Where | Key | Written |
+//! |---|---|---|
+//! | `gsettings` (when installed) | `org.gnome.desktop.interface color-scheme` | `prefer-dark` / `prefer-light` |
+//! | `gsettings` (when installed) | `org.gnome.desktop.interface gtk-theme` | the theme's own light / dark variant, only when it is installed |
+//! | `~/.config/gtk-3.0/settings.ini`, `gtk-4.0/settings.ini` | `[Settings] gtk-application-prefer-dark-theme` | only when the key is already there |
+//! | the same files | `[Settings] gtk-theme-name` | the variant, only when the key is there and the variant installed |
+//!
+//! The XDG Settings portal reads `color-scheme` and tells every app that
+//! listens (GTK 4 / libadwaita, Qt 6, browsers, Electron), so they switch
+//! live. GTK 3 has no such preference: its themes come in light and dark
+//! variants, so the variant of the theme already chosen is swapped in.
+//! Nothing else in those files changes, a key that isn't there isn't
+//! added, and a theme without an installed variant is left alone.
+
+use std::path::{Path, PathBuf};
+
+use crate::icons::apply::{ini_get, ini_set};
+
+const SCHEMA: &str = "org.gnome.desktop.interface";
+const SCHEME_KEY: &str = "color-scheme";
+const GTK_THEME_KEY: &str = "gtk-theme";
+const SECTION: &str = "Settings";
+const PREFER_DARK_KEY: &str = "gtk-application-prefer-dark-theme";
+const THEME_NAME_KEY: &str = "gtk-theme-name";
+const SETTINGS_FILES: [&str; 2] = ["gtk-3.0/settings.ini", "gtk-4.0/settings.ini"];
+/// GTK 3 draws Adwaita and its dark variant without any files.
+const BUILTIN_THEMES: [&str; 3] = ["Adwaita", "Adwaita-dark", "HighContrast"];
+
+/// The `gsettings` tool for [`SCHEMA`], replaceable in tests.
+pub trait Gsettings {
+    /// The current value, `None` when the schema or key isn't installed.
+    fn get(&self, key: &str) -> Option<String>;
+    fn set(&self, key: &str, value: &str) -> bool;
+}
+
+/// The real `gsettings` command (absent: nothing to do).
+pub struct GsettingsCommand;
+
+impl Gsettings for GsettingsCommand {
+    fn get(&self, key: &str) -> Option<String> {
+        let out = std::process::Command::new("gsettings")
+            .args(["get", SCHEMA, key])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        out.status.success().then(|| unquote(String::from_utf8_lossy(&out.stdout).trim()))
+    }
+
+    fn set(&self, key: &str, value: &str) -> bool {
+        std::process::Command::new("gsettings")
+            .args(["set", SCHEMA, key, value])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+}
+
+/// `'prefer-dark'` → `prefer-dark`.
+fn unquote(s: &str) -> String {
+    s.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')).unwrap_or(s).to_string()
+}
+
+/// Where apply reads and writes (a temporary folder in tests).
+#[derive(Clone, Debug)]
+pub struct Env {
+    /// `~/.config`.
+    pub config: PathBuf,
+    /// Folders holding GTK themes, searched for a theme's variant.
+    pub theme_dirs: Vec<PathBuf>,
+}
+
+impl Env {
+    pub fn current() -> Self {
+        let home = dirs::home_dir().unwrap_or_default();
+        let mut theme_dirs = vec![home.join(".themes")];
+        theme_dirs.push(dirs::data_dir().unwrap_or_else(|| home.join(".local/share")).join("themes"));
+        let data_dirs = std::env::var_os("XDG_DATA_DIRS").filter(|v| !v.is_empty());
+        let data_dirs = data_dirs.as_deref().unwrap_or_else(|| std::ffi::OsStr::new("/usr/local/share:/usr/share"));
+        theme_dirs.extend(std::env::split_paths(data_dirs).filter(|p| p.is_absolute()).map(|p| p.join("themes")));
+        Self { config: dirs::config_dir().unwrap_or_else(|| home.join(".config")), theme_dirs }
+    }
+
+    /// A GTK 3 theme by this name can be loaded.
+    fn has_gtk3_theme(&self, name: &str) -> bool {
+        BUILTIN_THEMES.contains(&name) || self.theme_dirs.iter().any(|dir| dir.join(name).join("gtk-3.0").is_dir())
+    }
+}
+
+/// What apply changed (`gsettings:<key>` or a settings file).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    pub changed: Vec<String>,
+}
+
+/// The `color-scheme` value for a mode.
+pub fn scheme_value(dark: bool) -> &'static str {
+    if dark { "prefer-dark" } else { "prefer-light" }
+}
+
+/// Splits a theme name into its `-` separated words.
+fn words(name: &str) -> Vec<&str> {
+    name.split('-').collect()
+}
+
+/// `light` → `dark` in the word's own case (`Light` → `Dark`, `LIGHT` → `DARK`).
+fn same_case(model: &str, word: &str) -> String {
+    if model.chars().all(|c| !c.is_lowercase()) {
+        word.to_uppercase()
+    } else if model.starts_with(char::is_uppercase) {
+        let mut out = word[..1].to_uppercase();
+        out.push_str(&word[1..]);
+        out
+    } else {
+        word.to_string()
+    }
+}
+
+/// The variant of GTK theme `name` for `dark`, when it differs from `name`
+/// and `installed` has it. `Orchis-Dark-Compact` ↔ `Orchis-Compact`,
+/// `adw-gtk3` ↔ `adw-gtk3-dark`, `Layan-Light` ↔ `Layan-Dark`.
+pub fn gtk_variant(name: &str, dark: bool, installed: impl Fn(&str) -> bool) -> Option<String> {
+    let parts = words(name);
+    let position = |word: &str| parts.iter().position(|w| w.eq_ignore_ascii_case(word));
+    // `parts` with the word at `at` replaced (`Some`) or removed (`None`).
+    let with = |at: usize, word: Option<&str>| {
+        let mut out: Vec<&str> = parts.clone();
+        match word {
+            Some(word) => out[at] = word,
+            None => {
+                out.remove(at);
+            }
+        }
+        out.join("-")
+    };
+    let mut candidates: Vec<String> = Vec::new();
+    if dark {
+        if position("dark").is_some() {
+            return None;
+        }
+        match position("light") {
+            // `Layan-Light` → `Layan-Dark`.
+            Some(at) => {
+                let word = same_case(parts[at], "dark");
+                candidates.extend([with(at, Some(&word)), with(at, Some("dark")), with(at, Some("Dark"))]);
+            }
+            // `Foo` → `Foo-dark` / `Foo-Dark`, then inside: `Foo-Compact` → `Foo-Dark-Compact`.
+            None => {
+                for at in (1..=parts.len()).rev() {
+                    for word in ["dark", "Dark"] {
+                        let mut inserted = parts.clone();
+                        inserted.insert(at, word);
+                        candidates.push(inserted.join("-"));
+                    }
+                }
+            }
+        }
+    } else {
+        // `Orchis-Dark-Compact` → `Orchis-Compact`, else `…-Light-…`.
+        let at = position("dark")?;
+        if parts.len() > 1 {
+            candidates.push(with(at, None));
+        }
+        let word = same_case(parts[at], "light");
+        candidates.extend([with(at, Some(&word)), with(at, Some("light")), with(at, Some("Light"))]);
+    }
+    candidates.into_iter().find(|c| c != name && installed(c))
+}
+
+/// Makes `dark` the desktop's mode. Every target is tried; the first error
+/// is returned after the others had their turn.
+pub fn apply(dark: bool, env: &Env, gs: &dyn Gsettings) -> Result<Report, String> {
+    let mut report = Report::default();
+    let mut errors: Vec<String> = Vec::new();
+    let scheme = scheme_value(dark);
+    if let Some(current) = gs.get(SCHEME_KEY)
+        && current != scheme
+    {
+        if gs.set(SCHEME_KEY, scheme) {
+            report.changed.push(format!("gsettings:{SCHEME_KEY}"));
+        } else {
+            errors.push(format!("gsettings set {SCHEMA} {SCHEME_KEY} {scheme} failed"));
+        }
+    }
+    if let Some(current) = gs.get(GTK_THEME_KEY)
+        && let Some(variant) = gtk_variant(&current, dark, |n| env.has_gtk3_theme(n))
+    {
+        if gs.set(GTK_THEME_KEY, &variant) {
+            report.changed.push(format!("gsettings:{GTK_THEME_KEY}"));
+        } else {
+            errors.push(format!("gsettings set {SCHEMA} {GTK_THEME_KEY} {variant} failed"));
+        }
+    }
+    for file in SETTINGS_FILES {
+        match apply_settings_ini(&env.config.join(file), dark, env) {
+            Ok(true) => report.changed.push(file.to_string()),
+            Ok(false) => {}
+            Err(error) => errors.push(error),
+        }
+    }
+    match errors.into_iter().next() {
+        Some(error) => Err(error),
+        None => Ok(report),
+    }
+}
+
+/// `true`/`false` in the style the file already uses (`1`/`0` stays numeric).
+fn prefer_dark_value(current: &str, dark: bool) -> &'static str {
+    match (current.trim().parse::<i64>().is_ok(), dark) {
+        (true, true) => "1",
+        (true, false) => "0",
+        (false, true) => "true",
+        (false, false) => "false",
+    }
+}
+
+/// The settings file's text for `dark`, `None` when nothing changes.
+fn settings_ini_text(text: &str, dark: bool, installed: impl Fn(&str) -> bool) -> Option<String> {
+    let mut next = text.to_string();
+    if let Some(current) = ini_get(text, SECTION, PREFER_DARK_KEY) {
+        let value = prefer_dark_value(&current, dark);
+        if current != value {
+            next = ini_set(&next, SECTION, PREFER_DARK_KEY, Some(value));
+        }
+    }
+    if let Some(theme) = ini_get(text, SECTION, THEME_NAME_KEY)
+        && let Some(variant) = gtk_variant(&theme, dark, &installed)
+    {
+        next = ini_set(&next, SECTION, THEME_NAME_KEY, Some(&variant));
+    }
+    (next != text).then_some(next)
+}
+
+fn apply_settings_ini(path: &Path, dark: bool, env: &Env) -> Result<bool, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    let Some(next) = settings_ini_text(&text, dark, |n| env.has_gtk3_theme(n)) else { return Ok(false) };
+    // Read-compare-write under the file's lock: an edit made meanwhile by
+    // another app is never overwritten.
+    let written = (|| -> anyhow::Result<()> {
+        let lock = mandara_theme::templates::WriteLock::new(path)?;
+        let before = lock.check(text.as_bytes())?;
+        mandara_config::store::write_atomic_checked(&lock, before, next.as_bytes()).map(|_| ())
+    })();
+    written.map_err(|error| format!("{}: {error:#}", path.display()))?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct FakeGsettings {
+        values: RefCell<HashMap<String, String>>,
+        refuse: bool,
+    }
+
+    impl FakeGsettings {
+        fn with(pairs: &[(&str, &str)]) -> Self {
+            Self { values: RefCell::new(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()), refuse: false }
+        }
+    }
+
+    impl Gsettings for FakeGsettings {
+        fn get(&self, key: &str) -> Option<String> {
+            self.values.borrow().get(key).cloned()
+        }
+
+        fn set(&self, key: &str, value: &str) -> bool {
+            if self.refuse {
+                return false;
+            }
+            self.values.borrow_mut().insert(key.into(), value.into());
+            true
+        }
+    }
+
+    fn env(root: &Path, themes: &[&str]) -> Env {
+        let dir = root.join("themes");
+        for theme in themes {
+            std::fs::create_dir_all(dir.join(theme).join("gtk-3.0")).unwrap();
+        }
+        Env { config: root.join("config"), theme_dirs: vec![dir] }
+    }
+
+    #[test]
+    fn variants_follow_the_theme_family() {
+        let have = |names: &'static [&'static str]| move |n: &str| names.contains(&n);
+        assert_eq!(gtk_variant("adw-gtk3-dark", false, have(&["adw-gtk3"])).as_deref(), Some("adw-gtk3"));
+        assert_eq!(gtk_variant("adw-gtk3", true, have(&["adw-gtk3-dark"])).as_deref(), Some("adw-gtk3-dark"));
+        assert_eq!(gtk_variant("Orchis-Dark-Compact", false, have(&["Orchis-Compact"])).as_deref(), Some("Orchis-Compact"));
+        assert_eq!(gtk_variant("Orchis-Compact", true, have(&["Orchis-Dark-Compact"])).as_deref(), Some("Orchis-Dark-Compact"));
+        assert_eq!(gtk_variant("Layan-Light", true, have(&["Layan-Dark"])).as_deref(), Some("Layan-Dark"));
+        assert_eq!(gtk_variant("Breeze-Dark", false, have(&["Breeze"])).as_deref(), Some("Breeze"));
+        assert_eq!(gtk_variant("Nordic-DARK", false, have(&["Nordic-LIGHT"])).as_deref(), Some("Nordic-LIGHT"));
+        assert_eq!(gtk_variant("Adwaita", true, have(&["Adwaita-dark"])).as_deref(), Some("Adwaita-dark"));
+    }
+
+    #[test]
+    fn a_missing_variant_or_the_right_one_changes_nothing() {
+        let none = |_: &str| false;
+        let all = |_: &str| true;
+        assert_eq!(gtk_variant("Orchis-Red-Dark", false, none), None, "no light variant installed");
+        assert_eq!(gtk_variant("adw-gtk3-dark", true, all), None, "already dark");
+        assert_eq!(gtk_variant("adw-gtk3", false, all), None, "already light");
+        assert_eq!(gtk_variant("Layan-Light", false, all), None, "already light");
+    }
+
+    #[test]
+    fn apply_sets_the_portal_preference_and_the_gtk3_variant() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path(), &["adw-gtk3", "adw-gtk3-dark"]);
+        let gs = FakeGsettings::with(&[(SCHEME_KEY, "prefer-dark"), (GTK_THEME_KEY, "adw-gtk3-dark")]);
+        let report = apply(false, &env, &gs).unwrap();
+        assert_eq!(gs.get(SCHEME_KEY).as_deref(), Some("prefer-light"));
+        assert_eq!(gs.get(GTK_THEME_KEY).as_deref(), Some("adw-gtk3"));
+        assert_eq!(report.changed, ["gsettings:color-scheme", "gsettings:gtk-theme"]);
+        assert_eq!(apply(false, &env, &gs).unwrap(), Report::default(), "nothing left to change");
+        apply(true, &env, &gs).unwrap();
+        assert_eq!(gs.get(SCHEME_KEY).as_deref(), Some("prefer-dark"));
+        assert_eq!(gs.get(GTK_THEME_KEY).as_deref(), Some("adw-gtk3-dark"));
+    }
+
+    #[test]
+    fn without_gsettings_only_the_files_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path(), &[]);
+        let gs = FakeGsettings::default();
+        assert_eq!(apply(true, &env, &gs).unwrap(), Report::default());
+        assert!(!env.config.exists(), "no settings file is created");
+    }
+
+    #[test]
+    fn settings_files_keep_every_other_line_and_never_gain_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path(), &["Orchis-Red"]);
+        let gtk3 = env.config.join("gtk-3.0/settings.ini");
+        let gtk4 = env.config.join("gtk-4.0/settings.ini");
+        std::fs::create_dir_all(gtk3.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(gtk4.parent().unwrap()).unwrap();
+        let body3 = "# mine\n[Settings]\ngtk-application-prefer-dark-theme=true\ngtk-font-name=Inter 11\ngtk-theme-name=Orchis-Red-Dark\n";
+        std::fs::write(&gtk3, body3).unwrap();
+        std::fs::write(&gtk4, "[Settings]\ngtk-cursor-blink=true\n").unwrap();
+        let report = apply(false, &env, &FakeGsettings::default()).unwrap();
+        assert_eq!(report.changed, ["gtk-3.0/settings.ini"]);
+        assert_eq!(
+            std::fs::read_to_string(&gtk3).unwrap(),
+            "# mine\n[Settings]\ngtk-application-prefer-dark-theme=false\ngtk-font-name=Inter 11\ngtk-theme-name=Orchis-Red\n"
+        );
+        assert_eq!(std::fs::read_to_string(&gtk4).unwrap(), "[Settings]\ngtk-cursor-blink=true\n", "no key added");
+    }
+
+    #[test]
+    fn numeric_preference_stays_numeric() {
+        let text = "[Settings]\ngtk-application-prefer-dark-theme=1\n";
+        assert_eq!(settings_ini_text(text, false, |_| false).as_deref(), Some("[Settings]\ngtk-application-prefer-dark-theme=0\n"));
+        assert_eq!(settings_ini_text(text, true, |_| false), None);
+    }
+
+    #[test]
+    fn a_symlinked_settings_file_keeps_its_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path(), &[]);
+        let real = dir.path().join("dotfiles/settings.ini");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "[Settings]\ngtk-application-prefer-dark-theme=false\n").unwrap();
+        let link = env.config.join("gtk-4.0/settings.ini");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        apply(true, &env, &FakeGsettings::default()).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "[Settings]\ngtk-application-prefer-dark-theme=true\n");
+    }
+
+    #[test]
+    fn a_refused_set_is_reported_after_the_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path(), &[]);
+        let path = env.config.join("gtk-3.0/settings.ini");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "[Settings]\ngtk-application-prefer-dark-theme=false\n").unwrap();
+        let gs = FakeGsettings { refuse: true, ..FakeGsettings::with(&[(SCHEME_KEY, "prefer-light")]) };
+        assert!(apply(true, &env, &gs).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[Settings]\ngtk-application-prefer-dark-theme=true\n");
+    }
+
+    #[test]
+    fn portal_values() {
+        assert_eq!(scheme_value(true), "prefer-dark");
+        assert_eq!(scheme_value(false), "prefer-light");
+        assert_eq!(unquote("'prefer-dark'"), "prefer-dark");
+    }
+}

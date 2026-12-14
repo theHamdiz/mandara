@@ -1296,6 +1296,11 @@ pub struct ThemeConfig {
     /// Daily schedule (`HH:MM`, local time) for [`ThemeAuto::Schedule`].
     pub light_at: String,
     pub dark_at: String,
+    /// Keep the desktop's light/dark preference in step with `mode`, both
+    /// ways: the shell sets the desktop's color scheme (and a GTK theme's
+    /// own light or dark variant), and a change made outside the shell is
+    /// followed by the shell.
+    pub sync_system: bool,
 }
 
 impl Default for ThemeConfig {
@@ -1309,6 +1314,7 @@ impl Default for ThemeConfig {
             auto: ThemeAuto::Manual,
             light_at: "07:00".into(),
             dark_at: "19:00".into(),
+            sync_system: true,
         }
     }
 }

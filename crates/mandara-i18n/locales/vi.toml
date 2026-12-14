@@ -11211,3 +11211,5 @@
 "Unsupported image address" = "Địa chỉ ảnh không được hỗ trợ"
 "creating a private directory for the configuration check" = "tạo thư mục riêng để kiểm tra cấu hình"
 "creating the configuration check file" = "tạo tệp kiểm tra cấu hình"
+"Match the desktop" = "Đồng bộ với màn hình"
+"Apps and the desktop switch light or dark with the shell, and the other way round" = "Ứng dụng và màn hình chuyển sáng hoặc tối cùng shell, và ngược lại"
