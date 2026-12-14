@@ -20,14 +20,19 @@ pub(crate) fn freeze(capture: &mut Capture) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buffer)])))
 }
 
-/// Crop an output-local logical rectangle from frozen BGRA into straight RGBA.
-/// Only the selected pixels are copied, including at fractional output scales.
-pub(crate) fn crop(capture: &Capture, bgra: &[u8], (x, y, w, h): (f32, f32, f32, f32)) -> image::RgbaImage {
+/// Output pixel origin and size shared by the snipping badge and export.
+pub(crate) fn crop_bounds(capture: &Capture, (x, y, w, h): (f32, f32, f32, f32)) -> (u32, u32, u32, u32) {
     let scale = capture.scale();
     let edge = |v: f32, max: u32| ((v * scale).round().max(0.0) as u32).min(max);
     let (x0, y0) = (edge(x, capture.width), edge(y, capture.height));
     let (x1, y1) = (edge(x + w, capture.width).max(x0), edge(y + h, capture.height).max(y0));
-    let (width, height) = ((x1 - x0).max(1), (y1 - y0).max(1));
+    (x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))
+}
+
+/// Crop an output-local logical rectangle from frozen BGRA into straight RGBA.
+/// Only the selected pixels are copied, including at fractional output scales.
+pub(crate) fn crop(capture: &Capture, bgra: &[u8], rect: (f32, f32, f32, f32)) -> image::RgbaImage {
+    let (x0, y0, width, height) = crop_bounds(capture, rect);
     let mut result = image::RgbaImage::new(width, height);
     if x0 >= capture.width || y0 >= capture.height { return result; }
     let stride = capture.width as usize * CHANNELS;
