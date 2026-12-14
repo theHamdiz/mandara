@@ -409,7 +409,12 @@ fn write(key: &ElementId, value: f32, window: &mut Window, cx: &mut App) {
 fn write_done(key: &ElementId, (slot, number): (u64, u64), window: &mut Window, cx: &mut App) {
     let Some((next, view)) = SLOTS.with(|s| s.borrow_mut().get_mut(key).filter(|it| it.id == slot).map(|it| (it.model.answered(number, Instant::now()), it.view))) else { return };
     match next {
-        Some(value) => write(key, value, window, cx),
+        Some(value) => {
+            write(key, value, window, cx);
+            // The queued value is held again: draw it, also when a late
+            // reply sent it after the hold had ended.
+            notify(view, window, cx);
+        }
         None => {
             notify(view, window, cx);
             schedule_reconcile(key, cx);

@@ -9,6 +9,8 @@ use mandara_i18n::{t, tf, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};
 use mandara_services::{ddc, outputs};
 use serde_json::json;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::state::{config, update_config};
 
@@ -217,8 +219,11 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
     // flash the overlay for the duration of the job.
     let percent = (level * PERCENT) as f64;
     let (tx, rx) = async_channel::bounded(1);
+    let tried = Arc::new(AtomicBool::new(false));
+    let ran = tried.clone();
     cx.spawn(async move |cx| {
         let result = outputs::jobs::run(move || {
+            ran.store(true, Ordering::Release);
             if ddc::access() != ddc::Access::Ready {
                 return Err(t("No access to /dev/i2c-* (Studio → Displays explains how)").into());
             }
@@ -244,7 +249,11 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
         .await;
         cx.update(|cx| {
             end_ddc_write(request, level, result.is_ok(), cx);
-            cx.default_global::<DdcCapable>().0 = result.as_ref().is_ok_and(|(_, capable, _)| *capable);
+            // A write the busy display queue turned away never reached the
+            // monitors: it says nothing about whether they answer.
+            if tried.load(Ordering::Acquire) {
+                cx.default_global::<DdcCapable>().0 = result.as_ref().is_ok_and(|(_, capable, _)| *capable);
+            }
             // soft_brightness::alpha reads DdcCapable; force a redraw so an
             // overlay that was software-only clears once hardware confirms.
             cx.refresh_windows();
@@ -660,7 +669,10 @@ pub fn register(r: &mut PluginRegistry) {
                 let level = (ddc::floored_percent(percent, min) as f32) / PERCENT;
                 (begin_ddc_write(level, cx), level)
             });
+            let tried = Arc::new(AtomicBool::new(false));
+            let ran = tried.clone();
             let write = move || {
+                ran.store(true, Ordering::Release);
                 if let ddc::Access::NoPermission { group } = ddc::access() {
                     return Err(tf("No access to /dev/i2c-*: add yourself to the {group} group and log in again", &[("group", &group.unwrap_or_else(|| "i2c".into()))]));
                 }
@@ -693,7 +705,11 @@ pub fn register(r: &mut PluginRegistry) {
                 let took = result.is_ok();
                 cx.update(|cx| {
                     end_ddc_write(request, level, took, cx);
-                    cx.default_global::<DdcCapable>().0 = took;
+                    // As in sync_external: a write the busy queue turned
+                    // away leaves what the monitors are known to do.
+                    if tried.load(Ordering::Acquire) {
+                        cx.default_global::<DdcCapable>().0 = took;
+                    }
                     // Nothing observes DdcLevel: repaint so the bar shows the
                     // settled level, not a rejected one.
                     cx.refresh_windows();
