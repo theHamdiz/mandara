@@ -49,16 +49,17 @@ Alt+Tab switches faster and back again reliably, running apps can be arranged in
   brightness` reports an error there when no monitor answers.
 - **Alt+Tab switches faster and ping-pongs reliably.** A quick Alt+Tab
   switches as soon as you let go, instead of waiting up to half a second,
-  unless an input method such as fcitx5 or IBus is running, where the
-  longer wait is still needed. The window you pick with Alt held is
+  once Mandara has checked that no input method such as fcitx5 or IBus is
+  running (the very first switch after login can still take the longer
+  wait, and with an input method running it is still needed). The window you pick with Alt held is
   focused right away rather than after the closing animation. Tapping Alt+Tab again straight
   after a switch goes back to the window you came from, instead of
   jumping to a third window or being ignored. A slightly nudged mouse no
   longer takes the selection away from the keyboard. Thanks to @mqrkin
   for the detailed report (#308).
 - **Pinning apps whose id ends in `.desktop`.** Telegram Desktop
-  (`org.telegram.desktop`) and other apps whose own id ends in `.desktop`
-  can be kept in the dock again, and "Open at login" uses the right file
+  (`org.telegram.desktop`) and other apps whose two-part id ends in
+  `.desktop` can be kept in the dock again, and "Open at login" uses the right file
   for them. A pin that an earlier version saved cut short is recognised
   automatically, so there is nothing to re-pin. Thanks to @mqrkin for the
   report (#306).

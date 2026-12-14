@@ -79,6 +79,12 @@ enum Follow {
     CloseOverview,
 }
 
+/// Whether the overview opening that opened the launcher (`owner`) is still
+/// the open one: a close and reopen in one batch ends it too.
+fn owner_open(owner: Option<u64>, overview: bool, openings: u64) -> bool {
+    overview && owner == Some(openings)
+}
+
 fn follow(from_overview: bool, overview: bool, launcher: bool) -> Follow {
     match (from_overview, overview, launcher) {
         (true, false, true) => Follow::CloseLauncher,
@@ -90,8 +96,9 @@ fn follow(from_overview: bool, overview: bool, launcher: bool) -> Follow {
 #[derive(Default)]
 struct OverviewTyping {
     catcher: Option<AnyWindowHandle>,
-    /// The open launcher was opened by typing in the overview.
-    from_overview: bool,
+    /// The overview opening (`Hub::overview_openings`) whose typing opened
+    /// the launcher, while that launcher belongs to it.
+    launcher_opening: Option<u64>,
     /// The queue of overview steps, sent one at a time in key order (a
     /// Close must never overtake the move before it). Closed and dropped
     /// once the overview has closed: steps still in it are thrown away, so
@@ -141,20 +148,23 @@ fn sync(cx: &mut App) {
         let cfg = config(cx).read(cx).snapshot();
         cfg.launcher.enabled && cfg.launcher.look.type_in_overview
     };
-    let from_overview = cx.global::<OverviewTyping>().from_overview;
-    match follow(from_overview, overview, launcher) {
+    let owner = cx.global::<OverviewTyping>().launcher_opening;
+    // The launcher follows only the opening it was typed in: one that ended
+    // takes it along, even when another opened in the same batch.
+    let own_overview = owner_open(owner, overview, openings);
+    match follow(owner.is_some(), own_overview, launcher) {
         Follow::Nothing => {}
         Follow::CloseLauncher => {
-            cx.global_mut::<OverviewTyping>().from_overview = false;
+            cx.global_mut::<OverviewTyping>().launcher_opening = None;
             cx.defer(|cx| shell(cx).update(cx, |s, cx| s.set_launcher(false, cx)));
         }
         Follow::CloseOverview => {
-            cx.global_mut::<OverviewTyping>().from_overview = false;
+            cx.global_mut::<OverviewTyping>().launcher_opening = None;
             step(OverviewStep::Close, cx);
         }
     }
-    if !launcher && !overview {
-        cx.global_mut::<OverviewTyping>().from_overview = false;
+    if !launcher && !own_overview {
+        cx.global_mut::<OverviewTyping>().launcher_opening = None;
     }
     let open = cx.global::<OverviewTyping>().catcher.is_some_and(|h| h.update(cx, |_, _, _| ()).is_ok());
     match (wants_catcher(enabled, overview, launcher), open) {
@@ -249,9 +259,10 @@ fn pressed(action: KeyAction, cx: &mut App) {
     match action {
         KeyAction::Search(text) => {
             // Set first: the launcher's opening notifies at once.
-            cx.global_mut::<OverviewTyping>().from_overview = true;
+            let opening = hub(cx).read(cx).overview_openings;
+            cx.global_mut::<OverviewTyping>().launcher_opening = Some(opening);
             if !crate::overlays::open_launcher_with(text, cx) {
-                cx.global_mut::<OverviewTyping>().from_overview = false;
+                cx.global_mut::<OverviewTyping>().launcher_opening = None;
             }
         }
         KeyAction::Step(s) => step(s, cx),
@@ -363,6 +374,18 @@ mod tests {
         assert_eq!(follow(true, true, false), Follow::CloseOverview);
         assert_eq!(follow(true, true, true), Follow::Nothing);
         assert_eq!(follow(false, false, true), Follow::Nothing, "a launcher opened another way stays");
+        assert_eq!(follow(false, true, false), Follow::Nothing);
+    }
+
+    #[test]
+    fn a_launcher_leaves_with_the_overview_opening_it_was_typed_in() {
+        assert!(owner_open(Some(3), true, 3));
+        assert!(!owner_open(Some(3), true, 4), "closed and reopened in one batch");
+        assert!(!owner_open(Some(3), false, 3));
+        assert!(!owner_open(None, true, 3));
+        // Opening 3 ended under its launcher while opening 4 is up: the
+        // launcher closes, and closing it leaves opening 4 alone.
+        assert_eq!(follow(true, owner_open(Some(3), true, 4), true), Follow::CloseLauncher);
         assert_eq!(follow(false, true, false), Follow::Nothing);
     }
 }

@@ -665,9 +665,23 @@ pub fn register(r: &mut PluginRegistry) {
                     return Err(tf("No access to /dev/i2c-*: add yourself to the {group} group and log in again", &[("group", &group.unwrap_or_else(|| "i2c".into()))]));
                 }
                 let names: Vec<String> = if target == "all" { ddc::monitors().into_iter().map(|m| m.connector).collect() } else { vec![target] };
+                // Like the brightness keys: every monitor is tried, and one
+                // that answers counts even when another fails.
                 let mut set = serde_json::Map::new();
+                let mut last_err = None;
                 for n in names {
-                    set.insert(n.clone(), json!(ddc::set_percent(&n, percent, min)?));
+                    match ddc::set_percent(&n, percent, min) {
+                        Ok(taken) => {
+                            set.insert(n, json!(taken));
+                        }
+                        Err(err) => last_err = Some(err),
+                    }
+                }
+                if set.is_empty() {
+                    return Err(last_err.unwrap_or_else(|| t("No DDC/CI monitors answered").into()));
+                }
+                if let Some(err) = last_err {
+                    tracing::warn!("DDC brightness: {err}");
                 }
                 Ok(json!({ "brightness": set }))
             };
@@ -675,9 +689,15 @@ pub fn register(r: &mut PluginRegistry) {
             let (tx, rx) = async_channel::bounded(1);
             cx.spawn(async move |cx| {
                 let result = outputs::jobs::run(write).await;
-                // Only a monitor that answered confirms the level.
-                let took = result.as_ref().is_ok_and(|v| v["brightness"].as_object().is_some_and(|set| !set.is_empty()));
-                cx.update(|cx| end_ddc_write(request, level, took, cx));
+                // Ok only once a monitor answered, even if another failed.
+                let took = result.is_ok();
+                cx.update(|cx| {
+                    end_ddc_write(request, level, took, cx);
+                    cx.default_global::<DdcCapable>().0 = took;
+                    // Nothing observes DdcLevel: repaint so the bar shows the
+                    // settled level, not a rejected one.
+                    cx.refresh_windows();
+                });
                 let _ = tx.send(result.map(|v| v.to_string())).await;
             })
             .detach();
