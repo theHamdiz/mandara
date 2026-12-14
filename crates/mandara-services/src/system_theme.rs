@@ -131,12 +131,15 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Run {
 /// it was.
 /// The error says whether `gsettings set` itself succeeded: the value may
 /// then have landed (and be reported back by the portal) all the same.
-fn set_confirmed(gs: &dyn Gsettings, key: &str, value: &str) -> Result<(), (String, bool)> {
-    gs.set(key, value).map_err(|error| (error, false))?;
+/// `Ok`/`Err` carry when the set returned (`None`: it wasn't sent): a
+/// reading taken during the confirming read may already hold the value.
+fn set_confirmed(gs: &dyn Gsettings, key: &str, value: &str) -> Result<Instant, (String, Option<Instant>)> {
+    gs.set(key, value).map_err(|error| (error, None))?;
+    let sent = Instant::now();
     match gs.get(key) {
-        Ok(Some(saved)) if saved == value => Ok(()),
-        Ok(_) => Err((format!("gsettings {SCHEMA} {key} {value} was not saved"), true)),
-        Err(error) => Err((format!("gsettings {SCHEMA} {key} {value} unconfirmed: {error}"), true)),
+        Ok(Some(saved)) if saved == value => Ok(sent),
+        Ok(_) => Err((format!("gsettings {SCHEMA} {key} {value} was not saved"), Some(sent))),
+        Err(error) => Err((format!("gsettings {SCHEMA} {key} {value} unconfirmed: {error}"), Some(sent))),
     }
 }
 
@@ -192,7 +195,7 @@ pub struct Report {
     pub scheme_unconfirmed: bool,
     /// When the color-scheme write returned, if it was sent: the GTK
     /// targets after it may take much longer.
-    pub scheme_at: Option<std::time::Instant>,
+    pub scheme_at: Option<Instant>,
     /// The first target that failed, after every other one had its turn.
     pub error: Option<String>,
 }
@@ -289,14 +292,15 @@ pub fn apply(dark: bool, color_scheme: bool, env: &Env, gs: &dyn Gsettings) -> R
     if color_scheme {
         match gs.get(SCHEME_KEY) {
             Ok(Some(current)) if current == scheme => report.scheme = true,
-            Ok(Some(_)) => match set_confirmed(gs, SCHEME_KEY, scheme).inspect(|()| report.scheme_at = Some(std::time::Instant::now())) {
-                Ok(()) => {
+            Ok(Some(_)) => match set_confirmed(gs, SCHEME_KEY, scheme) {
+                Ok(sent) => {
+                    report.scheme_at = Some(sent);
                     report.scheme = true;
                     report.changed.push(format!("gsettings:{SCHEME_KEY}"));
                 }
                 Err((error, sent)) => {
-                    report.scheme_unconfirmed = sent;
-                    report.scheme_at = sent.then(std::time::Instant::now);
+                    report.scheme_unconfirmed = sent.is_some();
+                    report.scheme_at = sent;
                     errors.push(error);
                 }
             },
@@ -308,7 +312,7 @@ pub fn apply(dark: bool, color_scheme: bool, env: &Env, gs: &dyn Gsettings) -> R
         Ok(Some(current)) => {
             if let Some(variant) = gtk_variant(&current, dark, |n| env.has_gtk3_theme(n)) {
                 match set_confirmed(gs, GTK_THEME_KEY, &variant) {
-                    Ok(()) => report.changed.push(format!("gsettings:{GTK_THEME_KEY}")),
+                    Ok(_) => report.changed.push(format!("gsettings:{GTK_THEME_KEY}")),
                     Err((error, _)) => errors.push(error),
                 }
             }
@@ -425,7 +429,7 @@ enum FileError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
     #[derive(Default)]
@@ -436,6 +440,8 @@ mod tests {
         scheme_hangs: bool,
         /// `set` succeeds but the value is never saved (a failed dconf commit).
         loses_writes: bool,
+        /// When the last color-scheme read started.
+        scheme_read: Cell<Option<Instant>>,
     }
 
     impl FakeGsettings {
@@ -444,12 +450,17 @@ mod tests {
         }
 
         fn with(pairs: &[(&str, &str)]) -> Self {
-            Self { values: RefCell::new(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()), refuse: false, scheme_hangs: false, loses_writes: false }
+            Self { values: RefCell::new(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()), refuse: false, scheme_hangs: false, loses_writes: false, scheme_read: Cell::new(None) }
         }
     }
 
     impl Gsettings for FakeGsettings {
         fn get(&self, key: &str) -> Result<Option<String>, String> {
+            if key == SCHEME_KEY {
+                self.scheme_read.set(Some(Instant::now()));
+                // A read that takes a moment, like the real one.
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
             if self.scheme_hangs && key == SCHEME_KEY {
                 return Err("timed out".into());
             }
@@ -508,7 +519,8 @@ mod tests {
         assert_eq!(gs.value(GTK_THEME_KEY).as_deref(), Some("adw-gtk3"));
         assert_eq!(report.changed, ["gsettings:color-scheme", "gsettings:gtk-theme"]);
         assert!(report.scheme && report.error.is_none());
-        assert!(report.scheme_at.is_some(), "the color-scheme write is stamped");
+        let confirming = gs.scheme_read.get().unwrap();
+        assert!(report.scheme_at.is_some_and(|at| at <= confirming), "stamped when the set returned, before the confirming read");
         assert_eq!(apply(false, true, &env, &gs), Report { scheme: true, ..Report::default() }, "nothing left to change");
         apply(true, true, &env, &gs);
         assert_eq!(gs.value(SCHEME_KEY).as_deref(), Some("prefer-dark"));
