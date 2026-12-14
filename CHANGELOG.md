@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Light and dark now stay in step with the rest of your desktop, in both directions.
+
 ### New
 
 - **Light and dark match your whole desktop.** Switching the shell between
