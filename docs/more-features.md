@@ -131,7 +131,11 @@ The rest of what's built in.
   unmuted audio without a media player, the panel also shows a **Live audio**
   spectrum synced to the active output sink.
 - **Screenshot studio**: region, window, screen, or **All displays** in
-  one image with monitor positions and different scales preserved. KWin
+  one image with monitor positions and different scales preserved. In
+  **Window** mode, click one or more windows on the same display. Click
+  again to deselect, then press **Enter** or choose Copy or Save. The
+  screenshot keeps their layout with transparent gaps. It captures the
+  visible pixels inside each rectangle, including anything on top. KWin
   uses its native ScreenShot2 service. Drag a corner or edge handle of a
   region to resize it, or inside it to move it (mouse or finger); a press
   outside starts a new one. Capture tools also offer arrows, boxes and
