@@ -133,16 +133,9 @@ pub(crate) fn retain_previews(live: &[Toplevel], cx: &mut App) {
     // order needs no more correcting (a later click must win).
     // Only a focus change counts: a title update that still reports the
     // old active window says nothing about the switches since.
-    let active = live.iter().find(|w| w.activated).map(|w| w.id);
-    if let Some(s) = cx.try_global::<Switcher>()
-        && s.active != active
-    {
+    if cx.has_global::<Switcher>() {
         let s = cx.global_mut::<Switcher>();
-        s.active = active;
-        if let Some(i) = s.switches.iter().rposition(|&(_, to, _)| Some(to) == active) {
-            // That switch and every older one are reported; newer ones may not be.
-            s.switches.drain(..=i);
-        }
+        acknowledge_switches(&mut s.switches, &mut s.active, live.iter().find(|w| w.activated).map(|w| w.id));
     }
     if cx.has_global::<Thumbs>() {
         cx.global_mut::<Thumbs>().retain_live(live);
@@ -213,6 +206,19 @@ fn refresh_input_method(cx: &mut App) {
         INPUT_METHOD_CHECKING.store(false, Ordering::Release);
     })
     .detach();
+}
+
+/// Drops the switches a focus change to `active` reports: that one and
+/// every older one (newer ones may not be reported yet). An unchanged
+/// active window, such as a title update, acknowledges nothing.
+fn acknowledge_switches(switches: &mut Vec<(u64, u64, Instant)>, seen: &mut Option<u64>, active: Option<u64>) {
+    if *seen == active {
+        return;
+    }
+    *seen = active;
+    if let Some(i) = switches.iter().rposition(|&(_, to, _)| Some(to) == active) {
+        switches.drain(..=i);
+    }
 }
 
 /// At most this many unreported switches are replayed.
@@ -728,6 +734,13 @@ pub fn show(mode: Mode, forward: bool, cx: &mut App) -> Result<serde_json::Value
         }
     }
     let windows = crate::windows::init(cx);
+    // Know the active window before recording a switch, so the first
+    // native update after it can tell a focus change from a title change.
+    let active = windows.read(cx).list().iter().find(|w| w.activated).map(|w| w.id);
+    let sw = cx.default_global::<Switcher>();
+    if sw.active.is_none() {
+        sw.active = active;
+    }
     let mut list = candidates(windows.read(cx).list(), &cfg, crate::hub::hub(cx).read(cx));
     if let Some(s) = cx.try_global::<Switcher>() {
         put_recent_switches_first(&mut list, &s.switches, Instant::now());
@@ -1187,6 +1200,19 @@ mod tests {
         let mut list = vec![win(3, "c", "DP-1"), win(1, "a", "DP-1"), win(2, "b", "DP-1")];
         put_recent_switches_first(&mut list, &switches, t0);
         assert_eq!(ids(&list), [1, 3, 2], "only A → C reported");
+    }
+
+    #[test]
+    fn only_a_focus_change_acknowledges_switches() {
+        let t0 = Instant::now();
+        let mut switches = vec![(1, 3, t0), (3, 1, t0)];
+        let mut seen = Some(1);
+        acknowledge_switches(&mut switches, &mut seen, Some(1));
+        assert_eq!(switches.len(), 2, "a title update still reporting A acknowledges nothing");
+        acknowledge_switches(&mut switches, &mut seen, Some(3));
+        assert_eq!(switches, [(3, 1, t0)], "C reported: A → C is done");
+        acknowledge_switches(&mut switches, &mut seen, Some(1));
+        assert!(switches.is_empty());
     }
 
     #[test]
