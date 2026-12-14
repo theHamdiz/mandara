@@ -7,10 +7,7 @@ About → What's new shows it too.
 ## Unreleased
 
 Light and dark now stay in step with the rest of your desktop, in both
-directions. Alt+Tab switches faster and back again reliably, running apps
-can be arranged in the dock, apps such as Telegram can be pinned again,
-typing in the Niri or Umbriel overview can open the launcher, and the
-README is shorter, with fresh desktop and Studio screenshots.
+directions.
 
 ### New
 
@@ -22,6 +19,12 @@ README is shorter, with fresh desktop and Studio screenshots.
   elsewhere, for example in a settings app or with `gsettings`, the shell
   follows. Apps with their own appearance setting keep it. Turn it off with
   **Studio → Themes → Match the desktop** (`theme.sync_system`).
+
+## 0.51.0 — 2026-12-14
+
+Alt+Tab switches faster and back again reliably, running apps can be arranged in the dock, apps such as Telegram can be pinned again, typing in the Niri or Umbriel overview can open the launcher, and the README is shorter, with fresh desktop and Studio screenshots.
+
+### New
 
 - **Type in the overview.** Turn on Studio → Launcher → Type in the
   overview, and typing while Niri's or Umbriel's own overview is open
