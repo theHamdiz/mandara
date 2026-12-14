@@ -187,12 +187,14 @@ pub fn gtk_variant(name: &str, dark: bool, installed: impl Fn(&str) -> bool) -> 
 }
 
 /// Makes `dark` the desktop's mode. Every target is tried; the first error
-/// is kept in the report.
-pub fn apply(dark: bool, env: &Env, gs: &dyn Gsettings) -> Report {
+/// is kept in the report. Without `color_scheme` only the GTK targets
+/// change (the desktop already prefers `dark`; writing it back could undo
+/// a newer change made there).
+pub fn apply(dark: bool, color_scheme: bool, env: &Env, gs: &dyn Gsettings) -> Report {
     let mut report = Report::default();
     let mut errors: Vec<String> = Vec::new();
     let scheme = scheme_value(dark);
-    match gs.get(SCHEME_KEY) {
+    match gs.get(SCHEME_KEY).filter(|_| color_scheme) {
         Some(current) if current == scheme => report.scheme = true,
         Some(_) if gs.set(SCHEME_KEY, scheme) => {
             report.scheme = true;
@@ -366,15 +368,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = env(dir.path(), &["adw-gtk3", "adw-gtk3-dark"]);
         let gs = FakeGsettings::with(&[(SCHEME_KEY, "prefer-dark"), (GTK_THEME_KEY, "adw-gtk3-dark")]);
-        let report = apply(false, &env, &gs);
+        let report = apply(false, true, &env, &gs);
         assert_eq!(gs.get(SCHEME_KEY).as_deref(), Some("prefer-light"));
         assert_eq!(gs.get(GTK_THEME_KEY).as_deref(), Some("adw-gtk3"));
         assert_eq!(report.changed, ["gsettings:color-scheme", "gsettings:gtk-theme"]);
         assert!(report.scheme && report.error.is_none());
-        assert_eq!(apply(false, &env, &gs), Report { scheme: true, ..Report::default() }, "nothing left to change");
-        apply(true, &env, &gs);
+        assert_eq!(apply(false, true, &env, &gs), Report { scheme: true, ..Report::default() }, "nothing left to change");
+        apply(true, true, &env, &gs);
         assert_eq!(gs.get(SCHEME_KEY).as_deref(), Some("prefer-dark"));
         assert_eq!(gs.get(GTK_THEME_KEY).as_deref(), Some("adw-gtk3-dark"));
+    }
+
+    #[test]
+    fn a_gtk_only_refresh_never_writes_the_color_scheme() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path(), &["adw-gtk3", "adw-gtk3-dark"]);
+        let gs = FakeGsettings::with(&[(SCHEME_KEY, "prefer-light"), (GTK_THEME_KEY, "adw-gtk3")]);
+        let report = apply(true, false, &env, &gs);
+        assert_eq!(gs.get(SCHEME_KEY).as_deref(), Some("prefer-light"));
+        assert_eq!(gs.get(GTK_THEME_KEY).as_deref(), Some("adw-gtk3-dark"));
+        assert_eq!(report.changed, ["gsettings:gtk-theme"]);
     }
 
     #[test]
@@ -382,7 +395,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = env(dir.path(), &[]);
         let gs = FakeGsettings::default();
-        assert_eq!(apply(true, &env, &gs), Report::default(), "no scheme to hold the mode");
+        assert_eq!(apply(true, true, &env, &gs), Report::default(), "no scheme to hold the mode");
         assert!(!env.config.exists(), "no settings file is created");
     }
 
@@ -397,7 +410,7 @@ mod tests {
         let body3 = "# mine\n[Settings]\ngtk-application-prefer-dark-theme=true\ngtk-font-name=Inter 11\ngtk-theme-name=Orchis-Red-Dark\n";
         std::fs::write(&gtk3, body3).unwrap();
         std::fs::write(&gtk4, "[Settings]\ngtk-cursor-blink=true\n").unwrap();
-        let report = apply(false, &env, &FakeGsettings::default());
+        let report = apply(false, true, &env, &FakeGsettings::default());
         assert_eq!(report.changed, ["gtk-3.0/settings.ini"]);
         assert_eq!(
             std::fs::read_to_string(&gtk3).unwrap(),
@@ -445,7 +458,7 @@ mod tests {
         let link = env.config.join("gtk-4.0/settings.ini");
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert_eq!(apply(true, &env, &FakeGsettings::default()).error, None);
+        assert_eq!(apply(true, true, &env, &FakeGsettings::default()).error, None);
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "[Settings]\ngtk-application-prefer-dark-theme=true\n");
     }
@@ -458,7 +471,7 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "[Settings]\ngtk-application-prefer-dark-theme=false\n").unwrap();
         let gs = FakeGsettings { refuse: true, ..FakeGsettings::with(&[(SCHEME_KEY, "prefer-light")]) };
-        let report = apply(true, &env, &gs);
+        let report = apply(true, true, &env, &gs);
         assert!(report.error.is_some() && !report.scheme);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "[Settings]\ngtk-application-prefer-dark-theme=true\n");
     }
