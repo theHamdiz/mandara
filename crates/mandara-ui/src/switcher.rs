@@ -131,11 +131,18 @@ impl Thumbs {
 pub(crate) fn retain_previews(live: &[Toplevel], cx: &mut App) {
     // Once the compositor reports the switched-to window as focused, the
     // order needs no more correcting (a later click must win).
+    // Only a focus change counts: a title update that still reports the
+    // old active window says nothing about the switches since.
+    let active = live.iter().find(|w| w.activated).map(|w| w.id);
     if let Some(s) = cx.try_global::<Switcher>()
-        && let Some(i) = s.switches.iter().rposition(|&(_, to, _)| live.iter().any(|w| w.id == to && w.activated))
+        && s.active != active
     {
-        // That switch and every older one are reported; newer ones may not be.
-        cx.global_mut::<Switcher>().switches.drain(..=i);
+        let s = cx.global_mut::<Switcher>();
+        s.active = active;
+        if let Some(i) = s.switches.iter().rposition(|&(_, to, _)| Some(to) == active) {
+            // That switch and every older one are reported; newer ones may not be.
+            s.switches.drain(..=i);
+        }
     }
     if cx.has_global::<Thumbs>() {
         cx.global_mut::<Thumbs>().retain_live(live);
@@ -148,6 +155,8 @@ struct Switcher {
     /// Recent switches the compositor may not have reported yet, oldest
     /// first: (from the window then most recent, to the window chosen, when).
     switches: Vec<(u64, u64, Instant)>,
+    /// The active window in the last native window list.
+    active: Option<u64>,
 }
 impl Global for Switcher {}
 
@@ -543,10 +552,16 @@ impl SwitcherView {
         {
             self.committed = Some(t.id);
             let from = self.list.first().map_or(t.id, |f| f.id);
-            let switches = &mut cx.default_global::<Switcher>().switches;
-            switches.push((from, t.id, Instant::now()));
-            if switches.len() > SWITCH_HISTORY {
-                switches.remove(0);
+            let sw = cx.default_global::<Switcher>();
+            // Already reported active with nothing pending: nothing to correct
+            // (and no later focus change would clear it). Pending switches
+            // expire after RECENT_SWITCH, so a chain back to the active
+            // window is still replayed.
+            if sw.active != Some(t.id) || !sw.switches.is_empty() {
+                sw.switches.push((from, t.id, Instant::now()));
+                if sw.switches.len() > SWITCH_HISTORY {
+                    sw.switches.remove(0);
+                }
             }
         }
         self.closing = true;
