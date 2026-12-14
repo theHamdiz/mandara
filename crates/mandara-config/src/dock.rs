@@ -829,6 +829,14 @@ pub fn pin_matches(pin: &str, id: &str) -> bool {
             && pin.matches('.').count() == 1)
 }
 
+/// For a pin that keeps `.desktop` on a two-segment stem (`foo.bar.desktop`),
+/// the stem: the id it names when no app has the full id installed, as
+/// `pin_id` can't tell a file name from an id that ends in `.desktop`.
+pub fn pin_file_stem(pin: &str) -> Option<&str> {
+    let stem = pin.get(..pin.len().checked_sub(".desktop".len())?)?;
+    (pin[stem.len()..].eq_ignore_ascii_case(".desktop") && stem.matches('.').count() == 1).then_some(stem)
+}
+
 impl DockConfig {
     /// The dock's resting footprint from its screen edge: margin, icons and
     /// padding (also the exclusive zone it reserves), logical px.
@@ -1117,6 +1125,10 @@ mod tests {
         assert!(d.unpin("org.telegram.desktop") && d.pinned == ["firefox"]);
         d.pinned = vec!["org.telegram".into()];
         assert!(d.unpin("org.telegram.desktop"), "unpinning finds the shortened pin");
+        assert_eq!(pin_file_stem("foo.bar.desktop"), Some("foo.bar"), "a file name pin for a two-segment id");
+        assert_eq!(pin_file_stem("firefox.desktop"), None);
+        assert_eq!(pin_file_stem("org.gnome.Nautilus.desktop"), None, "pin_id strips that one already");
+        assert_eq!(pin_file_stem("desktop"), None);
     }
 
     #[test]

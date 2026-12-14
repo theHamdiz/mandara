@@ -1191,15 +1191,17 @@ impl DockView {
                 let centres: Vec<f32> = pinned.iter().map(|(_, c)| *c).collect();
                 // An unpinned app dropped outside the pinned group moves
                 // among the running apps instead of pinning.
-                if !item.pinned && !model::drops_into_pins(&centres, along, self.cfg.icon_size) {
+                let others: Vec<(&str, f32)> = self.list.iter().filter(|i| !i.pinned && !i.recent && i.kind == Kind::App && i.running() && i.key != d.key).filter_map(|i| self.rect(&i.key).map(|r| (i.key.as_str(), axis_centre(pos, r)))).collect();
+                if !item.pinned && !model::drops_into_pins(&centres, others.first().map(|(_, c)| *c), along, self.cfg.icon_size) {
                     if !item.running() {
                         return;
                     }
-                    let others: Vec<(&str, f32)> = self.list.iter().filter(|i| !i.pinned && !i.recent && i.kind == Kind::App && i.running() && i.key != d.key).filter_map(|i| self.rect(&i.key).map(|r| (i.key.as_str(), axis_centre(pos, r)))).collect();
                     let centres: Vec<f32> = others.iter().map(|(_, c)| *c).collect();
                     let keys: Vec<&str> = others.iter().map(|(k, _)| *k).collect();
-                    let order = model::running_order(&keys, &item.key, model::pin_drop_index(&centres, along));
+                    let visible = model::running_order(&keys, &item.key, model::pin_drop_index(&centres, along));
                     let s = shared(cx);
+                    // Other docks' apps (isolated displays) keep their places.
+                    let order = model::merge_running_order(&s.running_order, visible);
                     if s.running_order != order {
                         s.running_order = order;
                         s.generation += 1;
@@ -2488,7 +2490,8 @@ fn resolve_app(name: &str, pinned: &[String], fuzzy: bool) -> Result<String, Str
     }
     let id = mandara_config::dock::pin_id(name);
     let by_name = |n: &str| apps.iter().find(|x| x.name.eq_ignore_ascii_case(n)).map(|x| x.id.clone());
-    if let Some(p) = pinned.iter().find(|p| mandara_config::dock::pin_matches(p, &id) || by_name(name).is_some_and(|i| i.eq_ignore_ascii_case(p))) {
+    // An exact saved pin first: a legacy match must not shadow it.
+    if let Some(p) = pinned.iter().find(|p| p.eq_ignore_ascii_case(&id)).or_else(|| pinned.iter().find(|p| mandara_config::dock::pin_matches(p, &id) || by_name(name).is_some_and(|i| i.eq_ignore_ascii_case(p)))) {
         return Ok(p.clone());
     }
     // A file name whose id has only two segments keeps `.desktop` in

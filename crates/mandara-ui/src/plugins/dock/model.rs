@@ -168,8 +168,15 @@ pub fn items(input: &Inputs) -> Vec<Item> {
             continue;
         }
         // An exact desktop id, else one an older build saved cut short
-        // (`org.telegram` for `org.telegram.desktop`).
-        let entry = input.apps.iter().find(|a| a.id.eq_ignore_ascii_case(id)).or_else(|| input.apps.iter().find(|a| mandara_config::dock::pin_matches(id, &a.id))).cloned();
+        // (`org.telegram` for `org.telegram.desktop`), else a file name pin
+        // for a two-segment id (`foo.bar.desktop` for an installed `foo.bar`).
+        let entry = input
+            .apps
+            .iter()
+            .find(|a| a.id.eq_ignore_ascii_case(id))
+            .or_else(|| input.apps.iter().find(|a| mandara_config::dock::pin_matches(id, &a.id)))
+            .or_else(|| mandara_config::dock::pin_file_stem(id).and_then(|stem| input.apps.iter().find(|a| a.id.eq_ignore_ascii_case(stem))))
+            .cloned();
         let mut mine: Vec<Toplevel> = Vec::new();
         for (i, w) in windows.iter().enumerate() {
             if !used[i] && belongs(&w.app_id, id, entry.as_ref()) {
@@ -289,11 +296,25 @@ pub fn pin_drop_index(pinned_centres: &[f32], pointer: f32) -> usize {
 /// Whether an unpinned app dropped at `pointer` joins the pinned group:
 /// from an icon's width before the first pin to halfway between the last
 /// pin and the first running app (`icon` is the icon size, logical px).
-pub fn drops_into_pins(pinned_centres: &[f32], pointer: f32, icon: f32) -> bool {
+pub fn drops_into_pins(pinned_centres: &[f32], first_running: Option<f32>, pointer: f32, icon: f32) -> bool {
     match (pinned_centres.first(), pinned_centres.last()) {
-        (Some(first), Some(last)) => pointer >= first - icon && pointer <= last + icon * 0.5,
-        _ => true,
+        // Halfway to the first running app, or a full icon when none follows.
+        (Some(first), Some(last)) => pointer >= first - icon && pointer <= last + if first_running.is_some() { icon * 0.5 } else { icon },
+        // No pins: only the space before the running apps starts the
+        // pinned group, so drops among them still reorder.
+        _ => first_running.is_none_or(|c| pointer < c - icon),
     }
+}
+
+/// The saved running-app order after a reorder on one dock: `visible` (that
+/// dock's new order, in sequence) takes the slots its apps held, apps it
+/// doesn't show (another display's dock) keep theirs, and the rest of
+/// `visible` follows.
+pub fn merge_running_order(saved: &[String], visible: Vec<String>) -> Vec<String> {
+    let mut fill = visible.iter();
+    let mut out: Vec<String> = saved.iter().filter_map(|k| if visible.contains(k) { fill.next().cloned() } else { Some(k.clone()) }).collect();
+    out.extend(fill.cloned());
+    out
 }
 
 /// The running-app order after dropping `key` before slot `to` of the
@@ -1033,11 +1054,24 @@ mod tests {
     #[test]
     fn the_pin_zone_ends_halfway_to_the_running_apps() {
         let pinned = [100.0, 150.0];
-        assert!(drops_into_pins(&pinned, 120.0, 48.0));
-        assert!(drops_into_pins(&pinned, 173.0, 48.0), "just right of the last pin");
-        assert!(!drops_into_pins(&pinned, 200.0, 48.0), "the first running slot reorders, it doesn't pin");
-        assert!(!drops_into_pins(&pinned, 40.0, 48.0), "far left of every pin");
-        assert!(drops_into_pins(&[], 500.0, 48.0), "no pins: anywhere starts the pinned group");
+        assert!(drops_into_pins(&pinned, Some(200.0), 120.0, 48.0));
+        assert!(drops_into_pins(&pinned, Some(200.0), 173.0, 48.0), "just right of the last pin");
+        assert!(!drops_into_pins(&pinned, Some(200.0), 200.0, 48.0), "the first running slot reorders, it doesn't pin");
+        assert!(!drops_into_pins(&pinned, Some(200.0), 40.0, 48.0), "far left of every pin");
+        assert!(drops_into_pins(&pinned, None, 190.0, 48.0), "nothing running after the pins: a full icon of slack");
+        assert!(drops_into_pins(&[], None, 500.0, 48.0), "no pins and nothing else running: anywhere starts the pinned group");
+        assert!(!drops_into_pins(&[], Some(100.0), 110.0, 48.0), "no pins: drops among running apps still reorder");
+        assert!(!drops_into_pins(&[], Some(100.0), 60.0, 48.0), "just before the first running app moves it first");
+        assert!(drops_into_pins(&[], Some(100.0), 40.0, 48.0), "a full icon before the running apps pins");
+    }
+
+    #[test]
+    fn a_reorder_keeps_other_docks_apps_in_place() {
+        let s = |v: &[&str]| v.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        assert_eq!(merge_running_order(&s(&["b", "a"]), s(&["d", "c"])), s(&["b", "a", "d", "c"]), "another display's order survives");
+        assert_eq!(merge_running_order(&s(&["a", "c", "b"]), s(&["b", "c"])), s(&["a", "b", "c"]));
+        assert_eq!(merge_running_order(&s(&["a", "c"]), s(&["d", "c"])), s(&["a", "d", "c"]), "a new app keeps its place among the visible ones");
+        assert_eq!(merge_running_order(&[], s(&["b", "a"])), s(&["b", "a"]));
     }
 
     #[test]
