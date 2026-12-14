@@ -25,6 +25,8 @@ const EVALUATE_EVERY: Duration = Duration::from_secs(30);
 const PORTAL_WAIT: Duration = Duration::from_secs(2);
 /// The portal reports the shell's own writes back within this time.
 const ECHO_WINDOW: Duration = Duration::from_secs(3);
+/// A write still running after this is taken as stuck.
+const RUNNING_LIMIT: Duration = Duration::from_secs(30);
 
 struct AutoState {
     /// The desktop preference last reported by the portal.
@@ -43,9 +45,21 @@ struct AutoState {
 #[derive(Clone, Copy)]
 struct Outstanding {
     generation: u64,
+    /// Asked for, started, or finished: echoes come within
+    /// [`ECHO_WINDOW`] of the latest, or while it runs (up to
+    /// [`RUNNING_LIMIT`], should the writer never finish).
     at: Instant,
+    /// The writer is running it.
+    running: bool,
     /// The writer ran it and it changed the desktop's color-scheme.
     ran: bool,
+}
+
+impl Outstanding {
+    fn expects_echo(&self, now: Instant) -> bool {
+        let age = now.saturating_duration_since(self.at);
+        age < ECHO_WINDOW || (self.running && age < RUNNING_LIMIT)
+    }
 }
 
 /// The shell → desktop half of `theme.sync_system`, without the app so
@@ -74,7 +88,7 @@ impl SystemSync {
     fn reported(&mut self, theme: &mandara_config::ThemeConfig, reported: Preference, now: Instant) -> (bool, Option<bool>) {
         if let Some(dark) = reported {
             let echo = self.outstanding[usize::from(dark)].take();
-            if self.pushed != Some(dark) && echo.is_some_and(|o| now.saturating_duration_since(o.at) < ECHO_WINDOW) {
+            if self.pushed != Some(dark) && echo.is_some_and(|o| o.expects_echo(now)) {
                 return (false, None);
             }
         }
@@ -87,10 +101,15 @@ impl SystemSync {
             return (true, None);
         }
         // A start-up reading is taken only by a manual mode, and only while
-        // the shell hasn't written its own yet (a late portal).
-        let ignore = repeat || (first && (theme.auto != ThemeAuto::Manual || self.pushed.is_some()));
+        // the shell hasn't written its own yet (a late portal). Following
+        // the desktop takes every new reading.
+        let manual_start = first && theme.auto == ThemeAuto::Manual && self.pushed.is_none();
+        // Following the desktop, the first reading is decision.rs's: it keeps
+        // a saved manual override across restarts.
+        let ignore = repeat || (first && !manual_start);
         let adopt = adopts(theme, reported, ignore);
-        let followed = adopt.or_else(|| reported.filter(|_| theme.sync_system && theme.auto == ThemeAuto::System));
+        let accepted = theme.sync_system && !repeat && (theme.auto == ThemeAuto::System || manual_start);
+        let followed = adopt.or_else(|| reported.filter(|_| accepted));
         if let Some(dark) = followed {
             // The desktop holds it already: following it writes no
             // color-scheme, only the GTK 3 variant.
@@ -120,31 +139,40 @@ impl SystemSync {
         self.pushed = Some(dark);
         self.generation += 1;
         if changed {
-            self.outstanding[usize::from(dark)] = Some(Outstanding { generation: self.generation, at: now, ran: false });
+            self.outstanding[usize::from(dark)] = Some(Outstanding { generation: self.generation, at: now, running: false, ran: false });
         }
         Some((self.generation, !changed))
     }
 
-    /// Drops the echo markers of the queued request `generation` and of
-    /// any earlier one it replaced: none of them ran.
-    fn forget(&mut self, generation: u64) {
-        for slot in &mut self.outstanding {
-            if slot.is_some_and(|o| o.generation <= generation && !o.ran) {
-                *slot = None;
-            }
+    /// Drops the echo marker of request `generation`, which was taken out
+    /// of the writer's slot before the writer claimed it: it never ran.
+    fn forget(&mut self, generation: u64, dark: bool) {
+        let mine = &mut self.outstanding[usize::from(dark)];
+        if mine.is_some_and(|o| o.generation == generation) {
+            *mine = None;
+        }
+    }
+
+    /// The writer claimed request `generation`: its echo is expected from now.
+    fn started(&mut self, generation: u64, dark: bool, now: Instant) {
+        if let Some(o) = &mut self.outstanding[usize::from(dark)]
+            && o.generation == generation
+        {
+            o.running = true;
+            o.at = now;
         }
     }
 
     /// The writer finished request `generation` for `dark`. Without a
     /// change of the desktop's color-scheme no echo of it will come, and an
     /// earlier request it replaced before running never echoes either.
-    fn finished(&mut self, generation: u64, dark: bool, scheme_changed: bool) {
+    fn finished(&mut self, generation: u64, dark: bool, scheme_changed: bool, now: Instant) {
         let mine = &mut self.outstanding[usize::from(dark)];
         if let Some(o) = mine
             && o.generation == generation
         {
             if scheme_changed {
-                o.ran = true;
+                *o = Outstanding { at: now, running: false, ran: true, ..*o };
             } else {
                 *mine = None;
             }
@@ -158,10 +186,11 @@ impl SystemSync {
 
 /// Whether a preference the desktop reports becomes the shell's mode
 /// (`ignore`: a repeat, an echo of the shell's own write, or a start-up
-/// reading the shell's own choice wins over).
+/// reading the shell's own choice wins over). Following the desktop, a
+/// new reading also replaces a manual override instead of being written over.
 fn adopts(theme: &mandara_config::ThemeConfig, reported: Preference, ignore: bool) -> Option<bool> {
     let dark = reported?;
-    let follows = theme.sync_system && !ignore && theme.auto != ThemeAuto::System;
+    let follows = theme.sync_system && !ignore;
     (follows && dark != theme.mode.is_dark()).then_some(dark)
 }
 
@@ -218,16 +247,21 @@ fn evaluate(state: &Rc<RefCell<AutoState>>, cx: &mut App) {
 /// Writes the shell's mode to the desktop when it changed since the last write.
 fn push(state: &Rc<RefCell<AutoState>>, sync: bool, dark: bool) {
     let mut st = state.borrow_mut();
-    if !sync {
-        // A write still waiting must not run once the switch is off, and
-        // leaves no echo to wait for. (Claimed already, `finished` sees to it.)
-        let queued = st.wanted.swap(0, Ordering::AcqRel);
-        if queued != 0 {
-            st.sync.forget(queued >> 2);
+    // A request taken out of the slot before the writer claimed it never
+    // runs and leaves no echo to wait for (a claimed one is `finished`).
+    let request = match st.sync.push(sync, dark, Instant::now()) {
+        Some((generation, gtk_only)) => Some((generation << 2) | (u64::from(gtk_only) << 1) | u64::from(dark)),
+        // Off: a write still waiting must not run.
+        None if !sync => Some(0),
+        None => None,
+    };
+    if let Some(request) = request {
+        let displaced = st.wanted.swap(request, Ordering::AcqRel);
+        if displaced != 0 {
+            st.sync.forget(displaced >> 2, displaced & 1 == 1);
         }
     }
-    if let Some((generation, gtk_only)) = st.sync.push(sync, dark, Instant::now()) {
-        st.wanted.store((generation << 2) | (u64::from(gtk_only) << 1) | u64::from(dark), Ordering::Release);
+    if request.is_some_and(|r| r != 0) {
         // Full: the writer is already woken and reads the latest mode.
         if let Err(async_channel::TrySendError::Closed(())) = st.wake.try_send(()) {
             tracing::error!("desktop theme writer stopped");
@@ -256,8 +290,13 @@ fn system_changed(state: &Rc<RefCell<AutoState>>, reported: Preference, cx: &mut
 
 /// The writer finished a desktop write. Only portal readings say what the
 /// desktop prefers, so nothing else changes here.
-fn desktop_written(state: &Rc<RefCell<AutoState>>, generation: u64, dark: bool, scheme_changed: bool) {
-    state.borrow_mut().sync.finished(generation, dark, scheme_changed);
+/// `scheme_changed` is `None` when the writer only started the request.
+fn desktop_written(state: &Rc<RefCell<AutoState>>, generation: u64, dark: bool, scheme_changed: Option<bool>) {
+    let mut st = state.borrow_mut();
+    match scheme_changed {
+        None => st.sync.started(generation, dark, Instant::now()),
+        Some(changed) => st.sync.finished(generation, dark, changed, Instant::now()),
+    }
 }
 
 /// Restore automatic theme state off-thread and follow shared appearance preferences.
@@ -286,7 +325,7 @@ pub fn init(cx: &mut App) {
     // `gsettings` never queues work.
     let wanted = Arc::new(AtomicU64::new(0));
     let (wake, woken) = async_channel::bounded::<()>(1);
-    let (done, finished) = async_channel::bounded::<(u64, bool, bool)>(2);
+    let (done, finished) = async_channel::bounded::<(u64, bool, Option<bool>)>(2);
     let slot = wanted.clone();
     cx.background_executor().spawn(async move {
         let env = system_theme::Env::current();
@@ -296,6 +335,9 @@ pub fn init(cx: &mut App) {
                 continue;
             }
             let (generation, gtk_only, dark) = (request >> 2, request & 2 != 0, request & 1 == 1);
+            if done.send((generation, dark, None)).await.is_err() {
+                break;
+            }
             let report = system_theme::apply(dark, !gtk_only, &env, &system_theme::GsettingsCommand);
             if !report.changed.is_empty() {
                 tracing::info!("desktop theme: {} ({})", if dark { "dark" } else { "light" }, report.changed.join(", "));
@@ -304,7 +346,7 @@ pub fn init(cx: &mut App) {
                 tracing::warn!("desktop theme: {error}");
             }
             let scheme_changed = report.changed.iter().any(|c| c.ends_with("color-scheme"));
-            if done.send((generation, dark, scheme_changed)).await.is_err() {
+            if done.send((generation, dark, Some(scheme_changed))).await.is_err() {
                 break;
             }
         }
@@ -378,8 +420,8 @@ mod tests {
             assert_eq!(adopts(&theme(auto, true), Some(true), false), None, "{auto:?}: already");
             assert_eq!(adopts(&theme(auto, true), None, false), None, "{auto:?}: no preference");
         }
-        // Following the desktop already has its own decision.
-        assert_eq!(adopts(&theme(ThemeAuto::System, false), Some(true), false), None);
+        // Following the desktop, a new reading replaces a manual override.
+        assert_eq!(adopts(&theme(ThemeAuto::System, false), Some(true), false), Some(true));
         let off = mandara_config::ThemeConfig { sync_system: false, ..theme(ThemeAuto::Manual, false) };
         assert_eq!(adopts(&off, Some(true), false), None);
     }
@@ -448,7 +490,7 @@ mod tests {
         let mut sync = SystemSync { ready: true, seen: Some(Some(false)), ..SystemSync::default() };
         let (dark, _) = sync.push(true, true, now).unwrap();
         assert!(sync.push(true, false, now).is_some());
-        sync.finished(dark, true, false);
+        sync.finished(dark, true, false, now);
         assert_eq!(sync.reported(&light, Some(true), now), (true, Some(true)));
     }
 
@@ -469,7 +511,7 @@ mod tests {
         let mut sync = SystemSync { ready: true, seen: Some(Some(false)), ..SystemSync::default() };
         sync.push(true, true, now).unwrap();
         let (second, _) = sync.push(true, false, now).unwrap();
-        sync.finished(second, false, false); // only the newest ran
+        sync.finished(second, false, false, now); // only the newest ran
         assert_eq!(sync.reported(&light, Some(true), now), (true, Some(true)));
     }
 
@@ -478,7 +520,7 @@ mod tests {
         let now = Instant::now();
         let mut sync = SystemSync { ready: true, seen: Some(Some(true)), ..SystemSync::default() };
         let (first, _) = sync.push(true, false, now).unwrap();
-        sync.finished(first, false, true);
+        sync.finished(first, false, true, now);
         assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(false), now), (true, None), "its echo");
         assert!(sync.push(true, true, now).is_some());
         assert_eq!(sync.reported(&theme(ThemeAuto::Manual, true), Some(true), now), (true, None), "the dark echo");
@@ -490,7 +532,7 @@ mod tests {
         let now = Instant::now();
         let system = theme(ThemeAuto::System, false);
         let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
-        assert_eq!(sync.reported(&system, Some(true), now), (true, None), "the decision follows it");
+        assert_eq!(sync.reported(&system, Some(true), now), (true, Some(true)), "the shell follows it");
         let refresh = sync.push(true, true, now);
         assert!(refresh.is_some_and(|(_, gtk_only)| gtk_only), "one GTK-only write");
         assert!(sync.outstanding[1].is_none(), "no echo expected");
@@ -511,13 +553,62 @@ mod tests {
     fn a_dropped_queued_write_leaves_no_echo() {
         let now = Instant::now();
         let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
-        sync.push(true, true, now).unwrap();
-        let (generation, gtk_only) = sync.push(true, false, now).unwrap();
+        let (generation, gtk_only) = sync.push(true, true, now).unwrap();
         assert!(!gtk_only);
-        sync.forget(generation); // the light request replaced dark, and neither ran
+        sync.forget(generation, true); // taken out of the slot unclaimed
         assert!(sync.push(false, true, now).is_none());
         let off = mandara_config::ThemeConfig { sync_system: false, ..theme(ThemeAuto::Manual, false) };
         assert_eq!(sync.reported(&off, Some(true), now), (true, None), "observed, not dropped as an echo");
         assert!(sync.outstanding.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_manual_start_in_step_with_the_desktop_only_refreshes_gtk() {
+        let now = Instant::now();
+        let mut sync = SystemSync::default();
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(false), now), (true, None));
+        assert_eq!(sync.push(true, false, now).map(|(_, gtk_only)| gtk_only), Some(true));
+    }
+
+    #[test]
+    fn a_slow_write_keeps_its_echo_until_it_finishes() {
+        let start = Instant::now();
+        let light = theme(ThemeAuto::Manual, false);
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
+        let (dark, _) = sync.push(true, true, start).unwrap();
+        let later = start + ECHO_WINDOW * 2;
+        sync.started(dark, true, later);
+        assert!(sync.push(true, false, later).is_some(), "the user picks light meanwhile");
+        let much_later = later + ECHO_WINDOW * 2;
+        assert_eq!(sync.reported(&light, Some(true), much_later), (false, None), "still running: its echo");
+    }
+
+    #[test]
+    fn following_the_desktop_replaces_a_manual_override_without_writing_it() {
+        let now = Instant::now();
+        // Follow system, desktop dark, the shell overridden to light.
+        let overridden = theme(ThemeAuto::System, false);
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
+        assert_eq!(sync.reported(&overridden, Some(true), now), (true, Some(true)));
+        assert_eq!(sync.push(true, true, now).map(|(_, gtk_only)| gtk_only), Some(true), "GTK only");
+    }
+
+    #[test]
+    fn a_restart_following_the_desktop_leaves_the_first_reading_to_the_decision() {
+        let now = Instant::now();
+        let mut sync = SystemSync::default();
+        assert_eq!(sync.reported(&theme(ThemeAuto::System, false), Some(true), now), (true, None));
+        assert_eq!(sync.push(true, true, now).map(|(_, gtk_only)| gtk_only), Some(true), "only the GTK refresh");
+    }
+
+    #[test]
+    fn a_stuck_write_stops_hiding_readings() {
+        let start = Instant::now();
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
+        let (dark, _) = sync.push(true, true, start).unwrap();
+        sync.started(dark, true, start);
+        sync.push(true, false, start).unwrap();
+        let after = start + RUNNING_LIMIT;
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(true), after), (true, Some(true)));
     }
 }
