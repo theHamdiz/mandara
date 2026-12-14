@@ -132,10 +132,14 @@ The rest of what's built in.
   spectrum synced to the active output sink.
 - **Screenshot studio**: region, window, screen, or **All displays** in
   one image with monitor positions and different scales preserved. In
-  **Window** mode, click one or more windows on the same display. Click
-  again to deselect, then press **Enter** or choose Copy or Save. The
-  screenshot keeps their layout with transparent gaps. It captures the
-  visible pixels inside each rectangle, including anything on top. KWin
+  **Window** mode, hover over a window and press **Enter**, **Ctrl+C** or
+  **Ctrl+S** to capture, copy or save it. To include several windows on one
+  display, click each one, then press **Enter** or choose Copy or Save.
+  Click again to deselect. After clearing the last pick, click a window
+  before capturing again. The size badge shows the final image dimensions.
+  The layout is preserved: gaps are transparent in PNG and lossless WebP,
+  and black in JPEG. Anything covering a selected rectangle is included.
+  Starting the timer (**T**) takes a fresh frame and clears the picks. KWin
   uses its native ScreenShot2 service. Drag a corner or edge handle of a
   region to resize it, or inside it to move it (mouse or finger); a press
   outside starts a new one. Capture tools also offer arrows, boxes and

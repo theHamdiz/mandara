@@ -309,6 +309,20 @@ impl SnipView {
         self.windows.iter().find(|(_, r)| r.contains(p)).map(|(_, r)| *r)
     }
 
+    fn set_mode(&mut self, mode: SnipMode, cx: &mut Context<Self>) {
+        if self.mode == mode {
+            return;
+        }
+        self.picks = if mode == SnipMode::Window && !self.record {
+            picks::Picks::from_selection(self.selection, &self.windows)
+        } else {
+            picks::Picks::default()
+        };
+        self.selection = None;
+        self.mode = mode;
+        cx.notify();
+    }
+
     fn full(&self) -> Rect {
         Rect { x: 0.0, y: 0.0, w: self.capture.logical.2 as f32, h: self.capture.logical.3 as f32 }
     }
@@ -318,7 +332,7 @@ impl SnipView {
         match self.mode {
             SnipMode::Region => self.selection.filter(|r| r.w >= 2.0 && r.h >= 2.0),
             SnipMode::Window if self.record => self.selection.or_else(|| self.window_at(self.pointer)),
-            SnipMode::Window => self.picks.bounds,
+            SnipMode::Window => self.picks.candidate(|| self.window_at(self.pointer)),
             SnipMode::Screen => Some(self.full()),
         }
     }
@@ -806,14 +820,9 @@ impl Render for SnipView {
                     this.shapes.pop();
                     cx.notify();
                 }
-                "r" | "w" | "s" => {
-                    this.mode = match e.keystroke.key.as_str() {
-                        "w" => SnipMode::Window,
-                        "s" => SnipMode::Screen,
-                        _ => SnipMode::Region,
-                    };
-                    cx.notify();
-                }
+                "r" => this.set_mode(SnipMode::Region, cx),
+                "w" => this.set_mode(SnipMode::Window, cx),
+                "s" => this.set_mode(SnipMode::Screen, cx),
                 "v" => this.tool = Tool::Select,
                 "a" => this.tool = Tool::Draw(AnnotationKind::Arrow),
                 "b" => this.tool = Tool::Draw(AnnotationKind::Rect),
@@ -830,7 +839,9 @@ impl Render for SnipView {
                 root = root.child(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).bg(dim));
             }
         }
-        let outlines = if picking { self.picks.windows.as_slice() } else { candidate.as_slice() };
+        // After clearing the last pick, show only the hover outline, not a capture target.
+        let preview = if picking && candidate.is_none() { self.window_at(self.pointer) } else { candidate };
+        let outlines = if picking && !self.picks.windows.is_empty() { self.picks.windows.as_slice() } else { preview.as_slice() };
         for &r in outlines {
             let accent = palette.primary;
             // Selection outline (outside the rect so it never eats pixels).
@@ -867,12 +878,12 @@ impl Render for SnipView {
                     );
                 }
             }
-            // Size label.
-            let show_size = self.shot.show_size;
-            let scale = self.capture.scale();
-            let label = format!("{} × {}", (r.w * scale).round() as u32, (r.h * scale).round() as u32);
+        }
+        if let Some(r) = candidate.filter(|_| self.shot.show_size) {
+            let (_, _, width, height) = crate::capture_pixels::crop_bounds(&self.capture, (r.x, r.y, r.w, r.h));
+            let label = format!("{width} × {height}");
             let ly = if r.y > BADGE_ROOM_PX + BADGE_GAP_PX / 2.0 { r.y - BADGE_H_PX - BADGE_GAP_PX } else { r.y + r.h + BADGE_GAP_PX };
-            root = root.when(show_size, |root| root.child(
+            root = root.child(
                 div()
                     .absolute()
                     .left(px(r.x))
@@ -886,7 +897,7 @@ impl Render for SnipView {
                     .font_features(tabular_nums())
                     .text_size(px(text::BODY_S))
                     .child(label),
-            ));
+            );
         }
 
         // Annotations (and the one being drawn), painted live.
@@ -948,10 +959,7 @@ impl Render for SnipView {
         let corner = move |v: f32| px(crate::style::radius(v) * ts);
         let mode_btn = |id: &'static str, m: SnipMode, cx: &mut Context<Self>| {
             dock::mode_chip(id, m, self.mode == m, &palette, ts).keep_inside().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.mode = m;
-                this.selection = None;
-                this.picks = picks::Picks::default();
-                cx.notify();
+                this.set_mode(m, cx);
             }))
         };
         let can_confirm = candidate.is_some() && (self.record || self.copy || self.save);

@@ -7,15 +7,30 @@ pub(super) struct Picks {
     pub(super) windows: Vec<Rect>,
     pub(super) bounds: Option<Rect>,
     pub(super) gaps: Vec<Rect>,
+    /// An explicit deselection must not silently re-enable hover capture.
+    cleared: bool,
 }
 
 impl Picks {
+    pub(super) fn from_selection(selection: Option<Rect>, windows: &[(String, Rect)]) -> Self {
+        let mut picks = Self::default();
+        if let Some(r) = selection.filter(|r| windows.iter().any(|(_, window)| window == r)) {
+            picks.toggle(r);
+        }
+        picks
+    }
+
+    pub(super) fn candidate(&self, hover: impl FnOnce() -> Option<Rect>) -> Option<Rect> {
+        if self.cleared { None } else { self.bounds.or_else(hover) }
+    }
+
     pub(super) fn toggle(&mut self, window: Rect) {
         if let Some(i) = self.windows.iter().position(|r| *r == window) {
             self.windows.swap_remove(i);
         } else {
             self.windows.push(window);
         }
+        self.cleared = self.windows.is_empty();
         self.bounds = self.windows.iter().copied().reduce(|a, b| {
             Rect::from_points((a.x.min(b.x), a.y.min(b.y)), ((a.x + a.w).max(b.x + b.w), (a.y + a.h).max(b.y + b.h)))
         });
@@ -82,6 +97,22 @@ mod tests {
         picks.toggle(left);
         assert_eq!(picks.windows, [right]);
         assert!(picks.gaps.is_empty());
+    }
+
+    #[test]
+    fn hover_is_a_shortcut_until_the_user_makes_an_explicit_choice() {
+        let left = Rect::from_points((0., 0.), (40., 50.));
+        let right = Rect::from_points((60., 0.), (100., 50.));
+        let windows = [(String::new(), left), (String::new(), right)];
+        let region = Rect::from_points((0., 0.), (20., 20.));
+        let fresh = Picks::from_selection(Some(region), &windows);
+        assert_eq!(fresh.candidate(|| Some(right)), Some(right));
+        let mut picks = Picks::from_selection(Some(left), &windows);
+        assert_eq!(picks.candidate(|| Some(right)), Some(left));
+        picks.toggle(left);
+        assert_eq!(picks.candidate(|| Some(left)), None);
+        picks.toggle(right);
+        assert_eq!(picks.candidate(|| Some(left)), Some(right));
     }
 
     #[test]
