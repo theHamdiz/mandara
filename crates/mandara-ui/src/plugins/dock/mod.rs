@@ -228,6 +228,9 @@ const USAGE_ROWS: usize = 24;
 struct Shared {
     /// Unpinned while running: keep the icon until it quits.
     linger: Vec<String>,
+    /// The order you dragged unpinned running apps into, by item key.
+    /// Session-only; an app leaves it when it quits.
+    running_order: Vec<String>,
     /// Apps that quit this session, oldest first.
     closed: Vec<String>,
     /// Running desktop ids / app ids last time (to notice quits).
@@ -413,6 +416,7 @@ fn track_windows(cx: &mut App) {
             s.recent = model::recent_ids(&s.closed, &usage);
             let running = |k: &str| list.iter().any(|w| crate::windows::same_app(k, &w.app_id)) || now.iter().any(|n| n.eq_ignore_ascii_case(k));
             s.linger.retain(|k| running(k));
+            s.running_order.retain(|k| running(k));
             s.launching.retain(|k, t| !running(k) && t.elapsed() < LAUNCH_TIMEOUT);
             s.generation += 1;
             refresh_all(cx);
@@ -843,10 +847,10 @@ impl DockView {
         self.generation = generation;
         self.cfg = config(cx).read(cx).get().dock_sanitized();
         let s = cx.default_global::<Shared>();
-        let (linger, recent, installs) = (s.linger.clone(), s.recent.clone(), s.installs.clone());
+        let (linger, running_order, recent, installs) = (s.linger.clone(), s.running_order.clone(), s.recent.clone(), s.installs.clone());
         let windows = self.windows.read(cx).list();
         let media = crate::cards::MediaPresence::of(cx).active;
-        let list = model::items(&model::Inputs { cfg: &self.cfg, windows, apps: &self.apps, monitor: &self.monitor, linger: &linger, recent: &recent, installing: &installs, media });
+        let list = model::items(&model::Inputs { cfg: &self.cfg, windows, apps: &self.apps, monitor: &self.monitor, linger: &linger, running_order: &running_order, recent: &recent, installing: &installs, media });
         let hub = crate::hub::hub(cx).read(cx);
         self.badges.clear();
         if self.cfg.notification_badges || self.cfg.progress_badges || self.cfg.attention_feedback() != AttentionFeedback::None {
@@ -1185,13 +1189,25 @@ impl DockView {
             _ => {
                 let pinned: Vec<(String, f32)> = self.list.iter().filter(|i| i.pinned && i.key != d.key).filter_map(|i| self.rect(&i.key).map(|r| (i.key.clone(), axis_centre(pos, r)))).collect();
                 let centres: Vec<f32> = pinned.iter().map(|(_, c)| *c).collect();
-                // Dropped among (or next to) the pinned apps?
-                let slack = self.cfg.icon_size;
-                let within = match (centres.first(), centres.last()) {
-                    (Some(a), Some(b)) => along >= a - slack && along <= b + slack,
-                    _ => true,
-                };
-                if !within && !item.pinned {
+                // An unpinned app dropped outside the pinned group moves
+                // among the running apps instead of pinning.
+                if !item.pinned && !model::drops_into_pins(&centres, along, self.cfg.icon_size) {
+                    if !item.running() {
+                        return;
+                    }
+                    let others: Vec<(&str, f32)> = self.list.iter().filter(|i| !i.pinned && !i.recent && i.kind == Kind::App && i.running() && i.key != d.key).filter_map(|i| self.rect(&i.key).map(|r| (i.key.as_str(), axis_centre(pos, r)))).collect();
+                    let centres: Vec<f32> = others.iter().map(|(_, c)| *c).collect();
+                    let keys: Vec<&str> = others.iter().map(|(k, _)| *k).collect();
+                    let order = model::running_order(&keys, &item.key, model::pin_drop_index(&centres, along));
+                    let s = shared(cx);
+                    if s.running_order != order {
+                        s.running_order = order;
+                        s.generation += 1;
+                    }
+                    // `refresh_all` skips this dock while it is being updated.
+                    self.dirty = true;
+                    cx.notify();
+                    refresh_all(cx);
                     return;
                 }
                 let to = model::pin_drop_index(&centres, along);
@@ -2472,10 +2488,13 @@ fn resolve_app(name: &str, pinned: &[String], fuzzy: bool) -> Result<String, Str
     }
     let id = mandara_config::dock::pin_id(name);
     let by_name = |n: &str| apps.iter().find(|x| x.name.eq_ignore_ascii_case(n)).map(|x| x.id.clone());
-    if let Some(p) = pinned.iter().find(|p| p.eq_ignore_ascii_case(&id) || by_name(name).is_some_and(|i| i.eq_ignore_ascii_case(p))) {
+    if let Some(p) = pinned.iter().find(|p| mandara_config::dock::pin_matches(p, &id) || by_name(name).is_some_and(|i| i.eq_ignore_ascii_case(p))) {
         return Ok(p.clone());
     }
-    if let Some(x) = apps.iter().find(|x| x.id.eq_ignore_ascii_case(&id)) {
+    // A file name whose id has only two segments keeps `.desktop` in
+    // `pin_id`; the installed catalog says which form is real.
+    let file_stem = name.trim().strip_suffix(".desktop");
+    if let Some(x) = apps.iter().find(|x| x.id.eq_ignore_ascii_case(&id)).or_else(|| apps.iter().find(|x| file_stem.is_some_and(|s| x.id.eq_ignore_ascii_case(s)))) {
         return Ok(x.id.clone());
     }
     if let Some(i) = by_name(name) {
@@ -2493,9 +2512,9 @@ fn status_json(cx: &mut App) -> serde_json::Value {
     let windows = crate::windows::init(cx);
     let apps = crate::apps::discover();
     let s = cx.default_global::<Shared>();
-    let (linger, recent, installs) = (s.linger.clone(), s.recent.clone(), s.installs.clone());
+    let (linger, running_order, recent, installs) = (s.linger.clone(), s.running_order.clone(), s.recent.clone(), s.installs.clone());
     let media = crate::cards::MediaPresence::of(cx).active;
-    let list = model::items(&model::Inputs { cfg: &cfg, windows: windows.read(cx).list(), apps: &apps, monitor: "", linger: &linger, recent: &recent, installing: &installs, media });
+    let list = model::items(&model::Inputs { cfg: &cfg, windows: windows.read(cx).list(), apps: &apps, monitor: "", linger: &linger, running_order: &running_order, recent: &recent, installing: &installs, media });
     let enabled = cx.global::<PluginRegistry>().is_enabled(ID, &snapshot.plugins);
     json!({
         "enabled": enabled,

@@ -54,8 +54,10 @@
     including on Niri. Unpinning a
     running app keeps its icon until it quits.
   - **Add app…** (Studio → Dock, or right-click the dock) searches your
-    installed apps. Drag icons to reorder, drag a running app in to keep
-    it, or drag one away from the dock to remove it with a poof.
+    installed apps. Drag icons to reorder, drag a running app in among
+    your pinned apps to keep it, or drag one away from the dock to remove
+    it with a poof. Running apps that aren't pinned can be dragged among
+    themselves too; the dock keeps that order until they quit.
   - **The launcher button** is kept like a pinned app: first by default,
     drag it anywhere among your pinned apps (or `mandara msg dock move
     launcher 2`), remove it from its right-click menu or by dragging it

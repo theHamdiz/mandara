@@ -6,6 +6,35 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Alt+Tab switches faster and back again reliably, running apps can be arranged in the dock, and apps such as Telegram can be pinned again.
+
+### Improved
+
+- **Drag running apps into your own order in the dock.** Apps that are
+  running but not pinned can now be dragged among themselves, and the
+  dock keeps that order until they quit. `mandara msg dock status` lists
+  them in the same order. Dropping one on the first running slot no
+  longer pins it by accident: the pinned group now ends at the edge of
+  the last pinned icon. Thanks to @mqrkin for the proposal (#307).
+
+### Fixed
+
+- **Alt+Tab switches faster and ping-pongs reliably.** A quick Alt+Tab
+  switches as soon as you let go, instead of waiting up to half a second,
+  unless an input method such as fcitx5 or IBus is running, where the
+  longer wait is still needed. The window you pick with Alt held is
+  focused right away rather than after the closing animation. Tapping Alt+Tab again straight
+  after a switch goes back to the window you came from, instead of
+  jumping to a third window or being ignored. A slightly nudged mouse no
+  longer takes the selection away from the keyboard. Thanks to @mqrkin
+  for the detailed report (#308).
+- **Pinning apps whose id ends in `.desktop`.** Telegram Desktop
+  (`org.telegram.desktop`) and other apps whose own id ends in `.desktop`
+  can be kept in the dock again, and "Open at login" uses the right file
+  for them. A pin that an earlier version saved cut short is recognised
+  automatically, so there is nothing to re-pin. Thanks to @mqrkin for the
+  report (#306).
+
 ## 0.49.3 — 2026-12-13
 
 GPUI Universe cards now share one height, and the page starts by showing the projects that have a picture.

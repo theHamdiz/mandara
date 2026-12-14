@@ -113,6 +113,9 @@ pub struct Inputs<'a> {
     /// Apps unpinned while running: they keep their icon until they quit,
     /// even when running apps aren't shown.
     pub linger: &'a [String],
+    /// Where you dragged unpinned running apps this session, by item key
+    /// (first = leftmost). Apps not in it follow in window-creation order.
+    pub running_order: &'a [String],
     /// Recently used desktop ids, most recent first.
     pub recent: &'a [String],
     pub installing: &'a [InstallSlot],
@@ -164,7 +167,9 @@ pub fn items(input: &Inputs) -> Vec<Item> {
             out.push(Item { pinned: true, ..Item::fixed(Kind::Launcher, LAUNCHER_PIN) });
             continue;
         }
-        let entry = input.apps.iter().find(|a| a.id.eq_ignore_ascii_case(id)).cloned();
+        // An exact desktop id, else one an older build saved cut short
+        // (`org.telegram` for `org.telegram.desktop`).
+        let entry = input.apps.iter().find(|a| a.id.eq_ignore_ascii_case(id)).or_else(|| input.apps.iter().find(|a| mandara_config::dock::pin_matches(id, &a.id))).cloned();
         let mut mine: Vec<Toplevel> = Vec::new();
         for (i, w) in windows.iter().enumerate() {
             if !used[i] && belongs(&w.app_id, id, entry.as_ref()) {
@@ -178,7 +183,8 @@ pub fn items(input: &Inputs) -> Vec<Item> {
         out.push(Item { key: id.clone(), icon_id, name, desktop: entry, windows: mine, pinned: true, recent: false, kind: Kind::App });
     }
     // Other running apps, grouped by app id in window-creation order
-    // (stable while you switch between them).
+    // (stable while you switch between them), then in the order you
+    // dragged them into.
     let mut rest: Vec<(&str, Vec<Toplevel>)> = Vec::new();
     let mut by_age: Vec<&Toplevel> = windows.iter().enumerate().filter(|(i, _)| !used[*i]).map(|(_, w)| *w).collect();
     by_age.sort_by_key(|w| w.id);
@@ -187,6 +193,11 @@ pub fn items(input: &Inputs) -> Vec<Item> {
             Some((_, list)) => list.push(w.clone()),
             None => rest.push((&w.app_id, vec![w.clone()])),
         }
+    }
+    if !input.running_order.is_empty() {
+        // Stable: apps you never moved keep their creation order, after
+        // the ones you did.
+        rest.sort_by_key(|(app_id, _)| input.running_order.iter().position(|k| k == app_id).unwrap_or(usize::MAX));
     }
     for (app_id, mut list) in rest {
         let entry = crate::windows::desktop_entry_for(app_id, input.apps).cloned();
@@ -273,6 +284,24 @@ fn push_section(out: &mut Vec<Item>, section: Vec<Item>, separator: bool, key: &
 /// along the dock: before the first pinned centre past the pointer.
 pub fn pin_drop_index(pinned_centres: &[f32], pointer: f32) -> usize {
     pinned_centres.iter().position(|c| pointer < *c).unwrap_or(pinned_centres.len())
+}
+
+/// Whether an unpinned app dropped at `pointer` joins the pinned group:
+/// from an icon's width before the first pin to halfway between the last
+/// pin and the first running app (`icon` is the icon size, logical px).
+pub fn drops_into_pins(pinned_centres: &[f32], pointer: f32, icon: f32) -> bool {
+    match (pinned_centres.first(), pinned_centres.last()) {
+        (Some(first), Some(last)) => pointer >= first - icon && pointer <= last + icon * 0.5,
+        _ => true,
+    }
+}
+
+/// The running-app order after dropping `key` before slot `to` of the
+/// others (`current` without `key` is the order on screen).
+pub fn running_order(current: &[&str], key: &str, to: usize) -> Vec<String> {
+    let mut out: Vec<String> = current.iter().filter(|k| **k != key).map(|k| (*k).to_string()).collect();
+    out.insert(to.min(out.len()), key.to_string());
+    out
 }
 
 /// Where a dragged pinned icon lands: the pinned slot whose centre is
@@ -922,7 +951,7 @@ mod tests {
     }
 
     fn inputs<'a>(cfg: &'a DockConfig, windows: &'a [Toplevel], apps: &'a [DesktopApp]) -> Inputs<'a> {
-        Inputs { cfg, windows, apps, monitor: "", linger: &[], recent: &[], installing: &[], media: false }
+        Inputs { cfg, windows, apps, monitor: "", linger: &[], running_order: &[], recent: &[], installing: &[], media: false }
     }
 
     fn keys(list: &[Item]) -> Vec<&str> {
@@ -977,6 +1006,38 @@ mod tests {
         let apps = vec![app("installed", None), app("not-installed", None)];
         let list = items(&inputs(&cfg, &windows, &apps));
         assert_eq!(keys(&list), ["not-installed", "running-without-entry", "installed"]);
+    }
+
+    #[test]
+    fn dragged_running_apps_keep_their_new_order() {
+        let cfg = DockConfig { pinned: vec!["firefox".into()], ..bare() };
+        let apps = vec![app("firefox", None)];
+        let windows = vec![win(3, "zed"), win(5, "foot"), win(7, "gimp"), win(9, "firefox")];
+        assert_eq!(keys(&items(&inputs(&cfg, &windows, &apps))), ["firefox", "zed", "foot", "gimp"], "creation order by default");
+        let order = vec!["gimp".to_string(), "zed".into()];
+        let list = items(&Inputs { running_order: &order, ..inputs(&cfg, &windows, &apps) });
+        assert_eq!(keys(&list), ["firefox", "gimp", "zed", "foot"], "moved apps first, the rest keep creation order");
+        let order = vec!["gone".to_string(), "foot".into()];
+        let list = items(&Inputs { running_order: &order, ..inputs(&cfg, &windows, &apps) });
+        assert_eq!(keys(&list), ["firefox", "foot", "zed", "gimp"], "stale keys are ignored");
+    }
+
+    #[test]
+    fn running_drop_slots_follow_the_pointer() {
+        assert_eq!(running_order(&["a", "b", "c"], "c", 0), ["c", "a", "b"]);
+        assert_eq!(running_order(&["a", "b", "c"], "a", 2), ["b", "c", "a"]);
+        assert_eq!(running_order(&["a", "b", "c"], "b", 9), ["a", "c", "b"], "past the end lands last");
+        assert_eq!(running_order(&["a", "b"], "z", 1), ["a", "z", "b"], "an app new to the list is inserted");
+    }
+
+    #[test]
+    fn the_pin_zone_ends_halfway_to_the_running_apps() {
+        let pinned = [100.0, 150.0];
+        assert!(drops_into_pins(&pinned, 120.0, 48.0));
+        assert!(drops_into_pins(&pinned, 173.0, 48.0), "just right of the last pin");
+        assert!(!drops_into_pins(&pinned, 200.0, 48.0), "the first running slot reorders, it doesn't pin");
+        assert!(!drops_into_pins(&pinned, 40.0, 48.0), "far left of every pin");
+        assert!(drops_into_pins(&[], 500.0, 48.0), "no pins: anywhere starts the pinned group");
     }
 
     #[test]

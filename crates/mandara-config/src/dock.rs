@@ -803,10 +803,30 @@ pub fn absent_table() -> DockConfig {
     }
 }
 
-/// `id` as the dock stores it: trimmed, without `.desktop`.
+/// `id` as the dock stores it: trimmed, without a `.desktop` file extension.
+///
+/// Desktop ids are either bare (`firefox`) or reverse-DNS with at least
+/// three segments (`org.gnome.Nautilus`), so a stem with exactly one dot
+/// means `.desktop` is part of the id itself: `org.telegram.desktop` is
+/// Telegram's id, and only `org.telegram.desktop.desktop` loses its suffix.
 pub fn pin_id(id: &str) -> String {
     let id = id.trim();
-    id.strip_suffix(".desktop").unwrap_or(id).to_string()
+    match id.strip_suffix(".desktop") {
+        Some(stem) if stem.matches('.').count() != 1 => stem.to_string(),
+        _ => id.to_string(),
+    }
+}
+
+/// Whether stored pin `pin` names desktop id `id`. Besides an exact match
+/// (any case) this accepts a pin an older build saved with a trailing
+/// `.desktop` that belonged to the id cut off (`org.telegram` for
+/// `org.telegram.desktop`).
+pub fn pin_matches(pin: &str, id: &str) -> bool {
+    pin.eq_ignore_ascii_case(id)
+        || (id.len() == pin.len() + ".desktop".len()
+            && id.get(..pin.len()).is_some_and(|head| head.eq_ignore_ascii_case(pin))
+            && id.get(pin.len()..).is_some_and(|tail| tail.eq_ignore_ascii_case(".desktop"))
+            && pin.matches('.').count() == 1)
 }
 
 impl DockConfig {
@@ -889,7 +909,10 @@ impl DockConfig {
     /// Index of pinned app `id` (case-insensitive, `.desktop` optional).
     pub fn pin_index(&self, id: &str) -> Option<usize> {
         let id = pin_id(id);
-        self.pinned.iter().position(|p| p.eq_ignore_ascii_case(&id))
+        self.pinned
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(&id))
+            .or_else(|| self.pinned.iter().position(|p| pin_matches(p, &id)))
     }
 
     pub fn is_pinned(&self, id: &str) -> bool {
@@ -1068,6 +1091,32 @@ mod tests {
         assert_eq!(d.pinned, ["org.demo.Alpha", "firefox"]);
         assert!(d.unpin("firefox") && !d.unpin("firefox"));
         assert!(!d.pin("  "), "blank ids are refused");
+    }
+
+    #[test]
+    fn ids_ending_in_desktop_keep_it() {
+        assert_eq!(pin_id("org.telegram.desktop"), "org.telegram.desktop", "Telegram's id itself ends in .desktop");
+        assert_eq!(pin_id("org.telegram.desktop.desktop"), "org.telegram.desktop", "its file name loses the extension once");
+        assert_eq!(pin_id(" firefox.desktop "), "firefox");
+        assert_eq!(pin_id("org.gnome.Nautilus.desktop"), "org.gnome.Nautilus");
+        assert_eq!(pin_id("org.gnome.Nautilus"), "org.gnome.Nautilus");
+        let mut d = DockConfig { pinned: Vec::new(), ..DockConfig::default() };
+        assert!(d.pin("org.telegram.desktop"));
+        assert_eq!(d.pinned, ["org.telegram.desktop"]);
+        assert!(d.is_pinned("org.telegram.desktop.desktop"));
+    }
+
+    #[test]
+    fn pins_cut_short_by_older_builds_still_match() {
+        let mut d = DockConfig { pinned: vec!["org.telegram".into(), "firefox".into()], ..DockConfig::default() };
+        assert!(d.is_pinned("org.telegram.desktop"), "the shortened pin is Telegram's");
+        assert!(!d.is_pinned("org.gnome.Nautilus.desktop.desktop"));
+        assert!(!pin_matches("firefox", "firefox.desktop"), "bare ids never needed the repair");
+        assert!(d.pin_at("org.telegram.desktop", 1));
+        assert_eq!(d.pinned, ["firefox", "org.telegram.desktop"], "moving it saves the full id");
+        assert!(d.unpin("org.telegram.desktop") && d.pinned == ["firefox"]);
+        d.pinned = vec!["org.telegram".into()];
+        assert!(d.unpin("org.telegram.desktop"), "unpinning finds the shortened pin");
     }
 
     #[test]
