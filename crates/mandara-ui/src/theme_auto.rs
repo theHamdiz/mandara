@@ -100,8 +100,9 @@ struct SystemSync {
     refresh: bool,
     /// Numbers every write request.
     generation: u64,
-    /// Writes of light (`[0]`) and dark (`[1]`) not yet echoed.
-    outstanding: [Option<Outstanding>; 2],
+    /// Writes of light (`[0]`) and dark (`[1]`) not yet echoed: a claimed
+    /// one keeps its own marker while a newer one waits in the slot.
+    outstanding: [Vec<Outstanding>; 2],
     /// The first reading while following the desktop was taken as `pushed`;
     /// the next write decides whether the shell keeps an override.
     start_reading: bool,
@@ -115,8 +116,13 @@ impl SystemSync {
     /// older write's late echo isn't) and the mode the shell takes from it.
     fn reported(&mut self, theme: &mandara_config::ThemeConfig, reported: Preference, now: Instant) -> (bool, Option<bool>) {
         if let Some(dark) = reported {
-            let echo = self.outstanding[usize::from(dark)].take();
-            if self.pushed != Some(dark) && echo.is_some_and(|o| o.expects_echo(now)) {
+            let side = &mut self.outstanding[usize::from(dark)];
+            // The oldest write still expecting an echo is the one answered.
+            let echo = side.iter().enumerate().filter(|(_, o)| o.expects_echo(now)).min_by_key(|(_, o)| o.generation).map(|(i, _)| i);
+            if let Some(i) = echo {
+                side.remove(i);
+            }
+            if self.pushed != Some(dark) && echo.is_some() {
                 return (false, None);
             }
         }
@@ -183,7 +189,12 @@ impl SystemSync {
         self.pushed = Some(target);
         self.generation += 1;
         if changed {
-            self.outstanding[usize::from(target)] = Some(Outstanding { generation: self.generation, at: now, running: false, ran: false });
+            for side in &mut self.outstanding {
+                // Claimed writes past their echo: an unclaimed one stays
+                // until it is claimed or taken out of the slot.
+                side.retain(|o| !(o.running || o.ran) || o.expects_echo(now));
+            }
+            self.outstanding[usize::from(target)].push(Outstanding { generation: self.generation, at: now, running: false, ran: false });
         }
         Some(Request { generation: self.generation, gtk_only: !changed, dark: target })
     }
@@ -191,10 +202,7 @@ impl SystemSync {
     /// Drops the echo marker of request `generation`, which was taken out
     /// of the writer's slot before the writer claimed it: it never ran.
     fn forget(&mut self, generation: u64, dark: bool) {
-        let mine = &mut self.outstanding[usize::from(dark)];
-        if mine.is_some_and(|o| o.generation == generation) {
-            *mine = None;
-        }
+        self.outstanding[usize::from(dark)].retain(|o| o.generation != generation);
     }
 
     /// Only following the desktop keeps an override to the shell: any
@@ -206,16 +214,15 @@ impl SystemSync {
 
     /// The writer's last claimed request (`Request::encode`, `0`: none),
     /// read before each portal reading: its echo is expected from now
-    /// until it finishes.
+    /// until it finishes. An older marker still kept was claimed too (a
+    /// displaced one is forgotten at once), its finish notice not yet here.
     fn claimed(&mut self, claimed: u64, now: Instant) {
         let Some(request) = Request::decode(claimed) else { return };
-        if let Some(o) = &mut self.outstanding[usize::from(request.dark)]
-            && o.generation == request.generation
-            && !o.running
-            && !o.ran
-        {
-            o.running = true;
-            o.at = now;
+        for o in self.outstanding.iter_mut().flatten() {
+            if o.generation <= request.generation && !o.running && !o.ran {
+                o.running = true;
+                o.at = now;
+            }
         }
     }
 
@@ -224,18 +231,17 @@ impl SystemSync {
     /// earlier request it replaced before running never echoes either.
     fn finished(&mut self, generation: u64, dark: bool, scheme_changed: bool, now: Instant) {
         let mine = &mut self.outstanding[usize::from(dark)];
-        if let Some(o) = mine
-            && o.generation == generation
-        {
+        if let Some(i) = mine.iter().position(|o| o.generation == generation) {
             if scheme_changed {
-                *o = Outstanding { at: now, running: false, ran: true, ..*o };
+                mine[i] = Outstanding { at: now, running: false, ran: true, ..mine[i] };
             } else {
-                *mine = None;
+                mine.remove(i);
             }
         }
-        let other = &mut self.outstanding[usize::from(!dark)];
-        if other.is_some_and(|o| o.generation < generation && !o.ran) {
-            *other = None;
+        // The writer runs requests in order: an older one that hasn't run
+        // by now was replaced in the slot.
+        for side in &mut self.outstanding {
+            side.retain(|o| o.generation >= generation || o.ran);
         }
     }
 }
@@ -589,7 +595,7 @@ mod tests {
         assert_eq!(sync.reported(&system, Some(true), now), (true, Some(true)), "the shell follows it");
         let refresh = sync.push(true, true, now);
         assert!(refresh.is_some_and(|r| r.gtk_only), "one GTK-only write");
-        assert!(sync.outstanding[1].is_none(), "no echo expected");
+        assert!(sync.outstanding[1].is_empty(), "no echo expected");
         assert_eq!(sync.reported(&system, Some(false), now), (true, None), "and the next flip is seen");
         assert_eq!(sync.pushed, Some(false));
     }
@@ -613,7 +619,7 @@ mod tests {
         assert!(sync.push(false, true, now).is_none());
         let off = mandara_config::ThemeConfig { sync_system: false, ..theme(ThemeAuto::Manual, false) };
         assert_eq!(sync.reported(&off, Some(true), now), (true, None), "observed, not dropped as an echo");
-        assert!(sync.outstanding.iter().all(Option::is_none));
+        assert!(sync.outstanding.iter().all(Vec::is_empty));
     }
 
     #[test]
@@ -671,7 +677,7 @@ mod tests {
         assert_eq!(change.mode, None, "the override stays");
         let write = sync.push(true, theme.mode.is_dark(), now);
         assert_eq!(write, Some(Request { generation: 1, gtk_only: true, dark: true }), "no color-scheme write");
-        assert!(sync.outstanding.iter().all(Option::is_none));
+        assert!(sync.outstanding.iter().all(Vec::is_empty));
         assert!(sync.push(true, false, now).is_none(), "nor on the next evaluation");
         // Choosing dark and then light again is the user's: that is written.
         assert!(sync.push(true, true, now).is_none(), "the desktop is dark already");
@@ -715,6 +721,38 @@ mod tests {
         let after = start + RUNNING_LIMIT;
         sync.claimed(dark.encode(), after);
         assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(true), after), (true, Some(true)));
+    }
+
+    #[test]
+    fn a_queued_write_never_replaces_a_claimed_one() {
+        let now = Instant::now();
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
+        // The writer claims dark 1; the user picks light 2, dark 3 and light 4.
+        let dark1 = sync.push(true, true, now).unwrap();
+        let light2 = sync.push(true, false, now).unwrap();
+        let dark3 = sync.push(true, true, now).unwrap();
+        sync.forget(light2.generation, light2.dark); // displaced unclaimed by dark 3
+        sync.push(true, false, now).unwrap();
+        sync.forget(dark3.generation, dark3.dark); // displaced unclaimed by light 4
+        // Dark 1's echo, seen before its finish notice.
+        sync.claimed(dark1.encode(), now);
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(true), now), (false, None), "dark 1's echo: light 4 stays");
+        assert_eq!(sync.pushed, Some(false));
+    }
+
+    #[test]
+    fn an_echo_ahead_of_its_finish_notice_is_still_an_echo() {
+        let start = Instant::now();
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
+        // A slow dark write; the writer then claims light before either
+        // finish notice arrives, and dark's echo comes first.
+        let dark = sync.push(true, true, start).unwrap();
+        let later = start + ECHO_WINDOW * 2;
+        let light = sync.push(true, false, later).unwrap();
+        sync.claimed(light.encode(), later);
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(true), later), (false, None));
+        sync.finished(dark.generation, true, true, later);
+        assert!(sync.outstanding[1].iter().all(|o| o.generation != dark.generation || o.ran));
     }
 
     #[test]
