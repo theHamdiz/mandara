@@ -1505,6 +1505,7 @@ Click through empty space
 Click to end and put everything back
 Click to pick · arrows nudge a pixel · scroll zooms · Esc cancels
 Click to write one.
+Click windows to select or deselect · {enter}
 Clicking a popup runs its default action
 Clicks between bar items reach the window below (no main menu on right-click there)
 Client id

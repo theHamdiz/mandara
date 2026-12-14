@@ -2628,6 +2628,7 @@
 "Clear at startup" = "Başlangıçta temizle"
 "Clear when locking" = "Kilitlerken temizle"
 "Clears today's screen time" = "Bugünkü ekran süresini temizler"
+"Click windows to select or deselect · {enter}" = "Seçmek veya seçimi kaldırmak için pencerelere tıklayın · {enter}"
 "Click" = "Tıklama"
 "Click again to delete this VPN" = "Bu VPN'i silmek için tekrar tıklayın"
 "Click opens the app" = "Tıklamak uygulamayı açar"

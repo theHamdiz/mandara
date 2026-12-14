@@ -917,6 +917,7 @@
 "Clear them" = "지우기"
 "Clear when locking" = "잠글 때 지우기"
 "Clears today's screen time" = "오늘의 화면 사용 시간을 지웁니다"
+"Click windows to select or deselect · {enter}" = "창을 클릭하여 선택하거나 선택 해제 · {enter}"
 "Click" = "클릭"
 "Click a code to copy it" = "코드를 클릭하면 복사됩니다"
 "Click a code to copy it · the clipboard clears after {n} s" = "코드를 클릭하면 복사됩니다 · {n}초 후 클립보드가 지워집니다"

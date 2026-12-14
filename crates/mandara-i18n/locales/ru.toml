@@ -2627,6 +2627,7 @@
 "Clear at startup" = "Очищать при запуске"
 "Clear when locking" = "Очищать при блокировке"
 "Clears today's screen time" = "Сбрасывает экранное время за сегодня"
+"Click windows to select or deselect · {enter}" = "Щёлкните по окну, чтобы выбрать его или снять выбор · {enter}"
 "Click" = "Щелчок"
 "Click again to delete this VPN" = "Нажмите ещё раз, чтобы удалить этот VPN"
 "Click opens the app" = "Щелчок открывает приложение"

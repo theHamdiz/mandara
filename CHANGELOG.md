@@ -19,6 +19,17 @@ Light and dark now stay in step with the rest of your desktop, in both direction
   follows. Apps with their own appearance setting keep it. Turn it off with
   **Studio → Themes → Match the desktop** (`theme.sync_system`).
 
+## 0.50.0 — 2026-12-14
+
+The snipping tool now lets you choose which windows to include before
+taking a screenshot.
+
+### Improved
+
+- **Pick multiple windows in one screenshot.** Click each window to select
+  it or click again to deselect it. Press Enter when ready. Gaps between
+  selected windows are transparent in the PNG.
+
 ## 0.49.3 — 2026-12-13
 
 GPUI Universe cards now share one height, and the page starts by showing the projects that have a picture.
