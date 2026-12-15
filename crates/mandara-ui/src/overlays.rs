@@ -455,9 +455,37 @@ fn plugin_line(id: &str) -> String {
         "session" => "session menu open".into(),
         "wallpaper" => "wallpaper picker open".into(),
         crate::plugins::wallpaper_generator::ID => "studio wallpaper".into(),
+        crate::plugins::gpui_universe::ID => "studio gpui-universe".into(),
         "quick-settings" => "sidebar open".into(),
         "keyboard-layout" | "workspaces" | "active-window" => format!("studio plugins/{id}"),
         _ => format!("panel open {id}"),
+    }
+}
+
+/// Which plugins are switched on, off or removed: everything the launcher's
+/// command and plugin index depends on in `[plugins]`.
+#[derive(Debug, Default, PartialEq)]
+struct PluginSwitches {
+    enabled: Vec<String>,
+    disabled: Vec<String>,
+    removed: Vec<String>,
+}
+
+impl PluginSwitches {
+    fn of(plugins: &mandara_config::PluginsConfig) -> Self {
+        Self {
+            enabled: plugins.enabled.clone(),
+            disabled: plugins.disabled.clone(),
+            removed: plugins.removed.clone(),
+        }
+    }
+
+    /// Compared borrowed, so a config change that leaves the switches
+    /// alone allocates nothing.
+    fn matches(&self, plugins: &mandara_config::PluginsConfig) -> bool {
+        self.enabled == plugins.enabled
+            && self.disabled == plugins.disabled
+            && self.removed == plugins.removed
     }
 }
 
@@ -2479,6 +2507,9 @@ pub struct LauncherView {
     wallpapers_key: String,
     /// Actions, plugins, commands, settings, slash commands and skills.
     index: Vec<Item>,
+    /// The plugin switches `index` was built for: switching a plugin on,
+    /// off or removing it while the launcher is open rebuilds the index.
+    plugin_switches: PluginSwitches,
     /// Provider data (windows, clipboard, wallpapers, files, usage).
     ctx: SearchCtx,
     results: Vec<Item>,
@@ -2707,7 +2738,17 @@ impl LauncherView {
                 this.ctx
                     .set_catalog(this.ctx.catalog.clone(), this.look.app_actions);
             }
-            if look_changed || agent_changed || providers_changed || wallpapers_changed {
+            let switches_changed = !this.plugin_switches.matches(&config.read(cx).get().plugins);
+            if switches_changed {
+                this.plugin_switches = PluginSwitches::of(&config.read(cx).get().plugins);
+                this.index = build_index(cx);
+            }
+            if look_changed
+                || agent_changed
+                || providers_changed
+                || wallpapers_changed
+                || switches_changed
+            {
                 this.refilter(cx);
             }
             cx.notify();
@@ -2789,6 +2830,7 @@ impl LauncherView {
             catalog_key,
             wallpapers_key: config(cx).read(cx).get().wallpaper.directory.clone(),
             index: build_index(cx),
+            plugin_switches: PluginSwitches::of(&config(cx).read(cx).get().plugins),
             ctx: search,
             clipboard_spilled_seq: 0,
             clipboard_spilled_inflight: None,
@@ -5090,6 +5132,41 @@ mod tests {
             .filter(|l| l == "plugins enable feeds" || l == "studio plugins/feeds/settings")
             .collect();
         assert!(offered.is_empty(), "{offered:?}");
+    }
+
+    #[test]
+    fn gpui_universe_opens_its_studio_page_from_the_launcher() {
+        assert_eq!(
+            plugin_line(crate::plugins::gpui_universe::ID),
+            "studio gpui-universe"
+        );
+        // Plugins with a panel keep opening it.
+        assert_eq!(plugin_line("media"), "panel open media");
+    }
+
+    #[test]
+    fn switching_a_plugin_rebuilds_the_launcher_index() {
+        let (registry, mut cfg, _) = fixture();
+        let universe = crate::plugins::gpui_universe::ID;
+        cfg.plugins.disabled.push(universe.into());
+        let switches = PluginSwitches::of(&cfg.plugins);
+        let has_universe = |index: &[Item]| {
+            index
+                .iter()
+                .any(|i| item_names(i).1.starts_with("universe search"))
+        };
+        assert!(!has_universe(&build_index_with(&registry, &cfg)));
+        // Turned on while the launcher is open: the switches no longer
+        // match, so the index is rebuilt and offers its commands again.
+        cfg.plugins.disabled.clear();
+        assert!(!switches.matches(&cfg.plugins));
+        assert!(has_universe(&build_index_with(&registry, &cfg)));
+        // Unrelated config edits leave the index alone.
+        let switches = PluginSwitches::of(&cfg.plugins);
+        cfg.launcher.look.app_actions = !cfg.launcher.look.app_actions;
+        assert!(switches.matches(&cfg.plugins));
+        cfg.plugins.removed.push(universe.into());
+        assert!(!switches.matches(&cfg.plugins));
     }
 
     #[test]

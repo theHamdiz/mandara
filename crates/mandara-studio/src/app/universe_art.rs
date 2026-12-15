@@ -195,6 +195,18 @@ impl<T: Clone> ArtCache<T> {
         }
     }
 
+    /// When `key`, which failed in `visit`, may be tried again (`None` when
+    /// it isn't waiting for a retry, or belongs to an earlier visit).
+    pub fn retry_at(&self, key: &str, visit: u64) -> Option<Instant> {
+        if visit != self.visit {
+            return None;
+        }
+        match self.slots.get(key).map(|s| &s.state) {
+            Some(State::Failed { retry_at, .. }) => *retry_at,
+            _ => None,
+        }
+    }
+
     /// Drops the pictures drawn longest ago until the decoded ones fit the
     /// budget again. Pictures on screen in the current frame stay, even
     /// past the budget: the screen never loses a picture it shows.
@@ -319,6 +331,24 @@ mod tests {
         }
         assert_eq!(cache.shown("flaky", now), Shown::Gone);
         assert!(!cache.want(job("flaky"), now), "given up after {MAX_ATTEMPTS} tries");
+    }
+
+    #[test]
+    fn a_failed_download_names_when_to_wake_for_its_retry() {
+        let now = Instant::now();
+        let mut cache: ArtCache<u32> = ArtCache::default();
+        let j = start(&mut cache, "flaky", now);
+        let visit = cache.visit;
+        cache.finish(&j.key, visit, Outcome::Unreachable, now);
+        assert_eq!(cache.retry_at("flaky", visit), Some(now + RETRY_AFTER));
+        assert_eq!(cache.shown("flaky", now + RETRY_AFTER), Shown::Pending, "asked for again at the wake");
+        // A released visit has no retry to wake for.
+        cache.clear();
+        assert_eq!(cache.retry_at("flaky", visit), None);
+        // Undecodable pictures never wake the page.
+        let j = start(&mut cache, "avif", now);
+        cache.finish(&j.key, cache.visit, Outcome::Undecodable, now);
+        assert_eq!(cache.retry_at("avif", cache.visit), None);
     }
 
     #[test]

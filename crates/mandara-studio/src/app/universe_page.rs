@@ -217,16 +217,23 @@ pub(super) fn grid_top(drawn_y: f32, area_y: f32, offset_y: f32) -> f32 {
 /// scrolled content (`None` before it was first drawn), `scrolled` how far
 /// the page is scrolled down, `viewport_h` the visible height and `row_h`
 /// one row and its gap.
+///
+/// The offset may be stale: when a filter shortened the page since the last
+/// layout, GPUI clamps it only during this frame's layout. So it is clamped
+/// here first to the furthest the grid (`grid_h` tall) can be scrolled,
+/// which keeps its last rows built instead of an empty range.
 pub(super) fn visible_rows(
     grid_top: Option<f32>,
     scrolled: f32,
     viewport_h: f32,
     row_h: f32,
+    grid_h: f32,
     rows: usize,
 ) -> std::ops::Range<usize> {
     let Some(top) = grid_top.filter(|_| row_h > 0.0 && viewport_h > 0.0) else {
         return 0..rows.min(FIRST_FRAME_ROWS);
     };
+    let scrolled = scrolled.min((top + grid_h - viewport_h).max(0.0));
     let from = ((scrolled - top) / row_h).floor().max(0.0) as usize;
     let to = ((scrolled + viewport_h - top) / row_h).ceil().max(0.0) as usize;
     let first = from.saturating_sub(OVERSCAN_ROWS).min(rows);
@@ -234,7 +241,31 @@ pub(super) fn visible_rows(
     first..last
 }
 
+/// The cards to build for a row range: `[first, last)` into the `len`
+/// projects shown, both clamped so the slice is always valid.
+pub(super) fn item_span(rows: &std::ops::Range<usize>, cols: usize, len: usize) -> (usize, usize) {
+    let last = rows.end.saturating_mul(cols).min(len);
+    let first = rows.start.saturating_mul(cols).min(last);
+    (first, last)
+}
+
 impl StudioView {
+    /// Forgets the catalog visit (the page was left, hidden, or its plugin
+    /// turned off): late catalog results are rejected by generation, and the
+    /// decoded pictures, queue and pending retries are released once the
+    /// frame ends. Downloads still running finish into nothing.
+    pub(super) fn universe_reset(&mut self, cx: &mut Context<Self>) {
+        if !self.universe.started && self.universe.projects.is_empty() {
+            return;
+        }
+        let generation = self.universe.generation.wrapping_add(1);
+        self.universe = Universe {
+            generation,
+            ..Universe::default()
+        };
+        cx.defer(release);
+    }
+
     fn universe_prime(&mut self, cx: &mut Context<Self>) {
         if self.universe.started {
             return;
@@ -305,6 +336,7 @@ impl StudioView {
             .try_global::<mandara_plugins::PluginRegistry>()
             .is_none_or(|r| r.is_enabled(mandara_ui::plugins::gpui_universe::ID, &cfg.plugins));
         if !on {
+            self.universe_reset(cx);
             return self.plugin_gate(mandara_ui::plugins::gpui_universe::ID, &GATE, p, window, cx);
         }
         self.universe_prime(cx);
@@ -507,9 +539,15 @@ impl StudioView {
             let scroll = &self.content_scroll;
             let viewport_h = f32::from(scroll.bounds().size.height);
             let scrolled = -f32::from(scroll.offset().y);
-            let range = visible_rows(self.universe.grid_top.get(), scrolled, viewport_h, row_h, rows);
-            let first = range.start * cols;
-            let last = (range.end * cols).min(shown.len());
+            let range = visible_rows(
+                self.universe.grid_top.get(),
+                scrolled,
+                viewport_h,
+                row_h,
+                grid_h,
+                rows,
+            );
+            let (first, last) = item_span(&range, cols, shown.len());
             // Only the rows on screen (and a few either side) are built:
             // every card is the same height, so the rest is empty space.
             let cards = shown[first..last]
@@ -518,6 +556,13 @@ impl StudioView {
                 .map(|(offset, project)| project_card(first + offset, project, fit.card_w, p));
             let measured = self.universe.grid_top.clone();
             let handle = self.content_scroll.clone();
+            let view = cx.entity().downgrade();
+            // The rows above were picked from the scroll offset before this
+            // frame's layout. When layout moved the grid or clamped the
+            // offset (a filter shortened the page), the rows built are not
+            // the rows on screen: build them again next frame. Notifying
+            // during prepaint is ignored, so it waits for the frame's end.
+            let picked = (range.clone(), scrolled, viewport_h);
             let measure = canvas(
                 move |bounds, window, _| {
                     let top = grid_top(
@@ -528,7 +573,19 @@ impl StudioView {
                     let moved = measured.get().is_none_or(|old| (old - top).abs() > MEASURE_EPSILON_PX);
                     if moved {
                         measured.set(Some(top));
-                        window.refresh();
+                    }
+                    let now_scrolled = -f32::from(handle.offset().y);
+                    let now_viewport = f32::from(handle.bounds().size.height);
+                    let (range, scrolled, viewport_h) = &picked;
+                    let resized = (now_viewport - viewport_h).abs() > MEASURE_EPSILON_PX;
+                    let clamped = (now_scrolled - scrolled).abs() > MEASURE_EPSILON_PX
+                        && visible_rows(Some(top), now_scrolled, now_viewport, row_h, grid_h, rows) != *range;
+                    let stale = moved || resized || clamped;
+                    if stale {
+                        let view = view.clone();
+                        window.on_next_frame(move |_, cx| {
+                            let _ = view.update(cx, |_, cx| cx.notify());
+                        });
                     }
                 },
                 |_, _, _, _| {},
@@ -863,13 +920,33 @@ fn pump(cx: &mut App) {
         let view = UNIVERSE_VIEW.with(|view| view.borrow().clone());
         cx.spawn(async move |cx| {
             let outcome = task.await;
-            cx.update(|cx| {
-                let freed = ART.with(|art| art.borrow_mut().finish(&key, visit, outcome, Instant::now()));
+            let retry_at = cx.update(|cx| {
+                let now = Instant::now();
+                let (freed, retry_at) = ART.with(|art| {
+                    let mut art = art.borrow_mut();
+                    let freed = art.finish(&key, visit, outcome, now);
+                    (freed, art.retry_at(&key, visit))
+                });
                 for image in freed {
                     cx.drop_image(image, None);
                 }
                 pump(cx);
-                if let Some(view) = view {
+                if let Some(view) = &view {
+                    let _ = view.update(cx, |_, cx| cx.notify());
+                }
+                retry_at
+            });
+            // A failed picture is skipped while it waits for its next try,
+            // so nothing on the page asks for it again: wake the page when
+            // the wait ends. A visit released meanwhile skips the wake.
+            let (Some(at), Some(view)) = (retry_at, view) else {
+                return;
+            };
+            cx.background_executor()
+                .timer(at.saturating_duration_since(Instant::now()))
+                .await;
+            cx.update(|cx| {
+                if ART.with(|art| art.borrow().visit) == visit {
                     let _ = view.update(cx, |_, cx| cx.notify());
                 }
             });
@@ -932,18 +1009,32 @@ mod tests {
 
     #[test]
     fn only_rows_near_the_viewport_are_built() {
+        let grid = |rows: usize| rows as f32 * 300.0;
         // Before the grid was measured: a screenful from the top.
-        assert_eq!(visible_rows(None, 0.0, 800.0, 300.0, 40), 0..FIRST_FRAME_ROWS);
-        assert_eq!(visible_rows(None, 0.0, 800.0, 300.0, 2), 0..2);
+        assert_eq!(visible_rows(None, 0.0, 800.0, 300.0, grid(40), 40), 0..FIRST_FRAME_ROWS);
+        assert_eq!(visible_rows(None, 0.0, 800.0, 300.0, grid(2), 2), 0..2);
         // The grid starts 400 px down the page; rows are 300 px.
-        assert_eq!(visible_rows(Some(400.0), 0.0, 800.0, 300.0, 40), 0..4);
+        assert_eq!(visible_rows(Some(400.0), 0.0, 800.0, 300.0, grid(40), 40), 0..4);
         // Scrolled to row 10: rows 10..13 are on screen, two more each side.
-        assert_eq!(visible_rows(Some(400.0), 3400.0, 800.0, 300.0, 40), 8..15);
+        assert_eq!(visible_rows(Some(400.0), 3400.0, 800.0, 300.0, grid(40), 40), 8..15);
         // Near the end the range stops at the last row.
-        assert_eq!(visible_rows(Some(400.0), 12000.0, 800.0, 300.0, 40), 36..40);
-        // Past the end (a filter shrank the list): nothing breaks.
-        let past = visible_rows(Some(400.0), 50000.0, 800.0, 300.0, 3);
-        assert!(past.start <= past.end && past.end <= 3);
+        assert_eq!(visible_rows(Some(400.0), 11000.0, 800.0, 300.0, grid(40), 40), 33..40);
+        // Past the furthest scroll (11,600 px): read as the furthest.
+        assert_eq!(visible_rows(Some(400.0), 12000.0, 800.0, 300.0, grid(40), 40), 35..40);
+    }
+
+    #[test]
+    fn a_filter_that_shortens_the_page_keeps_its_last_rows_built() {
+        // Deep in a long list, a search leaves three rows (the offset is
+        // clamped by GPUI only during this frame's layout).
+        let range = visible_rows(Some(400.0), 50000.0, 800.0, 300.0, 900.0, 3);
+        assert_eq!(range, 0..3, "the rows that will be on screen, not an empty range");
+        // Five projects in two columns: the partly filled last row is kept.
+        assert_eq!(item_span(&range, 2, 5), (0, 5));
+        // Even a range past the list never makes an invalid slice.
+        assert_eq!(item_span(&(3..3), 2, 5), (5, 5));
+        assert_eq!(item_span(&(3..4), 2, 5), (5, 5));
+        assert_eq!(item_span(&(1..3), 2, 5), (2, 5));
     }
 
     #[test]

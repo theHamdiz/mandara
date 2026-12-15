@@ -22,7 +22,8 @@ is now a plugin you can switch off.
 - **GPUI Universe is a plugin.** Studio → GPUI Universe, the launcher's
   `&` search and `universe search|open` now belong to the GPUI Universe
   plugin, on by default. Switch it off in Plugins and Mandara downloads
-  nothing from the list.
+  nothing from the list; an open launcher follows the switch at once, and
+  the plugin's launcher entry opens its Studio page.
 
 ## 0.52.0 — 2026-12-15
 
