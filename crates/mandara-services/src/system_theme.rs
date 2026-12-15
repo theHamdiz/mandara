@@ -177,6 +177,20 @@ pub struct Env {
 /// GTK 3's last minor version: there will be no 3.26.
 const GTK3_LAST_MINOR: u32 = 24;
 
+/// The newest GTK 4 minor version known when this was written: taken
+/// when the library can't be found, so a newer one's folders aren't
+/// searched but a current runtime's are.
+const GTK4_KNOWN_MINOR: u32 = 24;
+
+/// The GTK 3 and GTK 4 minor versions installed in `dirs`, or the latest
+/// known ones when a library isn't there (a non-standard prefix).
+fn gtk_minors(dirs: &[PathBuf]) -> [Option<u32>; 2] {
+    [
+        Some(installed_gtk_minor(dirs, 3).unwrap_or(GTK3_LAST_MINOR)),
+        Some(installed_gtk_minor(dirs, 4).unwrap_or(GTK4_KNOWN_MINOR)),
+    ]
+}
+
 /// Library folders searched for the installed GTK.
 const LIB_DIRS: [&str; 5] = ["/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/local/lib"];
 
@@ -213,10 +227,12 @@ impl Env {
         let data_dirs = std::env::var_os("XDG_DATA_DIRS").filter(|v| !v.is_empty());
         let data_dirs = data_dirs.as_deref().unwrap_or_else(|| std::ffi::OsStr::new("/usr/local/share:/usr/share"));
         theme_dirs.extend(std::env::split_paths(data_dirs).filter(|p| p.is_absolute()).map(|p| p.join("themes")));
-        let libs: Vec<PathBuf> = LIB_DIRS.iter().map(PathBuf::from).collect();
-        // GTK 3 ended at 3.24: where its library isn't found (Nix, say),
-        // that is the one running.
-        let gtk_minor = [installed_gtk_minor(&libs, 3).or(Some(GTK3_LAST_MINOR)), installed_gtk_minor(&libs, 4)];
+        // Nix keeps the desktop's libraries in its profiles. Not
+        // LD_LIBRARY_PATH: it is this process's, and may bundle another GTK.
+        let mut libs: Vec<PathBuf> = LIB_DIRS.iter().map(PathBuf::from).collect();
+        libs.push(PathBuf::from("/run/current-system/sw/lib"));
+        libs.push(home.join(".nix-profile/lib"));
+        let gtk_minor = gtk_minors(&libs);
         Self { config: dirs::config_dir().unwrap_or_else(|| home.join(".config")), theme_dirs, gtk_minor }
     }
 
@@ -772,6 +788,15 @@ mod tests {
         assert_eq!(installed_gtk_minor(&dirs, 3), Some(24));
         assert_eq!(installed_gtk_minor(&dirs, 4), Some(18));
         assert_eq!(installed_gtk_minor(&[dir.path().join("none")], 4), None);
+        assert_eq!(gtk_minors(&dirs), [Some(24), Some(18)]);
+        // Not found (a Nix store path, say): the latest known minors.
+        assert_eq!(gtk_minors(&[dir.path().join("none")]), [Some(GTK3_LAST_MINOR), Some(GTK4_KNOWN_MINOR)]);
+        let themes = tempfile::tempdir().unwrap();
+        let css = themes.path().join("Nixy-dark/gtk-4.16");
+        std::fs::create_dir_all(&css).unwrap();
+        std::fs::write(css.join("gtk.css"), "").unwrap();
+        let env = Env { config: themes.path().join("config"), theme_dirs: vec![themes.path().into()], gtk_minor: gtk_minors(&[dir.path().join("none")]) };
+        assert!(env.has_theme("Nixy-dark", Gtk::Four), "a gtk-4.16 variant counts without the library");
         assert_eq!(searched_minors(Some(17)).collect::<Vec<_>>(), [18, 16, 14, 12, 10, 8, 6, 4, 2, 0]);
     }
 
