@@ -385,6 +385,9 @@ struct CompositorStudio {
     included: Option<(Instant, [bool; Target::ALL.len()])>,
     /// An include check is running.
     included_loading: bool,
+    /// Moved on by every overview action: an include check started before
+    /// it is dropped (its answer may predate the action).
+    included_gen: u64,
     /// The last overview action's outcome (`true` = it worked).
     action_note: Option<(bool, SharedString)>,
     /// An overview action is running.
@@ -742,12 +745,17 @@ impl StudioView {
             return;
         }
         st.included_loading = true;
+        let generation = st.included_gen;
         let task = cx.background_executor().spawn(async { Target::ALL.map(include_installed) });
         cx.spawn(async move |this, cx| {
             let found = task.await;
             let shown = this.update(cx, |_, cx| {
                 let st = Self::comp_state(cx);
-                st.included = Some((Instant::now(), found));
+                // An action finished meanwhile: this answer may predate it,
+                // so the next render checks again.
+                if st.included_gen == generation {
+                    st.included = Some((Instant::now(), found));
+                }
                 st.included_loading = false;
                 cx.notify();
             });
@@ -760,8 +768,14 @@ impl StudioView {
     }
 
     /// Runs an overview action (`compositor sync`, `install-include`,
-    /// `reload`) in the shell, then re-reads the include state.
-    fn comp_action(&mut self, args: &'static [&'static str], done: String, cx: &mut Context<Self>) {
+    /// `reload`) in the shell, then re-reads the include state. `done`
+    /// words the outcome from the shell's answer.
+    fn comp_action(
+        &mut self,
+        args: &'static [&'static str],
+        done: impl FnOnce(&serde_json::Value) -> String + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if Self::comp_state(cx).action_busy {
             return;
         }
@@ -780,8 +794,9 @@ impl StudioView {
                 let st = Self::comp_state(cx);
                 st.action_busy = false;
                 st.included = None;
+                st.included_gen = st.included_gen.wrapping_add(1);
                 st.action_note = Some(match result {
-                    Ok(_) => (true, done.into()),
+                    Ok(answer) => (true, done(&answer).into()),
                     Err(error) => (false, error.into()),
                 });
                 cx.notify();
@@ -846,16 +861,29 @@ impl StudioView {
                 .into_any_element();
         }
 
+        // Off "Manage compositor drop-in", the editors below would save
+        // settings Mandara never writes: each shows why instead (the rows
+        // lock themselves with the same reason).
+        let lock = registry::drop_in_locked(cfg, live);
+        let locked = |title: SharedString, reason: &'static str| card(p).child(heading(title, tr(reason), p)).into_any_element();
         let specific = match tab {
             Target::Mango => {
-                let head = super::fold::FoldHead { title: t("Tag & layout studio").into(), preview: t("Pick a tag, then its layout, master share and scroller width. Tags without a rule keep MangoWM's default.").to_string(), badge: None, trailing: None, closed: true };
-                let tags = self.fold("Tag & layout studio", head, p, cx, |this, cx| this.tag_studio(cfg, p, cx));
+                let tags = match lock {
+                    Some(reason) => locked(t("Tag & layout studio").into(), reason),
+                    None => {
+                        let head = super::fold::FoldHead { title: t("Tag & layout studio").into(), preview: t("Pick a tag, then its layout, master share and scroller width. Tags without a rule keep MangoWM's default.").to_string(), badge: None, trailing: None, closed: true };
+                        self.fold("Tag & layout studio", head, p, cx, |this, cx| this.tag_studio(cfg, p, cx))
+                    }
+                };
                 let fx = self.rows(group("MangoWM"), cfg, p, cx);
                 div().row().flex_col().gap(px(SPACE_12_PX)).child(tags).child(fx).into_any_element()
             }
             Target::Niri => {
                 let rows = self.rows(group("Niri"), cfg, p, cx);
-                let cols = self.niri_studio(cfg, p, cx);
+                let cols = match lock {
+                    Some(reason) => locked(t("Columns & outputs").into(), reason),
+                    None => self.niri_studio(cfg, p, cx),
+                };
                 div().row().flex_col().gap(px(SPACE_12_PX)).child(rows).child(cols).into_any_element()
             }
             Target::Hyprland => {
@@ -867,9 +895,15 @@ impl StudioView {
             // the user's config, in a sentence or two.
             _ => card(p).child(heading(tf("How {compositor} reads Mandara's settings", &[("compositor", &target_name(tab))]), drop_in_note(tab), p)).into_any_element(),
         };
-        let rules = self.window_rules(cfg, tab, p, cx);
+        let rules = match lock {
+            Some(reason) => locked(t("Window rules").into(), reason),
+            None => self.window_rules(cfg, tab, p, cx),
+        };
         let look = {
-            let presets = self.look_presets(cfg, p, cx);
+            let presets = match lock {
+                Some(reason) => locked(t("Quick looks").into(), reason),
+                None => self.look_presets(cfg, p, cx),
+            };
             let mut list = group("Window look");
             list.extend(group("Effects"));
             let rows = self.rows(list, cfg, p, cx);
@@ -932,22 +966,37 @@ impl StudioView {
             .row()
             .flex_wrap()
             .gap(px(SPACE_8_PX))
-            .when(live_tab && matches!(state, DropInState::Missing), |el| {
+            // River's init is a script Mandara never edits: the status line
+            // gives the line to add by hand.
+            .when(live_tab && tab != Target::River && matches!(state, DropInState::Missing), |el| {
+                let file = tab.user_config().display().to_string();
                 el.child(
-                    button("comp-install-include", "plus", if tab == Target::River { t("Add the line to your init") } else { t("Add include line") }, true, p)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.comp_action(&["compositor", "install-include"], tf("Include added to {file} (backup kept)", &[("file", &tab.user_config().display())]), cx))),
+                    button("comp-install-include", "plus", t("Add include line"), true, p)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let file = file.clone();
+                            this.comp_action(&["compositor", "install-include"], move |_| tf("Include added to {file} (backup kept)", &[("file", &file)]), cx)
+                        })),
                 )
             })
             .when(live_tab && matches!(state, DropInState::Live | DropInState::Missing), |el| {
                 el.child(
                     button("comp-sync", "download", t("Write now"), false, p)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.comp_action(&["compositor", "sync"], t("Wrote the drop-in and reloaded the compositor.").into(), cx))),
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.comp_action(
+                            &["compositor", "sync"],
+                            // Not included yet: written, but nothing reloaded.
+                            |answer| if answer.get("included").and_then(serde_json::Value::as_bool) == Some(false) {
+                                t("Regenerated Mandara's drop-in.").to_string()
+                            } else {
+                                t("Wrote the drop-in and reloaded the compositor.").to_string()
+                            },
+                            cx,
+                        ))),
                 )
             })
             .when(live_tab, |el| {
                 el.child(
                     button("comp-reload", "refresh", t("Reload compositor"), false, p)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.comp_action(&["compositor", "reload"], t("Asked the compositor to reload its config.").into(), cx))),
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.comp_action(&["compositor", "reload"], |_| t("Asked the compositor to reload its config.").to_string(), cx))),
                 )
             })
             .when(busy, |el| el.child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("Working…"))));
@@ -2300,7 +2349,7 @@ pub(super) const GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
         tk("Checks your compositor config with the compositor's own checker and offers fixes, each backed up"),
         tk("Adds the one include line to your config when you ask, with a backup"),
     ],
-    wont: &[tk("Edit your own compositor files without asking; switched off, it writes nothing at all")],
+    wont: &[tk("Edit your own compositor files without asking; switched off, it stops writing its drop-in")],
 };
 
 /// What Mandara does with the edited compositor's drop-in right now.

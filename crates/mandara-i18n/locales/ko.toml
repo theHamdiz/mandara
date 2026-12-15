@@ -11328,7 +11328,6 @@
 
 # ── Compositor plugin ──────────────────────────────────────
 "Add include line" = "include 줄 추가"
-"Add the line to your init" = "init에 줄 추가"
 "Adds the one include line to your config when you ask, with a backup" = "요청할 때 설정에 include 한 줄을 백업과 함께 추가합니다"
 "Asked the compositor to reload its config." = "컴포지터에 설정을 다시 불러오도록 요청했습니다."
 "Changes are saved; {file} is written the next time Mandara runs under {compositor}." = "변경 사항을 저장했습니다. 다음에 Mandara가 {compositor}에서 실행될 때 {file}이(가) 작성됩니다."
@@ -11336,7 +11335,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "컴포지터 자체 검사기로 설정을 검사하고 수정 방법을 제안합니다(각각 백업)"
 "Drop-in off" = "드롭인 꺼짐"
 "Drop-in on" = "드롭인 켜짐"
-"Edit your own compositor files without asking; switched off, it writes nothing at all" = "묻지 않고 사용자의 컴포지터 파일 편집하기. 꺼져 있으면 아무것도 쓰지 않습니다"
+"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "묻지 않고 사용자의 컴포지터 파일 편집하기. 꺼져 있으면 드롭인을 더 이상 쓰지 않습니다"
 "How {compositor} reads Mandara's settings" = "{compositor}이(가) Mandara 설정을 읽는 방식"
 "Included" = "포함됨"
 "Keep their own settings" = "자체 설정 사용"

@@ -11228,7 +11228,6 @@
 
 # ── Compositor plugin ──────────────────────────────────────
 "Add include line" = "Ongeza mstari wa include"
-"Add the line to your init" = "Ongeza mstari kwenye init yako"
 "Adds the one include line to your config when you ask, with a backup" = "Huongeza mstari mmoja wa include kwenye usanidi wako unapoomba, pamoja na nakala"
 "Asked the compositor to reload its config." = "Komposita imeombwa kupakia upya usanidi wake."
 "Changes are saved; {file} is written the next time Mandara runs under {compositor}." = "Mabadiliko yamehifadhiwa; {file} itaandikwa mara ijayo Mandara itakapoendeshwa chini ya {compositor}."
@@ -11236,7 +11235,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "Hukagua usanidi wa komposita kwa kikaguzi chake yenyewe na kupendekeza marekebisho, kila moja na nakala"
 "Drop-in off" = "Faili-jalizi imezimwa"
 "Drop-in on" = "Faili-jalizi imewashwa"
-"Edit your own compositor files without asking; switched off, it writes nothing at all" = "Kuhariri faili zako za komposita bila kuuliza; ikizimwa, haiandiki chochote"
+"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "Kuhariri faili zako za komposita bila kuuliza; ikizimwa, huacha kuandika faili yake ya drop-in"
 "How {compositor} reads Mandara's settings" = "Jinsi {compositor} inavyosoma mipangilio ya Mandara"
 "Included" = "Imejumuishwa"
 "Keep their own settings" = "Hutunza mipangilio yao wenyewe"

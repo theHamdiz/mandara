@@ -11569,7 +11569,6 @@
 
 # ── Compositor plugin ──────────────────────────────────────
 "Add include line" = "Include satırını ekle"
-"Add the line to your init" = "Satırı init dosyanıza ekleyin"
 "Adds the one include line to your config when you ask, with a backup" = "İstediğinizde yapılandırmanıza tek include satırını ekler, yedekle"
 "Asked the compositor to reload its config." = "Birleştiriciden yapılandırmasını yeniden yüklemesi istendi."
 "Changes are saved; {file} is written the next time Mandara runs under {compositor}." = "Değişiklikler kaydedildi; {file}, Mandara bir sonraki sefer {compositor} altında çalıştığında yazılır."
@@ -11577,7 +11576,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "Birleştirici yapılandırmanızı birleştiricinin kendi denetleyicisiyle denetler ve her biri yedekli düzeltmeler sunar"
 "Drop-in off" = "Drop-in kapalı"
 "Drop-in on" = "Drop-in açık"
-"Edit your own compositor files without asking; switched off, it writes nothing at all" = "Sormadan kendi birleştirici dosyalarınızı düzenlemek; kapalıyken hiçbir şey yazmaz"
+"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "Sormadan kendi birleştirici dosyalarınızı düzenlemek; kapalıyken kendi ek dosyasını yazmayı bırakır"
 "How {compositor} reads Mandara's settings" = "{compositor}, Mandara ayarlarını nasıl okur"
 "Included" = "Dahil"
 "Keep their own settings" = "Kendi ayarlarını tutanlar"

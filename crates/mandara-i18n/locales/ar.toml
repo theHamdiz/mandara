@@ -11573,7 +11573,6 @@
 
 # ── Compositor plugin ──────────────────────────────────────
 "Add include line" = "أضف سطر التضمين"
-"Add the line to your init" = "أضف السطر إلى ملف init"
 "Adds the one include line to your config when you ask, with a backup" = "يضيف سطر التضمين الوحيد إلى إعداداتك عندما تطلب ذلك، مع نسخة احتياطية"
 "Asked the compositor to reload its config." = "طُلب من المُركِّب إعادة تحميل إعداداته."
 "Changes are saved; {file} is written the next time Mandara runs under {compositor}." = "حُفظت التغييرات؛ يُكتب {file} في المرة القادمة التي يعمل فيها Mandara تحت {compositor}."
@@ -11581,7 +11580,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "يفحص إعدادات المُركِّب بأداة الفحص الخاصة به ويقترح إصلاحات، مع نسخة احتياطية لكل منها"
 "Drop-in off" = "الملف المُضمَّن متوقف"
 "Drop-in on" = "الملف المُضمَّن مفعّل"
-"Edit your own compositor files without asking; switched off, it writes nothing at all" = "تعديل ملفات المُركِّب الخاصة بك دون سؤال؛ وعند إيقافها لا تكتب شيئًا على الإطلاق"
+"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "تعديل ملفات المُركِّب الخاصة بك دون سؤال؛ وعند إيقافها تتوقف عن كتابة ملفها المُولَّد"
 "How {compositor} reads Mandara's settings" = "كيف يقرأ {compositor} إعدادات Mandara"
 "Included" = "مُضمَّن"
 "Keep their own settings" = "تحتفظ بإعداداتها الخاصة"

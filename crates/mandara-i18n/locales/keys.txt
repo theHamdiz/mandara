@@ -459,7 +459,6 @@ Add source folders in Settings to enable Back up now.
 Add the WebAssembly target
 Add the command {name} to {dir}
 Add the launcher
-Add the line to your init
 Add the subscriptions of an OPML file (from another feed reader)
 Add the sunnah prayers
 Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.
@@ -2418,7 +2417,7 @@ Edit the desktop: move, resize, add and remove desktop widgets on the desktop it
 Edit this value in its source configuration to preserve its formatting.
 Edit user
 Edit window and screen captures
-Edit your own compositor files without asking; switched off, it writes nothing at all
+Edit your own compositor files without asking; switched off, it stops writing its drop-in
 Editable native grant returned by permissions inspect
 Editor font
 Editor text size

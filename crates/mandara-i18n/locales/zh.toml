@@ -11565,7 +11565,6 @@
 
 # ── Compositor plugin ──────────────────────────────────────
 "Add include line" = "添加包含行"
-"Add the line to your init" = "把这一行加入 init"
 "Adds the one include line to your config when you ask, with a backup" = "在你要求时向配置添加唯一一行包含行，并保留备份"
 "Asked the compositor to reload its config." = "已请求合成器重新加载配置。"
 "Changes are saved; {file} is written the next time Mandara runs under {compositor}." = "更改已保存；下次 Mandara 在 {compositor} 下运行时会写入 {file}。"
@@ -11573,7 +11572,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "用合成器自带的检查工具检查你的配置并提供修复，每项都有备份"
 "Drop-in off" = "附加配置已关闭"
 "Drop-in on" = "附加配置已开启"
-"Edit your own compositor files without asking; switched off, it writes nothing at all" = "未经询问修改你自己的合成器文件；关闭时完全不写入"
+"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "未经询问修改你自己的合成器文件；关闭时不再写入它的附加配置"
 "How {compositor} reads Mandara's settings" = "{compositor} 如何读取 Mandara 的设置"
 "Included" = "已包含"
 "Keep their own settings" = "使用各自设置"

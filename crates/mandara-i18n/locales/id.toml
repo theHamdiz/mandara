@@ -11329,7 +11329,6 @@
 
 # ── Compositor plugin ──────────────────────────────────────
 "Add include line" = "Tambahkan baris include"
-"Add the line to your init" = "Tambahkan baris ke init Anda"
 "Adds the one include line to your config when you ask, with a backup" = "Menambahkan satu baris include ke konfigurasi Anda saat Anda memintanya, dengan cadangan"
 "Asked the compositor to reload its config." = "Kompositor diminta memuat ulang konfigurasinya."
 "Changes are saved; {file} is written the next time Mandara runs under {compositor}." = "Perubahan tersimpan; {file} ditulis saat Mandara berikutnya berjalan di {compositor}."
@@ -11337,7 +11336,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "Memeriksa konfigurasi kompositor dengan pemeriksa milik kompositor itu sendiri dan menawarkan perbaikan, masing-masing dicadangkan"
 "Drop-in off" = "Drop-in mati"
 "Drop-in on" = "Drop-in hidup"
-"Edit your own compositor files without asking; switched off, it writes nothing at all" = "Menyunting file kompositor Anda sendiri tanpa bertanya; saat dimatikan, tidak menulis apa pun"
+"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "Menyunting file kompositor Anda sendiri tanpa bertanya; saat dimatikan, berhenti menulis drop-in-nya"
 "How {compositor} reads Mandara's settings" = "Cara {compositor} membaca pengaturan Mandara"
 "Included" = "Disertakan"
 "Keep their own settings" = "Menyimpan pengaturannya sendiri"

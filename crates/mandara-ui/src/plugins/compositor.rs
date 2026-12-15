@@ -75,8 +75,14 @@ fn sync_with(
     borders: Option<BorderColors>,
     preserve_outputs: bool,
     output_revision: mandara_services::outputs::Revision,
+    epoch: Option<u64>,
 ) -> Result<Value, String> {
     let _file_lock = mandara_config::compositor_theme::lock().map_err(|error| error.to_string())?;
+    // A background sync that waited for the lock while the plugin was
+    // switched off (or stopped managing the drop-in) writes nothing.
+    if epoch.is_some_and(|epoch| !sync_still_wanted(epoch)) {
+        return Ok(Value::Null);
+    }
     if include_installed(backend.target()) {
         mandara_services::outputs::reload_preserving(
             &cfg.compositor.outputs,
@@ -159,6 +165,23 @@ fn sync_with_inner(
 /// Live re-syncs started / the newest one applied (ordering guard).
 static SYNC_STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static SYNC_APPLIED: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+/// Moved on whenever the plugin is switched off or stops managing the
+/// drop-in: a background sync started before then writes nothing once it
+/// has waited its turn.
+static SYNC_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn sync_epoch() -> u64 {
+    SYNC_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn sync_still_wanted(epoch: u64) -> bool {
+    sync_epoch() == epoch
+}
+
+/// Called when the plugin is switched off or stops managing the drop-in.
+fn cancel_background_syncs() {
+    SYNC_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
 
 /// Initial sync plus re-sync whenever the palette target or compositor
 /// config changes.
@@ -172,6 +195,7 @@ pub fn init(cx: &mut App) {
     let inputs = sync_inputs(cx);
     let output_revision = mandara_services::outputs::current_revision();
     let generation = SYNC_STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let epoch = sync_epoch();
     // Off the UI thread: the sync checks the config with the compositor's
     // own checker, then the Config doctor announces new problems once.
     cx.spawn(async move |cx| {
@@ -183,12 +207,12 @@ pub fn init(cx: &mut App) {
             }
             let (backend, cfg, borders) = inputs.ok()?;
             let mut applied = SYNC_APPLIED.lock().unwrap_or_else(|e| e.into_inner());
-            if generation < *applied {
+            if generation < *applied || !sync_still_wanted(epoch) {
                 return None;
             }
             *applied = generation;
             if sync_enabled(manage, backend.kind()) {
-                initial_sync(backend.as_ref(), &cfg, borders, output_revision);
+                initial_sync(backend.as_ref(), &cfg, borders, output_revision, epoch);
             }
             Some(dstate::check_cached(backend.target()).0)
         });
@@ -205,8 +229,9 @@ fn initial_sync(
     cfg: &mandara_config::ShellConfig,
     borders: Option<BorderColors>,
     output_revision: mandara_services::outputs::Revision,
+    epoch: u64,
 ) {
-    match sync_with(backend, cfg, borders, false, output_revision) {
+    match sync_with(backend, cfg, borders, false, output_revision, Some(epoch)) {
         Ok(report) => {
             if let Some(hint) = report.get("hint").and_then(Value::as_str) {
                 tracing::warn!("compositor drop-in written but not included yet: {hint}");
@@ -331,12 +356,13 @@ fn start_sync(cx: &mut App, preserve_outputs: bool) {
     match sync_inputs(cx) {
         Ok((backend, cfg, borders)) => {
             let generation = SYNC_STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            let epoch = sync_epoch();
             cx.spawn(async move |_| {
                 mandara_services::runtime::unblock(move || {
                     // Background syncs may finish out of order: an older one
                     // never overwrites a newer drop-in.
                     let mut applied = SYNC_APPLIED.lock().unwrap_or_else(|e| e.into_inner());
-                    if generation < *applied {
+                    if generation < *applied || !sync_still_wanted(epoch) {
                         return;
                     }
                     *applied = generation;
@@ -346,6 +372,7 @@ fn start_sync(cx: &mut App, preserve_outputs: bool) {
                         borders,
                         preserve_outputs,
                         output_revision,
+                        Some(epoch),
                     ) {
                         tracing::warn!("compositor sync: {err}");
                     }
@@ -409,8 +436,13 @@ fn watch(cx: &mut App) {
             (cfg.compositor.manage, on(&cfg.plugins))
         };
         if !plugin_on || !backend(cx).is_ok_and(|b| sync_enabled(manage, b.kind())) {
-            // A sync still waiting for edits to rest is dropped with it.
+            // A sync still waiting for edits to rest is dropped with it, a
+            // background one still waiting its turn writes nothing, and the
+            // settings it carried count as unapplied, so switching back on
+            // writes them.
             pending.borrow_mut().take();
+            cancel_background_syncs();
+            *last.borrow_mut() = Default::default();
             return;
         }
         let now = snapshot(cx);
@@ -510,7 +542,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let (backend, cfg, borders) = sync_inputs(cx)?;
                 let output_revision = mandara_services::outputs::current_revision();
                 Ok(pending(move || {
-                    sync_with(backend.as_ref(), &cfg, borders, true, output_revision)
+                    sync_with(backend.as_ref(), &cfg, borders, true, output_revision, None)
                 }))
             },
         ),
@@ -567,7 +599,7 @@ pub fn register(r: &mut PluginRegistry) {
             Ok(pending(move || {
                 let added = install_include(target).map_err(|e| format!("{e:#}"))?;
                 let report = match (added, inputs) {
-                    (true, Ok((backend, cfg, borders))) => sync_with(backend.as_ref(), &cfg, borders, false, output_revision).unwrap_or(Value::Null),
+                    (true, Ok((backend, cfg, borders))) => sync_with(backend.as_ref(), &cfg, borders, false, output_revision, None).unwrap_or(Value::Null),
                     _ => Value::Null,
                 };
                 Ok(json!({ "file": target.user_config(), "added": added, "line": target.include_line(), "sync": report }))
@@ -696,6 +728,16 @@ mod tests {
         let mut off = base.clone();
         off.plugins.disabled.push(ID.into());
         assert_ne!(sync_key(&base), sync_key(&off));
+    }
+
+    #[test]
+    fn switching_off_stops_background_syncs_that_already_started() {
+        use super::{cancel_background_syncs, sync_epoch, sync_still_wanted};
+        let epoch = sync_epoch();
+        assert!(sync_still_wanted(epoch));
+        cancel_background_syncs();
+        assert!(!sync_still_wanted(epoch), "a sync queued before the switch writes nothing");
+        assert!(sync_still_wanted(sync_epoch()), "one started afterwards runs");
     }
 
     /// Off, the plugin's own work (drop-in, Config doctor) stops, but the

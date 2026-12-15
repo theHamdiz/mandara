@@ -11572,7 +11572,6 @@
 
 # ── Compositor plugin ──────────────────────────────────────
 "Add include line" = "include पंक्ति जोड़ें"
-"Add the line to your init" = "पंक्ति अपनी init में जोड़ें"
 "Adds the one include line to your config when you ask, with a backup" = "आपके कहने पर आपके कॉन्फ़िग में अकेली include पंक्ति जोड़ता है, बैकअप के साथ"
 "Asked the compositor to reload its config." = "कंपोज़िटर से उसका कॉन्फ़िग फिर से लोड करने को कहा गया।"
 "Changes are saved; {file} is written the next time Mandara runs under {compositor}." = "बदलाव सहेजे गए; {file} अगली बार लिखी जाएगी जब Mandara {compositor} के तहत चलेगा।"
@@ -11580,7 +11579,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "आपके कंपोज़िटर कॉन्फ़िग को कंपोज़िटर के अपने चेकर से जाँचता है और सुधार सुझाता है, हर एक बैकअप के साथ"
 "Drop-in off" = "ड्रॉप-इन बंद"
 "Drop-in on" = "ड्रॉप-इन चालू"
-"Edit your own compositor files without asking; switched off, it writes nothing at all" = "बिना पूछे आपकी अपनी कंपोज़िटर फ़ाइलें बदलना; बंद होने पर कुछ भी नहीं लिखता"
+"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "बिना पूछे आपकी अपनी कंपोज़िटर फ़ाइलें बदलना; बंद होने पर अपनी ड्रॉप-इन फ़ाइल लिखना बंद कर देता है"
 "How {compositor} reads Mandara's settings" = "{compositor} Mandara की सेटिंग्स कैसे पढ़ता है"
 "Included" = "शामिल"
 "Keep their own settings" = "अपनी सेटिंग्स खुद रखते हैं"

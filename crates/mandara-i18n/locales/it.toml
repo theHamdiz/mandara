@@ -11229,7 +11229,6 @@
 
 # ── Compositor plugin ──────────────────────────────────────
 "Add include line" = "Aggiungi la riga di include"
-"Add the line to your init" = "Aggiungi la riga al tuo init"
 "Adds the one include line to your config when you ask, with a backup" = "Aggiunge alla tua configurazione l’unica riga di include quando lo chiedi, con un backup"
 "Asked the compositor to reload its config." = "Il compositor è stato invitato a ricaricare la sua configurazione."
 "Changes are saved; {file} is written the next time Mandara runs under {compositor}." = "Le modifiche sono salvate; {file} viene scritto la prossima volta che Mandara gira sotto {compositor}."
@@ -11237,7 +11236,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "Controlla la configurazione del compositor con il suo stesso verificatore e propone correzioni, ognuna con backup"
 "Drop-in off" = "Drop-in spento"
 "Drop-in on" = "Drop-in acceso"
-"Edit your own compositor files without asking; switched off, it writes nothing at all" = "Modificare i tuoi file del compositor senza chiedere; spento, non scrive proprio nulla"
+"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "Modificare i tuoi file del compositor senza chiedere; spento, smette di scrivere il suo drop-in"
 "How {compositor} reads Mandara's settings" = "Come {compositor} legge le impostazioni di Mandara"
 "Included" = "Incluso"
 "Keep their own settings" = "Tengono le proprie impostazioni"
