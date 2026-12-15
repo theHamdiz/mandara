@@ -4,7 +4,8 @@
 //!
 //! - Only pictures on screen are asked for, and at most [`MAX_FETCHES`]
 //!   download at a time; a request that scrolled away before its turn is
-//!   dropped and asked for again when it comes back.
+//!   dropped and asked for again when it comes back (a dropped retry keeps
+//!   its failed tries, so scrolling never resets [`MAX_ATTEMPTS`]).
 //! - Decoded pictures stay within [`ART_BUDGET_BYTES`] by dropping the ones
 //!   drawn longest ago (never one on screen), so scrolling through the
 //!   whole catalog keeps showing pictures instead of running out.
@@ -59,7 +60,9 @@ pub(super) enum Outcome<T> {
 }
 
 enum State<T> {
-    Queued,
+    /// Waiting for its turn; `retry` is when the failed try it repeats
+    /// became due, so dropping it can put that failure back.
+    Queued { retry: Option<Instant> },
     Loading,
     Ready(T, usize),
     Failed { retry_at: Option<Instant>, attempts: u8 },
@@ -115,10 +118,10 @@ impl<T: Clone> ArtCache<T> {
     /// queued.
     pub fn want(&mut self, job: Job, now: Instant) -> bool {
         let frame = self.frame;
-        let slot = self.slots.entry(job.key.clone()).or_insert(Slot { state: State::Queued, seen: frame, attempts: 0 });
+        let slot = self.slots.entry(job.key.clone()).or_insert(Slot { state: State::Queued { retry: None }, seen: frame, attempts: 0 });
         slot.seen = frame;
         let queue = match &slot.state {
-            State::Queued => !self.queue.iter().any(|j| j.key == job.key),
+            State::Queued { .. } => !self.queue.iter().any(|j| j.key == job.key),
             State::Loading | State::Ready(..) => false,
             State::Failed { retry_at: None, .. } => false,
             State::Failed { retry_at: Some(at), attempts } => {
@@ -126,30 +129,37 @@ impl<T: Clone> ArtCache<T> {
                     false
                 } else {
                     slot.attempts = *attempts;
+                    slot.state = State::Queued { retry: Some(*at) };
                     true
                 }
             }
         };
         if queue {
-            slot.state = State::Queued;
+            if !matches!(slot.state, State::Queued { .. }) {
+                slot.state = State::Queued { retry: None };
+            }
             self.queue.push_back(job);
         }
         queue
     }
 
     /// The next download to start, if one may start now. Requests that
-    /// scrolled away while they waited are dropped.
+    /// scrolled away while they waited are dropped; a dropped retry goes
+    /// back to its failed state, so its tries so far still count.
     pub fn next_job(&mut self) -> Option<Job> {
         if self.running >= MAX_FETCHES {
             return None;
         }
         while let Some(job) = self.queue.pop_front() {
             let Some(slot) = self.slots.get_mut(&job.key) else { continue };
-            if !matches!(slot.state, State::Queued) {
-                continue;
-            }
+            let State::Queued { retry } = slot.state else { continue };
             if slot.seen.saturating_add(STALE_FRAMES) < self.frame {
-                self.slots.remove(&job.key);
+                match retry {
+                    Some(at) => slot.state = State::Failed { retry_at: Some(at), attempts: slot.attempts },
+                    None => {
+                        self.slots.remove(&job.key);
+                    }
+                }
                 continue;
             }
             slot.state = State::Loading;
@@ -331,6 +341,29 @@ mod tests {
         }
         assert_eq!(cache.shown("flaky", now), Shown::Gone);
         assert!(!cache.want(job("flaky"), now), "given up after {MAX_ATTEMPTS} tries");
+    }
+
+    #[test]
+    fn a_retry_that_scrolled_away_keeps_its_failed_tries() {
+        let mut now = Instant::now();
+        let mut cache: ArtCache<u32> = ArtCache::default();
+        for attempt in 1..MAX_ATTEMPTS {
+            let j = start(&mut cache, "flaky", now);
+            cache.finish(&j.key, 0, Outcome::Unreachable, now);
+            now += RETRY_AFTER * (1u32 << (attempt - 1));
+        }
+        // The retry is queued, then scrolls away before its turn.
+        assert!(cache.want(job("flaky"), now));
+        for _ in 0..=STALE_FRAMES {
+            cache.next_frame();
+        }
+        assert!(cache.next_job().is_none(), "the stale retry is dropped");
+        assert_eq!(cache.shown("flaky", now), Shown::Pending, "still due once back");
+        // Back on screen: this is the last try, not the first.
+        let j = start(&mut cache, "flaky", now);
+        cache.finish(&j.key, 0, Outcome::Unreachable, now);
+        assert_eq!(cache.shown("flaky", now + RETRY_AFTER * 8), Shown::Gone);
+        assert!(!cache.want(job("flaky"), now + RETRY_AFTER * 8), "given up after {MAX_ATTEMPTS} tries");
     }
 
     #[test]
