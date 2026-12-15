@@ -349,7 +349,7 @@ fn start_open_inner(url: String, cx: &mut App, tx: async_channel::Sender<Result<
 /// `universe search` and `universe open`.
 pub fn register(registry: &mut PluginRegistry) {
     registry.command(
-        "core",
+        crate::plugins::gpui_universe::ID,
         CommandSpec::new_output(
             "universe search",
             tk("Search GPUI Universe projects and return each match with the link that opens it"),
@@ -363,7 +363,7 @@ pub fn register(registry: &mut PluginRegistry) {
         .example("universe search git"),
     );
     registry.command(
-        "core",
+        crate::plugins::gpui_universe::ID,
         CommandSpec::new_output(
             "universe open",
             tk("Open a GPUI Universe project link"),

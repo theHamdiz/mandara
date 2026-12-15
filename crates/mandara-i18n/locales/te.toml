@@ -11219,3 +11219,10 @@
 "creating the configuration check file" = "ఆకృతీకరణ తనిఖీ ఫైల్ సృష్టించడం"
 "Match the desktop" = "డెస్క్‌టాప్‌తో సరిపోల్చు"
 "Apps and the desktop switch light or dark with the shell, and the other way round" = "యాప్‌లు, డెస్క్‌టాప్ షెల్‌తో పాటు లేత లేదా ముదురుకు మారతాయి, ఇటు నుంచి అటు కూడా"
+
+# ── GPUI Universe plugin ──────────────────────────────────────
+"Browse apps and libraries built with GPUI, in Studio and the launcher" = "స్టూడియో మరియు లాంచర్‌లో GPUIతో రూపొందించిన యాప్‌లు, లైబ్రరీలను బ్రౌజ్ చేయండి"
+"Shows the apps and libraries of the awesome-gpui list, with their pictures, in Studio" = "స్టూడియోలో awesome-gpui జాబితాలోని యాప్‌లు, లైబ్రరీలను వాటి చిత్రాలతో చూపిస్తుంది"
+"Adds GPUI projects to the launcher's search, under their own prefix" = "లాంచర్ శోధనకు GPUI ప్రాజెక్ట్‌లను వాటి స్వంత ఉపసర్గతో జోడిస్తుంది"
+"Downloads the list and the pictures on screen only while you browse, and keeps a small cache" = "మీరు బ్రౌజ్ చేస్తున్నప్పుడు మాత్రమే జాబితాను, తెరపై ఉన్న చిత్రాలను డౌన్‌లోడ్ చేస్తుంది, మరియు చిన్న కాష్ ఉంచుతుంది"
+"Install or run any project; its links open in your browser" = "ఏ ప్రాజెక్ట్‌నైనా ఇన్‌స్టాల్ చేయడం లేదా అమలు చేయడం; దాని లింక్‌లు మీ బ్రౌజర్‌లో తెరుచుకుంటాయి"

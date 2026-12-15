@@ -11319,3 +11319,10 @@
 "creating the configuration check file" = "ایجاد پرونده بررسی پیکربندی"
 "Match the desktop" = "هماهنگی با دسکتاپ"
 "Apps and the desktop switch light or dark with the shell, and the other way round" = "برنامه‌ها و دسکتاپ همراه با پوسته روشن یا تیره می‌شوند و برعکس"
+
+# ── GPUI Universe plugin ──────────────────────────────────────
+"Browse apps and libraries built with GPUI, in Studio and the launcher" = "برنامه‌ها و کتابخانه‌های ساخته‌شده با GPUI را در استودیو و لانچر مرور کنید"
+"Shows the apps and libraries of the awesome-gpui list, with their pictures, in Studio" = "برنامه‌ها و کتابخانه‌های فهرست awesome-gpui را با تصاویرشان در استودیو نشان می‌دهد"
+"Adds GPUI projects to the launcher's search, under their own prefix" = "پروژه‌های GPUI را با پیشوند خودشان به جست‌وجوی لانچر می‌افزاید"
+"Downloads the list and the pictures on screen only while you browse, and keeps a small cache" = "فهرست و تصاویر روی صفحه را فقط هنگام مرور دانلود می‌کند و یک حافظهٔ نهان کوچک نگه می‌دارد"
+"Install or run any project; its links open in your browser" = "نصب یا اجرای هیچ پروژه‌ای؛ پیوندهایش در مرورگر شما باز می‌شوند"

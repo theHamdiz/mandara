@@ -63,7 +63,7 @@ pub(crate) const PLUGIN_CATEGORIES: &[(&str, &[&str])] = &[
     (tk("Bar essentials"), &["workspaces", "active-window", "clock", "language", "keyboard-layout", "main-menu", "session", "quick-settings", "dock"]),
     (tk("System"), &["network", "bluetooth", "tailscale", "phone-connect", "home-assistant", "audio", "tray", "resources", "mini-stats", "processes", "notifications", "clipboard", "drives", "power", "privacy"]),
     (tk("Maintenance"), &["updates", "services", "containers", "app-installer", "app-permissions", "backups", "uptime", "crashes"]),
-    (tk("Developer tools"), &["progress", "ports", "git-repos", "ci", "local-ai"]),
+    (tk("Developer tools"), &["progress", "ports", "git-repos", "ci", "local-ai", "gpui-universe"]),
     (tk("Media & capture"), &["media", "radio", "screenshot", "color-picker", "soundscapes", "share"]),
     (tk("Look & feel"), &["wallpaper", "wallpaper-depth", "wallpaper-generator", "wallhaven", "cursors", "icon-themes", "boot-look"]),
     (tk("Desktop widgets"), &["desktop-clocks", "desktop-monitor", "desktop-decorations", "desktop-visualizers", "desktop-now-playing", "desktop-calendar", "desktop-weather", "desktop-world-clock", "desktop-countdown", "desktop-productivity", "desktop-sky", "desktop-identity", "desktop-fun", "desktop-info"]),

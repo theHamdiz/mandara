@@ -50,6 +50,7 @@ mod plugin_updates;
 mod popover;
 mod sidebar_tabs_page;
 mod time_card;
+mod universe_art;
 mod universe_page;
 mod updates_card;
 mod users_page;
@@ -467,6 +468,9 @@ impl StudioView {
                 self.universe.loading = false;
                 self.universe.generation = self.universe.generation.wrapping_add(1);
                 self.universe.projects.clear();
+                self.universe.hay.clear();
+                self.universe.categories.clear();
+                self.universe.grid_top.set(None);
                 self.universe.error = None;
                 self.universe.query.clear();
                 self.universe.search = None;
@@ -2760,15 +2764,7 @@ impl Render for StudioView {
                 self.contributors.error = None;
                 cx.defer(contributors::release);
             }
-            if self.universe.started || !self.universe.projects.is_empty() {
-                self.universe.started = false;
-                self.universe.loading = false;
-                self.universe.generation = self.universe.generation.wrapping_add(1);
-                self.universe.projects.clear();
-                self.universe.error = None;
-                self.universe.with_picture = true;
-                cx.defer(universe_page::release);
-            }
+            self.universe_reset(cx);
         }
         let fonts = mandara_ui::fonts::fonts(cx);
         // Grain behind the pages and on the cards (`[grain.studio]`, `[grain.cards]`).
@@ -2838,7 +2834,7 @@ impl Render for StudioView {
                 Section::Themes => self.themes_page(&cfg, &p, window, cx),
                 Section::Templates => self.app_templates(&cfg, &p, window, cx),
                 Section::Plugins => self.store_page(&cfg, &p, window, cx),
-                Section::GpuiUniverse => self.universe_page(&p, cx),
+                Section::GpuiUniverse => self.universe_page(&cfg, &p, window, cx),
                 Section::About => self.about(&cfg, &p, window, cx),
                 Section::Performance => {
                     let base = self.performance(&p, window, cx);

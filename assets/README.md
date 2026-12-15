@@ -29,7 +29,7 @@ clean. Pass `--check` in CI when a browser is available to catch stale exports.
 
 ## Plugins
 
-The 88 artwork entries below cover 87 of Mandara’s 88 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
+The 89 artwork entries below cover 88 of Mandara’s 89 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
 
 | Preview | Files | Notes |
 | --- | --- | --- |
@@ -103,6 +103,7 @@ The 88 artwork entries below cover 87 of Mandara’s 88 built-in plugins and the
 | <img src="plugins/tailscale/icon.png" width="40" alt="Tailscale icon"> <img src="plugins/tailscale/cover.png" width="128" alt="Tailscale cover"> | **Tailscale** · [SVG](plugins/tailscale/icon.svg) · [256 PNG](plugins/tailscale/icon.png) · [Cover](plugins/tailscale/cover.png) | Corniche · illustration |
 | <img src="plugins/uptime/icon.png" width="40" alt="Uptime monitor icon"> <img src="plugins/uptime/cover.png" width="128" alt="Uptime monitor cover"> | **Uptime monitor** · [SVG](plugins/uptime/icon.svg) · [256 PNG](plugins/uptime/icon.png) · [Cover](plugins/uptime/cover.png) | Corniche · illustration |
 | <img src="plugins/local-ai/icon.png" width="40" alt="Local AI icon"> <img src="plugins/local-ai/cover.png" width="128" alt="Local AI cover"> | **Local AI** · [SVG](plugins/local-ai/icon.svg) · [256 PNG](plugins/local-ai/icon.png) · [Cover](plugins/local-ai/cover.png) | Twilight · illustration |
+| <img src="plugins/gpui-universe/icon.png" width="40" alt="GPUI Universe icon"> <img src="plugins/gpui-universe/cover.png" width="128" alt="GPUI Universe cover"> | **GPUI Universe** · [SVG](plugins/gpui-universe/icon.svg) · [256 PNG](plugins/gpui-universe/icon.png) · [Cover](plugins/gpui-universe/cover.png) | Twilight · illustration |
 | <img src="plugins/share/icon.png" width="40" alt="Share to phone icon"> <img src="plugins/share/cover.png" width="128" alt="Share to phone cover"> | **Share to phone** · [SVG](plugins/share/icon.svg) · [256 PNG](plugins/share/icon.png) · [Cover](plugins/share/cover.png) | Twilight · illustration |
 | <img src="plugins/keybinds/icon.png" width="40" alt="Shortcuts cheatsheet icon"> <img src="plugins/keybinds/cover.png" width="128" alt="Shortcuts cheatsheet cover"> | **Shortcuts cheatsheet** · [SVG](plugins/keybinds/icon.svg) · [256 PNG](plugins/keybinds/icon.png) · [Cover](plugins/keybinds/cover.png) | Corniche · illustration |
 | <img src="plugins/progress/icon.png" width="40" alt="Task progress icon"> <img src="plugins/progress/cover.png" width="128" alt="Task progress cover"> | **Task progress** · [SVG](plugins/progress/icon.svg) · [256 PNG](plugins/progress/icon.png) · [Cover](plugins/progress/cover.png) | Obsidian · illustration |
@@ -216,7 +217,7 @@ The whole pipeline is Rust (`xtask/src/art.rs`): SVGs render with [resvg](https:
 
 `cargo xtask art` turns every built-in plugin's art into the compact set the shell and Studio embed, in [`crates/mandara-ui/assets/plugin-art/<id>/`](../crates/mandara-ui/assets/plugin-art): `icon.webp` (128 px, rendered from the SVG), `icon@2x.webp` (256 px) and `cover.jpg` (960×540, JPEG quality 82; lossless `cover.webp` when the cover has transparency), plus the generated `index.rs` table. The generated files are committed — they are build inputs. Example plugins in `plugins/examples/` ship their own `icon.png` / `cover.png` inside their package instead.
 
-The embedded-art ceiling is **8,750,000 bytes (8.35 MiB)**, rounded to 50,000 bytes. Icons are embedded as pixel-exact lossless WebP and covers as 960×540 JPEG. The 87 artwork sets use **8,678,056 bytes (8.28 MiB)**, leaving **71,944 bytes (70 KiB)** of headroom. New artwork must fit this budget or raise it explicitly.
+The embedded-art ceiling is **8,850,000 bytes (8.44 MiB)**, rounded to 50,000 bytes. Icons are embedded as pixel-exact lossless WebP and covers as 960×540 JPEG. The 88 artwork sets use **8,768,193 bytes (8.36 MiB)**, leaving **81,807 bytes (80 KiB)** of headroom. New artwork must fit this budget or raise it explicitly.
 
 ```sh
 cargo xtask art --compose            # render source icons and compose covers (--only ID)

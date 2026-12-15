@@ -915,6 +915,8 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
         Some(mandara_config::upgrade::CURSORS_ID)
     } else if path == "/sounds/desktop_sync" {
         Some(mandara_config::upgrade::SOUND_THEMES_ID)
+    } else if path.starts_with("/launcher/providers/universe/") {
+        Some(mandara_ui::plugins::gpui_universe::ID)
     } else {
         None
     }

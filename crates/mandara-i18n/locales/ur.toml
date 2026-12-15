@@ -11319,3 +11319,10 @@
 "creating the configuration check file" = "ترتیب کی جانچ کی فائل بنانا"
 "Match the desktop" = "ڈیسک ٹاپ سے ہم آہنگ"
 "Apps and the desktop switch light or dark with the shell, and the other way round" = "ایپس اور ڈیسک ٹاپ شیل کے ساتھ روشن یا تاریک ہوتے ہیں، اور اس کے برعکس بھی"
+
+# ── GPUI Universe plugin ──────────────────────────────────────
+"Browse apps and libraries built with GPUI, in Studio and the launcher" = "اسٹوڈیو اور لانچر میں GPUI سے بنی ایپس اور لائبریریاں براؤز کریں"
+"Shows the apps and libraries of the awesome-gpui list, with their pictures, in Studio" = "اسٹوڈیو میں awesome-gpui فہرست کی ایپس اور لائبریریاں ان کی تصاویر کے ساتھ دکھاتا ہے"
+"Adds GPUI projects to the launcher's search, under their own prefix" = "لانچر کی تلاش میں GPUI پروجیکٹس کو ان کے اپنے سابقے کے ساتھ شامل کرتا ہے"
+"Downloads the list and the pictures on screen only while you browse, and keeps a small cache" = "صرف براؤز کرتے وقت فہرست اور اسکرین پر موجود تصاویر ڈاؤن لوڈ کرتا ہے، اور ایک چھوٹا کیش رکھتا ہے"
+"Install or run any project; its links open in your browser" = "کسی پروجیکٹ کو انسٹال یا چلانا؛ اس کے لنکس آپ کے براؤزر میں کھلتے ہیں"

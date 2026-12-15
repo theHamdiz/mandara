@@ -24,8 +24,10 @@ const MAX_PROJECTS: usize = 2_000;
 const MAX_ZIP_BYTES: u64 = 32 * 1024 * 1024;
 /// One project file ceiling.
 const MAX_PROJECT_BYTES: u64 = 64 * 1024;
-/// One remote picture ceiling.
-const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
+/// One remote picture ceiling. Some projects' screenshots are full-size
+/// PNGs a little over 4 MiB; decoding stays bounded by the picture's
+/// pixel count (`plugin_art::bytes_thumb`), not by this.
+const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 /// Redirects an image download may follow, each checked as https.
 const MAX_IMAGE_REDIRECTS: usize = 5;
 /// JSON response ceiling.

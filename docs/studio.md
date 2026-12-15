@@ -806,10 +806,20 @@ line, and a longer description ends in an ellipsis after three lines. A
 card opens the project's repository, its website when it has one, or a new
 issue. Those buttons stay at the bottom of the card, each on its own row,
 so a card with two buttons and a card with three both fit, and a long
-label shortens instead of spilling out. The list and its pictures load in the background, and pictures
-are decoded only for cards that are on screen. The launcher finds the same
-projects (type `&` first to search only them), and each result shows the
-link it opens.
+label shortens instead of spilling out. The list and its pictures load in the background: only the
+rows of cards on screen are built, pictures download a few at a time for
+the cards you can see, and the ones you scrolled past longest ago make
+room for new ones, so every card shows its picture however far you
+scroll. A screenshot that can't be loaded falls back to the project's
+icon, and a download that fails is tried again later. The launcher finds
+the same projects (type `&` first to search only them), and each result
+shows the link it opens.
+
+The page belongs to the **GPUI Universe** plugin (`gpui-universe`), which
+is on by default. Switched off or removed (Plugins, or `mandara msg
+plugins disable gpui-universe`), Mandara downloads nothing from the list,
+the launcher leaves Universe out, `universe search|open` answer that the
+plugin is off, and this page offers to turn it back on.
 
 ### What's new (About)
 

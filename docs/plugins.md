@@ -29,7 +29,7 @@ running can finish; disabling the plugin prevents a follow-up refresh.
 </tr>
 </table>
 
-The 88 first-party plugins (52 of them ship switched off, marked *opt-in*):
+The 89 first-party plugins (52 of them ship switched off, marked *opt-in*):
 
 | Plugin | What it does |
 |---|---|
@@ -103,6 +103,7 @@ The 88 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Tailscale** | Your tailnet: this device, peers, direct or relayed paths, exit nodes, connect and disconnect *(opt-in)* |
 | **Uptime monitor** | Watches your sites and services (HTTP or TCP) and tells you when one goes down *(opt-in)* |
 | **Local AI** | Streaming chat with local servers and AnythingLLM workspaces, plus Ollama memory and model controls ([setup](local-ai.md)) *(opt-in)* |
+| **GPUI Universe** | Apps and libraries built with GPUI, from the awesome-gpui list: Studio's GPUI Universe page, the launcher's Universe search and `universe search\|open`. Switched off, Mandara downloads nothing from the list |
 | **Listening ports** | Which apps listen on which ports, who can reach them, open in the browser or end them *(opt-in)* |
 | **Git repositories** | Your local repositories: branch, uncommitted changes and unpushed commits, with a terminal a click away *(opt-in)* |
 | **CI status** | GitHub Actions runs of your repositories, with a notification when a run finishes *(opt-in)* |
