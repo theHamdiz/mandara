@@ -123,6 +123,22 @@ struct SystemSync {
     newest_changed: u64,
     /// When the writer finished it.
     newest_changed_at: Option<Instant>,
+    /// A live reading matching a write whose outcome isn't known yet: it
+    /// is that write's echo only if the write changed the color-scheme.
+    held_echo: Option<HeldEcho>,
+    /// The shell's mode when the first write was asked for before the
+    /// desktop was read.
+    unread_mode: Option<bool>,
+    /// The mode changed before the desktop was read: the user chose it,
+    /// and the start-up reading doesn't replace it.
+    chose_unread: bool,
+}
+
+/// A reading waiting on request `generation`'s outcome.
+#[derive(Clone, Copy, Debug)]
+struct HeldEcho {
+    generation: u64,
+    reading: Preference,
 }
 
 /// Where a portal reading comes from.
@@ -156,6 +172,8 @@ enum Release {
     Now(Preference, Instant),
     /// Read it then, unless a newer reading replaced it.
     At(Instant),
+    /// A held live reading turned out to be no echo: read it now.
+    Live(Preference),
 }
 
 impl SystemSync {
@@ -177,8 +195,10 @@ impl SystemSync {
         captured: Option<Instant>,
         now: Instant,
     ) -> (bool, Option<bool>) {
-        // A live reading is newer than a deferred start-up one.
+        // A live reading is newer than a deferred start-up one, and than
+        // one held for a write's outcome.
         self.deferred = None;
+        self.held_echo = None;
         // Not matching the desktop, every reading is an observation, an
         // older write's echo included: the desktop holds it.
         if theme.sync_system
@@ -193,10 +213,18 @@ impl SystemSync {
             // The oldest write still expecting an echo is the one answered.
             let echo = side.iter().enumerate().filter(|(_, o)| o.expects_echo(now)).min_by_key(|(_, o)| o.generation).map(|(i, _)| i);
             if let Some(i) = echo {
-                side.remove(i);
-            }
-            if self.pushed != Some(dark) && echo.is_some() {
-                return (false, None);
+                let marker = side[i];
+                if self.pushed == Some(dark) {
+                    side.remove(i);
+                } else if marker.ran {
+                    side.remove(i);
+                    return (false, None);
+                } else {
+                    // Not written yet, or not yet known to have changed the
+                    // color-scheme: the desktop may have changed on its own.
+                    self.held_echo = Some(HeldEcho { generation: marker.generation, reading: reported });
+                    return (false, None);
+                }
             }
         }
         let first = source != Source::Live && self.seen.is_none();
@@ -210,7 +238,7 @@ impl SystemSync {
         // A start-up reading is taken only by a manual mode, and only while
         // the shell hasn't written its own yet (a late portal). Following
         // the desktop takes every new reading.
-        let manual_start = first && theme.auto == ThemeAuto::Manual && self.pushed.is_none();
+        let manual_start = first && theme.auto == ThemeAuto::Manual && self.pushed.is_none() && !self.chose_unread;
         // Following the desktop, the first reading is decision.rs's: it keeps
         // a saved manual override across restarts.
         let ignore = repeat || (first && !manual_start);
@@ -240,6 +268,11 @@ impl SystemSync {
             return None;
         }
         if !self.ready {
+            match self.unread_mode {
+                None => self.unread_mode = Some(dark),
+                Some(first) if first != dark => self.chose_unread = true,
+                Some(_) => {}
+            }
             return None;
         }
         if std::mem::take(&mut self.start_reading) && self.pushed.is_some_and(|desktop| desktop != dark) {
@@ -277,8 +310,10 @@ impl SystemSync {
 
     /// Drops the echo marker of request `generation`, which was taken out
     /// of the writer's slot before the writer claimed it: it never ran.
-    fn forget(&mut self, generation: u64, dark: bool) {
+    /// A reading held for it is no echo: it comes back to be read.
+    fn forget(&mut self, generation: u64, dark: bool) -> Option<Release> {
         self.outstanding[usize::from(dark)].retain(|o| o.generation != generation);
+        self.held_echo.take_if(|h| h.generation == generation).map(|h| Release::Live(h.reading))
     }
 
     /// Only following the desktop keeps an override to the shell: any
@@ -380,9 +415,14 @@ impl SystemSync {
             // A newer choice written after the reading was taken replaces it.
             self.deferred.take_if(|d| generation > d.after && d.captured <= now);
         }
+        // A reading held for this request was its echo only if it
+        // changed the color-scheme (and an older one replaced in the slot
+        // never ran): either way its outcome is known now.
+        let held = self.held_echo.take_if(|h| h.generation <= generation);
+        let echoed = held.is_some_and(|h| h.generation == generation && scheme_changed);
         let mine = &mut self.outstanding[usize::from(dark)];
         if let Some(i) = mine.iter().position(|o| o.generation == generation) {
-            if scheme_changed {
+            if scheme_changed && !echoed {
                 mine[i] = Outstanding { at: now, running: false, ran: true, ..mine[i] };
             } else {
                 mine.remove(i);
@@ -392,6 +432,9 @@ impl SystemSync {
         // by now was replaced in the slot.
         for side in &mut self.outstanding {
             side.retain(|o| o.generation >= generation || o.ran);
+        }
+        if let Some(held) = held.filter(|_| !echoed) {
+            return Some(Release::Live(held.reading));
         }
         self.settle(now)
     }
@@ -474,10 +517,11 @@ fn push(state: &Rc<RefCell<AutoState>>, sync: bool, dark: bool) -> Option<Releas
         None if !sync => Some(0),
         None => None,
     };
+    let mut held = None;
     if let Some(request) = request
         && let Some(displaced) = Request::decode(st.wanted.swap(request, Ordering::AcqRel))
     {
-        st.sync.forget(displaced.generation, displaced.dark);
+        held = st.sync.forget(displaced.generation, displaced.dark);
     }
     if request.is_some_and(|r| r != 0) {
         // Full: the writer is already woken and reads the latest mode.
@@ -485,7 +529,7 @@ fn push(state: &Rc<RefCell<AutoState>>, sync: bool, dark: bool) -> Option<Releas
             tracing::error!("desktop theme writer stopped");
         }
     }
-    st.sync.settle(Instant::now())
+    held.or_else(|| st.sync.settle(Instant::now()))
 }
 
 /// The portal reported the desktop's preference.
@@ -534,6 +578,7 @@ fn released(state: &Rc<RefCell<AutoState>>, release: Option<Release>, cx: &mut A
     match release {
         Some(Release::Now(reading, captured)) => system_changed(state, reading, Source::Replayed, captured, cx),
         Some(Release::At(until)) => release_at(state, until, cx),
+        Some(Release::Live(reading)) => system_changed(state, reading, Source::Live, Instant::now(), cx),
         None => {}
     }
 }
@@ -718,6 +763,46 @@ mod tests {
     }
 
     #[test]
+    fn a_desktop_change_matching_an_unwritten_request_is_followed() {
+        let now = Instant::now();
+        let system = theme(ThemeAuto::System, false);
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
+        // The shell asks for dark, then light; the writer has claimed dark
+        // but not read the key when the desktop turns dark on its own.
+        let dark = sync.push(true, true, now).unwrap();
+        sync.claimed(dark.encode(), now);
+        assert!(sync.push(true, false, now).is_some());
+        assert_eq!(sync.reported(&system, Some(true), now), (false, None), "held");
+        // The writer found dark already set: no color-scheme change, so the
+        // reading was the desktop's own.
+        assert_eq!(sync.finished(dark.generation, true, false, now), Some(Release::Live(Some(true))));
+        assert_eq!(sync.reported(&system, Some(true), now), (true, Some(true)), "followed");
+        // Displaced from the slot before it ran: the held reading is read.
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
+        let dark = sync.push(true, true, now).unwrap();
+        assert!(sync.push(true, false, now).is_some());
+        assert_eq!(sync.reported(&system, Some(true), now), (false, None));
+        assert_eq!(sync.forget(dark.generation, true), Some(Release::Live(Some(true))));
+    }
+
+    #[test]
+    fn a_manual_choice_before_the_first_reading_wins() {
+        let now = Instant::now();
+        let mut sync = SystemSync::default();
+        // Not read yet: the start-up mode is light, then the user picks dark.
+        assert!(sync.push(true, false, now).is_none());
+        assert!(sync.push(true, true, now).is_none());
+        let manual = theme(ThemeAuto::Manual, true);
+        assert_eq!(sync.reported(&manual, Some(false), now), (true, None), "the choice is kept");
+        let request = sync.push(true, true, now).unwrap();
+        assert!(request.dark && !request.gtk_only, "and written to the desktop");
+        // Without a choice the start-up reading is still taken.
+        let mut sync = SystemSync::default();
+        assert!(sync.push(true, false, now).is_none());
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(true), now), (true, Some(true)));
+    }
+
+    #[test]
     fn repeats_and_superseded_echoes_are_not_changes() {
         let now = Instant::now();
         let light = theme(ThemeAuto::Manual, false);
@@ -728,9 +813,11 @@ mod tests {
         assert_eq!(sync.reported(&light, Some(true), now), (true, None));
         // Toggle dark then light quickly: the dark write's echo is ignored.
         let mut sync = SystemSync { ready: true, seen: Some(Some(false)), ..SystemSync::default() };
-        assert!(sync.push(true, true, now).is_some());
+        let dark = sync.push(true, true, now).unwrap();
+        sync.claimed(dark.encode(), now);
         assert!(sync.push(true, false, now).is_some());
-        assert_eq!(sync.reported(&light, Some(true), now), (false, None));
+        assert_eq!(sync.reported(&light, Some(true), now), (false, None), "held until the dark write's outcome is known");
+        assert_eq!(sync.finished(dark.generation, true, true, now), None, "it changed the color-scheme: its echo");
         assert_eq!(sync.reported(&light, Some(false), now), (true, None));
         // The echo was used up: a real change to dark afterwards is followed.
         assert_eq!(sync.reported(&light, Some(true), now), (true, Some(true)));

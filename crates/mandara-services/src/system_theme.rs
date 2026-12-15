@@ -62,7 +62,7 @@ pub struct GsettingsCommand;
 
 impl Gsettings for GsettingsCommand {
     fn get(&self, key: &str) -> Result<Option<String>, String> {
-        match run("gsettings", &["get", SCHEMA, key], GSETTINGS_TIMEOUT) {
+        match run("gsettings", &["get", SCHEMA, key], true, GSETTINGS_TIMEOUT) {
             // Not installed, or no such schema or key.
             Run::Missing => Ok(None),
             Run::Done(out) => Ok(out.status.success().then(|| unquote(String::from_utf8_lossy(&out.stdout).trim()))),
@@ -72,7 +72,9 @@ impl Gsettings for GsettingsCommand {
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        match run("gsettings", &["set", SCHEMA, key, value], GSETTINGS_TIMEOUT) {
+        // Its output isn't read: the exit status decides, and the read-back
+        // in `set_confirmed` whether the value was saved.
+        match run("gsettings", &["set", SCHEMA, key, value], false, GSETTINGS_TIMEOUT) {
             Run::Done(out) if out.status.success() => Ok(()),
             Run::TimedOut => Err(format!("gsettings set {SCHEMA} {key} {value} timed out")),
             Run::Missing | Run::Unreadable | Run::Done(_) => Err(format!("gsettings set {SCHEMA} {key} {value} failed")),
@@ -91,10 +93,12 @@ enum Run {
     Unreadable,
 }
 
-/// Runs `program` with `args` for at most `timeout`, its output included:
-/// a process it started may hold the output open after it exits.
-fn run(program: &str, args: &[&str], timeout: Duration) -> Run {
-    let child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+/// Runs `program` with `args` for at most `timeout`, its output included
+/// when `capture` (a process it started may hold the output open after it
+/// exits); without, the exit status alone ends it.
+fn run(program: &str, args: &[&str], capture: bool, timeout: Duration) -> Run {
+    let stdout = if capture { Stdio::piped() } else { Stdio::null() };
+    let child = Command::new(program).args(args).stdin(Stdio::null()).stdout(stdout).stderr(Stdio::null()).spawn();
     let Ok(mut child) = child else { return Run::Missing };
     let deadline = Instant::now() + timeout;
     // A short-lived reader: it ends when the output closes, and is left
@@ -113,7 +117,11 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Run {
             Ok(None) | Err(_) => break None,
         }
     };
-    let stdout = status.and_then(|_| output.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok());
+    let stdout = match status {
+        Some(_) if !capture => Some(Ok(Vec::new())),
+        Some(_) => output.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok(),
+        None => None,
+    };
     match (status, stdout) {
         (Some(status), Some(Ok(stdout))) => Run::Done(Output { status, stdout, stderr: Vec::new() }),
         (Some(_), Some(Err(_))) => Run::Unreadable,
@@ -179,7 +187,8 @@ impl Env {
             Gtk::Three => (&BUILTIN_THEMES, "gtk-3.0"),
             Gtk::Four => (&BUILTIN_GTK4_THEMES, "gtk-4.0"),
         };
-        builtin.contains(&name) || self.theme_dirs.iter().any(|dir| dir.join(name).join(folder).is_dir())
+        // GTK loads a theme folder's `gtk.css`: a folder without one is no theme.
+        builtin.contains(&name) || self.theme_dirs.iter().any(|dir| dir.join(name).join(folder).join("gtk.css").is_file())
     }
 }
 
@@ -481,7 +490,9 @@ mod tests {
     fn env(root: &Path, themes: &[&str]) -> Env {
         let dir = root.join("themes");
         for theme in themes {
-            std::fs::create_dir_all(dir.join(theme).join("gtk-3.0")).unwrap();
+            let gtk3 = dir.join(theme).join("gtk-3.0");
+            std::fs::create_dir_all(&gtk3).unwrap();
+            std::fs::write(gtk3.join("gtk.css"), "").unwrap();
         }
         Env { config: root.join("config"), theme_dirs: vec![dir] }
     }
@@ -641,7 +652,8 @@ mod tests {
     fn gtk_4_settings_only_get_a_theme_gtk_4_loads() {
         let dir = tempfile::tempdir().unwrap();
         let env = env(dir.path(), &["Foo", "Foo-Dark"]); // GTK 3 CSS only
-        std::fs::create_dir_all(dir.path().join("themes/Foo-Dark/gtk-4.0")).unwrap();
+        // A GTK 4 folder without a stylesheet isn't a GTK 4 theme.
+        std::fs::create_dir_all(dir.path().join("themes/Foo/gtk-4.0")).unwrap();
         for name in ["gtk-3.0", "gtk-4.0"] {
             let path = env.config.join(name).join("settings.ini");
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -652,24 +664,47 @@ mod tests {
         assert_eq!(read("gtk-3.0"), "[Settings]\ngtk-theme-name=Foo\n");
         assert_eq!(read("gtk-4.0"), "[Settings]\ngtk-theme-name=Foo-Dark\n", "Foo has no GTK 4 CSS");
         assert!(env.has_theme("Default-dark", Gtk::Four) && !env.has_theme("Default-dark", Gtk::Three));
+        std::fs::write(dir.path().join("themes/Foo/gtk-4.0/gtk.css"), "").unwrap();
+        assert!(env.has_theme("Foo", Gtk::Four), "with its stylesheet it is");
+    }
+
+    #[test]
+    fn an_empty_theme_folder_is_no_theme() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path(), &["Bar-dark"]);
+        std::fs::create_dir_all(dir.path().join("themes/Bar/gtk-3.0")).unwrap();
+        assert!(!env.has_gtk3_theme("Bar"));
+        assert!(env.has_gtk3_theme("Bar-dark"));
+        assert!(env.has_gtk3_theme("Adwaita"), "built in");
+        assert_eq!(gtk_variant("Bar-dark", false, |n| env.has_gtk3_theme(n)), None);
     }
 
     #[test]
     fn output_held_open_by_a_leftover_process_still_times_out() {
         let start = Instant::now();
-        let run = run("sh", &["-c", "sleep 3 & echo started"], Duration::from_millis(200));
+        let run = run("sh", &["-c", "sleep 3 & echo started"], true, Duration::from_millis(200));
         assert!(matches!(run, Run::TimedOut));
         assert!(start.elapsed() < Duration::from_secs(2));
-        assert!(matches!(super::run("echo", &["prefer-dark"], Duration::from_secs(5)), Run::Done(out) if out.stdout == b"prefer-dark\n"));
+        assert!(matches!(super::run("echo", &["prefer-dark"], true, Duration::from_secs(5)), Run::Done(out) if out.stdout == b"prefer-dark\n"));
+    }
+
+    #[test]
+    fn a_set_is_decided_by_its_exit_status() {
+        // A leftover process can't hold a set's output open: it has none.
+        let start = Instant::now();
+        let run = run("sh", &["-c", "sleep 3 & exit 0"], false, Duration::from_millis(500));
+        assert!(matches!(run, Run::Done(out) if out.status.success()));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(matches!(super::run("false", &[], false, Duration::from_secs(5)), Run::Done(out) if !out.status.success()));
     }
 
     #[test]
     fn a_command_past_its_deadline_is_stopped_and_reaped() {
         let start = Instant::now();
-        assert!(matches!(run("sleep", &["30"], Duration::from_millis(50)), Run::TimedOut));
+        assert!(matches!(run("sleep", &["30"], false, Duration::from_millis(50)), Run::TimedOut));
         assert!(start.elapsed() < Duration::from_secs(5), "it didn't wait for the command");
-        assert!(matches!(run("true", &[], Duration::from_secs(5)), Run::Done(out) if out.status.success()));
-        assert!(matches!(run("/nonexistent/gsettings", &[], Duration::from_secs(5)), Run::Missing));
+        assert!(matches!(run("true", &[], true, Duration::from_secs(5)), Run::Done(out) if out.status.success()));
+        assert!(matches!(run("/nonexistent/gsettings", &[], true, Duration::from_secs(5)), Run::Missing));
     }
 
     #[test]
