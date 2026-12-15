@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.52.1 — 2026-12-15
+
 GPUI Universe shows every project's picture and scrolls smoothly, and it
 is now a plugin you can switch off.
 
