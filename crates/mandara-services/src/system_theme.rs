@@ -169,6 +169,40 @@ pub struct Env {
     pub config: PathBuf,
     /// Folders holding GTK themes, searched for a theme's variant.
     pub theme_dirs: Vec<PathBuf>,
+    /// The installed GTK 3 and GTK 4 minor versions (`None`: not found),
+    /// which decide the versioned theme folders each searches.
+    pub gtk_minor: [Option<u32>; 2],
+}
+
+/// GTK 3's last minor version: there will be no 3.26.
+const GTK3_LAST_MINOR: u32 = 24;
+
+/// Library folders searched for the installed GTK.
+const LIB_DIRS: [&str; 5] = ["/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/local/lib"];
+
+/// The minor version of the installed GTK `major`, from its library's file
+/// name (`libgtk-3.so.0.2420.32` is 3.24, `libgtk-4.so.1.1800.2` is 4.18).
+fn installed_gtk_minor(dirs: &[PathBuf], major: u32) -> Option<u32> {
+    let prefix = match major {
+        3 => "libgtk-3.so.0.",
+        _ => "libgtk-4.so.1.",
+    };
+    dirs.iter()
+        .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let version = name.to_str()?.strip_prefix(prefix)?.split('.').next()?.parse::<u32>().ok()?;
+            Some(version / 100)
+        })
+        .max()
+}
+
+/// The versioned folders GTK searches for a theme's `gtk.css`, as its
+/// `_gtk_css_find_theme_dir` does: from its own minor (an odd, development
+/// one rounded up) down by two to `.0`. Unknown, only `.0`.
+fn searched_minors(minor: Option<u32>) -> impl Iterator<Item = u32> {
+    let top = minor.map_or(0, |m| m + m % 2);
+    (0..=top).rev().step_by(2)
 }
 
 impl Env {
@@ -179,7 +213,11 @@ impl Env {
         let data_dirs = std::env::var_os("XDG_DATA_DIRS").filter(|v| !v.is_empty());
         let data_dirs = data_dirs.as_deref().unwrap_or_else(|| std::ffi::OsStr::new("/usr/local/share:/usr/share"));
         theme_dirs.extend(std::env::split_paths(data_dirs).filter(|p| p.is_absolute()).map(|p| p.join("themes")));
-        Self { config: dirs::config_dir().unwrap_or_else(|| home.join(".config")), theme_dirs }
+        let libs: Vec<PathBuf> = LIB_DIRS.iter().map(PathBuf::from).collect();
+        // GTK 3 ended at 3.24: where its library isn't found (Nix, say),
+        // that is the one running.
+        let gtk_minor = [installed_gtk_minor(&libs, 3).or(Some(GTK3_LAST_MINOR)), installed_gtk_minor(&libs, 4)];
+        Self { config: dirs::config_dir().unwrap_or_else(|| home.join(".config")), theme_dirs, gtk_minor }
     }
 
     /// A GTK 3 theme by this name can be loaded.
@@ -189,21 +227,14 @@ impl Env {
 
     /// A theme by this name can be loaded by that GTK.
     fn has_theme(&self, name: &str, gtk: Gtk) -> bool {
-        let (builtin, folder): (&[&str], _) = match gtk {
-            Gtk::Three => (&BUILTIN_THEMES, "gtk-3.0"),
-            Gtk::Four => (&BUILTIN_GTK4_THEMES, "gtk-4.0"),
+        let (builtin, major, minor): (&[&str], _, _) = match gtk {
+            Gtk::Three => (&BUILTIN_THEMES, 3, self.gtk_minor[0]),
+            Gtk::Four => (&BUILTIN_GTK4_THEMES, 4, self.gtk_minor[1]),
         };
-        // GTK loads `gtk.css` from `gtk-3.0` or a versioned `gtk-3.N` it
-        // searches (`gtk-4.N` for GTK 4): a folder without one is no theme.
-        let major = &folder[..folder.len() - 1];
-        let styled = |theme: &Path| {
-            std::fs::read_dir(theme).into_iter().flatten().flatten().any(|entry| {
-                let name = entry.file_name();
-                let versioned = name.to_str().and_then(|n| n.strip_prefix(major)).is_some_and(|minor| minor.parse::<u32>().is_ok());
-                versioned && entry.path().join("gtk.css").is_file()
-            })
-        };
-        builtin.contains(&name) || self.theme_dirs.iter().any(|dir| styled(&dir.join(name)))
+        // GTK loads `gtk.css` from the first versioned folder it searches
+        // that has one: a folder without one is no theme.
+        let styled = |theme: PathBuf| searched_minors(minor).any(|m| theme.join(format!("gtk-{major}.{m}")).join("gtk.css").is_file());
+        builtin.contains(&name) || self.theme_dirs.iter().any(|dir| styled(dir.join(name)))
     }
 }
 
@@ -514,7 +545,7 @@ mod tests {
             std::fs::create_dir_all(&gtk3).unwrap();
             std::fs::write(gtk3.join("gtk.css"), "").unwrap();
         }
-        Env { config: root.join("config"), theme_dirs: vec![dir] }
+        Env { config: root.join("config"), theme_dirs: vec![dir], gtk_minor: [Some(24), Some(16)] }
     }
 
     #[test]
@@ -715,6 +746,33 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("themes/Qux/gtk-3.x")).unwrap();
         std::fs::write(dir.path().join("themes/Qux/gtk-3.x/gtk.css"), "").unwrap();
         assert!(!env.has_gtk3_theme("Qux"), "not a GTK version folder");
+        // GTK steps down through even minors only, from its own.
+        let css = |path: &str| {
+            let folder = dir.path().join("themes").join(path);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("gtk.css"), "").unwrap();
+        };
+        css("Odd/gtk-3.23");
+        assert!(!env.has_gtk3_theme("Odd"), "an odd minor is never searched");
+        css("Newer/gtk-4.18");
+        assert!(!env.has_theme("Newer", Gtk::Four), "newer than the GTK 4.16 running");
+        css("Older/gtk-4.12");
+        assert!(env.has_theme("Older", Gtk::Four));
+        let unknown = Env { gtk_minor: [None, None], ..env.clone() };
+        assert!(!unknown.has_theme("Older", Gtk::Four), "GTK not found: only .0");
+    }
+
+    #[test]
+    fn the_installed_gtk_version_comes_from_its_library() {
+        let dir = tempfile::tempdir().unwrap();
+        for lib in ["libgtk-3.so.0.2420.32", "libgtk-4.so.1.1800.2", "libgtk-4.so.1", "libgtk-3.so"] {
+            std::fs::write(dir.path().join(lib), "").unwrap();
+        }
+        let dirs = [dir.path().to_path_buf()];
+        assert_eq!(installed_gtk_minor(&dirs, 3), Some(24));
+        assert_eq!(installed_gtk_minor(&dirs, 4), Some(18));
+        assert_eq!(installed_gtk_minor(&[dir.path().join("none")], 4), None);
+        assert_eq!(searched_minors(Some(17)).collect::<Vec<_>>(), [18, 16, 14, 12, 10, 8, 6, 4, 2, 0]);
     }
 
     #[test]
