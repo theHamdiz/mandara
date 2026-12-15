@@ -37,8 +37,9 @@ showing settings that would do nothing, and is a plugin too.
   Studio → Compositor are now the Compositor plugin, on by default. Switch
   it off in Plugins and Mandara stops writing its drop-in and checking
   your config; workspaces, windows, the overview and keyboard shortcuts
-  keep working, and shortcuts you edit in Studio are still saved to your
-  compositor's config.
+  keep working, and native bindings edited in the Compositor tab of
+  Keyboard Shortcuts are still saved to your compositor's config (on
+  River, applied to the running River).
 
 ### Fixed
 

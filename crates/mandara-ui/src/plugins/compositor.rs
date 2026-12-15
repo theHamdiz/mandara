@@ -178,6 +178,10 @@ fn sync_still_wanted(epoch: u64) -> bool {
     sync_epoch() == epoch
 }
 
+/// Whether the plugin is on, as the watcher last saw it: the startup
+/// Config doctor, which runs off the UI thread, checks it before it starts.
+static PLUGIN_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// Called when the plugin is switched off or stops managing the drop-in.
 fn cancel_background_syncs() {
     SYNC_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -196,6 +200,7 @@ pub fn init(cx: &mut App) {
     let output_revision = mandara_services::outputs::current_revision();
     let generation = SYNC_STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     let epoch = sync_epoch();
+    PLUGIN_ON.store(plugin_on, std::sync::atomic::Ordering::SeqCst);
     // Off the UI thread: the sync checks the config with the compositor's
     // own checker, then the Config doctor announces new problems once.
     cx.spawn(async move |cx| {
@@ -207,12 +212,20 @@ pub fn init(cx: &mut App) {
             }
             let (backend, cfg, borders) = inputs.ok()?;
             let mut applied = SYNC_APPLIED.lock().unwrap_or_else(|e| e.into_inner());
-            if generation < *applied || !sync_still_wanted(epoch) {
+            if generation < *applied {
                 return None;
             }
-            *applied = generation;
-            if sync_enabled(manage, backend.kind()) {
-                initial_sync(backend.as_ref(), &cfg, borders, output_revision, epoch);
+            // Switched off (or unmanaged) while it waited: no write, though
+            // the check below still runs if the plugin is on again.
+            if sync_still_wanted(epoch) {
+                *applied = generation;
+                if sync_enabled(manage, backend.kind()) {
+                    initial_sync(backend.as_ref(), &cfg, borders, output_revision, epoch);
+                }
+            }
+            // Switched off while the sync waited its turn: no check either.
+            if !PLUGIN_ON.load(std::sync::atomic::Ordering::SeqCst) {
+                return None;
             }
             Some(dstate::check_cached(backend.target()).0)
         });
@@ -253,10 +266,21 @@ fn initial_sync(
 /// snoozed): the first problem in plain words, and a button that opens the
 /// Config doctor in Studio.
 async fn announce(report: Report, cx: &mut AsyncApp) {
-    if !cx.update(|cx| config(cx).read(cx).get().compositor.doctor_notify) {
+    // The check ran in the background: the plugin may have been switched
+    // off meanwhile.
+    let wanted = |cx: &mut App| {
+        let cfg = config(cx).read(cx).get();
+        cfg.compositor.doctor_notify && on(&cfg.plugins)
+    };
+    if !cx.update(wanted) {
         return;
     }
     let fresh = cx.background_executor().spawn(async move {
+        // Switched off meanwhile: leave the problems unannounced, so they
+        // are announced once it is back on.
+        if !PLUGIN_ON.load(std::sync::atomic::Ordering::SeqCst) {
+            return (report, Vec::new());
+        }
         let fresh = dstate::take_unannounced(&report);
         (report, fresh)
     });
@@ -435,6 +459,7 @@ fn watch(cx: &mut App) {
             let cfg = config(cx).read(cx).get();
             (cfg.compositor.manage, on(&cfg.plugins))
         };
+        PLUGIN_ON.store(plugin_on, std::sync::atomic::Ordering::SeqCst);
         if !plugin_on || !backend(cx).is_ok_and(|b| sync_enabled(manage, b.kind())) {
             // A sync still waiting for edits to rest is dropped with it, a
             // background one still waiting its turn writes nothing, and the
