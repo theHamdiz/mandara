@@ -54,6 +54,7 @@ use super::compositor_page::{button, card, tip};
 use super::font_picker::FontSelect;
 use super::launcher_page::page_section;
 use super::themes_page::section_head;
+use crate::registry::{self, Section, desktop_widgets_settings::WIDGETS};
 use crate::tokens::*;
 use mandara_ui::style::ClipRounded as _;
 
@@ -338,7 +339,7 @@ impl StudioView {
                 .child(div().row().items_center().gap(px(SPACE_8_PX)).child(mandara_ui::icons::icon("pointer", ICON_12_PX, p.on_surface_variant)).child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Or right-click the desktop and choose Edit desktop")))))
                 .into_any_element()],
         );
-        div().row().flex_col().gap(px(PAGE_SECTION_GAP_PX)).child(hero).children(editor).child(gallery).into_any_element()
+        div().row().flex_col().gap(px(PAGE_SECTION_GAP_PX)).child(hero).child(self.rows(registry::in_section(Section::Desktop).filter(|s| s.group == WIDGETS), &cfg, p, cx)).children(editor).child(gallery).into_any_element()
     }
 
     /// Starts loading the wallpaper's thumbnail (once per wallpaper; a

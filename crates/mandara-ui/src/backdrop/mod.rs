@@ -606,7 +606,7 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
     let date = (w.enabled && w.desktop_clock && w.show_date).then(|| desktop::date_line(&cfg, w.show_weather, cx));
     let video_play = video_outputs(&cfg, outputs, dark, cx);
     let ring = if w.enabled && w.desktop_clock && w.audio_ring && crate::wallpaper::audio_playing(cx) {
-        outputs.iter().filter(|o| crate::wallpaper::desktop_visible(o, cx)).cloned().collect()
+        outputs.iter().filter(|o| cfg.desktop.widgets.animate_while_covered || crate::wallpaper::desktop_visible(o, cx)).cloned().collect()
     } else {
         Vec::new()
     };
@@ -693,7 +693,11 @@ pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String]
     }
     ws.data = widget_data(&ws.items, cfg, outputs, cx);
     let screens_off = crate::powerctl::idle::manager(cx).is_some_and(|m| m.read(cx).screens_off());
-    ws.set_visibility(outputs, screens_off, crate::lock::is_locked(), |output| crate::wallpaper::desktop_visible(output, cx));
+    // Widgets hold their last frame while a tiled or fullscreen window covers
+    // the desktop (that is what keeps the GPU idle while nothing shows), unless
+    // the user asked for them to keep animating behind windows.
+    let animate_covered = cfg.desktop.widgets.animate_while_covered;
+    ws.set_visibility(outputs, screens_off, crate::lock::is_locked(), |output| animate_covered || crate::wallpaper::desktop_visible(output, cx));
     if ws.any_visualizer() || ws.items.iter().any(|w| matches!(w.kind, WidgetKind::Pet(_))) {
         ws.music = crate::wallpaper::music_playing(cx);
         ws.audio = crate::wallpaper::audio_playing(cx);

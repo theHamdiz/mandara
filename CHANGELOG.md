@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### New
+
+- **Desktop widgets can keep moving behind windows.** Studio → Desktop →
+  Widgets → *Animate while covered* (`desktop.widgets.animate_while_covered`,
+  off by default) keeps the widgets and their audio visualizers sampling and
+  drawing while tiled or fullscreen windows cover the desktop, so the
+  visualizer no longer freezes in its last frame under a full tiling layout.
+  Live wallpapers and the online feeds still pause under windows.
+
 ## 0.53.1 — 2026-12-16
 
 The network panel joins secured networks: Mandara now asks for Wi-Fi,

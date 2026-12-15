@@ -2,8 +2,10 @@
 # Modern Urdu (اردو), concise UI style; polite آپ form, Urdu punctuation (۔ ، ؟).
 
 " +{count} more" = " +{count} مزید"
+"Animate while covered" = "ڈھکے ہونے پر حرکت"
 "Below the hardware floor, dimming is software-based" = "ہارڈویئر کی کم سے کم حد سے نیچے، مدھم روشنی سافٹ ویئر پر مبنی ہے"
 "Hyprland has no workspace for this place" = "اس جگہ کے لیے Hyprland کے پاس کوئی ورک اسپیس نہیں"
+"Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen" = "جب ٹائل یا فل اسکرین ونڈوز ڈیسک ٹاپ کو ڈھانپتی ہیں تو ویجٹس اور ان کے ویژولائزر چلتے رہتے ہیں؛ بند ہونے پر نظر نہ آنے کی صورت میں GPU بچتا ہے"
 "Refresh a task's activity without changing its progress" = "پیش رفتی بدلے بغیر کسی کام کی سرگرمی تازہ کریں"
 "Software dimming" = "سافٹ ویئر مدھم روشنی"
 "\"English\" = \"Translation\" pairs, one file per language" = "\"English\" = \"Translation\" جوڑے، ہر زبان کے لیے ایک فائل"

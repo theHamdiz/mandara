@@ -17,6 +17,7 @@ mod bar_display_settings;
 pub mod bars;
 pub mod context_menu_settings;
 pub mod desktop_settings;
+pub(crate) mod desktop_widgets_settings;
 pub(crate) mod grain_settings;
 mod integration_settings;
 mod local_ai_settings;
@@ -879,6 +880,7 @@ pub fn settings() -> &'static [Setting] {
         let mut all = build();
         all.extend(surface_settings::entries());
         all.extend(desktop_settings::entries());
+        all.extend(desktop_widgets_settings::entries());
         all.extend(context_menu_settings::entries());
         all.extend(motion_settings::entries());
         all.extend(alert_settings::entries());

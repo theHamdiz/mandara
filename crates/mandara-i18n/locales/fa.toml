@@ -2,8 +2,10 @@
 # Modern Persian (فارسی), concise UI style; polite «شما» form, ZWNJ (نیم‌فاصله) per standard orthography.
 
 " +{count} more" = " +{count} مورد دیگر"
+"Animate while covered" = "پویانمایی هنگام پوشیدگی"
 "Below the hardware floor, dimming is software-based" = "پایین‌تر از حد سخت‌افزاری، کاهش نور نرم‌افزاری است"
 "Hyprland has no workspace for this place" = "Hyprland برای این مکان فضای کاری ندارد"
+"Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen" = "ویجت‌ها و نمایشگرهایشان وقتی پنجره‌های کاشی یا تمام‌صفحه رومیزی را می‌پوشانند به کار ادامه می‌دهند؛ خاموش یعنی صرفه‌جویی در GPU وقتی دیده نمی‌شوند"
 "Refresh a task's activity without changing its progress" = "تازه کردن فعالیت یک وظیفه بدون تغییر پیشرفت آن"
 "Software dimming" = "کاهش نور نرم‌افزاری"
 "\"English\" = \"Translation\" pairs, one file per language" = "جفت‌های \"English\" = \"Translation\"، یک فایل برای هر زبان"

@@ -2,8 +2,10 @@
 # Modern standard Bengali (চলিত), concise UI style; "আপনি" for you.
 
 " +{count} more" = " আরও +{count}টি"
+"Animate while covered" = "ঢাকা থাকলেও অ্যানিমেশন"
 "Below the hardware floor, dimming is software-based" = "হার্ডওয়্যারের নিচে, ডিমিং সফটওয়্যার-ভিত্তিক"
 "Hyprland has no workspace for this place" = "এই জায়গার জন্য Hyprland-এ কোনো কর্মক্ষেত্র নেই"
+"Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen" = "টাইল বা ফুলস্ক্রিন উইন্ডো ডেস্কটপ ঢেকে রাখলেও উইজেট ও তাদের ভিজ্যুয়ালাইজার চলতে থাকে; বন্ধ থাকলে অদৃশ্য থাকাকালীন GPU সাশ্রয় হয়"
 "Refresh a task's activity without changing its progress" = "অগ্রগতি না বদলে কাজের কার্যকলাপ রিফ্রেশ করুন"
 "Software dimming" = "সফটওয়্যার ডিমিং"
 "\"English\" = \"Translation\" pairs, one file per language" = "\"English\" = \"অনুবাদ\" জোড়া, প্রতিটি ভাষার জন্য একটি ফাইল"

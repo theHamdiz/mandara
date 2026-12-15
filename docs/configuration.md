@@ -392,7 +392,14 @@ no timer, no sampler. Each `[[desktop.widgets.items]]` is one widget; its
 `desktop.widgets.hidden = true` hides every widget at once — the depth
 clock and the cards too — without switching any off (the desktop menu's
 *Hide desktop widgets*, `mandara msg desktop widgets hide|show|toggle`);
-desktop edit mode shows them anyway.
+desktop edit mode shows them anyway. `desktop.widgets.animate_while_covered
+= true` keeps the widgets sampling and drawing while tiled or fullscreen
+windows cover the desktop (the audio visualizer and the depth clock's
+audio ring included); off, the default, they hold their last frame and the
+spectrum tap stops, which is what saves the GPU while they can't be seen.
+Live wallpapers ([Video wallpapers](#video-wallpapers)) and the online
+feeds (`GitHub`, exchange rates, AI usage, games) pause under windows
+either way.
 
 The clock `face` values also include `word`, `split-flap`, `nixie` and
 `binary`. Date widgets accept `layout = "ticket"`, `"perpetual"` or
@@ -550,7 +557,8 @@ Kinds:
   are several), `interval_s` (1 … 60, default
   2), `width` (reference px), `title`. Sampling runs only while a monitor
   shows on a visible display (not covered by a fullscreen / tiled window,
-  not locked, screens on) and only reads the shown rows; only the values
+  not locked, screens on — `desktop.widgets.animate_while_covered` lets a
+  covered desktop keep sampling) and only reads the shown rows; only the values
   plane redraws. The GPU readings (AMD and Intel from sysfs, NVIDIA from
   `nvidia-smi`) come from the same sampler as the resources panel, so a
   card is read once however many of them show.
