@@ -17,7 +17,7 @@ use mandara_ui::components::surfaces::{CardSurface as _, Fill};
 use mandara_ui::icons::icon;
 
 use super::{
-    HIDDEN_PLUGINS, ISSUES_URL, LICENSE, PLUGIN_GUIDE_URL, PROJECT_URL, RELEASES_URL, SUPPORT_URL,
+    ISSUES_URL, LICENSE, PLUGIN_GUIDE_URL, PROJECT_URL, RELEASES_URL, SUPPORT_URL,
     StudioView, grid, grouped, open_link,
 };
 use crate::tokens::*;
@@ -55,9 +55,7 @@ impl StudioView {
         let commands = registry.commands.all().len();
         let first_party = registry
             .manifests()
-            .filter(|m| {
-                m.origin == PluginOrigin::Builtin && !HIDDEN_PLUGINS.contains(&m.id.as_str())
-            })
+            .filter(|m| m.origin == PluginOrigin::Builtin)
             .count();
         let compositor = mandara_compositor::detected()
             .map(|k| format!("{k:?}"))

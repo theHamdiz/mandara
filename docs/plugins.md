@@ -29,7 +29,7 @@ running can finish; disabling the plugin prevents a follow-up refresh.
 </tr>
 </table>
 
-The 89 first-party plugins (52 of them ship switched off, marked *opt-in*):
+The 90 first-party plugins (52 of them ship switched off, marked *opt-in*):
 
 | Plugin | What it does |
 |---|---|
@@ -104,6 +104,7 @@ The 89 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Uptime monitor** | Watches your sites and services (HTTP or TCP) and tells you when one goes down *(opt-in)* |
 | **Local AI** | Streaming chat with local servers and AnythingLLM workspaces, plus Ollama memory and model controls ([setup](local-ai.md)) *(opt-in)* |
 | **GPUI Universe** | Apps and libraries built with GPUI, from the awesome-gpui list: Studio's GPUI Universe page, the launcher's Universe search and `universe search\|open`. Switched off, Mandara downloads nothing from the list |
+| **Compositor** | Window rules, layouts, looks and input settings written to Mandara's own drop-in for MangoWM, Niri, Hyprland, Umbriel and Sway (River gets them as commands), the Config doctor and Studio → Compositor. Switched off, Mandara writes nothing to your compositor; workspaces, windows, the overview and keyboard shortcuts keep working |
 | **Listening ports** | Which apps listen on which ports, who can reach them, open in the browser or end them *(opt-in)* |
 | **Git repositories** | Your local repositories: branch, uncommitted changes and unpushed commits, with a terminal a click away *(opt-in)* |
 | **CI status** | GitHub Actions runs of your repositories, with a notification when a run finishes *(opt-in)* |

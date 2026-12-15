@@ -1,15 +1,20 @@
-//! Studio → Compositor: the adaptive compositor control center.
+//! Studio → Compositor: the page of the Compositor plugin (first-party, on
+//! by default; switched off, the page offers the plugin instead).
 //!
-//! * The running compositor (MangoWM, Niri, Hyprland, Umbriel, Sway or River) is detected and its
-//!   tab opens first; the others stay editable (their drop-ins are written
-//!   whenever that compositor runs).
-//! * **Window rules**: a visual builder over `compositor.window_rules` with
-//!   tri-state option chips, per-compositor support dots, and "Pick running
-//!   window" (the shell's `compositor clients`, with app icons).
-//! * **Tag & Layout Studio** (MangoWM): a 3×3 tag grid with layout glyphs
-//!   editing `compositor.tag_rules`, plus SceneFX tuning.
-//! * **Columns & outputs** (Niri) and **Decoration** (Hyprland); Umbriel
-//!   Sway and River share the common rows and rules.
+//! * **Overview**: the running compositor, whether Mandara writes its
+//!   drop-in and whether the user's config includes it (read off the UI
+//!   thread), with Sync, Add include line and Reload. Below it, which
+//!   compositor the page edits: the six Mandara writes a drop-in for
+//!   (MangoWM, Niri, Hyprland, Umbriel, Sway, River) and the five that keep
+//!   their own settings (KWin, Aqueous, labwc, COSMIC, DriftWM), which get
+//!   a note on where those live instead of settings that would do nothing.
+//! * **Config doctor**: the compositor's own verdict on its config.
+//! * **Window rules**: one-click common rules and a visual builder over
+//!   `compositor.window_rules` with tri-state option chips, per-compositor
+//!   support dots, and "Pick running window" (`compositor clients`).
+//! * **Tag & Layout Studio** (MangoWM), **Columns & outputs** (Niri) and
+//!   **Decoration** (Hyprland); Umbriel, Sway and River get a note.
+//! * **Window look**: one-click looks, then gaps, borders and effects.
 //!
 //! Everything writes the config; the shell's compositor sync regenerates
 //! `~/.config/mandara/generated/<compositor>` and reloads — the user's own
@@ -376,12 +381,30 @@ struct CompositorStudio {
     preview: bool,
     /// The previewed drop-in text and what it was generated from.
     preview_text: Option<(Target, CompositorConfig, Option<BorderColors>, SharedString)>,
-    /// Cached "include line installed" per target.
+    /// "Include line installed" per target, read in the background.
     included: Option<(Instant, [bool; Target::ALL.len()])>,
+    /// An include check is running.
+    included_loading: bool,
+    /// The last overview action's outcome (`true` = it worked).
+    action_note: Option<(bool, SharedString)>,
+    /// An overview action is running.
+    action_busy: bool,
     /// Open the window picker on first show (`…_TAB=<tab>,picker`).
     auto_picker: bool,
 }
 impl Global for CompositorStudio {}
+
+impl CompositorStudio {
+    /// Clears the in-flight marks when their page closed before they
+    /// finished, so the next page checks and acts again.
+    fn settle(cx: &mut gpui::App) {
+        if cx.has_global::<CompositorStudio>() {
+            let st = cx.global_mut::<CompositorStudio>();
+            st.included_loading = false;
+            st.action_busy = false;
+        }
+    }
+}
 
 /// Percent per whole.
 const PERCENT: f32 = 100.0;
@@ -433,25 +456,24 @@ pub fn exact_regex(s: &str) -> String {
     out
 }
 
-/// A cheap sanity check (no regex engine in Studio): unbalanced groups or a
-/// dangling escape.
+/// What's wrong with pattern `s`, in words, from a real parse (Rust's
+/// regex syntax, which notification rules use and Niri reads; the other
+/// compositors' engines accept the same everyday patterns). Look-around and
+/// back-references are flagged too: not every compositor has them.
 pub fn regex_problem(s: &str) -> Option<&'static str> {
-    let mut depth = (0i32, 0i32);
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if chars.next().is_none() => return Some(tk("ends with a lone backslash")),
-            '(' => depth.0 += 1,
-            ')' => depth.0 -= 1,
-            '[' => depth.1 += 1,
-            ']' => depth.1 -= 1,
-            _ => {}
+    use regex_syntax::ast::ErrorKind as Kind;
+    let error = regex_syntax::ast::parse::Parser::new().parse(s).err()?;
+    Some(match error.kind() {
+        Kind::GroupUnclosed => tk("has an unclosed group"),
+        Kind::GroupUnopened => tk("closes a group it never opened"),
+        Kind::ClassUnclosed => tk("has an unclosed [ ] set"),
+        Kind::EscapeUnexpectedEof => tk("ends with a lone backslash"),
+        Kind::RepetitionMissing => tk("repeats nothing; for any text write .* instead of *"),
+        Kind::UnsupportedLookAround | Kind::UnsupportedBackreference => {
+            tk("uses look-around or a back-reference, which not every compositor supports")
         }
-        if depth.0 < 0 || depth.1 < 0 {
-            return Some(tk("closes a group it never opened"));
-        }
-    }
-    (depth != (0, 0)).then_some(tk("has an unclosed group"))
+        _ => tk("isn't a valid regular expression"),
+    })
 }
 
 /// Display name + English help of a window-rule option.
@@ -711,13 +733,82 @@ impl StudioView {
         .detach();
     }
 
+    /// Reads, off the UI thread, whether each compositor's config includes
+    /// Mandara's drop-in (it opens the user's files, following includes),
+    /// every few seconds while the page shows.
+    fn refresh_included(cx: &mut Context<Self>) {
+        let st = Self::comp_state(cx);
+        if st.included_loading || st.included.is_some_and(|(at, _)| at.elapsed() < INCLUDE_REFRESH) {
+            return;
+        }
+        st.included_loading = true;
+        let task = cx.background_executor().spawn(async { Target::ALL.map(include_installed) });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let shown = this.update(cx, |_, cx| {
+                let st = Self::comp_state(cx);
+                st.included = Some((Instant::now(), found));
+                st.included_loading = false;
+                cx.notify();
+            });
+            // The page went away meanwhile: the next one checks afresh.
+            if shown.is_err() {
+                cx.update(CompositorStudio::settle);
+            }
+        })
+        .detach();
+    }
+
+    /// Runs an overview action (`compositor sync`, `install-include`,
+    /// `reload`) in the shell, then re-reads the include state.
+    fn comp_action(&mut self, args: &'static [&'static str], done: String, cx: &mut Context<Self>) {
+        if Self::comp_state(cx).action_busy {
+            return;
+        }
+        let Some(task) = crate::perf::query(args, cx) else {
+            Self::comp_state(cx).action_note = Some((false, t("Studio isn't connected to the shell").into()));
+            cx.notify();
+            return;
+        };
+        let st = Self::comp_state(cx);
+        st.action_busy = true;
+        st.action_note = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let shown = this.update(cx, |_, cx| {
+                let st = Self::comp_state(cx);
+                st.action_busy = false;
+                st.included = None;
+                st.action_note = Some(match result {
+                    Ok(_) => (true, done.into()),
+                    Err(error) => (false, error.into()),
+                });
+                cx.notify();
+            });
+            if shown.is_err() {
+                cx.update(CompositorStudio::settle);
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn compositor_page(
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let plugin = mandara_ui::plugins::compositor::ID;
+        let on = cx
+            .try_global::<mandara_plugins::PluginRegistry>()
+            .is_none_or(|r| r.is_enabled(plugin, &cfg.plugins));
+        if !on {
+            return self.plugin_gate(plugin, &GATE, p, window, cx);
+        }
         Self::refresh_monitors(cx);
+        Self::refresh_included(cx);
         if std::mem::take(&mut Self::comp_state(cx).auto_picker) {
             self.open_picker(None, cx);
         }
@@ -730,191 +821,176 @@ impl StudioView {
                 .collect()
         };
 
-        // Include-line status (cached: it reads the user's config files).
-        let included = {
-            let st = Self::comp_state(cx);
-            match st.included {
-                Some((at, v)) if at.elapsed() < INCLUDE_REFRESH => v,
-                _ => {
-                    let v = Target::ALL.map(include_installed);
-                    st.included = Some((Instant::now(), v));
-                    v
-                }
-            }
-        };
-
-        // Compositor tabs.
-        let tabs = div()
-            .row()
-            .flex_wrap()
-            .gap(px(SPACE_8_PX))
-            .children(Target::ALL.map(|target| {
-                let active = target == tab;
-                let is_live = live == Some(target);
-                div()
-                    .id(SharedString::from(format!(
-                        "comp-tab-{}",
-                        target_name(target)
-                    )))
-                    .h(px(DIM_40_PX))
-                    .px(px(SPACE_16_PX))
-                    .rounded(px(RADIUS_14_PX))
-                    .row()
-                    .items_center()
-                    .gap(px(SPACE_8_PX))
-                    .cursor_pointer()
-                    .when(active, |el| {
-                        el.bg(p.primary_container.hsla())
-                            .border_1()
-                            .border_color(p.primary.with_alpha(ALPHA_50).hsla())
-                    })
-                    .when(!active, |el| {
-                        el.bg(p.surface_container.hsla())
-                            .hover(|s| s.bg(p.surface_container_high.hsla()))
-                    })
-                    .child(
-                        div()
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .child(target_name(target)),
-                    )
-                    .when(is_live, |el| {
-                        el.child(badge(t("Running"), p.success_emerald))
-                    })
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        Self::comp_state(cx).tab = Some(target);
-                        cx.notify();
-                    }))
-            }));
-        let file = target_file(tab);
-        let status = if let Some(note) = tab.settings_elsewhere() {
-            tr(note).to_string()
-        } else if live == Some(tab) {
-            if included[target_index(tab)] {
-                tf(
-                    "Writing {file} and reloading {compositor} on every change.",
-                    &[("file", &file), ("compositor", &target_name(tab))],
-                )
-            } else {
-                tf(
-                    "{file} is written, but your config doesn't include it yet — Maintenance → Compositor adds the one include line.",
-                    &[("file", &file)],
-                )
-            }
-        } else {
-            tf(
-                "Saved now; {file} is generated the next time Mandara runs under {compositor}.",
-                &[("file", &file), ("compositor", &target_name(tab))],
-            )
-        };
-        let header = div()
+        let overview = self.comp_overview(cfg, live, tab, p, cx);
+        // The compositor's own verdict on the config comes next.
+        let doctor = self.config_doctor(cfg, tab, p, cx);
+        let integration = self.rows(group("Integration"), cfg, p, cx);
+        let page = div()
             .row()
             .flex_col()
-            .gap(px(SPACE_10_PX))
-            .child(tabs)
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .text_size(px(TEXT_12_PX))
-                    .line_height(px(LEADING_17_PX))
-                    .text_color(p.on_surface_variant.hsla())
-                    .child(status),
-            );
+            .gap(px(SPACE_26_PX))
+            .child(overview)
+            .child(doctor)
+            .child(integration);
+        // A compositor that keeps its own settings gets where they live,
+        // not rows and rules that would write nothing.
+        if tab.self_configured() {
+            return page
+                .child(
+                    card(p).child(heading(
+                        tf("{compositor} keeps its own settings", &[("compositor", &target_name(tab))]),
+                        elsewhere_note(tab),
+                        p,
+                    )),
+                )
+                .into_any_element();
+        }
 
-        let common = {
-            let mut list = group("Integration");
-            list.extend(group("Window look"));
-            list.extend(group("Effects"));
-            self.rows(list, cfg, p, cx)
-        };
-        let rules = self.window_rules(cfg, tab, p, cx);
         let specific = match tab {
-            Target::KWin => div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("Manage KWin in Plasma System Settings. Its window shortcuts are also editable in Keyboard shortcuts → Compositor.")).into_any_element(),
-            // Aqueous reads only its own files: what Mandara does with it.
-            Target::Aqueous => div()
-                .text_size(px(TEXT_12_PX))
-                .line_height(px(LEADING_17_PX))
-                .text_color(p.on_surface_variant.hsla())
-                .child(t("Aqueous reloads its settings from ~/.config/aqueous. Mandara follows its workspaces, windows and outputs over its socket. Edit native bindings in Keyboard shortcuts → Compositor, with backups and Undo."))
-                .into_any_element(),
-            // These backends expose navigation through Wayland protocols.
-            Target::Labwc => div()
-                .text_size(px(TEXT_12_PX))
-                .line_height(px(LEADING_17_PX))
-                .text_color(p.on_surface_variant.hsla())
-                .child(t("labwc keeps its settings in ~/.config/labwc. Mandara follows its workspaces, windows and outputs over Wayland protocols. Edit native bindings in Keyboard shortcuts → Compositor. To start Mandara with labwc, add “mandara &” to ~/.config/labwc/autostart."))
-                .into_any_element(),
-            Target::Drift => div()
-                .text_size(px(TEXT_12_PX))
-                .line_height(px(LEADING_17_PX))
-                .text_color(p.on_surface_variant.hsla())
-                .child(t("DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there."))
-                .into_any_element(),
-            Target::Cosmic => div()
-                .text_size(px(TEXT_12_PX))
-                .line_height(px(LEADING_17_PX))
-                .text_color(p.on_surface_variant.hsla())
-                .child(t("Manage the desktop in COSMIC Settings, or edit its native bindings in Keyboard shortcuts → Compositor. Default bindings become personal overrides; packaged defaults stay intact. To start Mandara with COSMIC, add it in COSMIC Settings → Applications → Startup applications."))
-                .into_any_element(),
             Target::Mango => {
                 let head = super::fold::FoldHead { title: t("Tag & layout studio").into(), preview: t("Pick a tag, then its layout, master share and scroller width. Tags without a rule keep MangoWM's default.").to_string(), badge: None, trailing: None, closed: true };
                 let tags = self.fold("Tag & layout studio", head, p, cx, |this, cx| this.tag_studio(cfg, p, cx));
                 let fx = self.rows(group("MangoWM"), cfg, p, cx);
-                div().row().flex_col().gap(px(SPACE_26_PX)).child(tags).child(fx).into_any_element()
+                div().row().flex_col().gap(px(SPACE_12_PX)).child(tags).child(fx).into_any_element()
             }
             Target::Niri => {
                 let rows = self.rows(group("Niri"), cfg, p, cx);
                 let cols = self.niri_studio(cfg, p, cx);
-                div().row().flex_col().gap(px(SPACE_26_PX)).child(rows).child(cols).into_any_element()
+                div().row().flex_col().gap(px(SPACE_12_PX)).child(rows).child(cols).into_any_element()
             }
             Target::Hyprland => {
                 let mut list = group("Hyprland");
                 list.extend(group(crate::registry::system_settings::HYPR_LAYOUT));
                 self.rows(list, cfg, p, cx)
             }
-            // No Umbriel-only settings: how its drop-in combines with the
-            // user's config, in one sentence.
-            Target::Umbriel => div()
-                .text_size(px(TEXT_12_PX))
-                .line_height(px(LEADING_17_PX))
-                .text_color(p.on_surface_variant.hsla())
-                .child(t("Umbriel reads your config.toml after Mandara's file, so a value you set there wins. Each workspace keeps its own layout; the bar's layout pill switches it."))
-                .into_any_element(),
-            // No Sway-only settings either: what its drop-in can and can't do.
-            Target::Sway => div()
-                .text_size(px(TEXT_12_PX))
-                .line_height(px(LEADING_17_PX))
-                .text_color(p.on_surface_variant.hsla())
-                .child(t("Sway reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours and gaps apply over the settings above it, but not over any you add below it. Mandara sets no rounded corners, opacity, blur, shadows or animations on Sway; the bar's layout pill cycles through the focused container's layouts."))
-                .into_any_element(),
-            // River reads no file: what Mandara sends it, and the one line.
-            Target::River => div()
-                .text_size(px(TEXT_12_PX))
-                .line_height(px(LEADING_17_PX))
-                .text_color(p.on_surface_variant.hsla())
-                .child(tf("River's config is your init program, which Mandara never edits: Mandara sends River its colours, rules, input settings and keys when the shell starts and on every change. To start Mandara with River, add this line to your init: {line}", &[("line", &tab.include_line())]))
-                .into_any_element(),
+            // No settings of their own: how their drop-in combines with
+            // the user's config, in a sentence or two.
+            _ => card(p).child(heading(tf("How {compositor} reads Mandara's settings", &[("compositor", &target_name(tab))]), drop_in_note(tab), p)).into_any_element(),
         };
-        let preview = (!tab.self_configured()).then(|| self.dropin_preview(cfg, tab, p, cx));
-        let presets = (!tab.self_configured()).then(|| self.comp_presets(cfg, p, cx));
-        // The compositor's own verdict on the config comes first.
-        let doctor = self.config_doctor(cfg, tab, p, cx);
-        div()
+        let rules = self.window_rules(cfg, tab, p, cx);
+        let look = {
+            let presets = self.look_presets(cfg, p, cx);
+            let mut list = group("Window look");
+            list.extend(group("Effects"));
+            let rows = self.rows(list, cfg, p, cx);
+            div()
+                .row()
+                .flex_col()
+                .gap(px(SPACE_10_PX))
+                .child(presets)
+                .child(rows)
+        };
+        let preview = self.dropin_preview(cfg, tab, p, cx);
+        page.child(
+            div()
+                .row()
+                .flex_col()
+                .gap(px(SPACE_10_PX))
+                .child(group_title(tf("{compositor} only", &[("compositor", &target_name(tab))]), p))
+                .child(specific),
+        )
+        .child(rules)
+        .child(look)
+        .child(preview)
+        .into_any_element()
+    }
+
+    /// The page's head: what runs, what Mandara does with it, the actions
+    /// that fix the usual gaps, and which compositor the page edits.
+    fn comp_overview(
+        &mut self,
+        cfg: &ShellConfig,
+        live: Option<Target>,
+        tab: Target,
+        p: &MandaraPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (included, busy, note) = {
+            let st = Self::comp_state(cx);
+            (st.included.map(|(_, v)| v[target_index(tab)]), st.action_busy, st.action_note.clone())
+        };
+        let state = DropInState::of(tab, live, cfg.compositor.manage, included);
+        let title = match live {
+            Some(target) => tf("Running {compositor}", &[("compositor", &target_name(target))]),
+            None => t("No supported compositor is running").to_string(),
+        };
+        let badges = div()
             .row()
-            .flex_col()
-            .gap(px(SPACE_26_PX))
-            .child(header)
-            .child(doctor)
-            .children(presets)
-            .child(specific)
-            .child(rules)
-            .child(common)
-            .children(preview)
+            .flex_wrap()
+            .gap(px(SPACE_6_PX))
+            .when(!matches!(state, DropInState::Elsewhere), |el| {
+                el.child(if matches!(state, DropInState::Off) {
+                    badge(t("Drop-in off"), p.warning_amber)
+                } else {
+                    badge(t("Drop-in on"), p.success_emerald)
+                })
+            })
+            .when(matches!(state, DropInState::Missing), |el| el.child(badge(t("Not included yet"), p.warning_amber)))
+            .when(matches!(state, DropInState::Live), |el| el.child(badge(t("Included"), p.success_emerald)));
+        let live_tab = live == Some(tab);
+        let actions = div()
+            .row()
+            .flex_wrap()
+            .gap(px(SPACE_8_PX))
+            .when(live_tab && matches!(state, DropInState::Missing), |el| {
+                el.child(
+                    button("comp-install-include", "plus", if tab == Target::River { t("Add the line to your init") } else { t("Add include line") }, true, p)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.comp_action(&["compositor", "install-include"], tf("Include added to {file} (backup kept)", &[("file", &tab.user_config().display())]), cx))),
+                )
+            })
+            .when(live_tab && matches!(state, DropInState::Live | DropInState::Missing), |el| {
+                el.child(
+                    button("comp-sync", "download", t("Write now"), false, p)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.comp_action(&["compositor", "sync"], t("Wrote the drop-in and reloaded the compositor.").into(), cx))),
+                )
+            })
+            .when(live_tab, |el| {
+                el.child(
+                    button("comp-reload", "refresh", t("Reload compositor"), false, p)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.comp_action(&["compositor", "reload"], t("Asked the compositor to reload its config.").into(), cx))),
+                )
+            })
+            .when(busy, |el| el.child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("Working…"))));
+        let note = note.map(|(ok, text)| {
+            div()
+                .text_size(px(TEXT_12_PX))
+                .line_height(px(LEADING_17_PX))
+                .text_color(if ok { p.success_emerald.hsla() } else { p.urgent_coral.hsla() })
+                .child(mandara_ui::bidi::paragraph(text))
+        });
+        card(p)
+            .child(heading(title, status_line(tab, live, cfg.compositor.manage, included), p))
+            .child(badges)
+            .child(actions)
+            .children(note)
+            .child(self.comp_targets(live, tab, p, cx))
             .into_any_element()
+    }
+
+    /// Which compositor the page edits: those Mandara writes a drop-in for,
+    /// then those that keep their own settings. The running one is marked.
+    fn comp_targets(&mut self, live: Option<Target>, tab: Target, p: &MandaraPalette, cx: &mut Context<Self>) -> Div {
+        let line = |label: &'static str, targets: Vec<Target>, cx: &mut Context<Self>| {
+            div()
+                .row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(SPACE_6_PX))
+                .child(div().min_w(px(DIM_150_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(tr(label)))
+                .children(targets.into_iter().map(|target| {
+                    chip(SharedString::from(format!("comp-tab-{}", target.id())), target_name(target), target == tab, p)
+                        .when(live == Some(target), |el| el.child(div().size(px(SPACE_6_PX)).rounded_full().bg(p.success_emerald.hsla())))
+                        .when(live == Some(target), |el| el.tooltip(tip(t("Running"), p)))
+                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            Self::comp_state(cx).tab = Some(target);
+                            cx.notify();
+                        }))
+                }))
+        };
+        let (written, own): (Vec<Target>, Vec<Target>) = Target::ALL.into_iter().partition(|t| !t.self_configured());
+        let first = line(tk("Mandara writes for"), written, cx);
+        let second = line(tk("Keep their own settings"), own, cx);
+        div().row().flex_col().gap(px(SPACE_8_PX)).pt(px(SPACE_4_PX)).child(first).child(second)
     }
 
     fn dropin_preview(
@@ -1052,6 +1128,7 @@ impl StudioView {
                 )),
             );
         let picker = self.picker(p, cx);
+        let presets = self.rule_presets(cfg, p, cx);
         let legend = div()
             .row()
             .flex_wrap()
@@ -1080,6 +1157,7 @@ impl StudioView {
                         t("Match windows by app id or title (regular expressions) and choose what happens to them. Options a compositor can't do are dimmed for it and left out of its file."),
                         p,
                     ))
+                    .child(presets)
                     .child(legend)
                     .child(list)
                     .child(actions)
@@ -2215,6 +2293,113 @@ pub(super) fn preview_text(
     emit(tab, &managed).text
 }
 
+/// The page while the Compositor plugin is off or removed.
+pub(super) const GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        tk("Writes window rules, layouts, looks, input settings and your theme's border colors to Mandara's own drop-in, and reloads your compositor"),
+        tk("Checks your compositor config with the compositor's own checker and offers fixes, each backed up"),
+        tk("Adds the one include line to your config when you ask, with a backup"),
+    ],
+    wont: &[tk("Edit your own compositor files without asking; switched off, it writes nothing at all")],
+};
+
+/// What Mandara does with the edited compositor's drop-in right now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DropInState {
+    /// The compositor keeps its own settings: nothing to write.
+    Elsewhere,
+    /// "Manage compositor drop-in" is off.
+    Off,
+    /// Another compositor (or none) runs: saved for later.
+    Pending,
+    /// The include check hasn't answered yet.
+    Checking,
+    /// Written, but the user's config doesn't include it (River: init
+    /// doesn't start Mandara).
+    Missing,
+    /// Written, included and reloaded on every change.
+    Live,
+}
+
+impl DropInState {
+    fn of(tab: Target, live: Option<Target>, manage: bool, included: Option<bool>) -> Self {
+        if tab.self_configured() {
+            Self::Elsewhere
+        } else if !manage {
+            Self::Off
+        } else if live != Some(tab) {
+            Self::Pending
+        } else {
+            match included {
+                None => Self::Checking,
+                Some(true) => Self::Live,
+                Some(false) => Self::Missing,
+            }
+        }
+    }
+}
+
+/// The overview's sentence on what happens to the edited compositor's
+/// settings.
+fn status_line(tab: Target, live: Option<Target>, manage: bool, included: Option<bool>) -> String {
+    let file = target_file(tab);
+    let compositor = target_name(tab);
+    let river = tab == Target::River;
+    match DropInState::of(tab, live, manage, included) {
+        DropInState::Elsewhere => tab.settings_elsewhere().map(|note| tr(note).to_string()).unwrap_or_default(),
+        DropInState::Off => tf(
+            "“Manage compositor drop-in” is off, so Mandara writes nothing for {compositor}; your own config is in charge.",
+            &[("compositor", &compositor)],
+        ),
+        DropInState::Pending if live.is_none() => tf(
+            "Changes are saved; {file} is written the next time Mandara runs under {compositor}.",
+            &[("file", &file), ("compositor", &compositor)],
+        ),
+        DropInState::Pending => tf(
+            "Saved now; {file} is generated the next time Mandara runs under {compositor}.",
+            &[("file", &file), ("compositor", &compositor)],
+        ),
+        DropInState::Checking => tf("Checking whether your config includes {file}…", &[("file", &file)]),
+        DropInState::Live if river => t("Mandara sends River its settings on every change, and your init starts Mandara.").to_string(),
+        DropInState::Live => tf(
+            "Writing {file} and reloading {compositor} on every change.",
+            &[("file", &file), ("compositor", &compositor)],
+        ),
+        DropInState::Missing if river => tf(
+            "Mandara sends River its settings, but your init doesn't start Mandara yet. Add this line to it: {line}",
+            &[("line", &tab.include_line())],
+        ),
+        DropInState::Missing => tf(
+            "{file} is written, but your config doesn't include it yet. Add the include line here, or in Maintenance → Compositor.",
+            &[("file", &file)],
+        ),
+    }
+}
+
+/// Where a compositor that keeps its own settings keeps them, and what
+/// Mandara does with it.
+fn elsewhere_note(tab: Target) -> String {
+    match tab {
+        Target::KWin => t("Manage KWin in Plasma System Settings. Its window shortcuts are also editable in Keyboard shortcuts → Compositor.").into(),
+        Target::Aqueous => t("Aqueous reloads its settings from ~/.config/aqueous. Mandara follows its workspaces, windows and outputs over its socket. Edit native bindings in Keyboard shortcuts → Compositor, with backups and Undo.").into(),
+        Target::Labwc => t("labwc keeps its settings in ~/.config/labwc. Mandara follows its workspaces, windows and outputs over Wayland protocols. Edit native bindings in Keyboard shortcuts → Compositor. To start Mandara with labwc, add “mandara &” to ~/.config/labwc/autostart.").into(),
+        Target::Drift => t("DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there.").into(),
+        Target::Cosmic => t("Manage the desktop in COSMIC Settings, or edit its native bindings in Keyboard shortcuts → Compositor. Default bindings become personal overrides; packaged defaults stay intact. To start Mandara with COSMIC, add it in COSMIC Settings → Applications → Startup applications.").into(),
+        _ => tab.settings_elsewhere().map(|note| tr(note).to_string()).unwrap_or_default(),
+    }
+}
+
+/// How a compositor without settings of its own on this page reads
+/// Mandara's drop-in.
+fn drop_in_note(tab: Target) -> String {
+    match tab {
+        Target::Umbriel => t("Umbriel reads your config.toml after Mandara's file, so a value you set there wins. Each workspace keeps its own layout; the bar's layout pill switches it.").into(),
+        Target::Sway => t("Sway reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours and gaps apply over the settings above it, but not over any you add below it. Mandara sets no rounded corners, opacity, blur, shadows or animations on Sway; the bar's layout pill cycles through the focused container's layouts.").into(),
+        Target::River => tf("River's config is your init program, which Mandara never edits: Mandara sends River its colours, rules, input settings and keys when the shell starts and on every change. To start Mandara with River, add this line to your init: {line}", &[("line", &tab.include_line())]),
+        _ => String::new(),
+    }
+}
+
 fn target_file(t: Target) -> String {
     let path = t.generated_file().display().to_string();
     match dirs::home_dir() {
@@ -2284,6 +2469,58 @@ mod tests {
         assert!(regex_problem("a)").is_some());
         assert!(regex_problem("trail\\").is_some());
         assert!(regex_problem("[abc]\\]").is_none());
+    }
+
+    /// Brackets and parentheses inside a set are plain characters; the old
+    /// bracket counter called these broken.
+    #[test]
+    fn sets_with_brackets_inside_are_fine() {
+        for ok in ["[(]", "[)]x", "^[^]]+$", "(?i)^steam_app_[0-9]+$", "^(Firefox|Zen)$"] {
+            assert_eq!(regex_problem(ok), None, "{ok}");
+        }
+    }
+
+    #[test]
+    fn the_usual_mistakes_are_named() {
+        assert_eq!(regex_problem("*firefox*"), Some("repeats nothing; for any text write .* instead of *"));
+        assert_eq!(regex_problem("[abc"), Some("has an unclosed [ ] set"));
+        assert_eq!(regex_problem("(a|b"), Some("has an unclosed group"));
+        assert_eq!(regex_problem("a)"), Some("closes a group it never opened"));
+        assert_eq!(regex_problem("trail\\"), Some("ends with a lone backslash"));
+        assert_eq!(
+            regex_problem("^foo(?=bar)"),
+            Some("uses look-around or a back-reference, which not every compositor supports")
+        );
+        assert_eq!(regex_problem("a{2"), Some("isn't a valid regular expression"));
+    }
+
+    #[test]
+    fn the_overview_says_what_happens_to_each_compositors_settings() {
+        use DropInState::*;
+        let of = DropInState::of;
+        for target in Target::ALL.into_iter().filter(|t| t.self_configured()) {
+            assert_eq!(of(target, Some(target), true, Some(true)), Elsewhere, "{target:?}");
+            assert!(!status_line(target, Some(target), true, Some(true)).is_empty(), "{target:?}");
+            assert!(!elsewhere_note(target).is_empty(), "{target:?}");
+        }
+        assert_eq!(of(Target::Niri, Some(Target::Niri), false, Some(true)), Off, "management off");
+        assert_eq!(of(Target::Niri, Some(Target::Mango), true, Some(false)), Pending, "another runs");
+        assert_eq!(of(Target::Niri, None, true, None), Pending, "none runs");
+        assert_eq!(of(Target::Niri, Some(Target::Niri), true, None), Checking);
+        assert_eq!(of(Target::Niri, Some(Target::Niri), true, Some(false)), Missing);
+        assert_eq!(of(Target::Niri, Some(Target::Niri), true, Some(true)), Live);
+        // Management off is never reported as "writing".
+        let off = status_line(Target::Hyprland, Some(Target::Hyprland), false, Some(true));
+        assert!(off.contains("writes nothing"), "{off}");
+        assert!(!off.contains("Writing"), "{off}");
+        let live = status_line(Target::Hyprland, Some(Target::Hyprland), true, Some(true));
+        assert!(live.starts_with("Writing"), "{live}");
+        // River reads no file: its line speaks of init, not of an include.
+        let river = status_line(Target::River, Some(Target::River), true, Some(false));
+        assert!(river.contains("init") && !river.contains("include"), "{river}");
+        for target in [Target::Umbriel, Target::Sway, Target::River] {
+            assert!(!drop_in_note(target).is_empty(), "{target:?}");
+        }
     }
 
     #[test]

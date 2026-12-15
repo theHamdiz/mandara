@@ -54,14 +54,12 @@ use crate::tokens::*;
 
 // ── Catalog ──────────────────────────────────────────────────────────────
 
-/// Plugins Studio never lists (internal infrastructure).
-pub(crate) const HIDDEN_PLUGINS: &[&str] = &["compositor"];
 
 /// Built-in plugin categories, in order (built-ins by id; third-party
 /// plugins get their own group).
 pub(crate) const PLUGIN_CATEGORIES: &[(&str, &[&str])] = &[
     (tk("Bar essentials"), &["workspaces", "active-window", "clock", "language", "keyboard-layout", "main-menu", "session", "quick-settings", "dock"]),
-    (tk("System"), &["network", "bluetooth", "tailscale", "phone-connect", "home-assistant", "audio", "tray", "resources", "mini-stats", "processes", "notifications", "clipboard", "drives", "power", "privacy"]),
+    (tk("System"), &["network", "bluetooth", "tailscale", "phone-connect", "home-assistant", "compositor", "audio", "tray", "resources", "mini-stats", "processes", "notifications", "clipboard", "drives", "power", "privacy"]),
     (tk("Maintenance"), &["updates", "services", "containers", "app-installer", "app-permissions", "backups", "uptime", "crashes"]),
     (tk("Developer tools"), &["progress", "ports", "git-repos", "ci", "local-ai", "gpui-universe"]),
     (tk("Media & capture"), &["media", "radio", "screenshot", "color-picker", "soundscapes", "share"]),
@@ -810,7 +808,7 @@ pub struct Store {
 /// The plugins a store view lists: (enabled, manifest), by name.
 pub(super) fn listed(cfg: &ShellConfig, cx: &App) -> Vec<(bool, PluginManifest)> {
     let registry = cx.global::<PluginRegistry>();
-    let mut all: Vec<(bool, PluginManifest)> = registry.manifests().filter(|m| !HIDDEN_PLUGINS.contains(&m.id.as_str())).map(|m| (registry.is_enabled(&m.id, &cfg.plugins), m.clone())).collect();
+    let mut all: Vec<(bool, PluginManifest)> = registry.manifests().map(|m| (registry.is_enabled(&m.id, &cfg.plugins), m.clone())).collect();
     all.sort_by_cached_key(|(_, m)| m.display_name().to_lowercase());
     all
 }
@@ -942,7 +940,7 @@ impl StudioView {
     /// and, where it applies, the search field.
     fn store_header(&mut self, chips: Option<AnyElement>, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let local = self.local_follow(cx);
-        let installed = cx.global::<PluginRegistry>().manifests().filter(|m| !HIDDEN_PLUGINS.contains(&m.id.as_str())).count();
+        let installed = cx.global::<PluginRegistry>().manifests().count();
         let updates = self.available_plugin_updates().count();
         let current = self.plugins_tab;
         let segments: Vec<AnyElement> = PluginsTab::ALL

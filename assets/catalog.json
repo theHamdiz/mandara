@@ -634,6 +634,14 @@
     "panel": null
   },
   {
+    "id": "compositor",
+    "name": "Compositor",
+    "palette": "obsidian",
+    "motif": "tiles",
+    "angle": 3,
+    "panel": null
+  },
+  {
     "id": "share",
     "name": "Share to phone",
     "palette": "twilight",

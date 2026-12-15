@@ -1,5 +1,12 @@
-//! Compositor integration commands and live sync of the generated drop-in
-//! (layer rules, window/tag rules, keybinds, palette border colors).
+//! Compositor: a first-party plugin, on by default. Its live sync of the
+//! generated drop-in (layer rules, window/tag rules, keybinds, palette
+//! border colors), the Config doctor, Studio → Compositor and the
+//! `compositor sync|check|fix|snooze|install-include` commands.
+//!
+//! Switched off or removed, Mandara writes no drop-in, sends River
+//! nothing and checks no compositor config. The shell still talks to the
+//! running compositor (workspaces, windows, outputs, overview, raw
+//! dispatch, reload, shortcut state): those commands work while it is off.
 
 mod status;
 
@@ -10,7 +17,8 @@ use gpui::{App, AsyncApp};
 use mandara_config::compositor::{BorderColors, Target, include_installed, install_include};
 use mandara_config::doctor::{self, CheckEnv, Report, fix as dfix, state as dstate};
 use mandara_i18n::{t, tf};
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};
+use mandara_config::PluginsConfig;
+use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry};
 use serde_json::{Value, json};
 
 use super::json;
@@ -18,6 +26,13 @@ use crate::hub::hub;
 use crate::state::config;
 
 pub const ID: &str = "compositor";
+
+/// Whether the plugin is on in `plugins`, readable where the registry
+/// isn't (the sync runs before and outside it). It ships switched on, so
+/// only switching it off or removing it turns it off.
+pub fn on(plugins: &PluginsConfig) -> bool {
+    !plugins.disabled.iter().any(|d| d == ID) && !plugins.is_removed(ID)
+}
 
 /// Border colors derived from the active palette's target.
 pub fn border_colors(cx: &App) -> BorderColors {
@@ -150,7 +165,10 @@ static SYNC_APPLIED: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
 pub fn init(cx: &mut App) {
     // The watcher below is installed even when management is off, so
     // turning "Manage the compositor" on later syncs without a restart.
-    let manage = config(cx).read(cx).get().compositor.manage;
+    let (manage, plugin_on) = {
+        let cfg = config(cx).read(cx).get();
+        (cfg.compositor.manage, on(&cfg.plugins))
+    };
     let inputs = sync_inputs(cx);
     let output_revision = mandara_services::outputs::current_revision();
     let generation = SYNC_STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -158,6 +176,11 @@ pub fn init(cx: &mut App) {
     // own checker, then the Config doctor announces new problems once.
     cx.spawn(async move |cx| {
         let task = mandara_services::runtime::unblock(move || {
+            // Switched off, Mandara leaves the compositor's files alone and
+            // checks nothing.
+            if !plugin_on {
+                return None;
+            }
             let (backend, cfg, borders) = inputs.ok()?;
             let mut applied = SYNC_APPLIED.lock().unwrap_or_else(|e| e.into_inner());
             if generation < *applied {
@@ -243,6 +266,12 @@ async fn announce(report: Report, cx: &mut AsyncApp) {
     }
 }
 
+/// Whether the native shortcuts editor may write Mandara's own binds into
+/// the drop-in: only while the plugin is on and manages the drop-in.
+fn shortcuts_manage(cfg: &mandara_config::ShellConfig) -> bool {
+    cfg.effective_compositor().manage && on(&cfg.plugins)
+}
+
 /// What a command's `compositor` argument takes: every compositor's id.
 const COMPOSITOR_NAMES: [&str; Target::ALL.len()] = {
     let mut names = [""; Target::ALL.len()];
@@ -284,7 +313,8 @@ fn sync_key(cfg: &mandara_config::ShellConfig) -> String {
     compositor.input.keyboard.labels.clear();
     // The Config doctor's notification switch isn't part of the drop-in.
     compositor.doctor_notify = true;
-    serde_json::to_string(&compositor).unwrap_or_default()
+    // Switching the plugin back on writes the drop-in again.
+    format!("{}{}", on(&cfg.plugins), serde_json::to_string(&compositor).unwrap_or_default())
 }
 
 /// A compositor edit is written to the drop-in once edits have rested
@@ -293,6 +323,10 @@ const SYNC_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// Writes the drop-in for the current config in the background.
 fn start_sync(cx: &mut App, preserve_outputs: bool) {
+    // Switched off while the sync waited: Mandara writes nothing.
+    if !on(&config(cx).read(cx).get().plugins) {
+        return;
+    }
     let output_revision = mandara_services::outputs::current_revision();
     match sync_inputs(cx) {
         Ok((backend, cfg, borders)) => {
@@ -370,9 +404,13 @@ fn watch(cx: &mut App) {
             return;
         }
         *last_key.borrow_mut() = (std::sync::Arc::downgrade(&now_key.0), now_key.1);
-        if !backend(cx)
-            .is_ok_and(|b| sync_enabled(config(cx).read(cx).get().compositor.manage, b.kind()))
-        {
+        let (manage, plugin_on) = {
+            let cfg = config(cx).read(cx).get();
+            (cfg.compositor.manage, on(&cfg.plugins))
+        };
+        if !plugin_on || !backend(cx).is_ok_and(|b| sync_enabled(manage, b.kind())) {
+            // A sync still waiting for edits to rest is dropped with it.
+            pending.borrow_mut().take();
             return;
         }
         let now = snapshot(cx);
@@ -420,6 +458,15 @@ fn sync_enabled(manage: bool, kind: mandara_compositor::CompositorKind) -> bool 
 }
 
 pub fn register(r: &mut PluginRegistry) {
+    r.register(
+        PluginManifest::builtin(
+            ID,
+            mandara_i18n::tk("Compositor"),
+            mandara_i18n::tk("Window rules, layouts and looks for your compositor, written to Mandara's own drop-in, and a doctor for its config"),
+            None,
+        ),
+        |_, _, _| PluginInstance::empty(),
+    );
     r.command(
         ID,
         CommandSpec::new(
@@ -431,21 +478,28 @@ pub fn register(r: &mut PluginRegistry) {
                 let effective = config.effective_compositor();
                 serde_json::to_value(mandara_services::shortcuts::Preferences {
                     target,
-                    manage: effective.manage,
+                    manage: shortcuts_manage(&config),
                     keybinds: effective.keybinds.clone(),
                 })
                 .map_err(|error| error.to_string())
             },
         )
-        .example("compositor shortcuts state"),
+        .example("compositor shortcuts state")
+        .works_when_off(),
     );
     r.command(
         ID,
         CommandSpec::new_output(
             "compositor status",
             mandara_i18n::tk("Detected compositor and drop-in state"),
-            |_, cx| Ok(status::pending(backend(cx)?.kind())),
-        ),
+            |_, cx| {
+                let kind = backend(cx)?.kind();
+                let cfg = config(cx).read(cx).get();
+                let managed = on(&cfg.plugins) && sync_enabled(cfg.compositor.manage, kind) && !kind.target().self_configured();
+                Ok(status::pending(kind, managed))
+            },
+        )
+        .works_when_off(),
     );
     r.command(
         ID,
@@ -531,7 +585,8 @@ pub fn register(r: &mut PluginRegistry) {
                 backend(cx)?.reload_config().map_err(|e| format!("{e:#}"))?;
                 Ok(json!("reloaded"))
             },
-        ),
+        )
+        .works_when_off(),
     );
     r.command(
         ID,
@@ -545,7 +600,8 @@ pub fn register(r: &mut PluginRegistry) {
                         .map_err(|e| format!("{e:#}"))?,
                 ))
             },
-        ),
+        )
+        .works_when_off(),
     );
     r.command(
         ID,
@@ -557,7 +613,8 @@ pub fn register(r: &mut PluginRegistry) {
                     backend(cx)?.get_monitors().map_err(|e| format!("{e:#}"))?,
                 ))
             },
-        ),
+        )
+        .works_when_off(),
     );
     r.command(
         ID,
@@ -569,7 +626,8 @@ pub fn register(r: &mut PluginRegistry) {
             Ok(json!({ "dispatched": cmd, "args": rest }))
         })
         .arg(ArgSpec::required("command", ArgKind::String, mandara_i18n::tk("function / dispatcher / action name, then its arguments")))
-        .example("compositor dispatch togglefloating"),
+        .example("compositor dispatch togglefloating")
+        .works_when_off(),
     );
     r.command(
         ID,
@@ -600,14 +658,82 @@ pub fn register(r: &mut PluginRegistry) {
             mandara_i18n::tk("MangoWM only: classic, all, occupied, scroll_all, scroll_occupied (default: the Studio setting)"),
         ).choices(&["classic", "all", "occupied", "scroll_all", "scroll_occupied"]))
         .example("compositor overview toggle")
-        .example("compositor overview toggle scroll_occupied"),
+        .example("compositor overview toggle scroll_occupied")
+        .works_when_off(),
     );
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{sync_enabled, sync_key};
+    use super::{ID, on, shortcuts_manage, sync_enabled, sync_key};
     use mandara_config::ShellConfig;
+
+    #[test]
+    fn on_until_switched_off_or_removed() {
+        let mut cfg = ShellConfig::default();
+        assert!(on(&cfg.plugins), "the compositor plugin ships switched on");
+        cfg.plugins.disabled.push(ID.into());
+        assert!(!on(&cfg.plugins));
+        cfg.plugins.disabled.clear();
+        cfg.plugins.removed.push(ID.into());
+        assert!(!on(&cfg.plugins));
+    }
+
+    #[test]
+    fn the_shortcuts_editor_writes_no_mandara_binds_while_the_plugin_is_off() {
+        let mut cfg = ShellConfig::default();
+        assert!(shortcuts_manage(&cfg));
+        cfg.plugins.disabled.push(ID.into());
+        assert!(!shortcuts_manage(&cfg));
+        let mut manual = ShellConfig::default();
+        manual.compositor.manage = false;
+        assert!(!shortcuts_manage(&manual));
+    }
+
+    #[test]
+    fn switching_the_plugin_back_on_rewrites_the_drop_in() {
+        let base = ShellConfig::default();
+        let mut off = base.clone();
+        off.plugins.disabled.push(ID.into());
+        assert_ne!(sync_key(&base), sync_key(&off));
+    }
+
+    /// Off, the plugin's own work (drop-in, Config doctor) stops, but the
+    /// shell keeps talking to the compositor: hot corners, keyboard
+    /// shortcuts, the window picker and `mandara setup` use these.
+    #[test]
+    fn only_the_shells_own_compositor_commands_work_while_off() {
+        let mut r = mandara_plugins::PluginRegistry::default();
+        super::register(&mut r);
+        let manifest = &r.get(ID).expect("a compositor manifest").manifest;
+        assert!(manifest.enabled_by_default, "on by default");
+        let mut off: Vec<&str> = r.commands.all().iter().filter(|c| c.owner == ID && c.works_when_off).map(|c| c.path).collect();
+        let mut gated: Vec<&str> = r.commands.all().iter().filter(|c| c.owner == ID && !c.works_when_off).map(|c| c.path).collect();
+        off.sort_unstable();
+        gated.sort_unstable();
+        assert_eq!(
+            off,
+            [
+                "compositor clients",
+                "compositor dispatch",
+                "compositor monitors",
+                "compositor overview toggle",
+                "compositor reload",
+                "compositor shortcuts state",
+                "compositor status",
+            ]
+        );
+        assert_eq!(
+            gated,
+            [
+                "compositor check",
+                "compositor fix",
+                "compositor install-include",
+                "compositor snooze",
+                "compositor sync",
+            ]
+        );
+    }
 
     #[test]
     fn native_startup_sync_is_independent_of_drop_in_management() {
