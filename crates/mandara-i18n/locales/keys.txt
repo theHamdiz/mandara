@@ -446,6 +446,7 @@ Add command
 Add feeds
 Add files, a link or text (text:…) to a shelf
 Add include
+Add include line
 Add item
 Add link
 Add one from an otpauth:// link or a QR code
@@ -493,7 +494,9 @@ Adding…
 Address
 Address, e.g. 192.168.1.20/24
 Addresses with a user name or password aren't supported
+Adds GPUI projects to the launcher's search, under their own prefix
 Adds a window rule (edit or remove it below)
+Adds the one include line to your config when you ask, with a backup
 Adhan at prayer times
 Adjusts mid-tones at night (1 = unchanged)
 Admin helper unavailable
@@ -820,6 +823,7 @@ Ask for your password, then run {command}
 Ask the app for its menu
 Ask the compositor to reload its config
 Ask your local model. Mandara clears this chat when you close the panel. Your server may keep its own history.
+Asked the compositor to reload its config.
 Asked to quit: {name} ({pid})
 Asked {count} × {name} to quit
 Asking UDisks2 for storage devices
@@ -1101,6 +1105,7 @@ Broken
 Brown noise
 Browse Reddit communities, posts and comment threads
 Browse app templates
+Browse apps and libraries built with GPUI, in Studio and the launcher
 Browse available app templates; pass refresh to update the catalog
 Browse in the picker
 Browse settings
@@ -1305,6 +1310,7 @@ Changes Studio only. Desktop Looks keep their own settings.
 Changes apply the next time this network connects.
 Changes are authorized by polkit: you may be asked for an administrator's password.
 Changes are picked up live: add, rebuild or delete a plugin and the shell and this page update within a second.
+Changes are saved; {file} is written the next time Mandara runs under {compositor}.
 Changes start at this time
 Changes the bar's style, position and height. With the preset's items on, they replace the last preset's; items you added yourself always stay.
 Changes volumes and devices (PipeWire / PulseAudio)
@@ -1369,6 +1375,7 @@ Checking repository…
 Checking the files
 Checking the plugin…
 Checking the release signature…
+Checking whether your config includes {file}…
 Checking which codecs your graphics card encodes…
 Checking who installed it…
 Checking your installation…
@@ -1376,6 +1383,7 @@ Checking your {compositor} config…
 Checking…
 Checks
 Checks with GRUB's, Limine's and Plymouth's own tools before anything is replaced, and rolls back if a step fails
+Checks your compositor config with the compositor's own checker and offers fixes, each backed up
 Chemistry
 Cherish your children
 Children side by side, gap apart
@@ -2303,6 +2311,7 @@ Downloads the boot themes you pick from their authors' GitHub archives, checked 
 Downloads the cursor themes you pick from their GitHub releases
 Downloads the feeds you follow and their pictures
 Downloads the icon themes you pick from their projects' GitHub releases, or a link you paste
+Downloads the list and the pictures on screen only while you browse, and keeps a small cache
 Downloads {size} from speed.cloudflare.com
 Dracula
 Drag a history card left or right to remove it
@@ -2346,6 +2355,8 @@ Drop shadows under windows
 Drop to install
 Drop-down panels
 Drop-down panels and plugin cards
+Drop-in off
+Drop-in on
 Drop: fall in and bounce
 Drops in from above and lands with an elastic bounce
 Drops of water hollow out a stone.
@@ -2406,6 +2417,7 @@ Edit the desktop: move, resize, add and remove desktop widgets on the desktop it
 Edit this value in its source configuration to preserve its formatting.
 Edit user
 Edit window and screen captures
+Edit your own compositor files without asking; switched off, it stops syncing its drop-in
 Editable native grant returned by permissions inspect
 Editor font
 Editor text size
@@ -3488,6 +3500,7 @@ How well said the aged farmer to his son, O light of my eyes, thou wilt not reap
 How wide each item is across the side bar
 How wide each side bar is
 How windows open, close, move and switch workspaces; written only to Mandara's drop-in, never to your own config
+How {compositor} reads Mandara's settings
 However hard it is, do not be the one who breaks the bond.
 Hue shift
 Humidity
@@ -3623,6 +3636,7 @@ Include all sub-folders
 Include marketplace plugins
 Include nearby devices that can be paired; pairing always needs your confirmation
 Include the pointer
+Included
 Included with Mandara, no download needed
 Index (see calendar sources) or name
 Index lines
@@ -3669,6 +3683,7 @@ Install its icon
 Install libxkbcommon before checking or changing compositor shortcuts.
 Install location
 Install one from the marketplace with a click, or drop a plugin folder into your plugin folders. It shows up here within a second.
+Install or run any project; its links open in your browser
 Install pacman-contrib to check for updates without touching the system database
 Install the tailscale package, then start tailscaled
 Install the theme
@@ -3911,6 +3926,7 @@ Keep the screen awake
 Keep the unread count current while the panel is closed, at a low interval; off, nothing downloads until you open Feeds
 Keep the wallpaper while a fullscreen app is open
 Keep the wallpaper while running on battery
+Keep their own settings
 Keep these display settings? Reverting in {seconds} s
 Keep this shortcut value on one line without a comment.
 Keep ticked tasks
@@ -4443,11 +4459,14 @@ Mandara provides these
 Mandara reads {compositor}'s checker from its documented output; tell us on GitHub if a problem shows up wrong.
 Mandara replaces this tool: retire the line in Maintenance to take the key over
 Mandara restores this arrangement when the shell starts.
+Mandara sends River its settings on every change, and your init starts Mandara.
+Mandara sends River its settings, but your init doesn't start Mandara yet. Add this line to it: {line}
 Mandara shows what it is and what will happen before anything is installed.
 Mandara starts the enabled entries at your next login.
 Mandara starts these at login
 Mandara updates
 Mandara uses native Plasma protocols; KWin’s configuration stays unchanged
+Mandara writes for
 Mandara writes these to its own drop-in for {target_name} (never your config) and reloads it. Chords your own config already uses are skipped and marked “taken”. Click a shortcut, then press the keys; Esc cancels.
 Mandara wrote `{key}`, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.
 Mandara {version} has no language packs to download
@@ -5198,6 +5217,7 @@ No such unit
 No supported compositor detected
 No supported compositor detected ({compositors})
 No supported compositor is installed ({compositors}).
+No supported compositor is running
 No supported compositor is running.
 No supported filesystems found
 No surah matches
@@ -5268,6 +5288,7 @@ Not exported yet — Ghostty, GTK, Qt, Zed and btop follow Mandara once exported
 Not found
 Not found: check the name, and that your token can see it
 Not found: check the name; private repositories need the gh CLI signed in or GITHUB_TOKEN
+Not included yet
 Not installed
 Not mounted · {size}
 Not one of this app's leftovers: {path}
@@ -6179,6 +6200,7 @@ Queued
 Queues a Mandara command, the same ones as mandara msg.
 Quick and firm, settling almost at once
 Quick look
+Quick looks
 Quick settings
 Quick start
 Quick toggles
@@ -6429,6 +6451,7 @@ Release signature verified.
 Releases
 Reliability
 Relief
+Reload compositor
 Reload config
 Reload languages
 Reload the config
@@ -6760,6 +6783,7 @@ Running hot — performance is limited
 Running indicator
 Running indicators
 Running processes matching a name, command or PID (CPU order)
+Running {compositor}
 Running · locked
 Running · unlocked
 Runs after a warning when the charge reaches the action level; plugging in cancels
@@ -7311,6 +7335,7 @@ Shows
 Shows it for a few seconds without locking
 Shows on: {displays}
 Shows only while a player is loaded.
+Shows the apps and libraries of the awesome-gpui list, with their pictures, in Studio
 Shows the exact plan first: every file it changes and every command it runs
 Shows the most pressing of: an event soon, the next prayer, a low battery, unread notifications, what plays.
 Shows the new recording in your file manager
@@ -7989,6 +8014,8 @@ The Btrfs default subvolume could not be read.
 The Btrfs snapshot list is incomplete or invalid.
 The COSMIC desktop's set, from Pop!_OS
 The Cardinals
+The Compositor plugin is off, so Mandara doesn't write this to your compositor. Turn it on in Studio → Plugins.
+The Compositor plugin is off, so Mandara writes no drop-in
 The Dracula emblem with spinning coloured stripes
 The Dracula palette's purple and pink on deep night
 The Flatpak permission data is invalid or too large.
@@ -8912,6 +8939,7 @@ Turn on while an app shares your screen, and off again when sharing stops
 Turn on {name}
 Turn on {plugin}
 Turn on “Control external monitors” below.
+Turn on “Manage compositor drop-in” in Studio → Compositor first: until then Mandara writes nothing to your compositor.
 Turn presentation mode off and put everything back as it was
 Turn presentation mode on or off
 Turn presentation mode on: do not disturb, keep awake, hide desktop widgets
@@ -9556,6 +9584,7 @@ Window inset
 Window look
 Window opacity
 Window rules
+Window rules, layouts and looks for your compositor, written to Mandara's own drop-in, and a doctor for its config
 Window rules, layouts and your compositor's settings
 Window switcher
 Window title
@@ -9620,6 +9649,7 @@ Write a plugin in Rust
 Write a reply…
 Write in Markdown…
 Write it on your heart that every day is the best day in the year.
+Write now
 Write or paste a template document. Use content for an inline template, or input_path for a file. Set enabled = true to apply it. Save with Ctrl+Enter.
 Write rules, binds and colors to ~/.config/mandara/generated
 Write the current display arrangement to the compositor drop-in so it survives restarts
@@ -9628,11 +9658,13 @@ Write the settings to a file (changes = only values that differ from the default
 Writes Mandara.colors and selects it in Plasma (kdeglobals); open apps reload
 Writes a mandara scheme and points qt6ct / qt5ct at it so Qt apps use Mandara colours
 Writes to Mandara's log, tagged with your plugin's id.
+Writes window rules, layouts, looks, input settings and your theme's border colors to Mandara's own drop-in, and reloads your compositor
 Writing is nothing more than a guided dream.
 Writing {file} and reloading {compositor} on every change.
 Written to Mandara's {compositor} drop-in; “Your config” keeps your own setting.
 Wrong passphrase
 Wrong password
+Wrote the drop-in and reloaded the compositor.
 YYYY-MM-DD (empty: next New Year)
 Yaru
 Yasser Al-Dossary
@@ -9963,6 +9995,7 @@ greetd greeter
 greetd isn't packaged for FreeBSD: build and install it from source first (Mandara's login manager guide has the steps), then apply
 h
 haiku, 1686
+has an unclosed [ ] set
 has an unclosed group
 hci0, hci1… or auto
 healthy
@@ -10010,6 +10043,7 @@ internal error while capturing (logged)
 internal error while encoding (logged)
 internal error while reading text (logged)
 invalid value for {setting}: {error}
+isn't a valid regular expression
 issuer or account name
 item id, title or key
 items
@@ -10198,6 +10232,7 @@ relay · {region}
 reloading
 removing
 removing it would remove essential packages
+repeats nothing; for any text write .* instead of *
 required for actions that end the session
 required for logout / reboot / shutdown
 required: this restarts the computer
@@ -10329,6 +10364,7 @@ used yesterday
 used {days} days ago
 user@host
 username
+uses look-around or a back-reference, which not every compositor supports
 volume-change, notification, notification-critical, power-plug, screenshot, login, battery-low… or a sound name
 waits for it
 wallpaper & widgets
@@ -10409,7 +10445,9 @@ your default
 {compositor} doesn't know `{key}`. It may be misspelled, or it was renamed or removed in a newer version.
 {compositor} has no config file here yet.
 {compositor} isn't installed here, so its config can't be checked.
+{compositor} keeps its own settings
 {compositor} knows `{key}`, but not the value it is given here.
+{compositor} only
 {compositor} reported a problem here.
 {compositor} reports a problem in your config
 {compositor} reports {count} problems in your config
@@ -10544,7 +10582,7 @@ your default
 {file} is in the Trash
 {file} is missing
 {file} is too large for a theme
-{file} is written, but your config doesn't include it yet — Maintenance → Compositor adds the one include line.
+{file} is written, but your config doesn't include it yet. Add the include line here, or in Maintenance → Compositor.
 {file} isn't a WebAssembly component (build it for wasm32-wasip2)
 {file} isn't a sound file
 {file} isn't an app Mandara can install (AppImage, Flatpak, archive or package)
@@ -10815,6 +10853,7 @@ your default
 “=” calculate
 “Add a task” row
 “Clear all” asks once more
+“Manage compositor drop-in” is off, so Mandara writes nothing for {compositor}; your own config is in charge.
 “{change}” would use an edge where Stash catches drags. Which one keeps the edge?
 “{code}” isn't a currency code
 “{id}” is a built-in plugin id, and built-ins can't be overridden: rename it

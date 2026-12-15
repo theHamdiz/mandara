@@ -40,6 +40,9 @@ anyhow.workspace = true
 nucleo-matcher.workspace = true
 # Wipes typed passwords from memory once they are used.
 zeroize = "1"
+# Checks window and notification rule patterns as they are typed (already
+# linked through mandara-services' regex).
+regex-syntax = { version = "0.8", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile.workspace = true

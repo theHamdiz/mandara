@@ -917,9 +917,75 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
         Some(mandara_config::upgrade::SOUND_THEMES_ID)
     } else if path.starts_with("/launcher/providers/universe/") {
         Some(mandara_ui::plugins::gpui_universe::ID)
+    } else if compositor_page_path(path) {
+        Some(mandara_ui::plugins::compositor::ID)
     } else {
         None
     }
+}
+
+/// MangoWM's overview style: the shell's overview reads it itself, so it
+/// works without the Compositor plugin and without the drop-in. The rest of
+/// `mango_overview` (gap, direction, dimming) only reaches MangoWM through
+/// the drop-in.
+const MANGO_OVERVIEW_STYLE: &str = "/compositor/mango_overview/style";
+
+/// Cursor options that only reach the compositor through the drop-in. The
+/// cursor theme and size are applied by the cursor themes plugin itself.
+const COMPOSITOR_CURSOR_OPTIONS: [&str; 4] = [
+    "/compositor/input/cursor/hide_when_typing",
+    "/compositor/input/cursor/hide_after_secs",
+    "/compositor/input/cursor/no_hardware_cursors",
+    "/compositor/input/cursor/hide_on_touch",
+];
+
+/// The settings of Studio → Compositor: the Compositor plugin's, hidden
+/// with its page while it is off. The overview style stays (the overview
+/// works without the plugin); input settings and the window animations of
+/// Motion stay on their pages, locked by [`compositor_locked`].
+fn compositor_page_path(path: &str) -> bool {
+    path == "/integrations/compositor_borders"
+        || (path.starts_with("/compositor/")
+            && !path.starts_with("/compositor/input/")
+            && !path.starts_with("/compositor/look/windows/")
+            && path != MANGO_OVERVIEW_STYLE)
+}
+
+/// Why a setting Mandara writes into the compositor's drop-in (or sends
+/// River) does nothing now: the Compositor plugin is off, or "Manage
+/// compositor drop-in" is. The cursor theme and size are the cursor themes
+/// plugin's (its other options only reach the compositor through the
+/// drop-in, so they lock too); KWin's startup entry is written either way.
+fn compositor_locked(
+    path: &str,
+    cfg: &ShellConfig,
+    running: Option<mandara_config::compositor::Target>,
+) -> Option<&'static str> {
+    let written = (path.starts_with("/compositor/")
+        && !matches!(path, "/compositor/manage" | "/compositor/doctor_notify")
+        && path != MANGO_OVERVIEW_STYLE
+        && (!path.starts_with("/compositor/input/cursor/") || COMPOSITOR_CURSOR_OPTIONS.contains(&path)))
+        || path == "/integrations/compositor_borders";
+    if !written {
+        return None;
+    }
+    if !mandara_ui::plugins::compositor::on(&cfg.plugins) {
+        return Some(tk("The Compositor plugin is off, so Mandara doesn't write this to your compositor. Turn it on in Studio → Plugins."));
+    }
+    let kwin_startup =
+        path == "/compositor/autostart" && running == Some(mandara_config::compositor::Target::KWin);
+    (!cfg.compositor.manage && !kwin_startup)
+        .then_some(tk("Turn on “Manage compositor drop-in” in Studio → Compositor first: until then Mandara writes nothing to your compositor."))
+}
+
+/// Why the Compositor page's own editors (window rules, quick looks, the
+/// MangoWM tag and Niri column studios) would write nothing now: the same
+/// reason the drop-in's setting rows show.
+pub fn drop_in_locked(
+    cfg: &ShellConfig,
+    running: Option<mandara_config::compositor::Target>,
+) -> Option<&'static str> {
+    compositor_locked("/compositor/window_rules", cfg, running)
 }
 
 /// Why `setting` can't be changed under `cfg` right now (`tk` text shown in
@@ -939,6 +1005,9 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
         return Some(reason);
     }
     if let Some(reason) = system_settings::native_locked(setting.path, running_compositor()) {
+        return Some(reason);
+    }
+    if let Some(reason) = compositor_locked(setting.path, cfg, running_compositor()) {
         return Some(reason);
     }
     if let Some(reason) = motion_settings::locked(setting.path, cfg) {
@@ -4894,6 +4963,65 @@ pub fn choice_value(raw: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compositor_rows_belong_to_the_compositor_plugin_but_input_stays() {
+        use mandara_ui::plugins::compositor::ID;
+        for path in [
+            "/compositor/manage",
+            "/compositor/look/rounding",
+            "/compositor/hyprland/layout",
+            "/compositor/niri/center_focused_column",
+            "/integrations/compositor_borders",
+        ] {
+            assert_eq!(super::required_plugin(path), Some(ID), "{path}");
+        }
+        for path in [
+            "/compositor/input/keyboard/repeat_rate",
+            "/compositor/look/windows/style",
+            "/compositor/mango_overview/style",
+        ] {
+            assert_eq!(super::required_plugin(path), None, "{path}");
+        }
+        assert_eq!(super::required_plugin("/compositor/mango_overview/gap"), Some(ID), "only the drop-in carries it");
+        assert_eq!(
+            super::required_plugin("/compositor/input/cursor/hide_on_touch"),
+            Some(mandara_config::upgrade::CURSORS_ID)
+        );
+    }
+
+    #[test]
+    fn drop_in_settings_lock_while_mandara_writes_no_drop_in() {
+        use super::compositor_locked;
+        use mandara_config::compositor::Target;
+        let on = mandara_config::ShellConfig::default();
+        for path in ["/compositor/look/rounding", "/compositor/input/keyboard/repeat_rate", "/compositor/autostart"] {
+            assert_eq!(compositor_locked(path, &on, Some(Target::Niri)), None, "{path}");
+        }
+        let mut manual = on.clone();
+        manual.compositor.manage = false;
+        assert!(compositor_locked("/compositor/look/rounding", &manual, Some(Target::Niri)).is_some());
+        assert!(compositor_locked("/compositor/input/touchpad/tap_to_click", &manual, None).is_some());
+        assert!(compositor_locked("/compositor/autostart", &manual, Some(Target::Mango)).is_some());
+        assert_eq!(
+            compositor_locked("/compositor/autostart", &manual, Some(Target::KWin)),
+            None,
+            "KWin's startup entry is written either way"
+        );
+        for path in ["/compositor/manage", "/compositor/doctor_notify", "/compositor/mango_overview/style", "/compositor/input/cursor/theme", "/compositor/input/cursor/size", "/bar/height"] {
+            assert_eq!(compositor_locked(path, &manual, None), None, "{path}");
+        }
+        for path in ["/compositor/mango_overview/gap", "/compositor/mango_overview/unfocused_dim_opacity"]
+            .into_iter()
+            .chain(super::COMPOSITOR_CURSOR_OPTIONS)
+        {
+            assert!(compositor_locked(path, &manual, Some(Target::Mango)).is_some(), "{path} only reaches MangoWM through the drop-in");
+        }
+        let mut off = on.clone();
+        off.plugins.disabled.push(mandara_ui::plugins::compositor::ID.into());
+        assert!(compositor_locked("/compositor/input/keyboard/repeat_rate", &off, None).is_some());
+        assert!(compositor_locked("/compositor/look/windows/style", &off, None).is_some(), "Motion's window animations lock, not hide");
+    }
+
     use super::*;
 
     #[test]

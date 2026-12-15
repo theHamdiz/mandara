@@ -4489,6 +4489,7 @@ dependencies = [
  "notify",
  "nucleo-matcher",
  "qrcodegen",
+ "regex-syntax",
  "rustix",
  "serde",
  "serde_json",

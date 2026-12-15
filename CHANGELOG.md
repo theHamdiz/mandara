@@ -6,6 +6,52 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Studio → Compositor is reorganized around an overview of what Mandara
+writes for your compositor, stops showing settings that would do nothing,
+and is now a plugin you can switch off.
+
+### Improved
+
+- **A clearer Compositor page.** Studio → Compositor opens with an
+  overview: the running compositor, whether Mandara writes its drop-in and
+  whether your config includes it, with Add include line, Write now and
+  Reload compositor right there. Compositors are picked in two rows, those
+  Mandara writes for and those that keep their own settings; common window
+  rules sit with the rule builder, and one-click looks with the window
+  look settings.
+- **The Compositor plugin.** Drop-in writing, the Config doctor and
+  Studio → Compositor are now the Compositor plugin, on by default. Switch
+  it off in Plugins and Mandara stops syncing its drop-in automatically
+  and checking your config; workspaces, windows, the overview and
+  keyboard shortcuts keep working, and native bindings edited in the
+  Compositor tab of Keyboard Shortcuts are still saved to your
+  compositor's config (on River, applied to the running River), which can
+  also update a drop-in Mandara already wrote. Switched back on, it checks
+  your config again and tells you about problems it had kept quiet.
+
+### Fixed
+
+- **The Compositor page no longer says it writes when it doesn't.** With
+  "Manage compositor drop-in" off, the page said the drop-in was written
+  on every change; it now says nothing is written, and the settings it
+  would write are locked with that reason.
+- **No settings that do nothing for KWin, Aqueous, labwc, COSMIC and
+  DriftWM.** Their tabs showed window look and effects rows, window rules
+  and presets that Mandara never writes for them; they now say where
+  those settings live.
+- **Maintenance stops reporting a missing drop-in where none is
+  written.** For compositors that keep their own settings, and while
+  management is off, the Compositor drop-in and include checks no longer
+  show as broken, and River's check speaks of your init instead of an
+  include line.
+- **Window rule patterns are checked properly.** A bracket or parenthesis
+  inside `[ ]` no longer counts as broken, and mistakes such as `*firefox*`
+  or an unclosed `[` are now named, in window rules and notification
+  rules alike.
+- **The Compositor page reads your config files in the background.**
+  Checking whether your config includes Mandara's drop-in no longer runs
+  on Studio's interface thread every few seconds.
+
 ## 0.52.1 — 2026-12-15
 
 GPUI Universe shows every project's picture and scrolls smoothly, and it

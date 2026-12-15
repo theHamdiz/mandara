@@ -4,7 +4,7 @@
 //! Both only write `[compositor]` — the drop-in, never your own file.
 
 use mandara_ui::bidi::Bidi as _;
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
 use mandara_config::compositor::{CompositorConfig, WindowRule};
 use mandara_core::ToGpui;
@@ -96,7 +96,8 @@ fn mini(look: Option<(u32, u32, u32, u32)>, active: bool, p: &MandaraPalette) ->
 }
 
 impl StudioView {
-    pub(super) fn comp_presets(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    /// One-click window looks (gaps, corner radius, border width).
+    pub(super) fn look_presets(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let c = &cfg.compositor;
         let now = current_look(c);
         let looks: Vec<AnyElement> = LOOKS
@@ -135,6 +136,15 @@ impl StudioView {
                     .into_any_element()
             })
             .collect();
+        card(p)
+            .child(heading(t("Quick looks"), t("Gaps, corner radius and border width in one click; fine-tune them under Window look."), p))
+            .child(super::grid::fit(self.page.column_w - 2.0 * SPACE_18_PX, LOOK_GRID).balanced(LOOKS.len()).render(looks))
+            .into_any_element()
+    }
+
+    /// One-click window rules for common apps, shown with the rule builder.
+    pub(super) fn rule_presets(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> Div {
+        let c = &cfg.compositor;
         let rules = div().row().flex_wrap().gap(px(SPACE_6_PX)).children(RULES.iter().map(|r| {
             let added = has_rule(c, r);
             let (app_id, title, global) = (r.app_id, r.title, r.global);
@@ -150,13 +160,7 @@ impl StudioView {
                     });
                 }))
         }));
-        card(p)
-            .child(heading(t("Window look"), t("Gaps, corner radius and border width in one click; fine-tune them under Window look."), p))
-            .child(super::grid::fit(self.page.column_w - 2.0 * SPACE_18_PX, LOOK_GRID).balanced(LOOKS.len()).render(looks))
-            .child(div().h(px(SPACE_4_PX)))
-            .child(group_title(t("Common window rules"), p).px(px(0.0)))
-            .child(rules)
-            .into_any_element()
+        div().row().flex_col().gap(px(SPACE_8_PX)).child(group_title(t("Common window rules"), p).px(px(0.0))).child(rules)
     }
 }
 

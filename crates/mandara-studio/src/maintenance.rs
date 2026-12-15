@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use mandara_config::compositor::{Target, include_installed, install_include};
-use mandara_config::paths;
+use mandara_config::{ShellConfig, paths};
 use mandara_i18n::{t, tf, tk};
 use sha2::Digest as _;
 
@@ -108,6 +108,33 @@ impl CheckId {
 
 fn target() -> Option<Target> {
     mandara_compositor::detected().map(mandara_compositor::CompositorKind::target)
+}
+
+/// Why Mandara writes no drop-in for `target` under `cfg`, if it writes
+/// none: the include line and the drop-in are then nothing to repair.
+/// KWin's file is written whatever "Manage compositor drop-in" says.
+fn unmanaged(target: Target, cfg: &ShellConfig) -> Option<String> {
+    if !mandara_ui::plugins::compositor::on(&cfg.plugins) {
+        return Some(t("The Compositor plugin is off, so Mandara writes no drop-in").into());
+    }
+    if target.self_configured() && target != Target::KWin {
+        return Some(tf("{compositor} keeps its own settings", &[("compositor", &target.name())]));
+    }
+    (!cfg.compositor.manage && target != Target::KWin).then(|| {
+        tf(
+            "“Manage compositor drop-in” is off, so Mandara writes nothing for {compositor}; your own config is in charge.",
+            &[("compositor", &target.name())],
+        )
+    })
+}
+
+/// The config in `roots`, or the defaults when it's missing or broken
+/// (the Config check reports that).
+fn config_in(roots: &Roots) -> ShellConfig {
+    std::fs::read_to_string(roots.config_file())
+        .ok()
+        .and_then(|text| mandara_config::store::parse_text(&text).ok())
+        .unwrap_or_default()
 }
 
 /// How a font is packaged for download.
@@ -341,16 +368,24 @@ pub fn check_in(roots: &Roots, id: CheckId, installed_fonts: &[String]) -> Healt
                 },
             }
         }
-        CheckId::CompositorInclude => match target() {
+        CheckId::CompositorInclude => match target().map(|c| (c, unmanaged(c, &config_in(roots)))) {
             None => Health::Warn(tf(
                 "No supported compositor detected ({compositors})",
                 &[("compositors", &Target::ALL.map(Target::name).join(", "))],
             )),
-            Some(c) if include_installed(c) => Health::Ok(tf(
+            Some((_, Some(why))) => Health::Ok(why),
+            Some((c, None)) if c == Target::River && include_installed(c) => Health::Ok(
+                t("Mandara sends River its settings on every change, and your init starts Mandara.").into(),
+            ),
+            Some((c, None)) if c == Target::River => Health::Broken(tf(
+                "Mandara sends River its settings, but your init doesn't start Mandara yet. Add this line to it: {line}",
+                &[("line", &c.include_line())],
+            )),
+            Some((c, None)) if include_installed(c) => Health::Ok(tf(
                 "{file} sources Mandara's drop-in",
                 &[("file", &c.user_config().display())],
             )),
-            Some(c) => Health::Broken(tf(
+            Some((c, _)) => Health::Broken(tf(
                 "{file} doesn't include {drop_in}",
                 &[
                     ("file", &c.user_config().display()),
@@ -358,19 +393,22 @@ pub fn check_in(roots: &Roots, id: CheckId, installed_fonts: &[String]) -> Healt
                 ],
             )),
         },
-        CheckId::CompositorDropIn => match target() {
+        CheckId::CompositorDropIn => match target().map(|c| (c, unmanaged(c, &config_in(roots)))) {
             None => Health::Warn(t("No supported compositor detected").into()),
-            Some(c) if c.generated_file().exists() => {
+            Some((_, Some(why))) => Health::Ok(why),
+            Some((c, None)) if c.generated_file().exists() => {
                 Health::Ok(c.generated_file().display().to_string())
             }
-            Some(c) => Health::Broken(tf(
+            Some((c, _)) => Health::Broken(tf(
                 "{file} is missing",
                 &[("file", &c.generated_file().display())],
             )),
         },
-        CheckId::CompositorConflicts => match target() {
+        CheckId::CompositorConflicts => match target().map(|c| (c, unmanaged(c, &config_in(roots)))) {
             None => Health::Warn(t("No supported compositor detected").into()),
-            Some(c) => {
+            // Nothing of Mandara's to fight, and nothing to retire for.
+            Some((_, Some(why))) => Health::Ok(why),
+            Some((c, None)) => {
                 let cfg = mandara_config::ConfigStore::open_default()
                     .map(|s| s.snapshot())
                     .unwrap_or_default();
@@ -1029,6 +1067,43 @@ mod tests {
             vec![cmd(&["compositor", "sync"])],
             "the shell regenerates the drop-in"
         );
+    }
+
+    #[test]
+    fn no_drop_in_to_repair_where_mandara_writes_none() {
+        use mandara_ui::plugins::compositor::ID;
+        let cfg = ShellConfig::default();
+        for target in Target::ALL {
+            let why = unmanaged(target, &cfg);
+            assert_eq!(
+                why.is_some(),
+                target.self_configured() && target != Target::KWin,
+                "{target:?}: {why:?}"
+            );
+        }
+        let mut manual = cfg.clone();
+        manual.compositor.manage = false;
+        assert!(unmanaged(Target::Mango, &manual).is_some());
+        assert!(unmanaged(Target::River, &manual).is_some());
+        assert!(
+            unmanaged(Target::KWin, &manual).is_none(),
+            "KWin's startup entry is written either way"
+        );
+        let mut off = cfg.clone();
+        off.plugins.disabled.push(ID.into());
+        for target in Target::ALL {
+            assert!(unmanaged(target, &off).is_some(), "{target:?}");
+        }
+    }
+
+    #[test]
+    fn the_drop_in_checks_read_the_config_in_their_roots() {
+        let (_dir, roots) = sandbox();
+        assert!(config_in(&roots).compositor.manage, "defaults without a file");
+        write(&roots.config_file(), "[compositor]\nmanage = false\n");
+        assert!(!config_in(&roots).compositor.manage);
+        write(&roots.config_file(), "not toml [");
+        assert!(config_in(&roots).compositor.manage, "a broken file reads as the defaults");
     }
 
     #[test]

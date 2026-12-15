@@ -29,7 +29,7 @@ mod nav;
 mod recorder_row;
 mod store_page;
 pub(crate) use store_page::{
-    HIDDEN_PLUGINS, PLUGIN_CATEGORIES, plugin_art_cache_clear, plugin_icon, plugin_tile,
+    PLUGIN_CATEGORIES, plugin_art_cache_clear, plugin_icon, plugin_tile,
 };
 mod about_links;
 mod about_page;
@@ -2847,7 +2847,7 @@ impl Render for StudioView {
                         .child(diagnostics)
                         .into_any_element()
                 }
-                Section::Compositor => self.compositor_page(&cfg, &p, cx),
+                Section::Compositor => self.compositor_page(&cfg, &p, window, cx),
                 Section::Audio => self.audio_page(&cfg, &p, cx),
                 Section::Notifications => self.notifications_page(&cfg, &p, cx),
                 Section::Privacy => self.privacy_page(&cfg, &p, cx),

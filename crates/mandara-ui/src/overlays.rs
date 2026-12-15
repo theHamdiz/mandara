@@ -456,6 +456,7 @@ fn plugin_line(id: &str) -> String {
         "wallpaper" => "wallpaper picker open".into(),
         crate::plugins::wallpaper_generator::ID => "studio wallpaper".into(),
         crate::plugins::gpui_universe::ID => "studio gpui-universe".into(),
+        crate::plugins::compositor::ID => "studio compositor".into(),
         "quick-settings" => "sidebar open".into(),
         "keyboard-layout" | "workspaces" | "active-window" => format!("studio plugins/{id}"),
         _ => format!("panel open {id}"),
@@ -5139,6 +5140,10 @@ mod tests {
         assert_eq!(
             plugin_line(crate::plugins::gpui_universe::ID),
             "studio gpui-universe"
+        );
+        assert_eq!(
+            plugin_line(crate::plugins::compositor::ID),
+            "studio compositor"
         );
         // Plugins with a panel keep opening it.
         assert_eq!(plugin_line("media"), "panel open media");

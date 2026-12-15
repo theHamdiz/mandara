@@ -246,6 +246,7 @@ mod tests {
         "bluetooth",
         "clipboard",
         "clock",
+        "compositor",
         "desktop-calendar",
         "desktop-clocks",
         "desktop-countdown",
@@ -297,7 +298,7 @@ mod tests {
     fn a_fresh_install_turns_on_exactly_the_calm_default_set() {
         let r = registry();
         let c = ShellConfig::default();
-        let mut on: Vec<&str> = r.manifests().filter(|m| m.origin == PluginOrigin::Builtin && m.id != super::super::compositor::ID && r.is_enabled(&m.id, &c.plugins)).map(|m| m.id.as_str()).collect();
+        let mut on: Vec<&str> = r.manifests().filter(|m| m.origin == PluginOrigin::Builtin && r.is_enabled(&m.id, &c.plugins)).map(|m| m.id.as_str()).collect();
         on.sort_unstable();
         assert_eq!(on, ON_BY_DEFAULT);
         // Every plugin the default bar and sidebar show is on.

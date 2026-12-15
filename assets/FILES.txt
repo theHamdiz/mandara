@@ -97,6 +97,9 @@ assets/plugins/clock/icon.svg
 assets/plugins/color-picker/cover.png
 assets/plugins/color-picker/icon.png
 assets/plugins/color-picker/icon.svg
+assets/plugins/compositor/cover.png
+assets/plugins/compositor/icon.png
+assets/plugins/compositor/icon.svg
 assets/plugins/containers/cover.png
 assets/plugins/containers/icon.png
 assets/plugins/containers/icon.svg
