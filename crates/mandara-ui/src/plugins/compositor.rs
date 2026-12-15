@@ -286,6 +286,12 @@ async fn announce(report: Report, cx: &mut AsyncApp) {
     });
     let (report, fresh) = fresh.await;
     let Some(first) = fresh.first() else { return };
+    // Switched off (or notices turned off) while the problems were read:
+    // put them back so they are announced later.
+    if !cx.update(wanted) {
+        cx.background_executor().spawn(async move { dstate::unannounce(&report, &fresh) }).await;
+        return;
+    }
     let compositor = report.target.name();
     let summary = if fresh.len() == 1 {
         tf(

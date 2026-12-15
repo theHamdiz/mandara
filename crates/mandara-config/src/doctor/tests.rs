@@ -1197,3 +1197,22 @@ fn parallel_checkers_have_distinct_private_runtime_directories() {
     drop(directories);
     assert!(paths.iter().all(|path| !path.exists()));
 }
+
+#[test]
+fn problems_taken_back_are_announced_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("config.conf");
+    std::fs::write(&root, "a=1\n").unwrap();
+    let state = dir.path().join("doctor.json");
+    let env = CheckEnv {
+        argv: Some(spiteful_checker()),
+        version: Some("1.0".into()),
+        ..CheckEnv::default()
+    };
+    let (report, _) = state::check_cached_in(Target::Mango, &root, &env, &state);
+    let fresh = state::take_unannounced_in(&report, &state);
+    assert!(!fresh.is_empty());
+    assert!(state::take_unannounced_in(&report, &state).is_empty(), "announced once");
+    state::unannounce_in(&report, &fresh, &state);
+    assert_eq!(state::take_unannounced_in(&report, &state), fresh, "the notice wasn't shown: announced again later");
+}

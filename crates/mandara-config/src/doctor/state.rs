@@ -159,7 +159,7 @@ pub fn take_unannounced(report: &Report) -> Vec<super::Diagnostic> {
     take_unannounced_in(report, &state_path())
 }
 
-fn take_unannounced_in(report: &Report, path: &Path) -> Vec<super::Diagnostic> {
+pub(super) fn take_unannounced_in(report: &Report, path: &Path) -> Vec<super::Diagnostic> {
     with_state(path, |state| {
         let entry = state.targets.entry(key(report.target)).or_default();
         if entry.snoozed.as_ref().is_some_and(|(v, s)| *v == report.version && *s == stamps(&report.files)) {
@@ -169,6 +169,19 @@ fn take_unannounced_in(report: &Report, path: &Path) -> Vec<super::Diagnostic> {
         entry.announced.extend(fresh.iter().map(|d| d.id.clone()));
         fresh
     })
+}
+
+/// Puts problems [`take_unannounced`] took back, when their notification
+/// was not shown after all (the Compositor plugin was switched off).
+pub fn unannounce(report: &Report, problems: &[super::Diagnostic]) {
+    unannounce_in(report, problems, &state_path());
+}
+
+pub(super) fn unannounce_in(report: &Report, problems: &[super::Diagnostic], path: &Path) {
+    with_state(path, |state| {
+        let entry = state.targets.entry(key(report.target)).or_default();
+        entry.announced.retain(|id| !problems.iter().any(|d| &d.id == id));
+    });
 }
 
 /// "Remind me later": quiet until `target`'s config files or version
