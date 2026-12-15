@@ -11336,7 +11336,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "Memeriksa konfigurasi kompositor dengan pemeriksa milik kompositor itu sendiri dan menawarkan perbaikan, masing-masing dicadangkan"
 "Drop-in off" = "Drop-in mati"
 "Drop-in on" = "Drop-in hidup"
-"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "Menyunting file kompositor Anda sendiri tanpa bertanya; saat dimatikan, berhenti menulis drop-in-nya"
+"Edit your own compositor files without asking; switched off, it stops syncing its drop-in" = "Menyunting file kompositor Anda sendiri tanpa bertanya; saat dimatikan, berhenti menyinkronkan drop-in-nya"
 "How {compositor} reads Mandara's settings" = "Cara {compositor} membaca pengaturan Mandara"
 "Included" = "Disertakan"
 "Keep their own settings" = "Menyimpan pengaturannya sendiri"

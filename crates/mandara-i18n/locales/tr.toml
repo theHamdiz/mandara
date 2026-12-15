@@ -11576,7 +11576,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "Birleştirici yapılandırmanızı birleştiricinin kendi denetleyicisiyle denetler ve her biri yedekli düzeltmeler sunar"
 "Drop-in off" = "Drop-in kapalı"
 "Drop-in on" = "Drop-in açık"
-"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "Sormadan kendi birleştirici dosyalarınızı düzenlemek; kapalıyken kendi ek dosyasını yazmayı bırakır"
+"Edit your own compositor files without asking; switched off, it stops syncing its drop-in" = "Sormadan kendi birleştirici dosyalarınızı düzenlemek; kapalıyken kendi ek dosyasını eşitlemeyi bırakır"
 "How {compositor} reads Mandara's settings" = "{compositor}, Mandara ayarlarını nasıl okur"
 "Included" = "Dahil"
 "Keep their own settings" = "Kendi ayarlarını tutanlar"

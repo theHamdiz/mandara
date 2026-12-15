@@ -35,11 +35,12 @@ showing settings that would do nothing, and is a plugin too.
   look settings.
 - **The Compositor plugin.** Drop-in writing, the Config doctor and
   Studio → Compositor are now the Compositor plugin, on by default. Switch
-  it off in Plugins and Mandara stops writing its drop-in and checking
-  your config; workspaces, windows, the overview and keyboard shortcuts
-  keep working, and native bindings edited in the Compositor tab of
-  Keyboard Shortcuts are still saved to your compositor's config (on
-  River, applied to the running River).
+  it off in Plugins and Mandara stops syncing its drop-in automatically
+  and checking your config; workspaces, windows, the overview and
+  keyboard shortcuts keep working, and native bindings edited in the
+  Compositor tab of Keyboard Shortcuts are still saved to your
+  compositor's config (on River, applied to the running River), which can
+  also update a drop-in Mandara already wrote.
 
 ### Fixed
 

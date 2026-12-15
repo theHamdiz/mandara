@@ -11576,7 +11576,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "Проверяет конфигурацию композитора его собственной проверкой и предлагает исправления, каждое с резервной копией"
 "Drop-in off" = "Подключаемый файл выключен"
 "Drop-in on" = "Подключаемый файл включён"
-"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "Править ваши собственные файлы композитора без спроса; выключенный, он перестаёт записывать свой файл"
+"Edit your own compositor files without asking; switched off, it stops syncing its drop-in" = "Править ваши собственные файлы композитора без спроса; выключенный, он перестаёт синхронизировать свой файл"
 "How {compositor} reads Mandara's settings" = "Как {compositor} читает настройки Mandara"
 "Included" = "Подключён"
 "Keep their own settings" = "Хранят свои настройки сами"

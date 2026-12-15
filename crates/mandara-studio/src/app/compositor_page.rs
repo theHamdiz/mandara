@@ -2349,7 +2349,7 @@ pub(super) const GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
         tk("Checks your compositor config with the compositor's own checker and offers fixes, each backed up"),
         tk("Adds the one include line to your config when you ask, with a backup"),
     ],
-    wont: &[tk("Edit your own compositor files without asking; switched off, it stops writing its drop-in")],
+    wont: &[tk("Edit your own compositor files without asking; switched off, it stops syncing its drop-in")],
 };
 
 /// What Mandara does with the edited compositor's drop-in right now.

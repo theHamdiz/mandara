@@ -11337,7 +11337,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "কম্পোজিটরের নিজের পরীক্ষক দিয়ে আপনার কম্পোজিটর কনফিগ পরীক্ষা করে ও সমাধান দেয়, প্রতিটির ব্যাকআপসহ"
 "Drop-in off" = "ড্রপ-ইন বন্ধ"
 "Drop-in on" = "ড্রপ-ইন চালু"
-"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "না জিজ্ঞেস করে আপনার নিজের কম্পোজিটর ফাইল সম্পাদনা; বন্ধ থাকলে ড্রপ-ইন লেখা বন্ধ করে"
+"Edit your own compositor files without asking; switched off, it stops syncing its drop-in" = "না জিজ্ঞেস করে আপনার নিজের কম্পোজিটর ফাইল সম্পাদনা; বন্ধ থাকলে ড্রপ-ইন সিঙ্ক করা বন্ধ করে"
 "How {compositor} reads Mandara's settings" = "{compositor} কীভাবে Mandara-র সেটিংস পড়ে"
 "Included" = "অন্তর্ভুক্ত"
 "Keep their own settings" = "নিজেদের সেটিংস নিজেরা রাখে"

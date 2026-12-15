@@ -11572,7 +11572,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "用合成器自带的检查工具检查你的配置并提供修复，每项都有备份"
 "Drop-in off" = "附加配置已关闭"
 "Drop-in on" = "附加配置已开启"
-"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "未经询问修改你自己的合成器文件；关闭时不再写入它的附加配置"
+"Edit your own compositor files without asking; switched off, it stops syncing its drop-in" = "未经询问修改你自己的合成器文件；关闭时不再同步它的附加配置"
 "How {compositor} reads Mandara's settings" = "{compositor} 如何读取 Mandara 的设置"
 "Included" = "已包含"
 "Keep their own settings" = "使用各自设置"

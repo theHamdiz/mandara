@@ -2417,7 +2417,7 @@ Edit the desktop: move, resize, add and remove desktop widgets on the desktop it
 Edit this value in its source configuration to preserve its formatting.
 Edit user
 Edit window and screen captures
-Edit your own compositor files without asking; switched off, it stops writing its drop-in
+Edit your own compositor files without asking; switched off, it stops syncing its drop-in
 Editable native grant returned by permissions inspect
 Editor font
 Editor text size

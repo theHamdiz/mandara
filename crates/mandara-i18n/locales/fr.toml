@@ -11577,7 +11577,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "Vérifie la configuration de votre compositeur avec son propre vérificateur et propose des corrections, chacune sauvegardée"
 "Drop-in off" = "Fichier inclus désactivé"
 "Drop-in on" = "Fichier inclus activé"
-"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "Modifier vos propres fichiers du compositeur sans demander ; désactivé, il cesse d’écrire son drop-in"
+"Edit your own compositor files without asking; switched off, it stops syncing its drop-in" = "Modifier vos propres fichiers du compositeur sans demander ; désactivé, il cesse de synchroniser son drop-in"
 "How {compositor} reads Mandara's settings" = "Comment {compositor} lit les réglages de Mandara"
 "Included" = "Inclus"
 "Keep their own settings" = "Gardent leurs propres réglages"

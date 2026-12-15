@@ -11235,7 +11235,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "Kiểm tra cấu hình trình tổng hợp bằng chính trình kiểm tra của nó và đề xuất cách sửa, mỗi cách đều có sao lưu"
 "Drop-in off" = "Drop-in tắt"
 "Drop-in on" = "Drop-in bật"
-"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "Sửa tệp trình tổng hợp của bạn mà không hỏi; khi tắt, nó ngừng ghi tệp drop-in của mình"
+"Edit your own compositor files without asking; switched off, it stops syncing its drop-in" = "Sửa tệp trình tổng hợp của bạn mà không hỏi; khi tắt, nó ngừng đồng bộ tệp drop-in của mình"
 "How {compositor} reads Mandara's settings" = "Cách {compositor} đọc cài đặt của Mandara"
 "Included" = "Đã include"
 "Keep their own settings" = "Tự giữ cài đặt riêng"

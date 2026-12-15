@@ -11335,7 +11335,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "컴포지터 자체 검사기로 설정을 검사하고 수정 방법을 제안합니다(각각 백업)"
 "Drop-in off" = "드롭인 꺼짐"
 "Drop-in on" = "드롭인 켜짐"
-"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "묻지 않고 사용자의 컴포지터 파일 편집하기. 꺼져 있으면 드롭인을 더 이상 쓰지 않습니다"
+"Edit your own compositor files without asking; switched off, it stops syncing its drop-in" = "묻지 않고 사용자의 컴포지터 파일 편집하기. 꺼져 있으면 드롭인을 더 이상 동기화하지 않습니다"
 "How {compositor} reads Mandara's settings" = "{compositor}이(가) Mandara 설정을 읽는 방식"
 "Included" = "포함됨"
 "Keep their own settings" = "자체 설정 사용"

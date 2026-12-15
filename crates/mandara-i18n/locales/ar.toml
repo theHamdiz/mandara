@@ -11580,7 +11580,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "يفحص إعدادات المُركِّب بأداة الفحص الخاصة به ويقترح إصلاحات، مع نسخة احتياطية لكل منها"
 "Drop-in off" = "الملف المُضمَّن متوقف"
 "Drop-in on" = "الملف المُضمَّن مفعّل"
-"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "تعديل ملفات المُركِّب الخاصة بك دون سؤال؛ وعند إيقافها تتوقف عن كتابة ملفها المُولَّد"
+"Edit your own compositor files without asking; switched off, it stops syncing its drop-in" = "تعديل ملفات المُركِّب الخاصة بك دون سؤال؛ وعند إيقافها تتوقف عن مزامنة ملفها المُولَّد"
 "How {compositor} reads Mandara's settings" = "كيف يقرأ {compositor} إعدادات Mandara"
 "Included" = "مُضمَّن"
 "Keep their own settings" = "تحتفظ بإعداداتها الخاصة"

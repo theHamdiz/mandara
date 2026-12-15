@@ -11236,7 +11236,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "మీ కంపోజిటర్ కాన్ఫిగ్‌ను కంపోజిటర్ సొంత తనిఖీతో పరిశీలించి, ఒక్కోదానికి బ్యాకప్‌తో సవరణలు సూచిస్తుంది"
 "Drop-in off" = "డ్రాప్-ఇన్ ఆఫ్"
 "Drop-in on" = "డ్రాప్-ఇన్ ఆన్"
-"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "అడగకుండా మీ సొంత కంపోజిటర్ ఫైళ్లను మార్చడం; ఆఫ్‌లో ఉంటే తన డ్రాప్-ఇన్ ఫైల్ రాయడం ఆపేస్తుంది"
+"Edit your own compositor files without asking; switched off, it stops syncing its drop-in" = "అడగకుండా మీ సొంత కంపోజిటర్ ఫైళ్లను మార్చడం; ఆఫ్‌లో ఉంటే తన డ్రాప్-ఇన్ ఫైల్‌ను సింక్ చేయడం ఆపేస్తుంది"
 "How {compositor} reads Mandara's settings" = "{compositor} Mandara సెట్టింగ్‌లను ఎలా చదువుతుంది"
 "Included" = "చేర్చబడింది"
 "Keep their own settings" = "తమ సెట్టింగ్‌లను తామే ఉంచుకుంటాయి"

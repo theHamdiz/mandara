@@ -11235,7 +11235,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "Hukagua usanidi wa komposita kwa kikaguzi chake yenyewe na kupendekeza marekebisho, kila moja na nakala"
 "Drop-in off" = "Faili-jalizi imezimwa"
 "Drop-in on" = "Faili-jalizi imewashwa"
-"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "Kuhariri faili zako za komposita bila kuuliza; ikizimwa, huacha kuandika faili yake ya drop-in"
+"Edit your own compositor files without asking; switched off, it stops syncing its drop-in" = "Kuhariri faili zako za komposita bila kuuliza; ikizimwa, huacha kusawazisha faili yake ya drop-in"
 "How {compositor} reads Mandara's settings" = "Jinsi {compositor} inavyosoma mipangilio ya Mandara"
 "Included" = "Imejumuishwa"
 "Keep their own settings" = "Hutunza mipangilio yao wenyewe"

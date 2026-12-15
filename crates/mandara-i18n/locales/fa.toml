@@ -11336,7 +11336,7 @@
 "Checks your compositor config with the compositor's own checker and offers fixes, each backed up" = "پیکربندی کامپوزیتور را با بررسی‌گر خود آن بررسی می‌کند و اصلاح‌هایی پیشنهاد می‌دهد، هر کدام با نسخهٔ پشتیبان"
 "Drop-in off" = "فایل الحاقی خاموش"
 "Drop-in on" = "فایل الحاقی روشن"
-"Edit your own compositor files without asking; switched off, it stops writing its drop-in" = "ویرایش فایل‌های کامپوزیتور شما بدون پرسیدن؛ وقتی خاموش است دیگر فایل افزودنی خود را نمی‌نویسد"
+"Edit your own compositor files without asking; switched off, it stops syncing its drop-in" = "ویرایش فایل‌های کامپوزیتور شما بدون پرسیدن؛ وقتی خاموش است دیگر فایل افزودنی خود را همگام نمی‌کند"
 "How {compositor} reads Mandara's settings" = "{compositor} تنظیمات Mandara را چگونه می‌خواند"
 "Included" = "شامل شده"
 "Keep their own settings" = "تنظیمات خود را نگه می‌دارند"
