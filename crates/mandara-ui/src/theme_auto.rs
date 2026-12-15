@@ -144,6 +144,13 @@ struct HeldEcho {
     newest: u64,
 }
 
+impl HeldEcho {
+    /// The shell asked for a write after it came: that newer choice wins.
+    fn superseded(&self, generation: u64) -> bool {
+        generation > self.newest
+    }
+}
+
 /// Where a portal reading comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Source {
@@ -327,8 +334,11 @@ impl SystemSync {
 
     /// The shell's mode before the desktop was read (also while the saved
     /// decision still loads): a change from the first is the user's choice.
+    /// Tracked until the start-up reading is read or the shell's mode is
+    /// written, whichever comes first: being ready (the portal is late)
+    /// isn't enough while the saved decision still loads.
     fn note_mode(&mut self, dark: bool) {
-        if self.ready {
+        if self.seen.is_some() || self.pushed.is_some() {
             return;
         }
         match self.unread_mode {
@@ -343,7 +353,8 @@ impl SystemSync {
     /// A reading held for it is no echo: it comes back to be read.
     fn forget(&mut self, generation: u64, dark: bool) -> Option<Release> {
         self.outstanding[usize::from(dark)].retain(|o| o.generation != generation);
-        self.held_echo.take_if(|h| h.generation == generation).map(|h| Release::Live(h.reading))
+        let generation_now = self.generation;
+        self.held_echo.take_if(|h| h.generation == generation).filter(|h| !h.superseded(generation_now)).map(|h| Release::Live(h.reading))
     }
 
     /// Only following the desktop keeps an override to the shell: any
@@ -463,7 +474,7 @@ impl SystemSync {
         for side in &mut self.outstanding {
             side.retain(|o| o.generation >= generation || o.ran);
         }
-        if let Some(held) = held.filter(|_| !echoed) {
+        if let Some(held) = held.filter(|h| !echoed && !h.superseded(self.generation)) {
             return Some(Release::Live(held.reading));
         }
         self.settle(now)
@@ -824,30 +835,45 @@ mod tests {
     #[test]
     fn a_held_reading_survives_the_newer_writes_report() {
         let now = Instant::now();
-        let system = theme(ThemeAuto::System, false);
+        // In production order, with the desktop's color-scheme and the
+        // shell's mode tracked apart from the sync state.
+        // Both light at first.
+        let mut desktop: bool;
+        let mut shell = false;
         let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
+        // The user picks dark, then light: the writer claims dark, light waits.
         let dark = sync.push(true, true, now).unwrap();
         sync.claimed(dark.encode(), now);
         let light = sync.push(true, false, now).unwrap();
-        // The desktop turns dark on its own while the dark write runs.
-        assert_eq!(sync.reported(&system, Some(true), now), (false, None), "held");
-        // The writer finds dark set (no change), queues that notice, claims
-        // light and writes it; light's report reaches the UI first.
+        // The desktop turns dark on its own before the dark write reads the key.
+        desktop = true;
+        let system = |mode: bool| theme(ThemeAuto::System, mode);
+        assert_eq!(sync.reported(&system(shell), Some(desktop), now), (false, None), "held");
+        // The writer finds dark already set (no change) and queues that
+        // notice; it claims light and writes it; light's report comes first.
         sync.claimed(light.encode(), now);
-        assert_eq!(sync.reported(&system, Some(false), now), (true, None), "light's own write, in step");
-        assert!(sync.held_echo.is_some(), "the dark reading still waits for its write's outcome");
-        // Then dark's notice: no color-scheme change, so the desktop chose dark.
-        assert_eq!(sync.finished(dark.generation, true, false, now), Some(Release::Live(Some(true))));
-        assert!(sync.finished(light.generation, false, true, now).is_none(), "light landed on the desktop");
-        assert_eq!(sync.reported_from(&system, Some(true), Source::Held, None, now), (true, Some(true)), "followed");
-        // The shell's mode turns dark; the desktop holds light, so dark is
-        // written to its color-scheme, not only to GTK.
-        let request = sync.push(true, true, now).expect("written");
-        assert!(request.dark && !request.gtk_only, "the color-scheme is set to dark");
+        desktop = false;
+        assert_eq!(sync.reported(&system(shell), Some(desktop), now), (true, None), "light's own write, in step");
+        // desktop_written(dark): replayed at once, as `released` does.
+        let Some(Release::Live(reading)) = sync.finished(dark.generation, true, false, now) else { panic!("released") };
+        let (_, adopt) = sync.reported_from(&system(shell), reading, Source::Held, None, now);
+        assert_eq!(adopt, Some(true), "the desktop chose dark: followed");
+        shell = adopt.unwrap();
+        // evaluate pushes the shell's new mode: a color-scheme write, not
+        // only GTK, as the desktop holds light now.
+        let request = sync.push(true, shell, now).expect("written");
+        assert!(request.dark && !request.gtk_only);
+        // Light's notice, then the dark write runs and its echo comes back.
+        assert!(sync.finished(light.generation, false, true, now).is_none());
+        sync.claimed(request.encode(), now);
+        desktop = request.dark;
         assert!(sync.finished(request.generation, true, true, now).is_none());
-        assert_eq!(sync.pushed, Some(true), "shell and desktop both dark");
+        assert_eq!(sync.reported(&system(shell), Some(desktop), now), (true, None), "its echo, in step");
+        assert!(shell, "the shell is dark");
+        assert!(desktop, "the desktop's color-scheme is dark");
         // A choice made after the reading came is newer: its write's report
         // replaces the held reading.
+        let system = theme(ThemeAuto::System, false);
         let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
         let dark = sync.push(true, true, now).unwrap();
         sync.claimed(dark.encode(), now);
@@ -861,6 +887,25 @@ mod tests {
         sync.claimed(light_again.encode(), now);
         assert_eq!(sync.reported(&system, Some(false), now), (true, None));
         assert!(sync.held_echo.is_none(), "older than the user's newer choice");
+        // Still held when the newer choices come: they win at its outcome.
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
+        let dark = sync.push(true, true, now).unwrap();
+        sync.claimed(dark.encode(), now);
+        let light = sync.push(true, false, now).unwrap();
+        assert_eq!(sync.reported(&system, Some(true), now), (false, None), "held");
+        let dark_again = sync.push(true, true, now).unwrap();
+        assert_eq!(sync.forget(light.generation, false), None);
+        assert!(sync.push(true, false, now).is_some());
+        assert_eq!(sync.forget(dark_again.generation, true), None);
+        assert_eq!(sync.finished(dark.generation, true, false, now), None, "light, chosen later, isn't overridden");
+        assert!(sync.held_echo.is_none());
+        // Displaced instead: the same.
+        let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
+        let dark = sync.push(true, true, now).unwrap();
+        assert!(sync.push(true, false, now).is_some());
+        assert_eq!(sync.reported(&system, Some(true), now), (false, None), "held");
+        assert!(sync.push(true, true, now).is_some());
+        assert_eq!(sync.forget(dark.generation, true), None, "a newer choice came after it");
         assert_eq!(sync.finished(dark.generation, true, false, now), None);
     }
 
@@ -892,6 +937,15 @@ mod tests {
         let mut sync = SystemSync::starting(false);
         sync.note_mode(false);
         assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(true), now), (true, Some(true)), "unchanged: adopted");
+        // The portal is late (ready) while the decision still loads: nothing
+        // is written yet, and a choice then still counts.
+        let mut sync = SystemSync { ready: true, ..SystemSync::starting(false) };
+        sync.note_mode(true);
+        assert_eq!(sync.reported(&manual, Some(false), now), (true, None), "kept");
+        assert!(sync.push(true, true, now).is_some_and(|r| r.dark && !r.gtk_only));
+        let mut sync = SystemSync { ready: true, ..SystemSync::starting(false) };
+        sync.note_mode(false);
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(true), now), (true, Some(true)), "no choice: adopted");
         // Loading, then pushed, with no change: the reading is taken.
         let mut sync = SystemSync::default();
         sync.note_mode(false);

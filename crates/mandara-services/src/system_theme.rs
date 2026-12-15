@@ -54,7 +54,9 @@ pub trait Gsettings {
     /// The current value, `Ok(None)` when the schema or key isn't
     /// installed, `Err` when asking failed.
     fn get(&self, key: &str) -> Result<Option<String>, String>;
-    fn set(&self, key: &str, value: &str) -> Result<(), String>;
+    /// `Err`'s flag: the write may have landed all the same (it was
+    /// stopped at its deadline after it started).
+    fn set(&self, key: &str, value: &str) -> Result<(), (String, bool)>;
 }
 
 /// The real `gsettings` command (absent: nothing to do).
@@ -71,13 +73,14 @@ impl Gsettings for GsettingsCommand {
         }
     }
 
-    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+    fn set(&self, key: &str, value: &str) -> Result<(), (String, bool)> {
         // Its output isn't read: the exit status decides, and the read-back
         // in `set_confirmed` whether the value was saved.
         match run("gsettings", &["set", SCHEMA, key, value], false, GSETTINGS_TIMEOUT) {
             Run::Done(out) if out.status.success() => Ok(()),
-            Run::TimedOut => Err(format!("gsettings set {SCHEMA} {key} {value} timed out")),
-            Run::Missing | Run::Unreadable | Run::Done(_) => Err(format!("gsettings set {SCHEMA} {key} {value} failed")),
+            // dconf may have taken it before the command was stopped.
+            Run::TimedOut => Err((format!("gsettings set {SCHEMA} {key} {value} timed out"), true)),
+            Run::Missing | Run::Unreadable | Run::Done(_) => Err((format!("gsettings set {SCHEMA} {key} {value} failed"), false)),
         }
     }
 }
@@ -141,8 +144,11 @@ fn run(program: &str, args: &[&str], capture: bool, timeout: Duration) -> Run {
 /// then have landed (and be reported back by the portal) all the same.
 /// `Ok`/`Err` carry when the set returned (`None`: it wasn't sent): a
 /// reading taken during the confirming read may already hold the value.
+/// A set stopped at its deadline may have landed: it counts as sent, from
+/// when it was stopped (its echo is expected all the while it ran, and a
+/// reading taken before then may predate the write).
 fn set_confirmed(gs: &dyn Gsettings, key: &str, value: &str) -> Result<Instant, (String, Option<Instant>)> {
-    gs.set(key, value).map_err(|error| (error, None))?;
+    gs.set(key, value).map_err(|(error, maybe)| (error, maybe.then(Instant::now)))?;
     let sent = Instant::now();
     match gs.get(key) {
         Ok(Some(saved)) if saved == value => Ok(sent),
@@ -187,8 +193,17 @@ impl Env {
             Gtk::Three => (&BUILTIN_THEMES, "gtk-3.0"),
             Gtk::Four => (&BUILTIN_GTK4_THEMES, "gtk-4.0"),
         };
-        // GTK loads a theme folder's `gtk.css`: a folder without one is no theme.
-        builtin.contains(&name) || self.theme_dirs.iter().any(|dir| dir.join(name).join(folder).join("gtk.css").is_file())
+        // GTK loads `gtk.css` from `gtk-3.0` or a versioned `gtk-3.N` it
+        // searches (`gtk-4.N` for GTK 4): a folder without one is no theme.
+        let major = &folder[..folder.len() - 1];
+        let styled = |theme: &Path| {
+            std::fs::read_dir(theme).into_iter().flatten().flatten().any(|entry| {
+                let name = entry.file_name();
+                let versioned = name.to_str().and_then(|n| n.strip_prefix(major)).is_some_and(|minor| minor.parse::<u32>().is_ok());
+                versioned && entry.path().join("gtk.css").is_file()
+            })
+        };
+        builtin.contains(&name) || self.theme_dirs.iter().any(|dir| styled(&dir.join(name)))
     }
 }
 
@@ -449,6 +464,8 @@ mod tests {
         scheme_hangs: bool,
         /// `set` succeeds but the value is never saved (a failed dconf commit).
         loses_writes: bool,
+        /// `set` is stopped at its deadline after dconf took the value.
+        set_times_out: bool,
         /// When the last color-scheme read started.
         scheme_read: Cell<Option<Instant>>,
     }
@@ -459,7 +476,7 @@ mod tests {
         }
 
         fn with(pairs: &[(&str, &str)]) -> Self {
-            Self { values: RefCell::new(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()), refuse: false, scheme_hangs: false, loses_writes: false, scheme_read: Cell::new(None) }
+            Self { values: RefCell::new(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()), refuse: false, scheme_hangs: false, loses_writes: false, set_times_out: false, scheme_read: Cell::new(None) }
         }
     }
 
@@ -476,12 +493,15 @@ mod tests {
             Ok(self.value(key))
         }
 
-        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        fn set(&self, key: &str, value: &str) -> Result<(), (String, bool)> {
             if self.refuse {
-                return Err(format!("gsettings set {SCHEMA} {key} {value} failed"));
+                return Err((format!("gsettings set {SCHEMA} {key} {value} failed"), false));
             }
             if !self.loses_writes {
                 self.values.borrow_mut().insert(key.into(), value.into());
+            }
+            if self.set_times_out {
+                return Err((format!("gsettings set {SCHEMA} {key} {value} timed out"), true));
             }
             Ok(())
         }
@@ -666,6 +686,35 @@ mod tests {
         assert!(env.has_theme("Default-dark", Gtk::Four) && !env.has_theme("Default-dark", Gtk::Three));
         std::fs::write(dir.path().join("themes/Foo/gtk-4.0/gtk.css"), "").unwrap();
         assert!(env.has_theme("Foo", Gtk::Four), "with its stylesheet it is");
+    }
+
+    #[test]
+    fn a_set_stopped_at_its_deadline_may_have_landed() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path(), &[]);
+        let gs = FakeGsettings { set_times_out: true, ..FakeGsettings::with(&[(SCHEME_KEY, "prefer-light")]) };
+        let report = apply(true, true, &env, &gs);
+        assert!(report.scheme_unconfirmed, "its echo may still come");
+        assert!(report.scheme_at.is_some(), "stamped when it was stopped");
+        assert!(report.error.is_some());
+    }
+
+    #[test]
+    fn a_versioned_stylesheet_folder_is_a_theme() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path(), &[]);
+        let gtk3 = dir.path().join("themes/Baz/gtk-3.24");
+        std::fs::create_dir_all(&gtk3).unwrap();
+        std::fs::write(gtk3.join("gtk.css"), "").unwrap();
+        let gtk4 = dir.path().join("themes/Baz/gtk-4.16");
+        std::fs::create_dir_all(&gtk4).unwrap();
+        assert!(env.has_gtk3_theme("Baz"));
+        assert!(!env.has_theme("Baz", Gtk::Four), "no stylesheet in gtk-4.16");
+        std::fs::write(gtk4.join("gtk.css"), "").unwrap();
+        assert!(env.has_theme("Baz", Gtk::Four));
+        std::fs::create_dir_all(dir.path().join("themes/Qux/gtk-3.x")).unwrap();
+        std::fs::write(dir.path().join("themes/Qux/gtk-3.x/gtk.css"), "").unwrap();
+        assert!(!env.has_gtk3_theme("Qux"), "not a GTK version folder");
     }
 
     #[test]
