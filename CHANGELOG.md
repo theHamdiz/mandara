@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.53.0 — 2026-12-15
+
 Studio → Compositor is reorganized around an overview of what Mandara
 writes for your compositor, stops showing settings that would do nothing,
 and is now a plugin you can switch off.
