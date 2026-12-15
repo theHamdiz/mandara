@@ -315,6 +315,13 @@ async fn announce(report: Report, cx: &mut AsyncApp) {
     // put them back so they are announced later.
     if !cx.update(wanted) {
         cx.background_executor().spawn(async move { dstate::unannounce(&report, &fresh) }).await;
+        // Switched back on while they were put back: a check that ran in
+        // between found them still announced, so check again now.
+        cx.update(|cx| {
+            if wanted(cx) {
+                check_after_switch_on(cx);
+            }
+        });
         return;
     }
     let compositor = report.target.name();

@@ -1200,18 +1200,26 @@ fn parallel_checkers_have_distinct_private_runtime_directories() {
 
 #[test]
 fn problems_taken_back_are_announced_again() {
+    // Built in Rust: this test is about the announce state only, so it
+    // runs no checker.
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("config.conf");
-    std::fs::write(&root, "a=1\n").unwrap();
     let state = dir.path().join("doctor.json");
-    let env = CheckEnv {
-        argv: Some(spiteful_checker()),
+    let problem = |id: &str, severity| Diagnostic { id: id.into(), ..Diagnostic::new(severity, id) };
+    let report = Report {
+        target: Target::Mango,
+        checker: "mango -p -c".into(),
         version: Some("1.0".into()),
-        ..CheckEnv::default()
+        status: CheckerStatus::Ran,
+        verified_parser: true,
+        root: dir.path().join("config.conf"),
+        files: Vec::new(),
+        diagnostics: vec![problem("e1", Severity::Error), problem("w1", Severity::Warning), problem("i1", Severity::Info)],
+        checked_at: 0,
+        duration_ms: 0,
+        raw: String::new(),
     };
-    let (report, _) = state::check_cached_in(Target::Mango, &root, &env, &state);
     let fresh = state::take_unannounced_in(&report, &state);
-    assert!(!fresh.is_empty());
+    assert_eq!(fresh.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["e1", "w1"], "every problem but notes");
     assert!(state::take_unannounced_in(&report, &state).is_empty(), "announced once");
     state::unannounce_in(&report, &fresh, &state);
     assert_eq!(state::take_unannounced_in(&report, &state), fresh, "the notice wasn't shown: announced again later");
