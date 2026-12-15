@@ -160,6 +160,9 @@ assets/plugins/feeds/icon.svg
 assets/plugins/git-repos/cover.png
 assets/plugins/git-repos/icon.png
 assets/plugins/git-repos/icon.svg
+assets/plugins/gpui-universe/cover.png
+assets/plugins/gpui-universe/icon.png
+assets/plugins/gpui-universe/icon.svg
 assets/plugins/hadith/cover.png
 assets/plugins/hadith/icon.png
 assets/plugins/hadith/icon.svg

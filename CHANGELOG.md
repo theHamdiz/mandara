@@ -6,6 +6,24 @@ About → What's new shows it too.
 
 ## Unreleased
 
+GPUI Universe shows every project's picture and scrolls smoothly, and it
+is now a plugin you can switch off.
+
+### Improved
+
+- **GPUI Universe shows every picture.** Pictures no longer stop loading
+  after the first few dozen cards: the ones you scrolled past longest ago
+  make room for new ones. A screenshot that can't be loaded falls back to
+  the project's icon, a download that fails is tried again later, and
+  screenshots up to 8 MiB load.
+- **GPUI Universe scrolls smoothly.** Studio builds only the cards on
+  screen and downloads a few pictures at a time, for the cards you can
+  see.
+- **GPUI Universe is a plugin.** Studio → GPUI Universe, the launcher's
+  `&` search and `universe search|open` now belong to the GPUI Universe
+  plugin, on by default. Switch it off in Plugins and Mandara downloads
+  nothing from the list.
+
 ## 0.52.0 — 2026-12-15
 
 Light and dark now stay in step with the rest of your desktop, in both

@@ -260,6 +260,7 @@ mod tests {
         "desktop-visualizers",
         "desktop-weather",
         "desktop-world-clock",
+        "gpui-universe",
         "keyboard-layout",
         "language",
         "launcher",

@@ -11562,3 +11562,10 @@
 "creating the configuration check file" = "कॉन्फ़िगरेशन जाँच फ़ाइल बनाना"
 "Match the desktop" = "डेस्कटॉप से मिलाएँ"
 "Apps and the desktop switch light or dark with the shell, and the other way round" = "ऐप्स और डेस्कटॉप शेल के साथ हल्के या गहरे होते हैं, और उल्टा भी"
+
+# ── GPUI Universe plugin ──────────────────────────────────────
+"Browse apps and libraries built with GPUI, in Studio and the launcher" = "स्टूडियो और लॉन्चर में GPUI से बने ऐप और लाइब्रेरी देखें"
+"Shows the apps and libraries of the awesome-gpui list, with their pictures, in Studio" = "स्टूडियो में awesome-gpui सूची के ऐप और लाइब्रेरी उनकी तस्वीरों के साथ दिखाता है"
+"Adds GPUI projects to the launcher's search, under their own prefix" = "लॉन्चर की खोज में GPUI प्रोजेक्ट जोड़ता है, उनके अपने उपसर्ग के साथ"
+"Downloads the list and the pictures on screen only while you browse, and keeps a small cache" = "सूची और स्क्रीन पर दिखी तस्वीरें केवल ब्राउज़ करते समय डाउनलोड करता है, और एक छोटा कैश रखता है"
+"Install or run any project; its links open in your browser" = "कोई प्रोजेक्ट इंस्टॉल या चलाना; उसके लिंक आपके ब्राउज़र में खुलते हैं"

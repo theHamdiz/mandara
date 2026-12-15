@@ -11320,3 +11320,10 @@
 "creating the configuration check file" = "কনফিগারেশন পরীক্ষার ফাইল তৈরি করা"
 "Match the desktop" = "ডেস্কটপের সাথে মেলান"
 "Apps and the desktop switch light or dark with the shell, and the other way round" = "অ্যাপ ও ডেস্কটপ শেলের সাথে হালকা বা গাঢ় হয়, আর উল্টোটাও"
+
+# ── GPUI Universe plugin ──────────────────────────────────────
+"Browse apps and libraries built with GPUI, in Studio and the launcher" = "স্টুডিও ও লঞ্চারে GPUI দিয়ে তৈরি অ্যাপ ও লাইব্রেরি ব্রাউজ করুন"
+"Shows the apps and libraries of the awesome-gpui list, with their pictures, in Studio" = "স্টুডিওতে awesome-gpui তালিকার অ্যাপ ও লাইব্রেরি ছবিসহ দেখায়"
+"Adds GPUI projects to the launcher's search, under their own prefix" = "লঞ্চারের অনুসন্ধানে GPUI প্রকল্প যোগ করে, তাদের নিজস্ব উপসর্গে"
+"Downloads the list and the pictures on screen only while you browse, and keeps a small cache" = "শুধু ব্রাউজ করার সময় তালিকা ও স্ক্রিনে থাকা ছবি ডাউনলোড করে, এবং একটি ছোট ক্যাশ রাখে"
+"Install or run any project; its links open in your browser" = "কোনো প্রকল্প ইনস্টল বা চালানো; এর লিঙ্ক আপনার ব্রাউজারে খোলে"

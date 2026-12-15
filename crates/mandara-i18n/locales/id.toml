@@ -11319,3 +11319,10 @@
 "creating the configuration check file" = "membuat berkas pemeriksaan konfigurasi"
 "Match the desktop" = "Samakan dengan desktop"
 "Apps and the desktop switch light or dark with the shell, and the other way round" = "Aplikasi dan desktop beralih terang atau gelap bersama shell, begitu pula sebaliknya"
+
+# ── GPUI Universe plugin ──────────────────────────────────────
+"Browse apps and libraries built with GPUI, in Studio and the launcher" = "Jelajahi aplikasi dan pustaka yang dibuat dengan GPUI, di Studio dan peluncur"
+"Shows the apps and libraries of the awesome-gpui list, with their pictures, in Studio" = "Menampilkan aplikasi dan pustaka dari daftar awesome-gpui, beserta gambarnya, di Studio"
+"Adds GPUI projects to the launcher's search, under their own prefix" = "Menambahkan proyek GPUI ke pencarian peluncur, dengan awalan sendiri"
+"Downloads the list and the pictures on screen only while you browse, and keeps a small cache" = "Mengunduh daftar dan gambar di layar hanya saat Anda menjelajah, dan menyimpan cache kecil"
+"Install or run any project; its links open in your browser" = "Memasang atau menjalankan proyek apa pun; tautannya terbuka di peramban Anda"

@@ -11563,3 +11563,10 @@
 "creating the configuration check file" = "إنشاء ملف فحص الإعداد"
 "Match the desktop" = "مطابقة سطح المكتب"
 "Apps and the desktop switch light or dark with the shell, and the other way round" = "تتبدّل التطبيقات وسطح المكتب بين الفاتح والداكن مع الواجهة، والعكس كذلك"
+
+# ── GPUI Universe plugin ──────────────────────────────────────
+"Browse apps and libraries built with GPUI, in Studio and the launcher" = "تصفّح التطبيقات والمكتبات المبنية بـ GPUI في الاستوديو والمشغّل"
+"Shows the apps and libraries of the awesome-gpui list, with their pictures, in Studio" = "يعرض تطبيقات ومكتبات قائمة awesome-gpui مع صورها في الاستوديو"
+"Adds GPUI projects to the launcher's search, under their own prefix" = "يضيف مشاريع GPUI إلى بحث المشغّل، ببادئة خاصة بها"
+"Downloads the list and the pictures on screen only while you browse, and keeps a small cache" = "ينزّل القائمة والصور الظاهرة على الشاشة فقط أثناء التصفّح، ويحتفظ بذاكرة مؤقتة صغيرة"
+"Install or run any project; its links open in your browser" = "تثبيت أي مشروع أو تشغيله؛ روابطه تُفتح في متصفحك"

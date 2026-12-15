@@ -626,6 +626,14 @@
     "panel": null
   },
   {
+    "id": "gpui-universe",
+    "name": "GPUI Universe",
+    "palette": "twilight",
+    "motif": "orbits",
+    "angle": -5,
+    "panel": null
+  },
+  {
     "id": "share",
     "name": "Share to phone",
     "palette": "twilight",

@@ -11219,3 +11219,10 @@
 "creating the configuration check file" = "creazione del file di controllo della configurazione"
 "Match the desktop" = "Allinea al desktop"
 "Apps and the desktop switch light or dark with the shell, and the other way round" = "Le app e il desktop passano a chiaro o scuro con la shell, e viceversa"
+
+# ── GPUI Universe plugin ──────────────────────────────────────
+"Browse apps and libraries built with GPUI, in Studio and the launcher" = "Sfoglia app e librerie create con GPUI, in Studio e nel launcher"
+"Shows the apps and libraries of the awesome-gpui list, with their pictures, in Studio" = "Mostra le app e le librerie dell'elenco awesome-gpui, con le loro immagini, in Studio"
+"Adds GPUI projects to the launcher's search, under their own prefix" = "Aggiunge i progetti GPUI alla ricerca del launcher, con un prefisso tutto loro"
+"Downloads the list and the pictures on screen only while you browse, and keeps a small cache" = "Scarica l'elenco e le immagini sullo schermo solo mentre sfogli, e tiene una piccola cache"
+"Install or run any project; its links open in your browser" = "Installare o avviare alcun progetto; i suoi link si aprono nel tuo browser"

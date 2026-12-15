@@ -11318,3 +11318,10 @@
 "creating the configuration check file" = "구성 확인 파일 만들기"
 "Match the desktop" = "데스크톱과 맞추기"
 "Apps and the desktop switch light or dark with the shell, and the other way round" = "앱과 데스크톱이 셸과 함께 라이트 또는 다크로 바뀌고, 그 반대도 마찬가지입니다"
+
+# ── GPUI Universe plugin ──────────────────────────────────────
+"Browse apps and libraries built with GPUI, in Studio and the launcher" = "Studio와 런처에서 GPUI로 만든 앱과 라이브러리 둘러보기"
+"Shows the apps and libraries of the awesome-gpui list, with their pictures, in Studio" = "awesome-gpui 목록의 앱과 라이브러리를 사진과 함께 Studio에 표시합니다"
+"Adds GPUI projects to the launcher's search, under their own prefix" = "런처 검색에 GPUI 프로젝트를 고유 접두사로 추가합니다"
+"Downloads the list and the pictures on screen only while you browse, and keeps a small cache" = "둘러보는 동안에만 목록과 화면의 사진을 내려받고, 작은 캐시를 유지합니다"
+"Install or run any project; its links open in your browser" = "프로젝트 설치나 실행 (링크는 브라우저에서 열립니다)"

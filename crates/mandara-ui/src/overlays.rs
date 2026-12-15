@@ -1097,6 +1097,9 @@ impl SearchCtx {
             providers: l.providers.clone(),
             ..Self::default()
         };
+        if !crate::plugins::gpui_universe::on(&cfg.plugins) {
+            ctx.providers.universe.enabled = false;
+        }
         for id in GATHERED_PROVIDERS {
             if provider_on(&ctx.providers, id) {
                 ctx.load(id, cx);
@@ -2571,6 +2574,15 @@ pub(crate) fn focused_output(cx: &App) -> Option<mandara_core::OutputGeometry> {
     crate::outputs::overlay_output(&cx.try_global::<Outputs>()?.0, cx).cloned()
 }
 
+/// `launcher` with the GPUI Universe provider switched off, for while the
+/// `gpui-universe` plugin is off or removed (the person's own provider
+/// setting is kept for when it comes back).
+fn without_universe(launcher: &mandara_config::LauncherConfig) -> mandara_config::LauncherConfig {
+    let mut launcher = launcher.clone();
+    launcher.providers.universe.enabled = false;
+    launcher
+}
+
 /// Follows the prefix settings edited while the launcher is open: the
 /// providers ([`SearchCtx::follow_providers`], data gathered through
 /// `load`) and the AI Shell Agent's switch. The prefix help every look
@@ -2632,7 +2644,14 @@ impl LauncherView {
         // and restyle it while open.
         // Provider edits re-route it and re-offer the Beacon modes (#111).
         cx.observe(&config(cx), |this: &mut Self, config, cx| {
-            let launcher = &config.read(cx).get().launcher;
+            let shell = config.read(cx).get();
+            let gated;
+            let launcher = if crate::plugins::gpui_universe::on(&shell.plugins) {
+                &shell.launcher
+            } else {
+                gated = without_universe(&shell.launcher);
+                &gated
+            };
             let look_changed = launcher.look != this.look;
             let agent_changed = this
                 .agent
