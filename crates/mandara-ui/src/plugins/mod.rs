@@ -185,6 +185,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     boot_look::register(registry);
     sound_themes::register(registry);
     crate::bt_pairing::register(registry);
+    crate::nm_secrets::register(registry);
     audio::register(registry);
     quick_settings::register(registry);
     screenshot::register(registry);

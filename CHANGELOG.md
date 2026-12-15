@@ -6,6 +6,17 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Fixed
+
+- **Join a Wi-Fi network from the network panel.** Clicking a secured
+  network you never used now asks for its password in Mandara's own
+  dialog, instead of failing quietly. Mandara answers every password
+  NetworkManager needs: Wi-Fi, WPA3, WEP, enterprise (802.1X), VPN and
+  mobile broadband, and asks again when a saved password stops working.
+  Passwords NetworkManager keeps stay there; ones you chose to keep per
+  user go to your keyring, where GNOME's were saved too. Switch it off
+  in Studio → Network & Bluetooth → Network passwords.
+
 ## 0.53.0 — 2026-12-15
 
 Studio → Compositor is reorganized around an overview of what Mandara

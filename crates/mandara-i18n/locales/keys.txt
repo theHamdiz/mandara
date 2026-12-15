@@ -91,6 +91,7 @@
 5 GHz (speed)
 5K
 6 digits
+8 to 63 characters, or 64 hex digits
 8K
 8–63 characters; default: the saved or a generated one
 90°
@@ -1277,6 +1278,7 @@ Center of the screen
 Center panels under their button, on the screen, or push them to the screen edge on their side
 Center tile
 Centre
+Certificate password
 Chamfer
 Change
 Change GRUB settings
@@ -2512,6 +2514,8 @@ Enter the PIN
 Enter the current password
 Enter the passkey
 Enter the passphrase
+Enter the password for {network} as {user}.
+Enter the password for {network}.
 Enter the stream's address
 Enter this code on {device}, then press Enter on it.
 Enter unlocks · Esc cancels
@@ -4427,6 +4431,7 @@ Mandara Studio…
 Mandara and your apps follow your desktop's icon theme.
 Mandara answers pairing codes and connection requests (restart the shell to apply)
 Mandara apps
+Mandara asks for Wi-Fi, VPN and mobile passwords NetworkManager needs (restart the shell to apply)
 Mandara asks for your administrator password, backs up greetd's PAM file and changes only its own marked lines.
 Mandara asks for your keyring password when an app needs a saved secret (gnome-keyring / Secret Service). Skipped while another prompter, such as GNOME Shell, is running
 Mandara asks for your password when an app needs administrator rights (polkit). Skipped if another agent is already running
@@ -4665,6 +4670,7 @@ Mixes each side bar's accent into its background
 Mixes the theme accent into the bar's background
 Mixes the theme accent into the glass
 Miyamoto Musashi
+Mobile broadband
 Mocha
 Mocha Dark
 Mocha Lavender
@@ -4881,6 +4887,9 @@ Network access
 Network devices with addresses, gateway, DNS and MAC
 Network graph
 Network name
+Network password
+Network passwords
+Network sign-in
 Network speed
 Network, sound, power and upkeep, one click away
 NetworkManager isn't reachable
@@ -5776,6 +5785,7 @@ Password (8+ characters; empty keeps or makes one)
 Password (OpenVPN, optional)
 Password (empty for open networks)
 Password changed
+Password dialog
 Password dialog width
 Password prompts float
 Password symbols
@@ -6100,6 +6110,7 @@ Preview the eyedropper overlay for a few seconds without taking input
 Preview the fade
 Preview the fade shown before locking (move the mouse or wait to end it)
 Preview the lock screen
+Preview the network password dialog with a fake network (nothing connects)
 Preview the pairing dialog with a fake device (nothing is paired)
 Preview unavailable
 Preview — any password unlocks · Esc closes
@@ -6121,6 +6132,7 @@ Prism dispersion
 Privacy
 Privacy indicators
 Private community
+Private key password
 Private: recorded only on this computer
 Problem
 Procedural wallpapers and seamless video loops, made on your machine in any size
@@ -9246,6 +9258,7 @@ VPN
 VPN / tunnel
 VPN name or UUID
 VPN notifications
+VPN password
 VPN {name}
 VPN {name} connected
 VPN {name} disconnected
@@ -9325,6 +9338,7 @@ Volume up
 Volume, brightness and the other pop-up indicators
 W
 WASM plugins
+WEP key
 WHAT IT CHANGES
 WIDTHxHEIGHT in pixels (default 2560x1440)
 WPA passphrase
@@ -9516,6 +9530,7 @@ Where the middle group sits
 Where the middle group sits along the edge
 Where the ring names its items
 Whether Mandara's pairing agent is registered with BlueZ
+Whether Mandara's password agent is registered with NetworkManager
 Whether presentation mode is on, for how long, and what it will restore (JSON)
 Whether the hotspot runs, and its network name
 Which AUR helper updates AUR packages, as you; its sudo asks through Mandara's password dialog. Automatic prefers paru, then yay
@@ -9543,6 +9558,7 @@ Whose sound is recorded as system sound
 Wi-Fi
 Wi-Fi and wired connectivity
 Wi-Fi is off
+Wi-Fi password
 Wi-Fi, Bluetooth, do not disturb and more; shapes that change when on
 Wi-Fi, VPN, hotspot and Bluetooth devices
 Widest name
@@ -10653,6 +10669,7 @@ your default
 {name} won't be able to sign in any more. This can't be undone.
 {name} · changed
 {name} · on the desktop
+{network} needs a password to connect.
 {n} accounts · {backend}
 {n} apps
 {n} ayahs

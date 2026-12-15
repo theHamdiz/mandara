@@ -351,6 +351,7 @@ mandara msg network vpn up Office    # vpn list|down|import <file> [name]|remove
 mandara msg network saved list       # saved forget|autoconnect|priority
 mandara msg network ipv4 set Home manual 192.168.1.20/24 192.168.1.1 1.1.1.1   # ipv4 show <name>; network devices
 mandara msg network wifi scan        # wifi list|connect|disconnect|power|hidden <ssid>
+mandara msg network agent            # is the password agent registered? network secrets-demo wifi|retry|enterprise|vpn
 mandara msg bluetooth pair "WH-1000XM5"   # trust on|off, rename, forget, adapter hci1, auto-connect on, pairing-demo confirm
 mandara msg bluetooth refresh        # reread adapter and device state without restarting the shell
 mandara msg net-speed status         # addresses, public-ip, test [MB]

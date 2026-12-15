@@ -246,7 +246,7 @@ all displays disconnect and restores its surfaces when a display returns.
 |---|---|
 | **Displays** | **Arrangement**: the canvas, a card per display under it with two or more (also one that's off), Apply / Reset with a keep-or-revert countdown, and the selected display's power, resolution, refresh rate, scale, rotation and adaptive sync in aligned rows; **Shell on each display** (bar, dock, OSDs, launcher & pop-ups, notifications, wallpaper); **Profiles** as same-size cards (Apply, Delete, *Connected*), *Save as profile*, keep after restart and the revert / auto-profile settings; **Monitor brightness** (DDC/CI); **Night light**. |
 | **Audio & Media** | Per-app mixer and outputs, default devices (rename, hide), volume step and ceiling, ignored players, shell sounds, visualizer and lyrics. |
-| **Network & Bluetooth** | Connection details, VPNs (WireGuard / OpenVPN import), hotspot with QR, saved networks, static IP / DNS; Bluetooth devices, pairing dialog, auto-connect, adapter. |
+| **Network & Bluetooth** | Connection details, the network password dialog, VPNs (WireGuard / OpenVPN import), hotspot with QR, saved networks, static IP / DNS; Bluetooth devices, pairing dialog, auto-connect, adapter. |
 | **Power & Idle** | Status, idle timeouts (mains / battery), lock behaviour, idle commands, battery alerts (the Power panel's style, Classic or Modern, and the bar battery's pulses: coral while critical, a gentle breath while charging) and profiles, the power menu editor (entries, style, and the dock's **Position**: opposite the sidebar, left, right, top center or bottom center — at the top or bottom it hangs from the bar there, one piece with it in the edge-frame styles and a card next to a floating bar, or from the screen edge when the bar is elsewhere, which the preview says; the grid always opens in the middle, and so do the **Cards**, separate floating cards in a **Row** or a **Column** under *Card layout*, which locks the position with that reason), event hooks. |
 | **Input** | Keyboard layouts and labels, repeat, Num Lock; mouse and touchpad; focus follows mouse. The cursor lives on Themes → Cursors (a card here links there). |
 | **Keyboard Shortcuts** | Two tabs. **Mandara** holds the shell's shortcuts, chord capture and conflict detection; **Add a shortcut** starts from an action, and **Program** runs your command. **Compositor** detects the running compositor, lists its native bindings and supported includes, and searches by keys, action or source. The virtualized list fills the available height; the value editor sits beside it in wide windows. Narrow windows switch between the list and editor, keeping both at full height. Select a row to edit individual values, then **Save**, **Cancel** or **Undo**. Page Up / Page Down follows the visible row count. Clean selections switch directly; save or cancel a changed draft before switching. Clashes with Mandara's shortcuts are marked. Saves preserve surrounding text and symlinks, take timestamped backups, reject stale sources and use native validation where available. Computed or unsupported bindings explain why they are read-only. Scanning never executes configuration scripts. Open it with `mandara studio shortcuts/compositor`. |
@@ -530,7 +530,10 @@ and verifies models, and provides a dry-run test bench. See
   / OpenVPN `.ovpn` files into NetworkManager (`.ovpn` needs
   NetworkManager's OpenVPN plugin, which the installer offers); a Wi-Fi
   hotspot with a QR code phones scan to join; saved networks (auto-join,
-  priority, forget, static IP / DNS, hidden networks); Bluetooth devices
+  priority, forget, static IP / DNS, hidden networks); Mandara's own
+  network password dialog (a NetworkManager secret agent: Wi-Fi, 802.1X,
+  VPN and mobile passwords, agent-owned secrets kept in the keyring);
+  Bluetooth devices
   with battery, trust, rename, forget and pairing through Mandara's own
   pairing dialog (`org.bluez.Agent1`: passkey compare, PIN, authorize),
   trusted devices reconnecting on power-on, adapter choice and connection
