@@ -345,8 +345,12 @@ impl EntityInputHandler for SecretsDialog {
         (!self.preedit.is_empty()).then(|| start..start + self.preedit.encode_utf16().count())
     }
 
+    /// The input method gave up composing (focus moved, a click): what it
+    /// showed becomes part of the password, as it would in any text field.
+    /// Deleting a composition comes as an empty `replace_and_mark`.
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.preedit.zeroize();
+        let composed = Zeroizing::new(std::mem::take(&mut *self.preedit));
+        self.type_text(&composed);
         cx.notify();
     }
 

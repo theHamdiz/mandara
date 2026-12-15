@@ -192,6 +192,26 @@ struct Shared {
     events: async_channel::Sender<SecretEvent>,
     pending: Mutex<HashMap<u64, Pending>>,
     next: AtomicU64,
+    /// Keyring writes run one at a time, in order: this is the end of the
+    /// latest scheduled one, which the next waits for.
+    last_write: Mutex<Option<futures::channel::oneshot::Receiver<()>>>,
+    /// Each connection's latest scheduled write (see [`Shared::persist`]).
+    generations: Mutex<HashMap<String, u64>>,
+}
+
+/// A keyring write's place in line ([`Shared::schedule`]).
+struct Turn {
+    uuid: String,
+    generation: u64,
+    after: Option<futures::channel::oneshot::Receiver<()>>,
+    /// Dropped when the write ends.
+    _done: futures::channel::oneshot::Sender<()>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Write {
+    Save,
+    Delete,
 }
 
 /// How a [`Shared::ask`] ended.
@@ -204,7 +224,36 @@ enum Answer {
 
 impl Shared {
     fn new(events: async_channel::Sender<SecretEvent>) -> Self {
-        Self { events, pending: Mutex::new(HashMap::new()), next: AtomicU64::new(1) }
+        Self { events, pending: Mutex::new(HashMap::new()), next: AtomicU64::new(1), last_write: Mutex::new(None), generations: Mutex::new(HashMap::new()) }
+    }
+
+    /// Claims the next keyring write for `uuid`. Writes run strictly in the
+    /// order they were scheduled, whatever order they are awaited in.
+    fn schedule(&self, uuid: &str) -> Turn {
+        let generation = {
+            let mut generations = self.generations.lock();
+            let generation = generations.entry(uuid.to_string()).or_default();
+            *generation += 1;
+            *generation
+        };
+        let (done, next) = futures::channel::oneshot::channel();
+        let after = self.last_write.lock().replace(next);
+        Turn { uuid: uuid.to_string(), generation, after, _done: done }
+    }
+
+    /// Runs a write in its turn. A save that a later save or delete of the
+    /// same connection superseded is skipped (it would only bring back
+    /// stale or deleted secrets) and counts as done.
+    async fn persist<F: Future<Output = Result<(), String>>>(&self, turn: Turn, kind: Write, write: impl FnOnce() -> F) -> Result<(), String> {
+        if let Some(after) = turn.after {
+            // Err: the earlier write ended without signalling: still its end.
+            let _ = after.await;
+        }
+        if kind == Write::Save && self.generations.lock().get(&turn.uuid) != Some(&turn.generation) {
+            return Ok(());
+        }
+        write().await
+        // `turn._done` drops here, letting the next write run.
     }
 
     fn answer(&self, reply: SecretReply) {
@@ -223,12 +272,17 @@ impl Shared {
         Ticket { shared: self, id, rx }
     }
 
+    /// Whether the request is still wanted (not cancelled by NetworkManager).
+    fn is_pending(&self, id: u64) -> bool {
+        self.pending.lock().contains_key(&id)
+    }
+
     /// Shows the request and waits for the user's answer (or the timeout,
     /// or NetworkManager's cancel). A request cancelled before it was shown
     /// is never shown.
     async fn ask(&self, ticket: Ticket<'_>, mut request: SecretRequest, timeout: Duration) -> Answer {
         let id = ticket.id;
-        if !self.pending.lock().contains_key(&id) {
+        if !self.is_pending(id) {
             return Answer::Gone;
         }
         request.id = id;
@@ -338,8 +392,8 @@ const PEM_ENCRYPTED: &str = "ENCRYPTED";
 /// The secrets a VPN plugin needs by its own rules, for profiles that
 /// carry no `*-flags` for them (an imported `.ovpn` with an encrypted key
 /// and no `auth-user-pass`). Only OpenVPN's rules are known; other plugins
-/// rely on flags and hints.
-fn vpn_contract(service: &str, data: &HashMap<String, String>) -> Vec<String> {
+/// rely on flags and hints. `key_encrypted` comes from [`key_encrypted`].
+fn vpn_contract(service: &str, data: &HashMap<String, String>, key_encrypted: bool) -> Vec<String> {
     let get = |k: &str| data.get(k).map(String::as_str).unwrap_or_default();
     if service != OPENVPN_SERVICE {
         return Vec::new();
@@ -349,7 +403,7 @@ fn vpn_contract(service: &str, data: &HashMap<String, String>) -> Vec<String> {
     if matches!(kind, "password" | "password-tls") {
         keys.push("password".to_string());
     }
-    if matches!(kind, "tls" | "password-tls") && !get("key").is_empty() && std::fs::read_to_string(get("key")).is_ok_and(|pem| pem.contains(PEM_ENCRYPTED)) {
+    if key_encrypted {
         keys.push("cert-pass".to_string());
     }
     if get("proxy-type") == "http" && !get("http-proxy-username").is_empty() {
@@ -358,10 +412,46 @@ fn vpn_contract(service: &str, data: &HashMap<String, String>) -> Vec<String> {
     keys
 }
 
+/// The private key file of an OpenVPN profile that may need a password
+/// (TLS modes), if any.
+fn openvpn_key(conn: &Settings, setting: &str) -> Option<String> {
+    if setting != "vpn" || string(conn, "vpn", "service-type").as_deref() != Some(OPENVPN_SERVICE) {
+        return None;
+    }
+    let data = dict(conn, "vpn", "data");
+    let kind = data.get("connection-type").map(String::as_str).unwrap_or("tls");
+    let key = data.get("key").filter(|k| !k.is_empty())?;
+    matches!(kind, "tls" | "password-tls").then(|| key.clone())
+}
+
+/// The most of a key file read to find its PEM header.
+const KEY_HEAD_BYTES: u64 = 64 * 1024;
+/// How long reading a key file may take (a stalled mount); past it the key
+/// counts as unencrypted, and the request goes on.
+const KEY_READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Whether the key file is an encrypted PEM key. Read on the blocking pool,
+/// bounded in size and time, so a stalled filesystem never holds the
+/// service runtime or the request past its deadline.
+async fn key_encrypted(path: String, limit: Duration) -> bool {
+    use std::io::Read as _;
+    let read = crate::runtime::unblock(move || {
+        let mut head = Vec::new();
+        std::fs::File::open(&path).and_then(|f| f.take(KEY_HEAD_BYTES).read_to_end(&mut head)).is_ok_and(|_| String::from_utf8_lossy(&head).contains(PEM_ENCRYPTED))
+    });
+    match futures::future::select(Box::pin(read), Box::pin(async_io::Timer::after(limit))).await {
+        futures::future::Either::Left((encrypted, _)) => encrypted,
+        futures::future::Either::Right(_) => {
+            tracing::warn!("network secrets: reading the VPN key took too long; not asking for its password");
+            false
+        }
+    }
+}
+
 /// What to ask for: the fields, and a VPN plugin's message. `None` when the
 /// setting has nothing the dialog can ask (NetworkManager then hears
 /// `NoSecrets`).
-fn plan(conn: &Settings, setting: &str, hints: &[String], request_new: bool) -> Option<(Vec<SecretField>, Option<String>)> {
+fn plan(conn: &Settings, setting: &str, hints: &[String], request_new: bool, key_encrypted: bool) -> Option<(Vec<SecretField>, Option<String>)> {
     let field = |key: &str| SecretField { key: key.to_string(), kind: kind_of(key) };
     let message = hints.iter().find_map(|h| h.strip_prefix(VPN_MESSAGE_HINT)).map(str::to_string);
     let named: Vec<&String> = hints.iter().filter(|h| !h.starts_with(VPN_MESSAGE_HINT)).collect();
@@ -380,7 +470,7 @@ fn plan(conn: &Settings, setting: &str, hints: &[String], request_new: bool) -> 
             let data = dict(conn, "vpn", "data");
             let saved = dict(conn, "vpn", "secrets");
             let flagged = data.keys().filter_map(|k| k.strip_suffix("-flags")).map(str::to_string);
-            let mut keys: Vec<String> = flagged.chain(vpn_contract(&string(conn, "vpn", "service-type").unwrap_or_default(), &data)).collect();
+            let mut keys: Vec<String> = flagged.chain(vpn_contract(&string(conn, "vpn", "service-type").unwrap_or_default(), &data, key_encrypted)).collect();
             keys.sort();
             keys.dedup();
             keys.retain(|k| secret_flags(conn, "vpn", k) & SECRET_NOT_REQUIRED == 0 && (request_new || !saved.contains_key(k)));
@@ -547,11 +637,19 @@ impl Agent {
     ) -> Result<Settings, AgentError> {
         Self::check(bus, &header).await?;
         let request_new = flags & GET_REQUEST_NEW != 0;
-        let Some((fields, message)) = plan(&connection, &setting_name, &hints, request_new) else {
+        // Registered before any waiting (the key file, the keyring), so
+        // NetworkManager's cancel finds it; all of it counts against one
+        // deadline.
+        let deadline = std::time::Instant::now() + ANSWER_TIMEOUT;
+        let ticket = self.shared.begin(connection_path.as_str(), &setting_name);
+        let key_encrypted = match openvpn_key(&connection, &setting_name) {
+            Some(_) if !self.shared.is_pending(ticket.id) => return Err(AgentError::AgentCanceled("cancelled by NetworkManager".into())),
+            Some(path) => key_encrypted(path, KEY_READ_TIMEOUT).await,
+            None => false,
+        };
+        let Some((fields, message)) = plan(&connection, &setting_name, &hints, request_new, key_encrypted) else {
             return Err(AgentError::NoSecrets(format!("nothing to ask for {setting_name}")));
         };
-        // Registered before any waiting, so NetworkManager's cancel finds it.
-        let ticket = self.shared.begin(connection_path.as_str(), &setting_name);
         let uuid = string(&connection, "connection", "uuid").unwrap_or_default();
         let owned_by_agent = fields.iter().all(|f| secret_flags(&connection, &setting_name, &f.key) & SECRET_AGENT_OWNED != 0);
         if owned_by_agent
@@ -566,7 +664,7 @@ impl Agent {
         }
         let (name, kind) = describe(&connection, &setting_name);
         let request = SecretRequest { id: 0, connection: name.clone(), kind, fields, retry: request_new, message };
-        match self.shared.ask(ticket, request, ANSWER_TIMEOUT).await {
+        match self.shared.ask(ticket, request, deadline.saturating_duration_since(std::time::Instant::now())).await {
             Answer::Values(values) => {
                 let keep: Vec<(String, String, Zeroizing<String>)> = values
                     .iter()
@@ -577,10 +675,13 @@ impl Agent {
                     .map(|(k, v)| (setting_name.clone(), k.clone(), v.clone()))
                     .collect();
                 // Saving may wait on a keyring unlock prompt: never let it
-                // hold NetworkManager's answer past its deadline.
+                // hold NetworkManager's answer past its deadline. Its turn is
+                // taken now, so a later SaveSecrets / DeleteSecrets comes
+                // after it (and a later one supersedes it).
                 if !keep.is_empty() {
+                    let (shared, turn) = (self.shared.clone(), self.shared.schedule(&uuid));
                     crate::runtime::spawn("network-secret-save", async move {
-                        if let Err(e) = keyring_store(&uuid, &name, &keep).await {
+                        if let Err(e) = shared.persist(turn, Write::Save, || keyring_store(&uuid, &name, &keep)).await {
                             tracing::warn!("network secrets: not kept in the keyring ({e})");
                         }
                     });
@@ -608,13 +709,16 @@ impl Agent {
         Self::check(bus, &header).await?;
         let uuid = string(&connection, "connection", "uuid").unwrap_or_default();
         let name = string(&connection, "connection", "id").unwrap_or_default();
-        keyring_store(&uuid, &name, &agent_owned(&connection)).await.map_err(AgentError::Failed)
+        let secrets = agent_owned(&connection);
+        let turn = self.shared.schedule(&uuid);
+        self.shared.persist(turn, Write::Save, || keyring_store(&uuid, &name, &secrets)).await.map_err(AgentError::Failed)
     }
 
     async fn delete_secrets(&self, #[zbus(connection)] bus: &zbus::Connection, #[zbus(header)] header: zbus::message::Header<'_>, connection: Settings, _connection_path: OwnedObjectPath) -> Result<(), AgentError> {
         Self::check(bus, &header).await?;
         let uuid = string(&connection, "connection", "uuid").ok_or_else(|| AgentError::InvalidConnection("the connection has no UUID".into()))?;
-        keyring_delete(&uuid).await.map_err(AgentError::Failed)
+        let turn = self.shared.schedule(&uuid);
+        self.shared.persist(turn, Write::Delete, || keyring_delete(&uuid)).await.map_err(AgentError::Failed)
     }
 }
 
@@ -749,29 +853,29 @@ mod tests {
     fn wifi_asks_for_the_right_key() {
         let wsec = "802-11-wireless-security";
         let psk = conn(&[(wsec, "key-mgmt", ov("wpa-psk"))]);
-        assert_eq!(keys(plan(&psk, wsec, &[], false)), [("psk".into(), FieldKind::WifiPassword)]);
+        assert_eq!(keys(plan(&psk, wsec, &[], false, false)), [("psk".into(), FieldKind::WifiPassword)]);
         let sae = conn(&[(wsec, "key-mgmt", ov("sae"))]);
-        assert_eq!(keys(plan(&sae, wsec, &[], false)), [("psk".into(), FieldKind::Password)], "WPA3 passwords have no length rule");
+        assert_eq!(keys(plan(&sae, wsec, &[], false, false)), [("psk".into(), FieldKind::Password)], "WPA3 passwords have no length rule");
         let wep = conn(&[(wsec, "key-mgmt", ov("none")), (wsec, "wep-tx-keyidx", ov(2u32))]);
-        assert_eq!(keys(plan(&wep, wsec, &[], false)), [("wep-key2".into(), FieldKind::WepKey)]);
+        assert_eq!(keys(plan(&wep, wsec, &[], false, false)), [("wep-key2".into(), FieldKind::WepKey)]);
         let leap = conn(&[(wsec, "key-mgmt", ov("ieee8021x")), (wsec, "auth-alg", ov("leap"))]);
-        assert_eq!(keys(plan(&leap, wsec, &[], false)), [("leap-password".into(), FieldKind::Password)]);
+        assert_eq!(keys(plan(&leap, wsec, &[], false, false)), [("leap-password".into(), FieldKind::Password)]);
         // OWE and enterprise have nothing to ask here.
-        assert!(plan(&conn(&[(wsec, "key-mgmt", ov("owe"))]), wsec, &[], false).is_none());
+        assert!(plan(&conn(&[(wsec, "key-mgmt", ov("owe"))]), wsec, &[], false, false).is_none());
         // NetworkManager's hints win.
-        assert_eq!(keys(plan(&psk, wsec, &["wep-key0".into()], false)), [("wep-key0".into(), FieldKind::WepKey)]);
+        assert_eq!(keys(plan(&psk, wsec, &["wep-key0".into()], false, false)), [("wep-key0".into(), FieldKind::WepKey)]);
     }
 
     #[test]
     fn enterprise_vpn_and_mobile() {
         let peap = conn(&[("802-1x", "eap", ov(vec!["peap".to_string()]))]);
-        assert_eq!(keys(plan(&peap, "802-1x", &[], false)), [("password".into(), FieldKind::Password)]);
+        assert_eq!(keys(plan(&peap, "802-1x", &[], false, false)), [("password".into(), FieldKind::Password)]);
         let tls = conn(&[("802-1x", "eap", ov(vec!["tls".to_string()]))]);
-        assert_eq!(keys(plan(&tls, "802-1x", &[], false)), [("private-key-password".into(), FieldKind::KeyPassword)]);
+        assert_eq!(keys(plan(&tls, "802-1x", &[], false, false)), [("private-key-password".into(), FieldKind::KeyPassword)]);
         let sim = conn(&[("802-1x", "eap", ov(vec!["sim".to_string()]))]);
-        assert_eq!(keys(plan(&sim, "802-1x", &[], false)), [("pin".into(), FieldKind::Pin)], "EAP-SIM needs the PIN");
+        assert_eq!(keys(plan(&sim, "802-1x", &[], false, false)), [("pin".into(), FieldKind::Pin)], "EAP-SIM needs the PIN");
         let inner_tls = conn(&[("802-1x", "eap", ov(vec!["ttls".to_string()])), ("802-1x", "phase2-autheap", ov("tls"))]);
-        assert_eq!(keys(plan(&inner_tls, "802-1x", &[], false)), [("phase2-private-key-password".into(), FieldKind::KeyPassword)]);
+        assert_eq!(keys(plan(&inner_tls, "802-1x", &[], false, false)), [("phase2-private-key-password".into(), FieldKind::KeyPassword)]);
 
         // An imported .ovpn with an encrypted key and no flags still asks.
         let dir = tempfile::tempdir().unwrap();
@@ -779,23 +883,28 @@ mod tests {
         std::fs::write(&key, "-----BEGIN ENCRYPTED PRIVATE KEY-----\n").unwrap();
         let data = HashMap::from([("connection-type".to_string(), "tls".to_string()), ("key".to_string(), key.display().to_string())]);
         let ovpn = conn(&[("vpn", "service-type", ov(OPENVPN_SERVICE)), ("vpn", "data", ov(data.clone()))]);
-        assert_eq!(keys(plan(&ovpn, "vpn", &[], false)), [("cert-pass".into(), FieldKind::CertPassword)]);
+        let path = openvpn_key(&ovpn, "vpn").expect("TLS mode with a key file");
+        let encrypted = crate::runtime::block_on(key_encrypted(path.clone(), KEY_READ_TIMEOUT));
+        assert_eq!(keys(plan(&ovpn, "vpn", &[], false, encrypted)), [("cert-pass".into(), FieldKind::CertPassword)]);
         std::fs::write(&key, "-----BEGIN PRIVATE KEY-----\n").unwrap();
-        assert!(plan(&ovpn, "vpn", &[], false).is_none(), "a plain key needs nothing");
+        let encrypted = crate::runtime::block_on(key_encrypted(path, KEY_READ_TIMEOUT));
+        assert!(plan(&ovpn, "vpn", &[], false, encrypted).is_none(), "a plain key needs nothing");
+        assert!(!crate::runtime::block_on(key_encrypted(dir.path().join("missing").display().to_string(), KEY_READ_TIMEOUT)));
+        assert_eq!(openvpn_key(&ovpn, "802-1x"), None);
         let mut both = data;
         both.insert("connection-type".into(), "password-tls".into());
         let ovpn = conn(&[("vpn", "service-type", ov(OPENVPN_SERVICE)), ("vpn", "data", ov(both))]);
-        assert_eq!(keys(plan(&ovpn, "vpn", &[], false)), [("password".into(), FieldKind::Password)]);
+        assert_eq!(keys(plan(&ovpn, "vpn", &[], false, false)), [("password".into(), FieldKind::Password)]);
         let data = HashMap::from([("password-flags".to_string(), "1".to_string()), ("cert-pass-flags".to_string(), "0".to_string()), ("proxy-password-flags".to_string(), "4".to_string()), ("remote".to_string(), "vpn.example".to_string())]);
         let saved = HashMap::from([("cert-pass".to_string(), "x".to_string())]);
         let vpn = conn(&[("vpn", "data", ov(data)), ("vpn", "secrets", ov(saved))]);
-        assert_eq!(keys(plan(&vpn, "vpn", &[], false)), [("password".into(), FieldKind::Password)], "saved and optional secrets are skipped");
-        assert_eq!(keys(plan(&vpn, "vpn", &[], true)), [("cert-pass".into(), FieldKind::CertPassword), ("password".into(), FieldKind::Password)]);
-        let hinted = plan(&vpn, "vpn", &["x-vpn-message:Enter your token".into(), "otp".into()], false).unwrap();
+        assert_eq!(keys(plan(&vpn, "vpn", &[], false, false)), [("password".into(), FieldKind::Password)], "saved and optional secrets are skipped");
+        assert_eq!(keys(plan(&vpn, "vpn", &[], true, false)), [("cert-pass".into(), FieldKind::CertPassword), ("password".into(), FieldKind::Password)]);
+        let hinted = plan(&vpn, "vpn", &["x-vpn-message:Enter your token".into(), "otp".into()], false, false).unwrap();
         assert_eq!(hinted.1.as_deref(), Some("Enter your token"));
         assert_eq!(hinted.0, [SecretField { key: "otp".into(), kind: FieldKind::Other }]);
-        assert_eq!(keys(plan(&Settings::new(), "gsm", &[], false)), [("password".into(), FieldKind::Password)]);
-        assert!(plan(&Settings::new(), "wireguard", &["peers.abc.preshared-key".into()], false).is_none());
+        assert_eq!(keys(plan(&Settings::new(), "gsm", &[], false, false)), [("password".into(), FieldKind::Password)]);
+        assert!(plan(&Settings::new(), "wireguard", &["peers.abc.preshared-key".into()], false, false).is_none());
     }
 
     #[test]
@@ -856,6 +965,40 @@ mod tests {
         shared.answer(SecretReply::Cancel(req.id));
         assert!(matches!(ask.join().unwrap(), Answer::UserCanceled));
         assert!(shared.pending.lock().is_empty(), "finished requests leave nothing behind");
+    }
+
+    /// Keyring writes run in the order they were scheduled, whatever order
+    /// their tasks run in; a save superseded by a later write is skipped.
+    #[test]
+    fn keyring_writes_keep_their_order() {
+        let (tx, _events) = async_channel::bounded(EVENT_QUEUE);
+        let shared = Shared::new(tx);
+        let log = Mutex::new(Vec::new());
+        let write = |what: &'static str| {
+            let log = &log;
+            move || async move {
+                log.lock().push(what);
+                Ok(())
+            }
+        };
+        // GetSecrets's background save, then DeleteSecrets, which is awaited
+        // first: the delete waits, the stale save never brings secrets back.
+        let (save, delete) = (shared.schedule("u"), shared.schedule("u"));
+        let (d, s) = crate::runtime::block_on(futures::future::join(shared.persist(delete, Write::Delete, write("delete")), shared.persist(save, Write::Save, write("save"))));
+        assert!(d.is_ok() && s.is_ok());
+        assert_eq!(*log.lock(), ["delete"]);
+
+        // A delete then a newer save: both run, in order.
+        log.lock().clear();
+        let (delete, save) = (shared.schedule("u"), shared.schedule("u"));
+        let _ = crate::runtime::block_on(futures::future::join(shared.persist(save, Write::Save, write("save")), shared.persist(delete, Write::Delete, write("delete"))));
+        assert_eq!(*log.lock(), ["delete", "save"]);
+
+        // Other connections are not superseded, only queued.
+        log.lock().clear();
+        let (a, b) = (shared.schedule("a"), shared.schedule("b"));
+        let _ = crate::runtime::block_on(futures::future::join(shared.persist(b, Write::Save, write("b")), shared.persist(a, Write::Save, write("a"))));
+        assert_eq!(*log.lock(), ["a", "b"]);
     }
 
     /// A cancel that lands while the keyring is read (before the dialog)
