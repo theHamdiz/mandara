@@ -153,6 +153,9 @@ enum Source {
     Replayed,
     /// A color-scheme change the portal reported.
     Live,
+    /// A live reading held for a write's outcome and read now: a newer
+    /// write may have changed the desktop since.
+    Held,
 }
 
 /// A start-up reading kept back.
@@ -235,7 +238,8 @@ impl SystemSync {
                 }
             }
         }
-        let first = source != Source::Live && self.seen.is_none();
+        let live = matches!(source, Source::Live | Source::Held);
+        let first = !live && self.seen.is_none();
         let repeat = self.seen == Some(reported);
         self.seen = Some(reported);
         self.ready = true;
@@ -259,7 +263,11 @@ impl SystemSync {
             // A first reading before the shell wrote anything (a restart).
             self.start_reading = first && !manual_start && self.pushed.is_none();
             self.refresh = self.pushed != Some(dark) || adopt.is_some();
-            self.pushed = Some(dark);
+            // A held reading was held because the shell had moved on: the
+            // desktop holds it or the newer write's value, so `pushed` stays
+            // and the next write sets the color-scheme again.
+            let desktop = if source == Source::Held { self.pushed.unwrap_or(dark) } else { dark };
+            self.pushed = Some(desktop);
             self.held = None;
         }
         (true, adopt)
@@ -309,6 +317,12 @@ impl SystemSync {
             self.outstanding[usize::from(target)].push(Outstanding { generation: self.generation, at: now, running: false, ran: false });
         }
         Some(Request { generation: self.generation, gtk_only: !changed, dark: target })
+    }
+
+    /// Before anything runs: the shell's mode at start is the baseline a
+    /// choice is told from, whenever the first evaluation comes.
+    fn starting(dark: bool) -> Self {
+        Self { unread_mode: Some(dark), ..Self::default() }
     }
 
     /// The shell's mode before the desktop was read (also while the saved
@@ -572,7 +586,7 @@ fn system_changed(state: &Rc<RefCell<AutoState>>, reported: Preference, source: 
         let now = Instant::now();
         let (claimed, at) = *st.claimed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         st.sync.claimed(claimed, at);
-        let taken = (source != Source::Live).then_some(captured);
+        let taken = matches!(source, Source::Initial | Source::Replayed).then_some(captured);
         let (observed, adopt) = st.sync.reported_from(&theme, reported, source, taken, now);
         if observed {
             st.system = Some(reported);
@@ -600,7 +614,7 @@ fn released(state: &Rc<RefCell<AutoState>>, release: Option<Release>, cx: &mut A
     match release {
         Some(Release::Now(reading, captured)) => system_changed(state, reading, Source::Replayed, captured, cx),
         Some(Release::At(until)) => release_at(state, until, cx),
-        Some(Release::Live(reading)) => system_changed(state, reading, Source::Live, Instant::now(), cx),
+        Some(Release::Live(reading)) => system_changed(state, reading, Source::Held, Instant::now(), cx),
         None => {}
     }
 }
@@ -676,7 +690,7 @@ pub fn init(cx: &mut App) {
             }
         }
     }).detach();
-    let state = Rc::new(RefCell::new(AutoState { system: None, decision: None, persist, clock: None, sync: SystemSync::default(), wanted, claimed, wake }));
+    let state = Rc::new(RefCell::new(AutoState { system: None, decision: None, persist, clock: None, sync: SystemSync::starting(initial_theme.mode.is_dark()), wanted, claimed, wake }));
     let s = state.clone();
     cx.spawn(async move |cx| {
         while let Ok((generation, dark, scheme_changed, at)) = finished.recv().await {
@@ -824,7 +838,14 @@ mod tests {
         assert!(sync.held_echo.is_some(), "the dark reading still waits for its write's outcome");
         // Then dark's notice: no color-scheme change, so the desktop chose dark.
         assert_eq!(sync.finished(dark.generation, true, false, now), Some(Release::Live(Some(true))));
-        assert_eq!(sync.reported(&system, Some(true), now), (true, Some(true)), "followed");
+        assert!(sync.finished(light.generation, false, true, now).is_none(), "light landed on the desktop");
+        assert_eq!(sync.reported_from(&system, Some(true), Source::Held, None, now), (true, Some(true)), "followed");
+        // The shell's mode turns dark; the desktop holds light, so dark is
+        // written to its color-scheme, not only to GTK.
+        let request = sync.push(true, true, now).expect("written");
+        assert!(request.dark && !request.gtk_only, "the color-scheme is set to dark");
+        assert!(sync.finished(request.generation, true, true, now).is_none());
+        assert_eq!(sync.pushed, Some(true), "shell and desktop both dark");
         // A choice made after the reading came is newer: its write's report
         // replaces the held reading.
         let mut sync = SystemSync { ready: true, seen: Some(Some(false)), pushed: Some(false), ..SystemSync::default() };
@@ -863,6 +884,14 @@ mod tests {
         sync.note_mode(true);
         assert_eq!(sync.reported(&manual, Some(false), now), (true, None), "kept");
         assert!(sync.push(true, true, now).is_some_and(|r| r.dark && !r.gtk_only));
+        // Changed before the first evaluation: told from the start-up mode.
+        let mut sync = SystemSync::starting(false);
+        sync.note_mode(true);
+        assert_eq!(sync.reported(&manual, Some(false), now), (true, None), "kept");
+        assert!(sync.push(true, true, now).is_some_and(|r| r.dark && !r.gtk_only));
+        let mut sync = SystemSync::starting(false);
+        sync.note_mode(false);
+        assert_eq!(sync.reported(&theme(ThemeAuto::Manual, false), Some(true), now), (true, Some(true)), "unchanged: adopted");
         // Loading, then pushed, with no change: the reading is taken.
         let mut sync = SystemSync::default();
         sync.note_mode(false);
