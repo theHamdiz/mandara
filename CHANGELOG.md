@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.52.0 — 2026-12-15
+
 Light and dark now stay in step with the rest of your desktop, in both
 directions.
 
