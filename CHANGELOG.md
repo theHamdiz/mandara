@@ -6,26 +6,12 @@ About → What's new shows it too.
 
 ## Unreleased
 
-GPUI Universe shows every project's picture and scrolls smoothly, and it
-is now a plugin you can switch off. Studio → Compositor is reorganized
-around an overview of what Mandara writes for your compositor, stops
-showing settings that would do nothing, and is a plugin too.
+Studio → Compositor is reorganized around an overview of what Mandara
+writes for your compositor, stops showing settings that would do nothing,
+and is now a plugin you can switch off.
 
 ### Improved
 
-- **GPUI Universe shows every picture.** Pictures no longer stop loading
-  after the first few dozen cards: the ones you scrolled past longest ago
-  make room for new ones. A screenshot that can't be loaded falls back to
-  the project's icon, a download that fails is tried again later, and
-  screenshots up to 8 MiB load.
-- **GPUI Universe scrolls smoothly.** Studio builds only the cards on
-  screen and downloads a few pictures at a time, for the cards you can
-  see.
-- **GPUI Universe is a plugin.** Studio → GPUI Universe, the launcher's
-  `&` search and `universe search|open` now belong to the GPUI Universe
-  plugin, on by default. Switch it off in Plugins and Mandara downloads
-  nothing from the list; an open launcher follows the switch at once, and
-  the plugin's launcher entry opens its Studio page.
 - **A clearer Compositor page.** Studio → Compositor opens with an
   overview: the running compositor, whether Mandara writes its drop-in and
   whether your config includes it, with Add include line, Write now and
@@ -65,6 +51,27 @@ showing settings that would do nothing, and is a plugin too.
 - **The Compositor page reads your config files in the background.**
   Checking whether your config includes Mandara's drop-in no longer runs
   on Studio's interface thread every few seconds.
+
+## 0.52.1 — 2026-12-15
+
+GPUI Universe shows every project's picture and scrolls smoothly, and it
+is now a plugin you can switch off.
+
+### Improved
+
+- **GPUI Universe shows every picture.** Pictures no longer stop loading
+  after the first few dozen cards: the ones you scrolled past longest ago
+  make room for new ones. A screenshot that can't be loaded falls back to
+  the project's icon, a download that fails is tried again later, and
+  screenshots up to 8 MiB load.
+- **GPUI Universe scrolls smoothly.** Studio builds only the cards on
+  screen and downloads a few pictures at a time, for the cards you can
+  see.
+- **GPUI Universe is a plugin.** Studio → GPUI Universe, the launcher's
+  `&` search and `universe search|open` now belong to the GPUI Universe
+  plugin, on by default. Switch it off in Plugins and Mandara downloads
+  nothing from the list; an open launcher follows the switch at once, and
+  the plugin's launcher entry opens its Studio page.
 
 ## 0.52.0 — 2026-12-15
 
