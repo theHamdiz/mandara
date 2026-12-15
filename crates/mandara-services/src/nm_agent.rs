@@ -192,26 +192,19 @@ struct Shared {
     events: async_channel::Sender<SecretEvent>,
     pending: Mutex<HashMap<u64, Pending>>,
     next: AtomicU64,
-    /// Keyring writes run one at a time, in order: this is the end of the
-    /// latest scheduled one, which the next waits for.
+    /// Keyring writes run one at a time, in the order they were scheduled:
+    /// this is the end of the latest one, which the next waits for. Every
+    /// write runs, so an older value never lands after a newer one, a delete
+    /// always follows the saves before it, and a save of some fields never
+    /// drops others.
     last_write: Mutex<Option<futures::channel::oneshot::Receiver<()>>>,
-    /// Each connection's latest scheduled write (see [`Shared::persist`]).
-    generations: Mutex<HashMap<String, u64>>,
 }
 
 /// A keyring write's place in line ([`Shared::schedule`]).
 struct Turn {
-    uuid: String,
-    generation: u64,
     after: Option<futures::channel::oneshot::Receiver<()>>,
     /// Dropped when the write ends.
     _done: futures::channel::oneshot::Sender<()>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Write {
-    Save,
-    Delete,
 }
 
 /// How a [`Shared::ask`] ended.
@@ -224,33 +217,22 @@ enum Answer {
 
 impl Shared {
     fn new(events: async_channel::Sender<SecretEvent>) -> Self {
-        Self { events, pending: Mutex::new(HashMap::new()), next: AtomicU64::new(1), last_write: Mutex::new(None), generations: Mutex::new(HashMap::new()) }
+        Self { events, pending: Mutex::new(HashMap::new()), next: AtomicU64::new(1), last_write: Mutex::new(None) }
     }
 
-    /// Claims the next keyring write for `uuid`. Writes run strictly in the
-    /// order they were scheduled, whatever order they are awaited in.
-    fn schedule(&self, uuid: &str) -> Turn {
-        let generation = {
-            let mut generations = self.generations.lock();
-            let generation = generations.entry(uuid.to_string()).or_default();
-            *generation += 1;
-            *generation
-        };
+    /// Claims the next keyring write. Writes run strictly in the order they
+    /// were scheduled, whatever order they are awaited in.
+    fn schedule(&self) -> Turn {
         let (done, next) = futures::channel::oneshot::channel();
         let after = self.last_write.lock().replace(next);
-        Turn { uuid: uuid.to_string(), generation, after, _done: done }
+        Turn { after, _done: done }
     }
 
-    /// Runs a write in its turn. A save that a later save or delete of the
-    /// same connection superseded is skipped (it would only bring back
-    /// stale or deleted secrets) and counts as done.
-    async fn persist<F: Future<Output = Result<(), String>>>(&self, turn: Turn, kind: Write, write: impl FnOnce() -> F) -> Result<(), String> {
+    /// Runs a write in its turn.
+    async fn persist<F: Future<Output = Result<(), String>>>(&self, turn: Turn, write: impl FnOnce() -> F) -> Result<(), String> {
         if let Some(after) = turn.after {
             // Err: the earlier write ended without signalling: still its end.
             let _ = after.await;
-        }
-        if kind == Write::Save && self.generations.lock().get(&turn.uuid) != Some(&turn.generation) {
-            return Ok(());
         }
         write().await
         // `turn._done` drops here, letting the next write run.
@@ -311,6 +293,27 @@ struct Ticket<'a> {
     shared: &'a Shared,
     id: u64,
     rx: async_channel::Receiver<SecretReply>,
+}
+
+/// Why [`Ticket::bounded`] stopped waiting.
+#[derive(Debug, PartialEq, Eq)]
+enum Stopped {
+    Deadline,
+    Cancelled,
+}
+
+impl Ticket<'_> {
+    /// Awaits `work` unless the request's deadline passes or NetworkManager
+    /// cancels it first (cancelling drops the request's sender, which ends
+    /// `rx`; no answer arrives before the dialog is shown).
+    async fn bounded<T>(&self, deadline: std::time::Instant, work: impl Future<Output = T>) -> Result<T, Stopped> {
+        use futures::FutureExt as _;
+        futures::select_biased! {
+            done = std::pin::pin!(work.fuse()) => Ok(done),
+            _ = std::pin::pin!(self.rx.recv().fuse()) => Err(Stopped::Cancelled),
+            _ = std::pin::pin!(async_io::Timer::at(deadline).fuse()) => Err(Stopped::Deadline),
+        }
+    }
 }
 
 impl Drop for Ticket<'_> {
@@ -642,9 +645,17 @@ impl Agent {
         // deadline.
         let deadline = std::time::Instant::now() + ANSWER_TIMEOUT;
         let ticket = self.shared.begin(connection_path.as_str(), &setting_name);
+        let gone = |why: Stopped| {
+            AgentError::AgentCanceled(match why {
+                Stopped::Cancelled => "cancelled by NetworkManager".into(),
+                Stopped::Deadline => "no answer in time".into(),
+            })
+        };
+        if !self.shared.is_pending(ticket.id) {
+            return Err(gone(Stopped::Cancelled));
+        }
         let key_encrypted = match openvpn_key(&connection, &setting_name) {
-            Some(_) if !self.shared.is_pending(ticket.id) => return Err(AgentError::AgentCanceled("cancelled by NetworkManager".into())),
-            Some(path) => key_encrypted(path, KEY_READ_TIMEOUT).await,
+            Some(path) => ticket.bounded(deadline, key_encrypted(path, KEY_READ_TIMEOUT)).await.map_err(gone)?,
             None => false,
         };
         let Some((fields, message)) = plan(&connection, &setting_name, &hints, request_new, key_encrypted) else {
@@ -654,7 +665,7 @@ impl Agent {
         let owned_by_agent = fields.iter().all(|f| secret_flags(&connection, &setting_name, &f.key) & SECRET_AGENT_OWNED != 0);
         if owned_by_agent
             && !request_new
-            && let Some(values) = keyring_lookup(&uuid, &setting_name, &fields).await
+            && let Some(values) = ticket.bounded(deadline, keyring_lookup(&uuid, &setting_name, &fields)).await.map_err(gone)?
         {
             return Ok(secrets_reply(&setting_name, &values));
         }
@@ -676,12 +687,12 @@ impl Agent {
                     .collect();
                 // Saving may wait on a keyring unlock prompt: never let it
                 // hold NetworkManager's answer past its deadline. Its turn is
-                // taken now, so a later SaveSecrets / DeleteSecrets comes
-                // after it (and a later one supersedes it).
+                // taken now, so a later SaveSecrets / DeleteSecrets lands
+                // after it.
                 if !keep.is_empty() {
-                    let (shared, turn) = (self.shared.clone(), self.shared.schedule(&uuid));
+                    let (shared, turn) = (self.shared.clone(), self.shared.schedule());
                     crate::runtime::spawn("network-secret-save", async move {
-                        if let Err(e) = shared.persist(turn, Write::Save, || keyring_store(&uuid, &name, &keep)).await {
+                        if let Err(e) = shared.persist(turn, || keyring_store(&uuid, &name, &keep)).await {
                             tracing::warn!("network secrets: not kept in the keyring ({e})");
                         }
                     });
@@ -710,15 +721,15 @@ impl Agent {
         let uuid = string(&connection, "connection", "uuid").unwrap_or_default();
         let name = string(&connection, "connection", "id").unwrap_or_default();
         let secrets = agent_owned(&connection);
-        let turn = self.shared.schedule(&uuid);
-        self.shared.persist(turn, Write::Save, || keyring_store(&uuid, &name, &secrets)).await.map_err(AgentError::Failed)
+        let turn = self.shared.schedule();
+        self.shared.persist(turn, || keyring_store(&uuid, &name, &secrets)).await.map_err(AgentError::Failed)
     }
 
     async fn delete_secrets(&self, #[zbus(connection)] bus: &zbus::Connection, #[zbus(header)] header: zbus::message::Header<'_>, connection: Settings, _connection_path: OwnedObjectPath) -> Result<(), AgentError> {
         Self::check(bus, &header).await?;
         let uuid = string(&connection, "connection", "uuid").ok_or_else(|| AgentError::InvalidConnection("the connection has no UUID".into()))?;
-        let turn = self.shared.schedule(&uuid);
-        self.shared.persist(turn, Write::Delete, || keyring_delete(&uuid)).await.map_err(AgentError::Failed)
+        let turn = self.shared.schedule();
+        self.shared.persist(turn, || keyring_delete(&uuid)).await.map_err(AgentError::Failed)
     }
 }
 
@@ -968,7 +979,7 @@ mod tests {
     }
 
     /// Keyring writes run in the order they were scheduled, whatever order
-    /// their tasks run in; a save superseded by a later write is skipped.
+    /// their tasks run in, and none is dropped.
     #[test]
     fn keyring_writes_keep_their_order() {
         let (tx, _events) = async_channel::bounded(EVENT_QUEUE);
@@ -981,24 +992,32 @@ mod tests {
                 Ok(())
             }
         };
-        // GetSecrets's background save, then DeleteSecrets, which is awaited
-        // first: the delete waits, the stale save never brings secrets back.
-        let (save, delete) = (shared.schedule("u"), shared.schedule("u"));
-        let (d, s) = crate::runtime::block_on(futures::future::join(shared.persist(delete, Write::Delete, write("delete")), shared.persist(save, Write::Save, write("save"))));
-        assert!(d.is_ok() && s.is_ok());
-        assert_eq!(*log.lock(), ["delete"]);
+        // GetSecrets' background save (cert-pass and password), a retry's
+        // save of the password alone, then DeleteSecrets, awaited in reverse:
+        // all run, in order, so nothing deleted comes back and cert-pass is
+        // not lost to the narrower save.
+        let (both, password, delete) = (shared.schedule(), shared.schedule(), shared.schedule());
+        let ((d, p), b) = crate::runtime::block_on(futures::future::join(
+            futures::future::join(shared.persist(delete, write("delete")), shared.persist(password, write("password"))),
+            shared.persist(both, write("cert-pass+password")),
+        ));
+        assert!(d.is_ok() && p.is_ok() && b.is_ok());
+        assert_eq!(*log.lock(), ["cert-pass+password", "password", "delete"]);
+    }
 
-        // A delete then a newer save: both run, in order.
-        log.lock().clear();
-        let (delete, save) = (shared.schedule("u"), shared.schedule("u"));
-        let _ = crate::runtime::block_on(futures::future::join(shared.persist(save, Write::Save, write("save")), shared.persist(delete, Write::Delete, write("delete"))));
-        assert_eq!(*log.lock(), ["delete", "save"]);
-
-        // Other connections are not superseded, only queued.
-        log.lock().clear();
-        let (a, b) = (shared.schedule("a"), shared.schedule("b"));
-        let _ = crate::runtime::block_on(futures::future::join(shared.persist(b, Write::Save, write("b")), shared.persist(a, Write::Save, write("a"))));
-        assert_eq!(*log.lock(), ["a", "b"]);
+    /// The lookup before the dialog gives up at the request's deadline and
+    /// on NetworkManager's cancel.
+    #[test]
+    fn waits_before_the_dialog_are_bounded() {
+        let (tx, _events) = async_channel::bounded(EVENT_QUEUE);
+        let shared = Shared::new(tx);
+        let ticket = shared.begin("/c/1", "vpn");
+        let soon = std::time::Instant::now() + Duration::from_millis(20);
+        assert_eq!(crate::runtime::block_on(ticket.bounded(soon, futures::future::pending::<()>())), Err(Stopped::Deadline));
+        assert_eq!(crate::runtime::block_on(ticket.bounded(soon, async { 7 })), Ok(7), "ready work still finishes");
+        shared.cancel("/c/1", "vpn");
+        let later = std::time::Instant::now() + ANSWER_TIMEOUT;
+        assert_eq!(crate::runtime::block_on(ticket.bounded(later, futures::future::pending::<()>())), Err(Stopped::Cancelled));
     }
 
     /// A cancel that lands while the keyring is read (before the dialog)
