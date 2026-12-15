@@ -6,6 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The network panel joins secured networks: Mandara now asks for Wi-Fi,
+VPN and other network passwords itself.
+
 ### Fixed
 
 - **Join a Wi-Fi network from the network panel.** Clicking a secured
