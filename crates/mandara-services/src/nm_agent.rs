@@ -351,8 +351,18 @@ fn ssid(s: &Settings) -> Option<String> {
 }
 
 /// A secret's flags: `<key>-flags` beside it, or in `vpn.data` for VPN secrets.
+/// The property holding a secret's flags: `<key>-flags`, except the four
+/// WEP key slots, which share `wep-key-flags`.
+fn flags_property(setting: &str, key: &str) -> String {
+    if setting == "802-11-wireless-security" && matches!(key, "wep-key0" | "wep-key1" | "wep-key2" | "wep-key3") {
+        "wep-key-flags".to_string()
+    } else {
+        format!("{key}-flags")
+    }
+}
+
 fn secret_flags(s: &Settings, setting: &str, key: &str) -> u32 {
-    let name = format!("{key}-flags");
+    let name = flags_property(setting, key);
     if setting == "vpn" {
         dict(s, "vpn", "data").get(&name).and_then(|v| v.parse().ok()).unwrap_or(0)
     } else {
@@ -535,7 +545,7 @@ fn agent_owned(conn: &Settings) -> Vec<(String, String, Zeroizing<String>)> {
             }
             continue;
         }
-        for key in props.keys().filter(|k| !k.ends_with("-flags") && props.contains_key(&format!("{k}-flags"))) {
+        for key in props.keys().filter(|k| !k.ends_with("-flags") && props.contains_key(&flags_property(setting, k))) {
             if keep(setting, key)
                 && let Some(v) = string(conn, setting, key).filter(|v| !v.is_empty())
             {
@@ -935,6 +945,14 @@ mod tests {
         assert!(agent_owned(&not_saved).is_empty());
         let system = conn(&[(wsec, "psk", ov("x")), (wsec, "psk-flags", ov(0u32))]);
         assert!(agent_owned(&system).is_empty());
+
+        // The four WEP slots share one flags property.
+        let wep = conn(&[(wsec, "wep-key2", ov("abcde")), (wsec, "wep-key-flags", ov(1u32)), (wsec, "key-mgmt", ov("none"))]);
+        assert_eq!(secret_flags(&wep, wsec, "wep-key2"), SECRET_AGENT_OWNED);
+        let owned = agent_owned(&wep);
+        assert_eq!(owned.iter().map(|(_, k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>(), [("wep-key2", "abcde")]);
+        let wep_not_saved = conn(&[(wsec, "wep-key0", ov("abcde")), (wsec, "wep-key-flags", ov(3u32))]);
+        assert!(agent_owned(&wep_not_saved).is_empty());
     }
 
     #[test]
