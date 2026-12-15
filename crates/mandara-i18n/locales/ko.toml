@@ -11316,3 +11316,5 @@
 "Unsupported image address" = "지원하지 않는 이미지 주소"
 "creating a private directory for the configuration check" = "구성 확인용 개인 폴더 만들기"
 "creating the configuration check file" = "구성 확인 파일 만들기"
+"Match the desktop" = "데스크톱과 맞추기"
+"Apps and the desktop switch light or dark with the shell, and the other way round" = "앱과 데스크톱이 셸과 함께 라이트 또는 다크로 바뀌고, 그 반대도 마찬가지입니다"

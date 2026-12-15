@@ -14,6 +14,22 @@ pub type Preference = Option<bool>;
 pub struct Preferences {
     pub dark: Preference,
     pub reduced_motion: bool,
+    /// What `dark` is in this update.
+    pub scheme: Reading,
+    /// When the start-up reading was taken (it may arrive later).
+    pub captured: Option<std::time::Instant>,
+}
+
+/// Whether an update carries a new color-scheme reading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reading {
+    /// Read once when the watcher started (it may predate later changes).
+    Initial,
+    /// The portal reported a color-scheme change.
+    Changed,
+    /// Only another preference changed: `dark` is the last known value.
+    #[default]
+    Unchanged,
 }
 
 /// `color-scheme` values.
@@ -68,9 +84,14 @@ pub fn watch() -> async_channel::Receiver<Preferences> {
             let conn = crate::runtime::session().await?;
             let settings = crate::actor::proxy(&conn, PORTAL, PORTAL_PATH, SETTINGS_IFACE).await?;
             let mut changes = settings.receive_signal("SettingChanged").await?;
+            // Stamped before asking: the reading is no older than this.
+            let captured = Some(std::time::Instant::now());
+            let dark = read(&settings, KEY).await.as_ref().and_then(decode);
             let mut current = Preferences {
-                dark: read(&settings, KEY).await.as_ref().and_then(decode),
+                dark,
                 reduced_motion: read(&settings, MOTION_KEY).await.as_ref().is_some_and(reduced_motion),
+                scheme: Reading::Initial,
+                captured,
             };
             if tx.send(current).await.is_err() {
                 return Ok(());
@@ -81,8 +102,14 @@ pub fn watch() -> async_channel::Receiver<Preferences> {
                 let Ok((ns, key, value)) = body.deserialize::<(&str, &str, OwnedValue)>() else { continue };
                 if ns == NAMESPACE {
                     match key {
-                        KEY => current.dark = decode(&value),
-                        MOTION_KEY => current.reduced_motion = reduced_motion(&value),
+                        KEY => {
+                            current.dark = decode(&value);
+                            current.scheme = Reading::Changed;
+                        }
+                        MOTION_KEY => {
+                            current.reduced_motion = reduced_motion(&value);
+                            current.scheme = Reading::Unchanged;
+                        }
                         _ => continue,
                     }
                     if tx.send(current).await.is_err() {

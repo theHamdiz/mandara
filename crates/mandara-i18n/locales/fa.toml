@@ -11317,3 +11317,5 @@
 "Unsupported image address" = "نشانی تصویر پشتیبانی نمی‌شود"
 "creating a private directory for the configuration check" = "ایجاد پوشه خصوصی برای بررسی پیکربندی"
 "creating the configuration check file" = "ایجاد پرونده بررسی پیکربندی"
+"Match the desktop" = "هماهنگی با دسکتاپ"
+"Apps and the desktop switch light or dark with the shell, and the other way round" = "برنامه‌ها و دسکتاپ همراه با پوسته روشن یا تیره می‌شوند و برعکس"

@@ -3,6 +3,13 @@
 Open **Studio → Templates → Mandara apps** and enable the apps you want to
 match Mandara's palette. Every integration starts off. Changing the shell's
 theme or light/dark mode regenerates enabled theme files in the background.
+Light or dark itself needs none of these switches: with
+**Themes → Match the desktop** on (the default), the shell sets the desktop's
+color-scheme preference (apps that follow it switch at once), the light or
+dark variant of your GTK 3 theme when it is installed, and the dark-theme
+switch already present in your GTK `settings.ini` files. When the desktop's
+preference changes elsewhere, the shell follows. Apps with an appearance
+setting of their own keep it.
 The apps themselves are optional and installed separately; Mandara's installer
 does not install or launch them.
 

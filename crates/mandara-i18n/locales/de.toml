@@ -11556,3 +11556,5 @@
 "Unsupported image address" = "Nicht unterstützte Bildadresse"
 "creating a private directory for the configuration check" = "Anlegen eines privaten Ordners für die Konfigurationsprüfung"
 "creating the configuration check file" = "Anlegen der Datei für die Konfigurationsprüfung"
+"Match the desktop" = "Mit dem Desktop abgleichen"
+"Apps and the desktop switch light or dark with the shell, and the other way round" = "Apps und Desktop wechseln mit der Shell zwischen hell und dunkel, und umgekehrt"

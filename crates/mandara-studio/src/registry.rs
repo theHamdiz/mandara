@@ -1279,6 +1279,14 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Themes,
+            tk("Mode"),
+            "/theme/sync_system",
+            tk("Match the desktop"),
+            tk("Apps and the desktop switch light or dark with the shell, and the other way round"),
+            Toggle,
+        ),
+        s(
+            Themes,
             tk("Tuning"),
             "/theme/adjustments/chroma_scale",
             tk("Accent vividness"),

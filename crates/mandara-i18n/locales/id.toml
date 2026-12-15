@@ -11317,3 +11317,5 @@
 "Unsupported image address" = "Alamat gambar tidak didukung"
 "creating a private directory for the configuration check" = "membuat folder pribadi untuk pemeriksaan konfigurasi"
 "creating the configuration check file" = "membuat berkas pemeriksaan konfigurasi"
+"Match the desktop" = "Samakan dengan desktop"
+"Apps and the desktop switch light or dark with the shell, and the other way round" = "Aplikasi dan desktop beralih terang atau gelap bersama shell, begitu pula sebaliknya"

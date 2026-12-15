@@ -11558,3 +11558,5 @@
 "Unsupported image address" = "Adresse d’image non prise en charge"
 "creating a private directory for the configuration check" = "création d’un dossier privé pour vérifier la configuration"
 "creating the configuration check file" = "création du fichier de vérification de la configuration"
+"Match the desktop" = "Suivre le bureau"
+"Apps and the desktop switch light or dark with the shell, and the other way round" = "Les applis et le bureau passent en clair ou sombre avec le shell, et inversement"

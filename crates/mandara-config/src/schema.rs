@@ -24,6 +24,8 @@ pub mod defaults {
     pub const SIDEBAR_WIDTH_PX: f32 = 392.0;
     /// Palette cross-fade when the theme changes, ms (CLAUDE.md: 450 ms).
     pub const THEME_TRANSITION_MS: u64 = 450;
+    /// Light / dark travels between the shell and the desktop.
+    pub const THEME_SYNC_SYSTEM: bool = true;
     /// Bar geometry, logical px: height (slim, ~30 px), gaps to the screen
     /// edge and sides, pill corner radius, the flare joining a panel to the
     /// bar, and panel corner radius.
@@ -1296,6 +1298,11 @@ pub struct ThemeConfig {
     /// Daily schedule (`HH:MM`, local time) for [`ThemeAuto::Schedule`].
     pub light_at: String,
     pub dark_at: String,
+    /// Keep the desktop's light/dark preference in step with `mode`, both
+    /// ways: the shell sets the desktop's color scheme (and a GTK theme's
+    /// own light or dark variant), and a change made outside the shell is
+    /// followed by the shell.
+    pub sync_system: bool,
 }
 
 impl Default for ThemeConfig {
@@ -1309,6 +1316,7 @@ impl Default for ThemeConfig {
             auto: ThemeAuto::Manual,
             light_at: "07:00".into(),
             dark_at: "19:00".into(),
+            sync_system: defaults::THEME_SYNC_SYSTEM,
         }
     }
 }
