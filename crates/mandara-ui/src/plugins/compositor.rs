@@ -237,6 +237,31 @@ pub fn init(cx: &mut App) {
     watch(cx);
 }
 
+/// Records whether the plugin is on and says whether it just went from
+/// off to on.
+fn switched_on(was_on: &std::cell::Cell<bool>, now: bool) -> bool {
+    !was_on.replace(now) && now
+}
+
+/// The Config doctor check for a plugin switched back on: the cached
+/// check only, off the UI thread, with no drop-in write.
+fn check_after_switch_on(cx: &mut App) {
+    let Ok(backend) = backend(cx) else { return };
+    cx.spawn(async move |cx| {
+        let task = mandara_services::runtime::unblock(move || {
+            // Switched off again before the check ran: check nothing.
+            if !PLUGIN_ON.load(std::sync::atomic::Ordering::SeqCst) {
+                return None;
+            }
+            Some(dstate::check_cached(backend.target()).0)
+        });
+        if let Some(report) = task.await {
+            announce(report, cx).await;
+        }
+    })
+    .detach();
+}
+
 fn initial_sync(
     backend: &dyn mandara_compositor::CompositorBackend,
     cfg: &mandara_config::ShellConfig,
@@ -449,6 +474,7 @@ fn watch(cx: &mut App) {
     let last_key = RefCell::new((std::sync::Arc::downgrade(&initial.0), initial.1));
     let previous_outputs = RefCell::new(config(cx).read(cx).get().compositor.outputs.clone());
     let outputs_changed = Rc::new(std::cell::Cell::new(false));
+    let was_on = std::cell::Cell::new(on(&config(cx).read(cx).get().plugins));
     let on_change = move |cx: &mut App| {
         let now_key = key(cx);
         if last_key
@@ -466,6 +492,11 @@ fn watch(cx: &mut App) {
             (cfg.compositor.manage, on(&cfg.plugins))
         };
         PLUGIN_ON.store(plugin_on, std::sync::atomic::Ordering::SeqCst);
+        // Switched back on: problems left unannounced while it was off are
+        // announced now, whether or not Mandara manages the drop-in.
+        if switched_on(&was_on, plugin_on) {
+            check_after_switch_on(cx);
+        }
         if !plugin_on || !backend(cx).is_ok_and(|b| sync_enabled(manage, b.kind())) {
             // A sync still waiting for edits to rest is dropped with it, a
             // background one still waiting its turn writes nothing, and the
@@ -759,6 +790,16 @@ mod tests {
         let mut off = base.clone();
         off.plugins.disabled.push(ID.into());
         assert_ne!(sync_key(&base), sync_key(&off));
+    }
+
+    #[test]
+    fn only_switching_the_plugin_on_checks_the_config_again() {
+        let was_on = std::cell::Cell::new(true);
+        assert!(!super::switched_on(&was_on, true), "staying on checks nothing new");
+        assert!(!super::switched_on(&was_on, false), "switching off checks nothing");
+        assert!(!super::switched_on(&was_on, false), "staying off checks nothing");
+        assert!(super::switched_on(&was_on, true), "switching back on checks once");
+        assert!(!super::switched_on(&was_on, true), "and only once");
     }
 
     #[test]

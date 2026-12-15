@@ -40,7 +40,8 @@ showing settings that would do nothing, and is a plugin too.
   keyboard shortcuts keep working, and native bindings edited in the
   Compositor tab of Keyboard Shortcuts are still saved to your
   compositor's config (on River, applied to the running River), which can
-  also update a drop-in Mandara already wrote.
+  also update a drop-in Mandara already wrote. Switched back on, it checks
+  your config again and tells you about problems it had kept quiet.
 
 ### Fixed
 
