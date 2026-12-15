@@ -11280,3 +11280,4 @@
 "Whether Mandara's password agent is registered with NetworkManager" = "Mandara పాస్‌వర్డ్ ఏజెంట్ NetworkManager లో నమోదు అయిందో లేదో"
 "Wi-Fi password" = "Wi-Fi పాస్‌వర్డ్"
 "{network} needs a password to connect." = "కలవడానికి {network} కు పాస్‌వర్డ్ కావాలి."
+"That's too long: at most {n} characters" = "చాలా పొడవుగా ఉంది: గరిష్టంగా {n} అక్షరాలు"

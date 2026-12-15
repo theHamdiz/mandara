@@ -11380,3 +11380,4 @@
 "Whether Mandara's password agent is registered with NetworkManager" = "Apakah agen kata sandi Mandara terdaftar di NetworkManager"
 "Wi-Fi password" = "Kata sandi Wi-Fi"
 "{network} needs a password to connect." = "{network} memerlukan kata sandi untuk terhubung."
+"That's too long: at most {n} characters" = "Terlalu panjang: paling banyak {n} karakter"

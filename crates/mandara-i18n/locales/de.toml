@@ -11619,3 +11619,4 @@
 "Whether Mandara's password agent is registered with NetworkManager" = "Ob der Passwort-Agent von Mandara bei NetworkManager registriert ist"
 "Wi-Fi password" = "WLAN-Passwort"
 "{network} needs a password to connect." = "{network} benötigt ein Passwort zum Verbinden."
+"That's too long: at most {n} characters" = "Zu lang: höchstens {n} Zeichen"

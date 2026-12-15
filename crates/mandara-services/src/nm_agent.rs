@@ -161,6 +161,12 @@ impl SecretAgent {
     pub fn reply(&self, reply: SecretReply) {
         self.shared.answer(reply);
     }
+
+    /// The same agent (request ids are only unique per agent: a demo's
+    /// ids overlap the real agent's).
+    pub fn same(&self, other: &SecretAgent) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
 }
 
 #[derive(Debug, zbus::DBusError)]
@@ -172,6 +178,8 @@ enum AgentError {
     UserCanceled(String),
     AgentCanceled(String),
     NoSecrets(String),
+    InvalidConnection(String),
+    Failed(String),
 }
 
 struct Pending {
@@ -205,20 +213,31 @@ impl Shared {
         }
     }
 
-    /// Shows the request and waits for the user's answer (or the timeout,
-    /// or NetworkManager's cancel).
-    async fn ask(&self, mut request: SecretRequest, connection_path: &str, setting: &str, timeout: Duration) -> Answer {
+    /// Starts a request: from here on NetworkManager's `CancelGetSecrets`
+    /// finds it, even while the keyring is still being read. Every request
+    /// gets a fresh id; the ticket forgets it when dropped.
+    fn begin(&self, connection_path: &str, setting: &str) -> Ticket<'_> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        request.id = id;
         let (tx, rx) = async_channel::bounded(1);
         self.pending.lock().insert(id, Pending { tx, connection_path: connection_path.to_string(), setting: setting.to_string() });
+        Ticket { shared: self, id, rx }
+    }
+
+    /// Shows the request and waits for the user's answer (or the timeout,
+    /// or NetworkManager's cancel). A request cancelled before it was shown
+    /// is never shown.
+    async fn ask(&self, ticket: Ticket<'_>, mut request: SecretRequest, timeout: Duration) -> Answer {
+        let id = ticket.id;
+        if !self.pending.lock().contains_key(&id) {
+            return Answer::Gone;
+        }
+        request.id = id;
         crate::actor::send_event(&self.events, SecretEvent::Request(request), "network secrets").await;
-        let answer = futures::future::select(Box::pin(rx.recv()), Box::pin(async_io::Timer::after(timeout))).await;
+        let answer = futures::future::select(Box::pin(ticket.rx.recv()), Box::pin(async_io::Timer::after(timeout))).await;
         match answer {
             futures::future::Either::Left((Ok(SecretReply::Values(_, values)), _)) => Answer::Values(values),
             futures::future::Either::Left((Ok(SecretReply::Cancel(_)), _)) => Answer::UserCanceled,
             _ => {
-                self.pending.lock().remove(&id);
                 crate::actor::send_event(&self.events, SecretEvent::Cancelled(id), "network secrets").await;
                 Answer::Gone
             }
@@ -226,9 +245,23 @@ impl Shared {
     }
 
     /// NetworkManager's `CancelGetSecrets`: drops the matching requests
-    /// (their `ask` then ends as [`Answer::Gone`] and closes the dialog).
+    /// (their `ask` then ends as [`Answer::Gone`] and closes the dialog, or
+    /// never shows it).
     fn cancel(&self, connection_path: &str, setting: &str) {
         self.pending.lock().retain(|_, p| p.connection_path != connection_path || p.setting != setting);
+    }
+}
+
+/// One `GetSecrets` call's place in [`Shared::pending`].
+struct Ticket<'a> {
+    shared: &'a Shared,
+    id: u64,
+    rx: async_channel::Receiver<SecretReply>,
+}
+
+impl Drop for Ticket<'_> {
+    fn drop(&mut self) {
+        self.shared.pending.lock().remove(&self.id);
     }
 }
 
@@ -282,6 +315,49 @@ fn kind_of(key: &str) -> FieldKind {
     }
 }
 
+/// The secret NetworkManager needs for the connection's first EAP method
+/// (its `need_secrets` per method): a SIM PIN, a private-key password for
+/// TLS (inner TLS for PEAP / TTLS), else the password. `None` for methods
+/// without a secret to type.
+fn eap_secret(conn: &Settings) -> Option<&'static str> {
+    let phase2_tls = || ["phase2-auth", "phase2-autheap"].iter().any(|k| string(conn, "802-1x", k).as_deref() == Some("tls"));
+    match strings(conn, "802-1x", "eap").first().map(String::as_str) {
+        Some("tls") => Some("private-key-password"),
+        Some("sim" | "aka" | "aka'") => Some("pin"),
+        Some("peap" | "ttls") if phase2_tls() => Some("phase2-private-key-password"),
+        Some("peap" | "ttls" | "fast" | "leap" | "md5" | "pwd" | "gtc" | "mschapv2" | "otp") | None => Some("password"),
+        Some(_) => None,
+    }
+}
+
+/// OpenVPN's service name in `vpn.service-type`.
+const OPENVPN_SERVICE: &str = "org.freedesktop.NetworkManager.openvpn";
+/// What marks an encrypted PEM private key (traditional and PKCS#8).
+const PEM_ENCRYPTED: &str = "ENCRYPTED";
+
+/// The secrets a VPN plugin needs by its own rules, for profiles that
+/// carry no `*-flags` for them (an imported `.ovpn` with an encrypted key
+/// and no `auth-user-pass`). Only OpenVPN's rules are known; other plugins
+/// rely on flags and hints.
+fn vpn_contract(service: &str, data: &HashMap<String, String>) -> Vec<String> {
+    let get = |k: &str| data.get(k).map(String::as_str).unwrap_or_default();
+    if service != OPENVPN_SERVICE {
+        return Vec::new();
+    }
+    let mut keys = Vec::new();
+    let kind = data.get("connection-type").map(String::as_str).unwrap_or("tls");
+    if matches!(kind, "password" | "password-tls") {
+        keys.push("password".to_string());
+    }
+    if matches!(kind, "tls" | "password-tls") && !get("key").is_empty() && std::fs::read_to_string(get("key")).is_ok_and(|pem| pem.contains(PEM_ENCRYPTED)) {
+        keys.push("cert-pass".to_string());
+    }
+    if get("proxy-type") == "http" && !get("http-proxy-username").is_empty() {
+        keys.push("http-proxy-password".to_string());
+    }
+    keys
+}
+
 /// What to ask for: the fields, and a VPN plugin's message. `None` when the
 /// setting has nothing the dialog can ask (NetworkManager then hears
 /// `NoSecrets`).
@@ -299,19 +375,15 @@ fn plan(conn: &Settings, setting: &str, hints: &[String], request_new: bool) -> 
             Some("ieee8021x") if string(conn, setting, "auth-alg").as_deref() == Some("leap") => vec!["leap-password".into()],
             _ => return None,
         },
-        "802-1x" => {
-            let tls = strings(conn, setting, "eap").first().is_some_and(|m| m == "tls");
-            vec![if tls { "private-key-password" } else { "password" }.into()]
-        }
+        "802-1x" => vec![eap_secret(conn)?.into()],
         "vpn" => {
+            let data = dict(conn, "vpn", "data");
             let saved = dict(conn, "vpn", "secrets");
-            let mut keys: Vec<String> = dict(conn, "vpn", "data")
-                .iter()
-                .filter_map(|(k, v)| Some((k.strip_suffix("-flags")?, v.parse::<u32>().unwrap_or(0))))
-                .filter(|(k, flags)| flags & SECRET_NOT_REQUIRED == 0 && (request_new || !saved.contains_key(*k)))
-                .map(|(k, _)| k.to_string())
-                .collect();
+            let flagged = data.keys().filter_map(|k| k.strip_suffix("-flags")).map(str::to_string);
+            let mut keys: Vec<String> = flagged.chain(vpn_contract(&string(conn, "vpn", "service-type").unwrap_or_default(), &data)).collect();
             keys.sort();
+            keys.dedup();
+            keys.retain(|k| secret_flags(conn, "vpn", k) & SECRET_NOT_REQUIRED == 0 && (request_new || !saved.contains_key(k)));
             keys
         }
         "gsm" | "cdma" | "pppoe" => vec!["password".into()],
@@ -383,18 +455,18 @@ fn agent_owned(conn: &Settings) -> Vec<(String, String, Zeroizing<String>)> {
 
 // ── The keyring (agent-owned secrets) ────────────────────────────────────
 
-/// The default collection; `None` when there is no keyring, or it is
-/// locked and `unlock` is false.
-async fn collection(unlock: bool) -> Option<oo7::dbus::Collection> {
-    let service = oo7::dbus::Service::new().await.ok()?;
-    let collection = service.with_alias(oo7::dbus::Service::DEFAULT_COLLECTION).await.ok()??;
-    if collection.is_locked().await.ok()? {
+/// The default collection. Fails when there is no keyring, or it is locked
+/// and `unlock` is false.
+async fn collection(unlock: bool) -> Result<oo7::dbus::Collection, String> {
+    let service = oo7::dbus::Service::new().await.map_err(|e| e.to_string())?;
+    let collection = service.with_alias(oo7::dbus::Service::DEFAULT_COLLECTION).await.map_err(|e| e.to_string())?.ok_or("there is no default keyring")?;
+    if collection.is_locked().await.map_err(|e| e.to_string())? {
         if !unlock {
-            return None;
+            return Err("the keyring is locked".into());
         }
-        collection.unlock(None).await.ok()?;
+        collection.unlock(None).await.map_err(|e| e.to_string())?;
     }
-    Some(collection)
+    Ok(collection)
 }
 
 fn item_attributes<'a>(uuid: &'a str, setting: &'a str, key: &'a str) -> [(&'static str, &'a str); 4] {
@@ -403,7 +475,7 @@ fn item_attributes<'a>(uuid: &'a str, setting: &'a str, key: &'a str) -> [(&'sta
 
 /// Saved values for every field, or `None` if any is missing.
 async fn keyring_lookup(uuid: &str, setting: &str, fields: &[SecretField]) -> Option<Vec<(String, Zeroizing<String>)>> {
-    let collection = collection(false).await?;
+    let collection = collection(false).await.ok()?;
     let mut out = Vec::with_capacity(fields.len());
     for f in fields {
         let items = collection.search_items(&item_attributes(uuid, setting, &f.key)).await.ok()?;
@@ -417,28 +489,35 @@ async fn keyring_lookup(uuid: &str, setting: &str, fields: &[SecretField]) -> Op
     Some(out)
 }
 
-async fn keyring_store(uuid: &str, name: &str, secrets: &[(String, String, Zeroizing<String>)]) {
+/// Saves every secret it can (each replaces its own item, so a retry
+/// finishes the rest) and reports the first failure.
+async fn keyring_store(uuid: &str, name: &str, secrets: &[(String, String, Zeroizing<String>)]) -> Result<(), String> {
     if secrets.is_empty() {
-        return;
+        return Ok(());
     }
-    let Some(collection) = collection(true).await else {
-        tracing::info!("network secrets: no keyring to keep agent-owned secrets in");
-        return;
-    };
+    let collection = collection(true).await?;
+    let mut first_error = None;
     for (setting, key, value) in secrets {
         let label = format!("Network secret for {name}/{setting}/{key}");
         if let Err(e) = collection.create_item(&label, &item_attributes(uuid, setting, key), oo7::Secret::text(value.as_str()), true, None).await {
-            tracing::warn!("network secrets: could not save {setting}.{key}: {e}");
+            first_error.get_or_insert(format!("could not save {setting}.{key}: {e}"));
         }
     }
+    first_error.map_or(Ok(()), Err)
 }
 
-async fn keyring_delete(uuid: &str) {
-    let Some(collection) = collection(true).await else { return };
-    let Ok(items) = collection.search_items(&[("xdg:schema", KEYRING_SCHEMA), ("connection-uuid", uuid)]).await else { return };
+/// Deletes every item it can (a retry finds only what is left) and reports
+/// the first failure.
+async fn keyring_delete(uuid: &str) -> Result<(), String> {
+    let collection = collection(true).await?;
+    let items = collection.search_items(&[("xdg:schema", KEYRING_SCHEMA), ("connection-uuid", uuid)]).await.map_err(|e| e.to_string())?;
+    let mut first_error = None;
     for item in items {
-        let _ = item.delete(None).await;
+        if let Err(e) = item.delete(None).await {
+            first_error.get_or_insert(e.to_string());
+        }
     }
+    first_error.map_or(Ok(()), Err)
 }
 
 // ── The D-Bus object ─────────────────────────────────────────────────────
@@ -471,6 +550,8 @@ impl Agent {
         let Some((fields, message)) = plan(&connection, &setting_name, &hints, request_new) else {
             return Err(AgentError::NoSecrets(format!("nothing to ask for {setting_name}")));
         };
+        // Registered before any waiting, so NetworkManager's cancel finds it.
+        let ticket = self.shared.begin(connection_path.as_str(), &setting_name);
         let uuid = string(&connection, "connection", "uuid").unwrap_or_default();
         let owned_by_agent = fields.iter().all(|f| secret_flags(&connection, &setting_name, &f.key) & SECRET_AGENT_OWNED != 0);
         if owned_by_agent
@@ -479,12 +560,13 @@ impl Agent {
         {
             return Ok(secrets_reply(&setting_name, &values));
         }
-        if flags & GET_ALLOW_INTERACTION == 0 {
+        // REQUEST_NEW implies interaction (NetworkManager's flag contract).
+        if flags & (GET_ALLOW_INTERACTION | GET_REQUEST_NEW) == 0 {
             return Err(AgentError::NoSecrets("no saved secrets and no interaction allowed".into()));
         }
         let (name, kind) = describe(&connection, &setting_name);
         let request = SecretRequest { id: 0, connection: name.clone(), kind, fields, retry: request_new, message };
-        match self.shared.ask(request, connection_path.as_str(), &setting_name, ANSWER_TIMEOUT).await {
+        match self.shared.ask(ticket, request, ANSWER_TIMEOUT).await {
             Answer::Values(values) => {
                 let keep: Vec<(String, String, Zeroizing<String>)> = values
                     .iter()
@@ -494,7 +576,15 @@ impl Agent {
                     })
                     .map(|(k, v)| (setting_name.clone(), k.clone(), v.clone()))
                     .collect();
-                keyring_store(&uuid, &name, &keep).await;
+                // Saving may wait on a keyring unlock prompt: never let it
+                // hold NetworkManager's answer past its deadline.
+                if !keep.is_empty() {
+                    crate::runtime::spawn("network-secret-save", async move {
+                        if let Err(e) = keyring_store(&uuid, &name, &keep).await {
+                            tracing::warn!("network secrets: not kept in the keyring ({e})");
+                        }
+                    });
+                }
                 Ok(secrets_reply(&setting_name, &values))
             }
             Answer::UserCanceled => Err(AgentError::UserCanceled("cancelled by the user".into())),
@@ -518,16 +608,13 @@ impl Agent {
         Self::check(bus, &header).await?;
         let uuid = string(&connection, "connection", "uuid").unwrap_or_default();
         let name = string(&connection, "connection", "id").unwrap_or_default();
-        keyring_store(&uuid, &name, &agent_owned(&connection)).await;
-        Ok(())
+        keyring_store(&uuid, &name, &agent_owned(&connection)).await.map_err(AgentError::Failed)
     }
 
     async fn delete_secrets(&self, #[zbus(connection)] bus: &zbus::Connection, #[zbus(header)] header: zbus::message::Header<'_>, connection: Settings, _connection_path: OwnedObjectPath) -> Result<(), AgentError> {
         Self::check(bus, &header).await?;
-        if let Some(uuid) = string(&connection, "connection", "uuid") {
-            keyring_delete(&uuid).await;
-        }
-        Ok(())
+        let uuid = string(&connection, "connection", "uuid").ok_or_else(|| AgentError::InvalidConnection("the connection has no UUID".into()))?;
+        keyring_delete(&uuid).await.map_err(AgentError::Failed)
     }
 }
 
@@ -564,23 +651,59 @@ pub fn spawn_secret_agent(enabled: bool) -> SecretAgent {
                     AgentStatus::Unavailable(e)
                 }
             };
-            let registered = status == AgentStatus::Registered;
-            if last.as_ref() != Some(&status) {
-                last = Some(status.clone());
-                crate::actor::send_event(&tx, SecretEvent::Status(status), "network secrets").await;
-            }
-            let retry = (!registered).then_some(REREGISTER_AFTER);
-            match owners.as_mut() {
-                Some(owners) => {
-                    if !crate::actor::wait_for_owner(owners, retry).await {
-                        return;
+            let mut registered = status == AgentStatus::Registered;
+            publish(&tx, &mut last, status).await;
+            let Some(owners) = owners.as_mut() else {
+                crate::runtime::sleep(REREGISTER_AFTER).await;
+                continue;
+            };
+            // Wait for NetworkManager to (re)appear, or the retry timer while
+            // not registered; its disappearance is published at once.
+            loop {
+                match next_owner_change(owners, (!registered).then_some(REREGISTER_AFTER)).await {
+                    OwnerChange::Appeared => break,
+                    OwnerChange::Vanished => {
+                        registered = false;
+                        publish(&tx, &mut last, AgentStatus::Unavailable("NetworkManager is not running".into())).await;
                     }
+                    OwnerChange::Ended => return,
                 }
-                None => crate::runtime::sleep(REREGISTER_AFTER).await,
             }
         }
     });
     agent
+}
+
+/// Sends `status` to the UI when it changed.
+async fn publish(tx: &async_channel::Sender<SecretEvent>, last: &mut Option<AgentStatus>, status: AgentStatus) {
+    if last.as_ref() != Some(&status) {
+        *last = Some(status.clone());
+        crate::actor::send_event(tx, SecretEvent::Status(status), "network secrets").await;
+    }
+}
+
+enum OwnerChange {
+    /// NetworkManager appeared (or the retry timer fired).
+    Appeared,
+    Vanished,
+    /// The name-owner stream ended: no more changes will come.
+    Ended,
+}
+
+async fn next_owner_change<S: futures::Stream<Item = bool> + Unpin>(owners: &mut S, retry: Option<Duration>) -> OwnerChange {
+    use futures::{FutureExt, StreamExt as _};
+    let change = owners.next().map(|c| match c {
+        Some(true) => OwnerChange::Appeared,
+        Some(false) => OwnerChange::Vanished,
+        None => OwnerChange::Ended,
+    });
+    match retry {
+        Some(retry) => futures::select! {
+            c = change.fuse() => c,
+            _ = FutureExt::fuse(async_io::Timer::after(retry)) => OwnerChange::Appeared,
+        },
+        None => change.await,
+    }
 }
 
 async fn serve(shared: Arc<Shared>) -> Result<zbus::Connection, String> {
@@ -645,6 +768,24 @@ mod tests {
         assert_eq!(keys(plan(&peap, "802-1x", &[], false)), [("password".into(), FieldKind::Password)]);
         let tls = conn(&[("802-1x", "eap", ov(vec!["tls".to_string()]))]);
         assert_eq!(keys(plan(&tls, "802-1x", &[], false)), [("private-key-password".into(), FieldKind::KeyPassword)]);
+        let sim = conn(&[("802-1x", "eap", ov(vec!["sim".to_string()]))]);
+        assert_eq!(keys(plan(&sim, "802-1x", &[], false)), [("pin".into(), FieldKind::Pin)], "EAP-SIM needs the PIN");
+        let inner_tls = conn(&[("802-1x", "eap", ov(vec!["ttls".to_string()])), ("802-1x", "phase2-autheap", ov("tls"))]);
+        assert_eq!(keys(plan(&inner_tls, "802-1x", &[], false)), [("phase2-private-key-password".into(), FieldKind::KeyPassword)]);
+
+        // An imported .ovpn with an encrypted key and no flags still asks.
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("client.key");
+        std::fs::write(&key, "-----BEGIN ENCRYPTED PRIVATE KEY-----\n").unwrap();
+        let data = HashMap::from([("connection-type".to_string(), "tls".to_string()), ("key".to_string(), key.display().to_string())]);
+        let ovpn = conn(&[("vpn", "service-type", ov(OPENVPN_SERVICE)), ("vpn", "data", ov(data.clone()))]);
+        assert_eq!(keys(plan(&ovpn, "vpn", &[], false)), [("cert-pass".into(), FieldKind::CertPassword)]);
+        std::fs::write(&key, "-----BEGIN PRIVATE KEY-----\n").unwrap();
+        assert!(plan(&ovpn, "vpn", &[], false).is_none(), "a plain key needs nothing");
+        let mut both = data;
+        both.insert("connection-type".into(), "password-tls".into());
+        let ovpn = conn(&[("vpn", "service-type", ov(OPENVPN_SERVICE)), ("vpn", "data", ov(both))]);
+        assert_eq!(keys(plan(&ovpn, "vpn", &[], false)), [("password".into(), FieldKind::Password)]);
         let data = HashMap::from([("password-flags".to_string(), "1".to_string()), ("cert-pass-flags".to_string(), "0".to_string()), ("proxy-password-flags".to_string(), "4".to_string()), ("remote".to_string(), "vpn.example".to_string())]);
         let saved = HashMap::from([("cert-pass".to_string(), "x".to_string())]);
         let vpn = conn(&[("vpn", "data", ov(data)), ("vpn", "secrets", ov(saved))]);
@@ -692,7 +833,7 @@ mod tests {
         let shared = Arc::new(Shared::new(tx));
         let request = SecretRequest { id: 0, connection: "Home".into(), kind: SecretKind::Wifi { ssid: "Home".into() }, fields: vec![], retry: false, message: None };
         let (s2, r2) = (shared.clone(), request.clone());
-        let ask = std::thread::spawn(move || crate::runtime::block_on(s2.ask(r2, "/c/1", "802-11-wireless-security", ANSWER_TIMEOUT)));
+        let ask = std::thread::spawn(move || crate::runtime::block_on(s2.ask(s2.begin("/c/1", "802-11-wireless-security"), r2, ANSWER_TIMEOUT)));
         let SecretEvent::Request(req) = crate::runtime::block_on(events.recv()).unwrap() else { panic!("expected a request") };
         shared.answer(SecretReply::Cancel(req.id + 100));
         shared.answer(SecretReply::Values(req.id, vec![("psk".into(), Zeroizing::new("hunter22".into()))]));
@@ -700,7 +841,7 @@ mod tests {
 
         // NetworkManager's cancel ends the matching request only.
         let (s3, r3) = (shared.clone(), request.clone());
-        let ask = std::thread::spawn(move || crate::runtime::block_on(s3.ask(r3, "/c/2", "802-11-wireless-security", ANSWER_TIMEOUT)));
+        let ask = std::thread::spawn(move || crate::runtime::block_on(s3.ask(s3.begin("/c/2", "802-11-wireless-security"), r3, ANSWER_TIMEOUT)));
         let SecretEvent::Request(req) = crate::runtime::block_on(events.recv()).unwrap() else { panic!("expected a request") };
         shared.cancel("/c/2", "802-1x");
         assert_eq!(shared.pending.lock().len(), 1);
@@ -710,9 +851,28 @@ mod tests {
 
         // The user's cancel is not NetworkManager's.
         let s4 = shared.clone();
-        let ask = std::thread::spawn(move || crate::runtime::block_on(s4.ask(request, "/c/3", "vpn", ANSWER_TIMEOUT)));
+        let ask = std::thread::spawn(move || crate::runtime::block_on(s4.ask(s4.begin("/c/3", "vpn"), request, ANSWER_TIMEOUT)));
         let SecretEvent::Request(req) = crate::runtime::block_on(events.recv()).unwrap() else { panic!("expected a request") };
         shared.answer(SecretReply::Cancel(req.id));
         assert!(matches!(ask.join().unwrap(), Answer::UserCanceled));
+        assert!(shared.pending.lock().is_empty(), "finished requests leave nothing behind");
+    }
+
+    /// A cancel that lands while the keyring is read (before the dialog)
+    /// keeps the dialog from ever showing; the next request is new.
+    #[test]
+    fn cancelled_before_shown_is_never_shown() {
+        let (tx, events) = async_channel::bounded(EVENT_QUEUE);
+        let shared = Shared::new(tx);
+        let request = SecretRequest { id: 0, connection: "Home".into(), kind: SecretKind::Wifi { ssid: "Home".into() }, fields: vec![], retry: false, message: None };
+        let ticket = shared.begin("/c/1", "802-11-wireless-security");
+        let first = ticket.id;
+        shared.cancel("/c/1", "802-11-wireless-security");
+        assert!(matches!(crate::runtime::block_on(shared.ask(ticket, request, ANSWER_TIMEOUT)), Answer::Gone));
+        assert!(events.try_recv().is_err(), "nothing reached the UI");
+        let again = shared.begin("/c/1", "802-11-wireless-security");
+        assert_ne!(again.id, first);
+        drop(again);
+        assert!(shared.pending.lock().is_empty());
     }
 }

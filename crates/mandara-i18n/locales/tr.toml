@@ -11620,3 +11620,4 @@
 "Whether Mandara's password agent is registered with NetworkManager" = "Mandara'nın parola aracısının NetworkManager'a kayıtlı olup olmadığı"
 "Wi-Fi password" = "Wi-Fi parolası"
 "{network} needs a password to connect." = "{network} ağına bağlanmak için parola gerekiyor."
+"That's too long: at most {n} characters" = "Çok uzun: en fazla {n} karakter"

@@ -11380,3 +11380,4 @@
 "Whether Mandara's password agent is registered with NetworkManager" = "آیا Mandara کا پاس ورڈ ایجنٹ NetworkManager میں رجسٹر ہے"
 "Wi-Fi password" = "Wi-Fi پاس ورڈ"
 "{network} needs a password to connect." = "جڑنے کے لیے {network} کو پاس ورڈ درکار ہے۔"
+"That's too long: at most {n} characters" = "بہت لمبا: زیادہ سے زیادہ {n} حروف"

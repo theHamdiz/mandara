@@ -12,9 +12,12 @@ use std::collections::VecDeque;
 use std::time::Instant;
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
+use std::ops::Range;
+
 use gpui::{
-    App, AppContext as _, BoxShadow, ClickEvent, Context, FocusHandle, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, WindowHandle, div, point, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Bounds, BoxShadow, ClickEvent, Context, ElementInputHandler, EntityInputHandler, FocusHandle, FontWeight, Global, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Pixels, Point, Render, StatefulInteractiveElement, Styled, TextInputConfiguration, UTF16Selection, Window,
+    WindowHandle, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use mandara_core::{FrameClock, LayerSurfaceSpec, SpringConfig, SpringValue, SurfaceRole, ToGpui};
 use mandara_i18n::{t, tf, tk};
@@ -75,9 +78,13 @@ const HINT_ALPHA: f32 = 0.7;
 const GRADIENT_DEG: f32 = 135.0;
 /// Close when the appear spring is this close to zero.
 const GONE: f32 = 0.01;
-/// The longest secret NetworkManager settings hold, bytes; the buffer is
-/// reserved up front so typing never reallocates and strands secret bytes.
-const INPUT_CAPACITY: usize = 256;
+/// The longest secret the dialog takes, characters: far beyond any real
+/// password (WPA stops at 63), short enough to bound the buffer. Longer
+/// input is refused with a message, never cut.
+const MAX_SECRET_CHARS: usize = 1024;
+/// Bytes reserved per field up front (4 per character, UTF-8's widest), so
+/// typing never reallocates and strands secret bytes in freed memory.
+const INPUT_CAPACITY: usize = MAX_SECRET_CHARS * 4;
 const APPEAR: SpringConfig = SpringConfig::new(300.0, 23.0, 1.0);
 const DISAPPEAR_STIFFNESS: f32 = 420.0;
 /// What a hidden character shows.
@@ -124,10 +131,10 @@ fn handle_event(event: SecretEvent, agent: SecretAgent, cx: &mut App) {
             show_next(cx);
         }
         SecretEvent::Cancelled(id) => {
-            cx.global_mut::<SecretsUi>().queue.retain(|(r, _)| r.id != id);
+            cx.global_mut::<SecretsUi>().queue.retain(|(r, a)| r.id != id || !a.same(&agent));
             if let Some(handle) = cx.global::<SecretsUi>().window {
                 let _ = handle.update(cx, |d, _, cx| {
-                    if d.request.id == id {
+                    if d.request.id == id && d.agent.same(&agent) {
                         // NetworkManager already gave up: nothing to answer.
                         d.answered = true;
                         d.close(cx);
@@ -151,11 +158,19 @@ fn show_next(cx: &mut App) {
     let mut spec = LayerSurfaceSpec::overlay(SurfaceRole::Lock, gpui::size(px(w), px(h)), display).with_keyboard(KeyboardInteractivity::Exclusive);
     spec.layer = Layer::Overlay;
     spec.anchor = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
-    let handle = cx
-        .open_window(spec.window_options(), move |window, cx| cx.new(|cx| SecretsDialog::new(request, agent, (w, h), window, cx)))
-        .map_err(|e| tracing::error!("network password dialog: {e:#}"))
-        .ok();
-    cx.global_mut::<SecretsUi>().window = handle;
+    let (id, answer) = (request.id, agent.clone());
+    let handle = cx.open_window(spec.window_options(), move |window, cx| cx.new(|cx| SecretsDialog::new(request, agent, (w, h), window, cx)));
+    match handle {
+        Ok(handle) => cx.global_mut::<SecretsUi>().window = Some(handle),
+        Err(e) => {
+            // No dialog exists to cancel on drop: tell NetworkManager now and
+            // move on to the next request.
+            tracing::error!("network password dialog: {e:#}");
+            answer.reply(SecretReply::Cancel(id));
+            cx.global_mut::<SecretsUi>().window = None;
+            cx.defer(show_next);
+        }
+    }
 }
 
 /// A field's label.
@@ -192,6 +207,10 @@ pub struct SecretsDialog {
     inputs: Vec<Zeroizing<String>>,
     focused: usize,
     reveal: bool,
+    /// Typed or pasted text didn't fit [`MAX_SECRET_CHARS`].
+    too_long: bool,
+    /// Text an input method is composing (not yet committed).
+    preedit: Zeroizing<String>,
     focus: FocusHandle,
     appear: SpringValue<f32>,
     clock: FrameClock,
@@ -207,11 +226,16 @@ impl SecretsDialog {
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        first_frame::guard("network password", window, cx, |this| this.first.drawn(), |this, cx| this.cancel(cx));
+        first_frame::guard("network password", window, cx, |this| this.first.drawn(), |this, cx| {
+            this.cancel(cx);
+            // The guard removes the window before it renders again: advance
+            // the queue from here.
+            cx.defer(show_next);
+        });
         let mut appear = SpringValue::new(0.0, APPEAR);
         appear.set_target(1.0);
         let inputs = request.fields.iter().map(|_| Zeroizing::new(String::with_capacity(INPUT_CAPACITY))).collect();
-        Self { request, agent, inputs, focused: 0, reveal: false, focus, appear, clock: FrameClock::new(), closing: false, answered: false, first: FirstFrame::new(expected) }
+        Self { request, agent, inputs, focused: 0, reveal: false, too_long: false, preedit: Zeroizing::new(String::new()), focus, appear, clock: FrameClock::new(), closing: false, answered: false, first: FirstFrame::new(expected) }
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -249,25 +273,34 @@ impl SecretsDialog {
         self.close(cx);
     }
 
+    /// Appends committed text to the focused field, all or nothing: text
+    /// that would pass [`MAX_SECRET_CHARS`] is refused (and said so).
     fn type_text(&mut self, text: &str) {
-        if let Some(input) = self.inputs.get_mut(self.focused) {
-            for ch in text.chars().filter(|c| !c.is_control()) {
-                if input.len() + ch.len_utf8() >= INPUT_CAPACITY {
-                    break;
-                }
-                input.push(ch);
-            }
+        let Some(input) = self.inputs.get_mut(self.focused) else { return };
+        let add = text.chars().filter(|c| !c.is_control()).count();
+        if input.chars().count() + add > MAX_SECRET_CHARS {
+            self.too_long = true;
+            return;
         }
+        self.too_long = false;
+        input.extend(text.chars().filter(|c| !c.is_control()));
     }
 
+    fn input_len_utf16(&self) -> usize {
+        self.inputs.get(self.focused).map_or(0, |i| i.encode_utf16().count())
+    }
+
+    /// Shortcuts only: typed text arrives through the input handler
+    /// ([`EntityInputHandler`]), input methods included.
     fn on_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let n = self.inputs.len().max(1);
         match k.key.as_str() {
-            "escape" => return self.cancel(cx),
-            "enter" => return self.submit(cx),
+            "escape" => self.cancel(cx),
+            "enter" => self.submit(cx),
             "tab" => self.focused = if k.modifiers.shift { (self.focused + n - 1) % n } else { (self.focused + 1) % n },
             "backspace" => {
+                self.too_long = false;
                 if let Some(input) = self.inputs.get_mut(self.focused) {
                     if k.modifiers.control {
                         input.zeroize();
@@ -277,6 +310,7 @@ impl SecretsDialog {
                 }
             }
             "u" if k.modifiers.control => {
+                self.too_long = false;
                 if let Some(input) = self.inputs.get_mut(self.focused) {
                     input.zeroize();
                 }
@@ -287,14 +321,58 @@ impl SecretsDialog {
                     self.type_text(text.trim_end_matches(['\n', '\r']));
                 }
             }
-            _ => {
-                if let Some(ch) = k.key_char.as_ref().filter(|_| !k.modifiers.control && !k.modifiers.alt) {
-                    let ch = ch.clone();
-                    self.type_text(&ch);
-                }
-            }
+            _ => return,
         }
+        cx.stop_propagation();
         cx.notify();
+    }
+}
+
+/// Typed and input-method text. The secret never goes back to the input
+/// method: it gets the caret position only.
+impl EntityInputHandler for SecretsDialog {
+    fn text_for_range(&mut self, _: Range<usize>, _: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        let end = self.input_len_utf16();
+        Some(UTF16Selection { range: end..end, reversed: false })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        let start = self.input_len_utf16();
+        (!self.preedit.is_empty()).then(|| start..start + self.preedit.encode_utf16().count())
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.preedit.zeroize();
+        cx.notify();
+    }
+
+    fn replace_text_in_range(&mut self, _: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        self.preedit.zeroize();
+        self.type_text(text);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(&mut self, _: Option<Range<usize>>, new_text: &str, _: Option<Range<usize>>, _: &mut Window, cx: &mut Context<Self>) {
+        self.preedit.zeroize();
+        self.preedit.push_str(new_text);
+        cx.notify();
+    }
+
+    fn bounds_for_range(&mut self, _: Range<usize>, element_bounds: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+        Some(element_bounds)
+    }
+
+    fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        None
+    }
+
+    fn text_input_configuration(&mut self, _: &mut Window, _: &mut Context<Self>) -> TextInputConfiguration {
+        // No autocorrect, capitals or suggestions in a password.
+        TextInputConfiguration::default()
     }
 }
 
@@ -367,7 +445,8 @@ impl Render for SecretsDialog {
         let fields = div().flex().flex_col().gap(px(FIELDS_GAP_PX)).children(self.request.fields.iter().enumerate().map(|(i, field)| {
             let input = &self.inputs[i];
             let focused = i == self.focused;
-            let text = if self.reveal { input.to_string() } else { MASK.to_string().repeat(input.chars().count()) };
+            let preedit = if focused { self.preedit.as_str() } else { "" };
+            let text = if self.reveal { format!("{}{preedit}", input.as_str()) } else { MASK.to_string().repeat(input.chars().count() + preedit.chars().count()) };
             let bad = !input.is_empty() && !self.field_ok(i);
             let pill = div()
                 .id(("nm-secret-field", i))
@@ -402,7 +481,9 @@ impl Render for SecretsDialog {
                     this.focused = i;
                     cx.notify();
                 }));
-            let caption = if bad && field.kind == FieldKind::WifiPassword {
+            let caption = if focused && self.too_long {
+                Some((tf("That's too long: at most {n} characters", &[("n", &MAX_SECRET_CHARS)]), p.urgent_coral))
+            } else if bad && field.kind == FieldKind::WifiPassword {
                 Some((t("8 to 63 characters, or 64 hex digits").to_string(), p.urgent_coral))
             } else if self.request.fields.len() > 1 {
                 Some((label(field), p.on_surface_variant))
@@ -486,9 +567,12 @@ impl Render for SecretsDialog {
             .children(note.map(|(text, color)| div().text_size(px(SMALL_PX)).text_color(color.hsla()).child(crate::bidi::paragraph(text))))
             .child(fields)
             .child(div().flex().items_center().gap(px(GAP_SMALL_PX)).child(reveal).child(div().flex_1()).child(secondary).child(primary));
+        let (entity, focus) = (cx.entity(), self.focus.clone());
+        let input_handler = canvas(|_, _, _| (), move |bounds, _, window, cx| window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx)).absolute().size_full();
         div()
             .id("nm-secret-root")
             .size_full()
+            .child(input_handler)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.on_key(e, cx)))
             .font_family(f.ui.clone())

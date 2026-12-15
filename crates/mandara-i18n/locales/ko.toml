@@ -11379,3 +11379,4 @@
 "Whether Mandara's password agent is registered with NetworkManager" = "Mandara의 비밀번호 에이전트가 NetworkManager에 등록되어 있는지 여부"
 "Wi-Fi password" = "Wi-Fi 비밀번호"
 "{network} needs a password to connect." = "{network}에 연결하려면 비밀번호가 필요합니다."
+"That's too long: at most {n} characters" = "너무 깁니다: 최대 {n}자"

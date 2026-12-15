@@ -11279,3 +11279,4 @@
 "Whether Mandara's password agent is registered with NetworkManager" = "Kama wakala wa nenosiri wa Mandara amesajiliwa na NetworkManager"
 "Wi-Fi password" = "Nenosiri la Wi-Fi"
 "{network} needs a password to connect." = "{network} inahitaji nenosiri ili kuunganisha."
+"That's too long: at most {n} characters" = "Ni ndefu mno: herufi {n} kwa upeo"

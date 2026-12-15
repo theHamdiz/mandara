@@ -11624,3 +11624,4 @@
 "Whether Mandara's password agent is registered with NetworkManager" = "هل وكيل كلمات المرور في المندرة مسجَّل لدى NetworkManager"
 "Wi-Fi password" = "كلمة مرور Wi-Fi"
 "{network} needs a password to connect." = "تحتاج {network} إلى كلمة مرور للاتصال."
+"That's too long: at most {n} characters" = "طويل جدًا: {n} حرف كحد أقصى"

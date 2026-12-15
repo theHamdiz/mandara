@@ -8002,6 +8002,7 @@ That user no longer exists
 That widget is already on this tab
 That widget is not on this tab
 That's Mandara itself — use Studio → Performance → Quit
+That's too long: at most {n} characters
 The 114 surahs: names, meaning, Makki or Madani and ayah counts
 The AI connection closed before the reply finished
 The AI response exceeded its size limit

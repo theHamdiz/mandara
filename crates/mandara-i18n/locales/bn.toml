@@ -11381,3 +11381,4 @@
 "Whether Mandara's password agent is registered with NetworkManager" = "Mandara-র পাসওয়ার্ড এজেন্ট NetworkManager-এ নিবন্ধিত কি না"
 "Wi-Fi password" = "ওয়াই-ফাই পাসওয়ার্ড"
 "{network} needs a password to connect." = "সংযোগ করতে {network}-এর পাসওয়ার্ড লাগবে।"
+"That's too long: at most {n} characters" = "খুব লম্বা: সর্বাধিক {n}টি অক্ষর"

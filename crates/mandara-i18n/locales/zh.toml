@@ -11616,3 +11616,4 @@
 "Whether Mandara's password agent is registered with NetworkManager" = "Mandara 的密码代理是否已在 NetworkManager 注册"
 "Wi-Fi password" = "Wi-Fi 密码"
 "{network} needs a password to connect." = "{network} 需要密码才能连接。"
+"That's too long: at most {n} characters" = "太长了：最多 {n} 个字符"

@@ -11280,3 +11280,4 @@
 "Whether Mandara's password agent is registered with NetworkManager" = "Mandara चा पासवर्ड एजंट NetworkManager कडे नोंदवला आहे का"
 "Wi-Fi password" = "वाय-फाय पासवर्ड"
 "{network} needs a password to connect." = "जोडण्यासाठी {network} ला पासवर्ड हवा आहे."
+"That's too long: at most {n} characters" = "खूप लांब: जास्तीत जास्त {n} अक्षरे"

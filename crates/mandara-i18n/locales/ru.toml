@@ -11620,3 +11620,4 @@
 "Whether Mandara's password agent is registered with NetworkManager" = "Зарегистрирован ли агент паролей Mandara в NetworkManager"
 "Wi-Fi password" = "Пароль Wi-Fi"
 "{network} needs a password to connect." = "Для подключения к {network} нужен пароль."
+"That's too long: at most {n} characters" = "Слишком длинно: не более {n} символов"
