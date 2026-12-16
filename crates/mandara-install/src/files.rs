@@ -129,7 +129,8 @@ pub struct Unrestored {
 ///    undone by the next one ([`undo_interrupted`]). Every destination is
 ///    in that folder.
 /// 3. Each is renamed into place. An error puts every replaced file back
-///    (and removes one that wasn't there before).
+///    (and removes one that wasn't there before); the journal stays only
+///    when something couldn't be.
 /// 4. The journal goes, then the kept copies.
 ///
 /// Installing a file over itself is a no-op. On error, the destination
@@ -204,9 +205,12 @@ pub(crate) fn finish(switch: Switch<'_>, switched: &mut dyn FnMut(&Path)) -> Res
                         unrestored.push(Unrestored { path: dst.to_path_buf(), error, kept });
                     }
                 }
-                // Everything is back (or reported, and kept): nothing is
-                // left to undo.
-                remove_journal(journal.as_deref());
+                // Everything is back: nothing is left to undo. What
+                // couldn't be put back stays journaled (and its file kept),
+                // so the next install finishes it.
+                if unrestored.is_empty() {
+                    remove_journal(journal.as_deref());
+                }
                 return Err(InstallError { path: dst.to_path_buf(), error: e.error, unrestored });
             }
         }
@@ -525,21 +529,39 @@ mod tests {
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 2".to_vec(), b"agent 2".to_vec()));
         std::fs::write(&shell, b"shell 1").unwrap();
         std::fs::write(&agent, b"agent 1").unwrap();
-        // The agent's place is taken by a folder: the rename fails after the
-        // shell was switched, and the shell is put back.
+        // The agent's place is taken by a folder once the shell switched:
+        // its rename fails, the shell is put back and no journal is left.
+        let block_agent = |dst: &Path| {
+            if dst == shell {
+                std::fs::remove_file(&agent).unwrap();
+                std::fs::create_dir(&agent).unwrap();
+                std::fs::write(agent.join("x"), b"").unwrap();
+            }
+        };
+        let failed = finish(prepare(&[(&new_shell, &shell), (&new_agent, &agent)]).unwrap(), &mut |dst| block_agent(dst)).unwrap_err();
+        assert_eq!(failed.path, agent);
+        assert!(failed.unrestored.is_empty(), "{failed:?}");
+        assert_eq!(std::fs::read(&shell).unwrap(), b"shell 1");
+        assert!(!interrupted(&shell));
+        assert_eq!(names(&bin), ["mandara"]);
+        // A shell that wasn't there before is removed again.
+        std::fs::remove_dir_all(&agent).unwrap();
+        std::fs::write(&agent, b"agent 1").unwrap();
+        std::fs::remove_file(&shell).unwrap();
+        assert!(finish(prepare(&[(&new_shell, &shell), (&new_agent, &agent)]).unwrap(), &mut |dst| block_agent(dst)).is_err());
+        assert!(!shell.exists() && !interrupted(&shell));
+        assert!(names(&bin).is_empty(), "{:?}", names(&bin));
+        std::fs::remove_dir_all(&agent).unwrap();
+        std::fs::write(&agent, b"agent 1").unwrap();
+        // A destination that can't be kept (a folder): nothing is switched.
         let blocked = companions.join("blocked");
         std::fs::create_dir(&blocked).unwrap();
         std::fs::write(blocked.join("x"), b"").unwrap();
+        std::fs::write(&shell, b"shell 1").unwrap();
         let failed = install_binaries(&[(&new_shell, &shell), (&new_agent, &blocked)]).unwrap_err();
         assert_eq!(failed.path, blocked);
-        assert!(failed.unrestored.is_empty(), "{failed:?}");
         assert_eq!(std::fs::read(&shell).unwrap(), b"shell 1");
-        // A shell that wasn't there before is removed again.
-        std::fs::remove_file(&shell).unwrap();
-        assert!(install_binaries(&[(&new_shell, &shell), (&new_agent, &blocked)]).is_err());
-        assert!(!shell.exists());
         // A source that can't be read: nothing is switched.
-        std::fs::write(&shell, b"shell 1").unwrap();
         let failed = install_binaries(&[(&new_shell, &shell), (&src.join("absent"), &agent)]).unwrap_err();
         assert_eq!(failed.path, agent);
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
@@ -550,7 +572,7 @@ mod tests {
     /// A switched file that can't be put back (its folder became read-only)
     /// is reported with the first error, and the file it replaced is kept
     /// and named; a new file that can't be removed again is reported too.
-    /// The journal the folder kept lets the next install finish the job.
+    /// Its journal stays, so the next install finishes the job.
     #[test]
     fn failed_recoveries_are_reported_and_keep_the_saved_file() {
         use std::os::unix::fs::PermissionsExt as _;
