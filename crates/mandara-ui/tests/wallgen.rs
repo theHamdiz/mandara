@@ -18,17 +18,26 @@ use mandara_wallgen_model::{PaletteSpec, Recipe, Style};
 /// Longest a tiny job may take before the test gives up.
 const JOB_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Points the shell at the companion built in this target folder.
+/// Puts the companion built in this target folder beside this test's own
+/// executable, where the shell looks for companions (never anywhere else).
 fn companion() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         // This test runs from below target/<profile>, where the binary is.
         let exe = std::env::current_exe().unwrap();
         let binary = mandara_services::self_update::companions::WALLGEN.binary;
-        let dir = exe.ancestors().skip(1).find(|d| d.join(binary).is_file()).unwrap_or_else(|| panic!("{binary} is not built beside {}: run `cargo build -p mandara-wallgen` (or test the workspace)", exe.display())).to_path_buf();
-        // SAFETY: every test calls this first and waits on the Once, so no
-        // test thread reads the environment while it is written.
-        unsafe { std::env::set_var(mandara_services::self_update::companions::DIR_ENV, &dir) };
+        let built = exe.ancestors().skip(1).map(|d| d.join(binary)).find(|p| p.is_file()).unwrap_or_else(|| panic!("{binary} is not built beside {}: run `cargo build -p mandara-wallgen` (or test the workspace)", exe.display()));
+        let beside = exe.with_file_name(binary);
+        if beside == built {
+            return;
+        }
+        // A fresh link each run, so a rebuilt companion is the one tested.
+        let staged = exe.with_file_name(format!("{binary}.{}.new", std::process::id()));
+        let _ = std::fs::remove_file(&staged);
+        if std::fs::hard_link(&built, &staged).is_err() {
+            std::fs::copy(&built, &staged).unwrap_or_else(|e| panic!("copying {} beside {}: {e}", built.display(), exe.display()));
+        }
+        std::fs::rename(&staged, &beside).unwrap_or_else(|e| panic!("placing {}: {e}", beside.display()));
     });
 }
 
