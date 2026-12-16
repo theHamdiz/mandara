@@ -107,7 +107,12 @@ The inference runtime (Candle, llguidance and the tokenizers) is not part of
 the `mandara` binary. It ships as a **companion**: a separate executable,
 `mandara-agent`, that lives in the same folder as `mandara` and always has
 the same version. Mandara looks for it beside its own executable;
-`MANDARA_COMPANION_DIR=/absolute/folder` points it somewhere else.
+`MANDARA_COMPANION_DIR=/absolute/folder` points it somewhere else (the
+installer, Studio and the CLI then install, update and remove it there).
+That folder holds one `mandara-agent`: two Mandara installations that share
+it also share that agent, so keep them on the same version. Each keeps its
+own rollback copy to itself, and an agent whose protocol doesn't match the
+shell using it is refused with a message saying to update it.
 
 - **Install it** in **Studio → AI Shell Agent → AI agent companion →
   Install**, or with `mandara companion install agent`. Mandara downloads it
@@ -116,14 +121,29 @@ the same version. Mandara looks for it beside its own executable;
   atomically.
 - **Updates:** Studio → About → Update now updates every installed
   companion together with Mandara, and rolling back puts both back. A
-  companion that can't be updated keeps its old copy, is reported, and is
-  never left half-written; install it again from Studio.
+  companion that can't be updated keeps its old copy, is reported (on the
+  update card and by `mandara update apply`), and is never left
+  half-written; reopen Studio and install it again.
+- **Rollback:** a companion's previous copy (`mandara-agent.old`) is only
+  restored together with the `mandara.old` it was kept with. A hidden
+  `.mandara-agent.old.pair` beside it records which shell copy that is, so a
+  copy left by an interrupted update is never put back beside the wrong
+  shell; `mandara update rollback` says so and suggests
+  `mandara companion install agent`. Companions are restored before the
+  shell, so a rollback that stops halfway completes when you run it again.
+- **One writer at a time:** updates, installs, removals and rollbacks lock
+  the companion folder while they write, and a companion is only written
+  beside the Mandara version it was downloaded for. An install started in
+  an older Studio that finishes after an update is refused instead of
+  putting the older agent back.
 - **Packages:** the Arch packages, `.deb`, `.rpm` and the Nix package ship
   `mandara-agent` next to `mandara`. Studio then shows "Installed by your
   package manager" instead of the buttons.
 - **The installer:** `mandara install --companion agent` installs it with the
-  shell (`--dry-run` lists it); companions already installed are always kept
-  at the shell's version, and `mandara uninstall` removes them.
+  shell (`--dry-run` lists it), then checks that it answers as the agent for
+  that version (warning with the repair command if not, within five
+  seconds); companions already installed are always kept at the shell's
+  version, and `mandara uninstall` removes them.
 - **From source:** `cargo xtask build` builds `mandara` and `mandara-agent`
   together (`--no-companions` skips it); a plain
   `cargo build --release -p mandara-agent` works too.

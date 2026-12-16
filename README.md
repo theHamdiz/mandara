@@ -292,8 +292,9 @@ Thank you!
 
 ## Local shell commands
 
-Open **Studio → AI Shell Agent**, install its companion (`mandara-agent`, a
-separate download that keeps the main binary small) and its models, then
+Open **Studio → AI Shell Agent**, turn on **Enable natural language shell
+control** (it is off until you do), install its companion (`mandara-agent`,
+a separate download that keeps the main binary small) and its models, then
 type `!dark mode` in any launcher look. Review the command and press Enter.
 Inference runs offline on your CPU; its worker exits when finished or closed.
 [Setup and model sizes](docs/command-agent.md) ·

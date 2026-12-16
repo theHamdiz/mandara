@@ -18,7 +18,10 @@ the overview you open.
   Agent and press Install (or run `mandara companion install agent`). It is
   always the same version as Mandara, updates and rolls back with it, and
   the Arch, Debian, Fedora and Nix packages include it. Without it, the
-  launcher's `!` row tells you where to install it. (#320)
+  launcher's `!` row tells you where to install it. Updates, installs and
+  rollbacks take turns, a rollback only puts back the agent that came with
+  the version it restores, and the update card tells you when the agent
+  couldn't follow an update and how to fix it. (#320)
 
 ### Fixed
 
@@ -30,6 +33,12 @@ the overview you open.
   MangoWM now also has **Overview card gap** and **Overview edge gap** for
   the classic overview, both checked by MangoWM itself before they are
   written. (#324)
+
+### Under the hood
+
+- **Companion tests need nothing but Rust.** The tests that start pretend
+  companions and catalog helpers now run Mandara's own test program in a
+  fixture mode instead of writing shell scripts. (#320)
 
 ## 0.53.1 — 2026-12-16
 
