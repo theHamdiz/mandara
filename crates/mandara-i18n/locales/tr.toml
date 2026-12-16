@@ -11621,3 +11621,7 @@
 "Wi-Fi password" = "Wi-Fi parolası"
 "{network} needs a password to connect." = "{network} ağına bağlanmak için parola gerekiyor."
 "That's too long: at most {n} characters" = "Çok uzun: en fazla {n} karakter"
+"Overview card gap" = "Genel bakış kart boşluğu"
+"Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Klasik genel bakıştaki pencere kartları arası boşluk; bu görünümü MangoWM'in sıcak alanı da açar (boş bırakılırsa MangoWM değeri kalır)"
+"Overview edge gap" = "Genel bakış kenar boşluğu"
+"Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)" = "Klasik genel bakış kartları ile ekran kenarları arasındaki boşluk (boş bırakılırsa MangoWM değeri kalır)"

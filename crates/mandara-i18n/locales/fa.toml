@@ -11381,3 +11381,7 @@
 "Wi-Fi password" = "گذرواژهٔ Wi-Fi"
 "{network} needs a password to connect." = "{network} برای اتصال به گذرواژه نیاز دارد."
 "That's too long: at most {n} characters" = "خیلی طولانی است: حداکثر {n} نویسه"
+"Overview card gap" = "فاصله کارت‌های نمای کلی"
+"Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "فاصله بین کارت‌های پنجره در نمای کلی کلاسیک، که گوشه فعال MangoWM هم آن را باز می‌کند (خالی یعنی مقدار خود MangoWM)"
+"Overview edge gap" = "فاصله لبه نمای کلی"
+"Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)" = "فاصله بین کارت‌های نمای کلی کلاسیک و لبه‌های صفحه (خالی یعنی مقدار خود MangoWM)"

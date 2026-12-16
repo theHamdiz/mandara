@@ -11617,3 +11617,7 @@
 "Wi-Fi password" = "Wi-Fi 密码"
 "{network} needs a password to connect." = "{network} 需要密码才能连接。"
 "That's too long: at most {n} characters" = "太长了：最多 {n} 个字符"
+"Overview card gap" = "概览卡片间距"
+"Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "经典概览中窗口卡片之间的间距，MangoWM 的热区也会打开此概览（未设置则保留 MangoWM 的值）"
+"Overview edge gap" = "概览边缘间距"
+"Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)" = "经典概览的卡片与屏幕边缘之间的距离（未设置则保留 MangoWM 的值）"

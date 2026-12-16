@@ -4523,6 +4523,22 @@ fn build() -> Vec<Setting> {
         s(
             Compositor,
             tk("MangoWM"),
+            "/compositor/mango_overview/gap_inner",
+            tk("Overview card gap"),
+            tk("Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)"),
+            optional(0.0, 200.0, 1.0, " px", 5.0),
+        ),
+        s(
+            Compositor,
+            tk("MangoWM"),
+            "/compositor/mango_overview/gap_outer",
+            tk("Overview edge gap"),
+            tk("Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)"),
+            optional(0.0, 200.0, 1.0, " px", 30.0),
+        ),
+        s(
+            Compositor,
+            tk("MangoWM"),
             "/compositor/mango_overview/gap",
             tk("Workspace overview gap"),
             tk("Gap between workspace preview cards (MangoWM 0.19+; unset keeps MangoWM's value)"),
@@ -4983,6 +4999,7 @@ mod tests {
             assert_eq!(super::required_plugin(path), None, "{path}");
         }
         assert_eq!(super::required_plugin("/compositor/mango_overview/gap"), Some(ID), "only the drop-in carries it");
+        assert_eq!(super::required_plugin("/compositor/mango_overview/gap_inner"), Some(ID), "only the drop-in carries it");
         assert_eq!(
             super::required_plugin("/compositor/input/cursor/hide_on_touch"),
             Some(mandara_config::upgrade::CURSORS_ID)
@@ -5010,7 +5027,7 @@ mod tests {
         for path in ["/compositor/manage", "/compositor/doctor_notify", "/compositor/mango_overview/style", "/compositor/input/cursor/theme", "/compositor/input/cursor/size", "/bar/height"] {
             assert_eq!(compositor_locked(path, &manual, None), None, "{path}");
         }
-        for path in ["/compositor/mango_overview/gap", "/compositor/mango_overview/unfocused_dim_opacity"]
+        for path in ["/compositor/mango_overview/gap", "/compositor/mango_overview/gap_inner", "/compositor/mango_overview/gap_outer", "/compositor/mango_overview/unfocused_dim_opacity"]
             .into_iter()
             .chain(super::COMPOSITOR_CURSOR_OPTIONS)
         {

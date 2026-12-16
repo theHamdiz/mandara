@@ -11380,3 +11380,7 @@
 "Wi-Fi password" = "Wi-Fi 비밀번호"
 "{network} needs a password to connect." = "{network}에 연결하려면 비밀번호가 필요합니다."
 "That's too long: at most {n} characters" = "너무 깁니다: 최대 {n}자"
+"Overview card gap" = "개요 카드 간격"
+"Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "클래식 개요의 창 카드 간격, MangoWM 핫 영역도 이 개요를 엽니다 (비우면 MangoWM 값 유지)"
+"Overview edge gap" = "개요 가장자리 간격"
+"Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)" = "클래식 개요의 카드와 화면 가장자리 사이 간격 (비우면 MangoWM 값 유지)"

@@ -6,6 +6,19 @@ About → What's new shows it too.
 
 ## Unreleased
 
+MangoWM's overview settings in Studio now change the overview you open.
+
+### Fixed
+
+- **MangoWM overview settings now change the overview you actually
+  open.** MangoWM has two overviews: the classic one, which its hot area
+  and `toggleoverview` open, and the workspace overview. Studio's gap,
+  scroll and dimming settings only ever reached the workspace overview,
+  so changing them left the classic one untouched. Studio → Compositor →
+  MangoWM now also has **Overview card gap** and **Overview edge gap** for
+  the classic overview, both checked by MangoWM itself before they are
+  written. (#324)
+
 ## 0.53.1 — 2026-12-16
 
 The network panel joins secured networks: Mandara now asks for Wi-Fi,

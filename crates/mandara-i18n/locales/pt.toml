@@ -11279,3 +11279,7 @@
 "Wi-Fi password" = "Senha do Wi-Fi"
 "{network} needs a password to connect." = "{network} precisa de uma senha para conectar."
 "That's too long: at most {n} characters" = "Muito longo: no máximo {n} caracteres"
+"Overview card gap" = "Espaço entre cartões da visão geral"
+"Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Espaço entre os cartões de janelas da visão geral clássica, que o canto ativo do MangoWM também abre (vazio mantém o valor do MangoWM)"
+"Overview edge gap" = "Margem da visão geral"
+"Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)" = "Espaço entre os cartões da visão geral clássica e as bordas da tela (vazio mantém o valor do MangoWM)"

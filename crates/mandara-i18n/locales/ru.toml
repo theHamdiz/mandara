@@ -11621,3 +11621,7 @@
 "Wi-Fi password" = "Пароль Wi-Fi"
 "{network} needs a password to connect." = "Для подключения к {network} нужен пароль."
 "That's too long: at most {n} characters" = "Слишком длинно: не более {n} символов"
+"Overview card gap" = "Зазор карточек обзора"
+"Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Зазор между карточками окон в классическом обзоре, который открывает и горячая зона MangoWM (пусто — значение MangoWM)"
+"Overview edge gap" = "Отступ обзора от краёв"
+"Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)" = "Расстояние между карточками классического обзора и краями экрана (пусто — значение MangoWM)"

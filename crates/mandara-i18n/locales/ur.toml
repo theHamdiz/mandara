@@ -11381,3 +11381,7 @@
 "Wi-Fi password" = "Wi-Fi پاس ورڈ"
 "{network} needs a password to connect." = "جڑنے کے لیے {network} کو پاس ورڈ درکار ہے۔"
 "That's too long: at most {n} characters" = "بہت لمبا: زیادہ سے زیادہ {n} حروف"
+"Overview card gap" = "جائزہ کارڈز کا فاصلہ"
+"Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "کلاسک جائزے میں ونڈو کارڈز کے درمیان فاصلہ، جسے MangoWM کا ہاٹ ایریا بھی کھولتا ہے (خالی رکھیں تو MangoWM کی قدر)"
+"Overview edge gap" = "جائزہ کناروں کا فاصلہ"
+"Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)" = "کلاسک جائزے کے کارڈز اور اسکرین کے کناروں کے درمیان جگہ (خالی رکھیں تو MangoWM کی قدر)"
