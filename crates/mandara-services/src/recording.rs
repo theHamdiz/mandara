@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use mandara_i18n::{t, tf};
 use rav1e::prelude::*;
 
-use crate::screencopy::FrameSource;
+use crate::screencopy::{FrameSource, PixelLayout};
 
 pub mod backend;
 pub mod external;
@@ -166,15 +166,17 @@ pub fn encode_size_within(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) 
     (even(w2), even(h2))
 }
 
-/// Converts a raw screencopy frame (BGRx / RGBx byte order) to BT.709
+/// Converts a raw screencopy frame (32-bit BGRx / RGBx or packed 24-bit
+/// BGR / RGB, as `layout` says) to BT.709
 /// limited-range YUV 4:2:0 at `dw × dh` (`dw`, `dh` even), averaging a 2×2
 /// sample of each source box when shrinking. One pass, split into bands of
 /// two luma rows across all cores.
 #[allow(clippy::too_many_arguments)]
-pub fn to_yuv420(data: &[u8], sw: u32, sh: u32, stride: u32, bgr: bool, y_invert: bool, dw: u32, dh: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+pub fn to_yuv420(data: &[u8], sw: u32, sh: u32, stride: u32, layout: PixelLayout, y_invert: bool, dw: u32, dh: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let (sw, sh, stride, dw, dh) = (sw as usize, sh as usize, stride as usize, dw as usize, dh as usize);
     let (cw, ch) = (dw / 2, dh / 2);
-    let (ri, bi) = if bgr { (2, 0) } else { (0, 2) };
+    let (ri, bi) = if layout.bgr { (2, 0) } else { (0, 2) };
+    let bpp = usize::from(layout.bytes);
     let mut yp = vec![0u8; dw * dh];
     let mut up = vec![0u8; cw * ch];
     let mut vp = vec![0u8; cw * ch];
@@ -183,7 +185,7 @@ pub fn to_yuv420(data: &[u8], sw: u32, sh: u32, stride: u32, bgr: bool, y_invert
         .map(|x| {
             let a = x * sw / dw;
             let b = ((x + 1) * sw / dw).max(a + 1).min(sw);
-            (a * 4, ((a + b) / 2).min(sw - 1) * 4)
+            (a * bpp, ((a + b) / 2).min(sw - 1) * bpp)
         })
         .collect();
     let row_of = |y: usize| -> (usize, usize) {
@@ -321,7 +323,7 @@ fn run(opts: RecordOptions, stop: Arc<AtomicBool>, gate: Arc<Gate>, frames: Arc<
             }
             next += interval;
             let Ok(f) = source.next_frame() else { break };
-            let (y, u, v) = to_yuv420(f.data, f.width, f.height, f.stride, f.bgr, f.y_invert, dw, dh);
+            let (y, u, v) = to_yuv420(f.data, f.width, f.height, f.stride, f.layout, f.y_invert, dw, dh);
             match tx.try_send(Yuv { y, u, v, at: t0.elapsed().saturating_sub(paused) }) {
                 Ok(()) => {}
                 Err(std::sync::mpsc::TrySendError::Full(_)) => {
@@ -544,8 +546,7 @@ impl VideoSink {
     /// Pushes a packed RGB frame (`width × height × 3` bytes, sRGB).
     pub fn push_rgb(&mut self, rgb: &[u8], at: Duration) -> Result<(), String> {
         let (w, h) = (self.width, self.height);
-        let rgbx: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 0]).collect();
-        let (y, u, v) = to_yuv420(&rgbx, w, h, w * 4, false, false, w, h);
+        let (y, u, v) = to_yuv420(rgb, w, h, w * 3, PixelLayout::RGB, false, w, h);
         self.push_yuv420(&y, &u, &v, at)
     }
 
@@ -763,9 +764,43 @@ mod tests {
     #[test]
     fn yuv_of_gray_is_neutral() {
         let data = vec![128u8; 4 * 4 * 4];
-        let (y, u, v) = to_yuv420(&data, 4, 4, 16, true, false, 4, 4);
+        let (y, u, v) = to_yuv420(&data, 4, 4, 16, PixelLayout::BGRX, false, 4, 4);
         assert!(y.iter().all(|&l| (l as i32 - 126).abs() <= 2), "{y:?}");
         assert!(u.iter().chain(&v).all(|&c| (c as i32 - 128).abs() <= 1));
+    }
+
+    /// A 24-bit frame (as some drivers offer only `Bgr888` / `Rgb888`) encodes
+    /// exactly like the same picture in a 32-bit buffer, padding and
+    /// inversion included, at full size and when shrinking.
+    #[test]
+    fn packed_24_bit_frames_encode_like_32_bit_ones() {
+        let (w, h) = (8u32, 6u32);
+        let colour = |x: u32, y: u32| [(x * 31) as u8, (y * 41) as u8, (x * y * 7) as u8];
+        let (stride24, stride32) = (w * 3 + 5, w * 4 + 8);
+        let mut bgr = vec![0xAB; (stride24 * h) as usize];
+        let mut rgb = vec![0xCD; (stride24 * h) as usize];
+        let mut bgrx = vec![0xEF; (stride32 * h) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let [r, g, b] = colour(x, y);
+                let (i24, i32_) = ((y * stride24 + x * 3) as usize, (y * stride32 + x * 4) as usize);
+                bgr[i24..i24 + 3].copy_from_slice(&[b, g, r]);
+                rgb[i24..i24 + 3].copy_from_slice(&[r, g, b]);
+                bgrx[i32_..i32_ + 4].copy_from_slice(&[b, g, r, 0]);
+            }
+        }
+        let rgb888 = PixelLayout::of(wayland_client::protocol::wl_shm::Format::Rgb888).unwrap();
+        let bgr888 = PixelLayout::of(wayland_client::protocol::wl_shm::Format::Bgr888).unwrap();
+        assert_eq!((rgb888.bytes, rgb888.bgr, bgr888), (3, true, PixelLayout::RGB));
+        for invert in [false, true] {
+            for (dw, dh) in [(w, h), (4, 2)] {
+                let expected = to_yuv420(&bgrx, w, h, stride32, PixelLayout::BGRX, invert, dw, dh);
+                for (data, layout) in [(&bgr, rgb888), (&rgb, bgr888)] {
+                    let f = crate::screencopy::RawFrame { data, width: w, height: h, stride: stride24, layout, y_invert: invert };
+                    assert_eq!(to_yuv420(f.data, f.width, f.height, f.stride, f.layout, f.y_invert, dw, dh), expected, "{layout:?} invert={invert} {dw}x{dh}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -777,7 +812,7 @@ mod tests {
         let mut mux = WebmWriter::create(&path, w, h, &ctx.container_sequence_header()).unwrap();
         for i in 0..10u8 {
             let data = vec![i * 20; (w * h * 4) as usize];
-            let (y, u, v) = to_yuv420(&data, w, h, w * 4, true, false, w, h);
+            let (y, u, v) = to_yuv420(&data, w, h, w * 4, PixelLayout::BGRX, false, w, h);
             let mut f = ctx.new_frame();
             f.planes[0].copy_from_raw_u8(&y, w as usize, 1);
             f.planes[1].copy_from_raw_u8(&u, (w / 2) as usize, 1);

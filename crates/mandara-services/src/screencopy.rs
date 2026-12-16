@@ -36,6 +36,97 @@ pub struct Capture {
 /// Bytes per RGBA pixel.
 const RGBA_BYTES: usize = 4;
 
+/// How a supported `wl_shm` format lays one pixel out in memory. The formats
+/// follow DRM fourcc naming, which describes a little-endian packed word, so
+/// the bytes in memory run in the reverse order of the name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PixelLayout {
+    /// Bytes per pixel: 4 for the 32-bit formats, 3 for the packed 24-bit ones.
+    pub bytes: u8,
+    /// Memory order is B,G,R (`true`) or R,G,B (`false`).
+    pub bgr: bool,
+    /// The fourth byte is alpha rather than padding.
+    pub alpha: bool,
+}
+
+impl PixelLayout {
+    /// B,G,R,x in memory (`Xrgb8888`).
+    pub const BGRX: Self = Self { bytes: 4, bgr: true, alpha: false };
+    /// R,G,B,x in memory (`Xbgr8888`).
+    pub const RGBX: Self = Self { bytes: 4, bgr: false, alpha: false };
+    /// Packed R,G,B in memory (`Bgr888`).
+    pub const RGB: Self = Self { bytes: 3, bgr: false, alpha: false };
+
+    /// The layout of a format captures can read, or `None` when unsupported.
+    pub const fn of(format: wl_shm::Format) -> Option<Self> {
+        Some(match format {
+            // [31:0] A:R:G:B / x:R:G:B little-endian: B,G,R,A in memory.
+            wl_shm::Format::Argb8888 => Self { alpha: true, ..Self::BGRX },
+            wl_shm::Format::Xrgb8888 => Self::BGRX,
+            // [31:0] A:B:G:R / x:B:G:R little-endian: R,G,B,A in memory.
+            wl_shm::Format::Abgr8888 => Self { alpha: true, ..Self::RGBX },
+            wl_shm::Format::Xbgr8888 => Self::RGBX,
+            // [23:0] R:G:B little-endian: B,G,R in memory.
+            wl_shm::Format::Rgb888 => Self { bgr: true, ..Self::RGB },
+            // [23:0] B:G:R little-endian: R,G,B in memory.
+            wl_shm::Format::Bgr888 => Self::RGB,
+            _ => return None,
+        })
+    }
+
+    /// Formats are preferred by this rank: 32-bit frames convert in place.
+    const fn rank(self) -> u8 {
+        self.bytes
+    }
+
+    /// Expands one row of these pixels into straight RGBA8.
+    fn expand_row(self, src: &[u8], dst: &mut [u8]) {
+        if self.bytes == 4 { self.expand::<4>(src, dst) } else { self.expand::<3>(src, dst) }
+    }
+
+    #[inline(always)]
+    fn expand<const N: usize>(self, src: &[u8], dst: &mut [u8]) {
+        let (r, b) = if self.bgr { (2, 0) } else { (0, 2) };
+        let alpha = self.alpha && N == RGBA_BYTES;
+        for (px, d) in src.as_chunks::<N>().0.iter().zip(dst.as_chunks_mut::<RGBA_BYTES>().0) {
+            *d = [px[r], px[1], px[b], if alpha { px[N - 1] } else { u8::MAX }];
+        }
+    }
+}
+
+/// The shared-memory buffer the compositor asked for, in a supported format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ShmOffer {
+    format: wl_shm::Format,
+    layout: PixelLayout,
+    width: u32,
+    height: u32,
+    stride: u32,
+}
+
+impl ShmOffer {
+    /// Bytes of the shm buffer, after checking the stride holds a row of
+    /// this format's pixels and the pool size fits the protocol's `i32`.
+    fn size(&self) -> Result<usize> {
+        let (width, height, stride) = (u64::from(self.width), u64::from(self.height), u64::from(self.stride));
+        let size = stride * height;
+        anyhow::ensure!(
+            width > 0 && height > 0 && stride >= width * u64::from(self.layout.bytes) && size <= i32::MAX as u64,
+            "invalid capture dimensions: {}x{} with stride {} for {:?}",
+            self.width,
+            self.height,
+            self.stride,
+            self.format
+        );
+        Ok(size as usize)
+    }
+
+    /// Bytes of the tightly packed RGBA frame made from this buffer.
+    fn rgba_len(&self) -> usize {
+        (self.width as usize).saturating_mul(self.height as usize).saturating_mul(RGBA_BYTES)
+    }
+}
+
 impl Capture {
     /// Physical pixels per logical pixel.
     pub fn scale(&self) -> f32 {
@@ -76,11 +167,49 @@ struct OutputInfo {
 
 #[derive(Default)]
 struct FrameState {
-    format: Option<(wl_shm::Format, u32, u32, u32)>,
+    /// The best supported shm buffer offered so far.
+    buffer: Option<ShmOffer>,
+    /// The first shm format offered that captures can't read, for the error.
+    rejected: Option<WEnum<wl_shm::Format>>,
     buffer_done: bool,
     ready: bool,
     failed: bool,
     y_invert: bool,
+}
+
+impl FrameState {
+    /// Keeps the best supported offer: a 32-bit format beats a 24-bit one
+    /// whatever order they arrive in, the first of equal rank stays, and an
+    /// unsupported format never replaces a supported one.
+    fn offer(&mut self, format: WEnum<wl_shm::Format>, width: u32, height: u32, stride: u32) {
+        let supported = match format {
+            WEnum::Value(format) => PixelLayout::of(format).map(|layout| ShmOffer { format, layout, width, height, stride }),
+            WEnum::Unknown(_) => None,
+        };
+        match supported {
+            Some(offer) if self.buffer.is_none_or(|kept| offer.layout.rank() > kept.layout.rank()) => self.buffer = Some(offer),
+            Some(_) => {}
+            None => {
+                self.rejected.get_or_insert(format);
+            }
+        }
+    }
+
+    /// Every buffer offer has arrived: v3 ends them with `buffer_done`,
+    /// older versions send exactly one.
+    fn negotiated(&self, v3: bool) -> bool {
+        if v3 { self.buffer_done } else { self.buffer.is_some() || self.rejected.is_some() }
+    }
+
+    /// The chosen buffer, or an error naming what the compositor offered.
+    fn chosen(&self) -> Result<ShmOffer> {
+        match (self.buffer, self.rejected) {
+            (Some(offer), _) => Ok(offer),
+            (None, Some(WEnum::Value(format))) => bail!("unsupported screencopy shm format {format:?}"),
+            (None, Some(WEnum::Unknown(raw))) => bail!("unsupported screencopy shm format 0x{raw:08x}"),
+            (None, None) => bail!("the compositor offered no shared-memory capture buffer"),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -131,12 +260,7 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> for State {
     fn event(state: &mut Self, _: &zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, event: zwlr_screencopy_frame_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         use zwlr_screencopy_frame_v1::Event;
         match event {
-            Event::Buffer { format: WEnum::Value(format), width, height, stride } => {
-                // Prefer the first shm format offered.
-                if state.frame.format.is_none() {
-                    state.frame.format = Some((format, width, height, stride));
-                }
-            }
+            Event::Buffer { format, width, height, stride } => state.frame.offer(format, width, height, stride),
             Event::BufferDone => state.frame.buffer_done = true,
             Event::Flags { flags: WEnum::Value(f) } => state.frame.y_invert = f.contains(zwlr_screencopy_frame_v1::Flags::YInvert),
             Event::Ready { .. } => state.frame.ready = true,
@@ -146,30 +270,25 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> for State {
     }
 }
 
-/// Converts a shm buffer to tightly packed RGBA.
+/// Converts a shm buffer in any format [`PixelLayout::of`] accepts to
+/// tightly packed RGBA.
 pub fn to_rgba(format: wl_shm::Format, width: u32, height: u32, stride: u32, data: &[u8], y_invert: bool) -> Result<Vec<u8>> {
-    let (w, h, stride) = (width as usize, height as usize, stride as usize);
-    if data.len() < stride * h {
+    let layout = PixelLayout::of(format).with_context(|| format!("unsupported shm format {format:?}"))?;
+    let (h, stride) = (height as usize, stride as usize);
+    let row = (width as usize).checked_mul(RGBA_BYTES).context("capture row overflow")?;
+    // Cannot overflow: a pixel is never wider than its RGBA expansion.
+    let src_row = width as usize * usize::from(layout.bytes);
+    anyhow::ensure!(stride >= src_row, "capture stride {stride} is shorter than {width} {format:?} pixels");
+    if data.len() < stride.checked_mul(h).context("capture size overflow")? {
         bail!("short buffer");
     }
-    let mut out = vec![0u8; w * h * 4];
-    // Memory byte order (little-endian) for each wl_shm format.
-    let order: [usize; 4] = match format {
-        wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888 => [2, 1, 0, 3],
-        wl_shm::Format::Abgr8888 | wl_shm::Format::Xbgr8888 => [0, 1, 2, 3],
-        other => bail!("unsupported shm format {other:?}"),
-    };
-    let opaque = matches!(format, wl_shm::Format::Xrgb8888 | wl_shm::Format::Xbgr8888);
-    for row in 0..h {
-        let src_row = if y_invert { h - 1 - row } else { row };
-        let src = &data[src_row * stride..src_row * stride + w * 4];
-        let dst = &mut out[row * w * 4..(row + 1) * w * 4];
-        for (px, d) in src.as_chunks::<4>().0.iter().zip(dst.as_chunks_mut::<4>().0) {
-            d[0] = px[order[0]];
-            d[1] = px[order[1]];
-            d[2] = px[order[2]];
-            d[3] = if opaque { 255 } else { px[order[3]] };
-        }
+    let mut out = vec![0u8; row.checked_mul(h).context("capture size overflow")?];
+    if row == 0 {
+        return Ok(out);
+    }
+    for (y, dst) in out.chunks_exact_mut(row).enumerate() {
+        let start = (if y_invert { h - 1 - y } else { y }) * stride;
+        layout.expand_row(&data[start..start + src_row], dst);
     }
     Ok(out)
 }
@@ -235,16 +354,16 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
             None => manager.capture_output(i32::from(cursor), &output, &qh, ()),
         };
         let v3 = manager.version() >= 3;
-        while state.frame.format.is_none() || (v3 && !state.frame.buffer_done) {
+        while !state.frame.negotiated(v3) {
             if state.frame.failed {
                 bail!("screencopy failed");
             }
             queue.blocking_dispatch(&mut state)?;
         }
-        let (format, width, height, stride) = state.frame.format.expect("checked above");
-        let size = (stride as usize).checked_mul(height as usize).context("capture size overflow")?;
-        anyhow::ensure!(width > 0 && height > 0 && u64::from(stride) >= u64::from(width) * RGBA_BYTES as u64 && size <= i32::MAX as usize, "invalid capture dimensions");
-        if target.is_some() { anyhow::ensure!(size <= panel::MAX_RAW_BYTES, "panel image exceeds the capture limit"); }
+        let offer = state.frame.chosen()?;
+        let ShmOffer { format, width, height, stride, .. } = offer;
+        let size = offer.size()?;
+        if target.is_some() { anyhow::ensure!(size.max(offer.rgba_len()) <= panel::MAX_RAW_BYTES, "panel image exceeds the capture limit"); }
         let fd = rustix::fs::memfd_create("mandara-screencopy", rustix::fs::MemfdFlags::CLOEXEC)?;
         rustix::fs::ftruncate(&fd, size as u64)?;
         let pool = shm.create_pool(fd.as_fd(), size as i32, &qh, ());
@@ -274,12 +393,19 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
 }
 
 /// Compact row padding and convert channels in the owned capture allocation.
-fn to_rgba_owned(format: wl_shm::Format, width: u32, height: u32, stride: u32, mut data: Vec<u8>, y_invert: bool) -> Result<Vec<u8>> {
-    let (height, stride) = (height as usize, stride as usize);
+/// 32-bit frames convert in place; 24-bit frames grow, so they expand into
+/// one allocation of the RGBA size and the shm copy is dropped.
+pub(crate) fn to_rgba_owned(format: wl_shm::Format, width: u32, height: u32, stride: u32, mut data: Vec<u8>, y_invert: bool) -> Result<Vec<u8>> {
+    let layout = PixelLayout::of(format).with_context(|| format!("unsupported capture format {format:?}"))?;
+    let (rows, pitch) = (height as usize, stride as usize);
     let row = (width as usize).checked_mul(RGBA_BYTES).context("capture row overflow")?;
-    let length = stride.checked_mul(height).context("capture size overflow")?;
-    anyhow::ensure!(row > 0 && height > 0 && stride >= row && data.len() == length, "invalid capture buffer");
-    anyhow::ensure!(matches!(format, wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888 | wl_shm::Format::Abgr8888 | wl_shm::Format::Xbgr8888), "unsupported capture format");
+    let length = pitch.checked_mul(rows).context("capture size overflow")?;
+    let src_row = width as usize * usize::from(layout.bytes);
+    anyhow::ensure!(row > 0 && rows > 0 && pitch >= src_row && data.len() == length, "invalid capture buffer");
+    if src_row != row {
+        return to_rgba(format, width, height, stride, &data, y_invert);
+    }
+    let (height, stride) = (rows, pitch);
     if y_invert {
         for y in 0..height / 2 {
             let (top, bottom) = data.split_at_mut((height - 1 - y) * stride);
@@ -288,8 +414,7 @@ fn to_rgba_owned(format: wl_shm::Format, width: u32, height: u32, stride: u32, m
     }
     for y in 0..height { data.copy_within(y * stride..y * stride + row, y * row); }
     data.truncate(row * height);
-    let bgr = matches!(format, wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888);
-    let opaque = matches!(format, wl_shm::Format::Xrgb8888 | wl_shm::Format::Xbgr8888);
+    let (bgr, opaque) = (layout.bgr, !layout.alpha);
     for pixel in data.as_chunks_mut::<RGBA_BYTES>().0 {
         if bgr { pixel.swap(0, 2); }
         if opaque { pixel[3] = u8::MAX; }
@@ -303,8 +428,8 @@ pub struct RawFrame<'a> {
     pub width: u32,
     pub height: u32,
     pub stride: u32,
-    /// Byte order is B,G,R,x (`true`) or R,G,B,x (`false`).
-    pub bgr: bool,
+    /// Bytes per pixel (3 or 4) and channel order of `data`.
+    pub layout: PixelLayout,
     pub y_invert: bool,
 }
 
@@ -323,9 +448,9 @@ pub struct FrameSource {
     data: Vec<u8>,
 }
 
-/// A shared-memory buffer: its pool, the buffer, the backing file and its
-/// layout (format, width, height, stride).
-type ShmBuffer = (wl_shm_pool::WlShmPool, wl_buffer::WlBuffer, std::fs::File, (wl_shm::Format, u32, u32, u32));
+/// A shared-memory buffer: its pool, the buffer, the backing file and the
+/// offer it was made for (format, pixel layout, width, height, stride).
+type ShmBuffer = (wl_shm_pool::WlShmPool, wl_buffer::WlBuffer, std::fs::File, ShmOffer);
 
 impl FrameSource {
     /// `output`: xdg-output name (empty = first output). `region`: logical
@@ -375,29 +500,34 @@ impl FrameSource {
             None => self.manager.capture_output(self.cursor as i32, &self.output, &self.qh, ()),
         };
         let v3 = self.manager.version() >= 3;
-        while self.state.frame.format.is_none() || (v3 && !self.state.frame.buffer_done) {
+        while !self.state.frame.negotiated(v3) {
             if self.state.frame.failed {
                 frame.destroy();
                 bail!("screencopy failed");
             }
             self.queue.blocking_dispatch(&mut self.state)?;
         }
-        let fmt = self.state.frame.format.ok_or_else(|| anyhow!("no buffer format"))?;
-        if self.buffer.as_ref().is_none_or(|b| b.3 != fmt) {
+        let (offer, size) = match self.state.frame.chosen().and_then(|offer| Ok((offer, offer.size()?))) {
+            Ok(chosen) => chosen,
+            Err(error) => {
+                frame.destroy();
+                return Err(error);
+            }
+        };
+        if self.buffer.as_ref().is_none_or(|b| b.3 != offer) {
             if let Some((pool, buffer, _, _)) = self.buffer.take() {
                 buffer.destroy();
                 pool.destroy();
             }
-            let (format, width, height, stride) = fmt;
-            let size = (stride * height) as usize;
+            let ShmOffer { format, width, height, stride, .. } = offer;
             let fd = rustix::fs::memfd_create("mandara-record", rustix::fs::MemfdFlags::CLOEXEC)?;
             rustix::fs::ftruncate(&fd, size as u64)?;
             let pool = self.shm.create_pool(fd.as_fd(), size as i32, &self.qh, ());
             let buffer = pool.create_buffer(0, width as i32, height as i32, stride as i32, format, &self.qh, ());
-            self.buffer = Some((pool, buffer, std::fs::File::from(fd), fmt));
+            self.buffer = Some((pool, buffer, std::fs::File::from(fd), offer));
             self.data = vec![0; size];
         }
-        let Some((_, buffer, file, (format, width, height, stride))) = self.buffer.as_ref() else { bail!("no buffer") };
+        let Some((_, buffer, file, ShmOffer { layout, width, height, stride, .. })) = self.buffer.as_ref() else { bail!("no buffer") };
         frame.copy(buffer);
         while !self.state.frame.ready {
             if self.state.frame.failed {
@@ -408,12 +538,7 @@ impl FrameSource {
         }
         frame.destroy();
         std::os::unix::fs::FileExt::read_exact_at(file, &mut self.data, 0)?;
-        let bgr = match format {
-            wl_shm::Format::Xrgb8888 | wl_shm::Format::Argb8888 => true,
-            wl_shm::Format::Xbgr8888 | wl_shm::Format::Abgr8888 => false,
-            other => bail!("unsupported shm format {other:?}"),
-        };
-        Ok(RawFrame { data: &self.data, width: *width, height: *height, stride: *stride, bgr, y_invert: self.state.frame.y_invert })
+        Ok(RawFrame { data: &self.data, width: *width, height: *height, stride: *stride, layout: *layout, y_invert: self.state.frame.y_invert })
     }
 }
 
@@ -435,6 +560,109 @@ mod tests {
         }
         assert!(to_rgba_owned(wl_shm::Format::Argb8888, 2, 3, 7, vec![0; 21], false).is_err());
         assert!(to_rgba_owned(wl_shm::Format::Argb8888, 2, 3, 12, vec![0; 35], false).is_err());
+    }
+
+    /// A 3×2 frame of packed 24-bit pixels with two padding bytes per row,
+    /// as the compositor lays it out: pixel `i` is `(10i, 10i + 1, 10i + 2)`
+    /// in R,G,B order, written in the format's memory order.
+    fn packed_24(format: wl_shm::Format) -> (Vec<u8>, Vec<u8>) {
+        let (width, height, stride) = (3, 2, 11);
+        let mut data = vec![0xEE; stride * height];
+        let mut upright = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                let i = (y * width + x) as u8;
+                let (r, g, b) = (10 * i, 10 * i + 1, 10 * i + 2);
+                let memory = if format == wl_shm::Format::Rgb888 { [b, g, r] } else { [r, g, b] };
+                data[y * stride + x * 3..][..3].copy_from_slice(&memory);
+                upright.extend([r, g, b, u8::MAX]);
+            }
+        }
+        (data, upright)
+    }
+
+    #[test]
+    fn packed_24_bit_frames_expand_to_rgba_with_padding_and_inversion() {
+        for format in [wl_shm::Format::Bgr888, wl_shm::Format::Rgb888] {
+            let (data, upright) = packed_24(format);
+            let flipped: Vec<u8> = upright.as_chunks::<12>().0.iter().rev().flatten().copied().collect();
+            for (invert, expected) in [(false, &upright), (true, &flipped)] {
+                assert_eq!(&to_rgba(format, 3, 2, 11, &data, invert).unwrap(), expected, "{format:?} invert={invert}");
+                let owned = to_rgba_owned(format, 3, 2, 11, data.clone(), invert).unwrap();
+                assert_eq!(&owned, expected, "{format:?} invert={invert}");
+                assert_eq!(owned.capacity(), owned.len(), "one allocation of the output size");
+            }
+            // A stride shorter than three bytes per pixel is rejected, not sliced past.
+            assert!(to_rgba(format, 3, 2, 8, &data, false).is_err());
+            assert!(to_rgba_owned(format, 3, 2, 8, vec![0; 16], false).is_err());
+            assert!(to_rgba_owned(format, 3, 2, 11, vec![0; 21], false).is_err());
+        }
+        // The reported Bgr888 frame: R,G,B in memory, alpha filled in.
+        assert_eq!(to_rgba(wl_shm::Format::Bgr888, 1, 1, 3, &[1, 2, 3], false).unwrap(), [1, 2, 3, 255]);
+        assert_eq!(to_rgba(wl_shm::Format::Rgb888, 1, 1, 3, &[1, 2, 3], false).unwrap(), [3, 2, 1, 255]);
+        // 32-bit layouts by DRM fourcc: alpha kept only where the format has it.
+        assert_eq!(to_rgba(wl_shm::Format::Argb8888, 1, 1, 4, &[1, 2, 3, 4], false).unwrap(), [3, 2, 1, 4]);
+        assert_eq!(to_rgba(wl_shm::Format::Abgr8888, 1, 1, 4, &[1, 2, 3, 4], false).unwrap(), [1, 2, 3, 4]);
+        assert_eq!(to_rgba(wl_shm::Format::Xbgr8888, 1, 1, 4, &[1, 2, 3, 4], false).unwrap(), [1, 2, 3, 255]);
+        assert!(to_rgba(wl_shm::Format::Xrgb8888, 2, 1, 7, &[0; 8], false).is_err());
+    }
+
+    fn offer(format: wl_shm::Format, width: u32, height: u32, stride: u32) -> ShmOffer {
+        ShmOffer { format, layout: PixelLayout::of(format).unwrap(), width, height, stride }
+    }
+
+    #[test]
+    fn stride_is_checked_against_the_real_pixel_size() {
+        assert_eq!(offer(wl_shm::Format::Bgr888, 1920, 1080, 5760).size().unwrap(), 5760 * 1080);
+        assert_eq!(offer(wl_shm::Format::Rgb888, 1920, 1080, 5764).size().unwrap(), 5764 * 1080);
+        assert_eq!(offer(wl_shm::Format::Bgr888, 1920, 1080, 5760).rgba_len(), 1920 * 1080 * 4);
+        let short = offer(wl_shm::Format::Bgr888, 1920, 1080, 5759).size().unwrap_err().to_string();
+        assert!(short.contains("Bgr888") && short.contains("5759"), "{short}");
+        assert!(offer(wl_shm::Format::Xrgb8888, 1920, 1080, 5760).size().is_err());
+        assert_eq!(offer(wl_shm::Format::Xrgb8888, 1920, 1080, 7680).size().unwrap(), 7680 * 1080);
+        assert!(offer(wl_shm::Format::Bgr888, 0, 1080, 5760).size().is_err());
+        assert!(offer(wl_shm::Format::Bgr888, 1920, 0, 5760).size().is_err());
+        // Pools are sized in i32; u32 dimensions must not wrap past it.
+        assert!(offer(wl_shm::Format::Xrgb8888, u32::MAX / 4, u32::MAX, u32::MAX).size().is_err());
+        assert!(offer(wl_shm::Format::Xrgb8888, 32768, 16385, 131072).size().is_err());
+    }
+
+    #[test]
+    fn a_32_bit_buffer_wins_and_an_unsupported_one_never_does() {
+        use wl_shm::Format::{Abgr8888, Bgr888, Rgb565, Rgb888, Xrgb8888};
+        let chosen = |offers: &[WEnum<wl_shm::Format>]| {
+            let mut frame = FrameState::default();
+            for format in offers { frame.offer(*format, 1920, 1080, 7680); }
+            frame.chosen().map(|offer| offer.format)
+        };
+        assert_eq!(chosen(&[WEnum::Value(Bgr888), WEnum::Value(Xrgb8888)]).unwrap(), Xrgb8888);
+        assert_eq!(chosen(&[WEnum::Value(Xrgb8888), WEnum::Value(Bgr888)]).unwrap(), Xrgb8888);
+        assert_eq!(chosen(&[WEnum::Value(Abgr8888), WEnum::Value(Xrgb8888)]).unwrap(), Abgr8888);
+        assert_eq!(chosen(&[WEnum::Value(Bgr888), WEnum::Value(Rgb888)]).unwrap(), Bgr888);
+        assert_eq!(chosen(&[WEnum::Value(Bgr888), WEnum::Value(Rgb565), WEnum::Unknown(0x3432_5258)]).unwrap(), Bgr888);
+        assert_eq!(chosen(&[WEnum::Value(Rgb565), WEnum::Value(Rgb888)]).unwrap(), Rgb888);
+        let named = chosen(&[WEnum::Value(Rgb565), WEnum::Unknown(7)]).unwrap_err().to_string();
+        assert!(named.contains("Rgb565"), "{named}");
+        assert!(chosen(&[WEnum::Unknown(0x3432_5258)]).unwrap_err().to_string().contains("0x34325258"));
+        assert!(chosen(&[]).is_err());
+    }
+
+    #[test]
+    fn negotiation_waits_for_buffer_done_on_v3_only() {
+        let mut frame = FrameState::default();
+        assert!(!frame.negotiated(false) && !frame.negotiated(true));
+        frame.offer(WEnum::Value(wl_shm::Format::Bgr888), 1920, 1080, 5760);
+        assert!(frame.negotiated(false));
+        assert!(!frame.negotiated(true), "v3 may still offer a 32-bit buffer");
+        frame.buffer_done = true;
+        assert!(frame.negotiated(true));
+        // An older compositor's only, unsupported offer ends the wait with an error.
+        let mut old = FrameState::default();
+        old.offer(WEnum::Value(wl_shm::Format::Rgb565), 2, 2, 4);
+        assert!(old.negotiated(false) && old.chosen().is_err());
+        // A v3 frame with only a dmabuf offer reports that instead of waiting forever.
+        let dmabuf_only = FrameState { buffer_done: true, ..FrameState::default() };
+        assert!(dmabuf_only.negotiated(true) && dmabuf_only.chosen().is_err());
     }
 
     #[test]

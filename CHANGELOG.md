@@ -295,6 +295,15 @@ can switch off in Studio → Plugins without losing a setting.
   included only when you click it. `screenshot window` with editing after
   still starts on the focused window. Thanks to @ZeLzzzz for the report.
   (#360)
+- **Screenshots work when the compositor offers only 24-bit frames.** On
+  some setups, such as MangoWM with the proprietary NVIDIA driver, every
+  screenshot failed with "invalid capture dimensions" because the screen
+  arrived in a 24-bit format Mandara didn't read. Screenshots, the color
+  picker, panel captures, window previews and screen recordings now read
+  24-bit frames with the right colors, still prefer a 32-bit frame when
+  one is offered, and name the format when a compositor offers one Mandara
+  can't read. Thanks to @kayshan1 for the diagnosis and the fix it was
+  built on. (#368)
 
 ## 0.53.1 — 2026-12-16
 
