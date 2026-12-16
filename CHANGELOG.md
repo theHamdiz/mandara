@@ -152,7 +152,8 @@ can switch off in Studio → Plugins without losing a setting.
 - **Only bar plugins in the bar designer.** Studio's bar designer no
   longer offers plugins that have nothing to show in a bar, such as
   Profiles & backups, Privacy center, Window switcher, Boot look, Sound
-  themes, GPUI Universe, Performance and Maintenance. (#329, #330, #331)
+  themes, GPUI Universe, Performance, Maintenance and Typography. (#329,
+  #330, #331, #332)
 
 ## 0.53.1 — 2026-12-16
 
