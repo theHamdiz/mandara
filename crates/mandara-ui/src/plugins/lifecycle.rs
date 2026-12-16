@@ -273,6 +273,7 @@ mod tests {
         "media",
         "network",
         "notifications",
+        "performance",
         "power",
         "privacy-center",
         "profiles",

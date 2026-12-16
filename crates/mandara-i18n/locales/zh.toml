@@ -11658,3 +11658,9 @@
 "Puts one page back to its defaults. Click twice to confirm." = "将一个页面恢复为默认值。点击两次确认。"
 "Recent changes are off" = "最近的更改已关闭"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "打开“配置方案与备份”即可撤销编辑并在已保存的方案间切换。"
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "外壳与 Studio 的实时 CPU、内存和帧时间"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "实时显示外壳的 CPU、内存和显存，并列出 Studio 自身的占用"
+"Graphs frame times and memory from the shell while this page is open" = "在此页面打开时绘制外壳的帧时间和内存图表"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "关闭时进行任何采样，或阻止你重启或退出外壳"

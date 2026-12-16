@@ -3200,6 +3200,7 @@ Graphics
 Graphics acceleration
 Graphics devices
 Graphite and ice-white hairlines: a wireframe sign-in panel on the left with live readouts, a terminal password line and a ruler clock, in cold cyan
+Graphs frame times and memory from the shell while this page is open
 Great works are performed not by strength, but perseverance.
 Green
 Greet everyone with peace; love grows from it, and faith with love.
@@ -4205,6 +4206,7 @@ Little feet of children, two tiny suffering jewels, how can people pass and not 
 Live
 Live CPU and memory of running containers (JSON)
 Live CPU, GPU, memory, temperatures, disk and network on the desktop, as a column or ring gauges
+Live CPU, memory and frame times for the shell and Studio
 Live audio
 Live preview
 Live previews
@@ -6851,6 +6853,7 @@ Same as the bar
 Same as the desktop
 Same fontconfig aliases browsers use for page text on Linux
 Same time
+Sample anything while it's off, or keep you from restarting or quitting the shell
 Sample levels — play something to see it live
 Samuel Johnson
 Sand and Foam
@@ -7378,6 +7381,7 @@ Shows the apps and libraries of the awesome-gpui list, with their pictures, in S
 Shows the exact plan first: every file it changes and every command it runs
 Shows the most pressing of: an event soon, the next prayer, a low battery, unread notifications, what plays.
 Shows the new recording in your file manager
+Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it
 Shows the switcher for three seconds without taking the keyboard
 Shows when apps use your microphone, camera or screen
 Shows when the desktop has widgets

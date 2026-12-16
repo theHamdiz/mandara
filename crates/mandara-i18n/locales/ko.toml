@@ -11421,3 +11421,9 @@
 "Puts one page back to its defaults. Click twice to confirm." = "한 페이지를 기본값으로 되돌립니다. 확인하려면 두 번 클릭하세요."
 "Recent changes are off" = "최근 변경이 꺼져 있습니다"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "프로필 및 백업을 켜면 편집을 실행 취소하고 저장된 구성 간에 전환할 수 있습니다."
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "셸과 Studio의 실시간 CPU, 메모리, 프레임 시간"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "셸의 CPU, 메모리, 비디오 메모리를 실시간으로 보여 주고 Studio 사용량도 함께 표시합니다"
+"Graphs frame times and memory from the shell while this page is open" = "이 페이지가 열려 있는 동안 셸의 프레임 시간과 메모리를 그래프로 보여 줍니다"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "꺼져 있는 동안 무언가를 측정하거나, 셸 재시작이나 종료를 막는 일"

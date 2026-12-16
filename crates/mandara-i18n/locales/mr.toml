@@ -11322,3 +11322,9 @@
 "Puts one page back to its defaults. Click twice to confirm." = "एक पेज त्याच्या डीफॉल्टवर परत आणते. पुष्टी करण्यासाठी दोनदा क्लिक करा."
 "Recent changes are off" = "अलीकडील बदल बंद आहेत"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "संपादने पूर्ववत करण्यासाठी आणि जतन केलेल्या सेटअपमध्ये बदलण्यासाठी प्रोफाइल आणि बॅकअप सुरू करा."
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "शेल आणि Studio साठी थेट CPU, मेमरी आणि फ्रेम वेळा"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "शेलचा CPU, मेमरी आणि व्हिडिओ मेमरी थेट दाखवते, शेजारी Studio चा स्वतःचा वापर"
+"Graphs frame times and memory from the shell while this page is open" = "हे पेज उघडे असेपर्यंत शेलकडील फ्रेम वेळा आणि मेमरीचे आलेख दाखवते"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "बंद असताना काहीही मोजणे, किंवा शेल रीस्टार्ट करण्यापासून किंवा बंद करण्यापासून रोखणे"

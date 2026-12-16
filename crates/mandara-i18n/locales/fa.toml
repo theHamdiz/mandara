@@ -11422,3 +11422,9 @@
 "Puts one page back to its defaults. Click twice to confirm." = "یک صفحه را به پیش‌فرض‌هایش برمی‌گرداند. برای تأیید دو بار کلیک کنید."
 "Recent changes are off" = "تغییرات اخیر خاموش است"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "نمایه‌ها و پشتیبان‌ها را روشن کنید تا ویرایش‌ها را واگرد کنید و بین چیدمان‌های ذخیره‌شده جابه‌جا شوید."
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "پردازنده، حافظه و زمان فریم زنده برای پوسته و استودیو"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "پردازنده، حافظه و حافظهٔ ویدیویی پوسته را زنده نشان می‌دهد، همراه با مصرف خود استودیو"
+"Graphs frame times and memory from the shell while this page is open" = "تا وقتی این صفحه باز است، زمان فریم و حافظهٔ پوسته را نمودار می‌کند"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "در حالت خاموش چیزی نمونه‌برداری کند، یا جلوی راه‌اندازی دوباره یا خروج از پوسته را بگیرد"

@@ -11663,3 +11663,9 @@
 "Puts one page back to its defaults. Click twice to confirm." = "Remet une page à ses valeurs par défaut. Cliquez deux fois pour confirmer."
 "Recent changes are off" = "Les changements récents sont désactivés"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Activez Profils et sauvegardes pour annuler des modifications et passer d'une configuration enregistrée à l'autre."
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "Processeur, mémoire et temps d'image en direct pour le shell et Studio"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Affiche en direct le processeur, la mémoire et la mémoire vidéo du shell, avec l'usage de Studio à côté"
+"Graphs frame times and memory from the shell while this page is open" = "Trace les temps d'image et la mémoire du shell tant que cette page est ouverte"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "Échantillonner quoi que ce soit quand il est désactivé, ni vous empêcher de redémarrer ou de quitter le shell"

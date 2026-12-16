@@ -29,7 +29,7 @@ running can finish; disabling the plugin prevents a follow-up refresh.
 </tr>
 </table>
 
-The 93 first-party plugins (52 of them ship switched off, marked *opt-in*):
+The 94 first-party plugins (52 of them ship switched off, marked *opt-in*):
 
 | Plugin | What it does |
 |---|---|
@@ -48,6 +48,7 @@ The 93 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Hadith** | A library of the hadith collections (Bukhari and Muslim, and the Sunan when you want them) with grades, a hadith of the day, search and bookmarks; collections download only once you turn it on *(opt-in)* |
 | **Resources** | CPU, memory and disk usage |
 | **Mini stats** | CPU, memory, network, temperature and battery as compact numbers in the bar *(opt-in)* |
+| **Performance** | Studio → Performance: the shell's live CPU, memory and video memory, Studio's own usage, and frame-time and memory diagnostics while the page is open. Switched off or removed, the page samples and polls nothing and offers the plugin; Restart shell and Quit Mandara stay below the offer, `diagnostics …` keeps answering for bug reports, and Home's Shell status keeps its own sample. It saves nothing, so switching it off loses nothing |
 | **Process hunter** | Find running processes by name or PID and end them | *(opt-in)*
 | **Backups** | Encrypted backup snapshots, native Btrfs snapshots and reviewed storage cleanup ([guide](backups.md)) *(opt-in)* |
 | **Profiles & backups** | Studio → Profiles & Backups: recent changes with Undo, saved profiles, export and import, page resets and the support report, plus `profile list\|save\|apply\|delete`. Switched off or removed, `profile …` is refused, Studio keeps no history of changes and lets go of the copies it held, and the page offers the plugin. Saved profiles stay on disk, “Reset a page” stays below the offer, and `config export\|import\|reset` always work |

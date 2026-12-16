@@ -11662,3 +11662,9 @@
 "Puts one page back to its defaults. Click twice to confirm." = "Возвращает одной странице значения по умолчанию. Нажмите дважды для подтверждения."
 "Recent changes are off" = "Недавние изменения отключены"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Включите «Профили и резервные копии», чтобы отменять правки и переключаться между сохранёнными наборами."
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "Загрузка ЦП, память и время кадров оболочки и Studio в реальном времени"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Показывает ЦП, память и видеопамять оболочки в реальном времени, рядом — потребление Studio"
+"Graphs frame times and memory from the shell while this page is open" = "Строит графики времени кадров и памяти оболочки, пока открыта эта страница"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "Что-либо измерять, пока он выключен, или мешать перезапуску или выходу из оболочки"
