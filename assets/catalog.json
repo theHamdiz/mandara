@@ -808,5 +808,13 @@
     "motif": "frame",
     "angle": 5,
     "panel": null
+  },
+  {
+    "id": "profiles",
+    "name": "Profiles & backups",
+    "palette": "corniche",
+    "motif": "paper",
+    "angle": -3,
+    "panel": null
   }
 ]
