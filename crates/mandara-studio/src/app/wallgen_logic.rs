@@ -101,6 +101,8 @@ pub struct PreviewQueue {
     last_change: Option<Instant>,
     in_flight: Option<u64>,
     shown: Option<u64>,
+    /// A key whose render failed: not asked again (until it changes).
+    given_up: Option<u64>,
 }
 
 /// What the preview queue wants now.
@@ -132,7 +134,7 @@ impl PreviewQueue {
 
     pub fn poll(&mut self, now: Instant) -> Next {
         let Some(wanted) = self.wanted else { return Next::Idle };
-        if self.in_flight.is_some() || self.shown == Some(wanted) {
+        if self.in_flight.is_some() || self.shown == Some(wanted) || self.given_up == Some(wanted) {
             return Next::Idle;
         }
         // Nothing on screen yet: render at once.
@@ -154,6 +156,16 @@ impl PreviewQueue {
         self.in_flight = None;
         self.shown = Some(key);
         self.first_change = (self.wanted != Some(key)).then_some(now);
+    }
+
+    /// The render of `key` failed, or was skipped as failed before: what
+    /// is on screen stays (and stays stale), and `key` isn't asked again
+    /// until the recipe changes or the queue starts over (Try again).
+    pub fn abandon(&mut self, key: u64) {
+        if self.in_flight == Some(key) {
+            self.in_flight = None;
+        }
+        self.given_up = Some(key);
     }
 
     pub fn shown(&self) -> Option<u64> {
@@ -383,6 +395,39 @@ mod tests {
         q.done(3, ms(220));
         q.want(3, ms(300));
         assert_eq!(q.poll(ms(400)), Next::Idle);
+    }
+
+    /// A render that fails leaves the last good picture on screen, still
+    /// marked out of date, and isn't asked again until the recipe changes.
+    #[test]
+    fn a_failed_render_keeps_the_last_picture_stale() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut q = PreviewQueue::default();
+        q.want(1, t0);
+        assert_eq!(q.poll(t0), Next::Render(1));
+        q.done(1, ms(10));
+        q.want(2, ms(20));
+        assert_eq!(q.poll(ms(400)), Next::Render(2));
+        q.abandon(2);
+        assert_eq!((q.shown(), q.stale()), (Some(1), true), "1 is still shown, and out of date");
+        assert_eq!(q.poll(ms(800)), Next::Idle, "not asked again on its own");
+        // A failure skipped before it starts does the same.
+        q.want(3, ms(900));
+        assert_eq!(q.poll(ms(1300)), Next::Render(3));
+        q.abandon(3);
+        assert_eq!((q.shown(), q.stale(), q.poll(ms(1400))), (Some(1), true, Next::Idle));
+        // A new recipe renders again, and then is current.
+        q.want(4, ms(1500));
+        assert_eq!(q.poll(ms(1900)), Next::Render(4));
+        q.done(4, ms(1950));
+        assert_eq!((q.shown(), q.stale()), (Some(4), false));
+        // Nothing shown yet and the first render fails: no loop either.
+        let mut q = PreviewQueue::default();
+        q.want(7, t0);
+        assert_eq!(q.poll(t0), Next::Render(7));
+        q.abandon(7);
+        assert_eq!((q.shown(), q.stale(), q.poll(ms(1))), (None, true, Next::Idle));
     }
 
     #[test]

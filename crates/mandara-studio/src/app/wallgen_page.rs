@@ -492,7 +492,7 @@ impl StudioView {
         match g.queue.poll(now) {
             // Failed before: shown as failed until Try again, while the
             // smaller jobs below go on.
-            Next::Render(key) if g.failures.blocks(Work::Main, key) => g.queue.done(key, now),
+            Next::Render(key) if g.failures.blocks(Work::Main, key) => g.queue.abandon(key),
             Next::Render(key) => {
                 let Some((_, recipe)) = g.wanted.clone().filter(|(k, _)| *k == key) else { return;
                 };
@@ -508,10 +508,14 @@ impl StudioView {
                             g.main = Some((key, to_image(&rgb)));
                             g.sampled = Some((key, shown));
                             g.failures.succeeded(Work::Main);
+                            g.queue.done(key, Instant::now());
                         }
-                        Err(e) => g.failures.fail(Work::Main, key, e),
+                        // The last good picture stays, marked out of date.
+                        Err(e) => {
+                            g.failures.fail(Work::Main, key, e);
+                            g.queue.abandon(key);
+                        }
                     }
-                    g.queue.done(key, Instant::now());
                     view.wallgen_pump(cx);
                 });
                 return;

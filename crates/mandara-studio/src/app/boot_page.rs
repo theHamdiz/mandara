@@ -167,6 +167,13 @@ impl ImageFlow {
         (self.generation, cancel)
     }
 
+    /// Whether another picture than the one in use is being drawn (one you
+    /// just chose): until it is drawn or fails, using "the picture in use"
+    /// would use the wrong one.
+    fn replacing(&self) -> bool {
+        self.pending.as_ref().is_some_and(|(pending, _)| self.path.as_ref() != Some(pending))
+    }
+
     /// What a change of options draws again: the picture being drawn
     /// first (still `picked` if you chose it), else the one in use.
     fn redraw(&self) -> Option<(PathBuf, bool)> {
@@ -280,6 +287,10 @@ struct BootStudio {
     sub: Sub,
     /// Staged theme folders `(kind, name)`.
     staged: HashSet<(Kind, String)>,
+    /// Bumped whenever a theme is added to `staged` by hand (a download
+    /// or a picture made): a reading of the stage started before then
+    /// adds to `staged` instead of replacing it.
+    staged_rev: u64,
     picked: HashMap<&'static str, usize>,
     jobs: HashMap<&'static str, Job>,
     errors: HashMap<String, String>,
@@ -309,6 +320,30 @@ struct BootStudio {
     failed: Option<String>,
 }
 impl Global for BootStudio {}
+
+impl BootStudio {
+    /// Whether a visit of the tab is open (it read the machine, is
+    /// reading it, or failed to).
+    fn open(&self) -> bool {
+        self.det.is_some() || self.detecting || self.failed.is_some()
+    }
+
+    /// `name` was just staged: listed at once.
+    fn list_staged(&mut self, kind: Kind, name: String) {
+        self.staged.insert((kind, name));
+        self.staged_rev += 1;
+    }
+
+    /// A reading of the stage, started when `staged_rev` was `rev`,
+    /// lands: what was staged since is kept.
+    fn land_staged(&mut self, read: HashSet<(Kind, String)>, rev: u64) {
+        if rev == self.staged_rev {
+            self.staged = read;
+        } else {
+            self.staged.extend(read);
+        }
+    }
+}
 
 fn st(cx: &mut gpui::App) -> &mut BootStudio {
     cx.default_global::<BootStudio>()
@@ -560,6 +595,7 @@ impl StudioView {
         s.detecting = true;
         let visit = s.visit.clone();
         let reload_image = s.image.path.is_none() && s.image.pending.is_none();
+        let rev = s.staged_rev;
         let task = cx.background_executor().spawn(async move {
             let status = client::status();
             // The picture used last time, offered again.
@@ -590,7 +626,7 @@ impl StudioView {
                 s.failed = None;
                 s.det = Some(Arc::new(det));
                 s.latest = latest;
-                s.staged = staged;
+                s.land_staged(staged, rev);
                 for i in forget_previews(st(cx), |_, _| true) {
                     cx.drop_image(i, None);
                 }
@@ -705,13 +741,18 @@ impl StudioView {
                 if ours {
                     s.jobs.remove(name);
                 }
-                // Left meanwhile: the theme is in the stage, read again on
-                // the next visit; nothing lands in this one.
+                // Left meanwhile: no error lands in a later visit, but a
+                // theme now staged is listed in the one open now (which may
+                // have read the stage before it was there).
                 if !s.visit.accepts(&visit) {
-                    if let Ok(staged) = &result {
+                    if let Ok(staged) = result {
                         let kind = theme.kind;
                         for old in forget_previews(s, |k, n| k == kind && n == staged.name) {
                             cx.drop_image(old, None);
+                        }
+                        let s = st(cx);
+                        if s.open() {
+                            s.list_staged(kind, staged.name);
                         }
                     }
                     cx.notify();
@@ -723,7 +764,7 @@ impl StudioView {
                         for old in forget_previews(s, |k, n| k == kind && n == staged.name) {
                             cx.drop_image(old, None);
                         }
-                        st(cx).staged.insert((kind, staged.name));
+                        st(cx).list_staged(kind, staged.name);
                     }
                     Err(e) if ours => {
                         s.errors.insert(name.to_string(), e);
@@ -1442,6 +1483,9 @@ impl StudioView {
     /// Makes the splash / GRUB theme / wallpaper from the image, then opens
     /// the plan for `target`.
     fn boot_use_image(&mut self, target: Kind, det: &Detection, p: &MandaraPalette, cx: &mut Context<Self>) {
+        if st(cx).image.replacing() {
+            return;
+        }
         let Some(path) = st(cx).image.path.clone() else { return };
         let opts = st(cx).image.opts.clone();
         let screen = det.screen.unwrap_or(DEFAULT_SCREEN);
@@ -1465,7 +1509,7 @@ impl StudioView {
                             (_, true) => (t("Your image in the Limine menu").to_string(), Request::LimineStyle { style: LimineStyle::from_palette(&palette, Some(made.wallpaper)) }),
                             _ => (t("Your image as the GRUB theme").to_string(), Request::MenuTheme { theme: made.grub, gfxmode: Some(format!("{}x{}", menu.0, menu.1)) }),
                         };
-                        st(cx).staged.insert((Kind::Grub, mandara_services::boot::GRUB_IMAGE_NAME.into()));
+                        st(cx).list_staged(Kind::Grub, mandara_services::boot::GRUB_IMAGE_NAME.into());
                         this.boot_review(title, request, cx);
                     }
                     Err(e) => st(cx).image.error = Some(e),
@@ -1565,9 +1609,11 @@ impl StudioView {
             Sub::Splash => det.plymouth.is_some().then_some((t("Use as the splash"), Kind::Plymouth)),
             Sub::Menu => menu_ok.then_some((t("Use in the boot menu"), Kind::Grub)),
         };
+        // Not while a newly chosen picture is still being drawn.
+        let replacing = st(cx).image.replacing();
         let apply = use_here.filter(|_| has).map(|(text, target)| {
-            button("boot-use-image", "check", text, true, p).tab_index(0).when(busy, |el| el.opacity(ALPHA_60)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if !st(cx).image.busy {
+            button("boot-use-image", "check", text, true, p).tab_index(0).when(busy || replacing, |el| el.opacity(ALPHA_60)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if !st(cx).image.busy && !st(cx).image.replacing() {
                     this.boot_use_image(target, &det_c, &palette, cx);
                 }
             }))
@@ -1928,19 +1974,64 @@ mod tests {
         assert!(flow.path.is_none());
         let Drawn::Used { old: None, remember: Some(remember) } = flow.finish(second, Ok(picture())) else { panic!() };
         assert_eq!((remember, flow.path.clone()), (PathBuf::from("/a.png"), Some(PathBuf::from("/a.png"))));
-        // A is in use, B is chosen: an option change redraws B, not A.
+        assert!(!flow.replacing());
+        // A is in use, B is chosen: an option change redraws B, not A, and
+        // A can't be used while B is drawn.
         let (_, _) = flow.begin(PathBuf::from("/b.png"), true);
+        assert!(flow.replacing(), "Use waits for B");
         assert_eq!(flow.redraw(), Some((PathBuf::from("/b.png"), true)));
         let (b, _) = flow.begin(PathBuf::from("/b.png"), true);
         // B can't be drawn: A stays in use, with the error.
         assert!(matches!(flow.finish(b, Err("broken".into())), Drawn::Failed));
         assert_eq!((flow.path.clone(), flow.error.as_deref(), flow.preview.is_some()), (Some(PathBuf::from("/a.png")), Some("broken"), true));
+        assert!(!flow.replacing(), "A can be used again");
+        // Drawn: B is in use, and can be used.
+        let (b, _) = flow.begin(PathBuf::from("/b.png"), true);
+        assert!(flow.replacing());
+        assert!(matches!(flow.finish(b, Ok(picture())), Drawn::Used { .. }));
+        assert_eq!((flow.path.clone(), flow.replacing()), (Some(PathBuf::from("/b.png")), false));
+        // An option change on the picture in use doesn't hold Use back.
+        let (b, _) = flow.begin(PathBuf::from("/b.png"), false);
+        assert!(!flow.replacing());
+        assert!(matches!(flow.finish(b, Ok(picture())), Drawn::Used { .. }));
+        let (_, _) = flow.begin(PathBuf::from("/a.png"), true);
+        let (b, _) = flow.begin(PathBuf::from("/a.png"), true);
+        assert!(matches!(flow.finish(b, Err("broken".into())), Drawn::Failed));
         // With nothing pending, an option change redraws the picture in use.
-        assert_eq!(flow.redraw(), Some((PathBuf::from("/a.png"), false)));
-        let (late, cancel) = flow.begin(PathBuf::from("/a.png"), false);
+        assert_eq!(flow.redraw(), Some((PathBuf::from("/b.png"), false)));
+        let (late, cancel) = flow.begin(PathBuf::from("/b.png"), false);
         assert!(flow.release().is_some());
         assert!(cancel.load(Ordering::Acquire) && flow.redraw().is_none());
         assert!(matches!(flow.finish(late, Ok(picture())), Drawn::Stale(Some(_))), "nothing lands after leaving");
+    }
+
+    /// A theme staged by a download started in an earlier visit is listed
+    /// in the visit open now, even when that visit read the stage before
+    /// the theme was there; a reading started earlier never drops it.
+    #[test]
+    fn a_theme_staged_after_coming_back_is_listed() {
+        let mut s = BootStudio::default();
+        let set = |names: &[&str]| names.iter().map(|n| (Kind::Grub, n.to_string())).collect::<HashSet<_>>();
+        // Left: nothing is open, so nothing is listed (the next visit reads it).
+        assert!(!s.open());
+        // Back, reading the stage: a download from before lands meanwhile.
+        s.detecting = true;
+        let rev = s.staged_rev;
+        assert!(s.open());
+        s.list_staged(Kind::Grub, "vimix".into());
+        // The reading (from before it was there) adds, never replaces.
+        s.land_staged(set(&["older"]), rev);
+        assert_eq!(s.staged, set(&["older", "vimix"]));
+        // Read after it: the reading is the truth.
+        let rev = s.staged_rev;
+        s.land_staged(set(&["vimix"]), rev);
+        assert_eq!(s.staged, set(&["vimix"]));
+        // Already read: a download landing now is listed at once.
+        s.detecting = false;
+        s.det = Some(Arc::new(Detection::unsupported()));
+        assert!(s.open());
+        s.list_staged(Kind::Grub, "tela".into());
+        assert_eq!(s.staged, set(&["vimix", "tela"]));
     }
 
     /// Only a finished check moves the page: removing the companion takes
