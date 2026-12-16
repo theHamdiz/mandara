@@ -4526,7 +4526,7 @@ fn build() -> Vec<Setting> {
             "/compositor/mango_overview/gap_inner",
             tk("Overview card gap"),
             tk("Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)"),
-            optional(0.0, 200.0, 1.0, " px", 5.0),
+            optional(0.0, mandara_config::compositor::MANGO_CLASSIC_OVERVIEW_GAP_STUDIO_MAX as f64, 1.0, " px", mandara_config::compositor::MANGO_CLASSIC_OVERVIEW_GAPS.0 as f64),
         ),
         s(
             Compositor,
@@ -4534,7 +4534,7 @@ fn build() -> Vec<Setting> {
             "/compositor/mango_overview/gap_outer",
             tk("Overview edge gap"),
             tk("Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)"),
-            optional(0.0, 200.0, 1.0, " px", 30.0),
+            optional(0.0, mandara_config::compositor::MANGO_CLASSIC_OVERVIEW_GAP_STUDIO_MAX as f64, 1.0, " px", mandara_config::compositor::MANGO_CLASSIC_OVERVIEW_GAPS.1 as f64),
         ),
         s(
             Compositor,
@@ -4542,7 +4542,7 @@ fn build() -> Vec<Setting> {
             "/compositor/mango_overview/gap",
             tk("Workspace overview gap"),
             tk("Gap between workspace preview cards (MangoWM 0.19+; unset keeps MangoWM's value)"),
-            optional(0.0, 1000.0, 1.0, " px", 5.0),
+            optional(0.0, mandara_config::compositor::MANGO_OVERVIEW_GAP_MAX as f64, 1.0, " px", 5.0),
         ),
         s(
             Compositor,

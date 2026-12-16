@@ -704,6 +704,17 @@ impl MangoOverviewScrollDirection {
     }
 }
 
+/// The largest overview gap MangoWM accepts (`overview_gap_*` and
+/// `workspace_overview_gap`); larger stored values are written clamped.
+pub const MANGO_OVERVIEW_GAP_MAX: u32 = 1000;
+/// MangoWM's own `overview_gap_inner` and `overview_gap_outer`: where
+/// Studio's override starts, so switching it on changes nothing at first.
+pub const MANGO_CLASSIC_OVERVIEW_GAPS: (u32, u32) = (5, 30);
+/// The classic overview's gaps Studio offers: wider ones leave the cards
+/// too small to read (the config itself accepts up to
+/// [`MANGO_OVERVIEW_GAP_MAX`]).
+pub const MANGO_CLASSIC_OVERVIEW_GAP_STUDIO_MAX: u32 = 200;
+
 /// MangoWM overview preference and optional overview visuals (Studio →
 /// Compositor → MangoWM). Every visual field is optional: `None` leaves
 /// MangoWM's own value alone. MangoWM has two overviews with separate
@@ -1588,13 +1599,13 @@ pub fn emit_mango(cfg: &ManagedConfig) -> Emitted {
     if !ov.visuals_empty() {
         let _ = writeln!(s, "# Overview (Studio → Compositor → MangoWM)");
         if let Some(g) = ov.gap_inner {
-            let _ = writeln!(s, "overview_gap_inner={}", g.min(1000));
+            let _ = writeln!(s, "overview_gap_inner={}", g.min(MANGO_OVERVIEW_GAP_MAX));
         }
         if let Some(g) = ov.gap_outer {
-            let _ = writeln!(s, "overview_gap_outer={}", g.min(1000));
+            let _ = writeln!(s, "overview_gap_outer={}", g.min(MANGO_OVERVIEW_GAP_MAX));
         }
         if let Some(g) = ov.gap {
-            let _ = writeln!(s, "workspace_overview_gap={}", g.min(1000));
+            let _ = writeln!(s, "workspace_overview_gap={}", g.min(MANGO_OVERVIEW_GAP_MAX));
         }
         if let Some(dir) = ov.scroll_direction {
             let _ = writeln!(s, "workspace_overview_scroll_direction={}", dir.as_str());
