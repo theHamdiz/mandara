@@ -286,7 +286,9 @@ can switch off in Studio → Plugins without losing a setting.
   into memory. The main menu draws its wallpaper and cover from small
   copies made at the size shown, and lets go of them when it closes,
   instead of keeping the full-size pictures; and Wallpaper depth builds
-  its cut-out without a second screen-sized copy of your wallpaper. (#323)
+  its cut-out without a second screen-sized copy of your wallpaper. Tray
+  icons, the media player's app icon and Resources' top apps are decoded
+  at the size they're drawn. (#323)
 
 ### Under the hood
 
