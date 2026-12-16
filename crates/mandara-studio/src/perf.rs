@@ -136,6 +136,9 @@ pub struct PerfMonitor {
     pub cores: usize,
     /// A sampling loop is running.
     polling: bool,
+    /// The running loop's session, bumped by [`PerfMonitor::end_session`]:
+    /// a loop from an older session drops its reading and stops.
+    session: u64,
 }
 
 impl PerfMonitor {
@@ -166,6 +169,28 @@ impl PerfMonitor {
     fn release_history(&mut self) {
         let newest = self.shell.pop_back();
         self.shell = newest.into_iter().collect();
+    }
+
+    /// Starts a sampling session; `None` while one already runs.
+    fn begin(&mut self) -> Option<u64> {
+        (!std::mem::replace(&mut self.polling, true)).then_some(self.session)
+    }
+
+    /// Whether `session` is still the running one.
+    fn current(&self, session: u64) -> bool {
+        self.polling && self.session == session
+    }
+
+    /// The Performance plugin was switched off or removed with nothing else
+    /// showing the figures: the running loop's session ends at once, so a
+    /// reading still on its way is dropped (even if the plugin is switched
+    /// straight back on, which starts a new session), and every reading
+    /// taken before goes with its storage.
+    pub(crate) fn end_session(&mut self) {
+        self.session = self.session.wrapping_add(1);
+        self.polling = false;
+        self.shell = VecDeque::new();
+        self.studio = Usage::default();
     }
 }
 
@@ -282,9 +307,9 @@ pub fn new(cx: &mut App) -> Entity<PerfMonitor> {
 /// Samples every [`INTERVAL`] (notifying observers) for as long as `active`
 /// says the numbers are on screen; a no-op while a loop already runs.
 pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) -> bool + 'static, cx: &mut App) {
-    if monitor.update(cx, |m, _| std::mem::replace(&mut m.polling, true)) {
+    let Some(session) = monitor.update(cx, |m, _| m.begin()) else {
         return;
-    }
+    };
     let link = cx.try_global::<ShellLink>().cloned();
     let weak = monitor.downgrade();
     cx.spawn(async move |cx| {
@@ -295,6 +320,11 @@ pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) 
         let mut pid: Option<u32> = weak.read_with(cx, |m, _| m.shell_pid).ok().flatten();
         let mut lookups = 0u32;
         loop {
+            // Ended from outside (Performance switched off): a newer
+            // session owns the monitor now, so leave it untouched.
+            if !weak.read_with(cx, |m, _| m.current(session)).unwrap_or(false) {
+                return;
+            }
             if !active(cx) {
                 let _ = weak.update(cx, |m, _| {
                     m.polling = false;
@@ -321,6 +351,10 @@ pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) 
             pid = next_pid;
             let alive = weak
                 .update(cx, |m, cx| {
+                    // Ended while this sample was read: drop it.
+                    if !m.current(session) {
+                        return false;
+                    }
                     m.shell_pid = pid;
                     match shell_raw {
                         Some(now) => {
@@ -335,8 +369,9 @@ pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) 
                         m.studio = usage(studio_prev, now, hz);
                     }
                     cx.notify();
+                    true
                 })
-                .is_ok();
+                .unwrap_or(false);
             if !alive {
                 return;
             }
@@ -373,6 +408,26 @@ mod tests {
         m.shell.clear();
         m.release_history();
         assert!(m.latest().is_none());
+    }
+
+    #[test]
+    fn switching_performance_off_ends_the_sampling_session() {
+        let mut m = PerfMonitor::default();
+        let first = m.begin().expect("a page starts sampling");
+        assert!(m.begin().is_none(), "one loop at a time");
+        for i in 0..HISTORY {
+            m.shell.push_back(Usage { cpu: i as f32, ..Default::default() });
+        }
+        m.studio.cpu = 5.0;
+        m.end_session();
+        assert!(!m.current(first), "a reading still on its way is dropped");
+        assert!(m.shell.is_empty() && m.shell.capacity() == 0, "no reading from before the switch-off is kept");
+        assert_eq!(m.studio, Usage::default());
+        // Switched straight back on: a new session, and the old loop's
+        // session stays over.
+        let second = m.begin().expect("sampling starts again");
+        assert_ne!(first, second);
+        assert!(m.current(second) && !m.current(first));
     }
 
     #[test]
