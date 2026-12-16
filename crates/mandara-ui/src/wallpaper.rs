@@ -568,9 +568,23 @@ const PICKER_QUALITY: u8 = 88;
 pub const BACKDROP_W: u32 = 320;
 pub const BACKDROP_H: u32 = 200;
 const BACKDROP_SIGMA: f32 = 7.0;
-/// Set when pruning removed picker images, so the worker forgets where
-/// they were (like [`FIT_PRUNED`]).
-static PICKER_PRUNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Counts the prunes that removed picker images. A picker job notes the
+/// count at which its file was known to exist (before its cache check, or
+/// after its own prune for a file it wrote); a result whose count is older
+/// than the worker's when it arrives may name a deleted file, so it is not
+/// published but left to be asked for again ([`Thumbnails::finish`]). The
+/// worker also forgets every remembered picker path when the count moves
+/// (like [`FIT_PRUNED`]).
+static PICKER_PRUNES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// [`prune`] for the picker cache: counts a prune that removed files in
+/// [`PICKER_PRUNES`] and returns the count after it.
+fn prune_picker(dir: &Path) -> u64 {
+    use std::sync::atomic::Ordering::SeqCst;
+    // Removed first, counted after: a job that read the count before a
+    // removal sees it change.
+    if prune(dir, PICKER_CACHE_BYTES) { PICKER_PRUNES.fetch_add(1, SeqCst) + 1 } else { PICKER_PRUNES.load(SeqCst) }
+}
 
 /// A picker image size (logical px × `scale`) rounded up to [`PICKER_STEP`],
 /// both sides shrunk together to at most [`PICKER_MAX_SIDE`].
@@ -597,20 +611,26 @@ pub fn picker_image(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
 
 /// [`picker_image`] with the cache under `cache`.
 pub fn picker_image_in(path: &Path, w: u32, h: u32, cache: &Path) -> Result<PathBuf, String> {
+    picker_image_counted(path, w, h, cache).map(|(out, _)| out)
+}
+
+/// [`picker_image_in`] and the [`PICKER_PRUNES`] count at which its file
+/// was known to exist.
+fn picker_image_counted(path: &Path, w: u32, h: u32, cache: &Path) -> Result<(PathBuf, u64), String> {
     let (w, h) = (w.clamp(1, PICKER_MAX_SIDE), h.clamp(1, PICKER_MAX_SIDE));
     let dir = cache.join("picker");
     let out = dir.join(cache_key(path, &format!("pick{w}x{h}")));
+    let seen = PICKER_PRUNES.load(std::sync::atomic::Ordering::SeqCst);
     if out.exists() {
-        return Ok(out);
+        return Ok((out, seen));
     }
     let src = if thumbnail_covers(w, h) { std::sync::Arc::new(image::open(thumbnail_in(path, cache)?).map_err(|e| format!("{}: {e}", path.display()))?) } else { open_still(path)? };
     let img = cover(&src, w, h);
     drop(src);
     save_jpeg(&img, &out, PICKER_QUALITY)?;
-    if prune(&dir, PICKER_CACHE_BYTES) {
-        PICKER_PRUNED.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    Ok(out)
+    // The newest file: its own prune removes older ones first.
+    let seen = prune_picker(&dir);
+    Ok((out, seen))
 }
 
 /// The Arc picker's backdrop: `path`'s thumbnail shrunk to [`BACKDROP_W`] ×
@@ -621,10 +641,17 @@ pub fn picker_backdrop(path: &Path) -> Result<PathBuf, String> {
 
 /// [`picker_backdrop`] with the cache under `cache`.
 pub fn picker_backdrop_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
+    picker_backdrop_counted(path, cache).map(|(out, _)| out)
+}
+
+/// [`picker_backdrop_in`] and the [`PICKER_PRUNES`] count at which its file
+/// was known to exist.
+fn picker_backdrop_counted(path: &Path, cache: &Path) -> Result<(PathBuf, u64), String> {
     let dir = cache.join("picker");
     let out = dir.join(cache_key(path, &format!("blur{BACKDROP_W}x{BACKDROP_H}")));
+    let seen = PICKER_PRUNES.load(std::sync::atomic::Ordering::SeqCst);
     if out.exists() {
-        return Ok(out);
+        return Ok((out, seen));
     }
     let src = image::open(thumbnail_in(path, cache)?).map_err(|e| format!("{}: {e}", path.display()))?;
     let small = cover(&src, BACKDROP_W, BACKDROP_H).to_rgb8();
@@ -632,10 +659,8 @@ pub fn picker_backdrop_in(path: &Path, cache: &Path) -> Result<PathBuf, String> 
     let blurred = image::imageops::blur(&small, BACKDROP_SIGMA);
     drop(small);
     save_jpeg(&image::DynamicImage::ImageRgb8(blurred), &out, PICKER_QUALITY)?;
-    if prune(&dir, PICKER_CACHE_BYTES) {
-        PICKER_PRUNED.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    Ok(out)
+    let seen = prune_picker(&dir);
+    Ok((out, seen))
 }
 
 /// Most thumbnail decodes in flight at once. Jobs run on GPUI's shared
@@ -708,7 +733,13 @@ pub struct Thumbnails {
     /// Waiting jobs; the most important is last (popped first).
     queue: Vec<Queued>,
     in_flight: usize,
+    /// The [`PICKER_PRUNES`] count the remembered picker paths are from.
+    picker_prunes: u64,
 }
+
+/// A finished job: the file, and for a picker image the [`PICKER_PRUNES`]
+/// count at which it was known to exist.
+type Made = (PathBuf, Option<u64>);
 
 impl Thumbnails {
     pub fn get(&self, path: &Path) -> Option<&PathBuf> {
@@ -800,6 +831,41 @@ impl Thumbnails {
         }
     }
 
+    /// Records a finished job, the picker cache's prune count being
+    /// `prunes`. Remembered picker paths are forgotten when that count moved
+    /// (they may name deleted files; they are made again when next asked
+    /// for, a cheap check when the file stayed), and a picker result whose
+    /// file may have been pruned since it was found or written is not
+    /// published: the job can be asked for again. Returns a published picker
+    /// image's path.
+    fn finish(&mut self, job: Job, result: Result<Made, String>, prunes: u64) -> Option<&Path> {
+        self.requested.remove(&job);
+        // The maps only remember where cached files are: past a bound they
+        // start over (the files stay on disk).
+        if self.ready.len() >= MAX_REMEMBERED_THUMBS {
+            self.ready = HashMap::new();
+        }
+        if self.failed.len() >= MAX_REMEMBERED_THUMBS {
+            self.failed = HashSet::new();
+        }
+        if self.picker_prunes != prunes {
+            self.ready.retain(|job, _| job.2 & (PICKER_JOB | BLUR_JOB) == 0);
+            self.picker_prunes = prunes;
+        }
+        match result {
+            Ok((_, Some(seen))) if seen != prunes => None,
+            Ok((made, seen)) => {
+                let path = self.ready.entry(job).insert_entry(made).into_mut();
+                seen.is_some().then_some(path.as_path())
+            }
+            Err(err) => {
+                tracing::debug!("thumbnail: {err}");
+                self.failed.insert(job);
+                None
+            }
+        }
+    }
+
     /// Starts queued jobs up to [`MAX_THUMB_JOBS`].
     fn pump(&mut self, cx: &mut Context<Self>) {
         while self.in_flight < MAX_THUMB_JOBS {
@@ -807,47 +873,33 @@ impl Thumbnails {
             self.in_flight += 1;
             let work = job.clone();
             let task = cx.background_executor().spawn(async move {
+                let plain = |made: Result<PathBuf, String>| made.map(|p| (p, None));
+                let counted = |made: Result<(PathBuf, u64), String>| made.map(|(p, seen)| (p, Some(seen)));
                 if work.1 == 0 {
-                    thumbnail(&work.0)
+                    plain(thumbnail(&work.0))
                 } else if work.2 & FIT_JOB != 0 {
-                    fit(&work.0, work.1, work.2 & !FIT_JOB)
+                    plain(fit(&work.0, work.1, work.2 & !FIT_JOB))
                 } else if work.2 & PICKER_JOB != 0 {
-                    picker_image(&work.0, work.1, work.2 & !PICKER_JOB)
+                    counted(picker_image_counted(&work.0, work.1, work.2 & !PICKER_JOB, &mandara_config::paths::cache_dir()))
                 } else if work.2 & BLUR_JOB != 0 {
-                    picker_backdrop(&work.0)
+                    counted(picker_backdrop_counted(&work.0, &mandara_config::paths::cache_dir()))
                 } else {
-                    slant(&work.0, work.1, work.2)
+                    plain(slant(&work.0, work.1, work.2))
                 }
             });
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |t, cx| {
                     t.in_flight -= 1;
-                    t.requested.remove(&job);
-                    // The maps only remember where cached files are: past a
-                    // bound they start over (the files stay on disk).
-                    if t.ready.len() >= MAX_REMEMBERED_THUMBS {
-                        t.ready = HashMap::new();
-                    }
-                    if t.failed.len() >= MAX_REMEMBERED_THUMBS {
-                        t.failed = HashSet::new();
-                    }
                     // Fitted images may have been pruned: they are made again
                     // when next asked for (a cheap check when the file stayed).
                     if FIT_PRUNED.swap(false, std::sync::atomic::Ordering::Relaxed) {
                         t.ready.retain(|job, _| job.2 & FIT_JOB == 0);
                     }
-                    if PICKER_PRUNED.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                        t.ready.retain(|job, _| job.2 & (PICKER_JOB | BLUR_JOB) == 0);
-                    }
-                    match result {
-                        Ok(thumb) => {
-                            t.ready.insert(job, thumb);
-                        }
-                        Err(err) => {
-                            tracing::debug!("thumbnail: {err}");
-                            t.failed.insert(job);
-                        }
+                    if let Some(path) = t.finish(job, result, PICKER_PRUNES.load(std::sync::atomic::Ordering::SeqCst)) {
+                        // The same path may have been drawn while its file was
+                        // gone: a failed load must not stick to the new file.
+                        crate::image_cache::forget_failed(path, cx);
                     }
                     t.pump(cx);
                     cx.notify();
@@ -1808,6 +1860,11 @@ pub struct PickerView {
     jobs_dirty: bool,
     /// Arc: the shortened names under its cards, made once per wallpaper.
     captions: HashMap<PathBuf, gpui::SharedString>,
+    /// Rays and Arc: the wallpaper under the last press on their click
+    /// layer, which the release must be over too to pick it.
+    pressed: Option<usize>,
+    /// Arc: whether the pointer is over a card (it shows the hand there).
+    over_card: bool,
 }
 
 impl PickerView {
@@ -1860,6 +1917,8 @@ impl PickerView {
             jobs_key: None,
             jobs_dirty: true,
             captions: HashMap::new(),
+            pressed: None,
+            over_card: false,
         };
         // A picker removed without its outro (its output went away) still
         // lets go of its images.
@@ -2266,6 +2325,9 @@ const ARC_PREVIEW_MAX: f32 = 0.7;
 const ARC_PREVIEW_GAP: f32 = 30.0;
 const ARC_PREVIEW_RADIUS: f32 = 18.0;
 const ARC_PREVIEW_DETAIL: f32 = 0.9;
+/// Arc: the least height its preview keeps; on a short output at a large
+/// picker size the cards shrink to leave it.
+const ARC_PREVIEW_MIN_H: f32 = 140.0;
 /// Arc: card corners, the caption's gap below a card and its longest name.
 const ARC_CARD_RADIUS: f32 = 12.0;
 const ARC_CAPTION_GAP: f32 = 8.0;
@@ -2324,6 +2386,43 @@ fn slot_window(selected: usize, n: usize, reach: isize) -> (usize, usize) {
     (lo, hi)
 }
 
+/// A spring at `offset` (moving at `velocity`) heading for `target`, brought
+/// to within `reach` slots of it: the displacement and the velocity shrink
+/// by the same factor, so the spring keeps the shape of its motion over the
+/// shorter way. Within reach it is unchanged.
+fn within_reach(offset: f32, velocity: f32, target: f32, reach: f32) -> (f32, f32) {
+    let away = offset - target;
+    if away.abs() <= reach {
+        return (offset, velocity);
+    }
+    let shrink = reach.max(0.0) / away.abs();
+    (target + away * shrink, velocity * shrink)
+}
+
+/// The slot the spring at `offset` shows most (of `n`, at least one): the
+/// Arc preview draws it over the one it leaves.
+fn nearest_slot(offset: f32, n: usize) -> usize {
+    (offset.round().max(0.0) as usize).min(n.saturating_sub(1))
+}
+
+/// The slot a click picks: the one under both its press and its release,
+/// and none once the picker is closing.
+fn clicked_slot(pressed: Option<usize>, released: Option<usize>, closing: bool) -> Option<usize> {
+    pressed.filter(|_| !closing && pressed == released)
+}
+
+/// The Arc layout on a `sw × sh` output at picker size `size`, its cards
+/// made smaller where they would leave the preview less than
+/// [`ARC_PREVIEW_MIN_H`], and the preview's box between the controls and
+/// the cards.
+fn arc_geometry(sw: f32, sh: f32, size: f32, rtl: bool) -> (fan::ArcLayout, (f32, f32, f32, f32)) {
+    let top = CONTROLS_EDGE + CONTROLS_H + ARC_PREVIEW_GAP;
+    let size = fan::ArcLayout::fit_size(sh, size, top + ARC_PREVIEW_MIN_H + ARC_PREVIEW_GAP);
+    let arc = fan::ArcLayout::new(sw, sh, size, rtl);
+    let preview = fan::preview_box(sw, top, arc.top() - ARC_PREVIEW_GAP, sw * ARC_PREVIEW_MAX);
+    (arc, preview)
+}
+
 /// The slots within `reach` of `selected` (of `n`), the nearest last: the
 /// thumbnail worker takes the most important job from the end.
 fn slots_by_distance(selected: usize, n: usize, reach: isize) -> impl Iterator<Item = usize> {
@@ -2335,6 +2434,32 @@ fn slots_by_distance(selected: usize, n: usize, reach: isize) -> impl Iterator<I
 impl PickerView {
     fn window_of(&self, reach: isize) -> (usize, usize) {
         slot_window(self.selected, self.shown.len(), reach)
+    }
+
+    /// The offset spring brought to within `reach` slots of the selection
+    /// ([`within_reach`]), and the slots then on screen: `reach` either side
+    /// of the one it is nearest. A long jump (End, Home, a page) glides over
+    /// the last `reach` slots, whose pictures are the ones asked for, rather
+    /// than over slots far from them, or past a window that is not on
+    /// screen at all.
+    fn offset_within(&mut self, offset: f32, reach: isize) -> (f32, (usize, usize)) {
+        let target = self.selected as f32;
+        let (pulled, velocity) = within_reach(offset, self.offset.velocity()[0], target, reach as f32);
+        if pulled != offset {
+            self.offset.snap_to(pulled);
+            self.offset.set_target(target);
+            self.offset.add_velocity([velocity, 0.0, 0.0, 0.0]);
+        }
+        (pulled, slot_window(nearest_slot(pulled, self.shown.len()), self.shown.len(), reach))
+    }
+
+    /// Applies the wallpaper in `slot` (the one a preview shows), selecting it.
+    fn apply_slot(&mut self, slot: usize, cx: &mut Context<Self>) {
+        if self.closing || slot >= self.shown.len() {
+            return;
+        }
+        self.selected = slot;
+        self.apply_selected(cx);
     }
 
     fn by_distance(&self, reach: isize) -> impl Iterator<Item = usize> + use<> {
@@ -2353,6 +2478,9 @@ impl PickerView {
 
     /// Selects `slot`, or applies it when it is already selected.
     fn pick(&mut self, slot: usize, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
         if self.selected == slot {
             self.apply_selected(cx);
         } else {
@@ -2400,8 +2528,11 @@ impl PickerView {
             let (_, _, fw, fh) = rest.frame(rest.span(0.0));
             let (bw, bh) = picker_size(fw * RAYS_DETAIL, fh * RAYS_DETAIL, window.scale_factor());
             let reach = rays.reach();
-            let (lo, hi) = self.window_of(reach);
-            if self.jobs_due(self.jobs_key(1, [bw, bh, 0, 0], lo, hi)) {
+            // Pictures are asked for around the selection, and the rays on
+            // screen are drawn around the spring.
+            let (jlo, jhi) = self.window_of(reach);
+            let (offset, (lo, hi)) = self.offset_within(f.offset, reach);
+            if self.jobs_due(self.jobs_key(1, [bw, bh, 0, 0], jlo, jhi)) {
                 let mut jobs: Vec<Job> = self.by_distance(reach).map(|slot| (self.all[self.shown[slot]].clone(), 0, 0)).collect();
                 jobs.extend(self.by_distance(1).map(|slot| (self.all[self.shown[slot]].clone(), bw, bh | PICKER_JOB)));
                 self.thumbs.update(cx, |t, cx| t.request_window(jobs, cx));
@@ -2410,7 +2541,7 @@ impl PickerView {
             let mut marks = Vec::new();
             for slot in lo..=hi {
                 let path = &self.all[self.shown[slot]];
-                let rel = slot as f32 - f.offset;
+                let rel = slot as f32 - offset;
                 let span = rays.span(rel);
                 if !rays.visible(span) {
                     // Off screen for now, about to turn in.
@@ -2448,21 +2579,23 @@ impl PickerView {
                 }
             }
             // One layer takes the clicks: the ray under the pointer, by angle
-            // (the pictures' boxes overlap; their wedges do not).
-            let offset = f.offset;
+            // (the pictures' boxes overlap; their wedges do not). A press
+            // outside every ray dismisses the picker, so a click counts only
+            // when it was pressed and released on the same ray.
             let ray_at = move |p: gpui::Point<gpui::Pixels>| rays.slot_at(rays.angle_of((f32::from(p.x), f32::from(p.y))), offset, lo, hi);
             out.push(
                 div()
                     .id("rays")
                     .absolute()
                     .inset_0()
-                    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
-                        if ray_at(e.position).is_some() {
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        this.pressed = ray_at(e.position);
+                        if this.pressed.is_some() {
                             cx.stop_propagation();
                         }
-                    })
+                    }))
                     .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
-                        if let Some(slot) = ray_at(e.position()) {
+                        if let Some(slot) = clicked_slot(this.pressed.take(), ray_at(e.position()), this.closing) {
                             this.pick(slot, cx);
                         }
                     }))
@@ -2507,14 +2640,16 @@ impl PickerView {
             return out;
         }
         let scale = window.scale_factor();
-        let arc = fan::ArcLayout::new(f.sw, f.sh, f.size, f.rtl);
+        let (arc, preview) = arc_geometry(f.sw, f.sh, f.size, f.rtl);
         let (cw, ch) = arc.focused_size();
         let (cjw, cjh) = picker_size(cw, ch, scale);
-        let preview = fan::preview_box(f.sw, CONTROLS_EDGE + CONTROLS_H + ARC_PREVIEW_GAP, arc.top() - ARC_PREVIEW_GAP, f.sw * ARC_PREVIEW_MAX);
         let (pjw, pjh) = picker_size(preview.2 * ARC_PREVIEW_DETAIL, preview.3 * ARC_PREVIEW_DETAIL, scale);
         let reach = arc.reach();
-        let (lo, hi) = self.window_of(reach);
-        if self.jobs_due(self.jobs_key(2, [cjw, cjh, pjw, pjh], lo, hi)) {
+        // Pictures are asked for around the selection, and the cards on
+        // screen are drawn around the spring.
+        let (jlo, jhi) = self.window_of(reach);
+        let (offset, (lo, hi)) = self.offset_within(f.offset, reach);
+        if self.jobs_due(self.jobs_key(2, [cjw, cjh, pjw, pjh], jlo, jhi)) {
             let mut jobs: Vec<Job> = self.by_distance(reach).map(|slot| (self.all[self.shown[slot]].clone(), cjw, cjh | PICKER_JOB)).collect();
             jobs.extend(self.by_distance(1).map(|slot| (self.all[self.shown[slot]].clone(), BACKDROP_W, BACKDROP_H | BLUR_JOB)));
             jobs.extend(self.by_distance(1).map(|slot| (self.all[self.shown[slot]].clone(), pjw, pjh | PICKER_JOB)));
@@ -2523,8 +2658,8 @@ impl PickerView {
         let thumbs = self.thumbs.read(cx);
         // The backdrop and preview cross-fade between the two wallpapers the
         // spring is between.
-        let base = (f.offset.floor().max(0.0) as usize).min(self.shown.len() - 1);
-        let t = (f.offset - base as f32).clamp(0.0, 1.0);
+        let base = (offset.floor().max(0.0) as usize).min(self.shown.len() - 1);
+        let t = (offset - base as f32).clamp(0.0, 1.0);
         let layers = [(base, 1.0), (base + 1, t)];
         let rise = (1.0 - f.alpha) * ARC_RISE;
         let mut preview_el = div()
@@ -2562,8 +2697,9 @@ impl PickerView {
             }
         }
         out.push(div().absolute().inset_0().bg(frame_color(f.palette).with_alpha(ARC_SCRIM * f.alpha).hsla()).into_any_element());
-        // The preview's badges and check are the nearest wallpaper's.
-        let near = (f.offset.round().max(0.0) as usize).min(self.shown.len() - 1);
+        // The preview's badges, check and click are the nearest wallpaper's:
+        // the one it shows most while the spring moves.
+        let near = nearest_slot(offset, self.shown.len());
         let near_path = &self.all[self.shown[near]];
         let is_current = f.current == Some(near_path.as_path());
         preview_el = preview_el
@@ -2585,17 +2721,17 @@ impl PickerView {
                 )
             })
             .keep_inside()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.apply_selected(cx);
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.apply_slot(near, cx);
                 cx.notify();
             }));
         out.push(preview_el.into_any_element());
         // Far cards first so nearer ones overlap them.
         let mut order: smallvec::SmallVec<[usize; 32]> = (lo..=hi).collect();
-        order.sort_by(|a, b| (*b as f32 - f.offset).abs().total_cmp(&(*a as f32 - f.offset).abs()));
+        order.sort_by(|a, b| (*b as f32 - offset).abs().total_cmp(&(*a as f32 - offset).abs()));
         for slot in order {
             let path = &self.all[self.shown[slot]];
-            let rel = slot as f32 - f.offset;
+            let rel = slot as f32 - offset;
             let card = arc.card(rel);
             let (w, h) = card.size;
             let (x, y) = (card.centre.0 - w / 2.0, card.centre.1 - h / 2.0 + rise);
@@ -2619,8 +2755,9 @@ impl PickerView {
             // The preview carries the badges: an upright badge on a turned
             // card would not follow its turn.
             let marks = unreadable.then(|| div().absolute().inset_0().flex().items_center().justify_center().child(icon("close", UNREADABLE_GLYPH, f.palette.on_surface_variant.with_alpha(UNREADABLE_ALPHA))));
+            // The click layer below finds the card under a click as it is
+            // painted (turned); the card's own box is upright.
             let el = div()
-                .id(("arc", slot))
                 .absolute()
                 .left(px(x))
                 .top(px(y))
@@ -2630,7 +2767,6 @@ impl PickerView {
                 .border_2()
                 .border_color(gpui::white().opacity(0.9 * outline))
                 .opacity(alpha)
-                .cursor_pointer()
                 .shadow(vec![BoxShadow { color: gpui::black().opacity(0.3), offset: point(px(0.0), px(crate::kit::tokens::SM)), blur_radius: px(crate::kit::tokens::XL), spread_radius: px(-crate::kit::tokens::XS), inset: false }])
                 .when(picture.is_none(), |el| el.bg(f.palette.surface_container_high.with_alpha(0.7).hsla()))
                 .when_some(picture, |el, p| el.child(img(p).size_full().rounded(radius).object_fit(ObjectFit::Cover)))
@@ -2650,11 +2786,39 @@ impl PickerView {
                             .text_color(f.palette.on_surface.with_alpha(ARC_SIDE_ALPHA + (1.0 - ARC_SIDE_ALPHA) * card.focus).hsla())
                             .child(c),
                     )
-                })
-                .keep_inside()
-                .on_click(cx.listener(move |this, _, _, cx| this.pick(slot, cx)));
+                });
             out.push(fan::turned(el, card.angle).into_any_element());
         }
+        // One layer over the cards takes their clicks, finding the card
+        // under the pointer turned as it is painted, the nearest first; a
+        // press elsewhere reaches the preview or dismisses the picker.
+        let card_at = move |p: gpui::Point<gpui::Pixels>| arc.card_at((f32::from(p.x), f32::from(p.y)), offset, rise, lo, hi);
+        out.push(
+            div()
+                .id("arc-cards")
+                .absolute()
+                .inset_0()
+                .when(self.over_card, |el| el.cursor_pointer())
+                .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+                    let over = card_at(e.position).is_some();
+                    if over != this.over_card {
+                        this.over_card = over;
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    this.pressed = card_at(e.position);
+                    if this.pressed.is_some() {
+                        cx.stop_propagation();
+                    }
+                }))
+                .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                    if let Some(slot) = clicked_slot(this.pressed.take(), card_at(e.position()), this.closing) {
+                        this.pick(slot, cx);
+                    }
+                }))
+                .into_any_element(),
+        );
         out
     }
 }
@@ -3224,6 +3388,117 @@ mod tests {
         assert_eq!(slots_by_distance(0, 0, 2).count(), 0);
         assert!((side_alpha(0.0, 0.7, 0.1, 0.4) - 1.0).abs() < 1e-6 && (side_alpha(1.0, 0.7, 0.1, 0.4) - 0.7).abs() < 1e-6);
         assert!((side_alpha(-9.0, 0.7, 0.1, 0.4) - 0.4).abs() < 1e-6, "never below the floor");
+    }
+
+    /// A long jump (End from the first of fifty wallpapers, at the largest
+    /// size) used to draw the rays around the target while the spring
+    /// still turned the fan around the start, so none was on screen. The
+    /// spring is now brought within the layout's reach of the target and
+    /// the rays are drawn around it: some are always on screen, and the
+    /// glide keeps its shape over the shorter way.
+    #[test]
+    fn a_long_jump_keeps_the_rays_and_cards_on_screen() {
+        let (n, selected) = (50usize, 49usize);
+        let rays = fan::Rays::new(2560.0, 1440.0, 1.6, 1.0, false);
+        let reach = rays.reach();
+        let visible = |offset: f32, (lo, hi): (usize, usize)| (lo..=hi).filter(|&slot| rays.visible(rays.span(slot as f32 - offset))).count();
+        assert_eq!(visible(0.0, slot_window(selected, n, reach)), 0, "the old window around the target, the fan at the start: blank");
+        let (offset, velocity) = within_reach(0.0, 12.0, selected as f32, reach as f32);
+        assert!((selected as f32 - offset - reach as f32).abs() < 1e-4, "{offset}");
+        let shrink = reach as f32 / selected as f32;
+        assert!((velocity - 12.0 * shrink).abs() < 1e-4, "the velocity shrinks with the way: {velocity}");
+        let drawn = slot_window(nearest_slot(offset, n), n, reach);
+        assert!(visible(offset, drawn) >= reach as usize, "the rays around the spring are on screen");
+        assert!(drawn.0 <= selected - reach as usize && drawn.1 == selected);
+        // Within reach (an arrow press), nothing changes.
+        assert_eq!(within_reach(48.3, -2.0, 49.0, reach as f32), (48.3, -2.0));
+        assert_eq!(within_reach(52.0, 1.5, 49.0, 2.0), (51.0, 1.0), "from either side");
+
+        let (arc, _) = arc_geometry(2560.0, 1440.0, 1.6, false);
+        let reach = arc.reach();
+        let (offset, _) = within_reach(0.0, 0.0, selected as f32, reach as f32);
+        let (lo, hi) = slot_window(nearest_slot(offset, n), n, reach);
+        let on_screen = (lo..=hi).filter(|&slot| {
+            let card = arc.card(slot as f32 - offset);
+            card.centre.0 + card.size.0 / 2.0 > 0.0 && card.centre.0 - card.size.0 / 2.0 < 2560.0
+        });
+        assert!(on_screen.count() > 1, "Arc cards are on screen during the glide");
+    }
+
+    /// The Arc preview keeps a usable height on a short output at the
+    /// largest size (1024 × 600 at 1.6 left it a pixel tall) by making the
+    /// cards smaller; a tall output keeps the asked size and preview.
+    #[test]
+    fn the_arc_preview_keeps_its_room_on_a_short_output() {
+        let (arc, (x, y, w, h)) = arc_geometry(1024.0, 600.0, 1.6, false);
+        assert!(h >= ARC_PREVIEW_MIN_H - 1e-3 && w > h, "{w} × {h}");
+        assert!(y >= CONTROLS_EDGE + CONTROLS_H && y + h <= arc.top() - ARC_PREVIEW_GAP + 1e-3 && x >= 0.0, "between the controls and the cards");
+        let (full, _) = arc_geometry(1024.0, 600.0, 1.0, false);
+        assert!(arc.focused_size().0 <= full.focused_size().0 * 1.6, "the cards shrank");
+        let (tall, (_, _, _, th)) = arc_geometry(2560.0, 1440.0, 1.6, false);
+        assert_eq!(tall.focused_size(), fan::ArcLayout::new(2560.0, 1440.0, 1.6, false).focused_size(), "room enough: unchanged");
+        assert!(th > ARC_PREVIEW_MIN_H);
+    }
+
+    /// Rays and Arc pick only what was pressed and released on, never once
+    /// the picker is closing (a press outside the rays starts the closing,
+    /// and its release over a ray must not apply it); the Arc preview
+    /// applies the wallpaper it shows most, not the selection the spring
+    /// is still heading for.
+    #[test]
+    fn clicks_pick_what_they_were_pressed_and_released_on() {
+        assert_eq!(clicked_slot(Some(3), Some(3), false), Some(3));
+        assert_eq!(clicked_slot(None, Some(3), false), None, "pressed outside every ray");
+        assert_eq!(clicked_slot(Some(2), Some(3), false), None, "released on another");
+        assert_eq!(clicked_slot(Some(3), None, false), None);
+        assert_eq!(clicked_slot(Some(3), Some(3), true), None, "closing");
+        // Right was pressed (selection 1) and the spring is at 0.3: the
+        // preview still shows 0 most.
+        assert_eq!(nearest_slot(0.3, 5), 0);
+        assert_eq!(nearest_slot(0.7, 5), 1);
+        assert_eq!(nearest_slot(-0.2, 5), 0, "an overshoot before the first");
+        assert_eq!(nearest_slot(9.0, 5), 4);
+    }
+
+    /// A picker image found in the cache and then pruned by another job
+    /// before its result arrives is not published (it would name a deleted
+    /// file for good): it can be asked for again, and the next run makes it
+    /// anew. Remembered picker paths are forgotten when the prune count
+    /// moves; other thumbnails stay.
+    #[test]
+    fn a_pruned_picker_image_is_not_published() {
+        let root = std::env::temp_dir().join(format!("mandara-picker-prune-test-{}", std::process::id()));
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("wall.png");
+        image::RgbImage::from_fn(640, 400, |x, _| image::Rgb([(x % 256) as u8, 90, 160])).save(&src).unwrap();
+        let job: Job = (src.clone(), 160, 208 | PICKER_JOB);
+        let plain: Job = (src.clone(), 0, 0);
+        let (made, _) = picker_image_counted(&src, 160, 208, &cache).unwrap();
+        let mut t = Thumbnails { picker_prunes: PICKER_PRUNES.load(std::sync::atomic::Ordering::SeqCst), ..Thumbnails::default() };
+        t.enqueue([plain.clone()], false);
+        assert!(t.finish(plain.clone(), Ok((PathBuf::from("/cache/thumb.jpg"), None)), t.picker_prunes).is_none(), "a plain thumbnail is not a picker image");
+        // A worker finds the image (a cache hit)...
+        t.enqueue([job.clone()], true);
+        let (hit, seen) = picker_image_counted(&src, 160, 208, &cache).unwrap();
+        assert_eq!(hit, made);
+        // ...another prunes it before the hit is published.
+        std::fs::remove_file(&hit).unwrap();
+        let prunes = PICKER_PRUNES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        assert_eq!(t.finish(job.clone(), Ok((hit.clone(), Some(seen))), prunes), None, "stale: not published");
+        assert!(t.get_job(&job).is_none() && !t.failed_job(&job));
+        assert!(t.get_job(&plain).is_some(), "other thumbnails stay");
+        // It can be asked for again, and is made anew.
+        t.enqueue([job.clone()], true);
+        assert!(t.requested.contains(&job), "asked for again");
+        let (again, seen) = picker_image_counted(&src, 160, 208, &cache).unwrap();
+        assert!(again.exists() && seen == prunes);
+        assert_eq!(t.finish(job.clone(), Ok((again.clone(), Some(seen))), prunes), Some(again.as_path()), "published");
+        assert_eq!(t.get_job(&job), Some(&again));
+        // A later prune forgets it with the next result.
+        assert_eq!(t.finish(plain.clone(), Ok((PathBuf::from("/cache/thumb.jpg"), None)), prunes + 1), None);
+        assert!(t.get_job(&job).is_none() && t.get_job(&plain).is_some());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// Picker images are made once per size from the thumbnail (or the

@@ -178,6 +178,8 @@ const ARC_RADIUS: f32 = 1.5;
 pub(super) const ARC_BOTTOM: f32 = 64.0;
 /// Most cards drawn on either side of the focused one.
 const ARC_MAX_REACH: isize = 14;
+/// The smallest picker size [`ArcLayout::fit_size`] shrinks the cards to.
+const ARC_MIN_SIZE: f32 = 0.5;
 
 /// One card on the arc: its centre, size, turn (radians, clockwise) and
 /// how focused it is (1 at the focus, 0 a slot or more away).
@@ -187,6 +189,18 @@ pub(super) struct Card {
     pub size: (f32, f32),
     pub angle: f32,
     pub focus: f32,
+}
+
+impl Card {
+    /// Whether `p` is on the card as it is painted: turned by its angle
+    /// around its centre.
+    pub fn contains(&self, p: (f32, f32)) -> bool {
+        let (dx, dy) = (p.0 - self.centre.0, p.1 - self.centre.1);
+        let (s, c) = self.angle.sin_cos();
+        // Back into the card's own frame: the clockwise turn undone.
+        let (x, y) = (c * dx + s * dy, c * dy - s * dx);
+        x.abs() <= self.size.0 / 2.0 && y.abs() <= self.size.1 / 2.0
+    }
 }
 
 /// The Arc layout: portrait cards along a shallow arc at the bottom, each
@@ -206,6 +220,16 @@ pub(super) struct ArcLayout {
 }
 
 impl ArcLayout {
+    /// The picker size the cards use on an output `h` tall when `size` is
+    /// asked for: smaller when the raised focused card would leave less
+    /// than `room` above it (a short output at a large size), never below
+    /// [`ARC_MIN_SIZE`] (or `size`, when that is smaller).
+    pub fn fit_size(h: f32, size: f32, room: f32) -> f32 {
+        // The focused card's top is `h − ARC_BOTTOM − size × per_size`.
+        let per_size = ARC_CARD_W * ARC_FOCUS * ARC_ASPECT + ARC_LIFT;
+        size.min(((h - ARC_BOTTOM - room) / per_size).max(ARC_MIN_SIZE))
+    }
+
     pub fn new(w: f32, h: f32, size: f32, rtl: bool) -> Self {
         let small = ARC_CARD_W * size;
         let big = small * ARC_FOCUS;
@@ -240,6 +264,25 @@ impl ArcLayout {
     /// The focused card's size (its pictures are made for it).
     pub fn focused_size(&self) -> (f32, f32) {
         (self.big, self.big * ARC_ASPECT)
+    }
+
+    /// The slot (out of `lo..=hi`) whose card, painted turned and `rise`
+    /// lower with the focus at `offset`, holds `p`. Cards nearer the focus
+    /// are painted over farther ones, so they are tried first.
+    pub fn card_at(&self, p: (f32, f32), offset: f32, rise: f32, lo: usize, hi: usize) -> Option<usize> {
+        let p = (p.0, p.1 - rise);
+        let mut front: Option<(f32, usize)> = None;
+        for slot in lo..=hi {
+            let rel = slot as f32 - offset;
+            // Of two cards as near, the later one is painted over the other.
+            if front.is_some_and(|(d, _)| rel.abs() > d) {
+                continue;
+            }
+            if self.card(rel).contains(p) {
+                front = Some((rel.abs(), slot));
+            }
+        }
+        front.map(|(_, slot)| slot)
     }
 }
 
@@ -438,6 +481,57 @@ mod tests {
         let rtl = ArcLayout::new(W, H, 1.0, true);
         assert!(close(rtl.card(2.0).centre.0, W - arc.card(2.0).centre.0), "the next ones are on the left");
         assert_eq!(rtl.reach(), reach);
+    }
+
+    /// A turned card is hit where it is painted: a point on a corner the
+    /// turn moved outside the upright box picks it, a point the turn left
+    /// does not, and where two cards overlap the one painted over (nearer
+    /// the focus) wins.
+    #[test]
+    fn turned_cards_are_hit_where_they_are_painted() {
+        let arc = ArcLayout::new(W, H, 1.0, false);
+        let card = arc.card(4.0);
+        assert!(card.angle > 0.05, "turned: {}", card.angle);
+        let (s, c) = card.angle.sin_cos();
+        // A point just inside the card's top-right corner, in its own frame.
+        let (lx, ly) = (card.size.0 / 2.0 - 2.0, -card.size.1 / 2.0 + 2.0);
+        let corner = (card.centre.0 + c * lx - s * ly, card.centre.1 + s * lx + c * ly);
+        let upright = |p: (f32, f32)| (p.0 - card.centre.0).abs() <= card.size.0 / 2.0 && (p.1 - card.centre.1).abs() <= card.size.1 / 2.0;
+        assert!(card.contains(corner) && !upright(corner), "the turned corner is outside the upright box");
+        assert_eq!(arc.card_at(corner, 0.0, 0.0, 0, 8), Some(4));
+        // The upright box's top-left corner: the turn left it.
+        let left = (card.centre.0 - card.size.0 / 2.0 + 1.0, card.centre.1 - card.size.1 / 2.0 + 1.0);
+        assert!(upright(left) && !card.contains(left));
+        assert_ne!(arc.card_at(left, 0.0, 0.0, 4, 4), Some(4));
+        // Rising with the picker moves the hit area with the cards.
+        assert_eq!(arc.card_at((corner.0, corner.1 + 30.0), 0.0, 30.0, 0, 8), Some(4));
+        assert_eq!(arc.card_at((W / 2.0, 10.0), 0.0, 0.0, 0, 8), None, "above the cards");
+        // Cards packed so they overlap: where they do, the one nearer the
+        // focus is painted over the other and takes the click; halfway
+        // between two, the later one is painted last.
+        let packed = ArcLayout { gap: -80.0, ..arc };
+        let (focus, next) = (packed.card(0.0), packed.card(1.0));
+        let both = ((focus.centre.0 + focus.size.0 / 2.0 + next.centre.0 - next.size.0 / 2.0) / 2.0, next.centre.1);
+        assert!(focus.contains(both) && next.contains(both), "they overlap there");
+        assert_eq!(packed.card_at(both, 0.0, 0.0, 0, 8), Some(0), "the focused card is on top");
+        assert_eq!(packed.card_at(both, 1.0, 0.0, 0, 8), Some(1), "now the other one is focused");
+        let (a, b) = (packed.card(-0.5), packed.card(0.5));
+        let mid = ((a.centre.0 + a.size.0 / 2.0 + b.centre.0 - b.size.0 / 2.0) / 2.0, a.centre.1);
+        assert!(a.contains(mid) && b.contains(mid));
+        assert_eq!(packed.card_at(mid, 0.5, 0.0, 0, 8), Some(1), "as near: the later one is on top");
+    }
+
+    /// On a short output at a large size the cards shrink so the room above
+    /// them stays; where there is room the asked size is kept.
+    #[test]
+    fn arc_cards_shrink_to_leave_room_above_them() {
+        let room = 268.0;
+        assert!(close(ArcLayout::fit_size(1440.0, 1.6, room), 1.6), "a tall output keeps the size");
+        let short = ArcLayout::fit_size(600.0, 1.6, room);
+        assert!(short < 1.6, "{short}");
+        assert!(ArcLayout::new(1024.0, 600.0, short, false).top() >= room - 1e-3, "the room is left");
+        assert!(close(ArcLayout::fit_size(600.0, 0.6, room), 0.6), "a small size already fits");
+        assert!(close(ArcLayout::fit_size(200.0, 1.6, room), ARC_MIN_SIZE), "never below the least size");
     }
 
     #[test]

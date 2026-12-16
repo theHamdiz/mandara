@@ -212,6 +212,12 @@ size and angle, re-made every frame the fan turns. The GPU does it instead
   card was culled when only its upright box left the mask, and a quad
   painted later over a corner that only the turn reached was drawn under
   it. Hit testing and layout still use the untransformed bounds.
+* Monochrome and subpixel sprites (glyphs and icons, which the scope turns
+  too, as does an SVG's own transformation) are culled and ordered the same
+  way, by the hull of their transformed corners with no margin (the
+  renderer draws them exactly to their edges). Under the unit matrix it is
+  exactly their bounds, so upright text and icons are unchanged. Before, a
+  turned label or icon was culled when only its upright box left the mask.
 
 Tests: `scene::tests::clip_planes_and_sprite_turns` (a cut's side and
 distance, the default keeping everything, a quarter turn at 2× landing on
@@ -219,7 +225,11 @@ the right device pixel) and
 `scene::tests::turned_sprites_are_ordered_and_culled_by_their_turned_footprint`
 (the hull of a quarter-turned bar; a later quad over its turned end is
 ordered over it while the upright bar shares its order; a bar outside the
-mask upright but turned into it is kept); the drawing itself is tested
+mask upright but turned into it is kept) and
+`scene::tests::turned_glyphs_and_icons_are_culled_and_ordered_by_their_turned_footprint`
+(the same for monochrome and subpixel sprites: a bar outside the mask
+upright but turned into it is kept, a later quad over its turned end is
+ordered over it, upright ones keep their bounds and order); the drawing itself is tested
 headless in `gpui_wgpu` (patch 22). The scene test module's `TransitionSprite` fixture
 now fills `ContentMask::corner_radii` too, so the module compiles again.
 
@@ -254,7 +264,7 @@ replay.
 checks actual painted scene quads at 1×, 1.25×, 1.5× and 2×: precise bounds,
 unchanged legacy snapping, rounded clipping, opacity, radii and border widths.
 
-The library suite passes 413 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
+The library suite passes 420 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
 `assets/`, so run them from a copy laid out like Zed's tree (the vendored
 renderer's `[patch]` points at `../gpui`, so copy both):
 

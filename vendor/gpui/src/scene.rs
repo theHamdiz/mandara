@@ -105,10 +105,12 @@ impl Scene {
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let mut primitive = primitive.into();
-        // Mandara patch 16: a turned image is culled and ordered by where it
-        // is drawn, not by its upright bounds.
+        // Mandara patch 16: a turned image, glyph or icon is culled and
+        // ordered by where it is drawn, not by its upright bounds.
         let bounds = match &primitive {
             Primitive::PolychromeSprite(sprite) => sprite.drawn_bounds(),
+            Primitive::MonochromeSprite(sprite) => turned_hull(sprite.bounds, &sprite.transformation, 0.0),
+            Primitive::SubpixelSprite(sprite) => turned_hull(sprite.bounds, &sprite.transformation, 0.0),
             other => *other.bounds(),
         };
         let clipped_bounds = bounds.intersect(&primitive.content_mask().bounds);
@@ -825,25 +827,32 @@ impl PolychromeSprite {
     /// its bounds when upright, else the axis-aligned hull of its turned
     /// corners, widened by [`TURNED_SPRITE_MARGIN`].
     pub fn drawn_bounds(&self) -> Bounds<ScaledPixels> {
-        if self.transformation == TransformationMatrix::unit() {
-            return self.bounds;
+        turned_hull(self.bounds, &self.transformation, TURNED_SPRITE_MARGIN)
+    }
+}
+
+/// Mandara patch 16: the device-pixel box a sprite with `bounds` covers once
+/// `transformation` places it: `bounds` exactly under the unit matrix, else
+/// the axis-aligned hull of the transformed corners widened by `pad` (the
+/// margin the renderer draws past a turned sprite's edges, if any).
+fn turned_hull(bounds: Bounds<ScaledPixels>, transformation: &TransformationMatrix, pad: f32) -> Bounds<ScaledPixels> {
+    if *transformation == TransformationMatrix::unit() {
+        return bounds;
+    }
+    let m = transformation;
+    let (o, s) = (bounds.origin, bounds.size);
+    let corners = [(o.x.0, o.y.0), (o.x.0 + s.width.0, o.y.0), (o.x.0, o.y.0 + s.height.0), (o.x.0 + s.width.0, o.y.0 + s.height.0)];
+    let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+    for (x, y) in corners {
+        for i in 0..2 {
+            let v = m.rotation_scale[i][0] * x + m.rotation_scale[i][1] * y + m.translation[i];
+            lo[i] = lo[i].min(v);
+            hi[i] = hi[i].max(v);
         }
-        let m = &self.transformation;
-        let (o, s) = (self.bounds.origin, self.bounds.size);
-        let corners = [(o.x.0, o.y.0), (o.x.0 + s.width.0, o.y.0), (o.x.0, o.y.0 + s.height.0), (o.x.0 + s.width.0, o.y.0 + s.height.0)];
-        let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
-        for (x, y) in corners {
-            for i in 0..2 {
-                let v = m.rotation_scale[i][0] * x + m.rotation_scale[i][1] * y + m.translation[i];
-                lo[i] = lo[i].min(v);
-                hi[i] = hi[i].max(v);
-            }
-        }
-        let pad = TURNED_SPRITE_MARGIN;
-        Bounds {
-            origin: Point { x: ScaledPixels(lo[0] - pad), y: ScaledPixels(lo[1] - pad) },
-            size: Size { width: ScaledPixels(hi[0] - lo[0] + 2.0 * pad), height: ScaledPixels(hi[1] - lo[1] + 2.0 * pad) },
-        }
+    }
+    Bounds {
+        origin: Point { x: ScaledPixels(lo[0] - pad), y: ScaledPixels(lo[1] - pad) },
+        size: Size { width: ScaledPixels(hi[0] - lo[0] + 2.0 * pad), height: ScaledPixels(hi[1] - lo[1] + 2.0 * pad) },
     }
 }
 
@@ -1273,6 +1282,66 @@ mod tests {
         assert!(scene.polychrome_sprites.is_empty(), "upright and outside: culled");
         scene.insert_primitive(sprite(rect(12.0, 0.0, 40.0, 8.0), low_mask, turn(32.0, 4.0)));
         assert_eq!(scene.polychrome_sprites.len(), 1, "turned into the mask: kept");
+    }
+
+    /// Mandara patch 16: glyphs and icons turned by a sprite geometry (or an
+    /// SVG's own transformation) are culled and ordered by their turned
+    /// footprint too, with no drawing margin; upright ones keep their
+    /// bounds exactly.
+    #[test]
+    fn turned_glyphs_and_icons_are_culled_and_ordered_by_their_turned_footprint() {
+        let rect = |x: f32, y: f32, w: f32, h: f32| Bounds { origin: Point { x: ScaledPixels(x), y: ScaledPixels(y) }, size: Size { width: ScaledPixels(w), height: ScaledPixels(h) } };
+        let tile = transition_sprite().from;
+        let turn = |cx: f32, cy: f32| {
+            TransformationMatrix::unit()
+                .translate(Point { x: ScaledPixels(cx), y: ScaledPixels(cy) })
+                .rotate(Radians(std::f32::consts::FRAC_PI_2))
+                .translate(Point { x: ScaledPixels(-cx), y: ScaledPixels(-cy) })
+        };
+        let mono = |bounds, mask, transformation| MonochromeSprite { order: 0, pad: 0, tile, bounds, content_mask: ContentMask::rect(mask), color: Hsla::default(), transformation };
+        let subpixel = |bounds, mask, transformation| SubpixelSprite { order: 0, pad: 0, tile, bounds, content_mask: ContentMask::rect(mask), color: Hsla::default(), transformation };
+        let quad = |bounds| Quad {
+            order: 0,
+            border_style: BorderStyle::default(),
+            bounds,
+            content_mask: ContentMask::rect(rect(0.0, 0.0, 64.0, 64.0)),
+            background: crate::red().into(),
+            border_color: Hsla::default(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+        };
+        let screen = rect(0.0, 0.0, 64.0, 64.0);
+        let bar = rect(12.0, 0.0, 40.0, 8.0);
+
+        // Upright, the bar (y 0–8) is outside a mask from y 10; turned a
+        // quarter around (32, 4) it reaches down to y 24: kept, both kinds.
+        let low_mask = rect(0.0, 10.0, 64.0, 54.0);
+        let hull = turned_hull(bar, &turn(32.0, 4.0), 0.0);
+        assert!((hull.origin.x.0 - 28.0).abs() < 1e-4 && (hull.origin.y.0 + 16.0).abs() < 1e-4, "{hull:?}");
+        assert!((hull.size.width.0 - 8.0).abs() < 1e-4 && (hull.size.height.0 - 40.0).abs() < 1e-4, "no margin: {hull:?}");
+        let mut scene = Scene::default();
+        scene.insert_primitive(mono(bar, low_mask, TransformationMatrix::unit()));
+        scene.insert_primitive(subpixel(bar, low_mask, TransformationMatrix::unit()));
+        assert!(scene.monochrome_sprites.is_empty() && scene.subpixel_sprites.is_empty(), "upright and outside: culled");
+        scene.insert_primitive(mono(bar, low_mask, turn(32.0, 4.0)));
+        scene.insert_primitive(subpixel(bar, low_mask, turn(32.0, 4.0)));
+        assert_eq!((scene.monochrome_sprites.len(), scene.subpixel_sprites.len()), (1, 1), "turned into the mask: kept");
+
+        // A quad painted later over the turned bar's lower end (y 14–18),
+        // which the upright bar does not reach, goes over it.
+        let mut scene = Scene::default();
+        scene.insert_primitive(mono(bar, screen, turn(32.0, 4.0)));
+        scene.insert_primitive(quad(rect(30.0, 14.0, 4.0, 4.0)));
+        scene.finish();
+        assert!(scene.quads[0].order > scene.monochrome_sprites[0].order, "the later quad goes over the turned icon");
+
+        // Upright, the same quad does not overlap the bar: no new layer.
+        let mut scene = Scene::default();
+        scene.insert_primitive(mono(bar, screen, TransformationMatrix::unit()));
+        scene.insert_primitive(quad(rect(30.0, 14.0, 4.0, 4.0)));
+        scene.finish();
+        assert_eq!(scene.quads[0].order, scene.monochrome_sprites[0].order, "unchanged for upright icons");
+        assert_eq!(turned_hull(bar, &TransformationMatrix::unit(), 0.0), bar, "upright sprites keep their bounds exactly");
     }
 
     fn transition_sprite() -> TransitionSprite {

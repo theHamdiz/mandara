@@ -28,6 +28,19 @@ pub fn evict_path(path: &Path, window: &mut Window, cx: &mut App) {
     cx.remove_asset::<ImgResourceLoader>(&resource);
 }
 
+/// Forgets `path`'s load if it failed (its file was missing or unreadable
+/// then), so the next `img(path)` reads the file again. A loaded, pending
+/// or never-started load is left alone: no decode starts, nothing shown is
+/// dropped. Returns whether a failed load was forgotten.
+pub fn forget_failed(path: &Path, cx: &mut App) -> bool {
+    let resource = resource(path);
+    let failed = matches!(cx.loaded_asset::<ImgResourceLoader>(&resource), Some(Err(_)));
+    if failed {
+        cx.remove_asset::<ImgResourceLoader>(&resource);
+    }
+    failed
+}
+
 /// Like [`evict_path`] for code without a window: the decoded copy and its
 /// texture in every window that is not being updated right now (call it
 /// from `cx.defer` inside a window update to reach that window too). Never

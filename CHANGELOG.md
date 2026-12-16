@@ -18,8 +18,11 @@ and MangoWM's overview settings in Studio now change the overview you open.
   move. Arc lines them up as tilted cards along a gentle curve at the
   bottom, under a large preview, over the focused wallpaper softly blurred.
   Both work with the keyboard, the scroll wheel and the mouse, filter as
-  you type, and keep Wallhaven, Match colors and Generate. Pick one in
-  Studio → Wallpaper → Picker → Layout. (#325)
+  you type, and keep Wallhaven, Match colors and Generate. A click picks
+  the wedge or tilted card exactly where it is drawn, End and Home glide
+  over the last few wallpapers instead of spinning past blank ones, and on
+  a small screen at the largest size Arc's cards shrink so its preview
+  keeps its room. Pick one in Studio → Wallpaper → Picker → Layout. (#325)
 
 ### Improved
 
