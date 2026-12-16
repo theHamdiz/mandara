@@ -270,6 +270,7 @@ mod tests {
         "language",
         "launcher",
         "main-menu",
+        "maintenance",
         "media",
         "network",
         "notifications",

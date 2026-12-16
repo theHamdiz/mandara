@@ -11664,3 +11664,9 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "实时显示外壳的 CPU、内存和显存，并列出 Studio 自身的占用"
 "Graphs frame times and memory from the shell while this page is open" = "在此页面打开时绘制外壳的帧时间和内存图表"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "关闭时进行任何采样，或阻止你重启或退出外壳"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "带修复的健康检查、下载、缓存与备份"
+"Checks your installation when you open this page, and repairs what it can safely" = "打开此页面时检查你的安装，并安全地修复能修复的问题"
+"Downloads optional models and data, and clears caches you no longer need" = "下载可选的模型和数据，并清理不再需要的缓存"
+"Run a check while it's off, or keep you from backing up or resetting" = "关闭时运行检查，或阻止你备份或重置"

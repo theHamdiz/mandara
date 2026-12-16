@@ -11670,3 +11670,9 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "シェルの CPU、メモリ、ビデオメモリをライブ表示し、Studio 自身の使用量も並べます"
 "Graphs frame times and memory from the shell while this page is open" = "このページを開いている間、シェルのフレーム時間とメモリをグラフにします"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "オフの間に何かを計測したり、シェルの再起動や終了を妨げたりすること"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "修復付きのヘルスチェック、ダウンロード、キャッシュ、バックアップ"
+"Checks your installation when you open this page, and repairs what it can safely" = "このページを開くとインストールを点検し、安全に直せるものを修復します"
+"Downloads optional models and data, and clears caches you no longer need" = "任意のモデルとデータをダウンロードし、不要になったキャッシュを消去します"
+"Run a check while it's off, or keep you from backing up or resetting" = "オフの間に点検を行ったり、バックアップやリセットを妨げたりすること"

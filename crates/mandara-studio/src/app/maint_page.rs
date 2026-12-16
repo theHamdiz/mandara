@@ -1,5 +1,10 @@
 //! Studio → Maintenance page: health checks with repairs, downloads,
 //! storage, backups and factory reset (logic in [`crate::maintenance`]).
+//!
+//! The page belongs to the Maintenance plugin
+//! (`mandara_ui::plugins::maintenance`). While it is off no check or
+//! storage scan runs, their results are released, and the page offers the
+//! plugin with "Back up now" and "Factory reset" still below it.
 
 use mandara_ui::bidi::Bidi as _;
 use std::collections::HashMap;
@@ -97,7 +102,7 @@ fn human(bytes: u64) -> String {
 impl StudioView {
     /// Re-runs every check (and refreshes storage + backups).
     pub(super) fn maint_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.maint.checking {
+        if self.maint.checking || !maintenance_on(cx) {
             return;
         }
         self.maint.checking = true;
@@ -229,14 +234,25 @@ impl StudioView {
     }
 
     /// Refresh diagnostics after relevant settings change and show actions per check.
-    pub(super) fn maintenance(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let icons = mandara_ui::state::config(cx).read(cx).get().appearance.icon_theme.clone();
-        if self.maint.icons.as_ref() != Some(&icons) {
+    pub(super) fn maintenance(&mut self, p: &MandaraPalette, window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
+        let on = maintenance_on(cx);
+        if on {
+            let icons = mandara_ui::state::config(cx).read(cx).get().appearance.icon_theme.clone();
+            if self.maint.icons.as_ref() != Some(&icons) {
+                self.maint.invalidate();
+                self.maint.icons = Some(icons);
+            }
+            if self.maint.results.is_empty() && !self.maint.checking {
+                self.maint_refresh(cx);
+            }
+        } else if !self.maint.results.is_empty() || self.maint.cache_bytes.is_some() || !self.maint.backups.is_empty() {
+            // Off: let go of the last checks; a check still running
+            // finishes into a stale generation and is dropped.
             self.maint.invalidate();
-            self.maint.icons = Some(icons);
-        }
-        if self.maint.results.is_empty() && !self.maint.checking {
-            self.maint_refresh(cx);
+            self.maint.results = HashMap::new();
+            self.maint.cache_bytes = None;
+            self.maint.backups = Vec::new();
+            self.maint.icons = None;
         }
         let stack = self.stack_rows;
         let mono = mandara_ui::fonts::fonts(cx).mono.clone();
@@ -281,6 +297,32 @@ impl StudioView {
             grouped::status(label, color, p)
         };
         let presence = |installed: bool| if installed { grouped::status(t("Installed"), p.success_emerald, p) } else { grouped::status(t("Not installed"), p.on_surface.with_alpha(ALPHA_30), p) };
+
+        // Backing up and factory reset never wait for the plugin.
+        let backup_row = |armed: bool, cx: &mut Context<Self>| -> AnyElement {
+            grouped::row(Some("download"), t("Backups & factory reset"))
+                .caption(t("Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default."))
+                .wrap()
+                .trailing(button("maint-backup".into(), t("Back up now").into(), Some(&"backup".to_string()), ButtonKind::Tonal).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.maint_job("backup".into(), cx, |_| m::backup_now("manual").map(|p| (tf("Backed up to {folder}", &[("folder", &p.display())]), Vec::new())));
+                })))
+                .trailing(button("maint-reset".into(), if armed { t("Click again to reset").into() } else { t("Factory reset").into() }, Some(&"reset".to_string()), if armed { ButtonKind::DangerArmed } else { ButtonKind::Danger }).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if this.maint.reset_armed.is_some_and(|t| t.elapsed() < RESET_ARM_WINDOW) {
+                        this.maint.reset_armed = None;
+                        this.maint_job("reset".into(), cx, |_| m::factory_reset().map(|(b, f)| (tf("Defaults restored — your old setup is in {folder}", &[("folder", &b.display())]), f)));
+                    } else {
+                        this.maint.reset_armed = Some(Instant::now());
+                        cx.notify();
+                    }
+                })))
+                .render(stack, mono.clone(), p)
+        };
+        let armed = self.maint.reset_armed.is_some_and(|t| t.elapsed() < RESET_ARM_WINDOW);
+        if !on {
+            let gate = self.plugin_gate(mandara_ui::plugins::maintenance::ID, &MAINTENANCE_GATE, p, window, cx);
+            let backups = grouped::section(grouped::header(t("Storage & backups"), None, Vec::new(), p), grouped::group(vec![backup_row(armed, cx)], true, p));
+            return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(gate).child(backups).into_any_element();
+        }
 
         // ── Overview ──────────────────────────────────────────────────────
         let missing_models = models::MODELS.iter().filter(|m| !m.on_demand && !m.installed()).count();
@@ -390,7 +432,6 @@ impl StudioView {
         let downloads = grouped::section(grouped::header(t("Downloads"), Some(t("Models for copying text from screenshots and for the wallpaper depth effect's model mode. From Hugging Face, all Apache-2.0; the depth model downloads only when you pick that mode.").into()), Vec::new(), p), grouped::group(downloads, true, p));
 
         // ── Storage, backups & reset ──────────────────────────────────────
-        let armed = self.maint.reset_armed.is_some_and(|t| t.elapsed() < RESET_ARM_WINDOW);
         let mut storage = vec![
             grouped::row(Some("disk"), t("Caches"))
                 .caption(t("Thumbnails and Wallhaven previews; they rebuild on demand."))
@@ -399,22 +440,7 @@ impl StudioView {
                     this.maint_job("caches".into(), cx, |_| m::clear_caches().map(|freed| (tf("Freed {size}", &[("size", &human(freed))]), Vec::new())));
                 })))
                 .render(stack, mono.clone(), p),
-            grouped::row(Some("download"), t("Backups & factory reset"))
-                .caption(t("Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default."))
-                .wrap()
-                .trailing(button("maint-backup".into(), t("Back up now").into(), Some(&"backup".to_string()), ButtonKind::Tonal).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.maint_job("backup".into(), cx, |_| m::backup_now("manual").map(|p| (tf("Backed up to {folder}", &[("folder", &p.display())]), Vec::new())));
-                })))
-                .trailing(button("maint-reset".into(), if armed { t("Click again to reset").into() } else { t("Factory reset").into() }, Some(&"reset".to_string()), if armed { ButtonKind::DangerArmed } else { ButtonKind::Danger }).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    if this.maint.reset_armed.is_some_and(|t| t.elapsed() < RESET_ARM_WINDOW) {
-                        this.maint.reset_armed = None;
-                        this.maint_job("reset".into(), cx, |_| m::factory_reset().map(|(b, f)| (tf("Defaults restored — your old setup is in {folder}", &[("folder", &b.display())]), f)));
-                    } else {
-                        this.maint.reset_armed = Some(Instant::now());
-                        cx.notify();
-                    }
-                })))
-                .render(stack, mono.clone(), p),
+            backup_row(armed, cx),
         ];
         for (i, b) in self.maint.backups.iter().take(BACKUPS_SHOWN).enumerate() {
             let name = b.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -433,6 +459,20 @@ impl StudioView {
         div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(div().row().flex_col().gap(px(BENTO_GAP_PX)).child(hero).children(message)).child(checks).child(downloads).child(storage).into_any_element()
     }
 }
+
+/// Whether the Maintenance plugin is on (its registry's word).
+fn maintenance_on(cx: &App) -> bool {
+    let plugins = &mandara_ui::state::config(cx).read(cx).get().plugins;
+    cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::maintenance::on(plugins), |r| r.is_enabled(mandara_ui::plugins::maintenance::ID, plugins))
+}
+
+const MAINTENANCE_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        mandara_i18n::tk("Checks your installation when you open this page, and repairs what it can safely"),
+        mandara_i18n::tk("Downloads optional models and data, and clears caches you no longer need"),
+    ],
+    wont: &[mandara_i18n::tk("Run a check while it's off, or keep you from backing up or resetting")],
+};
 
 #[cfg(test)]
 mod tests {

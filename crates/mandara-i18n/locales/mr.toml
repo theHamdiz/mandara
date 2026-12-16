@@ -11328,3 +11328,9 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "शेलचा CPU, मेमरी आणि व्हिडिओ मेमरी थेट दाखवते, शेजारी Studio चा स्वतःचा वापर"
 "Graphs frame times and memory from the shell while this page is open" = "हे पेज उघडे असेपर्यंत शेलकडील फ्रेम वेळा आणि मेमरीचे आलेख दाखवते"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "बंद असताना काहीही मोजणे, किंवा शेल रीस्टार्ट करण्यापासून किंवा बंद करण्यापासून रोखणे"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "दुरुस्तीसह आरोग्य तपासण्या, डाउनलोड, कॅशे आणि बॅकअप"
+"Checks your installation when you open this page, and repairs what it can safely" = "हे पेज उघडल्यावर तुमची स्थापना तपासते, आणि सुरक्षितपणे जे शक्य ते दुरुस्त करते"
+"Downloads optional models and data, and clears caches you no longer need" = "पर्यायी मॉडेल आणि डेटा डाउनलोड करते, आणि नको असलेले कॅशे साफ करते"
+"Run a check while it's off, or keep you from backing up or resetting" = "बंद असताना तपासणी चालवणे, किंवा बॅकअप किंवा रीसेट करण्यापासून रोखणे"

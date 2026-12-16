@@ -11427,3 +11427,9 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "셸의 CPU, 메모리, 비디오 메모리를 실시간으로 보여 주고 Studio 사용량도 함께 표시합니다"
 "Graphs frame times and memory from the shell while this page is open" = "이 페이지가 열려 있는 동안 셸의 프레임 시간과 메모리를 그래프로 보여 줍니다"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "꺼져 있는 동안 무언가를 측정하거나, 셸 재시작이나 종료를 막는 일"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "복구가 포함된 상태 점검, 다운로드, 캐시, 백업"
+"Checks your installation when you open this page, and repairs what it can safely" = "이 페이지를 열면 설치 상태를 점검하고 안전하게 고칠 수 있는 것을 복구합니다"
+"Downloads optional models and data, and clears caches you no longer need" = "선택 모델과 데이터를 내려받고, 더 이상 필요 없는 캐시를 비웁니다"
+"Run a check while it's off, or keep you from backing up or resetting" = "꺼져 있는 동안 점검을 실행하거나, 백업이나 초기화를 막는 일"

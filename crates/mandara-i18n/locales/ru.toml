@@ -11668,3 +11668,9 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Показывает ЦП, память и видеопамять оболочки в реальном времени, рядом — потребление Studio"
 "Graphs frame times and memory from the shell while this page is open" = "Строит графики времени кадров и памяти оболочки, пока открыта эта страница"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "Что-либо измерять, пока он выключен, или мешать перезапуску или выходу из оболочки"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "Проверки с исправлением, загрузки, кэши и резервные копии"
+"Checks your installation when you open this page, and repairs what it can safely" = "Проверяет установку при открытии этой страницы и безопасно исправляет то, что может"
+"Downloads optional models and data, and clears caches you no longer need" = "Загружает необязательные модели и данные и очищает ненужные кэши"
+"Run a check while it's off, or keep you from backing up or resetting" = "Запускать проверки, пока он выключен, или мешать резервному копированию и сбросу"

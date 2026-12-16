@@ -11667,3 +11667,9 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Zeigt CPU, Speicher und Videospeicher der Shell live, daneben die Nutzung von Studio"
 "Graphs frame times and memory from the shell while this page is open" = "Zeichnet Frame-Zeiten und Speicher der Shell, solange diese Seite offen ist"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "Etwas messen, solange es aus ist, oder Sie daran hindern, die Shell neu zu starten oder zu beenden"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "Systemprüfungen mit Reparaturen, Downloads, Caches und Sicherungen"
+"Checks your installation when you open this page, and repairs what it can safely" = "Prüft Ihre Installation beim Öffnen dieser Seite und repariert, was sicher geht"
+"Downloads optional models and data, and clears caches you no longer need" = "Lädt optionale Modelle und Daten herunter und leert Caches, die Sie nicht mehr brauchen"
+"Run a check while it's off, or keep you from backing up or resetting" = "Eine Prüfung ausführen, solange es aus ist, oder Sie am Sichern oder Zurücksetzen hindern"

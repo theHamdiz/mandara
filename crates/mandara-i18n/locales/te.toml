@@ -11328,3 +11328,9 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "షెల్ CPU, మెమరీ, వీడియో మెమరీని లైవ్‌గా చూపిస్తుంది, పక్కనే Studio స్వంత వినియోగం"
 "Graphs frame times and memory from the shell while this page is open" = "ఈ పేజీ తెరిచి ఉన్నంతసేపు షెల్ నుండి ఫ్రేమ్ సమయాలు, మెమరీని గ్రాఫ్ చేస్తుంది"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "ఆఫ్‌లో ఉన్నప్పుడు ఏదైనా కొలవడం, లేదా షెల్ పునఃప్రారంభం లేదా నిష్క్రమణను ఆపడం"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "మరమ్మతులతో ఆరోగ్య తనిఖీలు, డౌన్‌లోడ్‌లు, క్యాష్‌లు, బ్యాకప్‌లు"
+"Checks your installation when you open this page, and repairs what it can safely" = "ఈ పేజీ తెరిచినప్పుడు మీ ఇన్‌స్టాలేషన్‌ను తనిఖీ చేసి, సురక్షితంగా వీలైనదాన్ని సరిచేస్తుంది"
+"Downloads optional models and data, and clears caches you no longer need" = "ఐచ్ఛిక మోడల్‌లు, డేటాను డౌన్‌లోడ్ చేసి, ఇక అవసరం లేని క్యాష్‌లను తొలగిస్తుంది"
+"Run a check while it's off, or keep you from backing up or resetting" = "ఆఫ్‌లో ఉన్నప్పుడు తనిఖీ చేయడం, లేదా బ్యాకప్ లేదా రీసెట్ చేయకుండా ఆపడం"

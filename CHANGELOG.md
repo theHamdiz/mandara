@@ -99,6 +99,12 @@ can switch off in Studio → Plugins without losing a setting.
   nothing older than that last figure), then offers the plugin, while
   Restart and Quit stay right there and `diagnostics …` keeps answering
   for bug reports. Mandara now has 94 built-in plugins. (#330)
+- **Maintenance is a plugin.** Studio → Maintenance now belongs to the
+  Maintenance plugin, on by default. Switched off, opening the page no
+  longer checks your installation or measures caches, and the page offers
+  the plugin, with Back up now and Factory reset still right below it.
+  Downloaded models and your backups stay where they are. Mandara now has
+  95 built-in plugins. (#331)
 
 ### Improved
 

@@ -11429,3 +11429,9 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "শেলের CPU, মেমরি ও ভিডিও মেমরি লাইভ দেখায়, পাশে Studio-র নিজস্ব ব্যবহার"
 "Graphs frame times and memory from the shell while this page is open" = "এই পৃষ্ঠা খোলা থাকাকালীন শেল থেকে ফ্রেম টাইম ও মেমরির গ্রাফ দেখায়"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "বন্ধ থাকাকালীন কিছু নমুনা নেওয়া, বা শেল রিস্টার্ট বা বন্ধ করতে বাধা দেওয়া"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "মেরামতসহ স্বাস্থ্য পরীক্ষা, ডাউনলোড, ক্যাশ ও ব্যাকআপ"
+"Checks your installation when you open this page, and repairs what it can safely" = "এই পৃষ্ঠা খুললে আপনার ইনস্টলেশন পরীক্ষা করে, আর নিরাপদে যা পারে মেরামত করে"
+"Downloads optional models and data, and clears caches you no longer need" = "ঐচ্ছিক মডেল ও ডেটা ডাউনলোড করে, আর অপ্রয়োজনীয় ক্যাশ মুছে দেয়"
+"Run a check while it's off, or keep you from backing up or resetting" = "বন্ধ থাকাকালীন কোনো পরীক্ষা চালানো, বা ব্যাকআপ বা রিসেট করতে বাধা দেওয়া"
