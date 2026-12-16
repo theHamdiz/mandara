@@ -11461,3 +11461,10 @@
 "Undo the colours apps already have, or forget the templates you chose" = "Membatalkan warna yang sudah dimiliki aplikasi, atau melupakan templat pilihan Anda"
 "App templates was switched off" = "Templat aplikasi dimatikan"
 "It was switched back on, so it was not undone" = "Templat dinyalakan lagi, jadi tidak dibatalkan"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "Tanggal, waktu & lokasi"
+"The system clock's time zone and network time, plus clock and date formats" = "Zona waktu dan waktu jaringan jam sistem, serta format jam dan tanggal"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "Mengatur zona waktu dan waktu jaringan, serta memperingatkan saat jam dan lokasi Anda tidak cocok"
+"Lets you choose the clock and date formats for the bar and lock screen" = "Memungkinkan Anda memilih format jam dan tanggal untuk bilah dan layar kunci"
+"Change the time or formats you see when you switch it off" = "Mengubah waktu atau format yang Anda lihat saat Anda mematikannya"

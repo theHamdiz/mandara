@@ -11700,3 +11700,10 @@
 "Undo the colours apps already have, or forget the templates you chose" = "Die Farben zurücknehmen, die Apps schon haben, oder Ihre gewählten Vorlagen vergessen"
 "App templates was switched off" = "App-Vorlagen wurde ausgeschaltet"
 "It was switched back on, so it was not undone" = "Sie wurde wieder eingeschaltet und daher nicht rückgängig gemacht"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "Datum, Uhrzeit und Ort"
+"The system clock's time zone and network time, plus clock and date formats" = "Zeitzone und Netzwerkzeit der Systemuhr sowie Uhrzeit- und Datumsformate"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "Stellt Zeitzone und Netzwerkzeit ein und warnt, wenn Uhr und Ort nicht zusammenpassen"
+"Lets you choose the clock and date formats for the bar and lock screen" = "Sie wählen Uhrzeit- und Datumsformate für Leiste und Sperrbildschirm"
+"Change the time or formats you see when you switch it off" = "Beim Ausschalten die angezeigte Zeit oder die Formate ändern"

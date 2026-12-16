@@ -933,6 +933,10 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
     } else if path.starts_with("/integrations/") {
         // The app themes (Compositor borders matched above).
         Some(mandara_ui::plugins::app_templates::ID)
+    } else if path.starts_with("/datetime/") || path == "/bar/show_seconds" {
+        // The clock's formats (the 24-hour clock and week start stay with
+        // General; location, weather and calendar events with theirs).
+        Some(mandara_ui::plugins::date_time::ID)
     } else if path.starts_with("/motion/") && !MOTION_ACCESSIBILITY.contains(&path) {
         // The accessibility switches stay reachable while Motion is off.
         Some(mandara_ui::plugins::motion::ID)
@@ -4987,6 +4991,17 @@ mod tests {
             assert_eq!(super::required_plugin(path), Some(ID), "{path}");
         }
         assert_eq!(super::required_plugin("/integrations/compositor_borders"), Some(mandara_ui::plugins::compositor::ID));
+    }
+
+    #[test]
+    fn clock_formats_belong_to_date_time_but_shared_rows_stay() {
+        use mandara_ui::plugins::date_time::ID;
+        for path in ["/datetime/bar_time_format", "/datetime/leading_zero_12h", "/bar/show_seconds"] {
+            assert_eq!(super::required_plugin(path), Some(ID), "{path}");
+        }
+        for path in ["/general/clock_24h", "/general/week_start", "/location/name", "/weather/enabled", "/calendar/enabled"] {
+            assert_eq!(super::required_plugin(path), None, "{path}");
+        }
     }
 
     #[test]

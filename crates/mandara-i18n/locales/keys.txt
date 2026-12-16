@@ -1299,6 +1299,7 @@ Change profile photo
 Change resolution, scale and display arrangement in Plasma System Settings. Shell placement below still applies.
 Change the current recipe: key=value pairs (style, seed, palette, light or any parameter) or a whole TOML recipe
 Change the fonts in use when you switch it off
+Change the time or formats you see when you switch it off
 Change the wallpaper
 Change the wallpaper on a timer
 Change theme
@@ -1994,6 +1995,7 @@ Date style
 Date ticket
 Date tile
 Date, Time & Location
+Date, time & location
 Dawn
 Day
 Day and night globe
@@ -4108,6 +4110,7 @@ Let your word be true, even when it costs you something.
 Lets Notifications watch the screen-cast portal themselves, so any app sharing your screen turns do not disturb on, even with Privacy center and Presentation mode not watching. Off until you switch it on; only the screen is watched
 Lets you browse and review app templates, write your own and edit their sources
 Lets you choose its style, which windows it lists and how a switch ends
+Lets you choose the clock and date formats for the bar and lock screen
 Lets you choose the interface, display, Arabic and monospace fonts, their size and weight
 Lets you choose which devices are watched and which apps are never reported
 Letter spacing
@@ -7209,6 +7212,7 @@ Sets the cursor and its size live in your compositor and in Mandara's compositor
 Sets the cursor in Mandara's compositor drop-in and live
 Sets the icon theme for Mandara's launcher, dock and tray and for GTK, Qt and KDE apps, one setting at a time, and puts back what was there when you follow your desktop again
 Sets the sound theme Mandara's own event sounds play from.
+Sets the system time zone and network time, and warns when the clock and your location disagree
 Setting types
 Settings
 Settings and data this app may have left in your home folder. Only what you tick moves to the Trash; nothing is deleted, and the app's removal doesn't depend on it.
@@ -8554,6 +8558,7 @@ The sun on its path, sunrise, sunset and what comes next
 The sun's arc from sunrise to sunset, tonight's moon and a globe lit where the sun is now, worked out for your location
 The surah index
 The system bus is not available
+The system clock's time zone and network time, plus clock and date formats
 The terminal, file manager and browser Mandara launches
 The text and the meaning in your language, about {size} MB, kept on this computer
 The text: Tanzil's Uthmani script

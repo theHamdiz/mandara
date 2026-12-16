@@ -11703,3 +11703,10 @@
 "Undo the colours apps already have, or forget the templates you chose" = "アプリの現在の色を元に戻したり、選んだテンプレートを忘れたりすること"
 "App templates was switched off" = "アプリテンプレートがオフになりました"
 "It was switched back on, so it was not undone" = "再びオンにされたため、元に戻していません"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "日付・時刻・位置"
+"The system clock's time zone and network time, plus clock and date formats" = "システム時計のタイムゾーンとネットワーク時刻、時計と日付の形式"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "タイムゾーンとネットワーク時刻を設定し、時計と位置が食い違うと知らせます"
+"Lets you choose the clock and date formats for the bar and lock screen" = "バーとロック画面の時計と日付の形式を選べます"
+"Change the time or formats you see when you switch it off" = "オフにしたときに表示される時刻や形式を変えること"
