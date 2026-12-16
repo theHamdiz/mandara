@@ -275,6 +275,8 @@ A round knob on the end of the fill that stretches into a pill while you hold it
 A rounded field with an accent edge while you type
 A rounded surface around its children
 A rounded track with the fill over it
+A rounded-rectangle track and knob, crisp square check boxes
+A row of dots that light up one after another
 A saying that changes every day, or your own
 A second, stronger warning
 A sense of humour is a sense of proportion.
@@ -295,6 +297,7 @@ A single column sits in the middle instead of at the left edge
 A slim bar of items
 A slim bar of plugin icons and pills on the left and right edges; panels pour out sideways. They replace the widget sidebar on their edges
 A slim bar on the left edge; panels open sideways
+A slim rail under a large raised knob that takes the accent when on
 A small pill, or the dock's own glass and grain
 A smoothed spectrum along the screen edge, with a soft glow; only while music plays
 A soft halo under the lines
@@ -302,6 +305,7 @@ A soft shadow under separate side bars
 A soft shadow under the bar
 A soft tick as the brightness moves
 A soft tick as the volume moves
+A soft well sunk into its surface, with an accent ring while you type
 A strip of key hints under the results
 A tab needs a name
 A talent is formed in stillness, a character in the world's torrent.
@@ -1031,6 +1035,7 @@ Blob size
 Blobs
 Block
 Block idle and sleep (logind inhibitor)
+Blocks
 Blue
 Blue Dark
 Blue Light
@@ -2787,6 +2792,7 @@ Finding the latest release…
 Finds lines of text in screenshots (PP-OCRv5 mobile)
 Finds what is near and far in a wallpaper for the depth clock (Depth Anything V2 Small)
 Fine
+Fine lines: underlined fields, tabs, a slim switch and rails
 Fine-tune
 Fine-tune your Studio Look
 Finger count
@@ -3182,6 +3188,8 @@ Global
 Gloss
 Glossy detailed icons based on Faenza, made for dark themes
 Glossy liquid blobs melting together
+Glossy pills with a rim of light, round toggles and a slim rail
+Glossy pills with a soft sheen and a rim of light along the top
 Glow
 Glowing wave
 Glyph and today's reference
@@ -3427,7 +3435,7 @@ How an icon calls you when its app has an urgent window or a critical notificati
 How app icons are drawn
 How apps, files and commands are found
 How big the hot spot in each corner is
-How cards stand off their panel: tonal, raised on a shadow or outlined
+How cards stand off their panel: tonal, raised on a shadow, outlined or sunk into it
 How cards stand off their panel; panels and popups keep Shadows and Panel edges
 How chips and choices between options look
 How dark the bar's shadow is
@@ -3672,6 +3680,7 @@ Inner padding
 Input
 Input device
 Ins
+Inset
 Inset the edge frame by the edge gap and side inset, with rounded ends; panels still pour out of it
 Inspecting
 Inspecting…
@@ -4059,6 +4068,8 @@ Layout designer
 Layout, plugins and the look of every bar
 Lead color
 Leading zero
+Leaf
+Leaf buttons, bouncy toggles, dotted meters and mixed corners
 Lean on Him rather than charms and omens, and walk on without fear.
 Learning & life
 Learning without thought is labour lost; thought without learning is perilous.
@@ -5051,6 +5062,7 @@ No blur
 No bookmarks yet
 No boot entry chosen
 No boot theme was found in it (a GRUB theme.txt, a Plymouth .plymouth file or a rEFInd theme.conf)
+No box, only a hairline under the text that turns accent as you type
 No boxes: your name and password ride on one hairline across a calm dawn field, over enormous whisper-thin numerals; light or dark
 No calendar “{name}”
 No calendars yet: add one in Studio → Date, time & location
@@ -5980,6 +5992,7 @@ Placeholder
 Placeholders: {HH} {mm} {ss} {ampm} {time} {weekday} {wd} {day} {month} {mon} {MM} {year} {greeting} {daypart} {hijri}
 Placement
 Plain
+Plain labels over a hairline; the chosen one gets an accent bar
 Plasma's secure locker controls this screen. Custom lock widgets are available with Mandara's native locker on supported compositors.
 Plate
 Plate corners
@@ -6008,6 +6021,7 @@ Play, pause, skip and seek media
 Playback speed for this surface; zero applies transitions instantly
 Playback speed of the menu; zero opens and closes it at once
 Playback state, levels, preset and sleep timer
+Playful
 Playful springs that swing past and back
 Playful, bright cursors in bold colors
 Playing
@@ -6290,6 +6304,7 @@ Rainy study
 Raise the screen brightness (percent step, default 5)
 Raise volume
 Raised
+Raised buttons and knobs over sunken fields and cards
 Raised card
 Raised cards cast no shadow while Shadows is off under Fine-tune
 Raised on a soft shadow
@@ -7477,6 +7492,7 @@ Slides out from the right edge: its tabs and cards, how it behaves and how it lo
 Slides out with tabs and cards
 Slideshow
 Slideshow transition
+Slim
 Slow
 Slow and silky, with no bounce
 Slow and steady wins the race.
@@ -7508,6 +7524,7 @@ Soft elevation under panels and popups
 Soft elevation under the dock
 Soft glass panels over a violet mountain dusk, with coloured OS icons
 Soft restart
+Soft touch
 Soft wash
 Softens the background
 Softness
@@ -7586,6 +7603,7 @@ Springs, speed and reduced motion
 Square
 Square buttons, round toggles and fine outlines
 Square dots
+Squared
 Squircle
 Stack
 Stacked
@@ -7769,6 +7787,7 @@ Sunan Abu Dawud
 Sunan Ibn Majah
 Sunan an-Nasa'i
 Sunday
+Sunk into the panel, with a soft shade along the top
 Sunrise
 Sunrise in {time}
 Sunset
@@ -8282,6 +8301,7 @@ The filesystem tool reported: {details}
 The filesystem tool returned invalid UTF-8 text.
 The filesystem tool returned too much data.
 The fill drawn as a gentle wave, flat when nearly empty or full
+The fill over a hairline rail
 The fill, a small gap, an upright handle, then the rest of the track ending in a dot
 The fill, a small gap, then the track ending in a dot
 The first matching rule decides. Patterns are case-insensitive regular expressions; plain words match anywhere. Also from the command line: `mandara msg notifications rules add silent Spotify`.
@@ -8627,6 +8647,7 @@ Thickness
 Thickness of the glass edge highlight
 Thickness of the hairline and the micro pill
 Thin
+Thin rail
 Things Fall Apart
 Things to avoid
 Think lightly of yourself and deeply of the world.
@@ -8784,6 +8805,7 @@ Tile shadow
 Tile shape
 Tile size
 Tile surface
+Tiles and steps: square buttons and switches, crisp corners
 Tiles per row in the grid style
 Tiles per side for a new game (a game in play keeps its size)
 Tiles slide and pop (they jump with reduced motion)
@@ -9024,6 +9046,7 @@ Twenty-five to {hour}
 Twilight angles
 Two
 Two fingers
+Two round corners and two small ones, rounding out as you press
 Two-factor codes (TOTP / HOTP) stored in your keyring
 Type ! in the launcher to preview local shell commands
 Type /trigger and your words in the launcher. Actions: url:<address with {query}> opens the browser, mandara:<command> runs a Mandara command (see `mandara commands`), exec:<shell command> runs a program; {query} is replaced by what you typed.
