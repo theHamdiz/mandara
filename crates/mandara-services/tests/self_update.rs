@@ -473,18 +473,23 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
     assert!(staged(agent_path.parent().unwrap()).is_empty());
 
-    // Updated with the shell, to the same version, with a rollback copy …
+    // Updated with the shell, to the same version. The agent it replaces
+    // can't say which release it is (these are pretend programs), so it
+    // isn't kept as the companion of the shell's rollback copy (a pair that
+    // answers is: see the unit tests) …
     let report = su::apply(&info, &exe, ApplyOptions::default(), &|_| {}).unwrap();
     assert_eq!(report.method, Method::Delta);
     assert_eq!(report.companions.iter().map(|c| (c.id, c.error.clone())).collect::<Vec<_>>(), [(agent.id, None)]);
     assert_eq!(std::fs::read(&exe).unwrap(), new_bin);
     assert_eq!(std::fs::read(&agent_path).unwrap(), new_agent);
-    assert_eq!(std::fs::read(install::backup_path(&agent_path)).unwrap(), old_agent);
-    // … and rolled back with it.
-    install::rollback(&exe).unwrap();
-    assert_eq!(std::fs::read(&exe).unwrap(), old_bin);
-    assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
     assert!(!install::backup_path(&agent_path).exists());
+    // … so rolling back restores the shell, leaves the agent as it is and
+    // says how to bring it in line.
+    let notes = install::rollback(&exe).unwrap();
+    assert_eq!(std::fs::read(&exe).unwrap(), old_bin);
+    assert_eq!(std::fs::read(&agent_path).unwrap(), new_agent);
+    assert!(matches!(notes.as_slice(), [n] if n.contains("mandara companion install agent")), "{notes:?}");
+    std::fs::write(&agent_path, &old_agent).unwrap();
     // A dry run never touches the companion.
     let plan = su::apply(&info, &exe, ApplyOptions { dry_run: true, full_only: true }, &|_| {}).unwrap();
     assert!(plan.dry_run && plan.companions.is_empty());
@@ -552,8 +557,8 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert_eq!(std::fs::read(&exe).unwrap(), someone_elses);
     assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
     std::fs::write(&exe, &old_bin).unwrap();
-    // A companion another installation replaced while this one downloaded
-    // is a conflict, left as it is; one replaced by the very file this
+    // A companion something else replaced while this one downloaded is a
+    // conflict, left as it is; one replaced by the very file this
     // update would write counts as updated.
     let replace_agent = |with: &[u8]| {
         let tmp = agent_path.with_file_name("agent-replacement");
