@@ -138,6 +138,10 @@ fn has_local_template(enabled: &[String], locals: &[String], row: &Row) -> bool 
 /// row numbers only: the rows stay owned by [`Templates`].
 #[derive(Default)]
 struct Shown {
+    /// The catalog it was worked out from (its address and length, never a
+    /// reference to it), so replaced rows are never read through old row
+    /// numbers.
+    catalog: (usize, usize),
     /// The language, enabled templates and user template names it was
     /// worked out for.
     lang: mandara_i18n::Lang,
@@ -151,13 +155,14 @@ struct Shown {
 }
 
 impl Shown {
-    fn build(rows: &[Row], app: &mandara_config::app_themes::AppThemesConfig, terms: &[String], category: Option<&str>) -> Self {
+    fn build(rows: &Arc<[Row]>, app: &mandara_config::app_themes::AppThemesConfig, terms: &[String], category: Option<&str>) -> Self {
         let locals: Vec<String> = app.user.keys().map(|key| normalized_id(key)).collect();
         let offered = || rows.iter().enumerate().filter(|(_, row)| !has_local_template(&app.enabled, &locals, row));
         let mut categories: Vec<&str> = offered().map(|(_, row)| row.category.as_str()).collect();
         categories.sort_unstable_by(|a, b| (a.is_empty(), a).cmp(&(b.is_empty(), b)));
         categories.dedup();
         Self {
+            catalog: identity(rows),
             lang: mandara_i18n::language(),
             enabled: app.enabled.clone(),
             user: app.user.keys().cloned().collect(),
@@ -172,11 +177,17 @@ impl Shown {
         }
     }
 
-    /// Whether it was worked out for this language, these enabled templates
-    /// and user templates (compared in place: nothing is allocated per frame).
-    fn fits(&self, app: &mandara_config::app_themes::AppThemesConfig) -> bool {
-        self.lang == mandara_i18n::language() && self.enabled == app.enabled && self.user.iter().eq(app.user.keys())
+    /// Whether it was worked out for this catalog, language, these enabled
+    /// templates and user templates (compared in place: nothing is
+    /// allocated per frame).
+    fn fits(&self, rows: &Arc<[Row]>, app: &mandara_config::app_themes::AppThemesConfig) -> bool {
+        self.catalog == identity(rows) && self.lang == mandara_i18n::language() && self.enabled == app.enabled && self.user.iter().eq(app.user.keys())
     }
+}
+
+/// A catalog's address and length: which rows a [`Shown`] numbers.
+fn identity(rows: &Arc<[Row]>) -> (usize, usize) {
+    (Arc::as_ptr(rows).cast::<Row>() as usize, rows.len())
 }
 
 /// The four views of the Templates page. They share one toolbar, so a
@@ -252,13 +263,15 @@ pub(super) struct Templates {
     /// Where the card grid starts in the page's scrolled content, as last
     /// measured (`None` until it has been drawn once).
     grid_top: Rc<std::cell::Cell<Option<f32>>>,
+    /// The cards' keyboard focus: handles for the built cards only.
+    grid_focus: super::grid::GridFocus,
 }
 
 impl Templates {
     /// The cards and category chips for `app`, worked out again only when
     /// the catalog, search, category, language or user templates changed.
     fn shown(&mut self, app: &mandara_config::app_themes::AppThemesConfig) -> &Shown {
-        if !self.shown.as_ref().is_some_and(|shown| shown.fits(app)) {
+        if !self.shown.as_ref().is_some_and(|shown| shown.fits(&self.rows, app)) {
             self.shown = Some(Shown::build(&self.rows, app, &self.terms, self.category.as_deref()));
         }
         self.shown.get_or_insert_with(Shown::default)
@@ -605,17 +618,23 @@ impl StudioView {
                     TEMPLATE_CARD_H_PX,
                     self.app_templates.grid_top.get(),
                     &self.content_scroll,
+                    &self.app_templates.grid_focus,
+                    window,
                 );
                 let rows = self.app_templates.rows.clone();
-                let built: Vec<AnyElement> = cards[visible.first..visible.last]
-                    .iter()
-                    .filter_map(|&i| rows.get(i))
-                    .map(|row| template_card(row, cfg.integrations.app_themes.enabled.contains(&row.qualified), p, cx))
-                    .collect();
+                let focus = self.app_templates.grid_focus.clone();
+                let enabled = &cfg.integrations.app_themes.enabled;
+                let mut card = |at: usize| {
+                    let row = rows.get(*cards.get(at)?)?;
+                    Some(template_card(row, enabled.contains(&row.qualified), [focus.handle(at, 0, cx), focus.handle(at, 1, cx)], p, cx))
+                };
+                let built: Vec<AnyElement> = (visible.first..visible.last).filter_map(&mut card).collect();
+                let kept = visible.kept.and_then(card);
                 let view = cx.entity().downgrade();
                 content = content.child(visible.render(
                     &fit,
                     built,
+                    kept,
                     self.app_templates.grid_top.clone(),
                     self.content_scroll.clone(),
                     view,
@@ -843,6 +862,7 @@ impl StudioView {
                         if saved {
                             this.app_templates.job = None;
                             this.app_templates.rows = Arc::default();
+                            this.app_templates.shown = None;
                             this.app_templates.loaded = false;
                             this.app_templates.busy = false;
                             if this.app_templates.panel == TemplatesPanel::Catalog {
@@ -983,15 +1003,14 @@ fn card_frame(row: &Row, on: bool, switch: gpui::Stateful<gpui::Div>, action: gp
 
 /// One catalog card with its switch and its Review or Update action. The
 /// listeners hold the row's shared entry; ids and text come from the row.
-fn template_card(row: &Row, on: bool, p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
+fn template_card(row: &Row, on: bool, [switch_focus, action_focus]: [gpui::FocusHandle; 2], p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
     let focus = p.primary.hsla();
     let entry = row.entry.clone();
     let switch = div()
         .id(row.switch_id.clone())
         .cursor_pointer()
         .flex_none()
-        .focusable()
-        .tab_index(0)
+        .track_focus(&switch_focus)
         .focus(move |style| style.border_2().border_color(focus))
         .child(mandara_ui::plugins::network::switch(on, p))
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1014,6 +1033,7 @@ fn template_card(row: &Row, on: bool, p: &MandaraPalette, cx: &mut Context<Studi
     } else {
         button(row.review_id.clone(), "plus", t("Review"), false, p)
     }
+    .track_focus(&action_focus)
     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
         if this.app_templates.busy {
             return;
@@ -1209,27 +1229,27 @@ mod tests {
         assert!(cols > 1, "{fit:?}");
         let rows = 148usize.div_ceil(cols);
         // Before the grid was drawn: the first rows only.
-        let first = fit.virtual_at(148, TEMPLATE_CARD_H_PX, None, 0.0, 800.0);
+        let first = fit.virtual_at(148, TEMPLATE_CARD_H_PX, None, 0.0, 800.0, None);
         assert_eq!((first.first, first.last), (0, super::super::grid::FIRST_FRAME_ROWS * cols));
         // At the top of an 800 px viewport, with the grid 300 px down the page.
-        let top = fit.virtual_at(148, TEMPLATE_CARD_H_PX, Some(300.0), 0.0, 800.0);
+        let top = fit.virtual_at(148, TEMPLATE_CARD_H_PX, Some(300.0), 0.0, 800.0, None);
         let on_screen = ((800.0 - 300.0) / row_h).ceil() as usize;
         assert_eq!(top.first, 0);
         assert_eq!(top.last, (on_screen + super::super::grid::OVERSCAN_ROWS) * cols);
         // Halfway down: a window of rows around the viewport, never the whole catalog.
         let scrolled = 300.0 + row_h * 15.0;
-        let mid = fit.virtual_at(148, TEMPLATE_CARD_H_PX, Some(300.0), scrolled, 800.0);
+        let mid = fit.virtual_at(148, TEMPLATE_CARD_H_PX, Some(300.0), scrolled, 800.0, None);
         assert_eq!(mid.first, (15 - super::super::grid::OVERSCAN_ROWS) * cols);
         let built = mid.last - mid.first;
         let most = ((800.0 / row_h).ceil() as usize + 1 + 2 * super::super::grid::OVERSCAN_ROWS) * cols;
         assert!(built <= most && built < 148, "{built} cards built");
         // Past the end (a filter shortened the page): the last rows stay built.
-        let end = fit.virtual_at(148, TEMPLATE_CARD_H_PX, Some(300.0), 1e6, 800.0);
+        let end = fit.virtual_at(148, TEMPLATE_CARD_H_PX, Some(300.0), 1e6, 800.0, None);
         assert_eq!(end.last, 148);
         assert!(end.first > 0 && end.first < 148);
         assert_eq!(end.height(), rows as f32 * row_h - TEMPLATE_CARD_GAP_PX);
         // Nothing to show: nothing built.
-        let none = fit.virtual_at(0, TEMPLATE_CARD_H_PX, Some(300.0), 0.0, 800.0);
+        let none = fit.virtual_at(0, TEMPLATE_CARD_H_PX, Some(300.0), 0.0, 800.0, None);
         assert_eq!((none.first, none.last, none.height()), (0, 0, 0.0));
     }
 
@@ -1259,6 +1279,12 @@ mod tests {
         assert!(!found.is_empty() && found.iter().all(|&i| page.rows[i].search.contains("app1")));
         // The cache keeps row numbers, never the rows.
         assert_eq!(Arc::strong_count(&page.rows), 1);
+        // Saved sources empty the catalog until it reloads: no card numbers
+        // outlive the rows they pointed at, even if the cache was kept.
+        page.rows = Arc::default();
+        assert!(page.shown(&cfg.integrations.app_themes).cards.is_empty());
+        page.rows = catalog();
+        assert!(!page.shown(&cfg.integrations.app_themes).cards.is_empty());
     }
 
     #[test]

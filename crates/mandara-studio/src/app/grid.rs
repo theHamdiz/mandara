@@ -12,7 +12,7 @@
 //! leading edge, and right-to-left languages mirror the order.
 
 use mandara_ui::bidi::Bidi as _;
-use gpui::{AnyElement, App, Div, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, App, Div, FocusHandle, IntoElement, ParentElement, Styled, Window, div, point, prelude::FluentBuilder as _, px};
 use mandara_theme::MandaraPalette;
 use mandara_ui::hstrip::HStrip;
 
@@ -202,6 +202,78 @@ pub(super) fn item_span(rows: &std::ops::Range<usize>, cols: usize, len: usize) 
     (first, last)
 }
 
+/// How far down to scroll so the card in `row` is wholly on screen, with
+/// `margin` to spare (`None` when it already is). A card taller than the
+/// viewport shows its top.
+pub(super) fn reveal(top: f32, row: usize, row_h: f32, card_h: f32, margin: f32, scrolled: f32, viewport_h: f32) -> Option<f32> {
+    let card_y = top + row as f32 * row_h;
+    if card_y < scrolled || card_h + 2.0 * margin > viewport_h {
+        let to = (card_y - margin).max(0.0);
+        return ((to - scrolled).abs() > MEASURE_EPSILON_PX).then_some(to);
+    }
+    let bottom = card_y + card_h + margin;
+    (bottom > scrolled + viewport_h + MEASURE_EPSILON_PX).then_some(bottom - viewport_h)
+}
+
+/// Keyboard focus in a virtual grid. Only the cards near the viewport are
+/// built, so focus can't live in element state that goes when a card does:
+/// the controls Tab reaches on a built card take their focus handle from
+/// here, by card and slot. The card holding focus stays built wherever the
+/// page is scrolled, and a card that gains focus (Tab onto a card built
+/// just off screen, or a click) is scrolled into view, which builds the
+/// rows past it, so Tab walks the whole grid.
+///
+/// It holds handles for the built cards only (dropped as cards go) and the
+/// card that last had focus; clone it to share, drop it to let go.
+#[derive(Clone, Default)]
+pub(super) struct GridFocus(std::rc::Rc<std::cell::RefCell<FocusState>>);
+
+#[derive(Default)]
+struct FocusState {
+    /// (card, slot, handle), for the cards built.
+    handles: Vec<(usize, u8, FocusHandle)>,
+    /// The card that held focus when the grid was last laid out.
+    last: Option<usize>,
+}
+
+impl GridFocus {
+    /// The focus handle of control `slot` on `card`: a tab stop, reached in
+    /// page order. Give it to the control with `.track_focus(&handle)`.
+    pub(super) fn handle(&self, card: usize, slot: u8, cx: &mut App) -> FocusHandle {
+        let mut state = self.0.borrow_mut();
+        if let Some((_, _, handle)) = state.handles.iter().find(|(c, s, _)| (*c, *s) == (card, slot)) {
+            return handle.clone();
+        }
+        let handle = cx.focus_handle().tab_stop(true).tab_index(0);
+        state.handles.push((card, slot, handle.clone()));
+        handle
+    }
+
+    /// The card whose control holds focus.
+    fn focused(&self, window: &Window) -> Option<usize> {
+        self.0.borrow().handles.iter().find(|(_, _, handle)| handle.is_focused(window)).map(|(card, _, _)| *card)
+    }
+
+    /// Records `focused` and returns it when it just gained focus.
+    fn gained(&self, focused: Option<usize>) -> Option<usize> {
+        let mut state = self.0.borrow_mut();
+        let gained = focused.filter(|card| state.last != Some(*card));
+        state.last = focused;
+        gained
+    }
+
+    /// Drops the handles of cards no longer built.
+    fn retain(&self, built: impl Fn(usize) -> bool) {
+        self.0.borrow_mut().handles.retain(|(card, _, _)| built(*card));
+    }
+
+    /// Handles held (for tests).
+    #[cfg(test)]
+    pub(super) fn held(&self) -> usize {
+        self.0.borrow().handles.len()
+    }
+}
+
 /// One frame of a virtual grid: a grid of `len` cards that are all the
 /// same height, of which only the rows on screen (and [`OVERSCAN_ROWS`]
 /// either side) are built. The rest is empty space of the right height, so
@@ -211,6 +283,11 @@ pub(super) struct Virtual {
     /// Cards `[first, last)` are the ones to build this frame.
     pub first: usize,
     pub last: usize,
+    /// A card outside them that holds keyboard focus, built too (by
+    /// itself, in its place) so the page scrolling away keeps its focus.
+    pub kept: Option<usize>,
+    cols: usize,
+    card_w: f32,
     rows: std::ops::Range<usize>,
     total_rows: usize,
     row_h: f32,
@@ -222,26 +299,43 @@ pub(super) struct Virtual {
 impl GridFit {
     /// Which of `len` cards, each `card_h` tall, to build this frame. `top`
     /// is the grid's place in the page's scrolled content as last measured
-    /// (see [`Virtual::render`]), `scroll` the page's scroll area.
-    pub(super) fn virtual_rows(&self, len: usize, card_h: f32, top: Option<f32>, scroll: &gpui::ScrollHandle) -> Virtual {
+    /// (see [`Virtual::render`]), `scroll` the page's scroll area and
+    /// `focus` the grid's keyboard focus: a card that just gained focus is
+    /// scrolled into view first, and the one holding it stays built.
+    pub(super) fn virtual_rows(&self, len: usize, card_h: f32, top: Option<f32>, scroll: &gpui::ScrollHandle, focus: &GridFocus, window: &Window) -> Virtual {
         let viewport_h = f32::from(scroll.bounds().size.height);
-        let scrolled = -f32::from(scroll.offset().y);
-        self.virtual_at(len, card_h, top, scrolled, viewport_h)
+        let mut scrolled = -f32::from(scroll.offset().y);
+        let focused = focus.focused(window).filter(|card| *card < len);
+        if let (Some(card), Some(top)) = (focus.gained(focused), top)
+            && let Some(to) = reveal(top, card / self.cols.max(1), card_h + self.gap, card_h, self.gap, scrolled, viewport_h)
+        {
+            scroll.set_offset(point(scroll.offset().x, px(-to)));
+            scrolled = to;
+        }
+        let shown = self.virtual_at(len, card_h, top, scrolled, viewport_h, focused);
+        focus.retain(|card| shown.builds(card));
+        shown
     }
 
-    /// [`GridFit::virtual_rows`] for a known scroll position.
-    pub(super) fn virtual_at(&self, len: usize, card_h: f32, top: Option<f32>, scrolled: f32, viewport_h: f32) -> Virtual {
+    /// [`GridFit::virtual_rows`] for a known scroll position and focused card.
+    pub(super) fn virtual_at(&self, len: usize, card_h: f32, top: Option<f32>, scrolled: f32, viewport_h: f32, focused: Option<usize>) -> Virtual {
         let cols = self.cols.max(1);
         let total_rows = len.div_ceil(cols);
         let row_h = card_h + self.gap;
         let grid_h = (total_rows as f32 * row_h - self.gap).max(0.0);
         let rows = visible_rows(top, scrolled, viewport_h, row_h, grid_h, total_rows);
         let (first, last) = item_span(&rows, cols, len);
-        Virtual { first, last, rows, total_rows, row_h, grid_h, scrolled, viewport_h }
+        let kept = focused.filter(|card| *card < len && !(first..last).contains(card));
+        Virtual { first, last, kept, cols, card_w: self.card_w, rows, total_rows, row_h, grid_h, scrolled, viewport_h }
     }
 }
 
 impl Virtual {
+    /// Whether `card` is built this frame.
+    pub(super) fn builds(&self, card: usize) -> bool {
+        (self.first..self.last).contains(&card) || self.kept == Some(card)
+    }
+
     /// The whole grid's height.
     #[cfg(test)]
     pub(super) fn height(&self) -> f32 {
@@ -250,7 +344,9 @@ impl Virtual {
 
     /// Lays the built `cards` (cards `first..last`, in order) out in `fit`'s
     /// columns, inside a box as tall as the whole grid and padded down to
-    /// the first built row.
+    /// the first built row. `kept` is card [`Virtual::kept`], placed in its
+    /// own row and column, before or after the others in Tab order as it
+    /// is in the grid.
     ///
     /// An empty canvas over the box measures where the grid sits in the
     /// scrolled content into `top`. The rows were picked from the scroll
@@ -263,12 +359,30 @@ impl Virtual {
         self,
         fit: &GridFit,
         cards: impl IntoIterator<Item = E>,
+        kept: Option<AnyElement>,
         top: std::rc::Rc<std::cell::Cell<Option<f32>>>,
         scroll: gpui::ScrollHandle,
         view: gpui::WeakEntity<super::StudioView>,
     ) -> AnyElement {
-        let Virtual { rows, total_rows, row_h, grid_h, scrolled, viewport_h, .. } = self;
+        let Virtual { first, kept: kept_card, cols, card_w, rows, total_rows, row_h, grid_h, scrolled, viewport_h, .. } = self;
         let pad = rows.start as f32 * row_h;
+        let (before, after) = match (kept, kept_card) {
+            (Some(element), Some(card)) => {
+                let cols = cols.max(1);
+                let x = px((card % cols) as f32 * (card_w + fit.gap));
+                let cell = div()
+                    .absolute()
+                    .top(px((card / cols) as f32 * row_h))
+                    .w(px(card_w))
+                    .h(px(row_h - fit.gap))
+                    .row()
+                    .flex_col()
+                    .map(|el| if mandara_i18n::language().is_rtl() { el.right(x) } else { el.left(x) })
+                    .child(element);
+                if card < first { (Some(cell), None) } else { (None, Some(cell)) }
+            }
+            _ => (None, None),
+        };
         let measure = gpui::canvas(
             move |bounds, window, _| {
                 let now_top = grid_top(
@@ -303,7 +417,9 @@ impl Virtual {
             .w_full()
             .h(px(grid_h))
             .pt(px(pad))
+            .children(before)
             .child(fit.render(cards))
+            .children(after)
             .child(measure)
             .into_any_element()
     }
@@ -476,5 +592,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Tab reaches only built cards. The rows built reach past the screen,
+    /// so Tab lands on a card just off it, which is scrolled into view; that
+    /// builds the rows past it, so the next Tab finds the card after (#341).
+    #[test]
+    fn a_card_that_gains_focus_is_scrolled_into_view() {
+        let (top, row_h, card_h, gap, viewport) = (100.0, 240.0, 228.0, 12.0, 800.0);
+        // On screen: nothing moves.
+        assert_eq!(reveal(top, 1, row_h, card_h, gap, 0.0, viewport), None);
+        // Below the screen (a built overscan row): its bottom comes into view.
+        let to = reveal(top, 4, row_h, card_h, gap, 0.0, viewport).unwrap();
+        assert_eq!(to, top + 4.0 * row_h + card_h + gap - viewport);
+        // Above the screen: its top comes into view.
+        assert_eq!(reveal(top, 2, row_h, card_h, gap, 1500.0, viewport), Some(top + 2.0 * row_h - gap));
+        // Taller than the screen: its top.
+        assert_eq!(reveal(top, 3, row_h, card_h, gap, 0.0, 200.0), Some(top + 3.0 * row_h - gap));
+        // Walking the grid with Tab: every card is built before it is
+        // reached, and revealing it builds the next row.
+        let fit = fit(1000.0, CardGrid { min_w: 300.0, max_w: 480.0, gap });
+        let cols = fit.cols;
+        let len = 60;
+        let mut scrolled = 0.0;
+        for card in 0..len {
+            let shown = fit.virtual_at(len, card_h, Some(top), scrolled, viewport, None);
+            assert!(shown.builds(card), "card {card} is built when Tab reaches it");
+            if let Some(to) = reveal(top, card / cols, card_h + gap, card_h, gap, scrolled, viewport) {
+                scrolled = to;
+            }
+            let after = fit.virtual_at(len, card_h, Some(top), scrolled, viewport, None);
+            assert!(after.builds(card) && (card + 1 == len || after.builds(card + 1)));
+        }
+    }
+
+    /// A focused card the page scrolls away from stays built, so it keeps
+    /// focus; it is built on its own, not with the rows between.
+    #[test]
+    fn the_focused_card_stays_built_when_scrolled_away() {
+        let fit = fit(1000.0, CardGrid { min_w: 300.0, max_w: 480.0, gap: 12.0 });
+        let far = fit.virtual_at(300, 228.0, Some(100.0), 20_000.0, 800.0, Some(3));
+        assert_eq!(far.kept, Some(3));
+        assert!(far.builds(3) && !far.builds(4) && far.first > 4);
+        // On screen, it is built with its row and not twice.
+        let near = fit.virtual_at(300, 228.0, Some(100.0), 0.0, 800.0, Some(3));
+        assert_eq!(near.kept, None);
+        assert!(near.builds(3));
+        // A card number past the grid (a filter shortened it) is not built.
+        assert_eq!(fit.virtual_at(10, 228.0, Some(100.0), 0.0, 800.0, Some(40)).kept, None);
+        // Focus moving onto a card counts once; staying on it does not.
+        let focus = GridFocus::default();
+        assert_eq!(focus.gained(Some(7)), Some(7));
+        assert_eq!(focus.gained(Some(7)), None);
+        assert_eq!(focus.gained(None), None);
+        assert_eq!(focus.gained(Some(7)), Some(7));
+        assert_eq!(focus.held(), 0);
     }
 }
