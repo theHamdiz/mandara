@@ -864,5 +864,13 @@
     "motif": "timer",
     "angle": -4,
     "panel": null
+  },
+  {
+    "id": "shortcuts",
+    "name": "Keyboard shortcuts",
+    "palette": "obsidian",
+    "motif": "frame",
+    "angle": 5,
+    "panel": null
   }
 ]
