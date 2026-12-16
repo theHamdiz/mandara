@@ -100,6 +100,7 @@ mod plugin_gate;
 mod plugin_grants;
 pub mod plugin_modal;
 mod plugin_offer;
+mod plugin_release;
 pub mod plugins_local;
 pub(crate) mod power_page;
 mod profiles_page;
@@ -162,6 +163,9 @@ pub struct StudioView {
     fields: HashMap<&'static str, Entity<TextField>>,
     error: Option<String>,
     perf: Entity<PerfMonitor>,
+    /// Which plugin pages were on at the last config change, to let go of
+    /// their state when one goes off (`plugin_release`).
+    plugins_seen: plugin_release::Seen,
     icon_search: Entity<TextField>,
     icon_query: String,
     icon_path: Entity<TextField>,
@@ -290,7 +294,11 @@ impl StudioView {
             }
         })
         .detach();
-        cx.observe(&config(cx), |_, _, cx| cx.notify()).detach();
+        cx.observe(&config(cx), |this: &mut Self, _, cx| {
+            this.release_switched_off(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify())
             .detach();
         profiles_page::track_history(cx);
@@ -364,6 +372,7 @@ impl StudioView {
             fields: HashMap::new(),
             error: None,
             perf,
+            plugins_seen: plugin_release::Seen::now(cx),
             icon_search,
             icon_query: String::new(),
             icon_path,
