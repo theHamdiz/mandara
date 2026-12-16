@@ -244,6 +244,9 @@ assets/plugins/privacy/icon.svg
 assets/plugins/processes/cover.png
 assets/plugins/processes/icon.png
 assets/plugins/processes/icon.svg
+assets/plugins/profiles/cover.png
+assets/plugins/profiles/icon.png
+assets/plugins/profiles/icon.svg
 assets/plugins/progress/cover.png
 assets/plugins/progress/icon.png
 assets/plugins/progress/icon.svg
