@@ -142,6 +142,10 @@ pub struct Broker {
     images: VecDeque<(u64, ImageEntry)>,
 }
 
+/// The answer a large waiting result gives up for newer ones when the
+/// plugin's replies outgrow [`extension::MAX_INBOX_BYTES`].
+pub const DROPPED_REPLY: &str = "reply dropped: too many large replies waiting";
+
 /// Bytes a waiting result holds.
 fn result_bytes(result: &Result<String, String>) -> usize {
     match result {
@@ -187,7 +191,8 @@ impl Broker {
     }
 
     /// Queues a result for the plugin: past [`extension::MAX_INBOX`]
-    /// results or [`extension::MAX_INBOX_BYTES`] bytes, the oldest go.
+    /// results the oldest goes; past [`extension::MAX_INBOX_BYTES`] bytes
+    /// the oldest large ones are answered with [`DROPPED_REPLY`] instead.
     fn push_inbox(&mut self, waiting: Waiting) {
         if self.inbox.len() >= extension::MAX_INBOX {
             self.inbox.pop_front();
@@ -197,14 +202,18 @@ impl Broker {
         self.trim_inbox(id);
     }
 
-    /// Drops the oldest results (never `keep`) until their bytes fit.
+    /// Replaces the oldest large results (never `keep`'s) with
+    /// [`DROPPED_REPLY`] until their bytes fit: every request is still
+    /// answered, the plugin just learns it should ask again.
+    /// Results this small aren't counted (at most [`extension::MAX_INBOX`]
+    /// of them wait).
     fn trim_inbox(&mut self, keep: u64) {
-        let mut total: usize = self.inbox.iter().map(|w| result_bytes(&w.result)).sum();
+        let large = |w: &Waiting| result_bytes(&w.result) > DROPPED_REPLY.len();
+        let mut total: usize = self.inbox.iter().filter(|w| large(w)).map(|w| result_bytes(&w.result)).sum();
         while total > extension::MAX_INBOX_BYTES {
-            let Some(at) = self.inbox.iter().position(|w| w.id != keep) else { break };
-            if let Some(dropped) = self.inbox.remove(at) {
-                total -= result_bytes(&dropped.result);
-            }
+            let Some(waiting) = self.inbox.iter_mut().find(|w| w.id != keep && large(w)) else { break };
+            total -= result_bytes(&waiting.result);
+            waiting.result = Err(DROPPED_REPLY.into());
         }
     }
     /// A fresh id from one counter for the whole process (requests and
@@ -243,12 +252,7 @@ impl Broker {
             // the shell against the live config before anything is read or
             // written.
             Capability::Settings(scope) => {
-                let pointer = payload.get("pointer").and_then(serde_json::Value::as_str).ok_or("`pointer` (a setting path such as /bar/height) is needed")?;
-                crate::settings_scope::authorize(scope, pointer)?;
-                if operation == "set" {
-                    let value = payload.get("value").ok_or("`value` is needed")?;
-                    crate::settings_scope::check_value(value)?;
-                }
+                crate::settings_scope::Request::parse(scope, &operation, &payload)?;
             }
             Capability::NetImages if !payload.get("url").is_some_and(serde_json::Value::is_string) => return Err("`url` (an https:// address) is needed".into()),
             _ => {}
@@ -538,8 +542,9 @@ mod tests {
             assert!(b.deliver(&a, *id, Ok(big.clone())), "a reply at the limit is delivered whole, never cut");
         }
         let replies = b.take_replies();
-        assert_eq!(replies.iter().map(|(id, _)| *id).collect::<Vec<_>>(), ids[1..], "the oldest went to keep the inbox within its bytes");
-        assert!(replies.iter().all(|(_, r)| r.as_ref().is_ok_and(|body| body.len() == extension::MAX_REPLY_BYTES)));
+        assert_eq!(replies.iter().map(|(id, _)| *id).collect::<Vec<_>>(), ids, "every request is answered");
+        assert_eq!(replies[0].1, Err(DROPPED_REPLY.to_string()), "the oldest gave up its bytes to keep the inbox within them");
+        assert!(replies[1..].iter().all(|(_, r)| r.as_ref().is_ok_and(|body| body.len() == extension::MAX_REPLY_BYTES)));
     }
 
     #[test]
@@ -554,6 +559,8 @@ mod tests {
         assert!(b.submit(&a, true, "settings:/bar/height", "set".into(), r#"{"pointer":"/bar/middle_click/command","value":"x"}"#).is_err());
         assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"pointer":"/style/card_style","value":"/etc/passwd"}"#).unwrap_err().contains("paths"));
         assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"pointer":"/style/radius_scale"}"#).unwrap_err().contains("value"));
+        assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"changes":[{"pointer":"/style/radius_scale","value":1.2},{"pointer":"/style/shadows","value":false}]}"#).is_ok(), "one gesture, one batch");
+        assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"changes":[{"pointer":"/style/shadows","value":false},{"pointer":"/theme/mode","value":"dark"}]}"#).unwrap_err().contains("outside"));
         assert!(b.submit(&a, true, "settings:/plugins", "get".into(), r#"{"pointer":"/plugins/grants"}"#).is_err(), "no such capability can even be named");
         assert!(b.submit(&a, false, "net.images", "fetch-image".into(), "{}").unwrap_err().contains("url"));
         assert!(b.submit(&a, false, "net.images", "fetch-image".into(), r#"{"url":"https://cdn.example.org/a.png"}"#).is_ok());

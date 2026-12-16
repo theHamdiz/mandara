@@ -5,10 +5,12 @@
 //! the host's allow-list and deny-list ([`settings_scope`]) and the value,
 //! whatever the plugin's copy of its access said. Changes are not written
 //! one by one: they wait for the next write tick, a newer change to the
-//! same setting from the same plugin replaces the older one (a plugin
+//! same settings from the same plugin replaces the older one (a plugin
 //! dragging a slider writes at most once a tick), and all of them land in
 //! one config update through the same live path Studio uses (surfaces
-//! update at once, the file is saved after the usual pause).
+//! update at once, the file is saved after the usual pause). One `set` may
+//! change up to [`settings_scope::MAX_BATCH`] settings at once (a preset):
+//! they land together or not at all.
 
 use std::cell::RefCell;
 
@@ -25,13 +27,37 @@ const MAX_PENDING: usize = 32;
 /// How long changes gather before they are written in one config update.
 const WRITE_TICK: std::time::Duration = std::time::Duration::from_millis(50);
 
-/// One change a plugin asked for.
+/// One `set` a plugin asked for: one setting, or a batch applied all or
+/// none.
 struct Change {
     plugin: String,
     id: u64,
     scope: String,
-    pointer: String,
-    value: Value,
+    changes: Vec<(String, Value)>,
+}
+
+impl Change {
+    /// Whether `other` changes exactly the same settings for the same
+    /// plugin (a newer one then replaces it).
+    fn same_settings(&self, other: &Change) -> bool {
+        self.plugin == other.plugin && self.changes.len() == other.changes.len() && self.changes.iter().zip(&other.changes).all(|(a, b)| a.0 == b.0)
+    }
+
+    /// The answer when a newer change replaced this one.
+    fn replaced(&self) -> Value {
+        match self.changes.as_slice() {
+            [(pointer, _)] => json!({ "pointer": pointer, "replaced": true }),
+            changes => json!({ "changes": changes.iter().map(|(pointer, _)| json!({ "pointer": pointer })).collect::<Vec<_>>(), "replaced": true }),
+        }
+    }
+
+    /// The answer once written: the values as stored.
+    fn stored(&self, values: Vec<Value>) -> Value {
+        match self.changes.as_slice() {
+            [(pointer, _)] => json!({ "pointer": pointer, "value": values.into_iter().next().unwrap_or(Value::Null) }),
+            changes => json!({ "changes": changes.iter().zip(values).map(|((pointer, _), value)| json!({ "pointer": pointer, "value": value })).collect::<Vec<_>>() }),
+        }
+    }
 }
 
 thread_local! {
@@ -42,33 +68,21 @@ thread_local! {
 /// Runs a `settings:<scope>` request. `get` answers now; `set` answers
 /// when its change is written (or replaced by a newer one).
 pub(super) fn run(plugin: &str, scope: &str, r: &Request, cx: &mut App) -> Option<Result<Value, String>> {
-    let Some(pointer) = r.payload.get("pointer").and_then(Value::as_str) else {
-        return Some(Err("`pointer` (a setting path such as /bar/height) is needed".into()));
-    };
-    if let Err(why) = settings_scope::authorize(scope, pointer) {
-        return Some(Err(why));
-    }
-    match r.operation.as_str() {
-        "get" => {
+    match settings_scope::Request::parse(scope, &r.operation, &r.payload) {
+        Err(why) => Some(Err(why)),
+        Ok(settings_scope::Request::Get(pointer)) => {
             let config = crate::state::config(cx).read(cx).snapshot();
-            Some(settings_scope::read(&config, pointer).map(|value| json!({ "pointer": pointer, "value": value })))
+            Some(settings_scope::read(&config, &pointer).map(|value| json!({ "pointer": pointer, "value": value })))
         }
-        "set" => {
-            let Some(value) = r.payload.get("value") else { return Some(Err("`value` is needed".into())) };
-            if let Err(why) = settings_scope::check_value(value) {
-                return Some(Err(why));
-            }
-            queue(Change { plugin: plugin.to_string(), id: r.id, scope: scope.to_string(), pointer: pointer.to_string(), value: value.clone() }, cx)
-        }
-        op => Some(Err(format!("`settings:{scope}` has no operation `{op}`"))),
+        Ok(settings_scope::Request::Set(changes)) => queue(Change { plugin: plugin.to_string(), id: r.id, scope: scope.to_string(), changes }, cx),
     }
 }
 
-/// Queues a change: a newer one to the same setting from the same plugin
+/// Queues a change: a newer one to the same settings from the same plugin
 /// replaces the waiting one (which is answered as replaced).
 fn queue(change: Change, cx: &mut App) -> Option<Result<Value, String>> {
     enum Queued {
-        Added { schedule: bool, replaced: Option<(u64, String)> },
+        Added { schedule: bool, replaced: Option<(u64, Value)> },
         Full,
     }
     let plugin = change.plugin.clone();
@@ -82,8 +96,8 @@ fn queue(change: Change, cx: &mut App) -> Option<Result<Value, String>> {
     match queued {
         Queued::Full => Some(Err("too many setting changes are waiting; try again".into())),
         Queued::Added { schedule, replaced } => {
-            if let Some((id, pointer)) = replaced {
-                deliver(&plugin, id, Ok(json!({ "pointer": pointer, "replaced": true })), cx);
+            if let Some((id, answer)) = replaced {
+                deliver(&plugin, id, Ok(answer), cx);
             }
             if schedule {
                 cx.spawn(async move |cx| {
@@ -98,10 +112,10 @@ fn queue(change: Change, cx: &mut App) -> Option<Result<Value, String>> {
 }
 
 /// Adds `change` to `pending`, replacing a waiting change to the same
-/// setting from the same plugin (returned as its id and pointer). `Err`
+/// settings from the same plugin (returned as its id and answer). `Err`
 /// when [`MAX_PENDING`] changes already wait.
-fn coalesce(pending: &mut Vec<Change>, change: Change) -> Result<Option<(u64, String)>, ()> {
-    let replaced = pending.iter().position(|c| c.plugin == change.plugin && c.pointer == change.pointer).map(|at| pending.remove(at)).map(|old| (old.id, old.pointer));
+fn coalesce(pending: &mut Vec<Change>, change: Change) -> Result<Option<(u64, Value)>, ()> {
+    let replaced = pending.iter().position(|c| c.same_settings(&change)).map(|at| pending.remove(at)).map(|old| (old.id, old.replaced()));
     if pending.len() >= MAX_PENDING {
         return Err(());
     }
@@ -111,7 +125,8 @@ fn coalesce(pending: &mut Vec<Change>, change: Change) -> Result<Option<(u64, St
 
 /// The write tick: every waiting change still allowed (grant, scope and
 /// value checked again now) lands in one config update; each is answered
-/// with the value as stored, or why it was refused (nothing changes then).
+/// with the values as stored, or why it was refused (nothing of that
+/// change lands then).
 fn write(cx: &mut App) {
     let changes = PENDING.with(|p| {
         let mut p = p.borrow_mut();
@@ -130,10 +145,7 @@ fn write(cx: &mut App) {
     let mut answers: Vec<(String, u64, Result<Value, String>)> = Vec::with_capacity(changes.len());
     crate::state::update_config(cx, |config| {
         for c in changes {
-            let result = settings_scope::authorize(&c.scope, &c.pointer)
-                .and_then(|()| settings_scope::write(config, &c.pointer, c.value))
-                .and_then(|()| settings_scope::read(config, &c.pointer))
-                .map(|value| json!({ "pointer": c.pointer, "value": value }));
+            let result = settings_scope::apply(config, &c.scope, &c.changes).map(|values| c.stored(values));
             answers.push((c.plugin, c.id, result));
         }
     });
@@ -152,22 +164,35 @@ pub(super) fn stop(plugin: &str, ids: Option<&[u64]>) {
 mod tests {
     use super::*;
 
-    fn change(plugin: &str, id: u64, pointer: &str) -> Change {
-        Change { plugin: plugin.into(), id, scope: "/style".into(), pointer: pointer.into(), value: json!(1) }
+    fn change(plugin: &str, id: u64, pointers: &[&str]) -> Change {
+        Change { plugin: plugin.into(), id, scope: "/style".into(), changes: pointers.iter().map(|p| (p.to_string(), json!(1))).collect() }
     }
 
     #[test]
     fn a_newer_change_replaces_the_waiting_one_and_the_queue_is_bounded() {
         let mut pending = Vec::new();
-        assert_eq!(coalesce(&mut pending, change("a", 1, "/style/radius_scale")), Ok(None));
-        assert_eq!(coalesce(&mut pending, change("b", 2, "/style/radius_scale")), Ok(None), "another plugin's change waits too");
-        assert_eq!(coalesce(&mut pending, change("a", 3, "/style/radius_scale")), Ok(Some((1, "/style/radius_scale".into()))));
+        assert_eq!(coalesce(&mut pending, change("a", 1, &["/style/radius_scale"])), Ok(None));
+        assert_eq!(coalesce(&mut pending, change("b", 2, &["/style/radius_scale"])), Ok(None), "another plugin's change waits too");
+        assert_eq!(coalesce(&mut pending, change("a", 3, &["/style/radius_scale"])), Ok(Some((1, json!({"pointer": "/style/radius_scale", "replaced": true})))));
         assert_eq!(pending.iter().map(|c| c.id).collect::<Vec<_>>(), [2, 3], "one change per plugin and setting, newest last");
-        for id in 10..10 + (MAX_PENDING as u64 - 2) {
-            assert!(coalesce(&mut pending, change("a", id, &format!("/style/k{id}"))).is_ok());
+        // A batch replaces only a batch of exactly the same settings.
+        assert_eq!(coalesce(&mut pending, change("a", 4, &["/style/radius_scale", "/style/shadows"])), Ok(None));
+        assert_eq!(coalesce(&mut pending, change("a", 5, &["/style/radius_scale", "/style/shadows"])).unwrap().unwrap().0, 4);
+        assert_eq!(pending.iter().map(|c| c.id).collect::<Vec<_>>(), [2, 3, 5]);
+        for id in 10..10 + (MAX_PENDING as u64 - 3) {
+            assert!(coalesce(&mut pending, change("a", id, &[&format!("/style/k{id}")])).is_ok());
         }
-        assert_eq!(coalesce(&mut pending, change("a", 99, "/style/other")), Err(()), "bounded");
-        assert!(coalesce(&mut pending, change("a", 100, "/style/radius_scale")).is_ok(), "replacing still fits");
+        assert_eq!(coalesce(&mut pending, change("a", 99, &["/style/other"])), Err(()), "bounded");
+        assert!(coalesce(&mut pending, change("a", 100, &["/style/radius_scale"])).is_ok(), "replacing still fits");
         assert_eq!(pending.len(), MAX_PENDING);
+    }
+
+    #[test]
+    fn answers_name_every_setting_of_a_batch() {
+        let one = change("a", 1, &["/style/shadows"]);
+        assert_eq!(one.stored(vec![json!(true)]), json!({"pointer": "/style/shadows", "value": true}));
+        let batch = change("a", 2, &["/style/shadows", "/style/borders"]);
+        assert_eq!(batch.stored(vec![json!(true), json!(false)]), json!({"changes": [{"pointer": "/style/shadows", "value": true}, {"pointer": "/style/borders", "value": false}]}));
+        assert_eq!(batch.replaced(), json!({"changes": [{"pointer": "/style/shadows"}, {"pointer": "/style/borders"}], "replaced": true}));
     }
 }
