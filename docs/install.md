@@ -129,6 +129,7 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--dry-run` | Show everything that would happen, change nothing |
 | `--yes` | Don't ask; take every default |
 | `--no-verify` | Install this binary even if its published checksum is unavailable or doesn't match |
+| `--companion agent` | Also install a [companion](command-agent.md#companions) beside `mandara` (repeatable): `agent` is the on-device AI agent, `mandara-agent` |
 
 With a terminal, `mandara install` opens on its own screen: the MANDARA
 wordmark and an arrow-key menu that picks the compositor to integrate with
@@ -140,8 +141,13 @@ run without a terminal skips the screen and prints the one-line plan
 instead. Dry runs also keep the installer heading on one line. Esc, `q`
 or Ctrl-C leaves it without changing anything.
 
-`mandara uninstall` removes the binary and desktop entry and empties the
-compositor drop-ins; your settings are kept.
+`mandara uninstall` removes the binary, its companions and the desktop entry
+and empties the compositor drop-ins; your settings are kept.
+
+The on-device AI agent is an optional [companion](command-agent.md#companions),
+`mandara-agent`, kept out of the main binary. Install it later from **Studio →
+AI Shell Agent**, or now with `--companion agent`. Companions already
+installed are always kept at the shell's version.
 
 ### Languages
 

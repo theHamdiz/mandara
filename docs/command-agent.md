@@ -1,7 +1,8 @@
 # Local shell commands
 
-Open **Studio → AI Shell Agent** under **Extend**, enable natural language
-shell control and choose a compiler. Download the required models from that
+Open **Studio → AI Shell Agent** under **Extend**, install the agent's
+companion (see [Companions](#companions)), enable natural language shell
+control and choose a compiler. Download the required models from that
 page. Downloads show their actual byte counts in the card background, verify
 SHA-256 before installation and build a command index. Pause keeps partial
 files for resume; Cancel removes partial files. Models have their own licenses,
@@ -45,7 +46,8 @@ loads first only to translate or split a request.
 The test bench shows the candidates, generated JSON and measured retrieval
 and compilation time without executing anything. It also has a purge button.
 
-Each request runs in a short-lived child invocation of the same Rust binary.
+Each request runs in a short-lived `mandara-agent worker` process, the
+[companion](#companions) beside `mandara`.
 Loading, tokenization, retrieval and sampling stay off the UI thread. Only retrieved tools enter
 the compiler context, with the compatible alternatives for each intent. A grammar masks invalid tokens;
 the output is checked again against those schemas and the live dispatcher.
@@ -61,7 +63,9 @@ The index is cached at
 `$XDG_CACHE_HOME/mandara/agent/mandara-commands-embeddings.bin` and rebuilt when
 command descriptions, arguments, examples or the router model change. Typed
 Studio settings are indexed as `config set` actions, including their real
-paths, choices and numeric bounds. This catalog is built inside the worker. A stale
+paths, choices and numeric bounds. A short-lived `mandara agent-catalog`
+process prints this catalog for each request, so the shell itself never keeps
+it. A stale
 or corrupt cache is rejected. Setup can spend longer building this cache;
 interactive inference keeps the 15-second limit.
 
@@ -84,6 +88,8 @@ Download all required models**. Installed model files are verified and reused;
 this setup step has more time to build the index than an ordinary query.
 `agent preview` never executes its output. `agent purge` cancels the shell's
 active inference requests; Studio's purge button cancels both processes.
+`agent status` includes the companion's state (`missing`, `ready`,
+`incompatible` or `broken`), version, path and size.
 
 Candidates remain visible beneath a compiled launcher preview. Choose an
 alternative to compile it with your original request, then review the new
@@ -94,3 +100,42 @@ verse, hadith or calendar source. `!enable light mode` changes appearance;
 `!read quran 2:255` opens a specific ayah and keeps the reference you supplied.
 `!disable on-screen displays` turns that feature off. Include values directly,
 such as `!set volume to 47`.
+
+## Companions
+
+The inference runtime (Candle, llguidance and the tokenizers) is not part of
+the `mandara` binary. It ships as a **companion**: a separate executable,
+`mandara-agent`, that lives in the same folder as `mandara` and always has
+the same version. Mandara looks for it beside its own executable;
+`MANDARA_COMPANION_DIR=/absolute/folder` points it somewhere else.
+
+- **Install it** in **Studio → AI Shell Agent → AI agent companion →
+  Install**, or with `mandara companion install agent`. Mandara downloads it
+  from its own version's release, checks it against the signed
+  `SHA256SUMS` and `update.json`, and writes it next to `mandara`
+  atomically.
+- **Updates:** Studio → About → Update now updates every installed
+  companion together with Mandara, and rolling back puts both back. A
+  companion that can't be updated keeps its old copy, is reported, and is
+  never left half-written; install it again from Studio.
+- **Packages:** the Arch packages, `.deb`, `.rpm` and the Nix package ship
+  `mandara-agent` next to `mandara`. Studio then shows "Installed by your
+  package manager" instead of the buttons.
+- **The installer:** `mandara install --companion agent` installs it with the
+  shell (`--dry-run` lists it); companions already installed are always kept
+  at the shell's version, and `mandara uninstall` removes them.
+- **From source:** `cargo xtask build` builds `mandara` and `mandara-agent`
+  together (`--no-companions` skips it); a plain
+  `cargo build --release -p mandara-agent` works too.
+
+When the companion is missing, the launcher's `!` row and the test bench say
+so and point to Studio. Mandara checks a companion with
+`mandara-agent --companion-info`, which prints its id, version and protocol;
+one that speaks another protocol is refused until it is updated.
+
+```sh
+mandara companion list            # every companion and its state
+mandara companion status agent    # version, path, who manages it
+mandara companion install agent   # for exactly this Mandara version
+mandara companion remove agent
+```

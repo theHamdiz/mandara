@@ -6,7 +6,19 @@ About → What's new shows it too.
 
 ## Unreleased
 
-MangoWM's overview settings in Studio now change the overview you open.
+The AI Shell Agent becomes an optional companion program, so Mandara
+itself gets smaller, and MangoWM's overview settings in Studio now change
+the overview you open.
+
+### Improved
+
+- **A smaller Mandara, with the AI agent as an optional companion.** The
+  on-device AI Shell Agent now runs in its own program, `mandara-agent`,
+  installed beside Mandara only when you want it: open Studio → AI Shell
+  Agent and press Install (or run `mandara companion install agent`). It is
+  always the same version as Mandara, updates and rolls back with it, and
+  the Arch, Debian, Fedora and Nix packages include it. Without it, the
+  launcher's `!` row tells you where to install it. (#320)
 
 ### Fixed
 

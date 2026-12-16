@@ -146,8 +146,12 @@ Every push and pull request runs:
 - **Installer**: the installer is the binary (`crates/mandara-install`); its
   unit tests (argument parsing, per-family dry-run plans, package-manager
   argv, SHA-256 checks, desktop entry, uninstall) run with the workspace
-  tests, then `mandara install --dry-run --no-deps --yes` walks every step
-  on the runner.
+  tests, then `mandara install --dry-run --no-deps --yes --companion agent`
+  walks every step on the runner.
+- **Companions**: the test and musl jobs run `mandara-agent --companion-info`
+  and the Nix job checks `result/bin/mandara-agent`; an xtask test fails if
+  the shell's own dependency graph ever links the agent's inference runtime
+  (Candle, llguidance, the tokenizers) again.
 
 ## Release (`.github/workflows/release.yml`)
 
@@ -169,6 +173,7 @@ On every push to `main` (not on its own `chore(release)` commits):
    | `mandara-<v>-x86_64-linux-gnu.tar.gz` | any x86_64 |
    | `mandara-<v>-x86_64-linux-gnu-x86-64-v3.tar.gz` | x86_64 with AVX2 (Haswell, Zen and later) |
    | `mandara-<v>-aarch64-linux-gnu.tar.gz` | ARM64 |
+   | `mandara-agent-<v>-<target>[-<variant>].tar.gz` | the AI agent [companion](command-agent.md#companions) for each build above: `bin/mandara-agent` and its licence notices (the main tarball never contains it) |
    | `mandara_<v>-1_amd64.deb`, `mandara_<v>-1_arm64.deb` | Debian, Ubuntu |
    | `mandara-<v>-1.x86_64.rpm`, `mandara-<v>-1.aarch64.rpm` | Fedora, openSUSE |
    | `PKGBUILD` | Arch (`mandara-shell-bin`, the same recipe as the AUR package) |
@@ -176,7 +181,7 @@ On every push to `main` (not on its own `chore(release)` commits):
    | `mandara-<v>-<target>[-<variant>].build.toml` | build manifest: source fingerprint, toolchain, binary SHA-256, lines of code |
    | `mandara-<old>-to-<v>-<target>[-<variant>].patch.zst` | delta update from each of the last five releases (see below) |
    | `mandara-<v>-<code>.mlang`, `mandara-<v>-<code>.mlang.zst` | language packs, one per language (see [Language packs](#language-packs)); the `.zst` is what the shell downloads |
-   | `update.json` | update manifest: per target the tarball, `bin/mandara` and patches, with SHA-256s and sizes; `locales`: the language packs |
+   | `update.json` | update manifest: per target the tarball, `bin/mandara` and patches, with SHA-256s and sizes; `companions`: per companion and target its archive and binary; `locales`: the language packs |
    | `SHA256SUMS` | checksums of everything |
    | `SHA256SUMS.sig` | Ed25519 signature of `SHA256SUMS` by the release key (see [Signed releases](#signed-releases)) |
 
@@ -318,7 +323,10 @@ part lists the full download only. The updater takes the patch whose
 releases still updates by patch; anything older takes the full download.
 The publish job merges the parts with `jq` into `update.json`, and patches
 and manifest go into `SHA256SUMS` and the provenance attestation like
-every other artifact. Each extra patch adds about a minute to a build job.
+every other artifact. Each part also lists the target's companion archives
+(`companions`, merged per id): companions have no patches; the updater
+downloads them whole after the shell and checks them against `update.json`
+and `SHA256SUMS`. Builds older than companions ignore the field. Each extra patch adds about a minute to a build job.
 
 ```json
 {
@@ -328,6 +336,15 @@ every other artifact. Each extra patch adds about a minute to a build job.
       "archive": { "file": "mandara-0.2.0-x86_64-linux-gnu-x86-64-v3.tar.gz", "sha256": "…", "size": 41958862 },
       "binary": { "path": "bin/mandara", "sha256": "…", "size": 103729296 },
       "patches": [ { "from": "0.1.9", "from_sha256": "…", "file": "mandara-0.1.9-to-0.2.0-x86_64-linux-gnu-x86-64-v3.patch.zst", "sha256": "…", "size": 7223906 } ]
+    }
+  },
+  "companions": {
+    "agent": {
+      "x86_64-linux-gnu-x86-64-v3": {
+        "archive": { "file": "mandara-agent-0.2.0-x86_64-linux-gnu-x86-64-v3.tar.gz", "sha256": "…", "size": 9123456 },
+        "binary": { "path": "bin/mandara-agent", "sha256": "…", "size": 21345678 },
+        "patches": []
+      }
     }
   },
   "locales": {
@@ -831,6 +848,14 @@ matching binary (other architectures). `--from-source` builds with
 verified, when Rust is missing). `MANDARA_RELEASE_BASE=<url>` (with
 `--version`) installs from a mirror. `--dry-run` prints every step and
 changes nothing.
+
+`--companion agent` (repeatable) also installs a
+[companion](command-agent.md#companions) beside `~/.local/bin/mandara`: from
+the same release as the shell (its own archive, checked against the signed
+`SHA256SUMS`), from beside a local build, or built with `--from-source`
+(`cargo xtask build`; without companions it passes `--no-companions`).
+Companions already installed are kept at the shell's version; `mandara
+uninstall` removes them.
 
 Every release also carries version-less copies of the tarballs
 (`mandara-<target>.tar.gz`), so
