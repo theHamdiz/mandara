@@ -208,7 +208,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = Env::under(dir.path());
         let staged = Staged { name: "mandara-splash".into(), dir: env.stage(Kind::Plymouth).join("mandara-splash"), include: None };
-        let approved = Approved { digest: "0123456789abcdef0123".into(), request: PlanRequest::Splash { theme: SplashChoice::Staged(staged) } };
+        let approved = Approved { digest: "0123456789abcdef".repeat(4), request: PlanRequest::Splash { theme: SplashChoice::Staged(staged) } };
         let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let log = seen.clone();
         let host = Host { sys: Sys::under(dir.path()), admin: Box::new(move |args| {
@@ -220,11 +220,22 @@ mod tests {
         result.unwrap();
         let [Event::Outcome { outcome }] = &events(&out)[..] else { panic!() };
         assert!(outcome.ok);
-        let seen = seen.borrow();
-        assert_eq!((seen[0].0.as_str(), &seen[0].1), ("apply", &approved));
-        assert!(!seen[0].2.exists(), "the request is removed after the root side ran");
+        {
+            let seen = seen.borrow();
+            assert_eq!((seen[0].0.as_str(), &seen[0].1), ("apply", &approved));
+            assert!(!seen[0].2.exists(), "the request is removed after the root side ran");
+        }
         let (result, out) = ask(Request::Restore { id: "../etc".into() }, &env, &host);
         assert!(result.is_err() && matches!(events(&out)[..], [Event::Error { .. }]));
+        // A digest that isn't a SHA-256 never names a file, and the root
+        // side isn't asked.
+        for digest in ["", "ab", "../../../../etc/passwd", "é".repeat(32).as_str(), "0123456789ABCDEF".repeat(4).as_str(), "0123456789abcdef".repeat(5).as_str()] {
+            let bad = Approved { digest: digest.into(), request: approved.request.clone() };
+            let (result, out) = ask(Request::Apply { approved: bad }, &env, &host);
+            assert!(result.is_err() && matches!(events(&out)[..], [Event::Error { .. }]), "{digest:?}");
+        }
+        assert_eq!(seen.borrow().len(), 1, "the root side was never started again");
+        assert!(std::fs::read_dir(env.requests()).unwrap().next().is_none(), "no request file was written");
     }
 
     #[test]

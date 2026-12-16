@@ -101,7 +101,16 @@ edit a file Limine doesn't read.
    back byte for byte; files you edited since keep your edits and only
    Mandara's lines are reverted; the theme folder Mandara installed is
    removed; the menu or initramfs is rebuilt the same checked way.
-8. **What it never does.** It never edits the kernel command line (if the
+8. **One change at a time, finished once approved.** A second apply or
+   restore is refused while one still runs. Closing Studio or stopping a
+   request while the approval prompt is still open withdraws it, and
+   nothing changes. Once you approved, the root side runs out of your
+   session's reach and finishes on its own, even if Studio closed
+   meanwhile: it never waits for anyone to read its progress, and writes
+   every file through a scratch copy and a rename, so no change is left
+   half-written. Its result shows on the Boot tab the next time you open
+   it.
+9. **What it never does.** It never edits the kernel command line (if the
    splash needs `splash` there, it tells you), never replaces GRUB, shim,
    the Limine binary or any signed file, never touches boot entries, and
    only ever replaces theme folders it installed itself.

@@ -376,3 +376,40 @@ fn a_staged_theme_must_belong_to_the_account_that_asked() {
     assert!(load_installed(&sys).dirs.is_empty(), "nothing was installed");
     assert!(super::apply(&sys, &detect::detect(&sys), &approved, &Fake::new(&sys), Some(me)).unwrap().ok);
 }
+
+/// The request file is read with its bound whatever it claims, and only
+/// when it is a regular file.
+#[test]
+fn request_files_are_bounded_and_regular() {
+    let dir = tempfile::tempdir().unwrap();
+    let approved = Approved { request: Request::LimineStyle { style: LimineStyle { backdrop: Some("101010".into()), ..Default::default() } }, digest: "ab".repeat(32) };
+    let good = dir.path().join("good.json");
+    std::fs::write(&good, serde_json::to_vec(&approved).unwrap()).unwrap();
+    assert_eq!(read_request(&good).unwrap(), approved);
+    let big = dir.path().join("big.json");
+    std::fs::write(&big, vec![b' '; REQUEST_MAX as usize + 1]).unwrap();
+    assert!(read_request(&big).unwrap_err().contains("too large"));
+    // A folder, and a FIFO (which would block a plain read forever).
+    assert!(read_request(dir.path()).unwrap_err().contains("regular"));
+    let fifo = dir.path().join("fifo");
+    rustix::fs::mknodat(rustix::fs::CWD, &fifo, rustix::fs::FileType::Fifo, rustix::fs::Mode::from_raw_mode(0o600), 0).unwrap();
+    let opener = std::thread::spawn({
+        let fifo = fifo.clone();
+        // Opening a FIFO for reading waits for a writer.
+        move || drop(std::fs::OpenOptions::new().write(true).open(fifo))
+    });
+    assert!(read_request(&fifo).unwrap_err().contains("regular"));
+    opener.join().unwrap();
+}
+
+/// Only one apply or restore runs at a time: a second is refused while
+/// the first holds the lock, and allowed once it ended.
+#[test]
+fn changes_run_one_at_a_time() {
+    let root = tempfile::tempdir().unwrap();
+    let sys = Sys::under(root.path());
+    let first = exclusive(&sys).unwrap();
+    assert!(exclusive(&sys).unwrap_err().contains("still running"));
+    drop(first);
+    assert!(exclusive(&sys).is_ok());
+}

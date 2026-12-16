@@ -117,6 +117,14 @@ overview you open.
   updates keep them in step. Boot changes still show their plan first and
   ask for your approval; the part that runs as an administrator is now a
   root-owned copy of the Boot look companion. (#321)
+- **Companions clean up after themselves.** When a picture, a video loop
+  or a theme download is cancelled, runs out of time or fails, the
+  companion and everything it started stop at once, and its half-written
+  files are removed. A companion stops with Studio or the shell too, and
+  the next run clears what it left. Studio's Boot galleries draw at most
+  two theme pictures at a time and stop the ones you no longer need, a
+  second boot change is refused while the first still runs, and when a
+  companion fails, the message now says why in its own words. (#321)
 
 ### Fixed
 

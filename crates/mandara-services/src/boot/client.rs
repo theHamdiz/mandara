@@ -48,7 +48,9 @@ fn ask(request: Request, deadline: Duration, max_output: usize, cancel: Option<&
     let mut events = Vec::new();
     let mut pending: Option<Event> = None;
     let mut error = None;
-    let finish = companion_run::run(Run { companion: &BOOT_LOOK, program: &program, args: &[SUBCOMMAND], request: &body, deadline, max_output, cancel }, |message| match message {
+    let env = super::stage::Env::current();
+    let sweep = |pid: u32| sweep_leftovers(&env, |owner| owner == pid);
+    let finish = companion_run::run(Run { companion: &BOOT_LOOK, program: &program, args: &[SUBCOMMAND], request: &body, deadline, max_output, cancel, leftovers: Some(&sweep) }, |message| match message {
         Message::Line(line) => match serde_json::from_slice::<Event>(line).map_err(|e| format!("{}: {e}", BOOT_LOOK.binary))? {
             Event::Error { message } => {
                 error = Some(message);
@@ -80,31 +82,37 @@ fn ask(request: Request, deadline: Duration, max_output: usize, cancel: Option<&
     match finish {
         _ if error.is_some() => Err(error.unwrap_or_default()),
         Ok(Finish::Done) => Ok(events),
-        Ok(Finish::Cancelled { pid }) => {
-            sweep_cancelled(&super::stage::Env::current(), pid);
-            Err(t("Cancelled").into())
-        }
+        Ok(Finish::Cancelled) => Err(t("Cancelled").into()),
         Err(e) => Err(e),
     }
 }
 
-/// Removes what a cancelled companion (`pid`) left behind: its unpack
-/// folders and its half-downloaded archive.
-fn sweep_cancelled(env: &super::stage::Env, pid: u32) {
-    let unpack = format!("unpack-{pid}-");
+/// The pid in `name` after `prefix` (`<prefix><pid>-…`).
+fn owner(name: &str, prefix: &str) -> Option<u32> {
+    name.strip_prefix(prefix)?.split_once('-')?.0.parse().ok()
+}
+
+/// Removes the unpack folders and half-downloaded archives of the
+/// companions `pick` picks by pid: one that was stopped, or every one that
+/// is gone (it died with an earlier caller, or crashed).
+fn sweep_leftovers(env: &super::stage::Env, pick: impl Fn(u32) -> bool) {
     for entry in std::fs::read_dir(&env.root).into_iter().flatten().flatten() {
-        if entry.file_name().to_string_lossy().starts_with(&unpack) && entry.file_type().is_ok_and(|t| t.is_dir()) {
+        if entry.file_name().to_str().and_then(|n| owner(n, "unpack-")).is_some_and(&pick) && entry.file_type().is_ok_and(|t| t.is_dir()) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
-    let part = format!("{}{pid}-", crate::theme_pkg::DOWNLOAD_PREFIX);
     for entry in std::fs::read_dir(env.downloads()).into_iter().flatten().flatten() {
         let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with(&part) && name.ends_with(".part") && entry.file_type().is_ok_and(|t| t.is_file()) {
+        let Some(name) = name.to_str() else { continue };
+        if name.ends_with(".part") && owner(name, crate::theme_pkg::DOWNLOAD_PREFIX).is_some_and(&pick) && entry.file_type().is_ok_and(|t| t.is_file()) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// Before a download or an import: what companions that are gone left.
+fn sweep_orphans() {
+    sweep_leftovers(&super::stage::Env::current(), companion_run::gone);
 }
 
 
@@ -126,6 +134,7 @@ pub fn status() -> Result<(Detection, Vec<Record>), String> {
 
 /// Downloads a catalog theme, checks its pinned SHA-256 and stages it.
 pub fn stage_catalog(theme: &str, variant: &str, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<Staged, String> {
+    sweep_orphans();
     one(Request::StageCatalog { theme: theme.into(), variant: variant.into() }, DOWNLOAD_DEADLINE, Some(cancel), progress, |e| match e {
         Event::Staged { staged } => Some(staged),
         _ => None,
@@ -134,6 +143,7 @@ pub fn stage_catalog(theme: &str, variant: &str, progress: &dyn Fn(f32), cancel:
 
 /// Stages a theme from an archive, a folder or an https link.
 pub fn import(source: &str, confirmed_unverified: bool, cancel: &AtomicBool) -> Result<Imported, String> {
+    sweep_orphans();
     one(Request::Import { source: source.into(), confirmed_unverified }, DOWNLOAD_DEADLINE, Some(cancel), &quiet, |e| match e {
         Event::Imported { imported } => Some(imported),
         _ => None,
@@ -173,12 +183,13 @@ pub fn restore(id: &str) -> Result<Outcome, String> {
     })
 }
 
-/// The picture a request answered with (`None`: there is none).
-fn picture(request: Request, width: u32, height: u32) -> Result<Option<RgbaImage>, String> {
+/// The picture a request answered with (`None`: there is none). Setting
+/// `cancel` stops the companion at once (a newer picture is wanted).
+fn picture(request: Request, width: u32, height: u32, cancel: Option<&AtomicBool>) -> Result<Option<RgbaImage>, String> {
     if !picture_size_ok(width, height) {
         return Err(format!("picture size {width}×{height} is out of range"));
     }
-    let events = ask(request, QUICK_DEADLINE, rgba_bytes(width, height) + MAX_EVENT_BYTES, None, &quiet)?;
+    let events = ask(request, QUICK_DEADLINE, rgba_bytes(width, height) + MAX_EVENT_BYTES, cancel, &quiet)?;
     for (event, pixels) in events {
         match (event, pixels) {
             (Event::Image { width: w, height: h }, Some(pixels)) => return Ok(RgbaImage::from_raw(w, h, pixels)),
@@ -190,13 +201,13 @@ fn picture(request: Request, width: u32, height: u32) -> Result<Option<RgbaImage
 }
 
 /// "Use my image" (`path`) drawn as the splash at `width × height`.
-pub fn image_preview(path: &Path, options: &Options, width: u32, height: u32) -> Result<RgbaImage, String> {
-    picture(Request::ImagePreview { path: path.to_path_buf(), options: options.clone(), width, height }, width, height)?.ok_or_else(|| format!("{}: no picture", BOOT_LOOK.binary))
+pub fn image_preview(path: &Path, options: &Options, width: u32, height: u32, cancel: Option<&AtomicBool>) -> Result<RgbaImage, String> {
+    picture(Request::ImagePreview { path: path.to_path_buf(), options: options.clone(), width, height }, width, height, cancel)?.ok_or_else(|| format!("{}: no picture", BOOT_LOOK.binary))
 }
 
 /// A theme's own picture drawn to fill `width × height`, if it has one.
-pub fn theme_preview(kind: Kind, dir: &Path, width: u32, height: u32) -> Result<Option<RgbaImage>, String> {
-    picture(Request::ThemePreview { kind, dir: dir.to_path_buf(), width, height }, width, height)
+pub fn theme_preview(kind: Kind, dir: &Path, width: u32, height: u32, cancel: Option<&AtomicBool>) -> Result<Option<RgbaImage>, String> {
+    picture(Request::ThemePreview { kind, dir: dir.to_path_buf(), width, height }, width, height, cancel)
 }
 
 #[cfg(test)]
@@ -204,17 +215,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_cancelled_companions_leftovers_are_swept() {
+    fn a_stopped_companions_leftovers_are_swept() {
         let dir = tempfile::tempdir().unwrap();
         let env = super::super::stage::Env::under(dir.path());
         std::fs::create_dir_all(env.root.join("unpack-42-1/archive")).unwrap();
         std::fs::create_dir_all(env.root.join("unpack-421-1")).unwrap();
+        std::fs::create_dir_all(env.root.join("unpack-x-1")).unwrap();
         std::fs::create_dir_all(env.downloads()).unwrap();
         std::fs::write(env.downloads().join(".download-42-7.part"), b"x").unwrap();
         std::fs::write(env.downloads().join(".download-43-7.part"), b"x").unwrap();
-        sweep_cancelled(&env, 42);
-        assert!(!env.root.join("unpack-42-1").exists() && env.root.join("unpack-421-1").exists());
+        std::fs::write(env.downloads().join(".download-42-7.tar"), b"x").unwrap();
+        sweep_leftovers(&env, |pid| pid == 42);
+        assert!(!env.root.join("unpack-42-1").exists() && env.root.join("unpack-421-1").exists() && env.root.join("unpack-x-1").exists());
         assert!(!env.downloads().join(".download-42-7.part").exists() && env.downloads().join(".download-43-7.part").exists());
+        assert!(env.downloads().join(".download-42-7.tar").exists(), "only half-downloaded archives");
+        // Those of companions that are gone; a live process's stay.
+        let me = std::process::id();
+        std::fs::create_dir_all(env.root.join(format!("unpack-{me}-1"))).unwrap();
+        sweep_leftovers(&env, companion_run::gone);
+        assert!(env.root.join(format!("unpack-{me}-1")).exists());
     }
 
     #[test]

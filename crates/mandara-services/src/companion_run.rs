@@ -2,29 +2,51 @@
 //! request: the shell writes a JSON request on its input and closes it, and
 //! the companion answers with newline-delimited JSON events on its output,
 //! some of them followed by a raw payload of a size the event names (a
-//! picture's pixels, so nothing is encoded twice). The companion is killed
-//! and reaped on every exit path (cancellation, the deadline, a malformed
-//! answer, an error in the caller's handler), and its output is bounded
-//! before anything is allocated for it.
+//! picture's pixels, so nothing is encoded twice). Its output is bounded
+//! before anything is allocated for it, and the end of its error output is
+//! kept for the failure message (a panic's own words, not just a signal).
+//!
+//! The companion runs in its own process group and dies with the thread
+//! that started it. However a run ends (done, cancelled, the deadline, a
+//! malformed or oversized answer, an error in the caller's handler, the
+//! caller going away), the whole group is killed and the companion reaped,
+//! and unless it finished, [`Run::leftovers`] then sweeps what it left
+//! half-written (its temporary names carry its pid). Whatever a companion
+//! starts runs in that group too: Boot look's pkexec is stopped with it
+//! while it still waits for your approval. Once you approved, the root side
+//! runs as root, out of the user's reach, and finishes on its own (it never
+//! depends on anyone reading its output, and writes every file through a
+//! scratch copy and a rename), so a stopped request never leaves a boot
+//! configuration half-written.
 //!
 //! The wallpaper generator (`mandara-wallgen`) and Boot look
 //! (`mandara-boot-look`) run through this; nothing of their rendering or
 //! boot code is linked into the shell.
 
-use std::io::{BufRead as _, Write as _};
+use std::io::{BufRead as _, Read as _, Write as _};
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{ChildStderr, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use mandara_i18n::{tf, tr};
 use mandara_version::companions::Companion;
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions};
 
 /// How often cancellation and the deadline are checked while the companion
 /// is quiet (its output wakes the reader at once).
 const WAKE: Duration = Duration::from_millis(10);
 /// Read size from the companion's output.
 const CHUNK: usize = 64 << 10;
+/// How much of the end of the companion's error output is kept: enough
+/// for a panic's message and the lines before it.
+pub const STDERR_TAIL: usize = 4 << 10;
+/// How much of that tail a failure message quotes (the log gets it all).
+const QUOTED_TAIL: usize = 512;
+/// Read size from the companion's error output (on the stack).
+const ERR_CHUNK: usize = 4 << 10;
 
 /// What one message from the companion is.
 pub enum Message<'a> {
@@ -37,11 +59,13 @@ pub enum Message<'a> {
 /// How a run ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Finish {
-    /// The companion answered and exited successfully.
+    /// The companion answered and exited successfully, even if a cancel
+    /// landed after it finished: whether its result stays is the caller's
+    /// call.
     Done,
-    /// Cancelled: the companion (`pid`) was killed and reaped. Files it was
-    /// writing carry its pid in their temporary names.
-    Cancelled { pid: u32 },
+    /// Cancelled: the companion was stopped and reaped, and
+    /// [`Run::leftovers`] swept what it was writing.
+    Cancelled,
 }
 
 /// One request to a companion.
@@ -58,6 +82,11 @@ pub struct Run<'a> {
     /// Most bytes of output read, events and payloads together.
     pub max_output: usize,
     pub cancel: Option<&'a AtomicBool>,
+    /// Called with the companion's pid once it and its group are gone,
+    /// whenever the run did not end in [`Finish::Done`] (cancelled, the
+    /// deadline, a failure, an error in the handler): removes what it left
+    /// half-written.
+    pub leftovers: Option<&'a dyn Fn(u32)>,
 }
 
 /// The Studio page a companion is installed from, for messages.
@@ -79,33 +108,138 @@ pub fn locate(companion: &'static Companion) -> Result<PathBuf, String> {
     crate::self_update::companions::locate(companion).filter(|path| path.is_file()).ok_or_else(|| missing_message(companion))
 }
 
-/// Killed and reaped however the run ends.
-struct Child(std::process::Child);
+/// The companion's process group: killed and the companion reaped however
+/// the run ends, then its leftovers swept unless it finished.
+struct Group<'a> {
+    child: std::process::Child,
+    reaped: bool,
+    done: bool,
+    leftovers: Option<&'a dyn Fn(u32)>,
+}
 
-impl Drop for Child {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+impl Group<'_> {
+    fn pid(&self) -> Pid {
+        Pid::from_child(&self.child)
     }
+
+    /// Whether the companion exited, without reaping it: its pid, and so
+    /// its group's id, stays reserved until [`Group::reap`].
+    fn exited(&self) -> std::io::Result<bool> {
+        Ok(rustix::process::waitid(WaitId::Pid(self.pid()), WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT)?.is_some())
+    }
+
+    /// Kills whatever is left of the group, then reaps the companion. The
+    /// group is signalled only while the companion is unreaped, so its id
+    /// can't name anyone else's group.
+    fn reap(&mut self) -> std::io::Result<ExitStatus> {
+        if !self.reaped {
+            let _ = rustix::process::kill_process_group(self.pid(), Signal::KILL);
+            let _ = self.child.kill();
+        }
+        let status = self.child.wait();
+        self.reaped = true;
+        status
+    }
+}
+
+impl Drop for Group<'_> {
+    fn drop(&mut self) {
+        if !self.reaped {
+            let _ = self.reap();
+        }
+        if !self.done
+            && let Some(sweep) = self.leftovers
+        {
+            sweep(self.child.id());
+        }
+    }
+}
+
+/// The end of the companion's error output, read whenever it has
+/// something so a chatty companion never blocks on a full pipe.
+struct Tail {
+    pipe: Option<ChildStderr>,
+    bytes: Vec<u8>,
+}
+
+impl Tail {
+    fn new(pipe: ChildStderr) -> std::io::Result<Self> {
+        nonblocking(&pipe)?;
+        Ok(Self { pipe: Some(pipe), bytes: Vec::new() })
+    }
+
+    fn fd(&self) -> Option<BorrowedFd<'_>> {
+        self.pipe.as_ref().map(AsFd::as_fd)
+    }
+
+    /// Reads what is waiting, keeping the last [`STDERR_TAIL`] bytes.
+    fn drain(&mut self) {
+        let Some(pipe) = self.pipe.as_mut() else { return };
+        let mut chunk = [0u8; ERR_CHUNK];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => {
+                    self.pipe = None;
+                    return;
+                }
+                Ok(n) => {
+                    self.bytes.extend_from_slice(&chunk[..n]);
+                    if self.bytes.len() > STDERR_TAIL {
+                        self.bytes.drain(..self.bytes.len() - STDERR_TAIL);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
+                Err(_) => {
+                    self.pipe = None;
+                    return;
+                }
+            }
+        }
+    }
+
+    /// `message`, followed by the end of what the companion said on its
+    /// error output (all of it goes to the log).
+    fn explain(&self, companion: &Companion, message: String) -> String {
+        let text = String::from_utf8_lossy(&self.bytes);
+        let text = text.trim();
+        if text.is_empty() {
+            return message;
+        }
+        tracing::warn!(companion = companion.binary, "{message}:\n{text}");
+        let mut from = text.len().saturating_sub(QUOTED_TAIL);
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+        format!("{message}: {}", &text[from..])
+    }
+}
+
+fn nonblocking(fd: &impl AsFd) -> std::io::Result<()> {
+    let flags = rustix::fs::fcntl_getfl(fd)?;
+    rustix::fs::fcntl_setfl(fd, flags | rustix::fs::OFlags::NONBLOCK)?;
+    Ok(())
 }
 
 /// Starts the companion, hands it the request and passes every message to
 /// `on`. `on` returns `Some(n)` after a line that announces an `n`-byte
-/// payload. Blocking: call on a background thread.
+/// payload. Blocking: call on a background thread; the companion dies with
+/// that thread.
 pub fn run(r: Run<'_>, mut on: impl FnMut(Message<'_>) -> Result<Option<usize>, String>) -> Result<Finish, String> {
     let cancelled = || r.cancel.is_some_and(|c| c.load(Ordering::Acquire));
     let start = Instant::now();
-    let mut child = Child(
-        Command::new(r.program)
-            .args(r.args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("{}: {e}", r.program.display()))?,
-    );
-    let pid = child.0.id();
-    if let Some(mut input) = child.0.stdin.take() {
+    let late = || start.elapsed() >= r.deadline;
+    let too_long = || tf("{binary} took too long and was stopped", &[("binary", &r.companion.binary)]);
+    let mut command = Command::new(r.program);
+    // Its own group, so everything it starts is stopped with it.
+    command.args(r.args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+    let parent = std::process::id();
+    // SAFETY: only async-signal-safe syscalls run between fork and exec.
+    unsafe {
+        command.pre_exec(move || crate::renderer_worker::parent_death_signal(libc::SIGKILL, parent));
+    }
+    let mut group = Group { child: command.spawn().map_err(|e| format!("{}: {e}", r.program.display()))?, reaped: false, done: false, leftovers: r.leftovers };
+    if let Some(mut input) = group.child.stdin.take() {
         // A companion that refuses the request closes its input early.
         if let Err(e) = input.write_all(r.request)
             && e.kind() != std::io::ErrorKind::BrokenPipe
@@ -113,26 +247,26 @@ pub fn run(r: Run<'_>, mut on: impl FnMut(Message<'_>) -> Result<Option<usize>, 
             return Err(e.to_string());
         }
     }
-    let output = child.0.stdout.take().ok_or("missing companion output")?;
-    let flags = rustix::fs::fcntl_getfl(&output).map_err(|e| e.to_string())?;
-    rustix::fs::fcntl_setfl(&output, flags | rustix::fs::OFlags::NONBLOCK).map_err(|e| e.to_string())?;
+    let output = group.child.stdout.take().ok_or("missing companion output")?;
+    nonblocking(&output).map_err(|e| e.to_string())?;
+    let mut errors = Tail::new(group.child.stderr.take().ok_or("missing companion error output")?).map_err(|e| e.to_string())?;
     let mut output = std::io::BufReader::with_capacity(CHUNK, output);
     let mut line = Vec::new();
     let mut payload: Option<(Vec<u8>, usize)> = None;
     let mut total = 0usize;
     loop {
         if cancelled() {
-            drop(child);
-            return Ok(Finish::Cancelled { pid });
+            return Ok(Finish::Cancelled);
         }
-        if start.elapsed() >= r.deadline {
-            return Err(tf("{binary} took too long and was stopped", &[("binary", &r.companion.binary)]));
+        if late() {
+            return Err(too_long());
         }
         let bytes = match output.fill_buf() {
             Ok([]) => break,
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                wait_readable(output.get_ref());
+                wait_readable(Some(output.get_ref().as_fd()), errors.fd());
+                errors.drain();
                 continue;
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -181,40 +315,88 @@ pub fn run(r: Run<'_>, mut on: impl FnMut(Message<'_>) -> Result<Option<usize>, 
         }
         output.consume(n);
     }
+    // Its output ended: it is exiting. Waiting for that stays cancellable
+    // and within the deadline.
+    let status = loop {
+        errors.drain();
+        if group.exited().map_err(|e| e.to_string())? {
+            break group.reap().map_err(|e| e.to_string())?;
+        }
+        if cancelled() {
+            return Ok(Finish::Cancelled);
+        }
+        if late() {
+            return Err(too_long());
+        }
+        wait_readable(None, errors.fd());
+    };
+    // What it wrote last (a panic's message).
+    errors.drain();
     if !line.is_empty() || payload.is_some() {
-        return Err(tf("{binary} stopped in the middle of its answer", &[("binary", &r.companion.binary)]));
-    }
-    let status = child.0.wait().map_err(|e| e.to_string())?;
-    if cancelled() {
-        return Ok(Finish::Cancelled { pid });
+        return Err(errors.explain(r.companion, tf("{binary} stopped in the middle of its answer", &[("binary", &r.companion.binary)])));
     }
     if !status.success() {
-        return Err(tf("{binary} failed ({status})", &[("binary", &r.companion.binary), ("status", &status)]));
+        return Err(errors.explain(r.companion, tf("{binary} failed ({status})", &[("binary", &r.companion.binary), ("status", &status)])));
     }
+    group.done = true;
     Ok(Finish::Done)
 }
 
-/// Waits until the companion's output has something (or [`WAKE`] passes).
-fn wait_readable(fd: &impl std::os::fd::AsFd) {
+/// Waits until the companion's output or error output has something (or
+/// [`WAKE`] passes).
+fn wait_readable(output: Option<BorrowedFd<'_>>, errors: Option<BorrowedFd<'_>>) {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    let mut fds = [PollFd::new(fd, PollFlags::IN | PollFlags::HUP | PollFlags::ERR)];
+    let flags = PollFlags::IN | PollFlags::HUP | PollFlags::ERR;
+    let Some(first) = output.or(errors) else {
+        std::thread::sleep(WAKE);
+        return;
+    };
+    // Polling one descriptor twice is harmless and keeps this off the heap.
+    let mut fds = [PollFd::from_borrowed_fd(first, flags), PollFd::from_borrowed_fd(errors.unwrap_or(first), flags)];
     let timeout = Timespec { tv_sec: 0, tv_nsec: WAKE.as_nanos() as i64 };
     if poll(&mut fds, Some(&timeout)).is_err() {
         std::thread::sleep(WAKE);
     }
 }
 
-/// Removes what a cancelled companion (`pid`) left half-written in `dir`:
+/// `name`'s parts when it is a hidden temporary file `.<inner>.tmp-<pid>`.
+fn temporary(name: &str) -> Option<(&str, u32)> {
+    let (inner, pid) = name.strip_prefix('.')?.rsplit_once(".tmp-")?;
+    (!inner.is_empty() && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then_some(())?;
+    Some((inner, pid.parse().ok()?))
+}
+
+/// Removes what a stopped companion (`pid`) left half-written in `dir`:
 /// hidden temporary files named `.<name>.tmp-<pid>`.
 pub fn sweep_partial(dir: &Path, pid: u32) {
-    let suffix = format!(".tmp-{pid}");
+    sweep_temporary(dir, |_, owner| owner == pid);
+}
+
+/// Removes the hidden temporary files `.<name>.tmp-<pid>` in `dir` whose
+/// process is gone (a companion that died with its caller, or a crash) and
+/// whose `name` `ours` recognises. A live process's files are never
+/// touched.
+pub fn sweep_orphaned(dir: &Path, ours: impl Fn(&str) -> bool) {
+    sweep_temporary(dir, |inner, owner| ours(inner) && gone(owner));
+}
+
+fn sweep_temporary(dir: &Path, pick: impl Fn(&str, u32) -> bool) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') && name.ends_with(&suffix) && entry.file_type().is_ok_and(|t| t.is_file()) {
+        if let Some((inner, owner)) = name.to_str().and_then(temporary)
+            && pick(inner, owner)
+            && entry.file_type().is_ok_and(|t| t.is_file())
+        {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// Whether no process `pid` exists any more. A process this user can't
+/// signal still exists.
+pub fn gone(pid: u32) -> bool {
+    let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else { return false };
+    rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH)
 }
 
 #[cfg(test)]
@@ -222,92 +404,279 @@ mod tests {
     use super::*;
     use mandara_version::companions::WALLGEN;
 
-    fn script(dir: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt as _;
-        let path = dir.join("companion");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+    /// The test that plays a companion ([`fixture`]).
+    const FIXTURE: &str = "companion_run::tests::fixture";
+    /// A fixture's first line: everything before it is the test harness's
+    /// own banner and is skipped.
+    const READY: &str = "fixture ready";
+
+    /// This very test binary, started as the companion in `mode` (`dir`:
+    /// where it writes files). The extra arguments are test filters that
+    /// match nothing, which the fixture reads back.
+    fn args(mode: &str, dir: Option<&Path>) -> Vec<String> {
+        let mut args: Vec<String> = [FIXTURE, "--exact", "--ignored", "--nocapture", "--test-threads=1", "-q"].map(String::from).into();
+        args.push(format!("fixture-mode={mode}"));
+        args.extend(dir.map(|d| format!("fixture-dir={}", d.display())));
+        args
     }
 
-    /// Runs `program`, retrying while a fork elsewhere in the test binary
-    /// briefly holds the fresh script open for writing ("Text file busy").
-    fn run_collect(program: &Path, max: usize, cancel: Option<&AtomicBool>, deadline: Duration) -> (Result<Finish, String>, Vec<String>, Vec<Vec<u8>>) {
-        for _ in 0..100 {
-            let (mut lines, mut payloads) = (Vec::new(), Vec::new());
-            let result = run(Run { companion: &WALLGEN, program, args: &["serve"], request: b"{\"op\":\"x\"}", deadline, max_output: max, cancel }, |m| match m {
-                Message::Line(l) => {
-                    let l = String::from_utf8_lossy(l).into_owned();
-                    let size = l.strip_prefix("payload ").and_then(|n| n.parse().ok());
-                    lines.push(l);
-                    Ok(size)
+    fn arg(prefix: &str) -> Option<String> {
+        std::env::args().find_map(|a| a.strip_prefix(prefix).map(String::from))
+    }
+
+    struct Collected {
+        result: Result<Finish, String>,
+        lines: Vec<String>,
+        payloads: Vec<Vec<u8>>,
+    }
+
+    fn collect(mode: &str, dir: Option<&Path>, max: usize, cancel: Option<&AtomicBool>, deadline: Duration, leftovers: Option<&dyn Fn(u32)>) -> Collected {
+        let exe = std::env::current_exe().unwrap();
+        let args = args(mode, dir);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (mut lines, mut payloads, mut ready) = (Vec::new(), Vec::new(), false);
+        let result = run(Run { companion: &WALLGEN, program: &exe, args: &args, request: b"{\"op\":\"x\"}", deadline, max_output: max, cancel, leftovers }, |m| match m {
+            Message::Line(l) => {
+                let l = String::from_utf8_lossy(l).into_owned();
+                if !ready {
+                    ready = l == READY;
+                    return Ok(None);
                 }
-                Message::Payload(p) => {
-                    payloads.push(p);
-                    Ok(None)
-                }
-            });
-            if result.as_ref().is_err_and(|e| e.contains("busy")) {
-                std::thread::sleep(Duration::from_millis(20));
-                continue;
+                let size = l.strip_prefix("payload ").and_then(|n| n.parse().ok());
+                lines.push(l);
+                Ok(size)
             }
-            return (result, lines, payloads);
+            Message::Payload(p) => {
+                payloads.push(p);
+                Ok(None)
+            }
+        });
+        Collected { result, lines, payloads }
+    }
+
+    fn quick(mode: &str) -> Collected {
+        collect(mode, None, 1 << 20, None, Duration::from_secs(20), None)
+    }
+
+    /// Whether `pid` is gone or only a zombie waiting for its new parent.
+    fn dead(pid: u32) -> bool {
+        gone(pid) || std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|s| s.rsplit_once(") ").map(|(_, rest)| rest.starts_with('Z'))).unwrap_or(false)
+    }
+
+    fn eventually(what: &str, check: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !check() {
+            assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+            std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("the fixture stayed busy");
+    }
+
+    /// The companion each test starts: this binary, in a fixture mode.
+    #[test]
+    #[ignore = "a companion played by this test binary; the tests above start it"]
+    fn fixture() {
+        let Some(mode) = arg("fixture-mode=") else { return };
+        let dir = arg("fixture-dir=").map(PathBuf::from);
+        let mut request = String::new();
+        if mode != "sleeper" {
+            std::io::stdin().read_to_string(&mut request).unwrap();
+        }
+        let mut out = std::io::stdout().lock();
+        let mut say = |bytes: &[u8]| {
+            out.write_all(bytes).unwrap();
+            out.flush().unwrap();
+        };
+        if mode != "sleeper" {
+            say(format!("{READY}\n").as_bytes());
+        }
+        let nap = || std::thread::sleep(Duration::from_secs(30));
+        let code = match mode.as_str() {
+            "echo" => {
+                say(format!("got {request}\npayload 5\nab").as_bytes());
+                std::thread::sleep(Duration::from_millis(50));
+                say(b"cde");
+                say(b"done\n");
+                0
+            }
+            "flood" => loop {
+                say(b"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n");
+            },
+            "big-payload" => {
+                say(b"payload 999999\n");
+                0
+            }
+            "fail" => 3,
+            "no-newline" => {
+                say(b"no newline");
+                0
+            }
+            "cut-payload" => {
+                say(b"payload 10\nabc");
+                0
+            }
+            "crash" => {
+                // Far more than a pipe holds, then its last words.
+                let mut err = std::io::stderr().lock();
+                for _ in 0..4096 {
+                    err.write_all(&[b'.'; 63]).unwrap();
+                    err.write_all(b"\n").unwrap();
+                }
+                err.write_all("last words: the palette exploded ✗\n".as_bytes()).unwrap();
+                101
+            }
+            "linger" => {
+                say(b"done\n");
+                // Its output closed, it keeps running.
+                let null = std::fs::File::open("/dev/null").unwrap();
+                // SAFETY: replaces this process's own standard output.
+                unsafe { libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&null), libc::STDOUT_FILENO) };
+                nap();
+                0
+            }
+            "group" => {
+                let dir = dir.unwrap();
+                // Something it started, as Boot look starts pkexec.
+                let mut helper = Command::new(std::env::current_exe().unwrap()).args(args("sleeper", None)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+                std::fs::write(dir.join(format!(".x.webp.tmp-{}", std::process::id())), b"half").unwrap();
+                std::fs::write(dir.join("helper.tmp"), helper.id().to_string()).unwrap();
+                std::fs::rename(dir.join("helper.tmp"), dir.join("helper")).unwrap();
+                nap();
+                // Only reached when nobody stopped the group.
+                let _ = helper.kill();
+                let _ = helper.wait();
+                0
+            }
+            _ => {
+                nap();
+                0
+            }
+        };
+        std::process::exit(code);
     }
 
     #[test]
     fn lines_and_payloads_arrive_in_order_and_the_request_is_delivered() {
-        let dir = tempfile::tempdir().unwrap();
-        // Echoes the request, then a 5-byte payload split over two writes.
-        let p = script(dir.path(), "[ \"$1\" = serve ] || exit 9\nreq=$(cat)\necho \"got $req\"\necho 'payload 5'\nprintf 'ab'\nsleep 0.05\nprintf 'cde'\necho done");
-        let (result, lines, payloads) = run_collect(&p, 1 << 20, None, Duration::from_secs(10));
-        assert_eq!(result.unwrap(), Finish::Done);
-        assert_eq!(lines, ["got {\"op\":\"x\"}", "payload 5", "done"]);
-        assert_eq!(payloads, [b"abcde".to_vec()]);
+        let c = quick("echo");
+        assert_eq!(c.result.unwrap(), Finish::Done);
+        assert_eq!(c.lines, ["got {\"op\":\"x\"}", "payload 5", "done"]);
+        assert_eq!(c.payloads, [b"abcde".to_vec()]);
     }
 
     #[test]
     fn output_beyond_the_bound_is_refused_and_the_companion_stopped() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = script(dir.path(), "cat >/dev/null\nwhile :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done");
-        let (result, ..) = run_collect(&p, 4096, None, Duration::from_secs(10));
-        assert!(result.unwrap_err().contains("more than expected"));
+        let c = collect("flood", None, 4096, None, Duration::from_secs(20), None);
+        assert!(c.result.unwrap_err().contains("more than expected"));
         // A payload announced larger than what is left is refused before
         // anything is allocated for it.
-        let p = script(dir.path(), "cat >/dev/null\necho 'payload 999999'");
-        let (result, _, payloads) = run_collect(&p, 4096, None, Duration::from_secs(10));
-        assert!(result.unwrap_err().contains("more than expected") && payloads.is_empty());
+        let c = collect("big-payload", None, 4096, None, Duration::from_secs(20), None);
+        assert!(c.result.unwrap_err().contains("more than expected") && c.payloads.is_empty());
     }
 
     #[test]
     fn cancellation_and_the_deadline_kill_a_quiet_companion() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = script(dir.path(), "cat >/dev/null\nsleep 30");
         let cancel = AtomicBool::new(false);
         let started = Instant::now();
         std::thread::scope(|s| {
             s.spawn(|| {
-                std::thread::sleep(Duration::from_millis(100));
+                std::thread::sleep(Duration::from_millis(300));
                 cancel.store(true, Ordering::Release);
             });
-            let (result, ..) = run_collect(&p, 4096, Some(&cancel), Duration::from_secs(60));
-            assert!(matches!(result.unwrap(), Finish::Cancelled { pid } if pid > 0));
+            let c = collect("quiet", None, 4096, Some(&cancel), Duration::from_secs(60), None);
+            assert_eq!(c.result.unwrap(), Finish::Cancelled);
         });
         assert!(started.elapsed() < Duration::from_secs(10), "killed, not waited for");
-        let (result, ..) = run_collect(&p, 4096, None, Duration::from_millis(200));
-        assert!(result.unwrap_err().contains("too long"));
+        let c = collect("quiet", None, 4096, None, Duration::from_millis(500), None);
+        assert!(c.result.unwrap_err().contains("too long"));
+    }
+
+    /// After its output closed, waiting for the companion to exit still
+    /// honours the deadline and cancellation.
+    #[test]
+    fn a_companion_lingering_after_its_answer_is_stopped() {
+        let started = Instant::now();
+        let c = collect("linger", None, 4096, None, Duration::from_millis(700), None);
+        assert_eq!(c.lines, ["done"]);
+        assert!(c.result.unwrap_err().contains("too long"));
+        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(500));
+                cancel.store(true, Ordering::Release);
+            });
+            let c = collect("linger", None, 4096, Some(&cancel), Duration::from_secs(60), None);
+            assert_eq!(c.result.unwrap(), Finish::Cancelled);
+        });
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
     fn failures_and_cut_answers_are_errors() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = script(dir.path(), "cat >/dev/null\nexit 3");
-        assert!(run_collect(&p, 4096, None, Duration::from_secs(10)).0.unwrap_err().contains("failed"));
-        let p = script(dir.path(), "cat >/dev/null\nprintf 'no newline'");
-        assert!(run_collect(&p, 4096, None, Duration::from_secs(10)).0.unwrap_err().contains("middle"));
-        let p = script(dir.path(), "cat >/dev/null\necho 'payload 10'\nprintf 'abc'");
-        assert!(run_collect(&p, 4096, None, Duration::from_secs(10)).0.unwrap_err().contains("middle"));
+        assert!(quick("fail").result.unwrap_err().contains("failed"));
+        assert!(quick("no-newline").result.unwrap_err().contains("middle"));
+        assert!(quick("cut-payload").result.unwrap_err().contains("middle"));
+    }
+
+    /// A crash says why: the end of its error output, read all along so a
+    /// chatty companion never blocks on a full pipe.
+    #[test]
+    fn a_failure_quotes_the_end_of_the_companions_error_output() {
+        let message = quick("crash").result.unwrap_err();
+        assert!(message.contains("failed") && message.ends_with("last words: the palette exploded ✗"), "{message}");
+        assert!(message.len() < QUOTED_TAIL + 200, "only the end is quoted: {} bytes", message.len());
+    }
+
+    /// Cancelled or out of time, the companion's whole group is stopped
+    /// (what it started too) and what it was writing is swept.
+    #[test]
+    fn everything_the_companion_started_stops_and_its_leftovers_go() {
+        for cancelled in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let swept = std::sync::Mutex::new(Vec::new());
+            let sweep = |pid: u32| {
+                sweep_partial(dir.path(), pid);
+                swept.lock().unwrap().push(pid);
+            };
+            let cancel = AtomicBool::new(false);
+            let helper = dir.path().join("helper");
+            let deadline = if cancelled { Duration::from_secs(60) } else { Duration::from_secs(3) };
+            let started = Instant::now();
+            let result = std::thread::scope(|s| {
+                s.spawn(|| {
+                    eventually("the fixture started its helper", || helper.exists());
+                    if cancelled {
+                        cancel.store(true, Ordering::Release);
+                    }
+                });
+                collect("group", Some(dir.path()), 4096, Some(&cancel), deadline, Some(&sweep)).result
+            });
+            match cancelled {
+                true => assert_eq!(result.unwrap(), Finish::Cancelled),
+                false => assert!(result.unwrap_err().contains("too long")),
+            }
+            let helper: u32 = std::fs::read_to_string(&helper).unwrap().parse().unwrap();
+            eventually("the companion's helper was stopped with it", || dead(helper));
+            assert!(started.elapsed() < Duration::from_secs(20), "stopped, not waited for: {:?}", started.elapsed());
+            let swept = swept.into_inner().unwrap();
+            assert_eq!(swept.len(), 1, "swept once, after the companion was gone");
+            let left: Vec<String> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            assert_eq!(left, ["helper"], "its half-written file is gone");
+        }
+    }
+
+    /// A companion that finished leaves its files alone.
+    #[test]
+    fn a_finished_companion_is_not_swept() {
+        let swept = AtomicBool::new(false);
+        let c = collect("echo", None, 1 << 20, None, Duration::from_secs(20), Some(&|_| swept.store(true, Ordering::Relaxed)));
+        assert_eq!(c.result.unwrap(), Finish::Done);
+        assert!(!swept.load(Ordering::Relaxed));
+        // Every other ending sweeps.
+        let c = collect("fail", None, 1 << 20, None, Duration::from_secs(20), Some(&|_| swept.store(true, Ordering::Relaxed)));
+        assert!(c.result.is_err() && swept.load(Ordering::Relaxed));
+        swept.store(false, Ordering::Relaxed);
+        let c = collect("flood", None, 4096, None, Duration::from_secs(20), Some(&|_| swept.store(true, Ordering::Relaxed)));
+        assert!(c.result.is_err() && swept.load(Ordering::Relaxed));
     }
 
     #[test]
@@ -317,14 +686,39 @@ mod tests {
     }
 
     #[test]
-    fn partial_files_of_a_cancelled_companion_are_swept() {
+    fn partial_files_of_a_stopped_companion_are_swept() {
         let dir = tempfile::tempdir().unwrap();
-        for name in [".a.webp.tmp-42", ".b.webm.tmp-42", ".c.webp.tmp-43", "d.tmp-42", "keep.webp"] {
+        for name in [".a.webp.tmp-42", ".b.webm.tmp-42", ".c.webp.tmp-43", "d.tmp-42", "keep.webp", ".e.webp.tmp-42x"] {
             std::fs::write(dir.path().join(name), b"x").unwrap();
         }
         sweep_partial(dir.path(), 42);
         let mut left: Vec<String> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
-        assert_eq!(left, [".c.webp.tmp-43", "d.tmp-42", "keep.webp"]);
+        assert_eq!(left, [".c.webp.tmp-43", ".e.webp.tmp-42x", "d.tmp-42", "keep.webp"]);
+    }
+
+    /// Temporary files of processes that are gone are swept; a live
+    /// process's, and names that aren't ours, stay.
+    #[test]
+    fn orphaned_temporary_files_of_dead_processes_are_swept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap()).args(args("fail", None)).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+        let dead_pid = child.id();
+        child.wait().unwrap();
+        assert!(gone(dead_pid) && !gone(std::process::id()));
+        let me = std::process::id();
+        for name in [format!(".a.webp.tmp-{dead_pid}"), format!(".a.webp.tmp-{me}"), format!(".notes.txt.tmp-{dead_pid}")] {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        sweep_orphaned(dir.path(), |inner| inner.ends_with(".webp"));
+        let mut left: Vec<String> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        let mut expected = vec![format!(".a.webp.tmp-{me}"), format!(".notes.txt.tmp-{dead_pid}")];
+        expected.sort();
+        assert_eq!(left, expected);
+        assert_eq!(temporary(".a.b.tmp-7"), Some(("a.b", 7)));
+        assert_eq!(temporary("a.tmp-7"), None);
+        assert_eq!(temporary(".a.tmp-"), None);
+        assert_eq!(temporary("..tmp-7"), None);
     }
 }

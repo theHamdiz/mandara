@@ -33,7 +33,7 @@ use super::detect::{self, Detection};
 use super::edit;
 use super::plan::{self, Approved, GRUB_NEW_SUFFIX, Request, Step};
 use super::theme::{self, Kind};
-use mandara_services::boot::{BACKUP_DIR, INCOMING_DIR, INSTALLED_FILE, Sys};
+use mandara_services::boot::{BACKUP_DIR, INCOMING_DIR, INSTALLED_FILE, STATE_DIR, Sys};
 
 use crate::archive;
 
@@ -414,7 +414,7 @@ pub fn apply(sys: &Sys, det: &Detection, approved: &Approved, runner: &dyn Runne
     let mut j = Journal { sys, dir: dir.clone(), record: Record { id: id.clone(), created, kind: req.slug().into(), what, state: State::Applied, files: Vec::new(), dirs: Vec::new(), regenerate: Vec::new() }, ran: Vec::new() };
     let total = plan.steps.len();
     for (i, step) in plan.steps.iter().enumerate() {
-        eprintln!("step {}/{total}: {}", i + 1, step.detail());
+        say(&format!("step {}/{total}: {}", i + 1, step.detail()));
         if let Err(e) = exec(&mut j, step, taken.as_deref(), runner) {
             // A rebuild that failed half way is rebuilt again from the
             // restored configs.
@@ -584,8 +584,52 @@ fn requester() -> u32 {
     ["PKEXEC_UID", "SUDO_UID"].iter().find_map(|name| std::env::var(name).ok()?.parse().ok()).unwrap_or(0)
 }
 
+/// Writes the outcome for whoever started this. Never fails: once
+/// approved, the root side finishes its work even when its caller is gone
+/// (Studio closed, the request stopped), where a failing print would
+/// otherwise panic half way.
 fn print(outcome: &Outcome) {
-    println!("{}", serde_json::to_string_pretty(outcome).unwrap_or_default());
+    use std::io::Write as _;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{}", serde_json::to_string_pretty(outcome).unwrap_or_default());
+    let _ = out.flush();
+}
+
+/// A progress line on the error output, for the same reason never failing.
+fn say(line: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr().lock(), "{line}");
+}
+
+/// Reads the approved request at `file`: a regular file (never a FIFO or
+/// a device that would block or never end) of at most [`REQUEST_MAX`]
+/// bytes, read with that bound whatever its size claims.
+fn read_request(file: &Path) -> Result<Approved, String> {
+    use std::io::Read as _;
+    let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    if !f.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("the request isn't a regular file".into());
+    }
+    let mut text = String::new();
+    f.take(REQUEST_MAX + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
+    if text.len() as u64 > REQUEST_MAX {
+        return Err("the request is too large".into());
+    }
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+/// Held while an apply or a restore runs: a second one (Studio reopened
+/// while the first still ran as root) is refused instead of changing the
+/// same files at the same time. Released when the process ends.
+pub fn exclusive(sys: &Sys) -> Result<std::fs::File, String> {
+    let dir = sys.path(STATE_DIR);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let lock = std::fs::File::open(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(std::fs::TryLockError::WouldBlock) => Err("Another Boot look change is still running; nothing was changed. Try again when it has finished.".into()),
+        Err(std::fs::TryLockError::Error(e)) => Err(format!("{}: {e}", dir.display())),
+    }
 }
 
 /// `mandara-boot-look admin …`.
@@ -593,7 +637,7 @@ pub fn main(args: &[String]) -> i32 {
     let action = match Action::parse(args) {
         Ok(a) => a,
         Err(usage) => {
-            eprintln!("{usage}");
+            say(&usage);
             return EXIT_USAGE;
         }
     };
@@ -607,9 +651,16 @@ pub fn main(args: &[String]) -> i32 {
         return EXIT_NOT_ROOT;
     }
     let sys = Sys::real();
+    let _changing = match exclusive(&sys) {
+        Ok(lock) => lock,
+        Err(message) => {
+            print(&Outcome { ok: false, backup: None, message, plan: None });
+            return EXIT_FAILED;
+        }
+    };
     let result = match action {
         Action::Apply(file) => {
-            let approved = std::fs::metadata(&file).map_err(|e| e.to_string()).and_then(|m| if m.len() > REQUEST_MAX { Err("the request is too large".into()) } else { Ok(()) }).and_then(|()| std::fs::read_to_string(&file).map_err(|e| e.to_string())).and_then(|t| serde_json::from_str::<Approved>(&t).map_err(|e| e.to_string()));
+            let approved = read_request(&file);
             match approved {
                 Ok(a) => apply(&sys, &detect::detect(&sys), &a, &SystemRunner, Some(requester())),
                 Err(e) => Err((EXIT_USAGE, Outcome { ok: false, backup: None, message: format!("{}: {e}", file.display()), plan: None })),

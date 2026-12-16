@@ -309,11 +309,24 @@ pub fn from_image(path: &Path, opts: &Options, screen: (u32, u32), menu: (u32, u
     Ok(FromImage { splash: Staged { name: super::SPLASH_NAME.into(), dir: splash, include: None }, grub: Staged { name: super::GRUB_IMAGE_NAME.into(), dir: grub, include: None }, wallpaper })
 }
 
-/// Writes an approved request for the root side and returns its path.
+/// Hex digits of a plan digest (SHA-256).
+const DIGEST_HEX: usize = 64;
+/// How many of them name a request file.
+const REQUEST_NAME_HEX: usize = 16;
+
+/// Writes an approved request for the root side and returns its path,
+/// named after its plan's digest, which must be a SHA-256 in lowercase hex
+/// (anything else never reaches a path).
 pub fn write_request(env: &Env, approved: &Approved) -> Result<PathBuf, String> {
+    let digest = approved.digest.as_str();
+    if digest.len() != DIGEST_HEX || !digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err("the approved plan's digest isn't a SHA-256".into());
+    }
     let dir = env.requests();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("{}.json", &approved.digest[..16.min(approved.digest.len())]));
+    // Requests a stopped companion never got to remove.
+    mandara_services::theme_pkg::clean_stale(&dir, "");
+    let path = dir.join(format!("{}.json", &digest[..REQUEST_NAME_HEX]));
     std::fs::write(&path, serde_json::to_string_pretty(approved).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     Ok(path)
 }

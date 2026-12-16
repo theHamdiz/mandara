@@ -21,7 +21,7 @@
 //! them, and drops everything when you leave the page. Without the
 //! companion the page offers to install it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -58,6 +58,10 @@ const LOOK_GRID: CardGrid = CardGrid { min_w: 210.0, max_w: 300.0, gap: SPACE_14
 const SCREEN_ASPECT: f32 = 9.0 / 16.0;
 /// Card previews are decoded at this size (device px).
 const PREVIEW_DECODE: (u32, u32) = (640, 360);
+/// Theme pictures drawn at once. Each is a companion of its own that may
+/// decode a picture of up to 256 MiB, so a gallery fills its cards two at
+/// a time rather than starting one process per card.
+const PREVIEW_JOBS: usize = 2;
 /// "Use my image" preview size (device px).
 const IMAGE_PREVIEW: (u32, u32) = (960, 540);
 /// GRUB / Limine menu resolutions offered.
@@ -128,6 +132,9 @@ struct ImageFlow {
     preview: Option<Arc<RenderImage>>,
     /// Bumped on every change: older preview results are dropped.
     generation: u64,
+    /// Stops the companion drawing the preview in flight once a newer one
+    /// is wanted, or the tab is left.
+    cancel: Option<Arc<AtomicBool>>,
     busy: bool,
     error: Option<String>,
 }
@@ -160,8 +167,11 @@ struct BootStudio {
     jobs: HashMap<&'static str, Job>,
     errors: HashMap<String, String>,
     previews: HashMap<PreviewKey, Arc<RenderImage>>,
-    /// Pictures being decoded, with the generation each load started in.
+    /// Pictures waiting or being decoded, with the generation each load
+    /// started in.
     loading: HashMap<PreviewKey, u64>,
+    /// The companions drawing them, at most [`PREVIEW_JOBS`].
+    queue: PreviewQueue,
     /// Themes whose picture can't be read (an unreadable `/boot`, no
     /// image): not tried again until their files change or the tab is
     /// opened again.
@@ -195,6 +205,7 @@ pub(super) fn release(cx: &mut gpui::App) {
     s.records = Vec::new();
     s.staged = HashSet::new();
     s.loading = HashMap::new();
+    s.queue.cancel(|_| true);
     s.no_preview = HashSet::new();
     s.preview_gen += 1;
     s.errors = HashMap::new();
@@ -203,6 +214,9 @@ pub(super) fn release(cx: &mut gpui::App) {
     images.extend(s.image.preview.take());
     s.image.path = None;
     s.image.generation += 1;
+    if let Some(cancel) = s.image.cancel.take() {
+        cancel.store(true, Ordering::Release);
+    }
     s.failed = None;
     s.companion = None;
     s.companion_watch = None;
@@ -296,6 +310,62 @@ fn preview_from(s: &BootStudio, source: PreviewSource, kind: Kind, name: &str) -
     mandara_services::boot::theme::on_system(det, kind, name).then(|| PreviewFrom::Installed(det.clone()))
 }
 
+/// Theme pictures waiting for the companion, and those it is drawing: at
+/// most [`PREVIEW_JOBS`] at once, the next one starting as one finishes.
+#[derive(Default)]
+struct PreviewQueue {
+    waiting: VecDeque<PreviewKey>,
+    running: Vec<Drawing>,
+    last_id: u64,
+}
+
+/// A picture the companion is drawing.
+struct Drawing {
+    id: u64,
+    key: PreviewKey,
+    cancel: Arc<AtomicBool>,
+}
+
+impl PreviewQueue {
+    fn push(&mut self, key: PreviewKey) {
+        self.waiting.push_back(key);
+    }
+
+    /// The next picture to draw (its job id, key and cancel flag) while
+    /// fewer than [`PREVIEW_JOBS`] are drawn. Waiting keys `wanted` no
+    /// longer wants are dropped on the way.
+    fn next(&mut self, wanted: impl Fn(&PreviewKey) -> bool) -> Option<(u64, PreviewKey, Arc<AtomicBool>)> {
+        if self.running.len() >= PREVIEW_JOBS {
+            return None;
+        }
+        while let Some(key) = self.waiting.pop_front() {
+            if !wanted(&key) {
+                continue;
+            }
+            self.last_id += 1;
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.running.push(Drawing { id: self.last_id, key: key.clone(), cancel: cancel.clone() });
+            return Some((self.last_id, key, cancel));
+        }
+        None
+    }
+
+    /// Job `id` ended (drawn, failed or cancelled).
+    fn done(&mut self, id: u64) {
+        self.running.retain(|d| d.id != id);
+    }
+
+    /// Stops the pictures `which` picks: waiting ones are dropped, drawing
+    /// ones have their companion stopped at once. Those still count until
+    /// they ended, so the bound holds while they die.
+    fn cancel(&mut self, which: impl Fn(&PreviewKey) -> bool) {
+        self.waiting.retain(|k| !which(k));
+        for d in self.running.iter().filter(|d| which(&d.key)) {
+            d.cancel.store(true, Ordering::Release);
+        }
+    }
+}
+
 /// Starts loading `key`: the generation to finish it with, `None` when it
 /// is loading already.
 fn begin_load(s: &mut BootStudio, key: &PreviewKey) -> Option<u64> {
@@ -332,14 +402,15 @@ fn forget_previews(s: &mut BootStudio, which: impl Fn(Kind, &str) -> bool) -> Ve
     s.preview_gen += 1;
     s.no_preview.retain(|(_, k, n)| !which(*k, n));
     s.loading.retain(|(_, k, n), _| !which(*k, n));
+    s.queue.cancel(|(_, k, n)| which(*k, n));
     let gone: Vec<PreviewKey> = s.previews.keys().filter(|(_, k, n)| which(*k, n)).cloned().collect();
     gone.into_iter().filter_map(|key| s.previews.remove(&key)).collect()
 }
 
 /// A theme's picture, drawn by the companion at the card's size (in a job).
-fn theme_picture(kind: Kind, dir: PathBuf) -> Option<Arc<RenderImage>> {
+fn theme_picture(kind: Kind, dir: PathBuf, cancel: &AtomicBool) -> Option<Arc<RenderImage>> {
     let (w, h) = PREVIEW_DECODE;
-    let picture = client::theme_preview(kind, &dir, w, h).ok()??;
+    let picture = client::theme_preview(kind, &dir, w, h, Some(cancel)).ok()??;
     Some(mandara_ui::backdrop::widgets::render_image(picture))
 }
 
@@ -395,22 +466,46 @@ impl StudioView {
         if st(cx).no_preview.contains(&key) {
             return None;
         }
-        let from = preview_from(st(cx), source, kind, name)?;
-        let generation = begin_load(st(cx), &key)?;
-        let name = name.to_string();
-        let task = cx.background_executor().spawn(async move { theme_picture(kind, from.dir(kind, &name)?) });
-        cx.spawn(async move |this, cx| {
-            let image = task.await;
-            let _ = this.update(cx, |_, cx| {
-                // Left the tab or forgotten meanwhile: dropped, never cached.
-                if let Some(stale) = finish_load(st(cx), key, generation, image) {
-                    cx.drop_image(stale, None);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        preview_from(st(cx), source, kind, name)?;
+        begin_load(st(cx), &key)?;
+        st(cx).queue.push(key);
+        Self::boot_preview_pump(cx);
         None
+    }
+
+    /// Starts the next theme pictures while fewer than [`PREVIEW_JOBS`]
+    /// are drawn.
+    fn boot_preview_pump(cx: &mut Context<Self>) {
+        loop {
+            let s = st(cx);
+            let loading = &s.loading;
+            let Some((id, key, cancel)) = s.queue.next(|k| loading.contains_key(k)) else { return };
+            let generation = s.loading.get(&key).copied().unwrap_or_default();
+            let Some(from) = preview_from(s, key.0, key.1, &key.2) else {
+                // Nowhere to read it from any more.
+                s.queue.done(id);
+                s.loading.remove(&key);
+                continue;
+            };
+            let (kind, name) = (key.1, key.2.clone());
+            let task = cx.background_executor().spawn(async move { theme_picture(kind, from.dir(kind, &name)?, &cancel) });
+            cx.spawn(async move |this, cx| {
+                let image = task.await;
+                cx.update(|cx| {
+                    let s = st(cx);
+                    s.queue.done(id);
+                    // Left the tab or forgotten meanwhile: dropped, never cached.
+                    if let Some(stale) = finish_load(s, key, generation, image) {
+                        cx.drop_image(stale, None);
+                    }
+                });
+                let _ = this.update(cx, |_, cx| {
+                    Self::boot_preview_pump(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     fn boot_download(&mut self, theme: &'static BootTheme, variant: &'static Variant, cx: &mut Context<Self>) {
@@ -1088,14 +1183,22 @@ impl StudioView {
         let generation = s.image.generation;
         let opts = s.image.opts.clone();
         let (w, h) = IMAGE_PREVIEW;
+        // A newer preview replaces the one being drawn: its companion stops.
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(older) = s.image.cancel.replace(cancel.clone()) {
+            older.store(true, Ordering::Release);
+        }
         let task = cx.background_executor().spawn({
             let path = path.clone();
-            async move { client::image_preview(&path, &opts, w, h).map(mandara_ui::backdrop::widgets::render_image) }
+            async move { client::image_preview(&path, &opts, w, h, Some(&cancel)).map(mandara_ui::backdrop::widgets::render_image) }
         });
         cx.spawn(async move |this, cx| {
             let preview = task.await;
             let _ = this.update(cx, |_, cx| {
                 let s = st(cx);
+                if s.image.generation == generation {
+                    s.image.cancel = None;
+                }
                 let preview = match preview {
                     Ok(preview) => preview,
                     Err(e) => {
@@ -1562,6 +1665,63 @@ mod tests {
         // An unrelated load in flight is untouched by a targeted forget.
         assert!(finish_load(&mut s, other.clone(), slow, Some(picture())).is_none());
         assert!(s.previews.contains_key(&other));
+    }
+
+    fn key(name: &str) -> PreviewKey {
+        (PreviewSource::Card, Kind::Plymouth, name.to_string())
+    }
+
+    /// A gallery of uncached cards starts at most two companions; the next
+    /// starts as one ends, and a re-detection or leaving the tab stops the
+    /// running ones (which still count until they ended).
+    #[test]
+    fn the_gallery_draws_at_most_two_pictures_at_once() {
+        let mut q = PreviewQueue::default();
+        for i in 0..10 {
+            q.push(key(&format!("t{i}")));
+        }
+        let all = |_: &PreviewKey| true;
+        let a = q.next(all).unwrap();
+        let b = q.next(all).unwrap();
+        assert!(q.next(all).is_none(), "never more than {PREVIEW_JOBS}");
+        assert_eq!((a.1.2.as_str(), b.1.2.as_str()), ("t0", "t1"), "in the order the cards asked");
+        q.done(a.0);
+        let c = q.next(all).unwrap();
+        assert_eq!(c.1.2, "t2");
+        assert!(q.next(all).is_none());
+        // Cards no longer wanted are skipped, not drawn.
+        q.done(b.0);
+        let d = q.next(|k| k.2 != "t3").unwrap();
+        assert_eq!(d.1.2, "t4");
+        // Forgetting stops the drawing ones at once, drops the waiting
+        // ones, and keeps counting the dying ones until they ended.
+        q.cancel(|_| true);
+        assert!(c.2.load(Ordering::Acquire) && d.2.load(Ordering::Acquire));
+        assert!(q.waiting.is_empty());
+        q.push(key("again"));
+        assert!(q.next(all).is_none(), "the dying ones still hold their slots");
+        q.done(c.0);
+        let e = q.next(all).unwrap();
+        assert!(!e.2.load(Ordering::Acquire), "a fresh flag");
+        assert!(q.running.len() <= PREVIEW_JOBS);
+    }
+
+    /// Forgetting pictures (new detection, a regenerated theme) cancels
+    /// their companions too.
+    #[test]
+    fn forgetting_pictures_stops_their_companions() {
+        let mut s = BootStudio::default();
+        for name in ["a", "b", "c"] {
+            begin_load(&mut s, &key(name)).unwrap();
+            s.queue.push(key(name));
+        }
+        let loading = s.loading.clone();
+        let (_, _, a) = s.queue.next(|k| loading.contains_key(k)).unwrap();
+        let (_, _, b) = s.queue.next(|k| loading.contains_key(k)).unwrap();
+        let _ = forget_previews(&mut s, |_, n| n == "a");
+        assert!(a.load(Ordering::Acquire) && !b.load(Ordering::Acquire));
+        let _ = forget_previews(&mut s, |_, _| true);
+        assert!(b.load(Ordering::Acquire) && s.queue.waiting.is_empty());
     }
 
     #[test]
