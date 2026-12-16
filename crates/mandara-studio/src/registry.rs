@@ -4329,7 +4329,7 @@ fn build() -> Vec<Setting> {
             tk("Presentation mode"),
             "/plugins/settings/presentation/auto_screen_share",
             tk("Start when sharing the screen"),
-            tk("Turn on while an app shares your screen, and off again when sharing stops"),
+            tk("Turn on while an app shares your screen, and off again when sharing stops. Applies to shares that start after it's on and the shell is running"),
             Toggle,
             Value::from(false),
         ),

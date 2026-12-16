@@ -27,9 +27,18 @@ can switch off in Studio → Plugins without losing a setting.
   says so and offers to restart it, instead of showing a switch that
   wouldn't stop the watching there. Switching the plugin off and on again
   quickly no longer leaves the indicators showing a device as free while
-  it's in use, or announces it as released. Offline mode stays where it
-  is and keeps its setting, so switching the plugin off never takes
-  Mandara back online. Mandara now has 91 built-in plugins. (#327)
+  it's in use, or announces it as released. Screen sharing is believed
+  only from the desktop portal itself and from the app that started the
+  share, so another app can no longer fake a share to silence your
+  notifications or end a real one to show them on the shared screen, and a
+  restarted portal starts from scratch. Turning on Presentation mode's
+  screen-sharing switch during a share now announces it, so its "stopped"
+  notice has a start, and a share that starts and stops in a blink can't
+  leave do not disturb stuck on or off. The screen-sharing settings now
+  say that they apply to shares that start while they're on and the shell
+  is running. Offline mode stays where it is and keeps its setting, so
+  switching the plugin off never takes Mandara back online. Mandara now
+  has 91 built-in plugins. (#327)
 
 ## 0.53.1 — 2026-12-16
 

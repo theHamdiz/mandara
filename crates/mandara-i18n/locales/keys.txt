@@ -6233,7 +6233,7 @@ Quiet hours end
 Quiet hours start
 Quiet in do not disturb
 Quiet while a fullscreen app is focused
-Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder)
+Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running
 Quiet while media plays
 Quiet while your screen is shared
 Quiet, awake and tidy in one click
@@ -6934,7 +6934,7 @@ Scores and comment counts need your own Reddit app (Studio → Plugins → Reddi
 Screen
 Screen backlight
 Screen capture
-Screen casts through the desktop portal (tools that capture directly can't be seen)
+Screen casts through the desktop portal (tools that capture directly can't be seen). Applies to shares that start after it's on and the shell is running
 Screen center
 Screen corners
 Screen edge
@@ -8963,7 +8963,7 @@ Turn on names first
 Turn on the depth effect first
 Turn on the launcher first
 Turn on this side bar first
-Turn on while an app shares your screen, and off again when sharing stops
+Turn on while an app shares your screen, and off again when sharing stops. Applies to shares that start after it's on and the shell is running
 Turn on {name}
 Turn on {plugin}
 Turn on “Control external monitors” below.

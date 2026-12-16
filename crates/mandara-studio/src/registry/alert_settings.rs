@@ -230,7 +230,7 @@ pub fn entries() -> Vec<Setting> {
             "/notifications/dnd_screen_share",
             tk("While sharing the screen"),
             tk(
-                "Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder)",
+                "Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running",
             ),
             Toggle,
         ),
@@ -623,7 +623,7 @@ pub fn entries() -> Vec<Setting> {
             "/privacy/screen_share",
             tk("Screen sharing"),
             tk(
-                "Screen casts through the desktop portal (tools that capture directly can't be seen)",
+                "Screen casts through the desktop portal (tools that capture directly can't be seen). Applies to shares that start after it's on and the shell is running",
             ),
             Toggle,
         ),
