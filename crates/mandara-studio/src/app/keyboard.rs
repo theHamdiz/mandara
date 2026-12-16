@@ -1,0 +1,160 @@
+//! Keyboard reach for Studio's own controls: switches, command buttons,
+//! choice pills and setting sliders are tab stops with a focus ring that
+//! shows while you move with the keyboard.
+//!
+//! A focused element turns Enter and Space into its `on_click` (GPUI's
+//! keyboard click), so a clickable control needs only [`key_target`]: a key
+//! handler of its own would act twice. Sliders have no click to reuse; they
+//! step with the arrow keys ([`slider_key`]).
+
+use gpui::{BoxShadow, Div, ElementId, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, div, point, px};
+use mandara_core::ToGpui as _;
+use mandara_theme::{Color, MandaraPalette};
+
+/// The keyboard focus ring's width, px.
+const RING_PX: f32 = 2.0;
+/// Room [`key_row`] makes around its content for the ring: the ring and a
+/// gap of the same width, so it never touches the control it marks.
+const RING_ROOM_PX: f32 = 2.0 * RING_PX;
+// A gap between the ring and the control it marks.
+const _: () = assert!(RING_ROOM_PX > RING_PX);
+/// Room kept above and below a control Tab scrolls into view, px.
+const REVEAL_MARGIN_PX: f32 = 24.0;
+/// Page Up / Page Down move a slider this share of its range.
+const SLIDER_PAGE_SHARE: f64 = 0.1;
+
+/// The focus ring in `color`: a solid band just inside the element's edge.
+/// Inset, because GPUI fills an outer shadow under the whole element, which
+/// would flood a control with no background of its own.
+fn ring(color: Color) -> BoxShadow {
+    BoxShadow { color: color.hsla(), offset: point(px(0.0), px(0.0)), blur_radius: px(0.0), spread_radius: px(RING_PX), inset: true }
+}
+
+/// Makes `el` a tab stop that shows its keyboard focus in the accent;
+/// Enter and Space then activate it like a click. `el` needs an id and
+/// room for the ring at its edge (padding or a background).
+pub(super) fn key_target<E: InteractiveElement>(el: E, p: &MandaraPalette) -> E {
+    key_target_in(el, p.primary)
+}
+
+/// [`key_target`] with the ring in `color` (on a control filled with the
+/// accent, the colour drawn on it).
+pub(super) fn key_target_in<E: InteractiveElement>(el: E, color: Color) -> E {
+    let ring = ring(color);
+    el.tab_index(0).focus_visible(move |s| s.shadow(vec![ring]))
+}
+
+/// [`key_target`] for a row or a switch whose content reaches its edge: it
+/// pads the content by the ring's room and takes the same back as a
+/// negative margin, so the layout around it doesn't move.
+pub(super) fn key_row<E: InteractiveElement + Styled>(el: E, p: &MandaraPalette) -> E {
+    key_target(el, p).p(px(RING_ROOM_PX)).m(px(-RING_ROOM_PX))
+}
+
+/// A switch you can click, reach with Tab and flip with Space or Enter.
+/// Add its `on_click`.
+pub(super) fn switch(id: impl Into<ElementId>, on: bool, p: &MandaraPalette) -> Stateful<Div> {
+    let el = div()
+        .id(id)
+        .flex_none()
+        .rounded_full()
+        .cursor_pointer()
+        .role(gpui::Role::Switch)
+        .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
+        .child(mandara_ui::plugins::network::switch(on, p));
+    key_row(el, p)
+}
+
+/// The page scroll offset (`≤ 0`, GPUI's sign) that shows the span
+/// `target` (top, bottom) inside `viewport` (top, bottom), keeping a margin
+/// where there is room; `None` when it already shows. A span taller than
+/// the viewport shows its top. `max` is the furthest the page scrolls.
+pub(super) fn reveal_offset(offset: f32, max: f32, viewport: (f32, f32), target: (f32, f32)) -> Option<f32> {
+    let margin = REVEAL_MARGIN_PX.min(((viewport.1 - viewport.0) - (target.1 - target.0)).max(0.0) / 2.0);
+    let (top, bottom) = (viewport.0 + margin, viewport.1 - margin);
+    let shift = if target.0 < top {
+        top - target.0
+    } else if target.1 > bottom {
+        -(target.1 - bottom).min(target.0 - top)
+    } else {
+        return None;
+    };
+    let next = (offset + shift).clamp(-max.max(0.0), 0.0);
+    (next != offset).then_some(next)
+}
+
+/// A setting slider's next value for `key` (`None`: not a slider key).
+/// Right and Up raise it (Left in right-to-left languages, where the
+/// slider is mirrored), Page Up/Down move a tenth of the range, Home and
+/// End go to the ends. Values snap to `step` within `min..=max`.
+pub(super) fn slider_key(key: &str, rtl: bool, value: f64, (min, max, step): (f64, f64, f64)) -> Option<f64> {
+    let page = (((max - min) * SLIDER_PAGE_SHARE) / step).round().max(1.0) * step;
+    let raise = if rtl { "left" } else { "right" };
+    let lower = if rtl { "right" } else { "left" };
+    let next = match key {
+        "home" => min,
+        "end" => max,
+        "up" => value + step,
+        "down" => value - step,
+        "pageup" => value + page,
+        "pagedown" => value - page,
+        k if k == raise => value + step,
+        k if k == lower => value - step,
+        _ => return None,
+    };
+    Some(((next / step).round() * step).clamp(min, max))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RANGE: (f64, f64, f64) = (140.0, 420.0, 4.0);
+
+    #[test]
+    fn arrows_step_a_slider_within_its_range() {
+        assert_eq!(slider_key("right", false, 200.0, RANGE), Some(204.0));
+        assert_eq!(slider_key("up", false, 200.0, RANGE), Some(204.0));
+        assert_eq!(slider_key("left", false, 200.0, RANGE), Some(196.0));
+        assert_eq!(slider_key("down", false, 200.0, RANGE), Some(196.0));
+        assert_eq!(slider_key("right", false, 420.0, RANGE), Some(420.0), "never past the end");
+        assert_eq!(slider_key("left", false, 140.0, RANGE), Some(140.0), "never below the start");
+        assert_eq!(slider_key("home", false, 300.0, RANGE), Some(140.0));
+        assert_eq!(slider_key("end", false, 300.0, RANGE), Some(420.0));
+        assert_eq!(slider_key("pageup", false, 200.0, RANGE), Some(228.0), "a tenth of the range, on the step grid");
+        assert_eq!(slider_key("pagedown", false, 150.0, RANGE), Some(140.0));
+        assert_eq!(slider_key("tab", false, 200.0, RANGE), None, "Tab still moves focus");
+        assert_eq!(slider_key("space", false, 200.0, RANGE), None);
+    }
+
+    #[test]
+    fn right_to_left_mirrors_the_horizontal_arrows_only() {
+        assert_eq!(slider_key("left", true, 200.0, RANGE), Some(204.0));
+        assert_eq!(slider_key("right", true, 200.0, RANGE), Some(196.0));
+        assert_eq!(slider_key("up", true, 200.0, RANGE), Some(204.0));
+    }
+
+    #[test]
+    fn a_small_range_still_pages_by_one_step() {
+        assert_eq!(slider_key("pageup", false, 3.0, (2.0, 10.0, 1.0)), Some(4.0));
+    }
+
+    #[test]
+    fn tab_scrolls_a_control_into_view_only_when_it_is_hidden() {
+        let viewport = (100.0, 700.0);
+        assert_eq!(reveal_offset(0.0, 2000.0, viewport, (300.0, 340.0)), None, "already showing");
+        assert_eq!(reveal_offset(0.0, 2000.0, viewport, (900.0, 940.0)), Some(-264.0), "below: up to the bottom margin");
+        assert_eq!(reveal_offset(-500.0, 2000.0, viewport, (20.0, 60.0)), Some(-396.0), "above: down to the top margin");
+        assert_eq!(reveal_offset(-1990.0, 2000.0, viewport, (2900.0, 2940.0)), Some(-2000.0), "never past the end");
+        assert_eq!(reveal_offset(-10.0, 2000.0, viewport, (40.0, 60.0)), Some(0.0), "never before the start");
+        assert_eq!(reveal_offset(0.0, 2000.0, viewport, (900.0, 1700.0)), Some(-800.0), "a tall one shows its top");
+    }
+
+    #[test]
+    fn the_focus_ring_changes_no_layout() {
+        let p = mandara_theme::engine::default_palette(true);
+        let r = ring(p.primary);
+        assert_eq!((r.offset, r.blur_radius), (point(px(0.0), px(0.0)), px(0.0)), "a solid band, centred");
+        assert!(r.inset, "an outer shadow would fill a control without a background");
+    }
+}

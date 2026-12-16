@@ -320,7 +320,11 @@ fn pill(item: ChoiceItem, cell: Option<f32>, place: Place, look: &Look) -> AnyEl
         .child(mandara_ui::bidi::paragraph(label));
     match locked {
         Some(_) => pill.opacity(super::LOCKED_OPACITY).into_any_element(),
-        None => pill.cursor_pointer().when(!active, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla()))).on_click(on_click).into_any_element(),
+        None => {
+            // On an accent-filled pill the ring takes the colour drawn on it.
+            let ring = if active && design != ChipDesign::Material { p.on_primary } else { p.primary };
+            super::keyboard::key_target_in(pill, ring).cursor_pointer().when(!active, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla()))).on_click(on_click).into_any_element()
+        }
     }
 }
 

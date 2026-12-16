@@ -480,10 +480,7 @@ impl StudioView {
             .items_center()
             .justify_center()
             .child(icon(glyph, DISC_ICON_PX, accent));
-        let toggle = div()
-            .id("idle-enabled")
-            .cursor_pointer()
-            .child(mandara_ui::plugins::network::switch(enabled, p))
+        let toggle = super::keyboard::switch("idle-enabled", enabled, p)
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 update_config(cx, move |c| c.idle.enabled = !enabled)
             }));
@@ -941,10 +938,7 @@ impl StudioView {
                             .gap(px(SPACE_8_PX))
                             .items_center()
                             .child(
-                                div()
-                                    .id(SharedString::from(format!("idle-b-{i}-on")))
-                                    .cursor_pointer()
-                                    .child(mandara_ui::plugins::network::switch(on, p))
+                                super::keyboard::switch(SharedString::from(format!("idle-b-{i}-on")), on, p)
                                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                         update_config(cx, move |c| {
                                             if let Some(b) = c.idle.behaviors.get_mut(i) {
@@ -1122,10 +1116,7 @@ impl StudioView {
                         el.child(badge(tr(kind_label(e.kind)), p.on_surface_variant))
                     })
                     .child(
-                        div()
-                            .id(SharedString::from(format!("menu-{i}-on")))
-                            .cursor_pointer()
-                            .child(mandara_ui::plugins::network::switch(on, p))
+                        super::keyboard::switch(SharedString::from(format!("menu-{i}-on")), on, p)
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                 update_config(cx, move |c| {
                                     if let Some(e) = c.session_menu.entries.get_mut(i) {
@@ -1447,10 +1438,7 @@ impl StudioView {
                     .items_center()
                     .gap(px(SPACE_8_PX))
                     .child(
-                        div()
-                            .id(SharedString::from(format!("hook-{i}-on")))
-                            .cursor_pointer()
-                            .child(mandara_ui::plugins::network::switch(on, p))
+                        super::keyboard::switch(SharedString::from(format!("hook-{i}-on")), on, p)
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                 update_config(cx, move |c| {
                                     if let Some(r) = c.hooks.rules.get_mut(i) {

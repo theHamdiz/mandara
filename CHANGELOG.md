@@ -81,6 +81,16 @@ can switch off in Studio → Plugins without losing a setting.
   when you switch it back on. Screen time keeps its place on the page,
   now in tidy grouped sections. Mandara now has 92 built-in plugins. (#328)
 
+### Improved
+
+- **Studio from the keyboard.** Tab now reaches the switches, choices,
+  buttons, sliders and section headers on Studio's settings pages, right
+  from when Studio opens, with a ring showing where you are and the page
+  scrolling to keep it in view: Space or Enter flips a switch, presses a
+  button or opens a section, and the arrow keys, Page Up/Down, Home and
+  End move a slider. Searching for a setting of a plugin that's off now
+  says nothing matches instead of showing an empty page. (#328)
+
 ## 0.53.1 — 2026-12-16
 
 The network panel joins secured networks: Mandara now asks for Wi-Fi,

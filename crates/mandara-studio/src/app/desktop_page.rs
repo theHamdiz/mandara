@@ -401,7 +401,7 @@ impl StudioView {
                             div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).truncate().when_some(mono, |el, f| el.font_family(f)).child(d)
                         })),
                 )
-                .child(div().id(SharedString::from(format!("desktop-menu-{i}-on"))).cursor_pointer().child(mandara_ui::plugins::network::switch(on, p)).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                .child(super::keyboard::switch(SharedString::from(format!("desktop-menu-{i}-on")), on, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                     update_config(cx, move |c| c.desktop.menu.set_enabled(i, !on));
                 })))
                 .when(custom, |el| {

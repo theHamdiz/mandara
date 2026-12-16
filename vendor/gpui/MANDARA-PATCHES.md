@@ -373,6 +373,23 @@ dragged in, give anything back out, and follow the pointer around the screen.
 The test window ignores data drags; the platform side is in
 `vendor/gpui_linux` (its patch 2), with tests.
 
+## 16. Where the focused element is (`window.rs`, `elements/div.rs`)
+
+Upstream moves keyboard focus with `focus_next` / `focus_prev` but never says
+where the newly focused element is, so a scrolling page can't bring a control
+reached with Tab into view.
+
+* While an element that tracks a focus handle is prepainted, the focused one
+  records its bounds and the content mask its parents set (the viewport of
+  the scroller it sits in) in the frame (`Frame::focused_bounds`, cleared
+  with the frame).
+* `Window::focused_bounds()` returns both from the last drawn frame, only
+  when that frame was drawn with the current focus (`None` right after focus
+  moves, until the next frame, and when the focused element sits in a
+  reused, cached subtree).
+
+Mandara Studio uses it to scroll its settings page after Tab.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

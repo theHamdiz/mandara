@@ -41,11 +41,7 @@ impl StudioView {
 
         // Screen time: its plugin switch heads its settings, one group
         // instead of a separate card under a second title.
-        let switch = div()
-            .id("plugin-switch-screen-time")
-            .flex_none()
-            .cursor_pointer()
-            .child(mandara_ui::plugins::network::switch(screen_time_on, p))
+        let switch = super::keyboard::switch("plugin-switch-screen-time", screen_time_on, p)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.plugin_lifecycle(SCREEN_TIME_ID, if screen_time_on { mandara_ui::plugins::lifecycle::Action::Disable } else { mandara_ui::plugins::lifecycle::Action::Enable }, cx);
             }));
@@ -88,8 +84,7 @@ impl StudioView {
                     .child(div().w(px(DIM_90_PX)).child(field))
                     .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("min a day")))
                     .child(
-                        div()
-                            .id(SharedString::from(format!("limit-del-{app}")))
+                        super::keyboard::key_target(div().id(SharedString::from(format!("limit-del-{app}"))), p)
                             .size(px(DIM_32_PX))
                             .rounded_full()
                             .row()

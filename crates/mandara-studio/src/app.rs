@@ -82,6 +82,7 @@ mod grouped;
 mod icons_page;
 mod input_page;
 mod keybind_conflicts;
+mod keyboard;
 mod launcher_data;
 mod launcher_page;
 mod launcher_placement;
@@ -231,6 +232,12 @@ pub struct StudioView {
     /// Sidebar: keyboard focus, scroller, and the remembered collapsed
     /// groups (`crate::ui_state`).
     nav_focus: gpui::FocusHandle,
+    /// Holds keyboard focus while no control does (a fresh window, a field
+    /// left with Escape), so Tab and Studio's shortcuts still arrive.
+    root_focus: gpui::FocusHandle,
+    /// Frames left to find the control Tab reached and scroll it into view
+    /// ([`Self::reveal_focused`]).
+    reveal_focus: u8,
     nav_scroll: gpui::ScrollHandle,
     pub(crate) ui: crate::ui_state::UiState,
     /// The folds on the page being built, in order, with whether each
@@ -380,6 +387,8 @@ impl StudioView {
             local: Default::default(),
             content_scroll: Default::default(),
             nav_focus: cx.focus_handle(),
+            root_focus: cx.focus_handle(),
+            reveal_focus: 0,
             nav_scroll: Default::default(),
             ui: cx
                 .try_global::<crate::ui_state::UiState>()
@@ -748,7 +757,7 @@ impl StudioView {
                 let on = value.as_bool().unwrap_or(false);
                 let next = registry::locked_toggle_click(on);
                 let setting = setting.clone();
-                div()
+                let el = div()
                     .id(SharedString::from(format!("t{}", setting.path)))
                     .row()
                     .items_center()
@@ -764,22 +773,22 @@ impl StudioView {
                             .opacity(LOCKED_OPACITY)
                             .child(mandara_ui::plugins::network::switch(on, p)),
                     )
-                    .when_some(next, |el, next| {
-                        el.cursor_pointer().on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
-                                this.apply(&setting, Value::from(next), cx)
-                            },
-                        ))
-                    })
-                    .into_any_element()
+                    .role(gpui::Role::Switch)
+                    .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False });
+                // Only one that can still be turned off is a tab stop.
+                match next {
+                    Some(next) => keyboard::key_row(el, p)
+                        .rounded_full()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.apply(&setting, Value::from(next), cx)))
+                        .into_any_element(),
+                    None => el.into_any_element(),
+                }
             }
             Control::Toggle => {
                 let on = value.as_bool().unwrap_or(false);
                 let setting = setting.clone();
-                div()
-                    .id(SharedString::from(format!("t{}", setting.path)))
-                    .cursor_pointer()
-                    .child(mandara_ui::plugins::network::switch(on, p))
+                keyboard::switch(SharedString::from(format!("t{}", setting.path)), on, p)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.apply(&setting, Value::from(!on), cx)
                     }))
@@ -794,10 +803,25 @@ impl StudioView {
                 let v = value.as_f64().unwrap_or(min);
                 let frac = ((v - min) / (max - min)).clamp(0.0, 1.0) as f32;
                 let setting2 = setting.clone();
+                let keyed = setting.clone();
                 let this = cx.entity().downgrade();
                 let id = SharedString::from(format!("s{}", setting.path));
                 let v = slider_readout(&id, v, (min, max, step));
-                div()
+                let rtl = mandara_i18n::language().is_rtl();
+                // A tab stop: the arrow keys step it.
+                keyboard::key_row(div().id(SharedString::from(format!("k{}", setting.path))), p)
+                    .rounded(px(RADIUS_9_PX))
+                    .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, _, cx| {
+                        if e.keystroke.modifiers.modified() {
+                            return;
+                        }
+                        if let Some(next) = keyboard::slider_key(&e.keystroke.key, rtl, v, (min, max, step)) {
+                            cx.stop_propagation();
+                            if next != v {
+                                this.apply(&keyed, Value::from(next), cx);
+                            }
+                        }
+                    }))
                     .row()
                     .items_center()
                     .gap(px(SPACE_12_PX))
@@ -972,8 +996,7 @@ impl StudioView {
                 }
             }
             Control::DepthModel => self.depth_model_control(cfg, p, cx),
-            Control::Command { button, args } => div()
-                .id(SharedString::from(format!("cmd{}", setting.path)))
+            Control::Command { button, args } => keyboard::key_target(div().id(SharedString::from(format!("cmd{}", setting.path))), p)
                 .h(px(DIM_32_PX))
                 .px(px(SPACE_16_PX))
                 .rounded_full()
@@ -1079,11 +1102,8 @@ impl StudioView {
             .iter()
             .any(|s| registry::get(cfg, s) != registry::default_value(s));
         changed.then(|| {
-            div()
-                .id(SharedString::from(format!(
-                    "reset-{}-{title}",
-                    resettable.first().map_or("", |s| s.path)
-                )))
+            let id = SharedString::from(format!("reset-{}-{title}", resettable.first().map_or("", |s| s.path)));
+            keyboard::key_target(div().id(id), p)
                 .px(px(SPACE_10_PX))
                 .py(px(SPACE_3_PX))
                 .rounded_full()
@@ -2725,6 +2745,12 @@ impl Render for StudioView {
     /// Render the selected Studio page and its active dialogs from the current config.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         frame_meter::begin();
+        // Keys go to the focused element and its parents; with nothing
+        // focused they would reach no Studio handler at all.
+        if window.focused(cx).is_none() {
+            self.root_focus.focus(window, cx);
+        }
+        self.reveal_focused(window);
         let p = mandara_core::frame_palette(window, cx);
         let cfg = config(cx).read(cx).snapshot();
         // The layout designer edits the selected bar through the registry's
@@ -3054,6 +3080,7 @@ impl Render for StudioView {
             .relative()
             .row()
             .text_start()
+            .track_focus(&self.root_focus)
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
                 if this.nav_key(e, window, cx) {
                     cx.stop_propagation();

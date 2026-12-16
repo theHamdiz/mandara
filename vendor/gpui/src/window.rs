@@ -1067,6 +1067,9 @@ pub(crate) struct Frame {
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) inspector_hitboxes: FxHashMap<HitboxId, crate::InspectorElementId>,
     pub(crate) tab_stops: TabStopMap,
+    /// Mandara patch (reveal focus): where the focused element was laid out
+    /// in this frame, and the clip its parents gave it.
+    pub(crate) focused_bounds: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
 }
 
 #[derive(Clone, Default)]
@@ -1126,6 +1129,7 @@ impl Frame {
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector_hitboxes: FxHashMap::default(),
             tab_stops: TabStopMap::default(),
+            focused_bounds: None,
         }
     }
 
@@ -1143,6 +1147,7 @@ impl Frame {
         self.deferred_draws.clear();
         self.tab_stops.clear();
         self.focus = None;
+        self.focused_bounds = None;
 
         #[cfg(any(test, feature = "test-support"))]
         {
@@ -2591,6 +2596,17 @@ impl Window {
     pub fn disable_focus(&mut self, cx: &mut App) {
         self.blur(cx);
         self.focus_enabled = false;
+    }
+
+    /// Mandara patch (reveal focus): the window bounds of the focused
+    /// element in the last drawn frame and the clip its parents gave it (a
+    /// scroller's viewport for an element inside one), so a scroller can
+    /// bring it into view. `None` until a frame has been drawn with the
+    /// current focus, or when no element tracking it was laid out.
+    pub fn focused_bounds(&self) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+        self.rendered_frame
+            .focused_bounds
+            .filter(|_| self.rendered_frame.focus == self.focus)
     }
 
     /// Move focus to next tab stop.
