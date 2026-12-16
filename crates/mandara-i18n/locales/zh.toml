@@ -11693,3 +11693,4 @@
 "{path} is a folder, so the version being replaced couldn't be kept for a rollback; nothing was changed" = "{path} 是一个文件夹，因此无法保留被替换的版本用于回滚；未做任何更改"
 "{path} couldn't be kept for a rollback ({error}), so the update was undone and Mandara is as it was" = "无法保留 {path} 用于回滚（{error}），因此已撤销此次更新，Mandara 保持原样"
 "{path} is now Mandara {found}, not {current}, the version this update was offered for (another update or install finished first), so nothing was changed; check for updates again" = "{path} 现在是 Mandara {found}，而不是此更新所针对的 {current}（另一次更新或安装先完成了），因此未做任何更改；请重新检查更新"
+"The AI agent companion is version {ours}, but the running Mandara is {theirs}. Restart Mandara after an update or rollback, or reinstall the agent in Studio → AI Shell Agent." = "AI 智能体配套程序的版本是 {ours}，但正在运行的 Mandara 是 {theirs}。请在更新或回滚后重启 Mandara，或在 Studio → AI Shell Agent 中重新安装智能体。"

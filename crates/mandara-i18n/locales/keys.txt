@@ -8026,6 +8026,7 @@ That's Mandara itself — use Studio → Performance → Quit
 That's too long: at most {n} characters
 The 114 surahs: names, meaning, Makki or Madani and ayah counts
 The AI agent companion doesn't match this version of Mandara (protocol {theirs}, expected {ours}). Update it in Studio → AI Shell Agent.
+The AI agent companion is version {ours}, but the running Mandara is {theirs}. Restart Mandara after an update or rollback, or reinstall the agent in Studio → AI Shell Agent.
 The AI agent companion isn't installed
 The AI agent companion isn't installed. Install it in Studio → AI Shell Agent.
 The AI connection closed before the reply finished

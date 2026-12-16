@@ -11456,3 +11456,4 @@
 "{path} is a folder, so the version being replaced couldn't be kept for a rollback; nothing was changed" = "{path}이(가) 폴더라서 교체되는 버전을 롤백용으로 보관할 수 없었습니다. 아무것도 바꾸지 않았습니다"
 "{path} couldn't be kept for a rollback ({error}), so the update was undone and Mandara is as it was" = "{path}을(를) 롤백용으로 보관할 수 없어({error}) 업데이트를 되돌렸으며 Mandara는 그대로입니다"
 "{path} is now Mandara {found}, not {current}, the version this update was offered for (another update or install finished first), so nothing was changed; check for updates again" = "{path}은(는) 이제 이 업데이트가 제안된 {current}이(가) 아니라 Mandara {found}입니다(다른 업데이트나 설치가 먼저 끝남). 아무것도 바꾸지 않았습니다. 업데이트를 다시 확인하세요"
+"The AI agent companion is version {ours}, but the running Mandara is {theirs}. Restart Mandara after an update or rollback, or reinstall the agent in Studio → AI Shell Agent." = "AI 에이전트 동반 프로그램은 {ours} 버전이지만 실행 중인 Mandara는 {theirs}입니다. 업데이트나 롤백 후에는 Mandara를 다시 시작하거나 Studio → AI Shell Agent에서 에이전트를 다시 설치하세요."

@@ -53,11 +53,15 @@ pub struct Request {
     pub preferred_command: Option<String>,
 }
 
-/// A [`Request`] on the wire: tagged with the protocol of the shell that sent
-/// it, so a companion from another release refuses it instead of misreading it.
+/// A [`Request`] on the wire: tagged with the protocol and the release of
+/// the shell that sent it, so a companion from another release refuses it
+/// instead of misreading it, even when they speak the same protocol (a
+/// shell still running after an update or rollback replaced the agent on
+/// disk, until it restarts).
 #[derive(Serialize)]
 struct Outgoing<'a> {
     protocol: u32,
+    version: &'a str,
     #[serde(flatten)]
     request: &'a Request,
 }
@@ -67,13 +71,16 @@ struct Incoming {
     /// Requests without one predate companions: never accepted.
     #[serde(default)]
     protocol: u32,
+    /// Requests without one predate release matching: never accepted.
+    #[serde(default)]
+    version: String,
     #[serde(flatten)]
     request: Request,
 }
 
 /// Write `request` for the companion (the shell's side).
 pub fn encode(request: &Request, out: impl std::io::Write) -> serde_json::Result<()> {
-    serde_json::to_writer(out, &Outgoing { protocol: AGENT.protocol, request })
+    serde_json::to_writer(out, &Outgoing { protocol: AGENT.protocol, version: mandara_version::version(), request })
 }
 
 /// Read a request (the companion's side), refusing a shell that speaks
@@ -86,6 +93,15 @@ pub fn decode(bytes: &[u8]) -> anyhow::Result<Request> {
         mandara_i18n::tf(
             "The AI agent companion doesn't match this version of Mandara (protocol {theirs}, expected {ours}). Update it in Studio → AI Shell Agent.",
             &[("theirs", &incoming.protocol), ("ours", &AGENT.protocol)]
+        )
+    );
+    let ours = mandara_version::version();
+    anyhow::ensure!(
+        incoming.version == ours,
+        "{}",
+        mandara_i18n::tf(
+            "The AI agent companion is version {ours}, but the running Mandara is {theirs}. Restart Mandara after an update or rollback, or reinstall the agent in Studio → AI Shell Agent.",
+            &[("ours", &ours), ("theirs", &incoming.version)]
         )
     );
     Ok(incoming.request)
@@ -127,6 +143,23 @@ mod tests {
         assert!(error.contains("Studio → AI Shell Agent"), "{error}");
         other.as_object_mut().unwrap().remove("protocol");
         assert!(decode(other.to_string().as_bytes()).is_err(), "a request from before companions");
+    }
+
+    /// A shell of another release is refused even when it speaks the same
+    /// protocol (still running after an update replaced the agent on disk),
+    /// with what to do; so is one that doesn't say its release.
+    #[test]
+    fn requests_from_another_release_are_refused() {
+        let mut bytes = Vec::new();
+        encode(&request(), &mut bytes).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["version"], mandara_version::version());
+        let mut other = value.clone();
+        other["version"] = "0.0.1-other".into();
+        let error = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || decode(other.to_string().as_bytes()).err().unwrap().to_string());
+        assert!(error.contains("0.0.1-other") && error.contains("Restart Mandara"), "{error}");
+        other.as_object_mut().unwrap().remove("version");
+        assert!(decode(other.to_string().as_bytes()).is_err(), "a request that doesn't say its release");
     }
 
     #[test]
