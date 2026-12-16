@@ -11449,3 +11449,7 @@
 "{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path}는 더 이상 이것을 요청한 Mandara가 아닙니다(그 사이에 업데이트됨). 그래서 {title}를 제거하지 않았습니다. Mandara와 Studio를 다시 시작한 뒤 다시 시도하세요"
 "An install that was stopped halfway couldn't be undone ({error}); nothing else was changed" = "중간에 멈춘 설치를 되돌릴 수 없었습니다({error}). 그 밖에는 아무것도 바꾸지 않았습니다"
 "An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}" = "중간에 멈춘 설치를 되돌렸으므로 Mandara와 동반 프로그램이 다시 일치합니다: {paths}"
+"an install stopped halfway must be undone first; run the install again" = "중간에 멈춘 설치를 먼저 되돌려야 합니다. 설치를 다시 실행하세요"
+"An install that was stopped halfway was undone first, which changed {path}; run the install again" = "중간에 멈춘 설치를 먼저 되돌려서 {path}이(가) 바뀌었습니다. 설치를 다시 실행하세요"
+"{path} changed after it was checked (an update finished there), so it wasn't installed; run the install again" = "{path}이(가) 확인 후에 바뀌어(그곳에서 업데이트가 끝남) 설치하지 않았습니다. 설치를 다시 실행하세요"
+"{path} is a link to {target}, which looks for its companions beside itself: install with that prefix, or replace the link with Mandara itself; nothing was changed" = "{path}은(는) {target}에 대한 링크이며, 동반 프로그램은 그 옆에서 찾습니다. 그 접두사로 설치하거나 링크를 Mandara 자체로 바꾸세요. 아무것도 바꾸지 않았습니다"

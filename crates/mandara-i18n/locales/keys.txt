@@ -638,6 +638,7 @@ An image is already being prepared
 An include path is too long.
 An install finishing without a notification
 An install that was stopped halfway couldn't be undone ({error}); nothing else was changed
+An install that was stopped halfway was undone first, which changed {path}; run the install again
 An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}
 An interactive card — its own settings are with the cards.
 An island per group
@@ -9909,6 +9910,7 @@ an ayah, such as 2:255
 an ayah: 2:255 or al-baqara:255
 an excluded app is focused
 an exported settings file
+an install stopped halfway must be undone first; run the install again
 another architecture
 another image to preview (default: the current wallpaper)
 another install changed {path} meanwhile
@@ -10786,6 +10788,7 @@ your default
 {page} is back to its defaults — Undo is under Recent changes
 {path} (companion: {title})
 {path} already exists, so no command is added
+{path} changed after it was checked (an update finished there), so it wasn't installed; run the install again
 {path} changed while its companions were updating
 {path} couldn't be put back ({error}); the file it replaced is kept at {kept}
 {path} couldn't be removed again ({error})
@@ -10795,6 +10798,7 @@ your default
 {path} is a custom autostart entry; Mandara left it unchanged
 {path} is a development build: build the companion next to it with `cargo build -p {package}`
 {path} is a development build; rebuild it from source (or pass --force-dev)
+{path} is a link to {target}, which looks for its companions beside itself: install with that prefix, or replace the link with Mandara itself; nothing was changed
 {path} is busy: another Mandara update or install is running
 {path} is made by Nix (Home Manager or NixOS) and is read-only: add this line to its Nix configuration, rebuild, and run `mandara setup` again: {line}
 {path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again

@@ -1274,6 +1274,12 @@ impl<'a> Installer<'a> {
         // The shell and its companions change together, never while an
         // update or a companion install writes the same folder.
         let lock = registry::lock_shell(&bin, registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?;
+        // Another install stopped halfway since this one looked: undone
+        // here, under the lock this install writes with. What this install
+        // decided was for the files as they were, so it starts again.
+        if self.undo_locked(&bin)? {
+            return Err(tf("An install that was stopped halfway was undone first, which changed {path}; run the install again", &[("path", &bin.display())]));
+        }
         // What to write is decided again under the lock (the rules in
         // `mandara_version::companions`).
         let companions = self.companions_under_lock(stage, &bin, installed)?;
@@ -1281,7 +1287,15 @@ impl<'a> Installer<'a> {
         // it would have replaced in place.
         let dests: Vec<PathBuf> = companions.iter().map(|(c, _)| self.companion_path(c)).collect();
         let pairs: Vec<(&Path, &Path)> = std::iter::once((stage.exe.as_path(), bin.as_path())).chain(companions.iter().zip(&dests).map(|((_, staged), dest)| (*staged, dest.as_path()))).collect();
-        files::install_binaries(&pairs).map_err(|e| install_error(&e))?;
+        // The shell copied is the very file staged and checked: one its
+        // path names by now (an update where it came from) isn't.
+        let checked = |src: &Path, file: &std::fs::File| match &stage.shell_id {
+            Some(id) if src == stage.exe && registry::identity_of(&file.metadata()?).as_ref() != Some(id) => {
+                Err(std::io::Error::other(tf("{path} changed after it was checked (an update finished there), so it wasn't installed; run the install again", &[("path", &src.display())])))
+            }
+            _ => Ok(()),
+        };
+        files::install_checked(&pairs, &checked).map_err(|e| install_error(&e))?;
         // Checked, and reported, before the lock is released.
         let version = self.run(Cmd::new(&[bin.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).filter(|o| o.success).and_then(|o| o.stdout.lines().next().map(|l| l.split_once(' ').map_or(l, |(_, v)| v).to_string())).unwrap_or_else(|| "installed".into());
         self.say(Level::Ok, format!("{} ({version})", bin.display()));
@@ -1326,7 +1340,7 @@ impl<'a> Installer<'a> {
 
     /// Undoes an install that was stopped between switching the shell and
     /// its companions ([`files::undo_interrupted`]), with the shell locked,
-    /// and says which files it put back.
+    /// and says which files it put back. A dry run only says it would.
     fn undo_interrupted(&mut self) -> Result<(), String> {
         let bin = self.paths.binary();
         if !files::interrupted(&bin) {
@@ -1337,13 +1351,23 @@ impl<'a> Installer<'a> {
             return Ok(());
         }
         let lock = registry::lock_shell(&bin, registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?;
-        let undone = files::undo_interrupted(&bin).map_err(|e| tf("An install that was stopped halfway couldn't be undone ({error}); nothing else was changed", &[("error", &e)]))?;
+        self.undo_locked(&bin)?;
         drop(lock);
+        Ok(())
+    }
+
+    /// [`Self::undo_interrupted`] for a caller holding the shell's lock
+    /// (never in a dry run); `true` when it changed any file.
+    fn undo_locked(&mut self, bin: &Path) -> Result<bool, String> {
+        if !files::interrupted(bin) {
+            return Ok(false);
+        }
+        let undone = files::undo_interrupted(bin).map_err(|e| tf("An install that was stopped halfway couldn't be undone ({error}); nothing else was changed", &[("error", &e)]))?;
         if !undone.is_empty() {
             let paths: Vec<String> = undone.iter().map(|p| p.display().to_string()).collect();
             self.say(Level::Warn, tf("An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}", &[("paths", &paths.join(", "))]));
         }
-        Ok(())
+        Ok(!undone.is_empty())
     }
 
     /// The companions to write with the shell, decided with the shell's
@@ -1378,6 +1402,13 @@ impl<'a> Installer<'a> {
                 }
                 None => {}
             }
+        }
+        // A shell that is a link into another folder runs from there, and
+        // looks for its companions there: none are written beside the link.
+        if !out.is_empty()
+            && let Some(target) = link_elsewhere(bin)
+        {
+            return Err(tf("{path} is a link to {target}, which looks for its companions beside itself: install with that prefix, or replace the link with Mandara itself; nothing was changed", &[("path", &bin.display()), ("target", &target.display())]));
         }
         Ok(out)
     }
@@ -1921,14 +1952,18 @@ impl<'a> Installer<'a> {
                 self.run(Cmd::new(&[exe.as_str(), "msg", "quit"]).io(Io::Quiet));
             }
         }
-        // An install stopped halfway leaves staged and kept copies beside
-        // the shell: they go too.
-        self.undo_interrupted()?;
         let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.companion_path(c)).collect();
         // The shell and its companions go together, never while an update,
         // a companion install or the installer writes them (the same locks).
         // A missing folder holds nothing to remove (and can't be locked).
         let lock = if self.dry() || !self.paths.bin_dir.is_dir() { None } else { Some(registry::lock_shell(&bin, registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?) };
+        // An install stopped halfway leaves staged and kept copies beside
+        // the shell: undone under this lock, so they go too.
+        if lock.is_some() {
+            self.undo_locked(&bin)?;
+        } else if self.dry() && files::interrupted(&bin) {
+            self.say(Level::Detail, "would undo an install that was stopped halfway");
+        }
         // Companions first, each with its rollback copy: one that can't be
         // removed stops here, with the shell still in place to run the
         // uninstall again.
@@ -2003,6 +2038,17 @@ impl<'a> Installer<'a> {
 /// Why the shell and its companions couldn't be switched: the first error,
 /// then each switched file that couldn't be put back and where the file it
 /// replaced is kept, in the user's language.
+/// Where `bin` really is when it is a link to a file in another folder
+/// (`None`: a file, a link within its own folder, or nothing).
+fn link_elsewhere(bin: &Path) -> Option<PathBuf> {
+    if !bin.symlink_metadata().ok()?.file_type().is_symlink() {
+        return None;
+    }
+    let target = std::fs::canonicalize(bin).ok()?;
+    let folder = std::fs::canonicalize(bin.parent()?).ok()?;
+    (target.parent() != Some(folder.as_path())).then_some(target)
+}
+
 fn install_error(e: &files::InstallError) -> String {
     let mut out = format!("{}: {}", e.path.display(), e.error);
     for lost in &e.unrestored {

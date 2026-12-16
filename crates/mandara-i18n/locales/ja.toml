@@ -11692,3 +11692,7 @@
 "{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} はこれを求めた Mandara ではなくなっています (その間に更新されました)。そのため {title} は削除されませんでした。Mandara と Studio を再起動してから、もう一度お試しください"
 "An install that was stopped halfway couldn't be undone ({error}); nothing else was changed" = "途中で止まったインストールを元に戻せませんでした ({error})。ほかには何も変更していません"
 "An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}" = "途中で止まったインストールを元に戻したので、Mandara とそのコンパニオンが再び一致しています: {paths}"
+"an install stopped halfway must be undone first; run the install again" = "途中で止まったインストールを先に元に戻す必要があります。もう一度インストールを実行してください"
+"An install that was stopped halfway was undone first, which changed {path}; run the install again" = "途中で止まったインストールを先に元に戻したため {path} が変わりました。もう一度インストールを実行してください"
+"{path} changed after it was checked (an update finished there), so it wasn't installed; run the install again" = "{path} は確認後に変わったため（そこで更新が完了しました）、インストールしませんでした。もう一度インストールを実行してください"
+"{path} is a link to {target}, which looks for its companions beside itself: install with that prefix, or replace the link with Mandara itself; nothing was changed" = "{path} は {target} へのリンクで、コンパニオンはその隣で探されます。そのプレフィックスでインストールするか、リンクを Mandara 本体に置き換えてください。何も変更していません"

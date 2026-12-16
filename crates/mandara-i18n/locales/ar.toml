@@ -11694,3 +11694,7 @@
 "{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "لم يعد {path} هو Mandara الذي طلب ذلك (فقد حُدِّث في أثناء ذلك)، لذا لم يُزَل {title}: أعد تشغيل Mandara والستوديو ثم حاول مجددًا"
 "An install that was stopped halfway couldn't be undone ({error}); nothing else was changed" = "تعذّر التراجع عن تثبيت توقف في منتصفه ({error})؛ لم يتغير شيء آخر"
 "An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}" = "تم التراجع عن تثبيت توقف في منتصفه، فعاد Mandara ومرافقوه متطابقين: {paths}"
+"an install stopped halfway must be undone first; run the install again" = "يجب التراجع أولًا عن تثبيت توقف في منتصفه؛ شغّل التثبيت مرة أخرى"
+"An install that was stopped halfway was undone first, which changed {path}; run the install again" = "تم أولًا التراجع عن تثبيت توقف في منتصفه، مما غيّر {path}؛ شغّل التثبيت مرة أخرى"
+"{path} changed after it was checked (an update finished there), so it wasn't installed; run the install again" = "تغيّر {path} بعد فحصه (اكتمل تحديث هناك)، لذا لم يُثبَّت؛ شغّل التثبيت مرة أخرى"
+"{path} is a link to {target}, which looks for its companions beside itself: install with that prefix, or replace the link with Mandara itself; nothing was changed" = "{path} رابط إلى {target} الذي يبحث عن مرافقيه بجواره: ثبّت بتلك البادئة، أو استبدل الرابط بـ Mandara نفسه؛ لم يتغير شيء"
