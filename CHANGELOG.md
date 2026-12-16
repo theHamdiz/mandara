@@ -292,7 +292,8 @@ can switch off in Studio → Plugins without losing a setting.
   comes straight from your CJK font: before, finding a font for it read
   more than 150 font files into memory, where now about ten are opened.
   Notification app icons are drawn from a copy at their size instead of
-  one twice the icon's own canvas. (#323)
+  one twice the icon's own canvas, and a plugin picture that changes,
+  such as an album cover, lets go of the one it replaced. (#323)
 
 ### Under the hood
 
