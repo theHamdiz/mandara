@@ -902,6 +902,11 @@ pub fn in_section(section: Section) -> impl Iterator<Item = &'static Setting> {
     settings().iter().filter(move |s| s.section == section)
 }
 
+/// The bar clock's "Date in the bar": what the clock widget shows, like its
+/// "Show seconds", so it never waits behind Date, time & location (the
+/// clock's own settings always offer turning the date off, #260).
+const BAR_SHOW_DATE: &str = "/datetime/bar_show_date";
+
 /// Motion's accessibility switches: they never wait behind the plugin.
 pub const MOTION_ACCESSIBILITY: [&str; 3] = ["/motion/follow_system", "/motion/intensity", "/motion/reduce_motion"];
 
@@ -933,10 +938,10 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
     } else if path.starts_with("/integrations/") {
         // The app themes (Compositor borders matched above).
         Some(mandara_ui::plugins::app_templates::ID)
-    } else if path.starts_with("/datetime/") {
+    } else if path.starts_with("/datetime/") && path != BAR_SHOW_DATE {
         // The clock's formats (the 24-hour clock and week start stay with
-        // General, the bar clock's seconds with the Bar page; location,
-        // weather and calendar events with theirs).
+        // General, the bar clock's seconds and date with the bar clock;
+        // location, weather and calendar events with theirs).
         Some(mandara_ui::plugins::date_time::ID)
     } else if path.starts_with("/motion/") && !MOTION_ACCESSIBILITY.contains(&path) {
         // The accessibility switches stay reachable while Motion is off.
@@ -5000,8 +5005,12 @@ mod tests {
         for path in ["/datetime/bar_time_format", "/datetime/leading_zero_12h"] {
             assert_eq!(super::required_plugin(path), Some(ID), "{path}");
         }
-        // The bar clock's seconds belong to the bar clock (Bars → Bar).
-        for path in ["/bar/show_seconds", "/general/clock_24h", "/general/week_start", "/location/name", "/weather/enabled", "/calendar/enabled"] {
+        // Every other date and calendar format waits for the plugin.
+        for s in super::settings().iter().filter(|s| s.path.starts_with("/datetime/") && s.path != super::BAR_SHOW_DATE) {
+            assert_eq!(super::required_plugin(s.path), Some(ID), "{}", s.path);
+        }
+        // The bar clock's seconds and date belong to the bar clock.
+        for path in ["/bar/show_seconds", super::BAR_SHOW_DATE, "/general/clock_24h", "/general/week_start", "/location/name", "/weather/enabled", "/calendar/enabled"] {
             assert_eq!(super::required_plugin(path), None, "{path}");
         }
     }
