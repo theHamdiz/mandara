@@ -29,6 +29,21 @@ const SUMMARY_NAMES: usize = 2;
 pub struct Privacy {
     pub state: PrivacyState,
     monitor: Option<PrivacyMonitor>,
+    /// Advances whenever the monitor starts or stops: a receiver applies
+    /// states only while its monitor's generation is current, so a
+    /// replaced monitor's late states (its watchers wind down in seconds)
+    /// never overwrite the indicators or raise a false "released" notice.
+    generation: u64,
+    /// What is found shows on-screen notices (`Watch::notices`).
+    notices: bool,
+}
+
+impl Privacy {
+    /// Applies `state` from the monitor of `generation`, returning the
+    /// previous state; `None` (nothing changes) for a replaced monitor's.
+    fn accept(&mut self, generation: u64, state: PrivacyState) -> Option<PrivacyState> {
+        (self.generation == generation).then(|| std::mem::replace(&mut self.state, state))
+    }
 }
 
 #[derive(Clone)]
@@ -151,7 +166,12 @@ fn apply(cfg: &ShellConfig, prev: Option<&ShellConfig>, cx: &mut App) {
     }
     let presentation = |c: &ShellConfig| c.plugins.settings.get(crate::plugins::presentation::ID).cloned();
     if prev.is_none_or(|p| {
-        p.privacy != cfg.privacy || p.plugins.disabled != cfg.plugins.disabled || p.plugins.enabled != cfg.plugins.enabled || p.plugins.removed != cfg.plugins.removed || presentation(p) != presentation(cfg)
+        p.privacy != cfg.privacy
+            || p.plugins.disabled != cfg.plugins.disabled
+            || p.plugins.enabled != cfg.plugins.enabled
+            || p.plugins.removed != cfg.plugins.removed
+            || presentation(p) != presentation(cfg)
+            || p.notifications.dnd_screen_share != cfg.notifications.dnd_screen_share
     }) {
         configure_privacy(cfg, cx);
     }
@@ -168,32 +188,42 @@ impl Global for Routes {}
 fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
     let Some(entity) = privacy_entity(cx) else { return };
     // Privacy center owns the watching; the indicators plugin shows it.
-    let plugin_on = crate::plugins::privacy_center::monitor_allowed(cx.try_global::<mandara_plugins::PluginRegistry>(), &cfg.plugins);
+    // Presentation mode and do not disturb can follow screen sharing on
+    // their own: then the screen is watched even with both off.
+    let indicators_on = crate::plugins::privacy_center::monitor_allowed(cx.try_global::<mandara_plugins::PluginRegistry>(), &cfg.plugins);
     let presenting = crate::plugins::presentation::watches_screen_share(cfg, cx);
-    let watch = privacy_watch(plugin_on, presenting, &cfg.privacy);
-    let want = watch.is_some();
-    let start = entity.update(cx, |p, _| match (&mut p.monitor, watch) {
-        (Some(m), Some(watch)) => {
-            m.configure(&watch);
-            None
-        }
-        (None, Some(watch)) => {
-            let m = PrivacyMonitor::new(&watch);
-            let rx = m.updates.clone();
-            p.monitor = Some(m);
-            Some(rx)
-        }
-        (_, None) => {
-            p.monitor = None;
-            p.state = PrivacyState::default();
-            None
+    let watch = crate::plugins::privacy_center::Watch::new(indicators_on, presenting, cfg.notifications.dnd_screen_share, &cfg.privacy);
+    let monitor = watch.monitor(&cfg.privacy);
+    let want = monitor.is_some();
+    let start = entity.update(cx, |p, _| {
+        p.notices = watch.notices();
+        match (&mut p.monitor, monitor) {
+            (Some(m), Some(monitor)) => {
+                m.configure(&monitor);
+                None
+            }
+            (None, Some(monitor)) => {
+                let m = PrivacyMonitor::new(&monitor);
+                let rx = m.updates.clone();
+                p.monitor = Some(m);
+                p.generation = p.generation.wrapping_add(1);
+                Some((rx, p.generation))
+            }
+            (_, None) => {
+                // Dropping it closes its channel; its receiver's
+                // generation is now stale.
+                p.monitor = None;
+                p.generation = p.generation.wrapping_add(1);
+                p.state = PrivacyState::default();
+                None
+            }
         }
     });
     if !want {
         entity.update(cx, |_, cx| cx.notify());
         sync_auto_dnd(cx);
     }
-    if let Some(rx) = start {
+    if let Some((rx, generation)) = start {
         let weak = entity.downgrade();
         cx.spawn(async move |cx| {
             while let Ok(mut state) = rx.recv().await {
@@ -202,11 +232,15 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
                 }
                 let alive = cx.update(|cx| {
                     let Some(entity) = weak.upgrade() else { return false };
-                    let prev = entity.read(cx).state.clone();
-                    entity.update(cx, |p, cx| {
-                        p.state = state.clone();
+                    let next = state.clone();
+                    // A replaced monitor's receiver stops here.
+                    let Some(prev) = entity.update(cx, |p, cx| {
+                        let prev = p.accept(generation, next)?;
                         cx.notify();
-                    });
+                        Some(prev)
+                    }) else {
+                        return false;
+                    };
                     privacy_changed(&prev, &state, cx);
                     // Plugin views (the bar chip) re-render on hub changes.
                     hub(cx).update(cx, |hub, cx| {
@@ -224,23 +258,15 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
     }
 }
 
-/// What the privacy monitor watches, or `None` to stop it. `indicators_on`:
-/// Privacy center and the indicators plugin are both on. Presentation mode
-/// following screen sharing is its own feature: it keeps the screen (and
-/// only the screen) watched with the indicators or Privacy center off, so
-/// sharing still shows its "Screen sharing" notice.
-fn privacy_watch(indicators_on: bool, presenting: bool, privacy: &mandara_config::alerts::PrivacyConfig) -> Option<mandara_config::alerts::PrivacyConfig> {
-    let indicators = indicators_on && privacy.indicators && (privacy.microphone || privacy.camera || privacy.screen_share);
-    match (indicators, presenting) {
-        (true, true) => Some(mandara_config::alerts::PrivacyConfig { screen_share: true, ..privacy.clone() }),
-        (true, false) => Some(privacy.clone()),
-        (false, true) => Some(mandara_config::alerts::PrivacyConfig { indicators: true, microphone: false, camera: false, screen_share: true, ..privacy.clone() }),
-        (false, false) => None,
-    }
-}
-
 /// OSDs for each device that started / stopped being used, and auto-DND.
+/// A watch only for do not disturb raises no notices.
 fn privacy_changed(prev: &PrivacyState, next: &PrivacyState, cx: &mut App) {
+    if prev.screen_share.is_empty() != next.screen_share.is_empty() {
+        sync_auto_dnd(cx);
+    }
+    if !privacy_entity(cx).is_some_and(|p| p.read(cx).notices) {
+        return;
+    }
     let pairs = [
         ("mic", t("Microphone in use").to_string(), t("Microphone released").to_string(), &prev.microphone, &next.microphone),
         ("camera", t("Camera in use").to_string(), t("Camera released").to_string(), &prev.camera, &next.camera),
@@ -256,9 +282,6 @@ fn privacy_changed(prev: &PrivacyState, next: &PrivacyState, cx: &mut App) {
             }
             _ => {}
         }
-    }
-    if prev.screen_share.is_empty() != next.screen_share.is_empty() {
-        sync_auto_dnd(cx);
     }
 }
 
@@ -289,7 +312,7 @@ fn login_sound(cx: &mut App) {
 
 /// Installs the glue. Call after the hub and the OSD exist.
 pub fn init(cx: &mut App) {
-    let privacy = cx.new(|_| Privacy { state: PrivacyState::default(), monitor: None });
+    let privacy = cx.new(|_| Privacy { state: PrivacyState::default(), monitor: None, generation: 0, notices: false });
     cx.set_global(GlobalPrivacy(privacy));
     cx.set_global(Routes(None));
     let cfg = config(cx).read(cx).snapshot();
@@ -511,18 +534,20 @@ mod tests {
     }
 
     #[test]
-    fn presentation_mode_keeps_watching_only_the_screen_with_privacy_center_off() {
-        let privacy = mandara_config::alerts::PrivacyConfig::default();
-        assert_eq!(privacy_watch(true, false, &privacy), Some(privacy.clone()));
-        // Privacy center (or the indicators) off: nothing is watched…
-        assert_eq!(privacy_watch(false, false, &privacy), None);
-        // …unless Presentation mode follows screen sharing: then only the
-        // screen, never the microphone or camera.
-        let watch = privacy_watch(false, true, &privacy).expect("presentation mode watches the screen");
-        assert!(watch.screen_share && !watch.microphone && !watch.camera);
-        // With the indicators on, it adds the screen to what they watch.
-        let quiet = mandara_config::alerts::PrivacyConfig { screen_share: false, ..privacy.clone() };
-        assert!(privacy_watch(true, true, &quiet).is_some_and(|w| w.screen_share && w.microphone));
+    fn a_replaced_monitors_states_are_dropped() {
+        let mut p = Privacy { state: PrivacyState::default(), monitor: None, generation: 1, notices: true };
+        let using = PrivacyState { microphone: vec![app("Call")], ..Default::default() };
+        assert_eq!(p.accept(1, using.clone()), Some(PrivacyState::default()));
+        // Switched off and on again: the new monitor (generation 3) has
+        // published the microphone in use…
+        p.generation = 3;
+        assert_eq!(p.accept(3, using.clone()), Some(using.clone()));
+        // …then the old monitor's receiver delivers its watcher's exit
+        // clear: dropped, so the indicator stays and no "Microphone
+        // released" notice can follow (`privacy_changed` needs the
+        // previous state `accept` withholds).
+        assert_eq!(p.accept(1, PrivacyState::default()), None);
+        assert_eq!(p.state, using);
     }
 
     #[test]

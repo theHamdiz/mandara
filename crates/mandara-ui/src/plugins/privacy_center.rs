@@ -10,13 +10,15 @@
 //! while the plugin is off: switching the plugin off never lets Mandara go
 //! back online.
 //!
-//! Presentation mode following screen sharing is its own (opt-in) feature
-//! and is unaffected: while it is set to follow sharing, the screen, and
-//! only the screen, is still watched for it, so sharing still shows the
-//! "Screen sharing" notice (and the Privacy chip, where placed). Nothing
-//! else is watched (`alerts::privacy_watch`).
+//! Two other features follow screen sharing on their own and are
+//! unaffected: Presentation mode set to follow sharing, and Notifications'
+//! "While sharing the screen" do not disturb. While either is on, the
+//! screen, and only the screen, is still watched for it ([`Watch`]).
+//! Presentation mode's watch still shows the "Screen sharing" notice (and
+//! the Privacy chip, where placed); do not disturb's alone stays silent.
 
 use mandara_config::PluginsConfig;
+use mandara_config::alerts::PrivacyConfig;
 use mandara_i18n::tk;
 use mandara_plugins::{PluginInstance, PluginManifest, PluginRegistry};
 
@@ -37,6 +39,54 @@ pub fn on(plugins: &PluginsConfig) -> bool {
 /// it finds, this plugin owns the watching. Both must be on.
 pub fn monitor_allowed(registry: Option<&PluginRegistry>, plugins: &PluginsConfig) -> bool {
     on(plugins) && registry.is_none_or(|r| r.is_enabled(super::privacy::ID, plugins) && r.is_enabled(ID, plugins))
+}
+
+/// What the privacy monitor watches and who for (`alerts::configure_privacy`
+/// runs it; Studio → Privacy describes it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Watch {
+    /// The indicators watch the devices chosen in `[privacy]`: Privacy
+    /// center and the indicators plugin are on, the indicators setting is
+    /// on and at least one device is chosen.
+    pub indicators: bool,
+    /// Presentation mode follows screen sharing.
+    pub presentation: bool,
+    /// Do not disturb turns on while the screen is shared.
+    pub dnd: bool,
+}
+
+impl Watch {
+    /// `indicators_on`: [`monitor_allowed`]. `presentation`:
+    /// `presentation::watches_screen_share`. `dnd`: Notifications' "While
+    /// sharing the screen".
+    pub fn new(indicators_on: bool, presentation: bool, dnd: bool, privacy: &PrivacyConfig) -> Self {
+        let indicators = indicators_on && privacy.indicators && (privacy.microphone || privacy.camera || privacy.screen_share);
+        Self { indicators, presentation, dnd }
+    }
+
+    /// The monitor's settings, or `None` when nothing is watched. Without
+    /// the indicators, only the screen is.
+    pub fn monitor(&self, privacy: &PrivacyConfig) -> Option<PrivacyConfig> {
+        let screen = self.presentation || self.dnd;
+        match (self.indicators, screen) {
+            (true, true) => Some(PrivacyConfig { screen_share: true, ..privacy.clone() }),
+            (true, false) => Some(privacy.clone()),
+            (false, true) => Some(PrivacyConfig { indicators: true, microphone: false, camera: false, screen_share: true, ..privacy.clone() }),
+            (false, false) => None,
+        }
+    }
+
+    /// The indicators watch the screen themselves.
+    pub fn indicators_watch_screen(&self, privacy: &PrivacyConfig) -> bool {
+        self.indicators && privacy.screen_share
+    }
+
+    /// What is found shows on-screen notices: the indicators' and
+    /// Presentation mode's watches do; one only for do not disturb is
+    /// silent (it only quiets notifications).
+    pub fn notices(&self) -> bool {
+        self.indicators || self.presentation
+    }
 }
 
 #[cfg(test)]
@@ -77,6 +127,46 @@ mod tests {
         plugins.removed.push(ID.into());
         assert!(!monitor_allowed(Some(&r), &plugins));
         assert!(!monitor_allowed(None, &plugins));
+    }
+
+    #[test]
+    fn the_indicators_need_their_setting_and_a_device() {
+        let privacy = PrivacyConfig::default();
+        assert!(Watch::new(true, false, false, &privacy).indicators);
+        assert!(!Watch::new(false, false, false, &privacy).indicators, "the plugins are off");
+        assert!(!Watch::new(true, false, false, &PrivacyConfig { indicators: false, ..privacy.clone() }).indicators);
+        let none = PrivacyConfig { microphone: false, camera: false, screen_share: false, ..privacy.clone() };
+        assert!(!Watch::new(true, false, false, &none).indicators, "no device chosen");
+    }
+
+    #[test]
+    fn presentation_mode_and_do_not_disturb_keep_watching_only_the_screen() {
+        let privacy = PrivacyConfig::default();
+        let watch = |indicators, presentation, dnd| Watch::new(indicators, presentation, dnd, &privacy);
+        assert_eq!(watch(true, false, false).monitor(&privacy), Some(privacy.clone()));
+        // Privacy center (or the indicators) off: nothing is watched…
+        assert_eq!(watch(false, false, false).monitor(&privacy), None);
+        // …unless Presentation mode or do not disturb follows screen
+        // sharing: then only the screen, never the microphone or camera.
+        for (presentation, dnd) in [(true, false), (false, true), (true, true)] {
+            let w = watch(false, presentation, dnd);
+            let cfg = w.monitor(&privacy).expect("the screen is watched");
+            assert!(cfg.indicators && cfg.screen_share && !cfg.microphone && !cfg.camera);
+            assert!(!w.indicators_watch_screen(&privacy));
+        }
+        // With the indicators on, it adds the screen to what they watch.
+        let quiet = PrivacyConfig { screen_share: false, ..privacy.clone() };
+        let w = Watch::new(true, false, true, &quiet);
+        assert!(w.monitor(&quiet).is_some_and(|c| c.screen_share && c.microphone));
+        assert!(!w.indicators_watch_screen(&quiet));
+    }
+
+    #[test]
+    fn only_do_not_disturb_watches_silently() {
+        let privacy = PrivacyConfig::default();
+        assert!(!Watch::new(false, false, true, &privacy).notices());
+        assert!(Watch::new(false, true, true, &privacy).notices());
+        assert!(Watch::new(true, false, true, &privacy).notices());
     }
 
     #[test]
