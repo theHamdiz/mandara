@@ -238,6 +238,9 @@ pub struct StudioView {
     /// Frames left to find the control Tab reached and scroll it into view
     /// ([`Self::reveal_focused`]).
     reveal_focus: u8,
+    /// A dialog is over the page (set each render): Tab stays out of the
+    /// page under it.
+    overlay_open: bool,
     nav_scroll: gpui::ScrollHandle,
     pub(crate) ui: crate::ui_state::UiState,
     /// The folds on the page being built, in order, with whether each
@@ -389,6 +392,7 @@ impl StudioView {
             nav_focus: cx.focus_handle(),
             root_focus: cx.focus_handle(),
             reveal_focus: 0,
+            overlay_open: false,
             nav_scroll: Default::default(),
             ui: cx
                 .try_global::<crate::ui_state::UiState>()
@@ -3073,6 +3077,7 @@ impl Render for StudioView {
         let edge_choice = self.stash_collision_layer(&cfg, &p, cx);
         let dock_picker = self.dock_picker_layer(&p, cx);
         let template_review = self.template_review_layer(&p, window, cx);
+        self.overlay_open = modal.is_some() || edge_choice.is_some() || dock_picker.is_some() || template_review.is_some();
         // Right-to-left languages mirror everything (`mandara_ui::bidi`):
         // the sidebar sits on the right and text aligns to the right.
         div()
@@ -3081,6 +3086,9 @@ impl Render for StudioView {
             .row()
             .text_start()
             .track_focus(&self.root_focus)
+            // A click on no control leaves focus where it is (a field keeps
+            // it): the root only takes focus when nothing holds it.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
                 if this.nav_key(e, window, cx) {
                     cx.stop_propagation();
