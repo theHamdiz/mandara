@@ -238,7 +238,10 @@ can switch off in Studio → Plugins without losing a setting.
   instead of keeping the full-size pictures; and Wallpaper depth builds
   its cut-out without a second screen-sized copy of your wallpaper. Tray
   icons, the media player's app icon and Resources' top apps are decoded
-  at the size they're drawn. (#323)
+  at the size they're drawn. Chinese and Japanese punctuation (、，。) now
+  comes straight from your CJK font: before, finding a font for it read
+  more than 150 font files into memory, where now about ten are opened.
+  (#323)
 
 ### Under the hood
 
