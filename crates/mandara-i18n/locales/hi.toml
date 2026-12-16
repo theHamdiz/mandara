@@ -11688,3 +11688,9 @@
 "Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "सिस्टम फ़ॉन्ट सिंक चालू होने पर आपके फ़ॉन्ट GTK, Qt और fontconfig से सिंक करता है"
 "Change the fonts in use when you switch it off" = "बंद करने पर उपयोग में फ़ॉन्ट बदलना"
 "The shell keeps drawing with these while Typography is off." = "टाइपोग्राफ़ी बंद रहने पर भी शेल इन्हीं से बनाता है।"
+
+# ── Motion plugin ─────────────────────────────────────────────
+"Animation presets, choreography and per-surface speeds" = "एनिमेशन प्रीसेट, कोरियोग्राफ़ी और हर सतह की गति"
+"Offers animation presets with a live preview, plus choreography and per-surface speeds" = "लाइव पूर्वावलोकन के साथ एनिमेशन प्रीसेट, साथ ही कोरियोग्राफ़ी और हर सतह की गति देता है"
+"Answers the motion preset commands" = "मोशन प्रीसेट कमांड का उत्तर देता है"
+"Change how the desktop moves when you switch it off, or hide the accessibility switches" = "बंद करने पर डेस्कटॉप की गति बदलना, या सुलभता स्विच छिपाना"

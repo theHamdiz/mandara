@@ -660,6 +660,7 @@ Animated loaders from the most popular Plymouth collection
 Animated sky
 Animation
 Animation presets
+Animation presets, choreography and per-surface speeds
 Animation speed
 Animations
 Anne Frank
@@ -672,6 +673,7 @@ Another program is using the package manager. Wait for it to finish (or close it
 Another translation in your language, by its identifier (`mandara msg quran editions` lists them); empty uses the default. Arabic shows no translation
 Answer a notification that offers an inline reply
 Answered in {ms} ms
+Answers the motion preset commands
 Anti-banding dither
 Antoine de Saint-Exupéry
 Anton Chekhov
@@ -1285,6 +1287,7 @@ Change GRUB settings
 Change Limine's look options
 Change a sidebar tab's icon
 Change folder
+Change how the desktop moves when you switch it off, or hide the accessibility switches
 Change icon
 Change one display property; it reverts after the countdown unless `display confirm` keeps it
 Change one editable personal grant and retain Undo
@@ -5470,6 +5473,7 @@ Off: the clock keeps its own time
 Off: the compositor's own config decides at the next start
 Off: your wallpaper stays until you change it
 Offer to move it to the Trash
+Offers animation presets with a live preview, plus choreography and per-surface speeds
 Offers itself to media keys and controls over MPRIS
 Office
 Offline

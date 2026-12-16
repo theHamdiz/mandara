@@ -11685,3 +11685,9 @@
 "Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "Sistem yazı tipi eşitleme açıkken yazı tiplerinizi GTK, Qt ve fontconfig ile eşitler"
 "Change the fonts in use when you switch it off" = "Kapattığınızda kullanılan yazı tiplerini değiştirmek"
 "The shell keeps drawing with these while Typography is off." = "Tipografi kapalıyken kabuk bunlarla çizmeye devam eder."
+
+# ── Motion plugin ─────────────────────────────────────────────
+"Animation presets, choreography and per-surface speeds" = "Animasyon hazır ayarları, koreografi ve yüzey başına hızlar"
+"Offers animation presets with a live preview, plus choreography and per-surface speeds" = "Canlı önizlemeli animasyon hazır ayarları, koreografi ve yüzey başına hızlar sunar"
+"Answers the motion preset commands" = "Hareket hazır ayarı komutlarını yanıtlar"
+"Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Kapattığınızda masaüstünün hareketini değiştirmek ya da erişilebilirlik anahtarlarını gizlemek"

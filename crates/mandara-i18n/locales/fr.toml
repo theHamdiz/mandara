@@ -11686,3 +11686,9 @@
 "Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "Synchronise vos polices avec GTK, Qt et fontconfig quand la synchronisation système est active"
 "Change the fonts in use when you switch it off" = "Changer les polices utilisées quand vous le désactivez"
 "The shell keeps drawing with these while Typography is off." = "Le shell continue d'utiliser celles-ci tant que Typographie est désactivé."
+
+# ── Motion plugin ─────────────────────────────────────────────
+"Animation presets, choreography and per-surface speeds" = "Préréglages d'animation, chorégraphie et vitesses par surface"
+"Offers animation presets with a live preview, plus choreography and per-surface speeds" = "Propose des préréglages d'animation avec aperçu en direct, la chorégraphie et les vitesses par surface"
+"Answers the motion preset commands" = "Répond aux commandes de préréglages de mouvement"
+"Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Changer la façon dont le bureau bouge quand vous le désactivez, ni masquer les options d'accessibilité"

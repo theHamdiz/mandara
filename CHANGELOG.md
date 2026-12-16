@@ -159,6 +159,13 @@ can switch off in Studio → Plugins without losing a setting.
   your permission, the page still offers to grant it while the plugin
   is off. Mandara now has 96 built-in
   plugins. (#332)
+- **Motion is a plugin.** Studio → Motion now belongs to the Motion
+  plugin, on by default, and its presets sit in a cleaner grouped layout.
+  Switching it off never changes how your desktop moves: what you chose
+  keeps applying, the preset commands stop, and the accessibility
+  switches stay right on the page. Mandara now has 97 built-in plugins.
+  (#333)
+
 
 ### Improved
 

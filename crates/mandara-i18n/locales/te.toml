@@ -11345,3 +11345,9 @@
 "Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "సిస్టమ్ ఫాంట్ సింక్ ఆన్‌లో ఉన్నప్పుడు మీ ఫాంట్‌లను GTK, Qt, fontconfig కి సింక్ చేస్తుంది"
 "Change the fonts in use when you switch it off" = "ఆఫ్ చేసినప్పుడు వాడుకలో ఉన్న ఫాంట్‌లను మార్చడం"
 "The shell keeps drawing with these while Typography is off." = "టైపోగ్రఫీ ఆఫ్‌లో ఉన్నా షెల్ వీటితోనే గీస్తుంది."
+
+# ── Motion plugin ─────────────────────────────────────────────
+"Animation presets, choreography and per-surface speeds" = "యానిమేషన్ ప్రీసెట్‌లు, కొరియోగ్రఫీ, ప్రతి ఉపరితల వేగం"
+"Offers animation presets with a live preview, plus choreography and per-surface speeds" = "లైవ్ ప్రివ్యూతో యానిమేషన్ ప్రీసెట్‌లు, కొరియోగ్రఫీ, ప్రతి ఉపరితల వేగాన్ని అందిస్తుంది"
+"Answers the motion preset commands" = "మోషన్ ప్రీసెట్ కమాండ్‌లకు స్పందిస్తుంది"
+"Change how the desktop moves when you switch it off, or hide the accessibility switches" = "ఆఫ్ చేసినప్పుడు డెస్క్‌టాప్ కదలికను మార్చడం, లేదా యాక్సెసిబిలిటీ స్విచ్‌లను దాచడం"

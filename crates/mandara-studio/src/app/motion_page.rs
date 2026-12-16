@@ -1,10 +1,12 @@
 //! A replayable spring preview, owned only while the Motion page is visible.
+//! The page belongs to the Motion plugin; while it is off the page offers
+//! it, keeps the accessibility switches, and drops the preview.
 
 use super::{
     StudioView,
     component_designs::caption,
     compositor_page::{button, card, heading},
-    grid,
+    grid, grouped,
 };
 use crate::{
     registry::{self, Section},
@@ -220,22 +222,31 @@ impl Render for Preview {
 
 impl StudioView {
     /// Keep preset selection, live preview and registry controls on the Motion page.
-    pub(super) fn motion_page(&mut self, cfg: &mandara_config::ShellConfig, p: &mandara_theme::MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn motion_page(&mut self, cfg: &mandara_config::ShellConfig, p: &mandara_theme::MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if !motion_on(&cfg.plugins, cx) {
+            // Off: what's chosen keeps moving the desktop. Release the
+            // preview; the rows left are the ones Motion doesn't own (the
+            // accessibility switches, the dock's and windows' animations).
+            self.motion_preview = None;
+            let gate = self.plugin_gate(mandara_ui::plugins::motion::ID, &MOTION_GATE, p, window, cx);
+            let rows = self.rows(registry::in_section(Section::Motion), cfg, p, cx);
+            return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(gate).child(rows).into_any_element();
+        }
         let preview: Entity<Preview> = self.motion_preview.get_or_insert_with(|| cx.new(|cx| Preview::new(cfg.motion, cx))).clone();
         let current = cfg.motion.preset();
-        let inner = (self.page.column_w - 2.0 * SPACE_18_PX).max(0.0);
+        let inner = self.page.column_w.max(0.0);
         let tiles = Preset::ALL.into_iter().enumerate().map(|(i, preset)| {
             let on = current == Some(preset);
             let hover_preview = preview.clone();
             div()
                 .id(("motion-preset", i))
-                .rounded(px(RADIUS_18_PX))
-                .p(px(SPACE_10_PX))
+                .rounded(px(grouped::radius()))
+                .p(px(SPACE_12_PX))
                 .row()
                 .flex_col()
-                .gap(px(SPACE_6_PX))
+                .gap(px(SPACE_8_PX))
                 .cursor_pointer()
-                .bg(if on { p.primary.with_alpha(ALPHA_12).hsla() } else { p.surface_container_high.hsla() })
+                .bg(if on { p.primary.with_alpha(ALPHA_12).hsla() } else { p.surface_container.hsla() })
                 .border_2()
                 .border_color(if on { p.primary.hsla() } else { gpui::transparent_black() })
                 .hover(|s| s.bg(p.primary.with_alpha(ALPHA_8).hsla()))
@@ -250,26 +261,42 @@ impl StudioView {
                 .on_click(move |_: &ClickEvent, _, cx| update_config(cx, |cfg| preset.apply_to(cfg)))
                 .into_any_element()
         });
-        let presets = card(p)
-            .child(heading(
+        // Grouped: the header sits on the page, the tiles carry their own
+        // fill, so nothing stacks card in card.
+        let presets = grouped::section(
+            grouped::header(
                 t("Animation presets"),
-                if current.is_none() {
-                    t("Custom")
-                } else {
-                    t("Each preset sets the spring and how content enters; adjust either below")
-                },
+                Some(if current.is_none() { t("Custom") } else { t("Each preset sets the spring and how content enters; adjust either below") }.into()),
+                Vec::new(),
                 p,
-            ))
-            .child(grid::fit(inner, PRESET_GRID).render(tiles.collect::<Vec<_>>()));
+            ),
+            grid::fit(inner, PRESET_GRID).render(tiles.collect::<Vec<_>>()),
+        );
         let rows = self.rows(registry::in_section(Section::Motion), cfg, p, cx);
         // The wallpaper's transition lives on the Wallpaper page too: both
         // edit the same settings.
         let wall: Vec<&registry::Setting> = WALLPAPER_ROWS.iter().filter_map(|path| registry::by_path(path)).collect();
         let wall_rows = self.group_card(&wall, inner, cfg, p, cx);
-        let wallpaper = card(p).child(heading(t("Wallpaper change"), t("How a new wallpaper replaces the old one (also on the Wallpaper page)"), p)).child(wall_rows);
-        div().row().flex_col().gap(px(SPACE_18_PX)).child(presets).child(preview).child(rows).child(wallpaper).into_any_element()
+        let wallpaper = grouped::section(
+            grouped::header(t("Wallpaper change"), Some(t("How a new wallpaper replaces the old one (also on the Wallpaper page)").into()), Vec::new(), p),
+            grouped::group(vec![wall_rows.into_any_element()], false, p),
+        );
+        div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(presets).child(preview).child(rows).child(wallpaper).into_any_element()
     }
 }
+
+/// Whether the Motion plugin is on, by the registry when there is one.
+fn motion_on(plugins: &mandara_config::PluginsConfig, cx: &gpui::App) -> bool {
+    cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::motion::on(plugins), |r| r.is_enabled(mandara_ui::plugins::motion::ID, plugins))
+}
+
+const MOTION_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        mandara_i18n::tk("Offers animation presets with a live preview, plus choreography and per-surface speeds"),
+        mandara_i18n::tk("Answers the motion preset commands"),
+    ],
+    wont: &[mandara_i18n::tk("Change how the desktop moves when you switch it off, or hide the accessibility switches")],
+};
 
 #[cfg(test)]
 mod tests {

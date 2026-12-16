@@ -2862,7 +2862,7 @@ impl Render for StudioView {
         } else {
             let body = match self.section {
                 Section::AiShellAgent => self.agent_page(&cfg, &p, cx),
-                Section::Motion => self.motion_page(&cfg, &p, cx),
+                Section::Motion => self.motion_page(&cfg, &p, window, cx),
                 Section::Home => self.home_page(&cfg, &p, window, cx),
                 Section::Themes => self.themes_page(&cfg, &p, window, cx),
                 Section::Templates => self.app_templates(&cfg, &p, window, cx),

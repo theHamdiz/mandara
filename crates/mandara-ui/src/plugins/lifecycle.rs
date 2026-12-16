@@ -365,6 +365,7 @@ mod tests {
         "main-menu",
         "maintenance",
         "media",
+        "motion",
         "network",
         "notifications",
         "performance",
