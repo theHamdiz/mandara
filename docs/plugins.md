@@ -29,7 +29,7 @@ running can finish; disabling the plugin prevents a follow-up refresh.
 </tr>
 </table>
 
-The 94 first-party plugins (52 of them ship switched off, marked *opt-in*):
+The 95 first-party plugins (52 of them ship switched off, marked *opt-in*):
 
 | Plugin | What it does |
 |---|---|
@@ -57,6 +57,7 @@ The 94 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Containers** | Docker and Podman containers: status, live usage, logs and controls | *(opt-in)*
 | **Services** | systemd units: failed alerts, start, stop, enable and journal | *(opt-in)*
 | **Power** | Power profiles, battery health and charge history |
+| **Maintenance** | Studio → Maintenance: health checks with safe repairs, optional downloads (OCR and depth models, the Qur'an text), cache size and clearing, and backups to restore. Switched off or removed, no check or storage scan runs and the page offers the plugin; “Back up now” and “Factory reset” stay below the offer, and downloaded models, data and backups stay on disk for the plugins that use them |
 | **Updates** | Pending package updates from pacman, the AUR, APT, DNF, Zypper and Flatpak | *(opt-in)*
 | **Network** | Wi-Fi and wired connectivity, with a switch per saved VPN |
 | **Bluetooth** | Bluetooth devices |

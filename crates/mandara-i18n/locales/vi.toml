@@ -11330,3 +11330,9 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Hiển thị trực tiếp CPU, bộ nhớ và bộ nhớ video của shell, kèm mức dùng của chính Studio"
 "Graphs frame times and memory from the shell while this page is open" = "Vẽ biểu đồ thời gian khung hình và bộ nhớ của shell khi trang này đang mở"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "Đo bất cứ thứ gì khi đang tắt, hay ngăn bạn khởi động lại hoặc thoát shell"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "Kiểm tra tình trạng kèm sửa chữa, tải xuống, bộ nhớ đệm và sao lưu"
+"Checks your installation when you open this page, and repairs what it can safely" = "Kiểm tra bản cài đặt khi bạn mở trang này và sửa những gì có thể sửa an toàn"
+"Downloads optional models and data, and clears caches you no longer need" = "Tải xuống mô hình và dữ liệu tùy chọn, và xóa bộ nhớ đệm không còn cần"
+"Run a check while it's off, or keep you from backing up or resetting" = "Chạy kiểm tra khi đang tắt, hay ngăn bạn sao lưu hoặc đặt lại"

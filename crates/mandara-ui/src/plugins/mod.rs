@@ -28,6 +28,7 @@ pub mod updates;
 pub mod external;
 pub mod gpui_universe;
 pub mod main_menu;
+pub mod maintenance;
 pub mod media;
 mod render_image;
 mod decode_queue;
@@ -199,6 +200,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     privacy::register(registry);
     privacy_center::register(registry);
     performance::register(registry);
+    maintenance::register(registry);
     profiles::register(registry);
     app_permissions::register(registry);
     backups::register(registry);
