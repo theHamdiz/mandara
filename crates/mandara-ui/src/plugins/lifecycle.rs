@@ -376,6 +376,7 @@ mod tests {
         "screenshot",
         "session",
         "tray",
+        "typography",
         "wallpaper",
         "wallpaper-depth",
         "weather",

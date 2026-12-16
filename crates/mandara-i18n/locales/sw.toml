@@ -11339,3 +11339,8 @@
 "Maintenance was switched off, so the job stopped after its current step" = "Matengenezo yamezimwa, kwa hiyo kazi ilisimama baada ya hatua yake ya sasa"
 "Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "Pakia Qur'ani iliyopakuliwa kutoka kwenye diski, bila kupakua chochote; kinachokosekana kinasubiri `quran download`"
 "The meaning isn't downloaded yet" = "Maana bado haijapakuliwa"
+"Font families, size and weight, and syncing them to your apps" = "Familia za fonti, ukubwa na unene, na kuzisawazisha na programu zako"
+"Lets you choose the interface, display, Arabic and monospace fonts, their size and weight" = "Hukuruhusu kuchagua fonti za kiolesura, maonyesho, Kiarabu na upana-sawa, ukubwa na unene wake"
+"Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "Husawazisha fonti zako na GTK, Qt na fontconfig usawazishaji wa fonti za mfumo ukiwa umewashwa"
+"Change the fonts in use when you switch it off" = "Kubadilisha fonti zinazotumika unapokizima"
+"The shell keeps drawing with these while Typography is off." = "Shell inaendelea kuchora kwa hizi Taipografia ikiwa imezimwa."

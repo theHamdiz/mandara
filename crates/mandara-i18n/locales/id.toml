@@ -11440,3 +11440,8 @@
 "Maintenance was switched off, so the job stopped after its current step" = "Pemeliharaan dimatikan, jadi tugas berhenti setelah langkahnya saat ini"
 "Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "Muat Al-Qur'an yang sudah diunduh dari disk, tanpa mengunduh apa pun; yang belum ada menunggu `quran download`"
 "The meaning isn't downloaded yet" = "Maknanya belum diunduh"
+"Font families, size and weight, and syncing them to your apps" = "Keluarga fon, ukuran dan ketebalan, serta menyinkronkannya ke aplikasi Anda"
+"Lets you choose the interface, display, Arabic and monospace fonts, their size and weight" = "Memungkinkan Anda memilih fon antarmuka, tampilan, Arab, dan monospace, ukuran serta ketebalannya"
+"Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "Menyinkronkan fon Anda ke GTK, Qt, dan fontconfig saat sinkronisasi fon sistem aktif"
+"Change the fonts in use when you switch it off" = "Mengubah fon yang dipakai saat Anda mematikannya"
+"The shell keeps drawing with these while Typography is off." = "Shell tetap memakai ini selama Tipografi nonaktif."

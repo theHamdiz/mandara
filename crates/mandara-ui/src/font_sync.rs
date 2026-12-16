@@ -1,5 +1,6 @@
 //! Watches typography settings and pushes Mandara's families to the
-//! desktop when System font sync is on (`mandara_services::font_sync`).
+//! desktop when System font sync is on (`mandara_services::font_sync`),
+//! while the Typography plugin is on.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -199,6 +200,13 @@ pub fn init_font_sync(cx: &mut App) {
         let pending = Rc::clone(&pending);
         move |cx: &mut App| {
             let cfg = crate::state::config(cx).read(cx).get().clone();
+            if !crate::plugins::typography::on_in(&cfg.plugins, cx) {
+                // Typography is off: push nothing more (what sync already
+                // wrote stays), and sync again once it is back on.
+                *last.borrow_mut() = None;
+                *pending.borrow_mut() = None;
+                return;
+            }
             let key = Key::from(&cfg.typography);
             if last.borrow().as_ref() == Some(&key) {
                 return;

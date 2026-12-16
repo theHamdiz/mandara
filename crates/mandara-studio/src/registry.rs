@@ -925,6 +925,8 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
         Some(mandara_ui::plugins::privacy_center::ID)
     } else if path.starts_with("/switcher/") {
         Some(mandara_ui::plugins::window_switcher::ID)
+    } else if path.starts_with("/typography/") {
+        Some(mandara_ui::plugins::typography::ID)
     } else {
         None
     }

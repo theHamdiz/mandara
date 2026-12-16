@@ -1,5 +1,7 @@
 //! Studio → Typography: a live specimen of the four families (each drawn
 //! in its own face, at the chosen weight and scale) over the settings.
+//! The page belongs to the Typography plugin; while it is off the page
+//! offers it over the specimen of the fonts still in use.
 
 use std::ffi::OsString;
 
@@ -222,7 +224,7 @@ impl StudioView {
         self.fontconfig_diag.as_ref().map_or((None, false), FontconfigDiagState::current)
     }
 
-    pub(super) fn typography_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn typography_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
         let fonts = mandara_ui::fonts::fonts(cx);
         let weight = FontWeight(f32::from(cfg.typography.weight));
         let tiles = [
@@ -269,6 +271,13 @@ impl StudioView {
         });
         // Straight under the page title: the families' own fold follows.
         let specimen = fit.render(cards);
+        if !mandara_ui::plugins::typography::on_in(&cfg.plugins, cx) {
+            // Off: the fonts keep applying, so show them under the offer;
+            // no settings, sync or fontconfig check.
+            let gate = self.plugin_gate(mandara_ui::plugins::typography::ID, &TYPOGRAPHY_GATE, p, window, cx);
+            let in_use = grouped::section(grouped::header(t("In use"), Some(t("The shell keeps drawing with these while Typography is off.").into()), Vec::new(), p), specimen);
+            return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(gate).child(in_use).into_any_element();
+        }
         let rows = self.rows(registry::in_section(Section::Typography), cfg, p, cx);
         let (notice, in_home) = self.ensure_fontconfig_diag(cfg, cx);
         let banner = self.fontconfig_notice_card(notice, in_home, cfg, p, cx);
@@ -476,6 +485,14 @@ impl StudioView {
 /// The specimen line follows the text scale within its setting's range.
 const SCALE_MIN: f32 = 0.75;
 const SCALE_MAX: f32 = 1.5;
+
+const TYPOGRAPHY_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        mandara_i18n::tk("Lets you choose the interface, display, Arabic and monospace fonts, their size and weight"),
+        mandara_i18n::tk("Syncs your fonts to GTK, Qt and fontconfig when System font sync is on"),
+    ],
+    wont: &[mandara_i18n::tk("Change the fonts in use when you switch it off")],
+};
 
 #[cfg(test)]
 mod tests {

@@ -11340,3 +11340,8 @@
 "Maintenance was switched off, so the job stopped after its current step" = "నిర్వహణ ఆపివేయబడింది, కాబట్టి పని దాని ప్రస్తుత దశ తర్వాత ఆగిపోయింది"
 "Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "డౌన్‌లోడ్ చేసిన ఖురాన్‌ను డిస్క్ నుండి లోడ్ చేయి, ఏదీ డౌన్‌లోడ్ చేయకుండా; లేనిది `quran download` కోసం వేచి ఉంటుంది"
 "The meaning isn't downloaded yet" = "అర్థం ఇంకా డౌన్‌లోడ్ కాలేదు"
+"Font families, size and weight, and syncing them to your apps" = "ఫాంట్ కుటుంబాలు, పరిమాణం, బరువు, మరియు వాటిని మీ యాప్‌లతో సింక్ చేయడం"
+"Lets you choose the interface, display, Arabic and monospace fonts, their size and weight" = "ఇంటర్‌ఫేస్, డిస్‌ప్లే, అరబిక్, మోనోస్పేస్ ఫాంట్‌లు, వాటి పరిమాణం, బరువును ఎంచుకోనిస్తుంది"
+"Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "సిస్టమ్ ఫాంట్ సింక్ ఆన్‌లో ఉన్నప్పుడు మీ ఫాంట్‌లను GTK, Qt, fontconfig కి సింక్ చేస్తుంది"
+"Change the fonts in use when you switch it off" = "ఆఫ్ చేసినప్పుడు వాడుకలో ఉన్న ఫాంట్‌లను మార్చడం"
+"The shell keeps drawing with these while Typography is off." = "టైపోగ్రఫీ ఆఫ్‌లో ఉన్నా షెల్ వీటితోనే గీస్తుంది."

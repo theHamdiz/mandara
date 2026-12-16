@@ -11439,3 +11439,8 @@
 "Maintenance was switched off, so the job stopped after its current step" = "유지 관리가 꺼져서 작업이 현재 단계를 마친 뒤 멈췄습니다"
 "Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "다운로드한 꾸란을 디스크에서 불러옵니다. 아무것도 다운로드하지 않으며, 빠진 것은 `quran download`를 기다립니다"
 "The meaning isn't downloaded yet" = "의미가 아직 다운로드되지 않았습니다"
+"Font families, size and weight, and syncing them to your apps" = "글꼴 패밀리, 크기와 굵기, 그리고 앱과의 동기화"
+"Lets you choose the interface, display, Arabic and monospace fonts, their size and weight" = "인터페이스, 제목, 아랍어, 고정폭 글꼴과 크기, 굵기를 고를 수 있습니다"
+"Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "시스템 글꼴 동기화가 켜져 있으면 글꼴을 GTK, Qt, fontconfig에 동기화합니다"
+"Change the fonts in use when you switch it off" = "끌 때 사용 중인 글꼴을 바꾸는 일"
+"The shell keeps drawing with these while Typography is off." = "타이포그래피가 꺼져 있어도 셸은 이 글꼴로 계속 그립니다."

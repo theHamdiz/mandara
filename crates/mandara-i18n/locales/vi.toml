@@ -11339,3 +11339,8 @@
 "Maintenance was switched off, so the job stopped after its current step" = "Bảo trì đã bị tắt, nên tác vụ đã dừng sau bước hiện tại"
 "Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "Tải Kinh Qur'an đã tải về từ ổ đĩa, không tải xuống gì; phần còn thiếu chờ `quran download`"
 "The meaning isn't downloaded yet" = "Phần nghĩa chưa được tải về"
+"Font families, size and weight, and syncing them to your apps" = "Họ phông chữ, cỡ và độ đậm, và đồng bộ chúng sang ứng dụng của bạn"
+"Lets you choose the interface, display, Arabic and monospace fonts, their size and weight" = "Cho bạn chọn phông giao diện, tiêu đề, tiếng Ả Rập và đơn cách, cùng cỡ và độ đậm"
+"Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "Đồng bộ phông chữ sang GTK, Qt và fontconfig khi bật đồng bộ phông hệ thống"
+"Change the fonts in use when you switch it off" = "Đổi phông chữ đang dùng khi bạn tắt nó"
+"The shell keeps drawing with these while Typography is off." = "Shell vẫn vẽ bằng các phông này khi Kiểu chữ đang tắt."

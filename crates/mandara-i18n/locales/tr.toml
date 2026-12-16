@@ -11680,3 +11680,8 @@
 "Maintenance was switched off, so the job stopped after its current step" = "Bakım kapatıldı, bu yüzden iş mevcut adımından sonra durdu"
 "Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "İndirilmiş Kur'an'ı diskten yükle, hiçbir şey indirmeden; eksik olan `quran download` komutunu bekler"
 "The meaning isn't downloaded yet" = "Meal henüz indirilmedi"
+"Font families, size and weight, and syncing them to your apps" = "Yazı tipi aileleri, boyut ve kalınlık, ve uygulamalarınızla eşitlenmeleri"
+"Lets you choose the interface, display, Arabic and monospace fonts, their size and weight" = "Arayüz, başlık, Arapça ve eş aralıklı yazı tiplerini, boyut ve kalınlıklarını seçmenizi sağlar"
+"Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "Sistem yazı tipi eşitleme açıkken yazı tiplerinizi GTK, Qt ve fontconfig ile eşitler"
+"Change the fonts in use when you switch it off" = "Kapattığınızda kullanılan yazı tiplerini değiştirmek"
+"The shell keeps drawing with these while Typography is off." = "Tipografi kapalıyken kabuk bunlarla çizmeye devam eder."
