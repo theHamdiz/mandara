@@ -11677,3 +11677,15 @@
 "Updated the {title} to {version}" = "{title}, {version} sürümüne güncellendi"
 "Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`" = "Uyarı: {title} güncellenmedi ve önceki sürümünü koruyor ({error}); `mandara companion install {id}` komutunu çalıştırın"
 "Warning: {note}" = "Uyarı: {note}"
+
+# ── Companion changes that race or can't be undone (#320) ─────────
+"{path} changed while it was being locked; try again" = "{path} kilitlenirken değişti; yeniden deneyin"
+"another install changed {path} meanwhile" = "bu sırada başka bir kurulum {path} yolunu değiştirdi"
+"Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Mandara geri alınamadı ({error}); önceki sürümü hâlâ {path} konumunda, geri almayı yeniden çalıştırın"
+"{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "Bu güncelleme sürerken bir geri alma veya başka bir güncelleme {path} yolunu değiştirdi, bu yüzden Mandara {version} şu anda orada kurulu değil; güncellemeleri yeniden denetleyin"
+"The {title} was removed while this install ran, so it stays removed" = "{title} bu kurulum sürerken kaldırıldı, bu yüzden kaldırılmış olarak kalıyor"
+"The {title} at {path} was installed while this install ran; nothing was changed, so run the install again" = "{title} bu kurulum sürerken {path} konumuna kuruldu; hiçbir şey değiştirilmedi, kurulumu yeniden çalıştırın"
+"{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} bu kurulum sürerken değiştirildi (bir güncelleme veya başka bir kurulum önce bitti); hiçbir şey değiştirilmedi, kurulumu yeniden çalıştırın"
+"{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} geri konulamadı ({error}); onun yerini aldığı dosya {kept} konumunda saklanıyor"
+"{path} couldn't be removed again ({error})" = "{path} yeniden kaldırılamadı ({error})"
+"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} yerinde bırakıldı, çünkü klasörü bu kurulumla birlikte kilitlenemedi; başka bir Mandara kullanmıyorsa kendiniz kaldırın"

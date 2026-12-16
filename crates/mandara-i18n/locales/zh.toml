@@ -11673,3 +11673,15 @@
 "Updated the {title} to {version}" = "已将 {title} 更新到 {version}"
 "Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`" = "警告：{title} 未更新，仍保留之前的版本（{error}）；请运行 `mandara companion install {id}`"
 "Warning: {note}" = "警告：{note}"
+
+# ── Companion changes that race or can't be undone (#320) ─────────
+"{path} changed while it was being locked; try again" = "{path} 在加锁时发生了变化；请重试"
+"another install changed {path} meanwhile" = "在此期间，另一次安装更改了 {path}"
+"Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "无法回滚 Mandara（{error}）；它的上一个版本仍在 {path}，请再次运行回滚"
+"{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "在此次更新运行期间，回滚或另一次更新更改了 {path}，因此 Mandara {version} 现在并未安装在那里；请再次检查更新"
+"The {title} was removed while this install ran, so it stays removed" = "{title} 在此次安装运行期间被移除，因此保持移除状态"
+"The {title} at {path} was installed while this install ran; nothing was changed, so run the install again" = "{title} 在此次安装运行期间被安装到 {path}；未做任何更改，请再次运行安装"
+"{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} 在此次安装运行期间被替换（某次更新或另一次安装先完成了）；未做任何更改，请再次运行安装"
+"{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "无法放回 {path}（{error}）；它所替换的文件保留在 {kept}"
+"{path} couldn't be removed again ({error})" = "无法再次移除 {path}（{error}）"
+"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} 保留在原处，因为无法随此安装一起锁定它的文件夹；如果没有其他 Mandara 使用它，请自行移除"

@@ -11437,3 +11437,15 @@
 "Updated the {title} to {version}" = "{title} به {version} به‌روز شد"
 "Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`" = "هشدار: {title} به‌روز نشد و نسخهٔ قبلی خود را نگه می‌دارد ({error})؛ `mandara companion install {id}` را اجرا کنید"
 "Warning: {note}" = "هشدار: {note}"
+
+# ── Companion changes that race or can't be undone (#320) ─────────
+"{path} changed while it was being locked; try again" = "{path} هنگام قفل شدن تغییر کرد؛ دوباره تلاش کنید"
+"another install changed {path} meanwhile" = "نصب دیگری در این میان {path} را تغییر داد"
+"Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "بازگردانی Mandara ممکن نشد ({error})؛ نسخهٔ قبلی آن هنوز در {path} است، پس بازگردانی را دوباره اجرا کنید"
+"{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "یک بازگردانی یا به‌روزرسانی دیگر هنگام اجرای این به‌روزرسانی {path} را تغییر داد، پس Mandara {version} اکنون آنجا نصب نیست؛ دوباره به‌روزرسانی‌ها را بررسی کنید"
+"The {title} was removed while this install ran, so it stays removed" = "{title} هنگام اجرای این نصب حذف شد، پس حذف‌شده می‌ماند"
+"The {title} at {path} was installed while this install ran; nothing was changed, so run the install again" = "{title} هنگام اجرای این نصب در {path} نصب شد؛ چیزی تغییر نکرد، پس نصب را دوباره اجرا کنید"
+"{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} هنگام اجرای این نصب جایگزین شد (یک به‌روزرسانی یا نصب دیگر زودتر تمام شد)؛ چیزی تغییر نکرد، پس نصب را دوباره اجرا کنید"
+"{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} را نمی‌توان برگرداند ({error})؛ پرونده‌ای که جایگزینش شد در {kept} نگه داشته شده است"
+"{path} couldn't be removed again ({error})" = "{path} را نمی‌توان دوباره حذف کرد ({error})"
+"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} سر جایش ماند، چون پوشه‌اش را نمی‌شد همراه این نصب قفل کرد؛ اگر Mandara دیگری از آن استفاده نمی‌کند، خودتان حذفش کنید"

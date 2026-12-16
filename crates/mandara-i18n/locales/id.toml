@@ -11437,3 +11437,15 @@
 "Updated the {title} to {version}" = "{title} diperbarui ke {version}"
 "Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`" = "Peringatan: {title} tidak diperbarui dan tetap memakai versi sebelumnya ({error}); jalankan `mandara companion install {id}`"
 "Warning: {note}" = "Peringatan: {note}"
+
+# ── Companion changes that race or can't be undone (#320) ─────────
+"{path} changed while it was being locked; try again" = "{path} berubah saat dikunci; coba lagi"
+"another install changed {path} meanwhile" = "pemasangan lain mengubah {path} sementara itu"
+"Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Mandara tidak dapat dikembalikan ({error}); versi sebelumnya masih ada di {path}, jadi jalankan pengembalian lagi"
+"{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "Sebuah pengembalian atau pembaruan lain mengubah {path} saat pembaruan ini berjalan, sehingga Mandara {version} kini tidak terpasang di sana; periksa pembaruan lagi"
+"The {title} was removed while this install ran, so it stays removed" = "{title} dihapus saat pemasangan ini berjalan, jadi tetap terhapus"
+"The {title} at {path} was installed while this install ran; nothing was changed, so run the install again" = "{title} dipasang di {path} saat pemasangan ini berjalan; tidak ada yang diubah, jadi jalankan pemasangan lagi"
+"{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} diganti saat pemasangan ini berjalan (sebuah pembaruan atau pemasangan lain selesai lebih dulu); tidak ada yang diubah, jadi jalankan pemasangan lagi"
+"{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} tidak dapat dikembalikan ({error}); berkas yang digantikannya disimpan di {kept}"
+"{path} couldn't be removed again ({error})" = "{path} tidak dapat dihapus lagi ({error})"
+"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} dibiarkan di tempatnya karena foldernya tidak dapat dikunci bersama pemasangan ini; hapus sendiri jika tidak ada Mandara lain yang memakainya"

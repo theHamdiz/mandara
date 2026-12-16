@@ -90,7 +90,28 @@ pub fn desktop_entry(template: &str, binary: &Path) -> String {
 /// relaunches the executable path it started with; its child uses the new binary
 /// only when installation replaces that same path.
 pub fn install_binary(src: &Path, dst: &Path) -> std::io::Result<()> {
-    install_binaries(&[(src, dst)]).map_err(|(_, e)| e)
+    install_binaries(&[(src, dst)]).map_err(|e| e.error)
+}
+
+/// Why [`install_binaries`] failed.
+#[derive(Debug)]
+pub struct InstallError {
+    /// The destination that failed.
+    pub path: PathBuf,
+    pub error: std::io::Error,
+    /// Destinations already switched that couldn't be put back, newest
+    /// first. Empty when everything is as it was before.
+    pub unrestored: Vec<Unrestored>,
+}
+
+/// A destination [`install_binaries`] switched and couldn't put back.
+#[derive(Debug)]
+pub struct Unrestored {
+    pub path: PathBuf,
+    pub error: std::io::Error,
+    /// Where the file it replaced is kept (never removed); `None` when there
+    /// was none, so the new file couldn't be removed again.
+    pub kept: Option<PathBuf>,
 }
 
 /// Puts several executables in place together, each `(src, dst)`: all or
@@ -105,8 +126,16 @@ pub fn install_binary(src: &Path, dst: &Path) -> std::io::Result<()> {
 ///    there before).
 ///
 /// Installing a file over itself is a no-op. On error, the destination
-/// concerned is returned with the error.
-pub fn install_binaries(pairs: &[(&Path, &Path)]) -> Result<(), (PathBuf, std::io::Error)> {
+/// concerned is returned with the error, and with every switched
+/// destination that couldn't be put back: its error and the file it
+/// replaced, which is then kept rather than removed.
+pub fn install_binaries(pairs: &[(&Path, &Path)]) -> Result<(), InstallError> {
+    switch_all(pairs, &mut |_| {})
+}
+
+/// [`install_binaries`], calling `switched` after each destination is
+/// renamed into place (tests make a later step fail there).
+fn switch_all(pairs: &[(&Path, &Path)], switched: &mut dyn FnMut(&Path)) -> Result<(), InstallError> {
     use std::os::unix::fs::PermissionsExt as _;
     // 1. Staged beside each destination: dropped (removed) on any error.
     let mut staged = Vec::with_capacity(pairs.len());
@@ -114,7 +143,7 @@ pub fn install_binaries(pairs: &[(&Path, &Path)]) -> Result<(), (PathBuf, std::i
         if same_file(src, dst) {
             continue;
         }
-        let at = |e: std::io::Error| (dst.to_path_buf(), e);
+        let at = |error: std::io::Error| InstallError { path: dst.to_path_buf(), error, unrestored: Vec::new() };
         let mut tmp = tempfile::Builder::new().prefix(&hidden_prefix(dst)).suffix(STAGED_SUFFIX).tempfile_in(parent(dst)).map_err(at)?;
         std::io::copy(&mut std::fs::File::open(src).map_err(at)?, tmp.as_file_mut()).map_err(at)?;
         tmp.as_file().set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE)).map_err(at)?;
@@ -122,7 +151,7 @@ pub fn install_binaries(pairs: &[(&Path, &Path)]) -> Result<(), (PathBuf, std::i
         staged.push((tmp.into_temp_path(), dst));
     }
     // 2. Switched in order; what each replaced is kept until all are.
-    let mut switched: Vec<(&Path, Option<tempfile::TempPath>)> = Vec::with_capacity(staged.len());
+    let mut done: Vec<(&Path, Option<tempfile::TempPath>)> = Vec::with_capacity(staged.len());
     for (tmp, dst) in staged.drain(..) {
         let kept = match dst.symlink_metadata() {
             Ok(_) => keep(dst).map(Some),
@@ -131,16 +160,24 @@ pub fn install_binaries(pairs: &[(&Path, &Path)]) -> Result<(), (PathBuf, std::i
         };
         let result = kept.and_then(|kept| tmp.persist(dst).map(|()| kept).map_err(std::io::Error::from));
         match result {
-            Ok(kept) => switched.push((dst, kept)),
-            Err(e) => {
-                // Put back what was replaced, newest first.
-                for (dst, kept) in switched.into_iter().rev() {
-                    let _ = match kept {
-                        Some(kept) => kept.persist(dst).map_err(std::io::Error::from),
-                        None => std::fs::remove_file(dst),
+            Ok(kept) => {
+                switched(dst);
+                done.push((dst, kept));
+            }
+            Err(error) => {
+                // Put back what was replaced, newest first; what can't be
+                // is reported, and the file it replaced kept.
+                let mut unrestored = Vec::new();
+                for (dst, kept) in done.into_iter().rev() {
+                    let failed = match kept {
+                        Some(kept) => kept.persist(dst).err().map(|e| (e.error, e.path.keep().ok())),
+                        None => std::fs::remove_file(dst).err().map(|e| (e, None)),
                     };
+                    if let Some((error, kept)) = failed {
+                        unrestored.push(Unrestored { path: dst.to_path_buf(), error, kept });
+                    }
                 }
-                return Err((dst.to_path_buf(), e));
+                return Err(InstallError { path: dst.to_path_buf(), error, unrestored });
             }
         }
     }
@@ -325,8 +362,9 @@ mod tests {
         let blocked = companions.join("blocked");
         std::fs::create_dir(&blocked).unwrap();
         std::fs::write(blocked.join("x"), b"").unwrap();
-        let (at, _) = install_binaries(&[(&new_shell, &shell), (&new_agent, &blocked)]).unwrap_err();
-        assert_eq!(at, blocked);
+        let failed = install_binaries(&[(&new_shell, &shell), (&new_agent, &blocked)]).unwrap_err();
+        assert_eq!(failed.path, blocked);
+        assert!(failed.unrestored.is_empty(), "{failed:?}");
         assert_eq!(std::fs::read(&shell).unwrap(), b"shell 1");
         // A shell that wasn't there before is removed again.
         std::fs::remove_file(&shell).unwrap();
@@ -334,11 +372,66 @@ mod tests {
         assert!(!shell.exists());
         // A source that can't be read: nothing is switched.
         std::fs::write(&shell, b"shell 1").unwrap();
-        let (at, _) = install_binaries(&[(&new_shell, &shell), (&src.join("absent"), &agent)]).unwrap_err();
-        assert_eq!(at, agent);
+        let failed = install_binaries(&[(&new_shell, &shell), (&src.join("absent"), &agent)]).unwrap_err();
+        assert_eq!(failed.path, agent);
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
         assert_eq!(names(&bin), ["mandara"]);
         assert_eq!(names(&companions), ["blocked", "mandara-agent"]);
+    }
+
+    /// A switched file that can't be put back (its folder became read-only)
+    /// is reported with the first error, and the file it replaced is kept
+    /// and named; a new file that can't be removed again is reported too.
+    #[test]
+    fn failed_recoveries_are_reported_and_keep_the_saved_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let (bin, companions, src) = (dir.path().join("bin"), dir.path().join("companions"), dir.path().join("src"));
+        for d in [&bin, &companions, &src] {
+            std::fs::create_dir(d).unwrap();
+        }
+        let (shell, new_shell, new_agent) = (bin.join("mandara"), src.join("mandara"), src.join("mandara-agent"));
+        std::fs::write(&new_shell, b"shell 2").unwrap();
+        std::fs::write(&new_agent, b"agent 2").unwrap();
+        let blocked = companions.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::write(blocked.join("x"), b"").unwrap();
+        let read_only = |dir: &Path, yes: bool| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(if yes { 0o555 } else { 0o755 })).unwrap();
+        // Root writes into read-only folders: nothing would fail to recover.
+        read_only(&bin, true);
+        let privileged = std::fs::write(bin.join("probe"), b"").is_ok();
+        read_only(&bin, false);
+        if privileged {
+            return;
+        }
+        for existed in [true, false] {
+            if existed {
+                std::fs::write(&shell, b"shell 1").unwrap();
+            }
+            let failed = switch_all(&[(&new_shell, &shell), (&new_agent, &blocked)], &mut |dst| {
+                if dst == shell {
+                    read_only(&bin, true);
+                }
+            })
+            .unwrap_err();
+            read_only(&bin, false);
+            assert_eq!(failed.path, blocked, "the first error is the companion's");
+            let [lost] = failed.unrestored.as_slice() else { panic!("{failed:?}") };
+            assert_eq!(lost.path, shell);
+            assert_eq!(lost.error.kind(), std::io::ErrorKind::PermissionDenied, "{lost:?}");
+            assert_eq!(std::fs::read(&shell).unwrap(), b"shell 2", "the switch stays as it is");
+            match &lost.kept {
+                Some(kept) => {
+                    assert!(existed);
+                    assert_eq!(std::fs::read(kept).unwrap(), b"shell 1", "the replaced shell is kept");
+                    assert!(kept.starts_with(&bin));
+                    std::fs::remove_file(kept).unwrap();
+                }
+                None => assert!(!existed),
+            }
+            std::fs::remove_file(&shell).unwrap();
+        }
+        assert!(names(&bin).is_empty(), "{:?}", names(&bin));
     }
 
     #[test]

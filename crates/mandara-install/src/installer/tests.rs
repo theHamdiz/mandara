@@ -56,6 +56,9 @@ struct FakeHost {
     shown: Vec<(String, Vec<String>)>,
     ran: Vec<Cmd>,
     out: Vec<(Level, String)>,
+    /// Run once when exactly this line is said (another party acting at
+    /// that moment).
+    on_say: Vec<(String, Box<dyn FnMut()>)>,
 }
 
 impl FakeHost {
@@ -121,6 +124,9 @@ impl Host for FakeHost {
 
     fn say(&mut self, level: Level, text: &str) {
         self.out.push((level, text.to_string()));
+        if let Some(at) = self.on_say.iter().position(|(line, _)| line == text) {
+            (self.on_say.remove(at).1)();
+        }
     }
 }
 
@@ -190,6 +196,7 @@ impl Fixture {
             libc: "gnu",
             x86_64_v3: false,
             exe: self.exe(),
+            exe_identity: registry::identity(&self.exe()),
             debug_build: false,
             fingerprinted: false,
             exe_checkout: None,
@@ -1116,6 +1123,185 @@ fn uninstall_waits_for_the_writers_lock() {
         assert!(rx.recv().unwrap() >= released);
     });
     assert!(!bin.exists());
+}
+
+/// A relative `--prefix` is resolved against the working folder, so the
+/// shell can be locked and installed there.
+#[test]
+fn a_relative_prefix_is_the_working_folders() {
+    let f = Fixture::new();
+    let args = InstallArgs { prefix: Some("demo".into()), yes: true, no_deps: true, no_greeter: true, ..Default::default() };
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    let probe = FakeProbe::default();
+    assert_eq!(Installer::new(&mut host, &probe, f.facts(Family::Arch), args.clone()).paths().bin_dir, f.dir.path().join("demo/bin"));
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args.clone()).unwrap();
+    let bin = f.dir.path().join("demo/bin/mandara");
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF mandara");
+    let mut host = FakeHost::default();
+    Installer::new(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args).uninstall().unwrap();
+    assert!(!bin.exists());
+    // An absolute one stays as it is.
+    let absolute = f.dir.path().join("abs");
+    let mut host = FakeHost::default();
+    assert_eq!(Installer::new(&mut host, &probe, f.facts(Family::Arch), InstallArgs { prefix: Some(absolute.clone()), ..Default::default() }).paths().bin_dir, absolute.join("bin"));
+}
+
+/// Which companions follow the shell is decided again under the lock: one
+/// removed after it was chosen stays removed, and one installed since
+/// (which would stay on its old version beside the new shell) stops the
+/// install before anything changes.
+#[test]
+fn companions_are_chosen_again_under_the_lock() {
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    let installed = bin.with_file_name("mandara-agent");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"\x7fELF installed").unwrap();
+    std::fs::write(&installed, b"\x7fELF agent old").unwrap();
+    std::fs::write(f.exe().with_file_name("mandara-agent"), b"\x7fELF agent new").unwrap();
+    let args = InstallArgs { yes: true, no_deps: true, no_greeter: true, ..Default::default() };
+    // `mandara companion remove agent` finishes after the agent was chosen.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    let gone = installed.clone();
+    host.on_say.push(("Installing".into(), Box::new(move || std::fs::remove_file(&gone).unwrap())));
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args.clone()).unwrap();
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF mandara");
+    assert!(!installed.exists(), "the removed agent stays removed");
+    assert!(host.text().contains("was removed while this install ran"), "{}", host.text());
+    // An agent installed after the choice was made: nothing changes.
+    std::fs::write(&bin, b"\x7fELF installed").unwrap();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    let appears = installed.clone();
+    host.on_say.push(("Installing".into(), Box::new(move || std::fs::write(&appears, b"\x7fELF agent other").unwrap())));
+    let error = run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args.clone()).unwrap_err();
+    assert!(error.contains("was installed while this install ran"), "{error}");
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF installed");
+    assert_eq!(std::fs::read(&installed).unwrap(), b"\x7fELF agent other");
+    // Run again, it is kept in step.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args.clone()).unwrap();
+    assert_eq!(std::fs::read(&installed).unwrap(), b"\x7fELF agent new");
+    // Removed while the install waits for another party's lock, after it
+    // chose its companions: the choice made under the lock wins.
+    let held = registry::lock_shell(&bin, None, registry::LOCK_TIMEOUT).unwrap();
+    std::thread::scope(|s| {
+        let install = s.spawn(|| run(&mut FakeHost::with(&["pacman", "sudo"]), &FakeProbe::default(), f.facts(Family::Arch), args.clone()));
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::remove_file(&installed).unwrap();
+        drop(held);
+        install.join().unwrap().unwrap();
+    });
+    assert!(!installed.exists(), "the removed agent stays removed");
+}
+
+/// `mandara install --companion agent` run by the installed shell keeps the
+/// shell and writes only the agent: an update that replaced the shell
+/// meanwhile makes it stop, so the agent never lands beside another shell.
+#[test]
+fn a_companion_for_the_installed_shell_needs_that_shell_still_there() {
+    let f = Fixture::new();
+    let elsewhere = f.dir.path().join("companions");
+    let bin = f.home().join(".local/bin/mandara");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"\x7fELF installed").unwrap();
+    std::fs::write(bin.with_file_name("mandara-agent"), b"\x7fELF agent for installed").unwrap();
+    let facts = || Facts { exe: bin.clone(), exe_identity: registry::identity(&bin), companion_dir: Some(elsewhere.clone()), ..f.facts(Family::Arch) };
+    let args = InstallArgs { companion: vec!["agent".into()], yes: true, no_deps: true, no_greeter: true, ..Default::default() };
+    let agent = elsewhere.join("mandara-agent");
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    let updated = bin.clone();
+    host.on_say.push((
+        "Installing".into(),
+        Box::new(move || {
+            let tmp = updated.with_file_name("mandara.update");
+            std::fs::write(&tmp, b"\x7fELF updated").unwrap();
+            std::fs::rename(&tmp, &updated).unwrap();
+        }),
+    ));
+    let error = run(&mut host, &FakeProbe::default(), facts(), args.clone()).unwrap_err();
+    assert!(error.contains("was replaced while this install ran"), "{error}");
+    assert!(!agent.exists(), "no agent beside a shell it wasn't staged for");
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF updated");
+    // A shell that stayed put: the agent is installed beside it.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), facts(), args).unwrap();
+    assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent for installed");
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF updated");
+}
+
+/// An update (or another install) that replaced the installed shell while
+/// this install downloaded or built wins: an older release is never written
+/// over it.
+#[test]
+fn a_shell_replaced_meanwhile_is_never_overwritten() {
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"\x7fELF installed").unwrap();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    let updated = bin.clone();
+    host.on_say.push((
+        "Installing".into(),
+        Box::new(move || {
+            let tmp = updated.with_file_name("mandara.update");
+            std::fs::write(&tmp, b"\x7fELF newer").unwrap();
+            std::fs::rename(&tmp, &updated).unwrap();
+        }),
+    ));
+    let args = InstallArgs { yes: true, no_deps: true, no_greeter: true, ..Default::default() };
+    let error = run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args.clone()).unwrap_err();
+    assert!(error.contains("was replaced while this install ran"), "{error}");
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF newer");
+    // Run again, it installs.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args).unwrap();
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF mandara");
+}
+
+/// Uninstalling takes this shell's companion rollback copy and its pairing
+/// record along (a later reinstall can't roll an uninstalled agent back),
+/// and leaves another installation's pair in a shared folder alone.
+#[test]
+fn uninstall_removes_this_shells_companion_rollback_copy() {
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"\x7fELF B").unwrap();
+    std::fs::write(registry::backup_path(&bin), b"\x7fELF A").unwrap();
+    let agent = bin.with_file_name("mandara-agent");
+    std::fs::write(&agent, b"\x7fELF agent B").unwrap();
+    std::fs::write(registry::backup_path(&agent), b"\x7fELF agent A").unwrap();
+    registry::pair(&agent, &registry::backup_path(&bin)).unwrap();
+    let mut host = FakeHost::default();
+    Installer::new(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs::default()).uninstall().unwrap();
+    assert!(!agent.exists() && !registry::backup_path(&agent).exists() && !registry::pair_path(&agent).exists());
+    // Another installation's pair in a shared folder stays.
+    let shared = f.dir.path().join("companions");
+    let other = f.dir.path().join("other/bin/mandara");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(registry::backup_path(&other), b"\x7fELF A").unwrap();
+    std::fs::write(&bin, b"\x7fELF B").unwrap();
+    let agent = shared.join("mandara-agent");
+    std::fs::write(&agent, b"\x7fELF agent B").unwrap();
+    std::fs::write(registry::backup_path(&agent), b"\x7fELF agent A").unwrap();
+    registry::pair(&agent, &registry::backup_path(&other)).unwrap();
+    let mut host = FakeHost::default();
+    Installer::new(&mut host, &FakeProbe::default(), Facts { companion_dir: Some(shared.clone()), ..f.facts(Family::Arch) }, InstallArgs::default()).uninstall().unwrap();
+    assert!(!agent.exists());
+    assert!(registry::backup_path(&agent).is_file() && registry::pair_path(&agent).is_file(), "the other installation's copy stays");
+    // With no shell folder to lock, a companion is left (and named).
+    std::fs::write(&agent, b"\x7fELF agent B").unwrap();
+    let mut host = FakeHost::default();
+    Installer::new(&mut host, &FakeProbe::default(), Facts { companion_dir: Some(shared.clone()), ..f.facts(Family::Arch) }, InstallArgs { prefix: Some(f.dir.path().join("gone")), ..Default::default() }).uninstall().unwrap();
+    assert!(agent.is_file());
+    assert!(host.out.iter().any(|(level, line)| *level == Level::Warn && line.contains(&agent.display().to_string())), "{}", host.text());
+    // A companion folder that doesn't exist isn't created, or locked.
+    let absent = f.dir.path().join("absent");
+    std::fs::write(&bin, b"\x7fELF B").unwrap();
+    let mut host = FakeHost::default();
+    Installer::new(&mut host, &FakeProbe::default(), Facts { companion_dir: Some(absent.clone()), ..f.facts(Family::Arch) }, InstallArgs::default()).uninstall().unwrap();
+    assert!(!absent.exists() && !bin.exists());
 }
 
 #[test]

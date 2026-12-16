@@ -11436,3 +11436,15 @@
 "Updated the {title} to {version}" = "{title}을(를) {version}(으)로 업데이트했습니다"
 "Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`" = "경고: {title}이(가) 업데이트되지 않아 이전 버전을 유지합니다({error}). `mandara companion install {id}`을(를) 실행하세요"
 "Warning: {note}" = "경고: {note}"
+
+# ── Companion changes that race or can't be undone (#320) ─────────
+"{path} changed while it was being locked; try again" = "잠그는 동안 {path}가 바뀌었습니다. 다시 시도하세요"
+"another install changed {path} meanwhile" = "그 사이에 다른 설치가 {path}를 바꿨습니다"
+"Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Mandara를 되돌리지 못했습니다({error}). 이전 버전이 아직 {path}에 있으니 롤백을 다시 실행하세요"
+"{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "이 업데이트가 실행되는 동안 롤백이나 다른 업데이트가 {path}를 바꿔서 지금 그곳에는 Mandara {version}이(가) 설치되어 있지 않습니다. 업데이트를 다시 확인하세요"
+"The {title} was removed while this install ran, so it stays removed" = "이 설치가 실행되는 동안 {title}이(가) 제거되었으므로 제거된 상태로 둡니다"
+"The {title} at {path} was installed while this install ran; nothing was changed, so run the install again" = "이 설치가 실행되는 동안 {path}에 {title}이(가) 설치되었습니다. 아무것도 바꾸지 않았으니 설치를 다시 실행하세요"
+"{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "이 설치가 실행되는 동안 {path}가 교체되었습니다(업데이트나 다른 설치가 먼저 끝났습니다). 아무것도 바꾸지 않았으니 설치를 다시 실행하세요"
+"{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path}를 되돌리지 못했습니다({error}). 그것이 교체한 파일은 {kept}에 보관되어 있습니다"
+"{path} couldn't be removed again ({error})" = "{path}를 다시 제거하지 못했습니다({error})"
+"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path}의 폴더를 이 설치와 함께 잠글 수 없어서 그대로 두었습니다. 다른 Mandara가 쓰지 않는다면 직접 제거하세요"

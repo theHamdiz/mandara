@@ -11336,3 +11336,15 @@
 "Updated the {title} to {version}" = "đã cập nhật {title} lên {version}"
 "Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`" = "Cảnh báo: {title} chưa được cập nhật và giữ phiên bản trước ({error}); hãy chạy `mandara companion install {id}`"
 "Warning: {note}" = "Cảnh báo: {note}"
+
+# ── Companion changes that race or can't be undone (#320) ─────────
+"{path} changed while it was being locked; try again" = "{path} đã thay đổi trong khi đang được khóa; hãy thử lại"
+"another install changed {path} meanwhile" = "một lần cài đặt khác đã thay đổi {path} trong lúc đó"
+"Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Không thể khôi phục Mandara về bản trước ({error}); bản trước của nó vẫn ở {path}, hãy chạy lại thao tác khôi phục"
+"{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "Một thao tác khôi phục hoặc bản cập nhật khác đã thay đổi {path} trong khi bản cập nhật này chạy, nên Mandara {version} hiện không được cài ở đó; hãy kiểm tra cập nhật lại"
+"The {title} was removed while this install ran, so it stays removed" = "{title} đã bị gỡ trong khi lần cài đặt này chạy, nên nó vẫn bị gỡ"
+"The {title} at {path} was installed while this install ran; nothing was changed, so run the install again" = "{title} đã được cài vào {path} trong khi lần cài đặt này chạy; không có gì bị thay đổi, hãy chạy lại cài đặt"
+"{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} đã bị thay thế trong khi lần cài đặt này chạy (một bản cập nhật hoặc lần cài đặt khác đã xong trước); không có gì bị thay đổi, hãy chạy lại cài đặt"
+"{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "Không thể đặt lại {path} ({error}); tệp mà nó đã thay thế được giữ ở {kept}"
+"{path} couldn't be removed again ({error})" = "Không thể gỡ lại {path} ({error})"
+"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} được giữ nguyên vì không thể khóa thư mục của nó cùng với bản cài đặt này; hãy tự gỡ nếu không có Mandara nào khác dùng nó"

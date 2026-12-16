@@ -11337,3 +11337,15 @@
 "Updated the {title} to {version}" = "{title} {version} वर अपडेट केले"
 "Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`" = "इशारा: {title} अपडेट झाले नाही आणि त्याची मागील आवृत्ती राहिली ({error}); `mandara companion install {id}` चालवा"
 "Warning: {note}" = "इशारा: {note}"
+
+# ── Companion changes that race or can't be undone (#320) ─────────
+"{path} changed while it was being locked; try again" = "लॉक करताना {path} बदलले; पुन्हा प्रयत्न करा"
+"another install changed {path} meanwhile" = "दरम्यान दुसऱ्या इंस्टॉलने {path} बदलले"
+"Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Mandara मागील स्थितीत परत आणता आले नाही ({error}); त्याची मागील आवृत्ती अजूनही {path} येथे आहे, म्हणून रोलबॅक पुन्हा चालवा"
+"{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "हे अद्यतन चालू असताना रोलबॅक किंवा दुसऱ्या अद्यतनाने {path} बदलले, म्हणून Mandara {version} आता तेथे इंस्टॉल नाही; पुन्हा अद्यतने तपासा"
+"The {title} was removed while this install ran, so it stays removed" = "हे इंस्टॉल चालू असताना {title} काढले गेले, म्हणून ते काढलेलेच राहील"
+"The {title} at {path} was installed while this install ran; nothing was changed, so run the install again" = "हे इंस्टॉल चालू असताना {path} येथे {title} इंस्टॉल झाले; काहीही बदलले नाही, म्हणून इंस्टॉल पुन्हा चालवा"
+"{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "हे इंस्टॉल चालू असताना {path} बदलले गेले (एखादे अद्यतन किंवा दुसरे इंस्टॉल आधी पूर्ण झाले); काहीही बदलले नाही, म्हणून इंस्टॉल पुन्हा चालवा"
+"{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} परत ठेवता आले नाही ({error}); त्याने बदललेली फाइल {kept} येथे ठेवली आहे"
+"{path} couldn't be removed again ({error})" = "{path} पुन्हा काढता आले नाही ({error})"
+"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} जागीच ठेवले, कारण त्याचे फोल्डर या इंस्टॉलेशनसोबत लॉक करता आले नाही; दुसरे कोणतेही Mandara ते वापरत नसल्यास ते स्वतः काढा"

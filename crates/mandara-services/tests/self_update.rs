@@ -519,16 +519,71 @@ fn self_update_and_plugin_updates_end_to_end() {
     install::rollback(&exe).unwrap();
     std::fs::write(&agent_path, &old_agent).unwrap();
     // A rollback while it downloads puts the shell it was for away: it is
-    // never written beside the shell restored.
-    let report = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
+    // never written beside the shell restored, and the update isn't
+    // reported done for a version that isn't installed.
+    let error = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
         if matches!(&p, su::Progress::Step(s) if s.starts_with("Installing ") && s.contains(agent.title)) {
             install::rollback(&exe).unwrap();
         }
     })
-    .unwrap();
-    assert!(matches!(report.companions.as_slice(), [c] if c.id == agent.id && c.error.is_some()), "{:?}", report.companions);
+    .unwrap_err();
+    assert!(error.contains("changed by a rollback or another update") && error.contains(NEW), "{error}");
     assert_eq!(std::fs::read(&exe).unwrap(), old_bin);
     assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
+    // The full download's path too.
+    let error = su::apply(&info, &exe, ApplyOptions { full_only: true, ..Default::default() }, &|p| {
+        if matches!(&p, su::Progress::Step(s) if s.starts_with("Installing ") && s.contains(agent.title)) {
+            install::rollback(&exe).unwrap();
+        }
+    })
+    .unwrap_err();
+    assert!(error.contains("changed by a rollback or another update"), "{error}");
+    assert_eq!(std::fs::read(&exe).unwrap(), old_bin);
+    assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
+    // Another update (or install) that changed the shell while this one
+    // downloaded wins: nothing is written over it.
+    let someone_elses = b"\x7fELF someone else's".to_vec();
+    let error = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
+        if matches!(&p, su::Progress::Bytes { .. }) && std::fs::read(&exe).unwrap() == old_bin {
+            let tmp = exe.with_file_name("replacement");
+            std::fs::write(&tmp, &someone_elses).unwrap();
+            std::fs::rename(&tmp, &exe).unwrap();
+        }
+    })
+    .unwrap_err();
+    assert!(error.contains("changed by a rollback or another update"), "{error}");
+    assert_eq!(std::fs::read(&exe).unwrap(), someone_elses);
+    assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
+    std::fs::write(&exe, &old_bin).unwrap();
+    // A companion another installation replaced while this one downloaded
+    // is a conflict, left as it is; one replaced by the very file this
+    // update would write counts as updated.
+    let replace_agent = |with: &[u8]| {
+        let tmp = agent_path.with_file_name("agent-replacement");
+        std::fs::write(&tmp, with).unwrap();
+        std::fs::rename(&tmp, &agent_path).unwrap();
+    };
+    let report = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
+        if matches!(&p, su::Progress::Step(s) if s.starts_with("Installing ") && s.contains(agent.title)) {
+            replace_agent(b"\x7fELF another installation's agent");
+        }
+    })
+    .unwrap();
+    assert!(matches!(report.companions.as_slice(), [c] if c.error.as_deref().is_some_and(|e| e.contains("another install changed"))), "{:?}", report.companions);
+    assert_eq!(std::fs::read(&exe).unwrap(), new_bin);
+    assert_eq!(std::fs::read(&agent_path).unwrap(), b"\x7fELF another installation's agent");
+    install::rollback(&exe).unwrap();
+    std::fs::write(&agent_path, &old_agent).unwrap();
+    let report = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
+        if matches!(&p, su::Progress::Step(s) if s.starts_with("Installing ") && s.contains(agent.title)) {
+            replace_agent(&new_agent);
+        }
+    })
+    .unwrap();
+    assert_eq!(report.companions.iter().map(|c| (c.id, c.error.clone())).collect::<Vec<_>>(), [(agent.id, None)]);
+    assert_eq!(std::fs::read(&agent_path).unwrap(), new_agent);
+    install::rollback(&exe).unwrap();
+    std::fs::write(&agent_path, &old_agent).unwrap();
     // A shell with no companion beside it updates as before.
     std::fs::remove_file(&agent_path).unwrap();
     let report = su::apply(&info, &exe, ApplyOptions::default(), &|_| {}).unwrap();

@@ -11677,3 +11677,15 @@
 "Updated the {title} to {version}" = "{title} обновлён до {version}"
 "Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`" = "Предупреждение: {title} не обновлён и остаётся на прежней версии ({error}); выполните `mandara companion install {id}`"
 "Warning: {note}" = "Предупреждение: {note}"
+
+# ── Companion changes that race or can't be undone (#320) ─────────
+"{path} changed while it was being locked; try again" = "{path} изменился во время блокировки; попробуйте ещё раз"
+"another install changed {path} meanwhile" = "другая установка тем временем изменила {path}"
+"Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Не удалось откатить Mandara ({error}); предыдущая версия по-прежнему находится в {path}, поэтому запустите откат ещё раз"
+"{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "Пока шло это обновление, откат или другое обновление изменили {path}, поэтому Mandara {version} сейчас там не установлен; проверьте обновления ещё раз"
+"The {title} was removed while this install ran, so it stays removed" = "{title} был удалён, пока шла эта установка, поэтому остаётся удалённым"
+"The {title} at {path} was installed while this install ran; nothing was changed, so run the install again" = "{title} был установлен в {path}, пока шла эта установка; ничего не изменено, поэтому запустите установку ещё раз"
+"{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} был заменён, пока шла эта установка (обновление или другая установка завершились раньше); ничего не изменено, поэтому запустите установку ещё раз"
+"{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "Не удалось вернуть {path} ({error}); заменённый им файл сохранён в {kept}"
+"{path} couldn't be removed again ({error})" = "Не удалось снова удалить {path} ({error})"
+"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} оставлен на месте, потому что его папку не удалось заблокировать вместе с этой установкой; удалите его сами, если он не нужен другому Mandara"

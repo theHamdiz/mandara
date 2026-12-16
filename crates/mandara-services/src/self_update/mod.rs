@@ -26,6 +26,11 @@
 //! 5. **Companions** installed beside the shell (`mandara-agent`, …) are
 //!    then updated to the same version ([`companions`]); one that fails is
 //!    reported and keeps its old copy, the shell update stands.
+//! 6. **Confirm** the shell is still the one this update installed. A
+//!    rollback or another update that changed it meanwhile (or before it was
+//!    replaced) makes the update an error, never a success report for a
+//!    version that isn't installed (the rules in
+//!    [`mandara_version::companions`]).
 //!
 //! Only installs Mandara made itself are replaced ([`install::Install`]).
 //! Marketplace plugins use the same machinery ([`plugins`]).
@@ -516,14 +521,22 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     }
     let mut downloaded = 0;
     let mut fallback = None;
+    // The installed shell this update was decided for: it must still be
+    // there when the new one replaces it.
+    let installed = companions::identity(exe);
     if !opts.full_only {
-        let old = std::fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
-        match try_delta(&plan, &old, progress) {
+        // The installed binary is only needed to rebuild the new one.
+        let delta = {
+            let old = std::fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+            try_delta(&plan, &old, progress)
+        };
+        match delta {
             Ok((new, spent)) => {
                 progress(Progress::Step(t("Installing…").to_string()));
-                let shell = replace_locked(exe, &new)?;
+                let shell = replace_locked(info, exe, installed.as_deref(), &new)?;
                 drop(new);
                 let companions = companions::update_installed(info, exe, shell.as_deref(), progress);
+                confirm(info, exe, shell.as_deref())?;
                 return Ok(ApplyReport { method: Method::Delta, version: info.latest.clone(), downloaded: spent, full_size, fallback: None, dry_run: false, companions });
             }
             Err((reason, spent)) => {
@@ -538,22 +551,44 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     downloaded += spent;
     let bin = extract_shell(&archive, &plan)?;
     progress(Progress::Step(t("Installing…").to_string()));
-    let shell = replace_locked(exe, &bin)?;
+    let shell = replace_locked(info, exe, installed.as_deref(), &bin)?;
     drop((archive, bin));
     let companions = companions::update_installed(info, exe, shell.as_deref(), progress);
+    confirm(info, exe, shell.as_deref())?;
     Ok(ApplyReport { method: Method::Full, version: info.latest.clone(), downloaded, full_size, fallback, dry_run: false, companions })
 }
 
 /// [`install::replace`] with the shell and companion folder locked, so a
 /// companion install that started under the previous version can't finish
-/// after it. Returns the identity of the shell it installed, read before
-/// the lock is released: the companions follow exactly that shell, never
-/// one a rollback put back meanwhile. `None` when it can't be read back:
-/// the companions are then left as they are.
-fn replace_locked(exe: &Path, new: &[u8]) -> Result<Option<String>, String> {
+/// after it, and only while `exe` is still `installed` (its identity when
+/// the update began): a rollback or another update that changed it
+/// meanwhile supersedes this one. Returns the identity of the shell it
+/// installed, read before the lock is released: the companions follow
+/// exactly that shell, never one a rollback put back meanwhile. `None` when
+/// it can't be read back: the companions are then left as they are.
+fn replace_locked(info: &UpdateInfo, exe: &Path, installed: Option<&str>, new: &[u8]) -> Result<Option<String>, String> {
     let _lock = companions::lock_for(exe)?;
+    if companions::identity(exe).as_deref() != installed {
+        return Err(superseded(info, exe));
+    }
     install::replace(exe, new).map_err(|e| format!("{}: {e}", exe.display()))?;
     Ok(companions::identity(exe))
+}
+
+/// Checks, with the shell locked, that `exe` is still `shell`, the binary
+/// this update installed, before the update is reported done.
+fn confirm(info: &UpdateInfo, exe: &Path, shell: Option<&str>) -> Result<(), String> {
+    let _lock = companions::lock_for(exe)?;
+    match shell {
+        Some(shell) if companions::identity(exe).as_deref() == Some(shell) => Ok(()),
+        _ => Err(superseded(info, exe)),
+    }
+}
+
+/// Why an update didn't leave its version installed: something else changed
+/// `exe` while it ran.
+fn superseded(info: &UpdateInfo, exe: &Path) -> String {
+    tf("{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again", &[("path", &exe.display()), ("version", &info.latest)])
 }
 
 /// `4.2 MB`, `38 MB`, `512 KB` (decimal units, like download sizes).

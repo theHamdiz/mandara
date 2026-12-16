@@ -29,8 +29,9 @@ const OWNER_QUERY_TIMEOUT: Duration = Duration::from_secs(3);
 const OWNER_QUERY_POLL: Duration = Duration::from_millis(20);
 /// Suffix of the staged new binary next to the installed one.
 const STAGED_SUFFIX: &str = ".new";
-/// Suffix of the previous binary kept for `mandara update rollback`.
-const BACKUP_SUFFIX: &str = ".old";
+/// Suffix (then the process id) of the replaced binary until it becomes
+/// `mandara.old`.
+const BACKUP_STAGED_INFIX: &str = ".old.";
 /// Mode of the installed binary.
 const MODE_EXECUTABLE: u32 = 0o755;
 /// First bytes of an ELF executable.
@@ -178,7 +179,7 @@ fn sibling(exe: &Path, suffix: &str) -> PathBuf {
 
 /// The previous binary kept for rollback (`mandara.old`).
 pub fn backup_path(exe: &Path) -> PathBuf {
-    sibling(exe, BACKUP_SUFFIX)
+    mandara_version::companions::backup_path(exe)
 }
 
 fn fsync_dir(dir: &Path) {
@@ -188,9 +189,12 @@ fn fsync_dir(dir: &Path) {
 }
 
 /// Atomically replaces `exe` with `new`: writes `mandara.new` in the same
-/// folder, fsyncs it, keeps the current binary as `mandara.old` (a hard
-/// link, so a running copy is untouched) and renames the new one into
-/// place. A running process keeps its old inode until it restarts.
+/// folder, fsyncs it, keeps the current binary (a hard link, so a running
+/// copy is untouched) under a name of its own and renames the new one into
+/// place; only then does that copy become `mandara.old`. A failure before
+/// the switch leaves `exe` and the earlier `mandara.old` as they were; one
+/// after it names where the replaced binary is kept. A running process
+/// keeps its old inode until it restarts.
 pub fn replace(exe: &Path, new: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     if !new.starts_with(ELF_MAGIC) {
@@ -198,25 +202,33 @@ pub fn replace(exe: &Path, new: &[u8]) -> std::io::Result<()> {
     }
     let dir = exe.parent().unwrap_or(Path::new("."));
     let staged = sibling(exe, STAGED_SUFFIX);
+    let kept = sibling(exe, &format!("{BACKUP_STAGED_INFIX}{}", std::process::id()));
+    let mut switched = false;
     let result = (|| {
         let mut f = std::fs::File::create(&staged)?;
         f.write_all(new)?;
         f.set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
         f.sync_all()?;
         drop(f);
-        let backup = backup_path(exe);
-        if exe.exists() {
-            let _ = std::fs::remove_file(&backup);
-            if std::fs::hard_link(exe, &backup).is_err() {
-                std::fs::copy(exe, &backup)?;
+        let had = exe.exists();
+        if had {
+            let _ = std::fs::remove_file(&kept);
+            if std::fs::hard_link(exe, &kept).is_err() {
+                std::fs::copy(exe, &kept)?;
             }
         }
         std::fs::rename(&staged, exe)?;
+        switched = true;
+        let backup = if had { std::fs::rename(&kept, backup_path(exe)) } else { Ok(()) };
         fsync_dir(dir);
-        Ok(())
+        // The new binary is in place; the one it replaced is kept and named.
+        backup.map_err(|e| std::io::Error::new(e.kind(), format!("{e}; the previous version is kept at {}", kept.display())))
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&staged);
+        if !switched {
+            let _ = std::fs::remove_file(&kept);
+        }
     }
     result
 }
@@ -227,15 +239,22 @@ pub fn replace(exe: &Path, new: &[u8]) -> std::io::Result<()> {
 /// go first: if one can't be restored, the shell's copy is still there and
 /// running the rollback again completes it. A companion whose previous copy
 /// doesn't go with this shell copy is left as it is; what to do about it is
-/// returned (translated).
+/// returned (translated). Everything is decided with the shell locked (the
+/// rules in [`mandara_version::companions`]), and a shell that can't be put
+/// back after its companions were keeps its previous copy and says where.
 pub fn rollback(exe: &Path) -> Result<Vec<String>, String> {
     let backup = backup_path(exe);
+    let missing = || tf("No previous version to roll back to ({path} is missing)", &[("path", &backup.display())]);
     if !backup.is_file() {
-        return Err(tf("No previous version to roll back to ({path} is missing)", &[("path", &backup.display())]));
+        return Err(missing());
     }
-    let _lock = super::companions::lock_for(exe)?;
-    let notes = super::companions::rollback(exe)?;
-    restore(exe)?;
+    let lock = super::companions::lock_for(exe)?.ok_or_else(|| tf("{path} changed while it was being locked; try again", &[("path", &exe.display())]))?;
+    // Another rollback may have finished while this one waited.
+    if !backup.is_file() {
+        return Err(missing());
+    }
+    let notes = super::companions::rollback(exe, &lock)?;
+    restore(exe).map_err(|error| tf("Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again", &[("error", &error), ("path", &backup.display())]))?;
     Ok(notes)
 }
 
@@ -362,5 +381,17 @@ mod tests {
         rollback(&exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF version one");
         assert!(rollback(&exe).is_err(), "only one rollback step is kept");
+        // A switch that fails keeps the earlier rollback copy, and leaves
+        // nothing of its own behind (the binary's place is taken by a folder).
+        let other = tempfile::tempdir().unwrap();
+        let blocked = other.path().join("mandara");
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::write(blocked.join("x"), b"").unwrap();
+        std::fs::write(backup_path(&blocked), b"\x7fELF previous").unwrap();
+        assert!(replace(&blocked, b"\x7fELF version three").is_err());
+        assert_eq!(std::fs::read(backup_path(&blocked)).unwrap(), b"\x7fELF previous");
+        let mut names: Vec<_> = std::fs::read_dir(other.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["mandara", "mandara.old"]);
     }
 }

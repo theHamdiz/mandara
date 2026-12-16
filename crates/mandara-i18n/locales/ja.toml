@@ -11679,3 +11679,15 @@
 "Updated the {title} to {version}" = "{title} を {version} に更新しました"
 "Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`" = "警告: {title} は更新されず、以前のバージョンのままです ({error})。`mandara companion install {id}` を実行してください"
 "Warning: {note}" = "警告: {note}"
+
+# ── Companion changes that race or can't be undone (#320) ─────────
+"{path} changed while it was being locked; try again" = "ロック中に {path} が変更されました。もう一度お試しください"
+"another install changed {path} meanwhile" = "その間に別のインストールが {path} を変更しました"
+"Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Mandara をロールバックできませんでした ({error})。以前のバージョンはまだ {path} にあるので、ロールバックをもう一度実行してください"
+"{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "この更新の実行中にロールバックまたは別の更新が {path} を変更したため、Mandara {version} は現在そこにインストールされていません。もう一度更新を確認してください"
+"The {title} was removed while this install ran, so it stays removed" = "このインストールの実行中に {title} が削除されたため、削除されたままになります"
+"The {title} at {path} was installed while this install ran; nothing was changed, so run the install again" = "このインストールの実行中に {title} が {path} にインストールされました。何も変更されていないので、インストールをもう一度実行してください"
+"{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "このインストールの実行中に {path} が置き換えられました (更新または別のインストールが先に完了しました)。何も変更されていないので、インストールをもう一度実行してください"
+"{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} を元に戻せませんでした ({error})。置き換えられたファイルは {kept} に保存されています"
+"{path} couldn't be removed again ({error})" = "{path} をもう一度削除できませんでした ({error})"
+"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} はそのまま残されました。そのフォルダーをこのインストールと一緒にロックできなかったためです。ほかの Mandara が使っていなければ、自分で削除してください"

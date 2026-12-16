@@ -123,6 +123,10 @@ pub struct Facts {
     pub x86_64_v3: bool,
     /// The running binary.
     pub exe: PathBuf,
+    /// The running binary's file identity ([`registry::identity`]): on
+    /// Linux the running image itself, which isn't `exe`'s file any more
+    /// when that path was replaced after it started.
+    pub exe_identity: Option<String>,
     /// The running binary is a debug build: never installed for real.
     pub debug_build: bool,
     /// Built by `cargo xtask build` (as every release is); other builds
@@ -166,6 +170,7 @@ impl Facts {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         let exe = std::env::current_exe().map(|p| PathBuf::from(p.to_string_lossy().trim_end_matches(DELETED_SUFFIX))).unwrap_or_else(|_| PathBuf::from(files::BINARY));
         let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+        let exe_identity = if cfg!(target_os = "linux") { registry::identity(Path::new("/proc/self/exe")) } else { registry::identity(&exe) };
         let arch = std::env::consts::ARCH.to_string();
         let x86_64_v3 = arch == "x86_64" && platform::cpu_supports_x86_64_v3(&std::fs::read_to_string(root.join("proc/cpuinfo")).unwrap_or_default());
         Facts {
@@ -177,6 +182,7 @@ impl Facts {
             x86_64_v3,
             exe_checkout: files::checkout_of(&exe),
             exe,
+            exe_identity,
             debug_build: cfg!(debug_assertions),
             fingerprinted: mandara_version::source_fingerprint() != DEV_FINGERPRINT,
             cwd: std::env::current_dir().unwrap_or_else(|_| root.clone()),
@@ -224,15 +230,21 @@ struct Stage {
     /// Companions to put beside the shell, each with its staged executable
     /// (the same version as the shell).
     companions: Vec<(&'static Companion, PathBuf)>,
+    /// The identity ([`registry::identity`]) of the shell the companions
+    /// were staged for. When `exe` is the installed binary itself (nothing
+    /// to copy), it must still be that file when the companions are written.
+    shell_id: Option<String>,
 }
 
 impl Stage {
-    /// The running binary, with the packs beside it when it's an unpacked
-    /// tarball (`<dir>/bin/mandara` and `<dir>/share/mandara/locales/<v>/`).
-    fn embedded(exe: PathBuf) -> Stage {
+    /// The running binary (`facts`), with the packs beside it when it's an
+    /// unpacked tarball (`<dir>/bin/mandara` and
+    /// `<dir>/share/mandara/locales/<v>/`).
+    fn embedded(facts: &Facts) -> Stage {
+        let exe = facts.exe.clone();
         let version = mandara_version::version().to_string();
         let packs = exe.parent().and_then(Path::parent).map(|top| top.join("share").join(packs::DIR).join(&version)).map(|dir| Lang::ALL.into_iter().filter_map(|l| std::fs::read(dir.join(packs::file_name(l))).ok().map(|b| (l, b))).collect()).unwrap_or_default();
-        Stage { exe, desktop: files::DESKTOP_ENTRY.to_string(), icon: files::ICON_SVG.to_vec(), packs: (version, packs), companions: Vec::new() }
+        Stage { exe, desktop: files::DESKTOP_ENTRY.to_string(), icon: files::ICON_SVG.to_vec(), packs: (version, packs), companions: Vec::new(), shell_id: facts.exe_identity.clone() }
     }
 }
 
@@ -291,7 +303,10 @@ impl<'a> Installer<'a> {
             "XDG_CONFIG_HOME" => facts.xdg_config.clone(),
             _ => None,
         };
-        let paths = Paths::new(args.prefix.as_deref(), &facts.home, xdg);
+        // A relative `--prefix` is the caller's folder's: the shell's path
+        // must be absolute to be locked and to find its companions.
+        let prefix = args.prefix.as_deref().map(|p| facts.cwd.join(p));
+        let paths = Paths::new(prefix.as_deref(), &facts.home, xdg);
         let privilege = Privilege::detect(facts.is_root, |p| host.has_program(p));
         Installer { host, probe, facts, args, paths, privilege, tmp: None, synced: false, setup: None, layer: Layer::default(), root_files_skipped: false }
     }
@@ -436,6 +451,9 @@ impl<'a> Installer<'a> {
             self.say(Level::Info, t("Cancelled — nothing was changed."));
             return Ok(());
         }
+        // The installed shell this install was decided for: an update or
+        // another install that replaces it meanwhile stops this one.
+        let installed = registry::identity(&self.paths.binary());
         let deps = !self.args.no_deps;
         if deps {
             self.deps(source == Source::Build)?;
@@ -468,7 +486,7 @@ impl<'a> Installer<'a> {
         // the new file, not the one the running shell was started from.
         let bin = self.paths.binary();
         let running = self.shell_runs(&bin);
-        self.install_files(&stage)?;
+        self.install_files(&stage, installed.as_deref())?;
         self.compositor();
         self.admin_helper(&bin);
         self.greeter(&bin);
@@ -821,11 +839,11 @@ impl<'a> Installer<'a> {
         let version = mandara_version::version();
         if let Some(checkout) = self.facts.exe_checkout.clone() {
             self.say(Level::Ok, format!("{version} · local build from {} (no published checksum to check)", checkout.display()));
-            return self.with_companions(Stage::embedded(exe));
+            return self.with_companions(Stage::embedded(&self.facts));
         }
         if !self.facts.fingerprinted {
             self.say(Level::Ok, format!("{version} · local build, e.g. `cargo install` (no published checksum to check)"));
-            return self.with_companions(Stage::embedded(exe));
+            return self.with_companions(Stage::embedded(&self.facts));
         }
         let bytes = std::fs::read(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;
         match self.self_check(&bytes, version, &platform::compiled_target()) {
@@ -834,7 +852,7 @@ impl<'a> Installer<'a> {
             SelfCheck::Mismatch(why) => return Err(format!("this binary doesn't match its release: {why}. Download the release again, or pass --no-verify to install it anyway")),
             SelfCheck::Unavailable(why) => return Err(tf("Could not verify this binary: {reason}. Mandara was not installed. Check your connection and try again.", &[("reason", &why)])),
         }
-        self.with_companions(Stage::embedded(exe))
+        self.with_companions(Stage::embedded(&self.facts))
     }
 
     /// `stage` with the running binary's companions ([`Self::companions_for_this`]).
@@ -1061,6 +1079,8 @@ impl<'a> Installer<'a> {
         let bin = release::extract(&archive, SHELL_BINARY)?.ok_or_else(|| format!("{file} has no {SHELL_BINARY}"))?;
         let exe = self.tmp()?.join(files::BINARY);
         write_executable(&exe, &bin)?;
+        // Written out: not held while the companions download.
+        drop(bin);
         let desktop = release::extract(&archive, &format!("share/{}/{}", files::APPLICATIONS_DIR, files::DESKTOP_FILE))?.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_else(|| files::DESKTOP_ENTRY.to_string());
         let icon = release::extract(&archive, &format!("share/{}/{}", files::ICON_DIR, files::ICON_FILE))?.unwrap_or_else(|| files::ICON_SVG.to_vec());
         let packs = archive_packs(&archive, &version)?;
@@ -1070,7 +1090,8 @@ impl<'a> Installer<'a> {
         for c in wanted {
             companions.push((c, self.fetch_companion(c, &base, &version, &sums)?));
         }
-        Ok(Some(Stage { exe, desktop, icon, packs: (version, packs), companions }))
+        let shell_id = registry::identity(&exe);
+        Ok(Some(Stage { exe, desktop, icon, packs: (version, packs), companions, shell_id }))
     }
 
     /// A release build from source (`cargo xtask build`). `None` in a dry run.
@@ -1150,7 +1171,8 @@ impl<'a> Installer<'a> {
             }
             companions.push((c, built));
         }
-        Ok(Some(Stage { exe, desktop, icon, packs: (built_version, packs), companions }))
+        let shell_id = registry::identity(&exe);
+        Ok(Some(Stage { exe, desktop, icon, packs: (built_version, packs), companions, shell_id }))
     }
 
     /// The second word of `<tool> --version`.
@@ -1244,7 +1266,9 @@ impl<'a> Installer<'a> {
         Ok(())
     }
 
-    fn install_files(&mut self, stage: &Stage) -> Result<(), String> {
+    /// Puts `stage` in place over the installed shell, which must still be
+    /// `installed` (its identity when the install began).
+    fn install_files(&mut self, stage: &Stage, installed: Option<&str>) -> Result<(), String> {
         // Upgrade shipped files only; plugin grants, installed plugins and
         // Studio's saved window size belong to the user.
         self.say(Level::Step, "Installing");
@@ -1260,23 +1284,27 @@ impl<'a> Installer<'a> {
             std::fs::create_dir_all(&companion_dir).map_err(|e| err(&companion_dir, e))?;
         }
         let lock = registry::lock_shell(&bin, Some(&companion_dir), registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?;
+        // What to write is decided again under the lock (the rules in
+        // `mandara_version::companions`).
+        let companions = self.companions_under_lock(stage, &bin, installed, &lock)?;
         // All or none: a companion that can't be written leaves the shell
         // it would have replaced in place.
-        let dests: Vec<PathBuf> = stage.companions.iter().map(|(c, _)| self.companion_path(c)).collect();
-        let pairs: Vec<(&Path, &Path)> = std::iter::once((stage.exe.as_path(), bin.as_path())).chain(stage.companions.iter().zip(&dests).map(|((_, staged), dest)| (staged.as_path(), dest.as_path()))).collect();
-        files::install_binaries(&pairs).map_err(|(path, e)| err(&path, e))?;
-        drop(lock);
+        let dests: Vec<PathBuf> = companions.iter().map(|(c, _)| self.companion_path(c)).collect();
+        let pairs: Vec<(&Path, &Path)> = std::iter::once((stage.exe.as_path(), bin.as_path())).chain(companions.iter().zip(&dests).map(|((_, staged), dest)| (*staged, dest.as_path()))).collect();
+        files::install_binaries(&pairs).map_err(|e| install_error(&e))?;
+        // Checked, and reported, before the lock is released.
         let version = self.run(Cmd::new(&[bin.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).filter(|o| o.success).and_then(|o| o.stdout.lines().next().map(|l| l.split_once(' ').map_or(l, |(_, v)| v).to_string())).unwrap_or_else(|| "installed".into());
         self.say(Level::Ok, format!("{} ({version})", bin.display()));
         // Each companion must answer as itself, for this version.
         let shell_version = stage.packs.0.clone();
-        for (c, dest) in stage.companions.iter().map(|(c, _)| *c).zip(dests) {
+        for (c, dest) in companions.iter().map(|(c, _)| *c).zip(dests) {
             let title = mandara_i18n::tr(c.title);
             match self.companion_problem(c, &dest, &shell_version) {
                 None => self.say(Level::Ok, tf("{path} (companion: {title})", &[("path", &dest.display()), ("title", &title)])),
                 Some(why) => self.say(Level::Warn, tf("The {title} at {path} isn't ready ({problem}); reinstall it with `mandara companion install {id}`", &[("title", &title), ("path", &dest.display()), ("problem", &why), ("id", &c.id)])),
             }
         }
+        drop(lock);
         // Language packs: checked (version and language in the header)
         // and written atomically; anything missing downloads on first use.
         let (pack_version, stage_packs) = &stage.packs;
@@ -1304,6 +1332,46 @@ impl<'a> Installer<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The companions to write with the shell, decided with the shell's
+    /// locks held (`lock`), each with its staged executable:
+    ///
+    /// - the installed shell must still be `installed`, the one in place
+    ///   when the install began (a slower install never writes an older
+    ///   release over what an update just installed);
+    /// - when the installed shell is kept (the stage is that file itself),
+    ///   it must still be the shell the companions were staged for;
+    /// - a staged companion that was only kept in step (not asked for) and
+    ///   was removed since stays removed;
+    /// - a companion installed since, which wasn't staged, would stay on an
+    ///   older version beside the new shell: nothing is changed;
+    /// - companions are only written in a folder the lock covers.
+    fn companions_under_lock<'s>(&mut self, stage: &'s Stage, bin: &Path, installed: Option<&str>, lock: &registry::ShellLock) -> Result<Vec<(&'static Companion, &'s Path)>, String> {
+        let shell_kept = files::same_file(&stage.exe, bin);
+        let now = registry::identity(bin);
+        if now.as_deref() != installed || (shell_kept && now != stage.shell_id) {
+            return Err(tf("{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again", &[("path", &bin.display())]));
+        }
+        let mut out = Vec::new();
+        for c in registry::ALL.iter().copied() {
+            let path = self.companion_path(c);
+            let present = lock.covers_companions() && path.is_file();
+            let asked = self.args.companion.iter().any(|id| id == c.id);
+            let title = mandara_i18n::tr(c.title);
+            match stage.companions.iter().find(|(s, _)| s.id == c.id) {
+                Some((_, staged)) if asked || present => out.push((c, staged.as_path())),
+                Some(_) => self.say(Level::Info, tf("The {title} was removed while this install ran, so it stays removed", &[("title", &title)])),
+                None if present && !shell_kept => {
+                    return Err(tf("The {title} at {path} was installed while this install ran; nothing was changed, so run the install again", &[("title", &title), ("path", &path.display())]));
+                }
+                None => {}
+            }
+        }
+        if !out.is_empty() && !lock.covers_companions() {
+            return Err(tf("{path} changed while it was being locked; try again", &[("path", &self.companion_dir().display())]));
+        }
+        Ok(out)
     }
 
     /// What is wrong with the companion `c` installed at `path`, asked
@@ -1849,7 +1917,28 @@ impl<'a> Installer<'a> {
         // The shell and its companions go together, never while an update,
         // a companion install or the installer writes them (the same locks).
         let lock = if self.dry() || !self.paths.bin_dir.is_dir() { None } else { Some(registry::lock_shell(&bin, Some(&self.companion_dir()), registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?) };
-        for f in [bin, self.paths.desktop_entry(), self.paths.icon()].into_iter().chain(companions) {
+        // A companion folder that appeared after the lock was taken holds
+        // another shell's companions: nothing in it is removed.
+        let covered = lock.as_ref().is_some_and(registry::ShellLock::covers_companions);
+        // This shell's rollback copy, which a companion's own copy may be
+        // paired with (another installation's pair stays).
+        let shell_backup = registry::backup_path(&bin);
+        // Companions first: one that can't be removed stops here, with the
+        // shell still in place to run the uninstall again.
+        for f in companions {
+            if self.dry() {
+                if f.exists() {
+                    self.say(Level::Detail, format!("would remove {}", f.display()));
+                }
+            } else if covered {
+                registry::remove_companion(&f, &shell_backup).map_err(|e| e.to_string())?;
+            } else if f.is_file() {
+                self.say(Level::Warn, tf("{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it", &[("path", &f.display())]));
+            }
+        }
+        // Then the rest, each tried; every failure is reported.
+        let mut failed = Vec::new();
+        for f in [bin, self.paths.desktop_entry(), self.paths.icon()] {
             if self.dry() {
                 if f.exists() {
                     self.say(Level::Detail, format!("would remove {}", f.display()));
@@ -1857,10 +1946,13 @@ impl<'a> Installer<'a> {
             } else if let Err(e) = std::fs::remove_file(&f)
                 && e.kind() != std::io::ErrorKind::NotFound
             {
-                return Err(format!("{}: {e}", f.display()));
+                failed.push(format!("{}: {e}", f.display()));
             }
         }
         drop(lock);
+        if !failed.is_empty() {
+            return Err(failed.join("; "));
+        }
         if !self.dry() {
             self.say(Level::Ok, t("binary, companions and desktop entry removed"));
         }
@@ -1903,6 +1995,21 @@ impl<'a> Installer<'a> {
 
 /// Whether an rc.conf value (`sysrc -n` output) means yes: `YES`, `TRUE`,
 /// `ON` or `1`, any case, as rc.subr's `checkyesno` reads it.
+/// Why the shell and its companions couldn't be switched: the first error,
+/// then each switched file that couldn't be put back and where the file it
+/// replaced is kept, in the user's language.
+fn install_error(e: &files::InstallError) -> String {
+    let mut out = format!("{}: {}", e.path.display(), e.error);
+    for lost in &e.unrestored {
+        out.push_str("; ");
+        out.push_str(&match &lost.kept {
+            Some(kept) => tf("{path} couldn't be put back ({error}); the file it replaced is kept at {kept}", &[("path", &lost.path.display()), ("error", &lost.error), ("kept", &kept.display())]),
+            None => tf("{path} couldn't be removed again ({error})", &[("path", &lost.path.display()), ("error", &lost.error)]),
+        });
+    }
+    out
+}
+
 /// Why the shell's folders couldn't be locked, in the user's language.
 fn lock_error(e: &LockError) -> String {
     match e {

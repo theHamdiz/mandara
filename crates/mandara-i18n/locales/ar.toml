@@ -11681,3 +11681,15 @@
 "Updated the {title} to {version}" = "حُدِّث {title} إلى {version}"
 "Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`" = "تحذير: لم يُحدَّث {title} ويحتفظ بإصداره السابق ({error})؛ شغّل `mandara companion install {id}`"
 "Warning: {note}" = "تحذير: {note}"
+
+# ── Companion changes that race or can't be undone (#320) ─────────
+"{path} changed while it was being locked; try again" = "تغيّر {path} أثناء قفله؛ حاول مرة أخرى"
+"another install changed {path} meanwhile" = "غيّر تثبيت آخر {path} في الأثناء"
+"Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "تعذّر التراجع عن Mandara ({error})؛ ما زال إصداره السابق في {path}، لذا أعد تشغيل التراجع"
+"{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "غيّر تراجعٌ أو تحديثٌ آخر {path} أثناء هذا التحديث، لذا فإن Mandara {version} غير مثبّت هناك الآن؛ تحقّق من التحديثات مرة أخرى"
+"The {title} was removed while this install ran, so it stays removed" = "أُزيل {title} أثناء هذا التثبيت، لذا يبقى مُزالًا"
+"The {title} at {path} was installed while this install ran; nothing was changed, so run the install again" = "ثُبّت {title} في {path} أثناء هذا التثبيت؛ لم يتغيّر شيء، لذا أعد تشغيل التثبيت"
+"{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "استُبدل {path} أثناء هذا التثبيت (انتهى تحديث أو تثبيت آخر أولًا)؛ لم يتغيّر شيء، لذا أعد تشغيل التثبيت"
+"{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "تعذّرت إعادة {path} ({error})؛ الملف الذي استبدله محفوظ في {kept}"
+"{path} couldn't be removed again ({error})" = "تعذّرت إزالة {path} مرة أخرى ({error})"
+"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "تُرك {path} في مكانه لأن مجلده تعذّر قفله مع هذا التثبيت؛ أزله بنفسك إن لم يكن Mandara آخر يستخدمه"

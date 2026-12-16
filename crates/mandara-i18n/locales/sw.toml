@@ -11336,3 +11336,15 @@
 "Updated the {title} to {version}" = "{title} imesasishwa hadi {version}"
 "Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`" = "Onyo: {title} haikusasishwa na inabaki na toleo lake la awali ({error}); endesha `mandara companion install {id}`"
 "Warning: {note}" = "Onyo: {note}"
+
+# ── Companion changes that race or can't be undone (#320) ─────────
+"{path} changed while it was being locked; try again" = "{path} ilibadilika ilipokuwa ikifungwa; jaribu tena"
+"another install changed {path} meanwhile" = "usakinishaji mwingine ulibadilisha {path} wakati huo"
+"Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Mandara haikuweza kurudishwa nyuma ({error}); toleo lake la awali bado liko {path}, kwa hiyo endesha urejeshaji tena"
+"{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "Urejeshaji au sasisho jingine lilibadilisha {path} sasisho hili likiendelea, kwa hiyo Mandara {version} haijasakinishwa hapo sasa; angalia masasisho tena"
+"The {title} was removed while this install ran, so it stays removed" = "{title} iliondolewa usakinishaji huu ukiendelea, kwa hiyo inabaki imeondolewa"
+"The {title} at {path} was installed while this install ran; nothing was changed, so run the install again" = "{title} ilisakinishwa kwenye {path} usakinishaji huu ukiendelea; hakuna kilichobadilishwa, kwa hiyo endesha usakinishaji tena"
+"{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} ilibadilishwa usakinishaji huu ukiendelea (sasisho au usakinishaji mwingine ulimaliza kwanza); hakuna kilichobadilishwa, kwa hiyo endesha usakinishaji tena"
+"{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} haikuweza kurudishwa ({error}); faili iliyoibadilisha imehifadhiwa kwenye {kept}"
+"{path} couldn't be removed again ({error})" = "{path} haikuweza kuondolewa tena ({error})"
+"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} imeachwa mahali pake kwa sababu folda yake haikuweza kufungwa pamoja na usakinishaji huu; iondoe mwenyewe ikiwa hakuna Mandara nyingine inayoitumia"

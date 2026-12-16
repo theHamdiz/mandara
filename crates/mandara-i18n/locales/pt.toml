@@ -11335,3 +11335,15 @@
 "Updated the {title} to {version}" = "{title} atualizado para {version}"
 "Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`" = "Aviso: {title} não foi atualizado e mantém a versão anterior ({error}); execute `mandara companion install {id}`"
 "Warning: {note}" = "Aviso: {note}"
+
+# ── Companion changes that race or can't be undone (#320) ─────────
+"{path} changed while it was being locked; try again" = "{path} mudou enquanto era bloqueado; tente de novo"
+"another install changed {path} meanwhile" = "outra instalação alterou {path} nesse meio-tempo"
+"Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Não foi possível reverter o Mandara ({error}); a versão anterior continua em {path}, então execute a reversão de novo"
+"{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "Uma reversão ou outra atualização alterou {path} enquanto esta atualização era executada, então o Mandara {version} não está instalado lá agora; procure atualizações de novo"
+"The {title} was removed while this install ran, so it stays removed" = "{title} foi removido enquanto esta instalação era executada, então continua removido"
+"The {title} at {path} was installed while this install ran; nothing was changed, so run the install again" = "{title} foi instalado em {path} enquanto esta instalação era executada; nada foi alterado, então execute a instalação de novo"
+"{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} foi substituído enquanto esta instalação era executada (uma atualização ou outra instalação terminou antes); nada foi alterado, então execute a instalação de novo"
+"{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "Não foi possível repor {path} ({error}); o arquivo que ele substituiu está guardado em {kept}"
+"{path} couldn't be removed again ({error})" = "Não foi possível remover {path} de novo ({error})"
+"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} foi deixado no lugar porque a pasta dele não pôde ser bloqueada com esta instalação; remova-o você mesmo se nenhum outro Mandara o usar"
