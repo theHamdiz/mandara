@@ -226,7 +226,9 @@ impl StudioView {
             "pageup" if m.control => self.step_section(-1, cx),
             // Tab walks the page's tab stops (cards and chips that set a
             // `tab_index`, such as Themes → Cursor's gallery).
-            "tab" if !m.control && !m.alt && !m.platform => {
+            // Not while a dialog is over the page: focus would land on a
+            // control under its scrim.
+            "tab" if !m.control && !m.alt && !m.platform && !self.overlay_open => {
                 if m.shift {
                     window.focus_prev(cx);
                 } else {
