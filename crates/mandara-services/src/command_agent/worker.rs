@@ -368,66 +368,49 @@ mod tests {
         assert!(status.success());
     }
 
-    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt as _;
-        let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
-    }
-
     fn request(query: &str) -> Request {
         Request { query: query.into(), catalog: vec![super::super::catalog::Command { path: "theme mode".into(), summary: "Theme".into(), args: vec![], examples: vec![] }], engine: super::super::Engine::FunctionGemma, prepare_index: false, preferred_command: None }
     }
 
-    /// Runs `run_with`, retrying while a fork elsewhere in the test binary
-    /// briefly holds a fresh fixture open for writing ("Text file busy").
     fn supervise(programs: &Programs, query: &str) -> (Result<()>, Vec<Event>) {
         supervise_until(programs, || request(query), IDLE_TIMEOUT)
     }
 
     fn supervise_until(programs: &Programs, request: impl Fn() -> Request, deadline: Duration) -> (Result<()>, Vec<Event>) {
-        for _ in 0..100 {
-            let (tx, rx) = async_channel::bounded(8);
-            let result = run_until(Programs { companion: programs.companion, shell: programs.shell }, request(), deadline, Arc::new(AtomicBool::new(false)), tx);
-            if result.as_ref().is_err_and(|e| e.to_string().contains("busy")) {
-                std::thread::sleep(Duration::from_millis(20));
-                continue;
-            }
-            let mut events = Vec::new();
-            while let Ok(event) = rx.try_recv() {
-                events.push(event);
-            }
-            return (result, events);
+        let (tx, rx) = async_channel::bounded(8);
+        let result = run_until(Programs { companion: programs.companion, shell: programs.shell }, request(), deadline, Arc::new(AtomicBool::new(false)), tx);
+        let mut events = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            events.push(event);
         }
-        panic!("fixtures stayed busy");
+        (result, events)
     }
 
     /// The supervisor hands the companion one tagged request carrying the
     /// launcher's catalog plus the settings catalog printed by the shell
     /// image, and relays its event lines.
     #[test]
+    #[cfg(target_os = "linux")]
     fn the_companion_gets_the_settings_catalog_and_its_events_are_relayed() {
+        use crate::test_process::fixture::{self, Mode};
         let _serial = serial();
         let dir = tempfile::tempdir().unwrap();
-        let shell = script(dir.path(), "shell", &format!("[ \"$1\" = {CATALOG_SUBCOMMAND} ] || exit 9\necho '[{{\"path\":\"config set /bar/height\",\"summary\":\"Bar height\"}}]'"));
+        let shell = fixture::link(dir.path(), Mode::Catalog);
         // Echoes what it received: the protocol, then every command path.
-        let companion = script(
-            dir.path(),
-            "companion",
-            &format!(
-                "[ \"$1\" = {WORKER_SUBCOMMAND} ] || exit 9\nreq=$(cat)\nproto=$(printf %s \"$req\" | grep -o '\"protocol\":[0-9]*' | tr -d '\"')\npaths=$(printf %s \"$req\" | grep -o '\"path\":\"[^\"]*\"' | tr -d '\"' | tr '\\n' ' ')\nprintf '{{\"type\":\"error\",\"message\":\"%s %s\"}}\\n' \"$proto\" \"$paths\""
-            ),
-        );
+        let companion = fixture::link(dir.path(), Mode::Echo);
         let (result, events) = supervise(&Programs { companion: &companion, shell: &shell }, "dark");
         result.unwrap();
         let [Event::Error { message }] = events.as_slice() else { panic!("{events:?}") };
         assert!(message.starts_with(&format!("protocol:{}", AGENT.protocol)), "{message}");
         assert!(message.contains("path:theme mode") && message.contains("path:config set /bar/height"), "{message}");
         // A failing catalog stops the request with an error, not a hang.
-        let broken = script(dir.path(), "broken-shell", "exit 1");
+        let broken = fixture::link(dir.path(), Mode::Failing);
         let (result, events) = supervise(&Programs { companion: &companion, shell: &broken }, "dark");
         assert!(result.is_err() && events.is_empty());
+        // So does a companion started without its `worker` argument: the
+        // fixtures check what they are asked.
+        let (result, events) = supervise(&Programs { companion: &shell, shell: &shell }, "dark");
+        assert!(result.is_err() && events.is_empty(), "{events:?}");
     }
 
     /// A companion that never reads its request (larger than a pipe holds),
@@ -435,14 +418,16 @@ mod tests {
     /// helper that does the same, are stopped at the deadline; the inference
     /// permit is free again for the next request.
     #[test]
+    #[cfg(target_os = "linux")]
     fn stuck_children_stop_at_the_deadline_and_free_the_next_request() {
+        use crate::test_process::fixture::{self, Mode};
         let _serial = serial();
         let dir = tempfile::tempdir().unwrap();
-        let shell = script(dir.path(), "shell", "echo '[]'");
-        let deaf = script(dir.path(), "deaf", "exec sleep 30");
-        let silent = script(dir.path(), "silent", "cat >/dev/null\nexec sleep 30 >&-");
-        let hung_shell = script(dir.path(), "hung-shell", "echo '[]'\nexec sleep 30 >&-");
-        let answering = script(dir.path(), "answering", "cat >/dev/null\necho '{\"type\":\"error\",\"message\":\"served\"}'");
+        let shell = fixture::link(dir.path(), Mode::EmptyCatalog);
+        let deaf = fixture::link(dir.path(), Mode::Deaf);
+        let mute = fixture::link(dir.path(), Mode::Mute);
+        let hung_shell = fixture::link(dir.path(), Mode::HungCatalog);
+        let answering = fixture::link(dir.path(), Mode::Answering);
         // About 1 MiB of request: far more than a pipe buffers.
         let large = || {
             let mut r = request("dark");
@@ -450,7 +435,7 @@ mod tests {
             r
         };
         let deadline = Duration::from_secs(1);
-        for (companion, catalog) in [(&deaf, &shell), (&silent, &shell), (&answering, &hung_shell)] {
+        for (companion, catalog) in [(&deaf, &shell), (&mute, &shell), (&answering, &hung_shell)] {
             let started = Instant::now();
             let (result, events) = supervise_until(&Programs { companion, shell: catalog }, large, deadline);
             let error = result.unwrap_err().to_string();

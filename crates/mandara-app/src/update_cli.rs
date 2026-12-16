@@ -330,8 +330,11 @@ pub fn main(args: UpdateArgs) -> Result<()> {
         Action::Rollback { no_restart, force_dev } => {
             let install = install::detect();
             let exe = install.updatable(force_dev).map_err(anyhow::Error::msg)?.to_path_buf();
-            install::rollback(&exe).map_err(anyhow::Error::msg)?;
+            let notes = install::rollback(&exe).map_err(anyhow::Error::msg)?;
             println!("restored the previous version of {}", exe.display());
+            for note in notes {
+                eprintln!("warning: {note}");
+            }
             if !no_restart {
                 restart_shell(&exe);
             }

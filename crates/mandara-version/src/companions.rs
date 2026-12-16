@@ -14,6 +14,7 @@
 //! entry here plus its crate.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Overrides the folder companions are looked for in (tests, sandboxes).
 pub const DIR_ENV: &str = "MANDARA_COMPANION_DIR";
@@ -77,12 +78,14 @@ pub fn find(id: &str) -> Option<&'static Companion> {
 /// neither is absolute: a bare `mandara` (its path unknown) must not make a
 /// companion resolve against the caller's working folder.
 pub fn dir_for(shell_exe: &Path) -> Option<PathBuf> {
-    dir_with(shell_exe, std::env::var_os(DIR_ENV).map(PathBuf::from))
+    dir_with(shell_exe, std::env::var_os(DIR_ENV).map(PathBuf::from).as_deref())
 }
 
-fn dir_with(shell_exe: &Path, overridden: Option<PathBuf>) -> Option<PathBuf> {
+/// [`dir_for`] with the [`DIR_ENV`] value given (`overridden`), for a
+/// party that read the environment once (the installer).
+pub fn dir_with(shell_exe: &Path, overridden: Option<&Path>) -> Option<PathBuf> {
     match overridden.filter(|d| d.is_absolute()) {
-        Some(dir) => Some(dir),
+        Some(dir) => Some(dir.to_path_buf()),
         None => shell_exe.parent().filter(|p| p.is_absolute()).map(Path::to_path_buf),
     }
 }
@@ -91,6 +94,88 @@ fn dir_with(shell_exe: &Path, overridden: Option<PathBuf>) -> Option<PathBuf> {
 /// [`dir_for`]).
 pub fn path_for(companion: &Companion, shell_exe: &Path) -> Option<PathBuf> {
     dir_for(shell_exe).map(|dir| dir.join(companion.binary))
+}
+
+/// What a companion answered to [`INFO_FLAG`], judged for one companion
+/// and one shell version. The shell's probe and the installer both read
+/// answers with [`handshake`], so they accept exactly the same ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Handshake {
+    /// The expected companion, speaking its protocol. `current`: the same
+    /// version as the shell.
+    Ready { version: String, current: bool },
+    /// The expected companion, speaking another protocol.
+    Incompatible { version: String, protocol: u32 },
+    /// Another companion (`id`) answered.
+    Foreign { id: String },
+    /// Not a handshake at all: why (not one JSON object with a string `id`
+    /// and `version` and a numeric `protocol`).
+    Invalid(String),
+}
+
+/// Reads `answer` (what `companion` printed for [`INFO_FLAG`]) for the
+/// shell of `shell_version`.
+pub fn handshake(companion: &Companion, answer: &[u8], shell_version: &str) -> Handshake {
+    let value: serde_json::Value = match serde_json::from_slice(answer.trim_ascii()) {
+        Ok(value) => value,
+        Err(e) => return Handshake::Invalid(e.to_string()),
+    };
+    let field = |name: &str| value.get(name);
+    let (Some(id), Some(version), Some(protocol)) = (
+        field("id").and_then(serde_json::Value::as_str),
+        field("version").and_then(serde_json::Value::as_str),
+        field("protocol").and_then(serde_json::Value::as_u64).and_then(|p| u32::try_from(p).ok()),
+    ) else {
+        return Handshake::Invalid(format!("expected {{\"id\",\"version\",\"protocol\"}}, got {}", truncated(&value.to_string())));
+    };
+    if id != companion.id {
+        return Handshake::Foreign { id: id.to_string() };
+    }
+    if protocol != companion.protocol {
+        return Handshake::Incompatible { version: version.to_string(), protocol };
+    }
+    Handshake::Ready { current: version.trim_start_matches('v') == shell_version.trim_start_matches('v'), version: version.to_string() }
+}
+
+/// Longest an unexpected answer is quoted.
+const QUOTED_CHARS: usize = 80;
+
+fn truncated(s: &str) -> String {
+    match s.char_indices().nth(QUOTED_CHARS) {
+        Some((at, _)) => format!("{}…", &s[..at]),
+        None => s.to_string(),
+    }
+}
+
+/// How long [`lock_folder`] waits for another party by default: longer
+/// than any one write of a shell or companion takes.
+pub const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
+const LOCK_POLL: Duration = Duration::from_millis(50);
+
+/// An exclusive advisory lock on a companion folder, held while a party
+/// replaces the shell or a companion in it (the updater, a companion
+/// install or removal, a rollback, the installer), so a slower party can't
+/// write an older release over what a faster one just installed. Released
+/// when dropped.
+#[derive(Debug)]
+pub struct FolderLock {
+    _dir: std::fs::File,
+}
+
+/// Locks `dir` (`flock` on the folder itself, so no lock file is left
+/// behind), waiting at most `timeout` for whoever holds it. Never nest two
+/// locks on one folder in one process: they would wait for each other.
+pub fn lock_folder(dir: &Path, timeout: Duration) -> std::io::Result<FolderLock> {
+    let file = std::fs::File::open(dir)?;
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(FolderLock { _dir: file }),
+            Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < timeout => std::thread::sleep(LOCK_POLL),
+            Err(std::fs::TryLockError::WouldBlock) => return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("{} is busy: another Mandara update or install is running", dir.display()))),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
 }
 
 /// A JSON string literal (the info line carries only ids and versions, but
@@ -137,13 +222,13 @@ mod tests {
         // caller's working folder.
         for exe in ["mandara", "./mandara", "bin/mandara", ""] {
             assert_eq!(dir_with(Path::new(exe), None), None, "{exe:?}");
-            assert_eq!(dir_with(Path::new(exe), Some("rel".into())), None, "{exe:?}");
+            assert_eq!(dir_with(Path::new(exe), Some(Path::new("rel"))), None, "{exe:?}");
         }
-        assert_eq!(dir_with(Path::new("mandara"), Some("/tmp/c".into())), Some(PathBuf::from("/tmp/c")));
-        assert_eq!(dir_with(Path::new("/usr/bin/mandara"), Some("/tmp/c".into())), Some(PathBuf::from("/tmp/c")));
+        assert_eq!(dir_with(Path::new("mandara"), Some(Path::new("/tmp/c"))), Some(PathBuf::from("/tmp/c")));
+        assert_eq!(dir_with(Path::new("/usr/bin/mandara"), Some(Path::new("/tmp/c"))), Some(PathBuf::from("/tmp/c")));
         // A relative override is ignored rather than resolved against the
         // caller's folder.
-        assert_eq!(dir_with(Path::new("/usr/bin/mandara"), Some("rel".into())), Some(PathBuf::from("/usr/bin")));
+        assert_eq!(dir_with(Path::new("/usr/bin/mandara"), Some(Path::new("rel"))), Some(PathBuf::from("/usr/bin")));
     }
 
     #[test]
@@ -152,5 +237,38 @@ mod tests {
         assert_eq!(AGENT.archive_binary(), "bin/mandara-agent");
         assert_eq!(AGENT.info_json("0.54.0"), r#"{"id":"agent","version":"0.54.0","protocol":1}"#);
         assert_eq!(json_string("a\"b\\\n"), r#""a\"b\\\u000a""#);
+    }
+
+    #[test]
+    fn handshakes_are_judged_by_id_protocol_and_version() {
+        let ready = AGENT.info_json("0.54.0");
+        assert_eq!(handshake(&AGENT, format!("{ready}\n").as_bytes(), "0.54.0"), Handshake::Ready { version: "0.54.0".into(), current: true });
+        assert_eq!(handshake(&AGENT, ready.as_bytes(), "v0.54.0"), Handshake::Ready { version: "0.54.0".into(), current: true });
+        assert_eq!(handshake(&AGENT, ready.as_bytes(), "0.55.0"), Handshake::Ready { version: "0.54.0".into(), current: false });
+        let newer = Companion { protocol: AGENT.protocol + 1, ..AGENT };
+        assert_eq!(handshake(&AGENT, newer.info_json("9.9.9").as_bytes(), "0.54.0"), Handshake::Incompatible { version: "9.9.9".into(), protocol: AGENT.protocol + 1 });
+        let other = Companion { id: "other", ..AGENT };
+        assert_eq!(handshake(&AGENT, other.info_json("0.54.0").as_bytes(), "0.54.0"), Handshake::Foreign { id: "other".into() });
+        for bad in ["", "hello", "[]", r#"{"id":"agent","version":"1"}"#, r#"{"id":"agent","version":1,"protocol":1}"#, r#"{"id":"agent","version":"1","protocol":-1}"#, r#"{"id":"agent","version":"1","protocol":4294967296}"#] {
+            assert!(matches!(handshake(&AGENT, bad.as_bytes(), "1"), Handshake::Invalid(_)), "{bad:?}");
+        }
+        let Handshake::Invalid(why) = handshake(&AGENT, format!("{{\"x\":\"{}\"}}", "y".repeat(500)).as_bytes(), "1") else { panic!() };
+        assert!(why.chars().count() < 200, "{why}");
+    }
+
+    #[test]
+    fn a_folder_lock_excludes_other_holders_until_dropped() {
+        let dir = std::env::temp_dir().join(format!("mandara-version-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let held = lock_folder(&dir, LOCK_TIMEOUT).unwrap();
+        let started = Instant::now();
+        let busy = lock_folder(&dir, Duration::from_millis(150)).unwrap_err();
+        assert_eq!(busy.kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() >= Duration::from_millis(150));
+        drop(held);
+        drop(lock_folder(&dir, Duration::ZERO).unwrap());
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none(), "no lock file is left behind");
+        std::fs::remove_dir(&dir).unwrap();
+        assert!(lock_folder(&dir, Duration::ZERO).is_err(), "a missing folder can't be locked");
     }
 }

@@ -443,26 +443,35 @@ fn self_update_and_plugin_updates_end_to_end() {
     // Installed for exactly the shell's version, from its own release:
     // atomically, executable, no rollback copy.
     let steps = Mutex::new(Vec::new());
-    companions::install_with(&base, NEW, &target, agent, &agent_path, &|p| steps.lock().unwrap().push(p)).unwrap();
+    let current = || Ok(());
+    assert_eq!(companions::install_with(&base, NEW, &target, agent, &exe, &current, &|p| steps.lock().unwrap().push(p)).unwrap(), agent_path);
     assert_eq!(std::fs::read(&agent_path).unwrap(), new_agent);
     {
         use std::os::unix::fs::PermissionsExt as _;
         assert_eq!(std::fs::metadata(&agent_path).unwrap().permissions().mode() & 0o777, 0o755);
     }
-    assert!(!install::backup_path(&agent_path).exists() && !agent_path.with_file_name(format!(".{}.new", agent.binary)).exists());
+    assert!(!install::backup_path(&agent_path).exists());
+    let staged = |dir: &Path| std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| n.ends_with(".new")).collect::<Vec<_>>();
+    assert!(staged(agent_path.parent().unwrap()).is_empty(), "no staging file is left behind");
     assert!(steps.lock().unwrap().iter().any(|p| matches!(p, su::Progress::Step(_))));
     // A version with no release, a target with no companion, or a tampered
     // archive: refused, and the installed copy is untouched.
-    assert!(companions::install_with(&base, "0.1.5", &target, agent, &agent_path, &|_| {}).is_err());
-    assert!(companions::install_with(&base, NEW, &sibling, agent, &agent_path, &|_| {}).is_err());
+    assert!(companions::install_with(&base, "0.1.5", &target, agent, &exe, &current, &|_| {}).is_err());
+    assert!(companions::install_with(&base, NEW, &sibling, agent, &exe, &current, &|_| {}).is_err());
     let mut bad_agent = agent_tarball.clone();
     let at_end = bad_agent.len() - 12;
     bad_agent[at_end] ^= 0xff;
     let genuine_agent = swap(&format!("/download/{agent_tarball_name}"), Some(bad_agent.clone()));
     std::fs::write(&agent_path, &old_agent).unwrap();
-    assert!(companions::install_with(&base, NEW, &target, agent, &agent_path, &|_| {}).is_err());
+    assert!(companions::install_with(&base, NEW, &target, agent, &exe, &current, &|_| {}).is_err());
     assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
     swap(&format!("/download/{agent_tarball_name}"), genuine_agent.clone());
+    // A shell replaced while the download ran (an update finished first):
+    // the verified download isn't written over what the update installed.
+    let replaced = || Err("the shell is now another version".to_string());
+    assert_eq!(companions::install_with(&base, NEW, &target, agent, &exe, &replaced, &|_| {}).unwrap_err(), "the shell is now another version");
+    assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
+    assert!(staged(agent_path.parent().unwrap()).is_empty());
 
     // Updated with the shell, to the same version, with a rollback copy …
     let report = su::apply(&info, &exe, ApplyOptions::default(), &|_| {}).unwrap();
