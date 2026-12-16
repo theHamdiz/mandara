@@ -121,10 +121,17 @@ thread_local! {
     static UNIVERSE_VIEW: RefCell<Option<WeakEntity<StudioView>>> = const { RefCell::new(None) };
 }
 
-/// Drops decoded pictures when the page is left.
+/// Drops the decoded pictures (their GPU textures too) and the cache's
+/// storage when the page is left, then hands the freed heap back.
 pub(super) fn release(cx: &mut App) {
-    for image in ART.with(|art| art.borrow_mut().clear()) {
+    let freed = ART.with(|art| art.borrow_mut().clear());
+    let any = !freed.is_empty();
+    for image in freed {
         cx.drop_image(image, None);
+    }
+    UNIVERSE_VIEW.with(|view| view.borrow_mut().take());
+    if any {
+        mandara_services::memory::request_trim();
     }
 }
 
