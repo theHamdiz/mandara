@@ -11690,3 +11690,12 @@
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Менять движение рабочего стола при отключении или скрывать переключатели доступности"
 "The running shell predates the Motion plugin" = "Запущенная оболочка старше плагина «Движение»"
 "It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Она по-прежнему выполняет команды пресетов движения, пока «Движение» выключено. Перезапустите оболочку, чтобы обновить её."
+
+# ── App templates plugin ──────────────────────────────────────
+"App templates" = "Шаблоны приложений"
+"Your palette in other apps, with a catalog of templates" = "Ваша палитра в других приложениях и каталог шаблонов"
+"Imported templates can run app setup commands. Check their instructions before switching them on." = "Импортированные шаблоны могут запускать команды настройки. Прочтите их инструкции перед включением."
+"Theme changes use installed files without downloading again." = "При смене темы используются установленные файлы, без повторной загрузки."
+"Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Поддерживает GTK, Qt, терминалы и выбранные приложения в вашей палитре при её смене"
+"Lets you browse and review app templates, write your own and edit their sources" = "Позволяет просматривать и проверять шаблоны, писать свои и править их источники"
+"Undo the colours apps already have, or forget the templates you chose" = "Отменять цвета, которые уже есть у приложений, или забывать выбранные шаблоны"

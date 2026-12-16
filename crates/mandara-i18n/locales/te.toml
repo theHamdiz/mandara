@@ -11350,3 +11350,12 @@
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "ఆఫ్ చేసినప్పుడు డెస్క్‌టాప్ కదలికను మార్చడం, లేదా యాక్సెసిబిలిటీ స్విచ్‌లను దాచడం"
 "The running shell predates the Motion plugin" = "నడుస్తున్న షెల్ మోషన్ ప్లగిన్ కంటే పాతది"
 "It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "మోషన్ ఆఫ్‌లో ఉన్నా అది మోషన్ ప్రీసెట్ ఆదేశాలకు ఇంకా స్పందిస్తుంది. నవీకరించడానికి షెల్‌ను పునఃప్రారంభించండి."
+
+# ── App templates plugin ──────────────────────────────────────
+"App templates" = "యాప్ టెంప్లేట్‌లు"
+"Your palette in other apps, with a catalog of templates" = "ఇతర యాప్‌లలో మీ ప్యాలెట్, టెంప్లేట్‌ల కేటలాగ్‌తో"
+"Imported templates can run app setup commands. Check their instructions before switching them on." = "దిగుమతి చేసిన టెంప్లేట్‌లు యాప్ సెటప్ కమాండ్‌లను అమలు చేయగలవు. ఆన్ చేసే ముందు వాటి సూచనలు చూడండి."
+"Theme changes use installed files without downloading again." = "థీమ్ మార్పులు మళ్లీ డౌన్‌లోడ్ చేయకుండా ఇన్‌స్టాల్ చేసిన ఫైల్‌లను వాడతాయి."
+"Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "ప్యాలెట్ మారినప్పుడు GTK, Qt, టెర్మినల్‌లు, మీరు ఎంచుకున్న యాప్‌లను దానికి అనుగుణంగా ఉంచుతుంది"
+"Lets you browse and review app templates, write your own and edit their sources" = "యాప్ టెంప్లేట్‌లను బ్రౌజ్ చేసి సమీక్షించడానికి, మీవి రాయడానికి, వాటి మూలాలను సవరించడానికి వీలిస్తుంది"
+"Undo the colours apps already have, or forget the templates you chose" = "యాప్‌లకు ఇప్పటికే ఉన్న రంగులను రద్దు చేయడం, లేదా మీరు ఎంచుకున్న టెంప్లేట్‌లను మర్చిపోవడం"

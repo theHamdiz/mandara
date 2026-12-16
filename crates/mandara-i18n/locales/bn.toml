@@ -11451,3 +11451,12 @@
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "বন্ধ করলে ডেস্কটপের গতিভঙ্গি বদলানো, বা অ্যাক্সেসিবিলিটি সুইচ লুকানো"
 "The running shell predates the Motion plugin" = "চলমান শেলটি মোশন প্লাগইনের চেয়ে পুরোনো"
 "It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "মোশন বন্ধ থাকলেও এটি এখনও মোশন প্রিসেট কমান্ডের উত্তর দেয়। আপডেট করতে শেলটি আবার চালু করুন।"
+
+# ── App templates plugin ──────────────────────────────────────
+"App templates" = "অ্যাপ টেমপ্লেট"
+"Your palette in other apps, with a catalog of templates" = "অন্যান্য অ্যাপে আপনার প্যালেট, টেমপ্লেটের ক্যাটালগসহ"
+"Imported templates can run app setup commands. Check their instructions before switching them on." = "আমদানি করা টেমপ্লেট অ্যাপ সেটআপ কমান্ড চালাতে পারে। চালু করার আগে তাদের নির্দেশনা দেখে নিন।"
+"Theme changes use installed files without downloading again." = "থিম পরিবর্তন আবার ডাউনলোড না করে ইনস্টল করা ফাইল ব্যবহার করে।"
+"Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "প্যালেট বদলালে GTK, Qt, টার্মিনাল ও আপনার বাছাই করা অ্যাপকে সেই প্যালেটে রাখে"
+"Lets you browse and review app templates, write your own and edit their sources" = "অ্যাপ টেমপ্লেট ব্রাউজ ও পর্যালোচনা, নিজের টেমপ্লেট লেখা ও উৎস সম্পাদনা করতে দেয়"
+"Undo the colours apps already have, or forget the templates you chose" = "অ্যাপের বর্তমান রং ফিরিয়ে নেওয়া, বা আপনার বাছাই করা টেমপ্লেট ভুলে যাওয়া"

@@ -11691,3 +11691,12 @@
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Changer la façon dont le bureau bouge quand vous le désactivez, ni masquer les options d'accessibilité"
 "The running shell predates the Motion plugin" = "Le shell en cours d'exécution est antérieur au module Mouvement"
 "It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Il répond encore aux commandes de préréglages de mouvement quand Mouvement est désactivé. Redémarrez le shell pour le mettre à jour."
+
+# ── App templates plugin ──────────────────────────────────────
+"App templates" = "Modèles d'apps"
+"Your palette in other apps, with a catalog of templates" = "Votre palette dans d'autres apps, avec un catalogue de modèles"
+"Imported templates can run app setup commands. Check their instructions before switching them on." = "Les modèles importés peuvent lancer des commandes de configuration. Lisez leurs instructions avant de les activer."
+"Theme changes use installed files without downloading again." = "Les changements de thème utilisent les fichiers installés sans nouveau téléchargement."
+"Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Garde GTK, Qt, les terminaux et les apps choisies aux couleurs de votre palette quand elle change"
+"Lets you browse and review app templates, write your own and edit their sources" = "Vous parcourez et examinez des modèles, écrivez les vôtres et modifiez leurs sources"
+"Undo the colours apps already have, or forget the templates you chose" = "Annuler les couleurs déjà appliquées aux apps, ni oublier les modèles choisis"

@@ -1,4 +1,5 @@
-//! Debounce theme exports without retaining configuration on animation frames.
+//! Debounce theme exports without retaining configuration on animation frames;
+//! nothing is exported while the App templates plugin is off.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -107,6 +108,13 @@ pub fn init_app_theme_sync(cx: &mut App) {
     let on_change = Rc::new(RefCell::new(move |cx: &mut App| {
         let store = super::config(cx);
         let cfg = store.read(cx).get();
+        if !crate::plugins::app_templates::on_in(&cfg.plugins, cx) {
+            // App templates is off: write nothing more (the files already
+            // written stay), and export afresh once it is back on.
+            last = None;
+            *pending.borrow_mut() = None;
+            return;
+        }
         let engine = mandara_core::theme_entity(cx);
         let engine = engine.read(cx);
         if last.as_ref().is_some_and(|last| {
