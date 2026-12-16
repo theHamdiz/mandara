@@ -241,7 +241,8 @@ can switch off in Studio → Plugins without losing a setting.
   at the size they're drawn. Chinese and Japanese punctuation (、，。) now
   comes straight from your CJK font: before, finding a font for it read
   more than 150 font files into memory, where now about ten are opened.
-  (#323)
+  Notification app icons are drawn from a copy at their size instead of
+  one twice the icon's own canvas. (#323)
 
 ### Under the hood
 
