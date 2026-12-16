@@ -150,7 +150,11 @@ Make your own wallpapers on your machine, in pure Rust: twelve styles (mesh
 gradients, landscapes, the Corniche, aurora, dunes, silk flow, contours,
 bokeh, low poly, liquid, waves and glass), the curated palettes, your theme's
 colors or your own, and every variable on a slider. An opt-in plugin
-(*Studio → Plugins*).
+(*Studio → Plugins*). Pictures and video loops are made by its
+[companion](command-agent.md#companions), `mandara-wallgen`, a separate
+program beside `mandara` that is always the same version: install it in
+*Studio → Wallpaper → Generator* or with `mandara companion install wallgen`
+(packages ship it already).
 
 - **Designed in Studio**: a live preview that follows your sliders, a style
   gallery in your palette, clickable variations, a seed you can shuffle or

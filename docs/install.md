@@ -129,7 +129,7 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--dry-run` | Show everything that would happen, change nothing |
 | `--yes` | Don't ask; take every default |
 | `--no-verify` | Install this binary even if its published checksum is unavailable or doesn't match |
-| `--companion agent` | Also install a [companion](command-agent.md#companions) beside `mandara` (repeatable): `agent` is the on-device AI agent, `mandara-agent` |
+| `--companion agent` | Also install a [companion](command-agent.md#companions) beside `mandara` (repeatable): `agent` is the on-device AI agent (`mandara-agent`), `wallgen` the wallpaper generator (`mandara-wallgen`), `boot-look` Boot look (`mandara-boot-look`) |
 
 With a terminal, `mandara install` opens on its own screen: the MANDARA
 wordmark and an arrow-key menu that picks the compositor to integrate with
@@ -146,19 +146,21 @@ and empties the compositor drop-ins; your settings are kept.
 
 The on-device AI agent is an optional [companion](command-agent.md#companions),
 `mandara-agent`, kept out of the main binary. Install it later from **Studio →
-AI Shell Agent**, or now with `--companion agent`. Companions already
+AI Shell Agent**, or now with `--companion agent`. The wallpaper generator
+(`--companion wallgen`) and Boot look (`--companion boot-look`) are
+companions too, installed from their Studio pages. Companions already
 installed are kept at the shell's version, and they live right beside
 `mandara`. One exception: if a companion's download fails during a
 self-update, the new Mandara stays installed beside the old companion and
 the update says so. The old companion can't serve the new Mandara, so
-reopen Studio first and press **Update** under AI Shell Agent, or run
-`mandara companion install agent` (a Mandara still running the previous
-version needs a restart before it uses the new agent). The shell and
-its companions are switched together; an install that is stopped between
-the two (killed, or the machine went down) is undone by the next
-`mandara install` or `mandara uninstall`, which says so. That undo can't
-always put things back. When a saved copy it needs is missing (or
-something else is in its place), the files stay as that install left
+reopen Studio first and press **Update** on that companion's Studio page,
+or run `mandara companion install <id>` (a Mandara still running the
+previous version needs a restart before it uses the new companion). The
+shell and its companions are switched together; an install that is
+stopped between the two (killed, or the machine went down) is undone by
+the next `mandara install` or `mandara uninstall`, which says so. That
+undo can't always put things back. When a saved copy it needs is missing
+(or something else is in its place), the files stay as that install left
 them, and the install or uninstall names the copy and goes on from
 there. When another install or update changed one of those files since,
 its newer files stand. A companion that undo removes (a first install

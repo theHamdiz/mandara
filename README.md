@@ -298,7 +298,9 @@ a separate download that keeps the main binary small) and its models, then
 type `!dark mode` in any launcher look. Review the command and press Enter.
 Inference runs offline on your CPU; its worker exits when finished or closed.
 [Setup and model sizes](docs/command-agent.md) ·
-[Companions](docs/command-agent.md#companions).
+[Companions](docs/command-agent.md#companions). The wallpaper generator
+(`mandara-wallgen`) and Boot look (`mandara-boot-look`) are companions too,
+installed from their Studio pages.
 
 ## License
 

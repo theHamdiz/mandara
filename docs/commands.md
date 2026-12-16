@@ -34,7 +34,7 @@ releases signed by Mandara's release key are installed: a release whose
 [companions](command-agent.md#companions) update with the shell.
 
 ```bash
-mandara companion list            # companions (the AI agent: mandara-agent) and their state
+mandara companion list            # companions (agent, wallgen, boot-look) and their state
 mandara companion status agent    # version, path, who manages it (--json)
 mandara companion install agent   # from this version's signed release, beside mandara
 mandara companion remove agent
@@ -474,6 +474,9 @@ mandara msg color-picker pick        # replies with the picked color; show|selec
 ## Wallpaper generator
 
 The `wallpaper-generator` plugin (opt-in: `plugins enable wallpaper-generator`).
+Its pictures are made by the `mandara-wallgen` companion
+(`mandara companion install wallgen`); without it these commands say how to
+install it.
 Replies are JSON with paths, sizes in bytes and times in seconds. A
 `generate` that takes longer than about 12 s answers `{"status":
 "running", "id": …}` and keeps going; `wallgen status` has the result.
@@ -539,8 +542,10 @@ mandara msg boot restore                # undo the last apply (--dry-run lists t
 ```
 
 The `boot` commands belong to the opt-in **Boot look** plugin
-(`mandara msg plugins enable boot-look`); the safety model, supported
-bootloaders and restore are in [Boot look](boot-look.md).
+(`mandara msg plugins enable boot-look`) and run in its companion,
+`mandara-boot-look` (`mandara companion install boot-look`; without it they
+say how to install it); the safety model, supported bootloaders and restore
+are in [Boot look](boot-look.md).
 
 The `sound` commands belong to the opt-in **Sound themes** plugin
 (`mandara msg plugins enable sound-themes`); while it is off they answer

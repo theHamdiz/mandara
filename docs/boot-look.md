@@ -10,6 +10,13 @@ the `mandara msg boot …` commands. It is an opt-in plugin: until you turn it
 on (on that tab, in Studio → Plugins, or with `mandara msg plugins enable
 boot-look`), Mandara reads and changes nothing about how your machine boots.
 
+Boot look's work runs in its [companion](command-agent.md#companions),
+`mandara-boot-look`, a separate program beside `mandara` that is always the
+same version, so the shell never carries it. Install it on the Boot tab
+(**Boot look companion → Install**) or with
+`mandara companion install boot-look`; packages ship it already. Without it
+the Boot tab and `mandara msg boot …` say how to install it.
+
 Changing boot files carelessly can leave a machine that doesn't start, so
 Boot look is built around one rule: **nothing changes that you didn't see
 first, that isn't backed up, that the tool's own checker didn't accept, or
@@ -62,9 +69,12 @@ edit a file Limine doesn't read.
    "GRUB's menu is hidden on this system". `mandara msg boot apply … --dry-run`
    prints the same plan.
 2. **Your approval, every time.** Applying asks for an administrator
-   password through polkit. Only Mandara's root-owned admin helper runs as
-   root (never your own copy of Mandara), and it accepts just two fixed
-   actions: apply an approved request, and restore a backup. Programs are
+   password through polkit. Only a root-owned copy of the Boot look
+   companion runs as root (never a copy you can change): your package's
+   `/usr/bin/mandara-boot-look`, or `/usr/local/lib/mandara/mandara-boot-look`,
+   which the same approval installs or refreshes when it isn't this exact
+   build. It accepts just two fixed actions (`mandara-boot-look admin apply`
+   an approved request, `… admin restore` a backup). Programs are
    taken only from root-owned system folders and run with a cleared
    environment — never through a shell.
 3. **Detected again with admin rights.** The root side looks at the system

@@ -6,11 +6,12 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The AI Shell Agent becomes an optional companion program, so Mandara
-itself gets smaller; the wallpaper picker gains two layouts, Rays and Arc;
-Studio's Components presets double to ten, each with its own personality,
-from glossy glass to fine hairlines and soft sunken wells; and MangoWM's
-overview settings in Studio now change the overview you open.
+The AI Shell Agent, the wallpaper generator and Boot look become optional
+companion programs, so Mandara itself gets smaller; the wallpaper picker
+gains two layouts, Rays and Arc; Studio's Components presets double to ten,
+each with its own personality, from glossy glass to fine hairlines and soft
+sunken wells; and MangoWM's overview settings in Studio now change the
+overview you open.
 
 ### New
 
@@ -106,6 +107,16 @@ overview settings in Studio now change the overview you open.
   tells you how to bring back an agent it had to undo, or how to install
   the shell alone beside an agent from another build, with that Mandara's
   own path, quoted so a folder with spaces works. (#320)
+- **The wallpaper generator and Boot look move into companions too.**
+  Pictures and video loops are now made by `mandara-wallgen`, and Boot
+  look's detection, theme downloads, your image and every boot change by
+  `mandara-boot-look`: each runs only while it works, so its memory ends
+  with it. Install them on their Studio pages (Wallpaper → Generator and
+  Themes → Boot) or with `mandara companion install wallgen` and
+  `mandara companion install boot-look`; packages include them, and
+  updates keep them in step. Boot changes still show their plan first and
+  ask for your approval; the part that runs as an administrator is now a
+  root-owned copy of the Boot look companion. (#321)
 
 ### Fixed
 
