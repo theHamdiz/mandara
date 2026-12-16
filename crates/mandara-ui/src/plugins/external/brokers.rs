@@ -737,7 +737,9 @@ fn apply_wallpaper(plugin: &str, payload: &serde_json::Map<String, Value>, cx: &
         return Err("that picture can't be used as a wallpaper".into());
     }
     let name = file_name(&entry.path);
-    crate::wallpaper::apply(entry.path, cx);
+    // A video is checked, and converted when it needs it (a refusal is a
+    // notification, as from the picker).
+    crate::wallpaper_convert::choose(entry.path, cx);
     Ok(json!({ "applied": name }))
 }
 

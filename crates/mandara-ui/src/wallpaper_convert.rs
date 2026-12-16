@@ -1,0 +1,441 @@
+//! Video wallpapers in formats the pure-Rust player can't decode.
+//!
+//! Only AV1 plays directly. Setting an MP4 / MOV / M4V, or a WebM / MKV
+//! with another codec (VP9, VP8, H.264), converts it once, in the
+//! background, into an AV1 WebM in the cache with the system's `ffmpeg`
+//! ([`mandara_services::video_convert`]). The current wallpaper stays until
+//! the copy is ready; then the clip is set and plays from the copy (the
+//! config keeps the original path: [`mandara_media::Demuxer::open`] reads
+//! the copy in its place).
+//!
+//! * **One conversion at a time.** Choosing another wallpaper cancels the
+//!   one running; its partial file is removed.
+//! * **Never silent.** A clip that can't play (no `ffmpeg`, no AV1
+//!   encoder, a damaged file) is refused with the reason: `wallpaper set`
+//!   returns it, the picker and Studio show it, and a notification says it.
+//!   A wallpaper the desktop fails to show for any other reason (a file
+//!   removed, a clip that stops decoding) is reported once per session.
+//! * **Bounded.** The worker is one thread for the job's lifetime; progress
+//!   reaches the UI through a two-slot channel (stale values are dropped);
+//!   the cache keeps at most [`CACHE_BYTES`] of converted clips.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gpui::{App, Global};
+use mandara_i18n::{t, tf};
+use mandara_media::Probe;
+use mandara_services::NotificationCommand;
+use mandara_services::video_convert::{self, ConvertError};
+use serde_json::{Value, json};
+
+/// Converted clips kept in the cache; the oldest go past this.
+pub const CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Progress is reported in whole percents.
+const PERCENT: f32 = 100.0;
+/// Messages between the worker and the UI (progress is dropped when full).
+const CHANNEL: usize = 2;
+/// Sources whose failure was already reported, remembered this session.
+const MAX_TOLD: usize = 64;
+/// Notification icon.
+const ICON: &str = "image";
+/// Held by the conversion running.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// What setting a wallpaper takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// It shows as it is (a picture, an AV1 clip or one already converted).
+    Ready,
+    /// A video to convert first.
+    Convert,
+    /// It can't be shown: the reason, for the person.
+    Refuse(String),
+}
+
+/// File name for messages.
+fn name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
+}
+
+/// Whether `path` shows as it is, without a conversion (blocking: it
+/// reads a video's header). Pictures always do.
+pub fn shows_now(path: &Path) -> bool {
+    !mandara_media::is_video(path) || matches!(mandara_media::probe(path), Probe::Playable(_))
+}
+
+/// What `path` needs before it can be the wallpaper (blocking: it reads
+/// the file's header and asks `ffmpeg` for its encoders).
+pub fn verdict(path: &Path) -> Verdict {
+    verdict_with(path, || video_convert::tool().map(|_| ()))
+}
+
+/// [`verdict`] with the converter's availability given (tests).
+pub fn verdict_with(path: &Path, converter: impl FnOnce() -> Result<(), ConvertError>) -> Verdict {
+    if !path.is_file() {
+        return Verdict::Refuse(tf("No such file: {path}", &[("path", &path.display())]));
+    }
+    if !mandara_media::is_video(path) {
+        return Verdict::Ready;
+    }
+    match mandara_media::probe(path) {
+        Probe::Playable(_) => Verdict::Ready,
+        Probe::NeedsConversion(_) => match converter() {
+            Ok(()) => Verdict::Convert,
+            Err(e) => Verdict::Refuse(tf("{name} isn't AV1 video, so Mandara can't play it directly. {fix}", &[("name", &name(path)), ("fix", &e)])),
+        },
+        Probe::Unreadable(why) => Verdict::Refuse(tf("Mandara can't play {name}: {reason}", &[("name", &name(path)), ("reason", &why)])),
+    }
+}
+
+struct Job {
+    source: PathBuf,
+    /// Set it as the wallpaper when done (else it already is).
+    apply: bool,
+    /// The wallpaper when it started: one chosen since (in Studio, by the
+    /// slideshow) wins over the clip once it's ready.
+    was: Option<PathBuf>,
+    generation: u64,
+    cancel: Arc<AtomicBool>,
+    /// Share done (`None`: the clip's length is unknown).
+    progress: Option<f32>,
+}
+
+/// The conversion in progress and what was already reported.
+#[derive(Default)]
+pub struct Conversions {
+    job: Option<Job>,
+    generation: u64,
+    told: HashSet<PathBuf>,
+    /// The last wallpaper refused or failed, and why (the picker shows it,
+    /// even without a notification daemon).
+    problem: Option<String>,
+}
+impl Global for Conversions {}
+
+impl Conversions {
+    /// The source being converted and its progress.
+    pub fn running(&self) -> Option<(&Path, Option<f32>)> {
+        self.job.as_ref().map(|j| (j.source.as_path(), j.progress))
+    }
+
+    fn tell(&mut self, path: &Path) -> bool {
+        if self.told.len() >= MAX_TOLD {
+            self.told.clear();
+        }
+        self.told.insert(path.to_path_buf())
+    }
+}
+
+enum Msg {
+    Progress(Option<f32>),
+    Done(Result<(), ConvertError>),
+}
+
+/// Why the last wallpaper chosen could not be used (cleared by the next).
+pub fn problem(cx: &App) -> Option<String> {
+    cx.try_global::<Conversions>().and_then(|c| c.problem.clone())
+}
+
+/// The running conversion, for status lines (`None` when idle).
+pub fn running(cx: &App) -> Option<(PathBuf, Option<f32>)> {
+    cx.try_global::<Conversions>().and_then(|c| c.running().map(|(p, f)| (p.to_path_buf(), f)))
+}
+
+/// `{ path, progress }` of the running conversion, or `null`.
+pub fn status_json(cx: &App) -> Value {
+    running(cx).map_or(Value::Null, |(path, p)| json!({ "path": path, "progress": p.map(|f| (f * PERCENT).round()) }))
+}
+
+/// Says `path` can't be the wallpaper: a notification, and the picker's
+/// status line.
+fn refused(path: &Path, why: String, cx: &mut App) {
+    tracing::warn!("wallpaper {}: {why}", path.display());
+    cx.default_global::<Conversions>().problem = Some(why.clone());
+    notify(tf("Can't use {name} as the wallpaper", &[("name", &name(path))]), why, cx);
+}
+
+fn notify(summary: String, body: String, cx: &mut App) {
+    crate::plugins::notifications::send(cx, NotificationCommand::Post { app: t("Wallpaper").into(), icon: ICON.into(), summary, body });
+}
+
+/// Sets `path` as the wallpaper once it can show: at once when it can,
+/// after a background conversion when it needs one (the current wallpaper
+/// stays meanwhile). `reply` gets what happened, or why it can't.
+pub fn request(path: PathBuf, cx: &mut App, reply: impl FnOnce(Result<Value, String>, &mut App) + 'static) {
+    // Asked for again: report its next failure even if one was shown.
+    let state = cx.default_global::<Conversions>();
+    state.told.remove(&path);
+    state.problem = None;
+    let probe = path.clone();
+    let task = cx.background_executor().spawn(async move { verdict(&probe) });
+    cx.spawn(async move |cx| {
+        let verdict = task.await;
+        cx.update(|cx| match verdict {
+            Verdict::Ready => {
+                crate::wallpaper::apply(path.clone(), cx);
+                reply(Ok(json!({ "path": path })), cx);
+            }
+            Verdict::Convert => {
+                start(path.clone(), true, cx);
+                reply(Ok(json!({ "path": path, "converting": true })), cx);
+            }
+            Verdict::Refuse(why) => reply(Err(why), cx),
+        });
+    })
+    .detach();
+}
+
+/// [`request`] from a click (the picker, plugins): a refusal becomes a
+/// notification.
+pub fn choose(path: PathBuf, cx: &mut App) {
+    request(path.clone(), cx, move |result, cx| {
+        if let Err(why) = result {
+            refused(&path, why, cx);
+        }
+    });
+}
+
+/// The desktop could not show `path` (`error` says why). A video that
+/// needs converting is converted (it is already the wallpaper); anything
+/// else is reported once this session.
+pub fn unshowable(path: PathBuf, error: String, cx: &mut App) {
+    let state = cx.default_global::<Conversions>();
+    if state.job.as_ref().is_some_and(|j| j.source == path) || state.told.contains(&path) {
+        return;
+    }
+    let probe = path.clone();
+    let task = cx.background_executor().spawn(async move { verdict(&probe) });
+    cx.spawn(async move |cx| {
+        let verdict = task.await;
+        cx.update(|cx| {
+            let reason = match verdict {
+                Verdict::Convert => return start(path, false, cx),
+                Verdict::Ready => error,
+                Verdict::Refuse(why) => why,
+            };
+            if cx.default_global::<Conversions>().tell(&path) {
+                refused(&path, reason, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// `path` became the wallpaper: a conversion of anything else is
+/// cancelled, and an earlier refusal is no longer news.
+pub fn applied(path: &Path, cx: &mut App) {
+    let Some(state) = cx.try_global::<Conversions>() else { return };
+    if state.job.as_ref().is_none_or(|j| j.source == path) && state.problem.is_none() {
+        return;
+    }
+    let state = cx.global_mut::<Conversions>();
+    state.problem = None;
+    if let Some(job) = state.job.take_if(|j| j.source != path) {
+        job.cancel.store(true, Ordering::Release);
+    }
+}
+
+/// Starts converting `source` (replacing any other conversion).
+fn start(source: PathBuf, apply: bool, cx: &mut App) {
+    let current = crate::state::config(cx).read(cx).get().wallpaper.path.clone();
+    let state = cx.default_global::<Conversions>();
+    if let Some(job) = state.job.as_mut().filter(|j| j.source == source) {
+        // Chosen again: it becomes the wallpaper when ready.
+        if apply {
+            job.apply = true;
+            job.was = current;
+        }
+        return;
+    }
+    if let Some(old) = state.job.take() {
+        old.cancel.store(true, Ordering::Release);
+    }
+    state.generation += 1;
+    let generation = state.generation;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let w = &crate::state::config(cx).read(cx).get().wallpaper;
+    let was = current;
+    // Converted copies the desktop shows now are never pruned.
+    let keep: Vec<PathBuf> = w.path.iter().chain(w.variants.light.iter()).chain(w.variants.dark.iter()).chain(w.variants.monitors.values()).map(|p| mandara_config::paths::expand_tilde(&p.to_string_lossy())).collect();
+    cx.global_mut::<Conversions>().job = Some(Job { source: source.clone(), apply, was, generation, cancel: cancel.clone(), progress: None });
+    let (tx, rx) = async_channel::bounded::<Msg>(CHANNEL);
+    let worker = source.clone();
+    let spawned = std::thread::Builder::new().name("mandara-wp-convert".into()).spawn(move || {
+        // A cancelled conversion is still stopping: wait for it, so only
+        // one ffmpeg ever runs.
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let result = match mandara_media::convert::converted_path(&worker) {
+            Some(out) => {
+                // What was last sent (`None`: nothing yet).
+                let mut last: Option<Option<f32>> = None;
+                let r = video_convert::convert(&worker, &out, &cancel, &mut |p| {
+                    if worth_sending(last, p) {
+                        last = Some(p);
+                        let _ = tx.try_send(Msg::Progress(p));
+                    }
+                });
+                if r.is_ok() {
+                    prune(&out, &keep);
+                }
+                r
+            }
+            None => Err(ConvertError::Failed(tf("{path} can't be read", &[("path", &worker.display())]))),
+        };
+        let _ = tx.send_blocking(Msg::Done(result));
+    });
+    if let Err(e) = spawned {
+        cx.global_mut::<Conversions>().job = None;
+        refused(&source, e.to_string(), cx);
+        return;
+    }
+    notify(tf("Converting {name} for your wallpaper", &[("name", &name(&source))]), t("Mandara plays AV1 video, so it converts this clip once with ffmpeg. Your wallpaper stays until it's ready.").to_string(), cx);
+    cx.spawn(async move |cx| {
+        while let Ok(msg) = rx.recv().await {
+            let done = matches!(msg, Msg::Done(_));
+            let source = source.clone();
+            cx.update(|cx| on_msg(source, generation, msg, cx));
+            if done {
+                return;
+            }
+        }
+        // The worker ended without an answer (it panicked): the job is over.
+        cx.update(|cx| {
+            let state = cx.global_mut::<Conversions>();
+            if state.job.take_if(|j| j.generation == generation).is_some() {
+                tracing::error!("wallpaper conversion of {} stopped without a result", source.display());
+            }
+        });
+    })
+    .detach();
+}
+
+/// Whether progress `now` is worth a UI update after `last` was sent:
+/// the first report, a change between known and unknown, or another whole
+/// percent (what the picker shows).
+fn worth_sending(last: Option<Option<f32>>, now: Option<f32>) -> bool {
+    let percent = |f: f32| (f.clamp(0.0, 1.0) * PERCENT).round() as u32;
+    match (last, now) {
+        (None, _) => true,
+        (Some(Some(a)), Some(b)) => percent(a) != percent(b),
+        (Some(a), b) => a.is_some() != b.is_some(),
+    }
+}
+
+fn on_msg(source: PathBuf, generation: u64, msg: Msg, cx: &mut App) {
+    let state = cx.global_mut::<Conversions>();
+    let current = state.job.as_ref().is_some_and(|j| j.generation == generation);
+    match msg {
+        Msg::Progress(p) => {
+            if let Some(job) = state.job.as_mut().filter(|_| current) {
+                job.progress = p;
+            }
+        }
+        Msg::Done(result) => {
+            // Superseded: it was cancelled for another wallpaper.
+            let Some(job) = state.job.take_if(|j| j.generation == generation) else { return };
+            match result {
+                Ok(()) => {
+                    let now = crate::state::config(cx).read(cx).get().wallpaper.path.clone();
+                    let apply = job.apply && now == job.was;
+                    finished(&source, apply, cx);
+                    let body = if apply || now.as_deref() == Some(source.as_path()) { t("It plays as your wallpaper now.") } else { t("Choose it again to make it your wallpaper.") };
+                    notify(tf("{name} is ready", &[("name", &name(&source))]), body.to_string(), cx);
+                }
+                Err(ConvertError::Cancelled) => {}
+                Err(e) => {
+                    cx.global_mut::<Conversions>().tell(&source);
+                    refused(&source, e.to_string(), cx);
+                }
+            }
+        }
+    }
+}
+
+/// The converted copy of `source` is ready: forget what failed before it
+/// existed, then show it.
+fn finished(source: &Path, apply: bool, cx: &mut App) {
+    crate::wallpaper::forget_failures(source, cx);
+    crate::backdrop::retry(source, cx);
+    if apply {
+        crate::wallpaper::apply(source.to_path_buf(), cx);
+    }
+    // Colours taken from the clip (it couldn't be read before).
+    crate::state::sync_theme_from_config(cx);
+}
+
+/// Keeps the converted clips under [`CACHE_BYTES`], oldest first, never
+/// removing `made` or the copies of `keep` (the wallpapers in use).
+fn prune(made: &Path, keep: &[PathBuf]) {
+    let Some(dir) = made.parent() else { return };
+    let kept: Vec<PathBuf> = keep.iter().filter_map(|p| mandara_media::convert::converted_path(p)).chain([made.to_path_buf()]).collect();
+    prune_dir(dir, CACHE_BYTES, &kept);
+}
+
+/// Removes the oldest files of `dir` (except `kept` and partial files)
+/// until it holds at most `limit` bytes.
+pub fn prune_dir(dir: &Path, limit: u64, kept: &[PathBuf]) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok().filter(std::fs::Metadata::is_file)?;
+            Some((m.modified().ok()?, m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    files.sort();
+    for (_, len, path) in files {
+        if total <= limit {
+            break;
+        }
+        let partial = path.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".part"));
+        if partial || kept.contains(&path) {
+            continue;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= len;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_updates_are_coalesced() {
+        assert!(worth_sending(None, None), "the first report");
+        assert!(worth_sending(None, Some(0.0)));
+        assert!(!worth_sending(Some(Some(0.10)), Some(0.104)), "the same percent");
+        assert!(worth_sending(Some(Some(0.10)), Some(0.11)));
+        assert!(worth_sending(Some(Some(0.98)), Some(1.0)), "the end");
+        assert!(!worth_sending(Some(Some(1.0)), Some(1.0)));
+        assert!(!worth_sending(Some(None), None));
+        assert!(worth_sending(Some(None), Some(0.2)));
+    }
+
+    #[test]
+    fn pruning_keeps_the_new_and_the_shown_clips() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |n: &str, len: usize, age: u64| {
+            let p = dir.path().join(n);
+            std::fs::write(&p, vec![0u8; len]).unwrap();
+            let t = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+            p
+        };
+        let shown = file("shown.webm", 40, 300);
+        let old = file("old.webm", 40, 200);
+        let part = file(".x.webm.part", 40, 400);
+        let new = file("new.webm", 40, 0);
+        prune_dir(dir.path(), 100, &[shown.clone(), new.clone()]);
+        assert!(!old.exists(), "the oldest unused copy goes");
+        assert!(shown.exists() && new.exists() && part.exists());
+        // Under the limit nothing goes.
+        prune_dir(dir.path(), 1000, &[]);
+        assert!(shown.exists() && new.exists());
+    }
+}

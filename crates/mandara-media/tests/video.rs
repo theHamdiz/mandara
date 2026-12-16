@@ -98,6 +98,42 @@ fn player_loops_with_monotonic_timestamps() {
     assert!(last.unwrap() >= Duration::from_millis(700));
 }
 
+/// MP4s, and WebMs of another codec, play from their converted AV1 copy
+/// once it exists; until then they say they need converting (not that
+/// they are damaged), and a damaged file says so.
+#[test]
+fn videos_play_from_their_converted_copy() {
+    use mandara_media::convert::{converted_in, probe_in};
+    use mandara_media::{Probe, is_native_video, is_video};
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let mp4 = dir.path().join("beach.mp4");
+    std::fs::write(&mp4, b"\0\0\0\x18ftypmp42 not decoded here").unwrap();
+    assert!(is_video(&mp4) && !is_native_video(&mp4));
+    let e = Demuxer::open_in(&mp4, Some(&cache)).err().expect("not converted yet");
+    assert_eq!(e.kind(), std::io::ErrorKind::Unsupported, "{e}");
+    assert!(matches!(probe_in(&mp4, Some(&cache)), Probe::NeedsConversion(_)));
+    assert!(matches!(probe_in(&mp4, None), Probe::NeedsConversion(_)));
+    // The converted copy appears: the MP4's path opens it.
+    let copy = converted_in(&mp4, &cache).unwrap();
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::copy(clip(dir.path(), "made.webm", true, 3), &copy).unwrap();
+    let d = Demuxer::open_in(&mp4, Some(&cache)).unwrap();
+    assert_eq!((d.info().width, d.info().height), (160, 96));
+    assert!(matches!(probe_in(&mp4, Some(&cache)), Probe::Playable(_)));
+    // An edited source needs converting again.
+    std::fs::write(&mp4, b"\0\0\0\x18ftypmp42 edited, longer").unwrap();
+    assert!(matches!(probe_in(&mp4, Some(&cache)), Probe::NeedsConversion(_)));
+    // Damaged and missing files are not "needs converting".
+    let bad = dir.path().join("bad.webm");
+    std::fs::write(&bad, b"definitely not a video").unwrap();
+    assert!(matches!(probe_in(&bad, Some(&cache)), Probe::Unreadable(_)));
+    assert!(matches!(probe_in(&dir.path().join("gone.mp4"), Some(&cache)), Probe::Unreadable(_)));
+    // A native AV1 clip plays as it is.
+    let av1 = clip(dir.path(), "tide.ivf", false, 2);
+    assert!(matches!(probe_in(&av1, Some(&cache)), Probe::Playable(_)));
+}
+
 #[test]
 fn broken_files_report_errors() {
     let dir = tempfile::tempdir().unwrap();

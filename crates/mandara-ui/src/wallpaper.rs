@@ -54,8 +54,9 @@ const POSTER_QUALITY: u8 = 95;
 
 // ── Library ──────────────────────────────────────────────────────────────
 
-/// Whether `path` is a wallpaper the library lists: an image, or an AV1
-/// video clip (`.webm`, `.mkv`, `.ivf`).
+/// Whether `path` is a wallpaper the library lists: an image, or a video
+/// (AV1 `.webm`, `.mkv`, `.ivf` play directly; MP4, MOV and other codecs
+/// are converted first: [`crate::wallpaper_convert`]).
 pub fn is_wallpaper(path: &Path) -> bool {
     path.extension().and_then(|x| x.to_str()).is_some_and(|x| EXTENSIONS.contains(&x.to_ascii_lowercase().as_str())) || mandara_media::is_video(path)
 }
@@ -165,7 +166,16 @@ pub fn thumbnail_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
     if out.exists() {
         return Ok(out);
     }
-    let img = open_still(path)?;
+    let img = match open_still(path) {
+        Ok(img) => img,
+        // A video not converted yet: its first frame through ffmpeg, so
+        // the picker shows it (choosing it converts it).
+        Err(e) if mandara_media::is_video(path) => {
+            let png = mandara_services::video_convert::frame(path).map_err(|_| e)?;
+            std::sync::Arc::new(image::load_from_memory(&png).map_err(|e| format!("{}: {e}", path.display()))?)
+        }
+        Err(e) => return Err(e),
+    };
     save_jpeg(&cover(&img, THUMB_W, THUMB_H), &out, THUMB_QUALITY)?;
     Ok(out)
 }
@@ -231,6 +241,9 @@ pub enum Frost {
     Unavailable,
 }
 
+/// Frosted copies that could not be made (not retried until forgotten).
+static FROST_FAILED: std::sync::Mutex<Option<HashSet<PathBuf>>> = std::sync::Mutex::new(None);
+
 /// A small, heavily blurred copy of `path` for frosted glass (the main
 /// menu): its cached file when it exists, else made once in the background
 /// (callers redraw shortly and ask again).
@@ -238,7 +251,6 @@ pub fn frosted(path: &Path) -> Frost {
     use std::collections::HashSet;
     use std::sync::Mutex;
     static MAKING: Mutex<Option<PathBuf>> = Mutex::new(None);
-    static FAILED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut h);
     std::fs::metadata(path).and_then(|m| m.modified()).ok().hash(&mut h);
@@ -246,7 +258,7 @@ pub fn frosted(path: &Path) -> Frost {
     if out.is_file() {
         return Frost::Ready(out);
     }
-    if FAILED.lock().ok().is_some_and(|f| f.as_ref().is_some_and(|f| f.contains(&out))) {
+    if FROST_FAILED.lock().ok().is_some_and(|f| f.as_ref().is_some_and(|f| f.contains(&out))) {
         return Frost::Unavailable;
     }
     let Ok(mut making) = MAKING.lock() else { return Frost::Unavailable };
@@ -263,7 +275,7 @@ pub fn frosted(path: &Path) -> Frost {
         })();
         if let Err(e) = made {
             tracing::debug!("frosted wallpaper: {e}");
-            if let Ok(mut f) = FAILED.lock() {
+            if let Ok(mut f) = FROST_FAILED.lock() {
                 f.get_or_insert_with(HashSet::new).insert(out.clone());
             }
         }
@@ -348,12 +360,31 @@ pub fn still_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
     Ok(out)
 }
 
+/// Videos whose poster [`still_ready`] already tried to make.
+static TRIED: std::sync::Mutex<Option<HashSet<PathBuf>>> = std::sync::Mutex::new(None);
+
+/// A video's converted copy now exists ([`crate::wallpaper_convert`]):
+/// forget the poster and thumbnails that failed before it did, so they are
+/// made from the copy.
+pub(crate) fn forget_failures(path: &Path, cx: &mut App) {
+    if let Some(tried) = TRIED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+        tried.remove(path);
+    }
+    // Keyed by output file: all are forgotten (each is one retry at most).
+    *FROST_FAILED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    if let Some(thumbs) = cx.try_global::<GlobalThumbnails>().map(|g| g.0.clone()) {
+        thumbs.update(cx, |t, cx| {
+            t.forget(path);
+            cx.notify();
+        });
+    }
+}
+
 /// [`still`] for the UI thread, which must never decode video: the image
 /// itself, or a video's poster when it is already cached. A missing poster is
 /// generated once on a background thread (shown from the next render on); a
 /// video that cannot be decoded is remembered and not tried again.
 pub fn still_ready(path: &Path) -> Option<PathBuf> {
-    static TRIED: std::sync::Mutex<Option<HashSet<PathBuf>>> = std::sync::Mutex::new(None);
     if !mandara_media::is_video(path) {
         return Some(path.to_path_buf());
     }
@@ -627,6 +658,13 @@ impl Thumbnails {
         self.failed.contains(job)
     }
 
+    /// Forgets every result for `path` (it changed: a video was converted),
+    /// so the next request makes it again.
+    pub fn forget(&mut self, path: &Path) {
+        self.ready.retain(|job, _| job.0 != path);
+        self.failed.retain(|job| job.0 != path);
+    }
+
     /// Queues plain thumbnails (most important last).
     pub fn request(&mut self, paths: impl IntoIterator<Item = PathBuf>, cx: &mut Context<Self>) {
         self.request_jobs(paths.into_iter().map(|p| (p, 0, 0)), cx);
@@ -725,6 +763,8 @@ pub fn thumbnails(cx: &mut App) -> Entity<Thumbnails> {
 /// Sets the wallpaper (the theme follows it when "match colors" is on —
 /// see [`reconcile_theme`]).
 pub fn apply(path: PathBuf, cx: &mut App) {
+    // A video still converting for another choice is no longer wanted.
+    crate::wallpaper_convert::applied(&path, cx);
     crate::plugins::external::live::stop_all(cx);
     update_config(cx, |c| c.wallpaper.path = Some(path));
 }
@@ -1660,6 +1700,8 @@ impl PickerView {
         let thumbs = thumbnails(cx);
         cx.observe(&thumbs, |_, _, cx| cx.notify()).detach();
         cx.observe(&config(cx), |_, _, cx| cx.notify()).detach();
+        // A video converting for the wallpaper shows its progress here.
+        cx.observe_global::<crate::wallpaper_convert::Conversions>(|_, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         first_frame::guard("wallpaper picker", window, cx, |this| this.first.drawn(), |this, cx| this.close(cx));
@@ -1928,7 +1970,8 @@ impl PickerView {
             cx.notify();
             return;
         }
-        apply(self.all[i].clone(), cx);
+        // Videos are checked (and converted when they need it) first.
+        crate::wallpaper_convert::choose(self.all[i].clone(), cx);
     }
 
     /// Typing in Wallhaven mode searches after a pause.
@@ -2307,6 +2350,20 @@ impl Render for PickerView {
             (Some(e), None) if generator => e.clone(),
             _ => name,
         };
+        // A video converting for the wallpaper (local folder).
+        let converting = crate::wallpaper_convert::running(cx).filter(|_| !online);
+        let problem = crate::wallpaper_convert::problem(cx).filter(|_| !online && converting.is_none());
+        let show_name = cfg.wallpaper.picker_names || converting.is_some() || problem.is_some();
+        let name = match converting {
+            Some((path, progress)) => {
+                let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                match progress {
+                    Some(p) => tf("Converting {name}… {percent}%", &[("name", &file), ("percent", &((p * PERCENT).round() as u32))]),
+                    None => tf("Converting {name}…", &[("name", &file)]),
+                }
+            }
+            None => problem.unwrap_or(name),
+        };
         let match_colors = cfg.wallpaper.match_colors;
         let glass = frame_color(&palette).with_alpha(0.92);
         let pill_btn = |id: &'static str, icon_name: &'static str, label: Option<gpui::SharedString>, on: bool| {
@@ -2363,7 +2420,7 @@ impl Render for PickerView {
                     .truncate()
                     .text_size(px(text::BODY_S))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(if online { name } else if self.all.is_empty() { tf("No images in {directory}", &[("directory", &cfg.wallpaper.directory)]) } else if cfg.wallpaper.picker_names { name } else { String::new() }),
+                    .child(if online { name } else if self.all.is_empty() { tf("No images in {directory}", &[("directory", &cfg.wallpaper.directory)]) } else if show_name { name } else { String::new() }),
             )
             .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).font_features(crate::fonts::tabular_nums()).child(format!("{} / {}", (self.selected + 1).min(self.shown.len()), self.shown.len())))
             .child(div().w(px(1.0)).h(px(18.0)).mx(px(6.0)).bg(palette.on_surface.with_alpha(0.12).hsla()))

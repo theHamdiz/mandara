@@ -111,6 +111,8 @@ mandara msg wallpaper slideshow transition grow 1500   # desktop|fade|wipe|grow|
 mandara msg wallpaper slideshow option per-display on   # on-start|pause-fullscreen|pause-battery|pause-locked|subfolders|per-display on|off|toggle
 mandara msg wallpaper output DP-1 ~/Pictures/side.jpg   # per-display wallpaper (clear to remove)
 mandara msg wallpaper set ~/Pictures/Wallpapers/tide.webm  # AV1 video wallpapers (.webm, .mkv, .ivf) loop on the desktop
+mandara msg wallpaper set ~/Videos/beach.mp4                # other videos are converted to AV1 once with ffmpeg ("converting": true); an error says why one can't play
+mandara msg wallpaper current                               # path, video, drawing, match_colors, converting ({path, progress} or null)
 mandara msg wallpaper render-preview /tmp/desktop.png 3840x2160@1.5   # the desktop canvas offscreen (same painters as the live one)
 mandara msg depth status                   # depth effect: mode (hand-tuned | model), current mask, model install, last model run
 mandara msg depth download                 # the depth model (27 MB, checksum-verified) for the model mode

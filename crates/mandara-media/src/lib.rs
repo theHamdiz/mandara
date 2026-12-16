@@ -9,6 +9,7 @@
 //! stills for thumbnails, crossfades and colour extraction.
 
 pub mod av1;
+pub mod convert;
 pub mod ivf;
 pub mod player;
 pub mod webm;
@@ -20,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub use av1::{DecoderSettings, Picture};
+pub use convert::{CONVERTIBLE_EXTENSIONS, Probe, converted, is_convertible, probe};
 pub use player::{FrameStream, Player, PlayerEvent, PlayerOptions, PlayerStats, StreamEvent, StreamFrame, StreamOptions, VideoFrame};
 pub use yuv::{Crop, PixelOrder, Sampling, Target};
 
@@ -43,7 +45,9 @@ pub struct ClipInfo {
     pub codec_config: Vec<u8>,
 }
 
-/// File extensions the player understands.
+/// File extensions the player reads itself (AV1 inside). Other videos
+/// ([`CONVERTIBLE_EXTENSIONS`], or another codec in these) play from a
+/// converted copy ([`convert`]).
 pub const VIDEO_EXTENSIONS: [&str; 3] = ["webm", "mkv", "ivf"];
 
 /// Decoder threads for one-off stills (thumbnails, colour extraction):
@@ -53,8 +57,15 @@ const STILL_THREADS: usize = 2;
 /// to this fraction of its duration.
 pub const REPRESENTATIVE_AT: f64 = 0.5;
 
-/// Whether `path` names a video clip (by extension, case-insensitive).
+/// Whether `path` names a video clip (by extension, case-insensitive):
+/// one the player reads itself, or an MP4 / MOV that plays once converted.
 pub fn is_video(path: &Path) -> bool {
+    is_native_video(path) || convert::is_convertible(path)
+}
+
+/// Whether `path` is a WebM, MKV or IVF clip (by extension), the
+/// containers the player reads without converting anything.
+pub fn is_native_video(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| VIDEO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(e)))
 }
 
@@ -64,8 +75,35 @@ pub enum Demuxer {
 }
 
 impl Demuxer {
-    /// Opens a clip by sniffing its magic bytes.
+    /// Opens a clip, or the converted copy of one the decoder can't read
+    /// ([`convert`]). A video that still needs converting fails with
+    /// [`io::ErrorKind::Unsupported`].
     pub fn open(path: &Path) -> io::Result<Demuxer> {
+        Self::open_in(path, convert::cache_root().as_deref())
+    }
+
+    /// [`Demuxer::open`] with converted copies looked up under `cache`
+    /// (Mandara's cache folder; `None`: there are none).
+    pub fn open_in(path: &Path, cache: Option<&Path>) -> io::Result<Demuxer> {
+        let copy = || cache.and_then(|root| convert::converted_in(path, root)).filter(|p| p.is_file());
+        if convert::is_convertible(path) {
+            return match copy() {
+                Some(copy) => Self::open_native(&copy),
+                None if path.is_file() => Err(convert::needs_conversion("an MP4 or QuickTime video")),
+                None => Err(io::Error::new(io::ErrorKind::NotFound, "no such file")),
+            };
+        }
+        match Self::open_native(path) {
+            Err(e) if e.kind() == io::ErrorKind::Unsupported => match copy() {
+                Some(copy) => Self::open_native(&copy),
+                None => Err(e),
+            },
+            other => other,
+        }
+    }
+
+    /// Opens a WebM / MKV or IVF clip by sniffing its magic bytes.
+    pub fn open_native(path: &Path) -> io::Result<Demuxer> {
         use std::io::Read as _;
         let mut magic = [0u8; 4];
         File::open(path)?.read_exact(&mut magic)?;
@@ -98,7 +136,8 @@ impl Demuxer {
     }
 }
 
-/// Video clips in `dirs` (sorted by name, missing folders ignored).
+/// WebM, MKV and IVF clips in `dirs` (sorted by name, missing folders
+/// ignored): the login screen's backgrounds, which are never converted.
 pub fn list_clips(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for dir in dirs {
@@ -106,7 +145,7 @@ pub fn list_clips(dirs: &[PathBuf]) -> Vec<PathBuf> {
         let mut found: Vec<PathBuf> = entries
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.is_file() && is_video(p))
+            .filter(|p| p.is_file() && is_native_video(p))
             .collect();
         found.sort();
         out.extend(found);
@@ -248,9 +287,15 @@ mod tests {
         for p in ["a.webm", "B.MKV", "/x/c.Ivf"] {
             assert!(is_video(Path::new(p)), "{p}");
         }
-        for p in ["a.jpg", "webm", "a.mp4", "a.webm.png"] {
+        for p in ["a.jpg", "webm", "a.webm.png"] {
             assert!(!is_video(Path::new(p)), "{p}");
         }
+        // MP4 and QuickTime are videos too (converted before they play),
+        // but not clips the player reads itself.
+        for p in ["a.mp4", "b.MOV", "c.m4v"] {
+            assert!(is_video(Path::new(p)) && !is_native_video(Path::new(p)), "{p}");
+        }
+        assert!(is_native_video(Path::new("a.webm")));
     }
 
     #[test]

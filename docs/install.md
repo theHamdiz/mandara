@@ -1164,7 +1164,17 @@ full package atoms on Gentoo and Alpine's separate `fstrim` package. FreeBSD
 receives restic; native filesystem maintenance and Flatpak controls require
 Linux. None of these plugins is enabled by installation.
 
+### Optional video conversion
+
+Video wallpapers play AV1 directly. To use an MP4, MOV, or a VP9 / H.264
+WebM, Mandara converts it once with `ffmpeg` (with an AV1 encoder: SVT-AV1,
+libaom or rav1e). The Rust installer includes `ffmpeg` in its optional
+package group (`ffmpeg-free` on Fedora, `media-video/ffmpeg` on Gentoo).
+Without it, Mandara says so when you choose such a clip, and AV1 clips still
+play. See [Video wallpapers](configuration.md#video-wallpapers).
+
 On NixOS, add `pkgs.restic`, `pkgs.btrfs-progs` and `pkgs.util-linux` to your
-system packages and enable Flatpak separately if you use it. Mandara's source
+system packages and enable Flatpak separately if you use it. Add `pkgs.ffmpeg`
+for video wallpaper conversion. Mandara's source
 package includes zstd's development output so `zstd-sys` can find `libzstd`
 through pkg-config; a custom dependency override is not needed.
