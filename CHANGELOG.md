@@ -121,8 +121,11 @@ can switch off in Studio → Plugins without losing a setting.
   Typography plugin, on by default. Switching it off never changes a
   font: the shell keeps your choices and the page shows them under the
   plugin's offer, while automatic System font sync to your other apps
-  stops (`mandara msg fonts sync` still syncs them when you ask). Mandara
-  now has 96 built-in plugins. (#332)
+  stops, even a sync already on its way, so it never puts back fonts
+  you changed since (`mandara msg fonts sync` still syncs them when you
+  ask). If Fontconfig needs your permission, the page still offers to
+  grant it while the plugin is off. Mandara now has 96 built-in
+  plugins. (#332)
 
 ### Improved
 

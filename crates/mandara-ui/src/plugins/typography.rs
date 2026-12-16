@@ -7,10 +7,12 @@
 //! Fonts are essential, so switching the plugin off never changes how
 //! anything looks: the shell keeps drawing with the families, size and
 //! weight already chosen, and Studio still shows them. What stops is the
-//! extra work: System font sync pushes nothing more by itself (what it
-//! already wrote stays, so other apps don't change either; `fonts sync`
-//! still runs when asked), the fontconfig check is not run, and the
-//! settings wait behind the plugin's offer on the page.
+//! extra work: System font sync pushes nothing more by itself, and an
+//! automatic sync already queued or running stops before its next target
+//! group (what it already wrote stays, so other apps don't change either;
+//! `fonts sync` still runs when asked, see `crate::font_sync`). The
+//! settings wait behind the plugin's offer on the page, which still keeps
+//! the Fontconfig permission handoff `fonts sync` points to.
 //! Nothing saved is deleted.
 
 use gpui::App;
