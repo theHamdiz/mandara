@@ -7,6 +7,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
+/// Starts every error [`write`] returns: the picture was made but could not
+/// be saved (a full disk, a read-only cache), which may pass.
+const WRITE_FAILED: &str = "cache write failed";
+
+fn failed(err: impl std::fmt::Display) -> String {
+    format!("{WRITE_FAILED}: {err}")
+}
+
+/// Whether `err` is one [`write`] returned (as opposed to a picture that
+/// can't be read or made).
+pub(super) fn is_write_failure(err: &str) -> bool {
+    err.starts_with(WRITE_FAILED)
+}
+
 struct Pending(PathBuf);
 
 impl Drop for Pending {
@@ -19,21 +33,22 @@ impl Drop for Pending {
 /// the same wallpaper at once. Readers see either complete version.
 pub(super) fn write(out: &Path, encode: impl FnOnce(&mut BufWriter<File>) -> Result<(), String>) -> Result<(), String> {
     let dir = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let name = out.file_name().ok_or("cache path has no file name")?.to_string_lossy();
+    std::fs::create_dir_all(dir).map_err(failed)?;
+    let name = out.file_name().ok_or_else(|| failed("cache path has no file name"))?.to_string_lossy();
     let (pending, file) = loop {
         let id = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
         let path = dir.join(format!(".{name}.{}.{id}.tmp", std::process::id()));
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(file) => break (Pending(path), file),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(err.to_string()),
+            Err(err) => return Err(failed(err)),
         }
     };
     let mut writer = BufWriter::new(file);
-    encode(&mut writer)?;
-    writer.flush().map_err(|e| e.to_string())?;
-    std::fs::rename(&pending.0, out).map_err(|e| e.to_string())
+    // The encoders write as they go: a full disk fails them too.
+    encode(&mut writer).map_err(failed)?;
+    writer.flush().map_err(failed)?;
+    std::fs::rename(&pending.0, out).map_err(failed)
 }
 
 #[cfg(test)]

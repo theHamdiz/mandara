@@ -3721,6 +3721,45 @@ mod tests {
         Ok(())
     }
 
+    /// Mandara patch 22 (with `gpui` patch 16): a glyph turned out of its
+    /// line's upright layer is drawn turned, where the mask lets it show
+    /// although its upright box is mostly outside the mask, and a quad
+    /// painted after the line over the turned glyph's end is drawn over it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn turned_glyphs_are_drawn_and_ordered_where_they_turn() -> anyhow::Result<()> {
+        use gpui::{AtlasKey, FontId, GlyphId, PlatformAtlas, Radians, RenderGlyphParams, ScaledPixels, TransformationMatrix, px};
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        // A solid 40 × 8 glyph (coverage only).
+        let params = RenderGlyphParams { font_id: FontId(7), glyph_id: GlyphId(3), font_size: px(16.0), subpixel_variant: Default::default(), scale_factor: 1.0, is_emoji: false, subpixel_rendering: false, dilation: 0 };
+        let coverage = [255u8].repeat(40 * 8);
+        let tile = renderer.core.atlas.get_or_insert_with(AtlasKey::Glyph(params), &mut || Ok(Some((device_size(40, 8), std::borrow::Cow::Borrowed(&coverage)))))?.unwrap();
+        let bounds = |x: f32, y: f32, w: f32, h: f32| solid_quad(x, y, w, h, gpui::black()).bounds;
+        // The text's mask: y 10–32; the upright line (y 28–36) is mostly
+        // outside it, the glyph turned a quarter around (32, 32) runs from
+        // y 12 to 52.
+        let mask = bounds(0.0, 10.0, 64.0, 22.0);
+        let centre = Point { x: ScaledPixels(32.0), y: ScaledPixels(32.0) };
+        let turn = TransformationMatrix::unit().translate(centre).rotate(Radians(std::f32::consts::FRAC_PI_2)).translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0.0, 0.0, 64.0, 64.0, gpui::black()));
+        scene.push_layer(bounds(12.0, 28.0, 40.0, 4.0));
+        scene.insert_primitive(MonochromeSprite { order: 0, pad: 0, tile, bounds: bounds(12.0, 28.0, 40.0, 8.0), content_mask: ContentMask::rect(mask), color: gpui::red(), transformation: turn });
+        scene.pop_layer();
+        scene.insert_primitive(solid_quad(30.0, 14.0, 4.0, 4.0, gpui::blue()));
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        assert_pixel(&image, 32, 16, BLUE);
+        for (x, y) in [(32, 22), (32, 30)] {
+            assert_pixel(&image, x, y, RED);
+        }
+        // Not where it stood upright, and not past the mask.
+        for (x, y) in [(16, 30), (48, 30), (32, 44), (32, 6)] {
+            assert_pixel(&image, x, y, BLACK);
+        }
+        Ok(())
+    }
+
     /// Mandara patch 22: an image cut along two lines (a wedge) keeps only
     /// the pixels between them, and a turned image is drawn turned, its
     /// rounded corners measured in its own frame.

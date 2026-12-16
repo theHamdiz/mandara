@@ -115,7 +115,13 @@ and MangoWM's overview settings in Studio now change the overview you open.
   focused one and its controls stay on screen. In every picker layout a
   right-click on a wallpaper no longer closes the picker, letting go of the
   mouse over the controls never applies the wallpaper behind them, and a
-  card keeps its placeholder until its picture has loaded. (#325)
+  card keeps its placeholder until its picture has loaded. A picture that
+  could not be saved, for example because the disk was full, is tried again
+  a few times, then again a minute later or when you reopen the picker,
+  instead of staying blank until Mandara restarts. (#325)
+- **Turned text draws in full and in the right order.** Text turned into
+  view from just outside its box is no longer cut away, and it sits in
+  the right place between what is drawn before and after it. (#325)
 
 ### Under the hood
 

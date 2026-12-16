@@ -482,7 +482,12 @@ two lines through one point keeps exactly the wedge between them, a bar
 turned a quarter around its centre stands upright with its rounded corners
 following the turn, and a square turned 45° fades across its edges (a pixel
 whose centre is a quarter pixel outside is partly drawn on each of the four
-sides, the one just inside nearly solid, the next one out clear). `webgl_record_sizes_match_shader_word_strides` checks the
+sides, the one just inside nearly solid, the next one out clear). New test `turned_glyphs_are_drawn_and_ordered_where_they_turn`
+(headless, with `gpui` patch 16's layer coverage): a glyph turned a quarter
+out of its line's layer shows where the mask lets it (although its upright
+box is mostly outside the mask), not where it stood upright, and a quad
+painted after the line over its turned end is drawn over it.
+`webgl_record_sizes_match_shader_word_strides` checks the
 new 42-word record, and both shader variants still validate with naga.
 
 ## Tests

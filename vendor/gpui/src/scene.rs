@@ -41,7 +41,8 @@ impl From<bool> for PaddedBool32 {
 pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
     primitive_bounds: BoundsTree<ScaledPixels>,
-    layer_stack: Vec<DrawOrder>,
+    /// Each active layer's order and (upright) bounds.
+    layer_stack: Vec<(DrawOrder, Bounds<ScaledPixels>)>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
     pub paths: Vec<Path<ScaledPixels>>,
@@ -93,7 +94,7 @@ impl Scene {
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
         let order = self.primitive_bounds.insert(bounds);
-        self.layer_stack.push(order);
+        self.layer_stack.push((order, bounds));
         self.paint_operations
             .push(PaintOperation::StartLayer(bounds));
     }
@@ -107,11 +108,11 @@ impl Scene {
         let mut primitive = primitive.into();
         // Mandara patch 16: a turned image, glyph or icon is culled and
         // ordered by where it is drawn, not by its upright bounds.
-        let bounds = match &primitive {
-            Primitive::PolychromeSprite(sprite) => sprite.drawn_bounds(),
-            Primitive::MonochromeSprite(sprite) => turned_hull(sprite.bounds, &sprite.transformation, 0.0),
-            Primitive::SubpixelSprite(sprite) => turned_hull(sprite.bounds, &sprite.transformation, 0.0),
-            other => *other.bounds(),
+        let (bounds, turned) = match &primitive {
+            Primitive::PolychromeSprite(sprite) => (sprite.drawn_bounds(), sprite.transformation != TransformationMatrix::unit()),
+            Primitive::MonochromeSprite(sprite) => (turned_hull(sprite.bounds, &sprite.transformation, 0.0), sprite.transformation != TransformationMatrix::unit()),
+            Primitive::SubpixelSprite(sprite) => (turned_hull(sprite.bounds, &sprite.transformation, 0.0), sprite.transformation != TransformationMatrix::unit()),
+            other => (*other.bounds(), false),
         };
         let clipped_bounds = bounds.intersect(&primitive.content_mask().bounds);
 
@@ -119,11 +120,24 @@ impl Scene {
             return;
         }
 
-        let order = self
-            .layer_stack
-            .last()
-            .copied()
-            .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds));
+        let order = match self.layer_stack.last() {
+            Some(&(order, layer)) if turned && !covers(&layer, &clipped_bounds) => {
+                // Mandara patch 16: a layer is ordered by its upright bounds;
+                // a turned sprite in it can reach past them. It goes over
+                // whatever was painted before under its footprint (the
+                // layer's order, unless something there is ordered higher),
+                // and its footprint joins the order tree at that order, so a
+                // later primitive over either is ordered over it. Upright
+                // primitives (decorations, upright text) keep the layer's
+                // order and coverage, as upstream.
+                let under = self.primitive_bounds.max_order_under(&clipped_bounds);
+                let order = if under > order { under + 1 } else { order };
+                self.primitive_bounds.insert_with_order(clipped_bounds, order);
+                order
+            }
+            Some(&(order, _)) => order,
+            None => self.primitive_bounds.insert(clipped_bounds),
+        };
         match &mut primitive {
             Primitive::Shadow(shadow) => {
                 shadow.order = order;
@@ -831,11 +845,16 @@ impl PolychromeSprite {
     }
 }
 
+/// Whether `outer` contains all of `inner`.
+fn covers(outer: &Bounds<ScaledPixels>, inner: &Bounds<ScaledPixels>) -> bool {
+    inner.left() >= outer.left() && inner.top() >= outer.top() && inner.right() <= outer.right() && inner.bottom() <= outer.bottom()
+}
+
 /// Mandara patch 16: the device-pixel box a sprite with `bounds` covers once
 /// `transformation` places it: `bounds` exactly under the unit matrix, else
 /// the axis-aligned hull of the transformed corners widened by `pad` (the
 /// margin the renderer draws past a turned sprite's edges, if any).
-fn turned_hull(bounds: Bounds<ScaledPixels>, transformation: &TransformationMatrix, pad: f32) -> Bounds<ScaledPixels> {
+pub(crate) fn turned_hull(bounds: Bounds<ScaledPixels>, transformation: &TransformationMatrix, pad: f32) -> Bounds<ScaledPixels> {
     if *transformation == TransformationMatrix::unit() {
         return bounds;
     }
@@ -1342,6 +1361,69 @@ mod tests {
         scene.finish();
         assert_eq!(scene.quads[0].order, scene.monochrome_sprites[0].order, "unchanged for upright icons");
         assert_eq!(turned_hull(bar, &TransformationMatrix::unit(), 0.0), bar, "upright sprites keep their bounds exactly");
+    }
+
+    /// A layer (a line of text) is ordered by its upright bounds. A glyph
+    /// turned past them still orders later primitives over its footprint;
+    /// upright glyphs leave the layer's coverage as it was.
+    #[test]
+    fn a_layer_covers_its_turned_sprites() {
+        let rect = |x: f32, y: f32, w: f32, h: f32| Bounds { origin: Point { x: ScaledPixels(x), y: ScaledPixels(y) }, size: Size { width: ScaledPixels(w), height: ScaledPixels(h) } };
+        let tile = transition_sprite().from;
+        let screen = rect(0.0, 0.0, 64.0, 64.0);
+        let turn = TransformationMatrix::unit()
+            .translate(Point { x: ScaledPixels(32.0), y: ScaledPixels(32.0) })
+            .rotate(Radians(std::f32::consts::FRAC_PI_2))
+            .translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
+        let mono = |transformation| MonochromeSprite { order: 0, pad: 0, tile, bounds: rect(12.0, 28.0, 40.0, 8.0), content_mask: ContentMask::rect(screen), color: Hsla::default(), transformation };
+        let quad = |bounds| Quad {
+            order: 0,
+            border_style: BorderStyle::default(),
+            bounds,
+            content_mask: ContentMask::rect(screen),
+            background: crate::red().into(),
+            border_color: Hsla::default(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+        };
+        let paint = |transformation| {
+            let mut scene = Scene::default();
+            // A backdrop under everything: the layer is ordered over it.
+            scene.insert_primitive(quad(screen));
+            scene.push_layer(rect(12.0, 28.0, 40.0, 8.0));
+            scene.insert_primitive(mono(transformation));
+            scene.pop_layer();
+            // Painted later over the turned glyph's top end (y 14–18), which
+            // the upright layer does not reach.
+            scene.insert_primitive(quad(rect(30.0, 14.0, 4.0, 4.0)));
+            scene.finish();
+            scene
+        };
+        let scene = paint(turn);
+        let glyph = scene.monochrome_sprites[0].order;
+        assert!(scene.quads[1].order > glyph, "the later quad goes over the turned glyph: {} vs {glyph}", scene.quads[1].order);
+        let scene = paint(TransformationMatrix::unit());
+        let glyph = scene.monochrome_sprites[0].order;
+        assert!(scene.quads[1].order <= glyph, "upright, the layer's coverage is unchanged: nothing pushes the quad up");
+
+        // Painted before the line, over the turned glyph's bottom end
+        // (y 46–50) only, and ordered over the backdrop and the line's
+        // upright box: the turned glyph still goes over it, and the line's
+        // upright glyphs keep the layer's order.
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(screen));
+        scene.insert_primitive(quad(rect(30.0, 46.0, 4.0, 4.0)));
+        scene.insert_primitive(quad(rect(30.0, 46.0, 4.0, 4.0)));
+        scene.push_layer(rect(12.0, 28.0, 40.0, 8.0));
+        let layer = *scene.layer_stack.last().map(|(order, _)| order).unwrap();
+        scene.insert_primitive(mono(TransformationMatrix::unit()));
+        scene.insert_primitive(mono(turn));
+        scene.pop_layer();
+        scene.finish();
+        let card = scene.quads.iter().map(|q| q.order).max().unwrap();
+        assert!(card > layer, "the card is ordered over the line's upright box");
+        let orders: Vec<_> = scene.monochrome_sprites.iter().map(|s| s.order).collect();
+        assert!(orders.contains(&layer) && orders.iter().any(|&o| o > card), "upright at the layer, turned over the card: {orders:?} (layer {layer}, card {card})");
     }
 
     fn transition_sprite() -> TransitionSprite {

@@ -4499,6 +4499,22 @@ impl Window {
         }
     }
 
+    /// Mandara patch 16: where a glyph, icon or image painted in `bounds`
+    /// (window coordinates) lands under the current [`SpriteGeometry`]'s
+    /// turn: the axis-aligned hull of its turned corners, or `bounds`
+    /// itself when nothing turns (no work then). Culling a sprite against
+    /// the content mask before it is painted must test this, not `bounds`:
+    /// text turned into the mask from outside it is drawn.
+    pub fn sprite_footprint(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        match self.sprite_geometry {
+            Some(geometry) if geometry.rotation.0 != 0.0 => {
+                let hull = crate::scene::turned_hull(bounds.scale(1.0), &geometry.transformation(1.0), 0.0);
+                Bounds { origin: point(px(hull.origin.x.0), px(hull.origin.y.0)), size: size(px(hull.size.width.0), px(hull.size.height.0)) }
+            }
+            _ => bounds,
+        }
+    }
+
     /// Mandara patch 16: the current [`SpriteGeometry`]'s cuts in device pixels.
     fn sprite_clip_planes(&self) -> [ClipPlane; 2] {
         let Some(geometry) = self.sprite_geometry else {

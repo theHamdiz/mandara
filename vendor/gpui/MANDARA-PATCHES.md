@@ -219,6 +219,31 @@ size and angle, re-made every frame the fan turns. The GPU does it instead
   exactly their bounds, so upright text and icons are unchanged. Before, a
   turned label or icon was culled when only its upright box left the mask.
 
+* A layer (`Window::paint_layer`, which every line of text paints in) is
+  ordered by its upright bounds, and everything in it shares that order.
+  A sprite turned past those bounds (a turned label's glyphs) left the
+  part outside them uncovered: a primitive painted later over only that
+  part was ordered under the line, and one painted before it over only
+  that part (ordered above the line's upright box) was drawn over the
+  glyph. `Scene` now keeps each active layer's bounds with its order. A
+  turned sprite whose footprint reaches past its layer's bounds takes the
+  layer's order, or one above whatever is ordered higher under its
+  footprint (`BoundsTree::max_order_under`), and adds that footprint to the
+  order tree at its order (`BoundsTree::insert_with_order`), so later
+  primitives over either the line or the turned glyph are ordered over
+  them. Upright primitives in a layer (decorations, upright text) never
+  add anything: they keep the layer's order and coverage, as upstream.
+* Text culls each glyph against the content mask before painting it
+  (`text_system/line.rs`, the guard shared by glyphs and emoji). It tested
+  the glyph's upright box, so text turned into the mask from outside it was
+  skipped. It now tests `Window::sprite_footprint(bounds)`: the hull of the
+  box's corners under the current sprite geometry's turn, or the box itself
+  (no work) when nothing turns. The other paint paths need no change:
+  quads, shadows, borders, paths, underlines and strikethroughs are never
+  turned, so their upright culls are where they are drawn, and images, SVG
+  icons and emoji are culled only in `Scene::insert_primitive`, by their
+  turned footprint.
+
 Tests: `scene::tests::clip_planes_and_sprite_turns` (a cut's side and
 distance, the default keeping everything, a quarter turn at 2× landing on
 the right device pixel) and
@@ -229,7 +254,19 @@ mask upright but turned into it is kept) and
 `scene::tests::turned_glyphs_and_icons_are_culled_and_ordered_by_their_turned_footprint`
 (the same for monochrome and subpixel sprites: a bar outside the mask
 upright but turned into it is kept, a later quad over its turned end is
-ordered over it, upright ones keep their bounds and order); the drawing itself is tested
+ordered over it, upright ones keep their bounds and order) and
+`scene::tests::a_layer_covers_its_turned_sprites` (a quad painted after a
+line over only its turned glyph's footprint is ordered over it, a card
+painted before it there is ordered under it, and upright the layer's order
+and coverage are unchanged),
+`text_system::line::tests::turned_glyphs_are_culled_where_they_are_drawn`
+(at five scales: a glyph box above the mask is skipped upright and kept
+turned into it, and an unturned scope returns its bounds exactly) and
+`text_system::line::tests::painted_text_turned_into_the_mask_is_drawn`
+(`paint_line` itself, through a test text system whose glyphs rasterize to
+boxes: a line above its mask makes no sprites upright or under a zero turn,
+and both glyphs turned half around into it; it fails with the upright
+guard); the drawing itself is tested
 headless in `gpui_wgpu` (patch 22). The scene test module's `TransitionSprite` fixture
 now fills `ContentMask::corner_radii` too, so the module compiles again.
 
@@ -264,7 +301,7 @@ replay.
 checks actual painted scene quads at 1×, 1.25×, 1.5× and 2×: precise bounds,
 unchanged legacy snapping, rounded clipping, opacity, radii and border widths.
 
-The library suite passes 420 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
+The library suite passes 423 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
 `assets/`, so run them from a copy laid out like Zed's tree (the vendored
 renderer's `[patch]` points at `../gpui`, so copy both):
 

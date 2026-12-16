@@ -751,6 +751,39 @@ const MAX_THUMB_JOBS: usize = 3;
 const MAX_QUEUED_THUMBS: usize = 256;
 /// Finished and failed thumbnails remembered before the lists start over.
 const MAX_REMEMBERED_THUMBS: usize = 4096;
+/// Tries of a job that failed for a passing reason (its cache file could
+/// not be written: a full disk) before it counts as failed, for
+/// [`PASSING_REST`] or until [`Thumbnails::retry_passing`] (the picker
+/// opening again).
+const MAX_PASSING_TRIES: u8 = 3;
+/// How long a job that failed for a passing reason waits before it is
+/// tried again when next asked for (not straight away: a full disk would
+/// redo every visible picture back to back).
+const PASSING_RETRY_AFTER: Duration = Duration::from_secs(2);
+/// How long a job that used up its tries counts as failed before it may be
+/// tried again (anywhere it is shown: the picker, Studio).
+const PASSING_REST: Duration = Duration::from_secs(60);
+
+/// Why a job made nothing.
+#[derive(Debug)]
+enum Failure {
+    /// The wallpaper itself can't be read (gone, or not a picture): asking
+    /// again would fail again, until it changes.
+    Lasting(String),
+    /// The picture was made but its cache file could not be written (a
+    /// full disk, a read-only cache): worth another try.
+    Passing(String),
+}
+
+impl Failure {
+    /// Tells a job's error apart: passing when saving the picture failed
+    /// ([`cache::write`]'s errors), lasting when the wallpaper could not be
+    /// read or decoded (it fails the same way every time, so it is decoded
+    /// once, not once per try).
+    fn of(err: String) -> Self {
+        if cache::is_write_failure(&err) { Failure::Passing(err) } else { Failure::Lasting(err) }
+    }
+}
 
 /// A job looked up by a borrowed path ([`Thumbnails::get_at`]): the maps
 /// are keyed by owned jobs, and building one per lookup copied the path
@@ -807,7 +840,11 @@ struct Queued {
 #[derive(Default)]
 pub struct Thumbnails {
     ready: HashMap<Job, PathBuf>,
+    /// Jobs that can't be made ([`Failure::Lasting`]).
     failed: HashSet<Job>,
+    /// Jobs that failed for a passing reason: how often in a row, and when
+    /// last ([`MAX_PASSING_TRIES`], [`PASSING_RETRY_AFTER`], [`PASSING_REST`]).
+    passing: HashMap<Job, (u8, Instant)>,
     requested: HashSet<Job>,
     /// Waiting jobs; the most important is last (popped first).
     queue: Vec<Queued>,
@@ -833,9 +870,10 @@ impl Thumbnails {
         self.ready.get(job)
     }
 
-    /// Whether `job` failed (an unreadable or corrupt file).
+    /// Whether `job` failed (an unreadable or corrupt file, or one whose
+    /// picture could not be made in all its tries).
     pub fn failed_job(&self, job: &Job) -> bool {
-        self.failed.contains(job)
+        self.failed_at(&job.0, job.1, job.2)
     }
 
     /// [`Self::get_job`] without an owned job.
@@ -845,7 +883,21 @@ impl Thumbnails {
 
     /// [`Self::failed_job`] without an owned job.
     pub fn failed_at(&self, path: &Path, w: u32, h: u32) -> bool {
-        self.failed.contains(&(path, w, h) as &dyn JobKey)
+        let key = &(path, w, h) as &dyn JobKey;
+        self.failed.contains(key) || (!self.passing.is_empty() && self.passing.get(key).is_some_and(|&(tries, at)| tries >= MAX_PASSING_TRIES && at.elapsed() < PASSING_REST))
+    }
+
+    /// Whether `job` is not to be asked for now: made, failed, or failed
+    /// for a passing reason too recently ([`PASSING_RETRY_AFTER`]).
+    fn settled(&self, job: &Job) -> bool {
+        self.ready.contains_key(job) || self.failed_job(job) || (!self.passing.is_empty() && self.passing.get(job).is_some_and(|&(_, at)| at.elapsed() < PASSING_RETRY_AFTER))
+    }
+
+    /// Lets the jobs that failed for a passing reason be tried again (from
+    /// the start of their tries): the picker opening asks for them anew.
+    pub fn retry_passing(&mut self) {
+        self.passing.clear();
+        self.passing.shrink_to_fit();
     }
 
     /// Queues plain thumbnails (most important last).
@@ -888,7 +940,7 @@ impl Thumbnails {
 
     fn enqueue(&mut self, jobs: impl IntoIterator<Item = Job>, window: bool) {
         for job in jobs {
-            if self.ready.contains_key(&job) || self.failed.contains(&job) {
+            if self.settled(&job) {
                 continue;
             }
             if !self.requested.contains(&job) {
@@ -917,7 +969,7 @@ impl Thumbnails {
     /// file may have been pruned since it was found or written is not
     /// published: the job can be asked for again. Returns a published picker
     /// image's path.
-    fn finish(&mut self, job: Job, result: Result<Made, String>, prunes: u64) -> Option<&Path> {
+    fn finish(&mut self, job: Job, result: Result<Made, Failure>, prunes: u64) -> Option<&Path> {
         self.requested.remove(&job);
         // The maps only remember where cached files are: past a bound they
         // start over (the files stay on disk).
@@ -927,19 +979,36 @@ impl Thumbnails {
         if self.failed.len() >= MAX_REMEMBERED_THUMBS {
             self.failed = HashSet::new();
         }
+        if self.passing.len() >= MAX_REMEMBERED_THUMBS {
+            self.passing = HashMap::new();
+        }
         if self.picker_prunes != prunes {
             self.ready.retain(|job, _| job.2 & (PICKER_JOB | BLUR_JOB) == 0);
             self.picker_prunes = prunes;
         }
         match result {
-            Ok((_, Some(seen))) if seen != prunes => None,
+            Ok((_, Some(seen))) if seen != prunes => {
+                self.passing.remove(&job);
+                None
+            }
             Ok((made, seen)) => {
+                self.passing.remove(&job);
                 let path = self.ready.entry(job).insert_entry(made).into_mut();
                 seen.is_some().then_some(path.as_path())
             }
-            Err(err) => {
+            Err(Failure::Lasting(err)) => {
                 tracing::debug!("thumbnail: {err}");
+                self.passing.remove(&job);
                 self.failed.insert(job);
+                None
+            }
+            Err(Failure::Passing(err)) => {
+                // Asked for again when next wanted, up to its tries.
+                tracing::debug!("thumbnail (will retry): {err}");
+                let (tries, at) = self.passing.entry(job).or_insert((0, Instant::now()));
+                // A job past its rest starts its tries over.
+                *tries = if *tries >= MAX_PASSING_TRIES { 1 } else { *tries + 1 };
+                *at = Instant::now();
                 None
             }
         }
@@ -966,6 +1035,7 @@ impl Thumbnails {
                 } else {
                     plain(slant(&work.0, work.1, work.2))
                 }
+                .map_err(Failure::of)
             });
             cx.spawn(async move |this, cx| {
                 let result = task.await;
@@ -2029,6 +2099,9 @@ impl PickerView {
         })
         .detach();
         let thumbs = thumbnails(cx);
+        // Pictures that could not be made for a passing reason (a full
+        // disk) are tried again now.
+        thumbs.update(cx, |t, _| t.retry_passing());
         cx.observe(&thumbs, |this: &mut Self, _, cx| {
             this.jobs_dirty = true;
             cx.notify();
@@ -3820,6 +3893,78 @@ mod tests {
         // The thumbnail serves crops it has the pixels for.
         assert!(thumbnail_covers(THUMB_W, THUMB_H) && thumbnail_covers(300, 400) && thumbnail_covers(720, 200));
         assert!(!thumbnail_covers(300, 600) && !thumbnail_covers(1000, 400));
+    }
+
+    /// A picture that could not be made because its cache file could not
+    /// be written (a full disk) is tried again, a bounded number of times,
+    /// and again once the picker reopens; one whose wallpaper can't be read
+    /// is not.
+    #[test]
+    fn passing_failures_are_retried_within_a_bound() {
+        let root = std::env::temp_dir().join(format!("mandara-picker-retry-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("wall.png");
+        image::RgbImage::from_pixel(64, 40, image::Rgb([10, 90, 160])).save(&src).unwrap();
+        let junk = root.join("junk.png");
+        std::fs::write(&junk, b"not a picture").unwrap();
+        // A cache whose folder is a file: nothing can be written there.
+        let blocked = root.join("blocked");
+        std::fs::write(&blocked, b"").unwrap();
+        let err = thumbnail_in(&src, &blocked).unwrap_err();
+        assert!(matches!(Failure::of(err), Failure::Passing(_)), "the wallpaper reads: the write failed");
+        // A truncated picture (its header reads, its pixels don't) and one
+        // that isn't a picture fail for good: not decoded again per try.
+        let bytes = std::fs::read(&src).unwrap();
+        let cut = root.join("cut.png");
+        std::fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+        for bad in [&junk, &cut, &root.join("gone.png")] {
+            let err = thumbnail_in(bad, &root.join("cache")).unwrap_err();
+            assert!(matches!(Failure::of(err), Failure::Lasting(_)), "{}", bad.display());
+        }
+
+        let mut t = Thumbnails::default();
+        let job: Job = (src.clone(), 0, 0);
+        // Pretends the last failure was `ago` back.
+        let age = |t: &mut Thumbnails, ago: Duration| t.passing.get_mut(&job).unwrap().1 = Instant::now() - ago;
+        for tries in 1..=MAX_PASSING_TRIES {
+            t.enqueue([job.clone()], true);
+            assert!(t.requested.contains(&job), "asked for again (try {tries})");
+            t.queue.clear();
+            assert!(t.finish(job.clone(), Err(Failure::Passing("disk full".into())), 0).is_none());
+            assert_eq!(t.failed_job(&job), tries == MAX_PASSING_TRIES, "failed only once its tries are spent ({tries})");
+            // Not straight away: only once it has waited.
+            t.enqueue([job.clone()], true);
+            assert!(!t.requested.contains(&job), "no back-to-back retries");
+            age(&mut t, PASSING_RETRY_AFTER);
+        }
+        t.enqueue([job.clone()], true);
+        assert!(!t.requested.contains(&job), "a broken disk does not spin");
+        // After a rest it may be tried again, from the start of its tries.
+        age(&mut t, PASSING_REST);
+        assert!(!t.failed_job(&job));
+        t.enqueue([job.clone()], true);
+        assert!(t.requested.contains(&job));
+        t.queue.clear();
+        t.finish(job.clone(), Err(Failure::Passing("disk full".into())), 0);
+        assert_eq!(t.passing[&job].0, 1, "tries start over");
+        // The picker opens again: tried anew straight away.
+        t.retry_passing();
+        assert!(!t.failed_job(&job));
+        t.enqueue([job.clone()], true);
+        assert!(t.requested.contains(&job));
+        t.queue.clear();
+        // Made at last: its tries are forgotten.
+        t.finish(job.clone(), Err(Failure::Passing("disk full".into())), 0);
+        t.finish(job.clone(), Ok((PathBuf::from("/cache/thumb.jpg"), None)), 0);
+        assert!(!t.passing.contains_key(&job) && t.get_job(&job).is_some());
+        // A lasting failure stays, however often the picker opens.
+        let bad: Job = (junk.clone(), 0, 0);
+        t.finish(bad.clone(), Err(Failure::Lasting("not a picture".into())), 0);
+        t.retry_passing();
+        assert!(t.failed_job(&bad));
+        t.enqueue([bad.clone()], true);
+        assert!(!t.requested.contains(&bad));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// Lookups by a borrowed path find exactly what the owned job finds.
