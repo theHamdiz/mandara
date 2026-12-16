@@ -128,6 +128,12 @@ longer costs you settings.
   keeps them off, and a change to an idle behaviour or hook that the
   running shell can only partly read isn't applied at all. The log names
   such a setting without its value. (#364)
+### Under the hood
+
+- **Builds no longer stall on Docker Hub.** The Alpine and Arch Linux
+  containers that build and check Mandara now come from the public mirror
+  of Docker's official images, so a busy Docker Hub no longer fails a
+  build or a release.
 
 ## 0.53.1 — 2026-12-16
 

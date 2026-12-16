@@ -96,7 +96,7 @@ jobs:
       - name: Build in Alpine
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e RUSTFLAGS="-C target-feature=-crt-static" \
-            rust:1-alpine sh -euc '
+            public.ecr.aws/docker/library/rust:1-alpine sh -euc '
               apk add --no-cache build-base pkgconf cmake perl git \
                 wayland-dev libxkbcommon-dev vulkan-loader-dev fontconfig-dev freetype-dev linux-pam-dev
               git config --global --add safe.directory /src
@@ -242,7 +242,7 @@ jobs:
           persist-credentials: false
       - name: Checker tests in Arch
         run: |
-          docker run --rm -v "$PWD:/src" -w /src archlinux:latest sh -euc '
+          docker run --rm -v "$PWD:/src" -w /src public.ecr.aws/docker/library/archlinux:latest sh -euc '
             pacman -Syu --noconfirm --needed git rust gcc pkgconf libxkbcommon sway river-classic >/dev/null
             # sway carries a file capability (cap_sys_nice) that a container
             # cannot grant; a plain copy earlier on PATH runs without it.
