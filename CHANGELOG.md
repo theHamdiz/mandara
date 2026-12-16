@@ -21,7 +21,10 @@ the overview you open.
   launcher's `!` row tells you where to install it. Updates, installs and
   rollbacks take turns, a rollback only puts back the agent that came with
   the version it restores, and the update card tells you when the agent
-  couldn't follow an update and how to fix it. (#320)
+  couldn't follow an update and how to fix it. The installer switches
+  Mandara and the agent together and puts Mandara back if the agent can't
+  be written, an agent you remove while an update downloads it stays
+  removed, and every companion message speaks your language. (#320)
 
 ### Fixed
 

@@ -131,19 +131,23 @@ shell using it is refused with a message saying to update it.
   shell; `mandara update rollback` says so and suggests
   `mandara companion install agent`. Companions are restored before the
   shell, so a rollback that stops halfway completes when you run it again.
-- **One writer at a time:** updates, installs, removals and rollbacks lock
-  the companion folder while they write, and a companion is only written
-  beside the Mandara version it was downloaded for. An install started in
-  an older Studio that finishes after an update is refused instead of
-  putting the older agent back.
+- **One writer at a time:** updates, installs, removals, rollbacks, the
+  installer and `mandara uninstall` lock the shell's own folder, and the
+  companion folder too when it is another one, while they write. A
+  companion is only written beside the Mandara version it was downloaded
+  for: an install started in an older Studio that finishes after an update
+  is refused instead of putting the older agent back, and an agent removed
+  while an update downloads it stays removed.
 - **Packages:** the Arch packages, `.deb`, `.rpm` and the Nix package ship
   `mandara-agent` next to `mandara`. Studio then shows "Installed by your
   package manager" instead of the buttons.
 - **The installer:** `mandara install --companion agent` installs it with the
-  shell (`--dry-run` lists it), then checks that it answers as the agent for
-  that version (warning with the repair command if not, within five
-  seconds); companions already installed are always kept at the shell's
-  version, and `mandara uninstall` removes them.
+  shell (`--dry-run` lists it). Both are copied into place first and then
+  switched together: if the agent can't be written, the shell it would have
+  replaced is put back. It then checks that the agent answers as itself for
+  that version within five seconds (an answer longer than 4 KB is refused),
+  warning with the repair command if not; companions already installed are
+  always kept at the shell's version, and `mandara uninstall` removes them.
 - **From source:** `cargo xtask build` builds `mandara` and `mandara-agent`
   together (`--no-companions` skips it); a plain
   `cargo build --release -p mandara-agent` works too.
