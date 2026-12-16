@@ -1536,7 +1536,7 @@ pub fn register(r: &mut PluginRegistry) {
     );
 
     r.command(
-        core,
+        super::motion::ID,
         CommandSpec::new("motion presets", mandara_i18n::tk("List the motion presets, how each feels and which one is in use"), |_, cx| {
             let current = config(cx).read(cx).get().motion.preset();
             let presets: Vec<_> = mandara_config::motion::Preset::ALL
@@ -1547,7 +1547,7 @@ pub fn register(r: &mut PluginRegistry) {
         }),
     );
     r.command(
-        core,
+        super::motion::ID,
         CommandSpec::new("motion preset", mandara_i18n::tk("Apply a motion preset: its spring and choreography (accessibility and surface speeds stay yours)"), |a, cx| {
             let id = a.str(0)?;
             let preset = mandara_config::motion::Preset::from_id(id).ok_or_else(|| format!("no motion preset {id:?} (see motion presets)"))?;

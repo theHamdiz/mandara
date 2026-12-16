@@ -11442,3 +11442,9 @@
 "Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "Menyinkronkan fon Anda ke GTK, Qt, dan fontconfig saat sinkronisasi fon sistem aktif"
 "Change the fonts in use when you switch it off" = "Mengubah fon yang dipakai saat Anda mematikannya"
 "The shell keeps drawing with these while Typography is off." = "Shell tetap memakai ini selama Tipografi nonaktif."
+
+# ── Motion plugin ─────────────────────────────────────────────
+"Animation presets, choreography and per-surface speeds" = "Prasetel animasi, koreografi, dan kecepatan per permukaan"
+"Offers animation presets with a live preview, plus choreography and per-surface speeds" = "Menyediakan prasetel animasi dengan pratinjau langsung, serta koreografi dan kecepatan per permukaan"
+"Answers the motion preset commands" = "Menjawab perintah prasetel gerak"
+"Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Mengubah gerak desktop saat Anda mematikannya, atau menyembunyikan sakelar aksesibilitas"

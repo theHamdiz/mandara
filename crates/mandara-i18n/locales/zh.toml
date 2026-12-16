@@ -11678,3 +11678,9 @@
 "Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "开启系统字体同步时，将字体同步到 GTK、Qt 和 fontconfig"
 "Change the fonts in use when you switch it off" = "关闭时更改正在使用的字体"
 "The shell keeps drawing with these while Typography is off." = "排版关闭时，外壳仍使用这些字体绘制。"
+
+# ── Motion plugin ─────────────────────────────────────────────
+"Animation presets, choreography and per-surface speeds" = "动画预设、编排与各界面速度"
+"Offers animation presets with a live preview, plus choreography and per-surface speeds" = "提供带实时预览的动画预设，以及编排和各界面速度"
+"Answers the motion preset commands" = "响应动效预设命令"
+"Change how the desktop moves when you switch it off, or hide the accessibility switches" = "关闭时改变桌面的动效，或隐藏无障碍开关"

@@ -11341,3 +11341,9 @@
 "Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "Đồng bộ phông chữ sang GTK, Qt và fontconfig khi bật đồng bộ phông hệ thống"
 "Change the fonts in use when you switch it off" = "Đổi phông chữ đang dùng khi bạn tắt nó"
 "The shell keeps drawing with these while Typography is off." = "Shell vẫn vẽ bằng các phông này khi Kiểu chữ đang tắt."
+
+# ── Motion plugin ─────────────────────────────────────────────
+"Animation presets, choreography and per-surface speeds" = "Mẫu hoạt ảnh, biên đạo chuyển động và tốc độ theo từng bề mặt"
+"Offers animation presets with a live preview, plus choreography and per-surface speeds" = "Cung cấp mẫu hoạt ảnh có xem trước trực tiếp, cùng biên đạo và tốc độ theo từng bề mặt"
+"Answers the motion preset commands" = "Phản hồi các lệnh mẫu chuyển động"
+"Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Đổi cách màn hình chuyển động khi bạn tắt nó, hay ẩn các công tắc trợ năng"
