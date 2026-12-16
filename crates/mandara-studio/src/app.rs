@@ -3024,9 +3024,13 @@ impl Render for StudioView {
         }
         let folds_toolbar = self.fold_toolbar(&p, cx);
         let content_bar = mandara_ui::scrollbar::keyed_state("studio-content");
+        // The Compositor tab fills the window (no page scroll) only while
+        // Keyboard shortcuts is on; off, the page is the plugin's offer and
+        // scrolls like any other.
         let shortcut_workspace = self.query.is_empty()
             && self.section == Section::Shortcuts
-            && self.shortcuts_tab == native_shortcuts::ShortcutsTab::Compositor;
+            && self.shortcuts_tab == native_shortcuts::ShortcutsTab::Compositor
+            && native_shortcuts::shortcuts_on(&cfg, cx);
         let content = div()
             .id("studio-content")
             .flex_1()
