@@ -140,6 +140,15 @@ impl Editor {
             self.undo.as_ref()
         }
     }
+    /// The Keyboard shortcuts plugin went off: what hiding releases, plus
+    /// an unsaved draft (and its fields) and the last message. The compact
+    /// undo token stays, so a saved edit can still be undone once it is
+    /// back on.
+    pub fn discard(&mut self) {
+        self.release();
+        self.draft = None;
+        self.message = None;
+    }
     /// User drafts and the compact undo token survive hiding. Scan rows do not.
     pub fn release(&mut self) {
         self.visible = false;
@@ -191,11 +200,8 @@ impl StudioView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if !shortcuts_on(cfg, cx) {
-            // Off: every binding keeps working; only the editing stops.
-            self.capturing = None;
-            self.native_shortcuts.release();
-            super::keybind_conflicts::release(cx);
-            self.list_fields.retain(|key, _| !key.starts_with("bind-"));
+            // Off: every binding keeps working; only the editing stopped
+            // (released when it went off, `plugin_release`).
             return self.plugin_gate(mandara_ui::plugins::shortcuts::ID, &SHORTCUTS_GATE, p, window, cx);
         }
         let tabs = page_tabs::bar(
@@ -444,8 +450,20 @@ fn row_target(current: usize, count: usize, page: usize, key: &str) -> Option<us
     }
 }
 
+impl StudioView {
+    /// Keyboard shortcuts was switched off or removed: stop capturing and
+    /// let go of the native scan, an unsaved draft, the conflict lists and
+    /// the binding fields. Every binding keeps working.
+    pub(super) fn release_shortcuts(&mut self, cx: &mut Context<Self>) {
+        self.capturing = None;
+        self.native_shortcuts.discard();
+        super::keybind_conflicts::release(cx);
+        self.list_fields.retain(|key, _| !key.starts_with("bind-"));
+    }
+}
+
 /// Whether the Keyboard shortcuts plugin is on (its registry's word).
-fn shortcuts_on(cfg: &ShellConfig, cx: &gpui::App) -> bool {
+pub(super) fn shortcuts_on(cfg: &ShellConfig, cx: &gpui::App) -> bool {
     cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::shortcuts::on(&cfg.plugins), |r| r.is_enabled(mandara_ui::plugins::shortcuts::ID, &cfg.plugins))
 }
 
@@ -461,6 +479,15 @@ const SHORTCUTS_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
 mod tests {
     use super::*;
     use mandara_config::keybinds;
+
+    #[test]
+    fn switching_the_plugin_off_discards_what_hiding_keeps() {
+        let mut editor = Editor { message: Some((true, "Saved".into())), visible: true, ..Default::default() };
+        editor.release();
+        assert!(!editor.visible && editor.message.is_some(), "hiding the page keeps the message (and a draft)");
+        editor.discard();
+        assert!(editor.message.is_none() && editor.draft.is_none() && editor.data.is_none() && editor.search.is_none());
+    }
 
     #[test]
     fn narrow_windows_keep_the_list_or_editor_at_full_height() {
