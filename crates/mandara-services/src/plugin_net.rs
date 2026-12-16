@@ -79,6 +79,11 @@ pub fn check_public_url(url: &str) -> Result<String, String> {
     Ok(host)
 }
 
+/// The one error a `net.images` fetch gives for any failure to fetch
+/// (lookup, a local address, the connection, the size): the plugin learns
+/// nothing about which names point where.
+pub const PUBLIC_IMAGE_FAILED: &str = "the picture couldn't be loaded";
+
 /// Top-level names that only mean something on a local network.
 const LOCAL_SUFFIXES: &[&str] = &["localhost", "local", "internal", "lan", "home", "arpa", "localdomain", "intranet", "corp", "private", "test", "invalid", "example"];
 
@@ -99,9 +104,11 @@ pub fn is_local(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let [a, b, ..] = v4.octets();
+            let c = v4.octets()[2];
             v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast() || v4.is_documentation() || v4.is_multicast()
-                // 100.64/10 shared, 198.18/15 benchmarking, 240/4 reserved, 0/8.
-                || (a == 100 && (b & 0xc0) == 64) || (a == 198 && (b & 0xfe) == 18) || a >= 240 || a == 0
+                // 100.64/10 shared, 198.18/15 benchmarking, 240/4 reserved, 0/8,
+                // 192.0.0/24 protocol assignments.
+                || (a == 100 && (b & 0xc0) == 64) || (a == 198 && (b & 0xfe) == 18) || a >= 240 || a == 0 || (a == 192 && b == 0 && c == 0)
         }
         IpAddr::V6(v6) => {
             let s = v6.segments();
@@ -112,7 +119,11 @@ pub fn is_local(ip: IpAddr) -> bool {
                 || s[0] == 0x2002 // 6to4: wraps any IPv4 address
                 || (s[0] == 0x64 && s[1] == 0xff9b) // NAT64: wraps any IPv4 address
                 || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
-                || v6.to_ipv4_mapped().is_some_and(|v4| is_local(IpAddr::V4(v4)))
+                || (s[0] == 0x3fff && s[1] < 0x1000) // documentation (3fff::/20)
+                || (s[0] == 0x2001 && s[1] == 0) // Teredo: wraps any IPv4 address
+                || (s[0] == 0x0100 && s[1..4] == [0; 3]) // discard-only
+                // IPv4-mapped (::ffff:0:0/96): never a real IPv6 destination.
+                || v6.to_ipv4_mapped().is_some()
                 || v6.to_ipv4().is_some_and(|v4| s[..6] == [0; 6] && is_local(IpAddr::V4(v4)))
         }
     }
@@ -235,10 +246,11 @@ mod tests {
 
     #[test]
     fn local_and_private_addresses_are_refused() {
-        for local in ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "198.18.0.1", "224.0.0.1", "240.0.0.1", "::1", "fe80::1", "fd00::1", "::ffff:192.168.1.1", "64:ff9b::a00:1", "2002:c0a8:101::1", "ff02::1", "::127.0.0.1"] {
+        for local in ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "198.18.0.1", "224.0.0.1", "240.0.0.1", "::1", "fe80::1", "fd00::1", "::ffff:192.168.1.1", "64:ff9b::a00:1", "2002:c0a8:101::1", "ff02::1", "::127.0.0.1",
+            "192.0.0.1", "192.0.0.170", "2001::1", "2001:0:4136:e378::1", "100::1", "100::ffff:1", "3fff::1", "3fff:fff::1", "::ffff:8.8.8.8", "::ffff:1.1.1.1"] {
             assert!(is_local(local.parse().unwrap()), "{local}");
         }
-        for public in ["1.1.1.1", "93.184.216.34", "2606:4700:4700::1111"] {
+        for public in ["1.1.1.1", "93.184.216.34", "2606:4700:4700::1111", "192.0.1.1", "2001:4860:4860::8888", "3ffe:1::1"] {
             assert!(!is_local(public.parse().unwrap()), "{public}");
         }
     }

@@ -22,7 +22,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 mod broker;
 mod catalogs;
 mod storage;
-pub use broker::{ImageEntry, ImageOrigin, Request, asset_path, is_image};
+pub use broker::{DROPPED_REPLY, ImageEntry, ImageOrigin, Request, asset_path, is_image};
 pub use catalogs::PluginCatalogs;
 pub use storage::write_snapshot as write_storage;
 

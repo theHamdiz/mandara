@@ -496,6 +496,24 @@ pub const FIT_STEP: u32 = 16;
 /// allocated (a tiny, highly compressed file can't expand into gigabytes).
 pub const FIT_MAX_SOURCE_PIXELS: u64 = 40_000_000;
 pub const FIT_MAX_SOURCE_SIDE: u32 = 12_000;
+/// Most bytes the one transient full decode behind a [`fit`] may allocate:
+/// the largest allowed picture at 8-bit RGBA (160 MB). The decoder refuses
+/// a picture needing more (16-bit colour at that size) before allocating
+/// its pixels, whatever its header claimed when it was checked.
+pub const FIT_MAX_DECODE_BYTES: u64 = FIT_MAX_SOURCE_PIXELS * 4;
+
+/// Decodes `path` with the image crate's own limits: no side past
+/// [`FIT_MAX_SOURCE_SIDE`], at most `max_alloc` bytes allocated.
+fn decode_bounded(path: &Path, max_alloc: u64) -> Result<image::DynamicImage, String> {
+    let mut reader = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(FIT_MAX_SOURCE_SIDE);
+    limits.max_image_height = Some(FIT_MAX_SOURCE_SIDE);
+    limits.max_alloc = Some(max_alloc);
+    reader.limits(limits);
+    reader.decode().map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Byte budget of the `plugin-images` cache: plugins can draw one picture
 /// at several sizes, so the oldest copies go past this.
 const FIT_CACHE_BYTES: u64 = 400 * 1024 * 1024;
@@ -519,13 +537,15 @@ pub fn fit(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
     if png.exists() {
         return Ok(png);
     }
-    if !mandara_media::is_video(path) {
+    let src = if mandara_media::is_video(path) {
+        open_still(path)?
+    } else {
         let (sw, sh) = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?.into_dimensions().map_err(|e| e.to_string())?;
         if sw > FIT_MAX_SOURCE_SIDE || sh > FIT_MAX_SOURCE_SIDE || u64::from(sw) * u64::from(sh) > FIT_MAX_SOURCE_PIXELS {
             return Err(format!("{}: {sw}×{sh} is too large to show", path.display()));
         }
-    }
-    let src = open_still(path)?;
+        std::sync::Arc::new(decode_bounded(path, FIT_MAX_DECODE_BYTES)?)
+    };
     let out = cover(&src, w, h);
     drop(src);
     if out.color().has_alpha() {
@@ -2404,6 +2424,18 @@ impl Render for PickerView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plugin picture's one full decode is bounded by the decoder's own
+    /// allocation limit, not only by the header read before it.
+    #[test]
+    fn plugin_picture_decodes_are_bounded_in_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.png");
+        image::RgbaImage::from_pixel(100, 100, image::Rgba([1, 2, 3, 255])).save(&path).unwrap();
+        let image = decode_bounded(&path, 100 * 100 * 4).unwrap();
+        assert_eq!((image.width(), image.height()), (100, 100));
+        assert!(decode_bounded(&path, 100 * 100 * 4 - 1).is_err(), "one byte short is refused before decoding");
+    }
 
     /// Large shrinks box-average without a cropped copy; small ones still
     /// resample. Both land exactly on the asked size and keep the colours.

@@ -128,7 +128,10 @@ fn fetch_net(job: &NetJob) -> Result<NetAnswer, String> {
             if !matches!(job.method.as_str(), "" | "GET" | "get") || job.body.as_ref().is_some_and(|b| !b.is_empty()) {
                 return Err("image downloads use GET without a body".into());
             }
-            let response = net::fetch_bytes(&job.host, &job.url, "GET", None, net::MAX_IMAGE_BYTES)?;
+            // `net.images` may name any public host: every failure to fetch
+            // reads the same, so a plugin can't learn which names lead into
+            // your network (or don't resolve) from the errors.
+            let response = net::fetch_bytes(&job.host, &job.url, "GET", None, net::MAX_IMAGE_BYTES).map_err(|e| if job.capability == Capability::NetImages { net::PUBLIC_IMAGE_FAILED.to_string() } else { e })?;
             if !(200..300).contains(&response.status) { return Err(format!("image download returned HTTP {}", response.status)); }
             let path = net::images::store(&response.body)?;
             Ok(NetAnswer::Image { status: response.status, path })
@@ -989,6 +992,17 @@ fn release_watch_if_idle(_cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `net.images` fetch that fails says only that it failed (here: a
+    /// local address), while a granted host's says why.
+    #[test]
+    fn public_picture_failures_all_read_the_same() {
+        let job = |capability: Capability| NetJob { plugin: "p".into(), id: 1, capability, host: "127.0.0.1".into(), url: "https://127.0.0.1/a.png".into(), method: String::new(), body: None, operation: NetOperation::Image };
+        let public = fetch_net(&job(Capability::NetImages)).err();
+        assert_eq!(public.as_deref(), Some(mandara_services::plugin_net::PUBLIC_IMAGE_FAILED));
+        let granted = fetch_net(&job(Capability::Net("127.0.0.1".into()))).err();
+        assert!(granted.is_some_and(|e| e != mandara_services::plugin_net::PUBLIC_IMAGE_FAILED));
+    }
 
     #[test]
     fn pages_are_bounded() {
