@@ -152,7 +152,8 @@ can switch off in Studio → Plugins without losing a setting.
 - **Date, time & location is a plugin.** The clock side of Studio → Date,
   Time & Location now belongs to the Date, time & location plugin, on by
   default. Switching it off never changes your clock: the formats and
-  time zone keep applying, while the system clock controls and the `time`
+  time zone keep applying, and the bar clock's Show seconds stays on the
+  Bar page, while the system clock controls and the `time`
   commands wait for the plugin. Your location, weather and calendar
   events stay on the page. Mandara now has 99 built-in plugins. (#335)
 
