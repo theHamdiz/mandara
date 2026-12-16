@@ -105,13 +105,18 @@ installations. The installer offers Bash for imported scripts; app-specific
 helpers are listed in each package’s instructions. **Template sources** lists
 the catalogs in TOML: the two built-in ones (`kind = "builtin"`,
 `index_url = "builtin:community"` or `"builtin:official"`) and any HTTPS catalog
-you add, which is fetched when the catalog opens; save with Ctrl+Enter. A
-config from an older version that still points the community or official
-catalog at its upstream server is moved to the built-in one when it loads,
-keeping the templates you enabled, which go on working as installed. Nothing
-is approved for you: updating one from the built-in catalog asks for a fresh
-review, because its files now come from the snapshot. Nothing in a catalog is
-downloaded or enabled merely by starting the shell.
+you add, which is fetched when the catalog opens; save with Ctrl+Enter. In
+the config file itself the built-in catalogs keep the form older versions
+wrote (their old upstream addresses), so a config saved by this version still
+loads in an older one with your catalogs, enabled templates and approvals;
+Mandara reads exactly that form as the built-in catalog and never fetches it.
+A config from an older version that still has those defaults therefore reads
+the built-in catalogs, keeping the templates you enabled, which go on working
+as installed. A catalog you pinned to another commit or gave any address of
+its own keeps downloading from there. Nothing is approved for you: updating
+one from the built-in catalog asks for a fresh review, because its files now
+come from the snapshot. Nothing in a catalog is downloaded or enabled merely
+by starting the shell.
 
 The snapshot, with the commit it was taken from and the licence notices, is in
 [`crates/mandara-services/data/app-templates`](../crates/mandara-services/data/app-templates/SOURCES.toml):
@@ -120,8 +125,12 @@ the community templates come unchanged from their public repository (minus
 screenshots and preview images no template uses). `cargo xtask templates sync`
 refreshes it. Every shell release takes a fresh snapshot in its release commit
 (the snapshot alone never starts a release), leaves out a template that can't
-be bundled with a warning, and keeps the committed snapshot when GitHub can't
-be reached or the catalog can't be built.
+be bundled (a file too large, too many files, a manifest Mandara refuses) with
+a warning, along with its entry in the official list, and keeps the committed
+snapshot when GitHub can't be reached or the catalog can't be built. The
+snapshot is read back with Mandara's own template reader before it is kept
+(`--check` reads the committed one the same way), so every template the
+catalog lists installs.
 
 **Run template setup commands** controls the selected templates' setup and
 reload commands. Read each app's instructions before enabling its template.

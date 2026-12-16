@@ -17,16 +17,52 @@ pub const BUILTIN_SCHEME: &str = "builtin:";
 /// The two catalogs built into Mandara (`cargo xtask templates sync`).
 pub const BUILTIN_COMMUNITY: &str = "builtin:community";
 pub const BUILTIN_OFFICIAL: &str = "builtin:official";
-/// The endpoints older versions fetched these catalogs from. They are only
-/// recognised, so a saved config moves to the built-in catalogs
-/// ([`AppThemesConfig::upgrade_sources`]); Mandara never contacts them.
+/// The endpoints older versions fetched the community catalog from. Mandara
+/// never contacts them: see [`LEGACY_DEFAULTS`].
 pub const LEGACY_COMMUNITY_INDEX_URL: &str = "https://api.noctalia.dev/templates";
 pub const LEGACY_COMMUNITY_FILES_URL: &str = "https://api.noctalia.dev/templates/{app}/{file}";
-const LEGACY_COMMUNITY_PREFIX: &str = "https://api.noctalia.dev/";
-const LEGACY_OFFICIAL_PREFIXES: [&str; 2] = [
-    "https://raw.githubusercontent.com/noctalia-dev/noctalia/",
-    "https://api.github.com/repos/noctalia-dev/noctalia/",
+
+/// One default catalog source exactly as older versions wrote it.
+struct LegacyDefault {
+    catalog: &'static str,
+    kind: CatalogKind,
+    index_url: &'static str,
+    files_url: &'static str,
+    directory_url: &'static str,
+}
+
+/// The two default sources, field for field, as every version before the
+/// built-in catalogs saved them. The config file keeps this form for the
+/// built-in catalogs, so an older Mandara (which can't read
+/// `kind = "builtin"` and would drop the whole `[integrations.app_themes]`
+/// table) still reads the file; this version reads exactly these sources as
+/// the built-in catalogs and never fetches them. Anything else (pinned to
+/// another commit, another server, one URL changed) stays a fetched source.
+const LEGACY_DEFAULTS: [LegacyDefault; 2] = [
+    LegacyDefault {
+        catalog: "community",
+        kind: CatalogKind::Index,
+        index_url: LEGACY_COMMUNITY_INDEX_URL,
+        files_url: LEGACY_COMMUNITY_FILES_URL,
+        directory_url: "",
+    },
+    LegacyDefault {
+        catalog: "official",
+        kind: CatalogKind::Manifest,
+        index_url: "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/assets/templates/builtin.toml",
+        files_url: "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/assets/templates/{app}/{file}",
+        directory_url: "https://api.github.com/repos/noctalia-dev/noctalia/contents/assets/templates/{app}",
+    },
 ];
+
+impl LegacyDefault {
+    fn matches(&self, source: &SavedSource) -> bool {
+        source.kind == self.kind
+            && source.index_url == self.index_url
+            && source.files_url == self.files_url
+            && source.directory_url == self.directory_url
+    }
+}
 
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -42,16 +78,82 @@ pub fn valid_approval(fingerprint: &str) -> bool {
 
 /// A catalog is read when opened (from the built-in snapshot, or fetched
 /// for an added HTTPS source); palette changes use installed files.
+///
+/// Saved through [`SavedSource`]: the built-in community and official
+/// catalogs are written in the form older versions wrote ([`LEGACY_DEFAULTS`]),
+/// and exactly that form reads back as the built-in catalog.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SavedSource", into = "SavedSource")]
 pub struct CatalogSource {
     pub id: String,
     pub name: String,
     pub kind: CatalogKind,
     pub index_url: String,
-    #[serde(default)]
     pub files_url: String,
-    #[serde(default)]
     pub directory_url: String,
+}
+
+/// A catalog source's fields as a file holds them.
+#[derive(Serialize, Deserialize)]
+struct SavedSource {
+    id: String,
+    name: String,
+    kind: CatalogKind,
+    index_url: String,
+    #[serde(default)]
+    files_url: String,
+    #[serde(default)]
+    directory_url: String,
+}
+
+impl SavedSource {
+    /// The fields as they are, built-in catalogs as `kind = "builtin"`.
+    fn plain(source: CatalogSource) -> Self {
+        let CatalogSource { id, name, kind, index_url, files_url, directory_url } = source;
+        Self { id, name, kind, index_url, files_url, directory_url }
+    }
+}
+
+impl From<SavedSource> for CatalogSource {
+    fn from(saved: SavedSource) -> Self {
+        if let Some(legacy) = LEGACY_DEFAULTS.iter().find(|legacy| legacy.matches(&saved)) {
+            return Self::builtin(&saved.id, &saved.name, legacy.catalog);
+        }
+        let SavedSource { id, name, kind, index_url, files_url, directory_url } = saved;
+        Self { id, name, kind, index_url, files_url, directory_url }
+    }
+}
+
+impl From<CatalogSource> for SavedSource {
+    fn from(source: CatalogSource) -> Self {
+        let legacy = source
+            .builtin_catalog()
+            .and_then(|catalog| LEGACY_DEFAULTS.iter().find(|legacy| legacy.catalog == catalog));
+        match legacy {
+            Some(legacy) => Self {
+                id: source.id,
+                name: source.name,
+                kind: legacy.kind,
+                index_url: legacy.index_url.into(),
+                files_url: legacy.files_url.into(),
+                directory_url: legacy.directory_url.into(),
+            },
+            None => Self::plain(source),
+        }
+    }
+}
+
+/// `sources` as a TOML document for editing (Studio → Templates → Template
+/// sources), with the built-in catalogs shown as what they are
+/// (`kind = "builtin"`, `index_url = "builtin:<catalog>"`). Reading it back
+/// as [`CatalogSource`]s accepts that form; the config file itself keeps
+/// the form older versions read.
+pub fn sources_document(sources: &[CatalogSource]) -> Result<String, toml::ser::Error> {
+    #[derive(Serialize)]
+    struct Document {
+        sources: Vec<SavedSource>,
+    }
+    toml::to_string_pretty(&Document { sources: sources.iter().cloned().map(SavedSource::plain).collect() })
 }
 
 impl CatalogSource {
@@ -126,32 +228,6 @@ impl AppThemesConfig {
         self.approved.insert(id.into(), fingerprint.into());
         if !self.enabled.iter().any(|enabled| enabled == id) { self.enabled.push(id.into()); }
         Ok(())
-    }
-
-    /// Older versions fetched the community and official catalogs from
-    /// their upstream servers. A saved source still pointing there reads
-    /// the same catalog from the built-in snapshot instead, keeping its id
-    /// and name (so enabled templates and approvals stay attached). Added
-    /// sources elsewhere are left alone. Idempotent; returns whether
-    /// anything changed.
-    pub fn upgrade_sources(&mut self) -> bool {
-        let mut changed = false;
-        for source in &mut self.sources {
-            if source.kind == CatalogKind::Builtin {
-                continue;
-            }
-            let urls = [&source.index_url, &source.files_url, &source.directory_url];
-            let catalog = if urls.iter().any(|url| url.starts_with(LEGACY_COMMUNITY_PREFIX)) {
-                "community"
-            } else if urls.iter().any(|url| LEGACY_OFFICIAL_PREFIXES.iter().any(|prefix| url.starts_with(prefix))) {
-                "official"
-            } else {
-                continue;
-            };
-            *source = CatalogSource::builtin(&source.id, &source.name, catalog);
-            changed = true;
-        }
-        changed
     }
 
     pub fn disable_catalog(&mut self, id: &str) {
@@ -278,63 +354,142 @@ mod tests {
         assert_eq!(template.output_path.iter().count(), 2);
     }
 
-    /// The upstream template servers asked not to be relied on: nothing in
-    /// a new config may point at them (or anywhere else on the network).
+    /// What every version before the built-in catalogs wrote for the two
+    /// default sources.
+    const OLD_DEFAULT_SOURCES: &str = r#"
+        [[sources]]
+        id = "community"
+        name = "Community templates"
+        kind = "index"
+        index_url = "https://api.noctalia.dev/templates"
+        files_url = "https://api.noctalia.dev/templates/{app}/{file}"
+        directory_url = ""
+        [[sources]]
+        id = "official"
+        name = "Official templates"
+        kind = "manifest"
+        index_url = "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/assets/templates/builtin.toml"
+        files_url = "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/assets/templates/{app}/{file}"
+        directory_url = "https://api.github.com/repos/noctalia-dev/noctalia/contents/assets/templates/{app}"
+    "#;
+
+    /// `[integrations.app_themes]` as the versions before the built-in
+    /// catalogs read it: two kinds only, so `kind = "builtin"` anywhere
+    /// would make them drop the whole table.
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct OldConfig {
+        sources: Vec<OldSource>,
+        #[serde(default)]
+        enabled: Vec<String>,
+    }
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct OldSource {
+        id: String,
+        name: String,
+        kind: OldKind,
+        index_url: String,
+        files_url: String,
+        #[serde(default)]
+        directory_url: String,
+    }
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(rename_all = "kebab-case")]
+    enum OldKind {
+        Index,
+        Manifest,
+    }
+
+    /// The built-in catalogs read the snapshot and never the network, yet
+    /// the file keeps exactly what older versions wrote, so going back to
+    /// one keeps the user's catalogs, enabled templates and approvals.
     #[test]
-    fn default_catalogs_are_built_in_and_name_no_upstream_host() {
-        let config = AppThemesConfig::default();
-        let encoded = toml::to_string(&config).unwrap();
-        for host in ["noctalia", "api.github.com", "githubusercontent", "https://", "http://"] {
-            assert!(!encoded.contains(host), "the default config names {host}:\n{encoded}");
-        }
+    fn the_built_in_catalogs_are_saved_in_the_form_older_versions_read() {
+        let mut config = AppThemesConfig::default();
         assert_eq!(
             config.sources.iter().map(|source| (source.id.as_str(), source.builtin_catalog())).collect::<Vec<_>>(),
             [("community", Some("community")), ("official", Some("official"))]
         );
+        config.enabled.push("community:bat".into());
+        let encoded = toml::to_string(&config).unwrap();
+        assert!(!encoded.contains("\"builtin") && !encoded.contains("builtin:"), "an older version can't read kind = \"builtin\":\n{encoded}");
+        let old: OldConfig = toml::from_str(&encoded).expect("an older version reads the saved table");
+        assert_eq!(old.sources, toml::from_str::<OldConfig>(OLD_DEFAULT_SOURCES).unwrap().sources, "exactly the old defaults");
+        assert_eq!(old.enabled, ["community:bat"]);
+        assert_eq!(toml::from_str::<AppThemesConfig>(&encoded).unwrap(), config, "and it reads back as the built-in catalogs");
+        // The whole config file, through the store's own serialization.
+        let shell = crate::ShellConfig::default();
+        let text = toml::to_string_pretty(&shell).unwrap();
+        let file: toml::Table = toml::from_str(&text).unwrap();
+        let table = file["integrations"]["app_themes"].clone();
+        assert!(table.try_into::<OldConfig>().is_ok(), "the saved file's [integrations.app_themes] is readable by an older version");
     }
 
     #[test]
     fn saved_upstream_sources_move_to_the_built_in_catalogs() {
-        // What older versions wrote for the two default sources, plus one
-        // source the user added, which must stay as it is.
-        let old = r#"
-            enabled = ["community:bat", "official:kitty"]
-            [approved]
-            "community:bat" = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            [[sources]]
-            id = "community"
-            name = "Community templates"
-            kind = "index"
-            index_url = "https://api.noctalia.dev/templates"
-            files_url = "https://api.noctalia.dev/templates/{app}/{file}"
-            directory_url = ""
-            [[sources]]
-            id = "official"
-            name = "My official"
-            kind = "manifest"
-            index_url = "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/assets/templates/builtin.toml"
-            files_url = "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/assets/templates/{app}/{file}"
-            directory_url = "https://api.github.com/repos/noctalia-dev/noctalia/contents/assets/templates/{app}"
-            [[sources]]
-            id = "mine"
-            name = "Mine"
-            kind = "index"
-            index_url = "https://example.org/index.json"
-            files_url = "https://example.org/{app}/{file}"
-        "#;
-        let mut config: AppThemesConfig = toml::from_str(old).unwrap();
-        let custom = config.sources[2].clone();
-        assert!(config.upgrade_sources());
+        // What older versions wrote for the two default sources (one renamed),
+        // plus one source the user added, which must stay as it is.
+        let old = format!(
+            "enabled = [\"community:bat\", \"official:kitty\"]\n[approved]\n\"community:bat\" = \"{}\"\n{}\n[[sources]]\nid = \"mine\"\nname = \"Mine\"\nkind = \"index\"\nindex_url = \"https://example.org/index.json\"\nfiles_url = \"https://example.org/{{app}}/{{file}}\"\n",
+            "a".repeat(64),
+            OLD_DEFAULT_SOURCES.replace("name = \"Official templates\"", "name = \"My official\"")
+        );
+        let config: AppThemesConfig = toml::from_str(&old).unwrap();
         assert_eq!(config.sources[0], CatalogSource::builtin("community", "Community templates", "community"));
         assert_eq!(config.sources[1], CatalogSource::builtin("official", "My official", "official"));
-        assert_eq!(config.sources[2], custom, "an added source keeps its own server");
+        assert_eq!(config.sources[2].kind, CatalogKind::Index, "an added source keeps its own server");
+        assert_eq!(config.sources[2].index_url, "https://example.org/index.json");
         assert_eq!(config.enabled, ["community:bat", "official:kitty"], "enabled templates stay enabled");
         assert_eq!(config.approved.len(), 1, "approvals stay; a changed revision asks again on its own");
         config.validate().unwrap();
-        assert!(!config.upgrade_sources(), "the upgrade is idempotent");
         let encoded = toml::to_string(&config).unwrap();
-        assert!(!encoded.contains("noctalia"));
-        assert_eq!(toml::from_str::<AppThemesConfig>(&encoded).unwrap(), config);
+        assert_eq!(toml::from_str::<AppThemesConfig>(&encoded).unwrap(), config, "saving and reading again changes nothing");
+        assert_eq!(toml::from_str::<OldConfig>(&encoded).unwrap().sources[1].name, "My official");
+    }
+
+    /// Only the exact defaults read the snapshot: a source pinned to another
+    /// commit, or with any URL of its own, is the user's choice and keeps
+    /// downloading what it names.
+    #[test]
+    fn customized_upstream_sources_are_left_as_they_are() {
+        let defaults = toml::from_str::<OldConfig>(OLD_DEFAULT_SOURCES).unwrap();
+        let pinned = OLD_DEFAULT_SOURCES.replace("noctalia/main/", "noctalia/0123456789abcdef0123456789abcdef01234567/");
+        let mixed_index = OLD_DEFAULT_SOURCES.replace("index_url = \"https://api.noctalia.dev/templates\"", "index_url = \"https://example.org/index.json\"");
+        let own_directory = OLD_DEFAULT_SOURCES.replace("contents/assets/templates/{app}", "contents/assets/templates/{app}?ref=v4");
+        let other_kind = OLD_DEFAULT_SOURCES.replacen("kind = \"index\"", "kind = \"manifest\"", 1);
+        for (case, text, untouched) in [
+            ("pinned", pinned, [false, true]),
+            ("mixed", mixed_index, [true, false]),
+            ("directory", own_directory, [false, true]),
+            ("kind", other_kind, [true, false]),
+        ] {
+            let config: AppThemesConfig = toml::from_str(&text).unwrap();
+            for (index, kept) in untouched.into_iter().enumerate() {
+                let source = &config.sources[index];
+                assert_eq!(source.builtin_catalog().is_none(), kept, "{case}: source {index}");
+                if kept {
+                    let original = &toml::from_str::<OldConfig>(&text).unwrap().sources[index];
+                    assert_eq!((&source.index_url, &source.files_url, &source.directory_url), (&original.index_url, &original.files_url, &original.directory_url), "{case}");
+                    assert_ne!(original, &defaults.sources[index], "{case}: the fixture differs from the default");
+                }
+            }
+            let encoded = toml::to_string(&config).unwrap();
+            assert_eq!(toml::from_str::<AppThemesConfig>(&encoded).unwrap(), config, "{case}: saved as it was");
+        }
+    }
+
+    /// Studio's editor shows the built-in catalogs as what they are, and
+    /// reads that back.
+    #[test]
+    fn the_sources_document_names_the_built_in_catalogs() {
+        #[derive(Deserialize)]
+        struct Document {
+            sources: Vec<CatalogSource>,
+        }
+        let sources = AppThemesConfig::default().sources;
+        let document = sources_document(&sources).unwrap();
+        assert!(document.contains("kind = \"builtin\"") && document.contains("index_url = \"builtin:official\""), "{document}");
+        assert!(!document.contains("https://"), "{document}");
+        assert_eq!(toml::from_str::<Document>(&document).unwrap().sources, sources);
     }
 
     #[test]

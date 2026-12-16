@@ -24,8 +24,9 @@
 //! - `--pinned` rebuilds from the commits `SOURCES.toml` records instead of
 //!   the newest ones (a reproducibility check: nothing should change).
 //! - `--check` downloads nothing but the branch heads: it checks the
-//!   committed bundle against its checksums and reports whether upstream
-//!   moved since (exit status 1 when it did).
+//!   committed bundle against its checksums, reads every frame (the
+//!   official manifest included) the way the shell does, and reports
+//!   whether upstream moved since (exit status 1 when it did).
 //! - `--keep-on-failure` turns a failed download, or a snapshot that
 //!   can't be built or written, into a warning and keeps the committed
 //!   snapshot: releases refresh the snapshot with it (`cargo xtask bump
@@ -33,14 +34,22 @@
 //!   unreachable or upstream broke. A licence that is no longer MIT still
 //!   stops it.
 //!
-//! A single template that can't be bundled (an unreadable `template.toml`,
-//! too many files, too large, a name too long) is left out with a warning;
-//! the others are kept.
+//! A single template that can't be bundled (a `template.toml` the shell's
+//! own reader refuses, too many files, a file or folder too large, a name
+//! too long) is left out with a warning; the others are kept. The official
+//! manifest the bundle carries lists only apps whose folder was bundled.
+//! Before anything is written, the bundle is read back the way the shell
+//! reads it ([`verify`]): a snapshot it would refuse is never kept.
 //!
 //! Builds never touch the network: the shell embeds whatever is committed.
 
 #[path = "../../crates/mandara-services/src/app_themes/bundle/format.rs"]
 mod format;
+/// The shell's own template-manifest reader: a snapshot is checked the way
+/// the shell reads it, so a release never ships a catalog it refuses.
+#[path = "../../crates/mandara-services/src/app_themes/manifest.rs"]
+#[expect(dead_code, reason = "the shell's whole manifest module; the sync uses its reader, not its user-template entry points")]
+mod manifest;
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -51,6 +60,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{Result, flag, root};
 use format::{Bundle, CatalogSpec, FileEntry, Frame, PackageSpec};
+use manifest::{MAX_APPS, Manifest, valid_id};
 
 /// Where the snapshot lives, relative to the workspace root.
 pub const OUT_DIR: &str = "crates/mandara-services/data/app-templates";
@@ -107,6 +117,15 @@ pub struct RepoFile {
 pub struct Snapshot {
     pub commit: String,
     pub files: Vec<RepoFile>,
+    /// Paths of files too large for a template, not read: their folders
+    /// are left out whole rather than bundled without them.
+    pub rejected: Vec<String>,
+}
+
+/// The files `read_tarball` keeps, and the paths it refused as too large.
+pub struct Tarball {
+    pub files: Vec<RepoFile>,
+    pub rejected: Vec<String>,
 }
 
 /// What a sync writes.
@@ -169,16 +188,36 @@ fn sync(args: &[String]) -> Result<()> {
 /// it and whether anything changed. A licence that is no longer MIT always
 /// stops the sync. With `keep_on_failure`, any other failure to build or
 /// write it is a warning that keeps the committed snapshot (`None`), like a
-/// failed download: a release never fails because upstream broke.
+/// failed download: a release never fails because upstream broke. A write
+/// that failed and couldn't put the committed files back is an error even
+/// then: that snapshot is no longer whole.
 fn refresh(dir: &Path, community: &Snapshot, official: &Snapshot, keep_on_failure: bool) -> Result<Option<(Output, bool)>> {
+    refresh_with(dir, community, official, keep_on_failure, write)
+}
+
+fn refresh_with(
+    dir: &Path,
+    community: &Snapshot,
+    official: &Snapshot,
+    keep_on_failure: bool,
+    write: impl FnOnce(&Path, &Output) -> std::result::Result<bool, WriteFailed>,
+) -> Result<Option<(Output, bool)>> {
     licence(official)?;
-    match build(community, official).and_then(|output| write(dir, &output).map(|changed| (output, changed))) {
-        Ok(written) => Ok(Some(written)),
+    let output = match build(community, official) {
+        Ok(output) => output,
         Err(error) if keep_on_failure => {
             warn(&format!("could not build the app templates, keeping the committed snapshot: {error}"));
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    match write(dir, &output) {
+        Ok(changed) => Ok(Some((output, changed))),
+        Err(failed) if keep_on_failure && failed.restored => {
+            warn(&format!("could not write the app templates, keeping the committed snapshot: {}", failed.message));
             Ok(None)
         }
-        Err(error) => Err(error),
+        Err(failed) => Err(failed.message),
     }
 }
 
@@ -191,31 +230,10 @@ fn licence(official: &Snapshot) -> Result<Vec<u8>> {
     Ok(license)
 }
 
-/// The committed bundle is intact and matches `SOURCES.toml`; reports
-/// whether upstream moved since.
+/// The committed bundle is intact, reads as the shell reads it and matches
+/// `SOURCES.toml`; reports whether upstream moved since.
 fn check(dir: &Path, keep_on_failure: bool) -> Result<()> {
-    let bytes = std::fs::read(dir.join(BUNDLE_FILE)).map_err(|e| format!("{BUNDLE_FILE}: {e}"))?;
-    let bundle = Bundle::parse(&bytes)?;
-    for catalog in &bundle.catalogs {
-        for package in &catalog.packages {
-            let raw = inflate(bundle.frame(package.frame), package.frame.unpacked)?;
-            if package.files().count() != package.file_count() {
-                return Err(format!("{}/{} has a damaged file list", catalog.id, package.folder));
-            }
-            for file in package.files() {
-                let start = file.offset as usize;
-                if Sha256::digest(&raw[start..start + file.len as usize])[..] != file.sha256 {
-                    return Err(format!("{}/{}/{} does not match its checksum", catalog.id, package.folder, file.name));
-                }
-            }
-        }
-    }
-    let recorded = recorded(dir)?;
-    for (id, commit) in &recorded {
-        if bundle.catalog(id).map(|catalog| catalog.commit) != Some(commit.as_str()) {
-            return Err(format!("{SOURCES_FILE} and {BUNDLE_FILE} disagree about the {id} commit"));
-        }
-    }
+    let recorded = committed(dir)?;
     let agent = agent();
     let mut moved = Vec::new();
     for upstream in [COMMUNITY, OFFICIAL] {
@@ -240,6 +258,22 @@ fn check(dir: &Path, keep_on_failure: bool) -> Result<()> {
     } else {
         Err(format!("upstream moved ({}); run `cargo xtask templates sync`", moved.join(", ")))
     }
+}
+
+/// Checks the committed snapshot without the network: every frame
+/// (packages and the official manifest) unpacks and reads as the shell
+/// reads it ([`verify`]), and `SOURCES.toml` records the commits the bundle
+/// does. Returns those commits.
+fn committed(dir: &Path) -> Result<BTreeMap<String, String>> {
+    let bytes = std::fs::read(dir.join(BUNDLE_FILE)).map_err(|e| format!("{BUNDLE_FILE}: {e}"))?;
+    let bundle = verify(&bytes)?;
+    let recorded = recorded(dir)?;
+    for (id, commit) in &recorded {
+        if bundle.catalog(id).map(|catalog| catalog.commit) != Some(commit.as_str()) {
+            return Err(format!("{SOURCES_FILE} and {BUNDLE_FILE} disagree about the {id} commit"));
+        }
+    }
+    Ok(recorded)
 }
 
 fn warn(message: &str) {
@@ -307,15 +341,18 @@ fn download(agent: &ureq::Agent, upstream: &Upstream, commit: &str, wanted: fn(&
     }
     let url = format!("https://codeload.github.com/{}/tar.gz/{commit}", upstream.repository);
     eprintln!("downloading {url}");
-    let files = read_tarball(get(agent, &url, MAX_TARBALL_BYTES)?, wanted)?;
-    Ok(Snapshot { commit: commit.to_string(), files })
+    let Tarball { files, rejected } = read_tarball(get(agent, &url, MAX_TARBALL_BYTES)?, wanted)?;
+    Ok(Snapshot { commit: commit.to_string(), files, rejected })
 }
 
 /// The regular files of a repository tarball whose path (below its one
-/// top-level folder) `wanted` accepts, sorted by path.
-pub fn read_tarball(reader: impl Read, wanted: fn(&str) -> bool) -> Result<Vec<RepoFile>> {
+/// top-level folder) `wanted` accepts, sorted by path. A file larger than a
+/// template file can be is not read but recorded in `rejected`: one such
+/// file costs only its own template ([`build`] leaves its folder out).
+pub fn read_tarball(reader: impl Read, wanted: fn(&str) -> bool) -> Result<Tarball> {
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(reader));
     let mut files = Vec::new();
+    let mut rejected = Vec::new();
     for entry in archive.entries().map_err(|e| format!("tarball: {e}"))? {
         let mut entry = entry.map_err(|e| format!("tarball: {e}"))?;
         if entry.header().entry_type() != tar::EntryType::Regular {
@@ -327,7 +364,8 @@ pub fn read_tarball(reader: impl Read, wanted: fn(&str) -> bool) -> Result<Vec<R
             continue;
         }
         if entry.size() > MAX_FILE_BYTES {
-            return Err(format!("{path} is larger than a template file can be"));
+            rejected.push(path.to_string());
+            continue;
         }
         let executable = entry.header().mode().map_err(|e| format!("{path}: {e}"))? & 0o111 != 0;
         let mut bytes = Vec::with_capacity(entry.size() as usize);
@@ -335,7 +373,8 @@ pub fn read_tarball(reader: impl Read, wanted: fn(&str) -> bool) -> Result<Vec<R
         files.push(RepoFile { path: path.to_string(), executable, bytes });
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(files)
+    rejected.sort();
+    Ok(Tarball { files, rejected })
 }
 
 fn screenshot(path: &str) -> bool {
@@ -349,10 +388,6 @@ fn wanted_community(path: &str) -> bool {
 
 fn wanted_official(path: &str) -> bool {
     (path.starts_with(OFFICIAL_TEMPLATES) && !screenshot(path)) || FIREFOX_FILES.iter().any(|(from, _)| *from == path)
-}
-
-fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// A template folder on its way into the bundle.
@@ -421,12 +456,16 @@ struct Counts {
 }
 
 /// Builds the bundle, `SOURCES.toml` and the licence from two snapshots.
+///
+/// The result is read back the way the shell reads it ([`verify`]) before
+/// it is returned: a snapshot the shell would refuse is an error, never a
+/// release.
 pub fn build(community: &Snapshot, official: &Snapshot) -> Result<Output> {
     let mut data = Vec::new();
     // Checked before anything is appended, so a refused frame leaves the
     // data as it was and its folder can be skipped.
     let mut frame = |bytes: &[u8], counts: &mut Counts| -> Result<Frame> {
-        let unpacked = u32::try_from(bytes.len()).ok().filter(|len| *len <= format::MAX_UNPACKED_BYTES).ok_or("larger than a template folder can be")?;
+        let unpacked = frame_size(bytes)?;
         let packed = compress(bytes)?;
         let frame = Frame {
             offset: u32::try_from(data.len()).map_err(|_| "bundle too large")?,
@@ -445,12 +484,18 @@ pub fn build(community: &Snapshot, official: &Snapshot) -> Result<Output> {
             warn(&format!("skipping community/{folder}: not a template id"));
             continue;
         }
+        if let Some(path) = rejected_file(community, "", folder) {
+            warn(&format!("skipping community/{folder}: {path} is larger than a template file can be"));
+            continue;
+        }
         let Some((_, _, manifest)) = files.iter().find(|(name, _, _)| *name == "template.toml") else {
             warn(&format!("skipping community/{folder}: no template.toml"));
             continue;
         };
-        // One broken template never costs the others theirs.
+        // One broken template never costs the others theirs. Its manifest
+        // must be one the shell installs.
         let packed = catalog_metadata(folder, manifest).and_then(|(name, category)| {
+            shell_manifest(&format!("{folder}/template.toml"), manifest)?;
             drop_unused_images(&mut files);
             package(Folder { folder, name, category, files }, &mut frame, &mut community_counts)
         });
@@ -468,18 +513,32 @@ pub fn build(community: &Snapshot, official: &Snapshot) -> Result<Output> {
         .iter()
         .find(|file| file.path == format!("{OFFICIAL_TEMPLATES}{OFFICIAL_DOCUMENT}"))
         .ok_or_else(|| format!("{}{OFFICIAL_DOCUMENT} is missing", OFFICIAL_TEMPLATES))?;
-    let document_frame = frame(&document.bytes, &mut official_counts)?;
-    let mut official_packages = Vec::new();
+    // Which folders can be bundled is settled before anything is packed
+    // (the manifest's frame comes first, and it lists only those).
+    let mut bundled = Vec::new();
     for (folder, mut files) in folders(&official.files, OFFICIAL_TEMPLATES) {
         if !valid_id(folder) {
             warn(&format!("skipping official/{folder}: not a template id"));
             continue;
         }
+        if let Some(path) = rejected_file(official, OFFICIAL_TEMPLATES, folder) {
+            warn(&format!("skipping official/{folder}: {path} is larger than a template file can be"));
+            continue;
+        }
         drop_unused_images(&mut files);
-        match package(Folder { folder, name: String::new(), category: String::new(), files }, &mut frame, &mut official_counts) {
-            Ok(package) => official_packages.push(package),
+        let mut fits = |bytes: &[u8], _: &mut Counts| frame_size(bytes).map(|unpacked| Frame { unpacked, ..Frame::default() });
+        match package(Folder { folder, name: String::new(), category: String::new(), files: files.clone() }, &mut fits, &mut Counts::default()) {
+            Ok(_) => bundled.push((folder, files)),
             Err(error) => warn(&format!("skipping official/{folder}: {error}")),
         }
+    }
+    // The shared manifest lists only what was bundled: an app whose folder
+    // was left out could be reviewed but never installed.
+    let document = official_document(&document.bytes, |folder| bundled.iter().any(|(name, _)| *name == folder))?;
+    let document_frame = frame(document.as_bytes(), &mut official_counts)?;
+    let mut official_packages = Vec::with_capacity(bundled.len());
+    for (folder, files) in bundled {
+        official_packages.push(package(Folder { folder, name: String::new(), category: String::new(), files }, &mut frame, &mut official_counts).map_err(|error| format!("official/{folder}: {error}"))?);
     }
     official_counts.packages = official_packages.len();
     official_counts.files = official_packages.iter().map(|p| p.files.len()).sum::<usize>() + 1;
@@ -507,16 +566,128 @@ pub fn build(community: &Snapshot, official: &Snapshot) -> Result<Output> {
         catalog_spec(ASSETS, OFFICIAL.repository, &official.commit, None, std::slice::from_ref(&firefox)),
     ];
     let bundle = format::encode(&specs, &data)?;
-    // The installer looks the Firefox assets up by folder.
-    if Bundle::parse(&bundle)?.catalog(ASSETS).and_then(|catalog| catalog.package(FIREFOX)).is_none() {
-        return Err("the bundle lost the Firefox assets".into());
-    }
+    verify(&bundle)?;
     let sources = sources_toml(&[
         (COMMUNITY.catalog, COMMUNITY.repository, "", &community.commit, &community_counts),
         (OFFICIAL.catalog, OFFICIAL.repository, OFFICIAL_TEMPLATES.trim_end_matches('/'), &official.commit, &official_counts),
         (ASSETS, OFFICIAL.repository, "assets/firefox_theme/css", &official.commit, &assets_counts),
     ]);
     Ok(Output { bundle, sources, license })
+}
+
+/// The unpacked length of a frame of `bytes`, if a package may be that large.
+fn frame_size(bytes: &[u8]) -> Result<u32> {
+    u32::try_from(bytes.len()).ok().filter(|len| *len <= format::MAX_UNPACKED_BYTES).ok_or_else(|| "larger than a template folder can be".to_string())
+}
+
+/// A file of `folder` (below `prefix`) that was too large to read.
+fn rejected_file<'a>(snapshot: &'a Snapshot, prefix: &str, folder: &str) -> Option<&'a str> {
+    snapshot
+        .rejected
+        .iter()
+        .map(String::as_str)
+        .find(|path| path.strip_prefix(prefix).and_then(|path| path.split_once('/')).is_some_and(|(name, _)| name == folder))
+}
+
+/// `bytes` read by the shell's own manifest reader, as installing reads it.
+fn shell_manifest(name: &str, bytes: &[u8]) -> Result<Manifest> {
+    let text = std::str::from_utf8(bytes).map_err(|_| format!("{name} is not UTF-8"))?;
+    Manifest::parse(text).map_err(|error| format!("{name}: {error:#}"))
+}
+
+/// The official manifest as the bundle carries it: upstream's text, minus
+/// every app the shell couldn't install (its folder wasn't bundled, or its
+/// id or folder isn't a directory name) and the templates only those apps
+/// used. Nothing else of the text changes; when nothing is left out it is
+/// upstream's, byte for byte. A manifest the shell refuses, before or
+/// after, fails the build.
+fn official_document(bytes: &[u8], bundled: impl Fn(&str) -> bool) -> Result<String> {
+    let name = format!("{OFFICIAL_TEMPLATES}{OFFICIAL_DOCUMENT}");
+    let manifest = shell_manifest(&name, bytes)?;
+    let (kept, dropped): (Vec<_>, Vec<_>) = manifest.apps().partition(|app| app.valid() && bundled(&app.folder));
+    let text = std::str::from_utf8(bytes).map_err(|_| format!("{name} is not UTF-8"))?;
+    if dropped.is_empty() {
+        return Ok(text.to_string());
+    }
+    let used: std::collections::BTreeSet<&str> = kept.iter().flat_map(|app| app.manifest.templates.keys().map(String::as_str)).collect();
+    let mut document: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{name}: {e}"))?;
+    for app in &dropped {
+        let why = if app.valid() { "isn't bundled" } else { "is not a template id" };
+        warn(&format!("leaving official/{} out of the catalog: its folder {} {why}", app.id, app.folder));
+        if let Some(catalog) = document.get_mut("catalog").and_then(toml_edit::Item::as_table_like_mut) {
+            catalog.remove(&app.id);
+        }
+        if let Some(templates) = document.get_mut("templates").and_then(toml_edit::Item::as_table_like_mut) {
+            for key in app.manifest.templates.keys().filter(|key| !used.contains(key.as_str())) {
+                templates.remove(key);
+            }
+        }
+    }
+    let text = document.to_string();
+    let left = shell_manifest(&name, text.as_bytes())?;
+    if !left.apps().map(|app| app.id).eq(kept.into_iter().map(|app| app.id)) {
+        return Err(format!("{name}: leaving out what wasn't bundled changed the other apps"));
+    }
+    Ok(text)
+}
+
+/// Reads a bundle the way the shell does, failing on anything it would
+/// refuse: every frame unpacks to files matching their checksums; a
+/// catalog's shared manifest parses with the shell's reader and every app
+/// it lists lives in a bundled folder; a catalog of folders (the community
+/// one) has a manifest the shell installs in each; every listed id is a
+/// directory name and no catalog lists more than the shell takes; the
+/// Firefox assets are there.
+fn verify(bytes: &[u8]) -> Result<Bundle<'_>> {
+    let bundle = Bundle::parse(bytes)?;
+    for catalog in &bundle.catalogs {
+        let listed = catalog.document.is_none() && catalog.id != ASSETS;
+        for package in &catalog.packages {
+            let raw = inflate(bundle.frame(package.frame), package.frame.unpacked)?;
+            if package.files().count() != package.file_count() {
+                return Err(format!("{}/{} has a damaged file list", catalog.id, package.folder));
+            }
+            let mut manifest = None;
+            for file in package.files() {
+                let bytes = &raw[file.offset as usize..file.offset as usize + file.len as usize];
+                if Sha256::digest(bytes)[..] != file.sha256 {
+                    return Err(format!("{}/{}/{} does not match its checksum", catalog.id, package.folder, file.name));
+                }
+                if file.name == "template.toml" {
+                    manifest = Some(bytes);
+                }
+            }
+            if listed {
+                if !valid_id(package.folder) {
+                    return Err(format!("{}/{} is not a template id", catalog.id, package.folder));
+                }
+                let manifest = manifest.ok_or_else(|| format!("{}/{} has no template.toml", catalog.id, package.folder))?;
+                shell_manifest(&format!("{}/{}/template.toml", catalog.id, package.folder), manifest)?;
+            }
+        }
+        let mut apps = if listed { catalog.packages.len() } else { 0 };
+        if let Some(frame) = catalog.document {
+            let name = format!("the {} catalog's manifest", catalog.id);
+            let text = inflate(bundle.frame(frame), frame.unpacked)?;
+            for app in shell_manifest(&name, &text)?.apps() {
+                if !app.valid() {
+                    return Err(format!("{name} lists {} in {}, not template ids", app.id, app.folder));
+                }
+                if catalog.package(&app.folder).is_none() {
+                    return Err(format!("{name} lists {} but its folder {} isn't bundled", app.id, app.folder));
+                }
+                apps += 1;
+            }
+        }
+        if apps > MAX_APPS {
+            return Err(format!("the {} catalog lists more than {MAX_APPS} templates", catalog.id));
+        }
+    }
+    // The installer looks the Firefox assets up by folder.
+    if bundle.catalog(ASSETS).and_then(|catalog| catalog.package(FIREFOX)).is_none() {
+        return Err("the bundle lost the Firefox assets".into());
+    }
+    Ok(bundle)
 }
 
 /// A folder's files packed into one frame, with their index records.
@@ -593,31 +764,97 @@ fn sources_toml(catalogs: &[(&str, &str, &str, &str, &Counts)]) -> String {
     out
 }
 
+/// A write that didn't complete, and whether the committed files it had
+/// already replaced were put back (the committed snapshot is whole).
+#[derive(Debug)]
+struct WriteFailed {
+    message: String,
+    restored: bool,
+}
+
+/// One changed file: its staged copy, its target and what the target held.
+struct Staged {
+    name: &'static str,
+    partial: PathBuf,
+    path: PathBuf,
+    original: Option<Vec<u8>>,
+}
+
 /// Writes what changed; returns whether anything did.
-fn write(dir: &Path, output: &Output) -> Result<bool> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+fn write(dir: &Path, output: &Output) -> std::result::Result<bool, WriteFailed> {
+    write_with(dir, output, &mut |from, to| std::fs::rename(from, to))
+}
+
+/// [`write`], moving files into place with `rename`.
+fn write_with(dir: &Path, output: &Output, rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>) -> std::result::Result<bool, WriteFailed> {
+    // Nothing is replaced before every file is staged.
+    let untouched = |message: String| WriteFailed { message, restored: true };
+    std::fs::create_dir_all(dir).map_err(|e| untouched(format!("{}: {e}", dir.display())))?;
     // Every changed file is written next to its target first and only then
-    // renamed into place, so a failed write leaves the committed snapshot
-    // whole rather than half replaced.
-    let mut staged: Vec<(PathBuf, PathBuf)> = Vec::new();
+    // renamed into place. If a rename fails, the files already replaced get
+    // their committed bytes back, so the committed snapshot stays whole
+    // rather than half replaced.
+    let mut staged: Vec<Staged> = Vec::new();
     for (name, bytes) in [(BUNDLE_FILE, output.bundle.as_slice()), (SOURCES_FILE, output.sources.as_bytes()), (LICENSE_FILE, output.license.as_slice())] {
-        let path: PathBuf = dir.join(name);
-        if std::fs::read(&path).ok().as_deref() == Some(bytes) {
-            continue;
-        }
-        let partial = dir.join(format!(".{name}.partial"));
-        if let Err(error) = std::fs::write(&partial, bytes) {
-            for (partial, _) in staged.iter().chain([(partial.clone(), path)].iter()) {
-                let _ = std::fs::remove_file(partial);
+        let path = dir.join(name);
+        let original = match std::fs::read(&path) {
+            Ok(original) if original == bytes => continue,
+            Ok(original) => Some(original),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                discard(&staged);
+                return Err(untouched(format!("{}: {error}", path.display())));
             }
-            return Err(format!("{}: {error}", dir.join(name).display()));
+        };
+        let partial = dir.join(format!(".{name}.partial"));
+        let written = std::fs::write(&partial, bytes);
+        staged.push(Staged { name, partial, path, original });
+        if let Err(error) = written {
+            discard(&staged);
+            return Err(untouched(format!("{}: {error}", dir.join(name).display())));
         }
-        staged.push((partial, path));
     }
-    for (partial, path) in &staged {
-        std::fs::rename(partial, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    for (done, file) in staged.iter().enumerate() {
+        if let Err(error) = rename(&file.partial, &file.path) {
+            discard(&staged[done..]);
+            let message = format!("{}: {error}", file.path.display());
+            return Err(match restore(dir, &staged[..done], rename) {
+                Ok(()) => WriteFailed { message, restored: true },
+                Err(restore) => WriteFailed { message: format!("{message}; putting the committed snapshot back failed too: {restore}"), restored: false },
+            });
+        }
     }
     Ok(!staged.is_empty())
+}
+
+/// Removes staged copies that never replaced their targets.
+fn discard(staged: &[Staged]) {
+    for file in staged {
+        let _ = std::fs::remove_file(&file.partial);
+    }
+}
+
+/// Gives files already replaced their committed bytes back (a file that
+/// didn't exist is removed again), newest first; reports every failure.
+fn restore(dir: &Path, replaced: &[Staged], rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>) -> std::result::Result<(), String> {
+    let mut failures = Vec::new();
+    for file in replaced.iter().rev() {
+        let restored = match &file.original {
+            Some(bytes) => {
+                let copy = dir.join(format!(".{}.restore", file.name));
+                let put = std::fs::write(&copy, bytes).and_then(|()| rename(&copy, &file.path));
+                if put.is_err() {
+                    let _ = std::fs::remove_file(&copy);
+                }
+                put
+            }
+            None => std::fs::remove_file(&file.path),
+        };
+        if let Err(error) = restored {
+            failures.push(format!("{}: {error}", file.path.display()));
+        }
+    }
+    if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
 }
 
 #[cfg(test)]
@@ -687,11 +924,16 @@ mod tests {
         (community, official)
     }
 
+    fn snapshot(commit: &str, tarball: &[u8], wanted: fn(&str) -> bool) -> Snapshot {
+        let Tarball { files, rejected } = read_tarball(tarball, wanted).unwrap();
+        Snapshot { commit: commit.into(), files, rejected }
+    }
+
     fn snapshots() -> (Snapshot, Snapshot) {
         let (community, official) = fixtures();
         (
-            Snapshot { commit: COMMUNITY_COMMIT.into(), files: read_tarball(community.as_slice(), wanted_community).unwrap() },
-            Snapshot { commit: OFFICIAL_COMMIT.into(), files: read_tarball(official.as_slice(), wanted_official).unwrap() },
+            snapshot(COMMUNITY_COMMIT, &community, wanted_community),
+            snapshot(OFFICIAL_COMMIT, &official, wanted_official),
         )
     }
 
@@ -760,9 +1002,11 @@ mod tests {
     #[test]
     fn the_committed_snapshot_is_intact_and_recorded() {
         let dir = root().join(OUT_DIR);
+        // As `templates sync --check` reads it, without the network: every
+        // frame, the official manifest included, read as the shell reads it.
+        let recorded = committed(&dir).unwrap();
         let bytes = std::fs::read(dir.join(BUNDLE_FILE)).unwrap();
         let bundle = Bundle::parse(&bytes).unwrap();
-        let recorded = recorded(&dir).unwrap();
         for catalog in &bundle.catalogs {
             assert_eq!(recorded.get(catalog.id).map(String::as_str), Some(catalog.commit));
         }
@@ -780,15 +1024,18 @@ mod tests {
         community.files.push(file("broken/template.toml", b"\xff\xfe[catalog"));
         community.files.push(file("unparsable/template.toml", b"[catalog.unparsable\nname ="));
         // More files than a template may have.
-        community.files.push(file("crowded/template.toml", b"[catalog.crowded]\nname = \"Crowded\"\n"));
+        community.files.push(file("crowded/template.toml", b"[catalog.crowded]\nname = \"Crowded\"\n[templates.crowded]\ninput_path = \"part000.conf\"\noutput_path = \"~/.config/crowded.conf\"\n"));
         for i in 0..format::MAX_FILES {
             community.files.push(file(&format!("crowded/part{i:03}.conf"), b"x"));
         }
         // A display name longer than the index can store.
-        let long = format!("[catalog.verbose]\nname = \"{}\"\n", "v".repeat(usize::from(u16::MAX) + 1));
+        // Valid TOML the shell still refuses (a template id that is no
+        // directory name), so it could never be installed.
+        community.files.push(file("refused/template.toml", b"[catalog.refused]\nname = \"Refused\"\n[templates.\"bad id\"]\ninput_path = \"x.conf\"\noutput_path = \"~/.config/x.conf\"\n"));
+        let long = format!("[catalog.verbose]\nname = \"{}\"\n[templates.verbose]\ninput_path = \"v.conf\"\noutput_path = \"~/.config/v.conf\"\n", "v".repeat(usize::from(u16::MAX) + 1));
         community.files.push(file("verbose/template.toml", long.as_bytes()));
         // Larger than a folder may unpack to (refused before compressing).
-        community.files.push(file("huge/template.toml", b"[catalog.huge]\nname = \"Huge\"\n"));
+        community.files.push(file("huge/template.toml", b"[catalog.huge]\nname = \"Huge\"\n[templates.huge]\ninput_path = \"part0.bin\"\noutput_path = \"~/.config/huge.bin\"\n"));
         let chunk = vec![0u8; 7 << 20];
         for i in 0..5 {
             community.files.push(file(&format!("huge/part{i}.bin"), &chunk));
@@ -835,5 +1082,190 @@ mod tests {
     #[test]
     fn the_snapshot_is_left_out_of_the_release_hashes() {
         assert!(mandara_version::manifest::UNHASHED.contains(&OUT_DIR));
+    }
+
+    /// One file too large for a template costs only its own template: the
+    /// download goes on, and the folder is left out whole rather than
+    /// bundled without it.
+    #[test]
+    fn an_oversized_file_leaves_out_only_its_template() {
+        let big = vec![0u8; MAX_FILE_BYTES as usize + 1];
+        let tarball = tarball(
+            &format!("community-templates-{COMMUNITY_COMMIT}"),
+            &[
+                ("oversized/template.toml", 0o644, b"[catalog.oversized]\nname = \"Oversized\"\n[templates.oversized]\ninput_path = \"small.conf\"\noutput_path = \"~/.config/o.conf\"\n"),
+                ("oversized/small.conf", 0o644, b"x = 1\n"),
+                ("oversized/data.bin", 0o644, &big),
+                ("zed/template.toml", 0o644, b"[catalog.zed]\nname = \"Zed\"\n[templates.zed]\ninput_path = \"zed.json\"\noutput_path = \"~/.config/zed/themes/mandara.json\"\n"),
+                ("zed/zed.json", 0o644, b"{}\n"),
+            ],
+        );
+        let community = snapshot(COMMUNITY_COMMIT, &tarball, wanted_community);
+        assert_eq!(community.rejected, ["oversized/data.bin"]);
+        assert!(community.files.iter().all(|file| file.path != "oversized/data.bin"), "never read");
+        let (_, official) = snapshots();
+        let output = build(&community, &official).unwrap();
+        let bundle = Bundle::parse(&output.bundle).unwrap();
+        assert_eq!(bundle.catalog("community").unwrap().packages.iter().map(|p| p.folder).collect::<Vec<_>>(), ["zed"]);
+    }
+
+    /// The official manifest in the bundle names only apps whose folder was
+    /// bundled, so everything the shell lists installs; apps sharing a
+    /// bundled folder stay, and the rest of the text is upstream's.
+    #[test]
+    fn the_official_manifest_lists_only_bundled_apps() {
+        let (community, mut official) = snapshots();
+        let upstream = "[catalog.gtk3]\nname = \"GTK 3\"\ncategory = \"system\"\n[catalog.gtk4]\nname = \"GTK 4\"\n[catalog.crowded]\nname = \"Crowded\"\n[catalog.heavy]\nname = \"Heavy\"\n\
+            # gtk3 and gtk4 share the gtk folder\n\
+            [templates.gtk3]\ninput_path = \"gtk/gtk3.css\"\noutput_path = \"~/.config/gtk-3.0/mandara.css\"\n\
+            [templates.gtk4]\ninput_path = \"gtk/gtk4.css\"\noutput_path = \"~/.config/gtk-4.0/mandara.css\"\n\
+            [templates.crowded]\ninput_path = \"crowded/a.conf\"\noutput_path = \"~/.config/crowded.conf\"\n\
+            [templates.crowded_extra]\ninput_path = \"crowded/b.conf\"\noutput_path = \"~/.config/crowded-extra.conf\"\n\
+            [templates.heavy]\ninput_path = \"heavy/a.conf\"\noutput_path = \"~/.config/heavy.conf\"\n";
+        official.files.iter_mut().find(|file| file.path.ends_with(OFFICIAL_DOCUMENT)).unwrap().bytes = upstream.as_bytes().to_vec();
+        official.files.push(file("assets/templates/gtk/gtk4.css", b"b {}\n"));
+        // Too many files, and a file too large to read.
+        for i in 0..=format::MAX_FILES {
+            official.files.push(file(&format!("assets/templates/crowded/{i:03}.conf"), b"x"));
+        }
+        official.files.push(file("assets/templates/heavy/a.conf", b"x"));
+        official.rejected.push("assets/templates/heavy/huge.bin".into());
+        official.files.sort_by(|a, b| a.path.cmp(&b.path));
+        let output = build(&community, &official).unwrap();
+        let bundle = Bundle::parse(&output.bundle).unwrap();
+        let catalog = bundle.catalog("official").unwrap();
+        assert_eq!(catalog.packages.iter().map(|p| p.folder).collect::<Vec<_>>(), ["gtk"]);
+        let frame = catalog.document.unwrap();
+        let document = String::from_utf8(inflate(bundle.frame(frame), frame.unpacked).unwrap()).unwrap();
+        let manifest = Manifest::parse(&document).unwrap();
+        assert_eq!(manifest.apps().map(|app| (app.id, app.folder)).collect::<Vec<_>>(), [("gtk3".to_string(), "gtk".to_string()), ("gtk4".into(), "gtk".into())]);
+        assert_eq!(manifest.templates.keys().collect::<Vec<_>>(), ["gtk3", "gtk4"], "the templates only the left-out apps used are gone");
+        assert!(document.contains("# gtk3 and gtk4 share the gtk folder\n[templates.gtk3]\ninput_path = \"gtk/gtk3.css\""), "the rest is upstream's text:\n{document}");
+        // Nothing left out: upstream's bytes exactly.
+        let (community, official) = snapshots();
+        let output = build(&community, &official).unwrap();
+        let bundle = Bundle::parse(&output.bundle).unwrap();
+        let frame = bundle.catalog("official").unwrap().document.unwrap();
+        let upstream = &official.files.iter().find(|file| file.path.ends_with(OFFICIAL_DOCUMENT)).unwrap().bytes;
+        assert_eq!(&inflate(bundle.frame(frame), frame.unpacked).unwrap(), upstream);
+    }
+
+    /// A manifest the shell's reader refuses would cost the whole official
+    /// catalog: it fails the build, and a release keeps the committed one.
+    #[test]
+    fn an_official_manifest_the_shell_refuses_keeps_the_committed_snapshot() {
+        let (community, official) = snapshots();
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), &build(&community, &official).unwrap()).unwrap();
+        let before = std::fs::read(dir.path().join(BUNDLE_FILE)).unwrap();
+        let mut refused = official.clone();
+        refused.commit = "5555555555555555555555555555555555555555".into();
+        refused.files.iter_mut().find(|file| file.path.ends_with(OFFICIAL_DOCUMENT)).unwrap().bytes =
+            b"[catalog.gtk3]\nname = \"GTK 3\"\n[templates.\"gtk 3\"]\ninput_path = \"gtk/gtk3.css\"\noutput_path = \"~/x.css\"\n".to_vec();
+        assert!(build(&community, &refused).unwrap_err().contains("builtin.toml"));
+        assert!(refresh(dir.path(), &community, &refused, true).unwrap().is_none());
+        assert_eq!(std::fs::read(dir.path().join(BUNDLE_FILE)).unwrap(), before);
+    }
+
+    /// A bundle with an official manifest `document` (one `gtk` folder) and
+    /// the Firefox assets, packed directly.
+    fn bundle_with(document: &[u8]) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut frame = |bytes: &[u8]| {
+            let packed = compress(bytes).unwrap();
+            let frame = Frame { offset: data.len() as u32, len: packed.len() as u32, unpacked: bytes.len() as u32 };
+            data.extend_from_slice(&packed);
+            frame
+        };
+        let document = frame(document);
+        let package = |folder, frame, name, bytes: &[u8]| PackageSpec {
+            folder,
+            name: "",
+            category: "",
+            frame,
+            files: vec![FileEntry { name, mode: 0o644, offset: 0, len: bytes.len() as u32, sha256: Sha256::digest(bytes).into() }],
+        };
+        let (css, licence) = (b"a {}\n", b"MIT License\n");
+        let gtk = package("gtk", frame(css), "gtk3.css", css);
+        let firefox = package(FIREFOX, frame(licence), "LICENSE", licence);
+        let specs = [
+            CatalogSpec { id: "official", repository: "r", commit: OFFICIAL_COMMIT, document: Some(document), packages: vec![gtk] },
+            CatalogSpec { id: ASSETS, repository: "r", commit: OFFICIAL_COMMIT, document: None, packages: vec![firefox] },
+        ];
+        format::encode(&specs, &data).unwrap()
+    }
+
+    /// The release check reads every frame the way the shell does, the
+    /// official manifest included: one that doesn't unpack, that the
+    /// shell's reader refuses, or that lists an app without its folder,
+    /// fails it.
+    #[test]
+    fn the_check_reads_the_official_manifest_as_the_shell_does() {
+        let good = b"[catalog.gtk3]\nname = 'GTK 3'\n[templates.gtk3]\ninput_path = 'gtk/gtk3.css'\noutput_path = '~/x.css'\n";
+        verify(&bundle_with(good)).unwrap();
+        let unbundled = b"[catalog.gtk3]\nname = 'GTK 3'\n[catalog.gone]\nname = 'Gone'\n[templates.gtk3]\ninput_path = 'gtk/gtk3.css'\noutput_path = '~/x.css'\n[templates.gone]\ninput_path = 'gone/a.css'\noutput_path = '~/y.css'\n";
+        assert!(verify(&bundle_with(unbundled)).unwrap_err().contains("gone"));
+        let refused = b"[catalog.gtk3]\nname = 'GTK 3'\n[templates.'gtk 3']\ninput_path = 'gtk/gtk3.css'\noutput_path = '~/x.css'\n";
+        assert!(verify(&bundle_with(refused)).is_err());
+        // A damaged manifest frame, through `templates sync --check`'s
+        // offline half: the package checksums alone would pass.
+        let (community, official) = snapshots();
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), &build(&community, &official).unwrap()).unwrap();
+        committed(dir.path()).unwrap();
+        let mut bytes = std::fs::read(dir.path().join(BUNDLE_FILE)).unwrap();
+        let frame = Bundle::parse(&bytes).unwrap().catalog("official").unwrap().document.unwrap();
+        let data = 12 + u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        // The frame's zstd magic number.
+        bytes[data + frame.offset as usize] ^= 0xff;
+        std::fs::write(dir.path().join(BUNDLE_FILE), &bytes).unwrap();
+        Bundle::parse(&bytes).expect("the index alone still reads");
+        assert!(committed(dir.path()).is_err());
+    }
+
+    /// A rename that fails halfway through a write puts back what it had
+    /// replaced, so "kept the committed snapshot" is true; if even that
+    /// fails, the sync fails, `--keep-on-failure` or not.
+    #[test]
+    fn a_failed_write_restores_the_committed_snapshot_or_fails() {
+        let (community, official) = snapshots();
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), &build(&community, &official).unwrap()).unwrap();
+        let files = || [BUNDLE_FILE, SOURCES_FILE, LICENSE_FILE].map(|name| std::fs::read(dir.path().join(name)).unwrap());
+        let before = files();
+        let leftovers = || std::fs::read_dir(dir.path()).unwrap().filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with('.')).count();
+        let newer = Snapshot { commit: "6666666666666666666666666666666666666666".into(), ..community.clone() };
+        let output = build(&newer, &official).unwrap();
+        // The bundle is renamed into place, then SOURCES.toml fails.
+        let mut sources_fail = |from: &Path, to: &Path| {
+            if to.ends_with(SOURCES_FILE) { Err(std::io::Error::other("disk full")) } else { std::fs::rename(from, to) }
+        };
+        let failed = write_with(dir.path(), &output, &mut sources_fail).unwrap_err();
+        assert!(failed.restored && failed.message.contains("disk full"), "{failed:?}");
+        assert_eq!(files(), before, "the replaced bundle.bin is back");
+        assert_eq!(leftovers(), 0, "no staged or restore copies stay");
+        // Putting it back fails too: the snapshot is mixed, which is an error.
+        let mut renames = 0;
+        let mut then_nothing = |from: &Path, to: &Path| {
+            renames += 1;
+            if renames == 1 { std::fs::rename(from, to) } else { Err(std::io::Error::other("read-only")) }
+        };
+        let failed = write_with(dir.path(), &output, &mut then_nothing).unwrap_err();
+        assert!(!failed.restored && failed.message.contains("failed too"), "{failed:?}");
+        assert_eq!(leftovers(), 0);
+        // Through the sync: a restored failure keeps the snapshot with a
+        // warning; an unrestored one is an error even with keep-on-failure.
+        std::fs::write(dir.path().join(BUNDLE_FILE), &before[0]).unwrap();
+        let restored = refresh_with(dir.path(), &newer, &official, true, |dir, output| write_with(dir, output, &mut sources_fail));
+        assert!(restored.unwrap().is_none());
+        assert_eq!(files(), before);
+        let mut renames = 0;
+        let mixed = refresh_with(dir.path(), &newer, &official, true, |dir, output| {
+            write_with(dir, output, &mut |from, to| {
+                renames += 1;
+                if renames == 1 { std::fs::rename(from, to) } else { Err(std::io::Error::other("read-only")) }
+            })
+        });
+        assert!(mixed.unwrap_err().contains("failed too"));
     }
 }
