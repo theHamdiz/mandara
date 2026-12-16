@@ -11649,3 +11649,12 @@
 "{file} describes {other} instead of {version}" = "{file} beschreibt {other} statt {version}"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path} ist ein Entwicklungs-Build: Baue das Begleitprogramm daneben mit `cargo build -p {package}`"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "{path} ist nicht beschreibbar; führe `mandara install --companion {id}` erneut aus"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "{path} ist jetzt Mandara {found}, nicht {version}: Starte Mandara und Studio neu und installiere dann erneut"
+"{path} didn't say its version, so nothing was installed beside it" = "{path} hat seine Version nicht genannt, daher wurde daneben nichts installiert"
+"{path} changed while its companions were updating" = "{path} hat sich geändert, während seine Begleitprogramme aktualisiert wurden"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "{title} konnte nicht zurückgesetzt werden ({error}); Mandara selbst wurde nicht verändert, führe das Zurücksetzen also erneut aus"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "Die vorherige Kopie von {title} gehört zu einer anderen Mandara-Installation und bleibt daher unverändert"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "Die vorherige Kopie von {title} stammt nicht aus der wiederhergestellten Version und bleibt daher unverändert; führe danach `mandara companion install {id}` aus"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} wurde nicht aktualisiert und behält seine vorherige Version ({error}). Öffne Studio erneut und installiere es unter KI-Shell-Agent neu, oder führe `mandara companion install {id}` aus."

@@ -11645,3 +11645,12 @@
 "{file} describes {other} instead of {version}" = "{file} describe {other} en lugar de {version}"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path} es una compilación de desarrollo: compila el complemento a su lado con `cargo build -p {package}`"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "No se puede escribir en {path}; vuelve a ejecutar `mandara install --companion {id}`"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "{path} ahora es Mandara {found}, no {version}: reinicia Mandara y Studio y vuelve a instalarlo"
+"{path} didn't say its version, so nothing was installed beside it" = "{path} no indicó su versión, así que no se instaló nada junto a él"
+"{path} changed while its companions were updating" = "{path} cambió mientras se actualizaban sus complementos"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "No se pudo revertir {title} ({error}); Mandara no se modificó, así que vuelve a ejecutar la reversión"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "La copia anterior de {title} pertenece a otra instalación de Mandara, así que se queda como está"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "La copia anterior de {title} no es de la versión que se restaura, así que se queda como está; ejecuta `mandara companion install {id}` después"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} no se actualizó y conserva su versión anterior ({error}). Vuelve a abrir Studio e instálalo de nuevo en Agente de shell con IA, o ejecuta `mandara companion install {id}`."

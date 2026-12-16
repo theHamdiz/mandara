@@ -11410,3 +11410,12 @@
 "{file} describes {other} instead of {version}" = "{file} menjelaskan {other}, bukan {version}"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path} adalah build pengembangan: buat pendampingnya di sebelahnya dengan `cargo build -p {package}`"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "{path} tidak bisa ditulisi; jalankan lagi `mandara install --companion {id}`"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "{path} sekarang Mandara {found}, bukan {version}: mulai ulang Mandara dan Studio, lalu pasang lagi"
+"{path} didn't say its version, so nothing was installed beside it" = "{path} tidak menyebutkan versinya, jadi tidak ada yang dipasang di sebelahnya"
+"{path} changed while its companions were updating" = "{path} berubah saat pendampingnya diperbarui"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "{title} tidak dapat dikembalikan ({error}); Mandara sendiri tidak diubah, jadi jalankan pengembalian lagi"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "Salinan sebelumnya dari {title} milik pemasangan Mandara lain, jadi dibiarkan apa adanya"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "Salinan sebelumnya dari {title} bukan dari versi yang dipulihkan, jadi dibiarkan apa adanya; jalankan `mandara companion install {id}` sesudahnya"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} tidak diperbarui dan tetap memakai versi sebelumnya ({error}). Buka ulang Studio dan pasang lagi di Agen shell AI, atau jalankan `mandara companion install {id}`."

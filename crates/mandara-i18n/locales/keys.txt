@@ -8564,6 +8564,10 @@ The world clock holds up to {n} cities
 The world is like a Mask dancing. If you want to see it well, you do not stand in one place.
 The {corner} corner has no action
 The {language} language pack was downloaded but couldn't be loaded
+The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again
+The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`.
+The {title}'s previous copy belongs to another Mandara installation, so it stays as it is
+The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards
 The × on a popup only hides it; it stays in the history
 Their button and mark turn coral
 Their files stay in {home}
@@ -10761,12 +10765,15 @@ your default
 {package} is part of your system and can't be removed here
 {page} is back to its defaults — Undo is under Recent changes
 {path} already exists, so no command is added
+{path} changed while its companions were updating
+{path} didn't say its version, so nothing was installed beside it
 {path} in the archive doesn't match update.json
 {path} in the archive isn't an executable
 {path} is a custom autostart entry; Mandara left it unchanged
 {path} is a development build: build the companion next to it with `cargo build -p {package}`
 {path} is a development build; rebuild it from source (or pass --force-dev)
 {path} is made by Nix (Home Manager or NixOS) and is read-only: add this line to its Nix configuration, rebuild, and run `mandara setup` again: {line}
+{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again
 {path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again.
 {path} is owned by root and your config directory is outside your home folder, so Studio cannot restore fontconfig automatically. Adjust permissions there and sync again to finish restoring.
 {path} is owned by root, so automatic font sync cannot write its drop-in there. Approve once to install Mandara's aliases in ~/.config/fontconfig/conf.d without touching your fonts.conf.

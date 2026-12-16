@@ -11309,3 +11309,12 @@
 "{file} describes {other} instead of {version}" = "{file} inaeleza {other} badala ya {version}"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path} ni muundo wa uendelezaji: jenga programu saidizi kando yake kwa `cargo build -p {package}`"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "{path} haiwezi kuandikwa; endesha tena `mandara install --companion {id}`"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "{path} sasa ni Mandara {found}, si {version}: anzisha upya Mandara na Studio, kisha sakinisha tena"
+"{path} didn't say its version, so nothing was installed beside it" = "{path} haikutaja toleo lake, kwa hiyo hakuna kilichosakinishwa kando yake"
+"{path} changed while its companions were updating" = "{path} ilibadilika wakati programu zake saidizi zikisasishwa"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "{title} haikuweza kurudishwa nyuma ({error}); Mandara yenyewe haikubadilishwa, kwa hiyo endesha urejeshaji tena"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "Nakala ya awali ya {title} ni ya usakinishaji mwingine wa Mandara, kwa hiyo inabaki ilivyo"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "Nakala ya awali ya {title} si ya toleo linalorejeshwa, kwa hiyo inabaki ilivyo; endesha `mandara companion install {id}` baadaye"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} haikusasishwa na inabaki na toleo lake la awali ({error}). Fungua Studio upya na uisakinishe tena katika Wakala wa shell wa AI, au endesha `mandara companion install {id}`."

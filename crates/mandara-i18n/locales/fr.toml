@@ -11651,3 +11651,12 @@
 "{file} describes {other} instead of {version}" = "{file} décrit {other} au lieu de {version}"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path} est une version de développement : compilez le compagnon à côté avec `cargo build -p {package}`"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "{path} n’est pas accessible en écriture ; relancez `mandara install --companion {id}`"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "{path} est maintenant Mandara {found}, et non {version} : redémarrez Mandara et Studio, puis réinstallez"
+"{path} didn't say its version, so nothing was installed beside it" = "{path} n’a pas indiqué sa version, donc rien n’a été installé à côté"
+"{path} changed while its companions were updating" = "{path} a changé pendant la mise à jour de ses compagnons"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "Impossible de rétablir la version précédente de {title} ({error}) ; Mandara lui-même n’a pas été modifié, relancez donc le retour arrière"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "La copie précédente de {title} appartient à une autre installation de Mandara, elle reste donc telle quelle"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "La copie précédente de {title} ne provient pas de la version restaurée, elle reste donc telle quelle ; lancez ensuite `mandara companion install {id}`"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} n’a pas été mis à jour et garde sa version précédente ({error}). Rouvrez Studio et réinstallez-le dans Agent IA du shell, ou lancez `mandara companion install {id}`."

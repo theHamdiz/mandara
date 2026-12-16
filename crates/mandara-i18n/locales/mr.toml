@@ -11310,3 +11310,12 @@
 "{file} describes {other} instead of {version}" = "{file} मध्ये {version} ऐवजी {other} वर्णन केले आहे"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path} हे डेव्हलपमेंट बिल्ड आहे: सोबती प्रोग्राम त्याच्या शेजारी `cargo build -p {package}` ने तयार करा"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "{path} मध्ये लिहिता येत नाही; `mandara install --companion {id}` पुन्हा चालवा"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "{path} आता Mandara {found} आहे, {version} नाही: Mandara आणि Studio पुन्हा सुरू करा, मग पुन्हा स्थापित करा"
+"{path} didn't say its version, so nothing was installed beside it" = "{path} ने आपली आवृत्ती सांगितली नाही, म्हणून त्याच्या शेजारी काहीही स्थापित केले नाही"
+"{path} changed while its companions were updating" = "सोबती प्रोग्राम अद्ययावत होत असताना {path} बदलले"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "{title} मागील स्थितीत परत आणता आले नाही ({error}); Mandara स्वतः बदलले नाही, म्हणून रोलबॅक पुन्हा चालवा"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "{title} ची मागील प्रत Mandara च्या दुसऱ्या स्थापनेची आहे, म्हणून ती आहे तशीच राहील"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "{title} ची मागील प्रत पुनर्संचयित होत असलेल्या आवृत्तीची नाही, म्हणून ती आहे तशीच राहील; नंतर `mandara companion install {id}` चालवा"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} अद्ययावत झाले नाही आणि मागील आवृत्तीवरच आहे ({error}). Studio पुन्हा उघडा आणि AI शेल सहाय्यक मध्ये ते पुन्हा स्थापित करा, किंवा `mandara companion install {id}` चालवा."

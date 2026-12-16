@@ -11310,3 +11310,12 @@
 "{file} describes {other} instead of {version}" = "{file} {version}కి బదులు {other}ని వివరిస్తుంది"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path} డెవలప్‌మెంట్ బిల్డ్: సహచర ప్రోగ్రామ్‌ను దాని పక్కన `cargo build -p {package}`తో నిర్మించండి"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "{path}లో రాయలేము; `mandara install --companion {id}`ని మళ్లీ నడపండి"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "{path} ఇప్పుడు Mandara {found}, {version} కాదు: Mandara మరియు Studio ని మళ్లీ ప్రారంభించి, మళ్లీ ఇన్‌స్టాల్ చేయండి"
+"{path} didn't say its version, so nothing was installed beside it" = "{path} తన వెర్షన్ చెప్పలేదు, కాబట్టి దాని పక్కన ఏదీ ఇన్‌స్టాల్ చేయలేదు"
+"{path} changed while its companions were updating" = "సహచర ప్రోగ్రామ్‌లు నవీకరించబడుతున్నప్పుడు {path} మారింది"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "{title} ని వెనక్కి తీసుకురాలేకపోయాం ({error}); Mandara మారలేదు, కాబట్టి రోల్‌బ్యాక్‌ను మళ్లీ అమలు చేయండి"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "{title} యొక్క మునుపటి ప్రతి మరో Mandara ఇన్‌స్టాలేషన్‌కు చెందినది, కాబట్టి అది అలాగే ఉంటుంది"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "{title} యొక్క మునుపటి ప్రతి పునరుద్ధరిస్తున్న వెర్షన్‌ది కాదు, కాబట్టి అది అలాగే ఉంటుంది; తర్వాత `mandara companion install {id}` అమలు చేయండి"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} నవీకరించబడలేదు, దాని మునుపటి వెర్షన్‌లోనే ఉంది ({error}). Studio ని మళ్లీ తెరిచి AI షెల్ సహాయకుడు లో మళ్లీ ఇన్‌స్టాల్ చేయండి, లేదా `mandara companion install {id}` అమలు చేయండి."

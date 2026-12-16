@@ -11409,3 +11409,12 @@
 "{file} describes {other} instead of {version}" = "{file}이(가) {version} 대신 {other}을(를) 설명합니다"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path}은(는) 개발 빌드입니다: `cargo build -p {package}`로 그 옆에 보조 프로그램을 빌드하세요"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "{path}에 쓸 수 없습니다. `mandara install --companion {id}`을(를) 다시 실행하세요"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "{path}는 이제 {version}이 아니라 Mandara {found}입니다. Mandara와 Studio를 다시 시작한 뒤 다시 설치하세요"
+"{path} didn't say its version, so nothing was installed beside it" = "{path}가 버전을 알려 주지 않아 그 옆에 아무것도 설치하지 않았습니다"
+"{path} changed while its companions were updating" = "보조 프로그램을 업데이트하는 동안 {path}가 바뀌었습니다"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "{title}을(를) 되돌리지 못했습니다({error}). Mandara 자체는 바뀌지 않았으니 롤백을 다시 실행하세요"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "{title}의 이전 사본은 다른 Mandara 설치의 것이므로 그대로 둡니다"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "{title}의 이전 사본은 복원하는 버전의 것이 아니므로 그대로 둡니다. 나중에 `mandara companion install {id}`를 실행하세요"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title}이(가) 업데이트되지 않아 이전 버전을 유지합니다({error}). Studio를 다시 열고 AI 셸 에이전트에서 다시 설치하거나 `mandara companion install {id}`를 실행하세요."

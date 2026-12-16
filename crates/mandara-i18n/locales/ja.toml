@@ -11652,3 +11652,12 @@
 "{file} describes {other} instead of {version}" = "{file} は {version} ではなく {other} を記述しています"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path} は開発ビルドです: `cargo build -p {package}` でその隣にコンパニオンをビルドしてください"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "{path} に書き込めません。`mandara install --companion {id}` を再実行してください"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "{path} は Mandara {found} になっており、{version} ではありません。Mandara と Studio を再起動してから、もう一度インストールしてください"
+"{path} didn't say its version, so nothing was installed beside it" = "{path} がバージョンを返さなかったため、その横には何もインストールしませんでした"
+"{path} changed while its companions were updating" = "コンパニオンの更新中に {path} が変更されました"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "{title} をロールバックできませんでした ({error})。Mandara 自体は変更されていないので、ロールバックをもう一度実行してください"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "{title} の以前のコピーは別の Mandara インストールのものなので、そのままにします"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "{title} の以前のコピーは復元するバージョンのものではないので、そのままにします。後で `mandara companion install {id}` を実行してください"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} は更新されず、以前のバージョンのままです ({error})。Studio を開き直して AI シェルエージェント で再インストールするか、`mandara companion install {id}` を実行してください。"

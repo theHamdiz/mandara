@@ -11646,3 +11646,12 @@
 "{file} describes {other} instead of {version}" = "{file} 描述的是 {other} 而不是 {version}"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path} 是开发构建：请用 `cargo build -p {package}` 在它旁边构建配套程序"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "{path} 不可写；请重新运行 `mandara install --companion {id}`"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "{path} 现在是 Mandara {found}，而不是 {version}：请重启 Mandara 和 Studio，然后重新安装"
+"{path} didn't say its version, so nothing was installed beside it" = "{path} 没有报告其版本，因此未在其旁边安装任何内容"
+"{path} changed while its companions were updating" = "在更新其配套程序时，{path} 已发生变化"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "无法回滚 {title}（{error}）；Mandara 本身未被更改，请再次运行回滚"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "{title} 的上一个副本属于另一个 Mandara 安装，因此保持不变"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "{title} 的上一个副本不属于正在恢复的版本，因此保持不变；之后请运行 `mandara companion install {id}`"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} 未更新，仍保留之前的版本（{error}）。请重新打开 Studio 并在 AI Shell 助手 中重新安装，或运行 `mandara companion install {id}`。"

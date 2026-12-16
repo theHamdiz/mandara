@@ -11650,3 +11650,12 @@
 "{file} describes {other} instead of {version}" = "{file} описывает {other} вместо {version}"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path} — сборка для разработки: соберите компаньон рядом с ней командой `cargo build -p {package}`"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "Нет записи в {path}; снова выполните `mandara install --companion {id}`"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "{path} теперь Mandara {found}, а не {version}: перезапустите Mandara и Studio, затем установите снова"
+"{path} didn't say its version, so nothing was installed beside it" = "{path} не сообщил свою версию, поэтому рядом с ним ничего не установлено"
+"{path} changed while its companions were updating" = "{path} изменился во время обновления его компаньонов"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "Не удалось откатить {title} ({error}); сам Mandara не изменён, поэтому запустите откат ещё раз"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "Предыдущая копия {title} принадлежит другой установке Mandara, поэтому она остаётся как есть"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "Предыдущая копия {title} не относится к восстанавливаемой версии, поэтому она остаётся как есть; затем выполните `mandara companion install {id}`"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} не обновлён и остаётся на предыдущей версии ({error}). Откройте Studio заново и переустановите его в разделе ИИ-агент оболочки или выполните `mandara companion install {id}`."

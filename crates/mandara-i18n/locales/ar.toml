@@ -11654,3 +11654,12 @@
 "{file} describes {other} instead of {version}" = "يصف {file} الإصدار {other} بدلًا من {version}"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path} نسخة تطوير: ابنِ الرفيق بجانبها باستخدام `cargo build -p {package}`"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "لا يمكن الكتابة في {path}؛ أعد تشغيل `mandara install --companion {id}`"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "أصبح {path} الآن Mandara {found} وليس {version}: أعد تشغيل Mandara والستوديو ثم ثبّته من جديد"
+"{path} didn't say its version, so nothing was installed beside it" = "لم يُعلن {path} عن إصداره، لذا لم يُثبَّت شيء بجانبه"
+"{path} changed while its companions were updating" = "تغيّر {path} أثناء تحديث رفاقه"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "تعذّر التراجع عن {title} ({error})؛ لم يتغيّر Mandara نفسه، لذا أعد تشغيل التراجع"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "النسخة السابقة من {title} تخص تثبيتًا آخر لـ Mandara، لذا تبقى كما هي"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "النسخة السابقة من {title} ليست من الإصدار الذي تجري استعادته، لذا تبقى كما هي؛ شغّل `mandara companion install {id}` بعد ذلك"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "لم يُحدَّث {title} ويحتفظ بإصداره السابق ({error}). أعد فتح الستوديو وثبّته من جديد من وكيل أوامر ذكي، أو شغّل `mandara companion install {id}`."

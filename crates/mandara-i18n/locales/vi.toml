@@ -11309,3 +11309,12 @@
 "{file} describes {other} instead of {version}" = "{file} mô tả {other} thay vì {version}"
 "{path} is a development build: build the companion next to it with `cargo build -p {package}`" = "{path} là bản dựng phát triển: hãy dựng chương trình đồng hành cạnh nó bằng `cargo build -p {package}`"
 "{path} isn't writable; re-run `mandara install --companion {id}`" = "Không ghi được vào {path}; hãy chạy lại `mandara install --companion {id}`"
+
+# ── Companion updates, installs and rollback (#320) ─────────
+"{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again" = "{path} giờ là Mandara {found}, không phải {version}: hãy khởi động lại Mandara và Studio rồi cài đặt lại"
+"{path} didn't say its version, so nothing was installed beside it" = "{path} không cho biết phiên bản của nó, nên không có gì được cài đặt bên cạnh"
+"{path} changed while its companions were updating" = "{path} đã thay đổi trong khi các chương trình đồng hành của nó đang được cập nhật"
+"The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "Không thể khôi phục {title} về bản trước ({error}); bản thân Mandara không bị thay đổi, hãy chạy lại thao tác khôi phục"
+"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "Bản sao trước đó của {title} thuộc về một bản cài đặt Mandara khác, nên được giữ nguyên"
+"The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "Bản sao trước đó của {title} không thuộc phiên bản đang được khôi phục, nên được giữ nguyên; sau đó hãy chạy `mandara companion install {id}`"
+"The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} không được cập nhật và giữ phiên bản trước ({error}). Mở lại Studio và cài đặt lại trong Trợ lý shell AI, hoặc chạy `mandara companion install {id}`."
