@@ -210,8 +210,8 @@ can switch off in Studio → Plugins without losing a setting.
   longer offers plugins that have nothing to show in a bar, such as
   Profiles & backups, Privacy center, Window switcher, Boot look, Sound
   themes, GPUI Universe, Performance, Maintenance, Typography, Motion,
-  App templates and Date, time & location. (#329, #330, #331, #332,
-  #333, #334, #335)
+  App templates, Date, time & location and Keyboard shortcuts. (#329,
+  #330, #331, #332, #333, #334, #335, #336)
 
 ## 0.53.1 — 2026-12-16
 
