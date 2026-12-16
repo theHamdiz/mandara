@@ -4,13 +4,17 @@
 //! microphone, the camera and screen sharing for the Privacy indicators
 //! plugin's bar chip and the privacy pill.
 //!
-//! Switched off or removed, the privacy monitor stops (the Privacy chip
-//! stays empty and no privacy pill shows) and Studio's page offers the
-//! plugin instead. Saved settings are kept. Offline mode is a safety
-//! switch, so it keeps its saved value while the plugin is off: switching
-//! the plugin off never lets Mandara go back online. Presentation mode's
-//! own screen-sharing watch belongs to Presentation mode and is
-//! unaffected.
+//! Switched off or removed, the privacy monitor stops watching for the
+//! indicators and Studio's page offers the plugin instead. Saved settings
+//! are kept. Offline mode is a safety switch, so it keeps its saved value
+//! while the plugin is off: switching the plugin off never lets Mandara go
+//! back online.
+//!
+//! Presentation mode following screen sharing is its own (opt-in) feature
+//! and is unaffected: while it is set to follow sharing, the screen, and
+//! only the screen, is still watched for it, so sharing still shows the
+//! "Screen sharing" notice (and the Privacy chip, where placed). Nothing
+//! else is watched (`alerts::privacy_watch`).
 
 use mandara_config::PluginsConfig;
 use mandara_i18n::tk;

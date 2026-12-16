@@ -15,7 +15,9 @@ can switch off in Studio → Plugins without losing a setting.
   Privacy center plugin, on by default. Its page starts with what shows
   your privacy indicators, with the Privacy chip's switch right there and
   a note when the chip isn't on your bar. Switched off, Mandara stops
-  watching your microphone, camera and screen sharing, and the page offers
+  watching your microphone and camera, and your screen too unless
+  Presentation mode is set to follow screen sharing (then sharing still
+  shows its notice), and the page offers
   the plugin back; Offline mode stays where it is and keeps its setting,
   so switching the plugin off never takes Mandara back online. Mandara now
   has 91 built-in plugins. (#327)

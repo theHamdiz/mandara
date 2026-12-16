@@ -65,7 +65,7 @@ The 91 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Main menu** | Right-click empty bar space |
 | **Notifications** | Notification center with history and do-not-disturb |
 | **Privacy** | Shows when apps use your microphone, camera or screen | *(opt-in)*
-| **Privacy center** | Studio → Privacy: Offline mode, what the privacy indicators watch and the apps they never report, and the privacy monitor itself (it watches only while the Privacy plugin above is on too). Switched off or removed, nothing is watched and the page offers the plugin; Offline mode keeps its saved value, so switching it off never lets Mandara go back online |
+| **Privacy center** | Studio → Privacy: Offline mode, what the privacy indicators watch and the apps they never report, and the privacy monitor itself (it watches only while the Privacy plugin above is on too). Switched off or removed, the microphone and camera aren't watched, nor the screen unless Presentation mode is set to follow screen sharing (it keeps watching the screen for itself, so sharing still shows its notice), and the page offers the plugin; Offline mode keeps its saved value, so switching it off never lets Mandara go back online |
 | **To-do** | Tasks grouped into lists, for the sidebar and bar | *(opt-in)*
 | **Notes** | Markdown notes in topics, saved as .md files | *(opt-in)*
 | **Pomodoro** | Focus timer with breaks and session tracking | *(opt-in)*

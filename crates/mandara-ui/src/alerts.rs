@@ -169,28 +169,21 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
     let Some(entity) = privacy_entity(cx) else { return };
     // Privacy center owns the watching; the indicators plugin shows it.
     let plugin_on = crate::plugins::privacy_center::monitor_allowed(cx.try_global::<mandara_plugins::PluginRegistry>(), &cfg.plugins);
-    let indicators = plugin_on && cfg.privacy.indicators && (cfg.privacy.microphone || cfg.privacy.camera || cfg.privacy.screen_share);
-    // Presentation mode can follow screen sharing on its own: then the
-    // screen is watched even with the privacy indicators off.
     let presenting = crate::plugins::presentation::watches_screen_share(cfg, cx);
-    let want = indicators || presenting;
-    let watch = match (indicators, presenting) {
-        (true, true) => mandara_config::alerts::PrivacyConfig { screen_share: true, ..cfg.privacy.clone() },
-        (true, false) => cfg.privacy.clone(),
-        (false, _) => mandara_config::alerts::PrivacyConfig { indicators: true, microphone: false, camera: false, screen_share: true, ..cfg.privacy.clone() },
-    };
-    let start = entity.update(cx, |p, _| match (&mut p.monitor, want) {
-        (Some(m), true) => {
+    let watch = privacy_watch(plugin_on, presenting, &cfg.privacy);
+    let want = watch.is_some();
+    let start = entity.update(cx, |p, _| match (&mut p.monitor, watch) {
+        (Some(m), Some(watch)) => {
             m.configure(&watch);
             None
         }
-        (None, true) => {
+        (None, Some(watch)) => {
             let m = PrivacyMonitor::new(&watch);
             let rx = m.updates.clone();
             p.monitor = Some(m);
             Some(rx)
         }
-        (_, false) => {
+        (_, None) => {
             p.monitor = None;
             p.state = PrivacyState::default();
             None
@@ -228,6 +221,21 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
             }
         })
         .detach();
+    }
+}
+
+/// What the privacy monitor watches, or `None` to stop it. `indicators_on`:
+/// Privacy center and the indicators plugin are both on. Presentation mode
+/// following screen sharing is its own feature: it keeps the screen (and
+/// only the screen) watched with the indicators or Privacy center off, so
+/// sharing still shows its "Screen sharing" notice.
+fn privacy_watch(indicators_on: bool, presenting: bool, privacy: &mandara_config::alerts::PrivacyConfig) -> Option<mandara_config::alerts::PrivacyConfig> {
+    let indicators = indicators_on && privacy.indicators && (privacy.microphone || privacy.camera || privacy.screen_share);
+    match (indicators, presenting) {
+        (true, true) => Some(mandara_config::alerts::PrivacyConfig { screen_share: true, ..privacy.clone() }),
+        (true, false) => Some(privacy.clone()),
+        (false, true) => Some(mandara_config::alerts::PrivacyConfig { indicators: true, microphone: false, camera: false, screen_share: true, ..privacy.clone() }),
+        (false, false) => None,
     }
 }
 
@@ -500,6 +508,21 @@ mod tests {
 
     fn app(n: &str) -> AppUse {
         AppUse { name: n.into(), pid: None, icon: None }
+    }
+
+    #[test]
+    fn presentation_mode_keeps_watching_only_the_screen_with_privacy_center_off() {
+        let privacy = mandara_config::alerts::PrivacyConfig::default();
+        assert_eq!(privacy_watch(true, false, &privacy), Some(privacy.clone()));
+        // Privacy center (or the indicators) off: nothing is watched…
+        assert_eq!(privacy_watch(false, false, &privacy), None);
+        // …unless Presentation mode follows screen sharing: then only the
+        // screen, never the microphone or camera.
+        let watch = privacy_watch(false, true, &privacy).expect("presentation mode watches the screen");
+        assert!(watch.screen_share && !watch.microphone && !watch.camera);
+        // With the indicators on, it adds the screen to what they watch.
+        let quiet = mandara_config::alerts::PrivacyConfig { screen_share: false, ..privacy.clone() };
+        assert!(privacy_watch(true, true, &quiet).is_some_and(|w| w.screen_share && w.microphone));
     }
 
     #[test]
