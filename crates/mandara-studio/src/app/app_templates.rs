@@ -203,8 +203,10 @@ impl StudioView {
     /// App templates was switched off or removed: drop the catalog, the
     /// editors and any job (dropping it cancels it). Nothing loads again
     /// while it is off.
-    pub(super) fn release_app_templates(&mut self, _: &mut Context<Self>) {
+    pub(super) fn release_app_templates(&mut self, cx: &mut Context<Self>) {
         self.app_templates = Default::default();
+        // An Apply already sent stops writing too.
+        mandara_ui::state::stop_app_theme_exports(cx);
     }
 
     /// Entering the Templates page opens the catalog straight away, so there

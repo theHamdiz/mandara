@@ -6,13 +6,15 @@
 //!
 //! Switched off or removed, Mandara stops writing app themes: a palette
 //! change no longer reaches GTK, Qt, terminals or the other apps, and
-//! template setup commands don't run. The files it already wrote stay,
-//! so every app keeps its current colours and nothing is restored or
-//! deleted. The page offers the plugin, the catalog isn't loaded and the
-//! commands are refused, except `theme apps disable`: undoing a template
-//! always works, and with the plugin off it only runs the undo (no app
-//! theme is written). Your template choices and sources are kept for when
-//! it is back on.
+//! template setup commands don't run. An export already waiting is
+//! dropped and one under way stops before its next app or template (a
+//! template already being applied finishes, with its setup command). The
+//! files it already wrote stay, so every app keeps its current colours and
+//! nothing is restored or deleted. The page offers the plugin, the catalog
+//! isn't loaded and the commands are refused, except `theme apps disable`:
+//! undoing a template always works, and with the plugin off it only runs
+//! the undo of the template named (no app theme, no other undo). Your
+//! template choices and sources are kept for when it is back on.
 
 use gpui::App;
 use mandara_config::PluginsConfig;

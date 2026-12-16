@@ -37,7 +37,7 @@ fn inputs(palette: mandara_theme::MandaraPalette, cx: &App) -> Inputs {
         integrations: cfg.integrations.clone(),
         font_family: cfg.typography.ui_font.clone(),
         image,
-        undo_only: false,
+        undo_only: None,
     }
 }
 
@@ -67,15 +67,49 @@ pub fn export_app_themes_report(
     submit(palette, true, cx)
 }
 
-/// Undoes the app templates switched off since they were applied and
-/// writes no app theme: `theme apps disable` while the App templates
-/// plugin is off.
+/// Undoes app template `template` (`source:app`) once it is switched off,
+/// and writes no app theme and no other undo: `theme apps disable` while
+/// the App templates plugin is off.
 pub fn undo_disabled_app_themes(
+    template: String,
     cx: &mut App,
 ) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
     let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
-    let inputs = Inputs { undo_only: true, ..inputs(palette, cx) };
+    let inputs = Inputs { undo_only: Some(vec![template]), ..inputs(palette, cx) };
     submit_inputs(inputs, true, cx)
+}
+
+/// App templates was switched off: the app-theme exports queued or under
+/// way stop writing ([`Worker::stop_exports`]); `theme apps disable` undos
+/// carry on.
+pub fn stop_app_theme_exports(cx: &App) {
+    if let Some(worker) = cx.try_global::<AppThemeWorker>() {
+        worker.0.stop_exports();
+    }
+}
+
+/// Whether App templates is on, and how often it has been switched off
+/// (`plugins.switch_offs`, kept by the config store).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Plugin {
+    on: bool,
+    offs: u64,
+}
+
+impl Plugin {
+    fn of(plugins: &mandara_config::PluginsConfig, cx: &App) -> Self {
+        Self {
+            on: crate::plugins::app_templates::on_in(plugins, cx),
+            offs: plugins.switch_offs(crate::plugins::app_templates::ID),
+        }
+    }
+
+    /// Whether App templates was switched off between `self` and `now`: on
+    /// then and off now, or its count moved (off and straight back on
+    /// before the observer ran, from the terminal or a profile).
+    fn switched_off(self, now: Self) -> bool {
+        (self.on && !now.on) || self.offs != now.offs
+    }
 }
 
 fn submit(
@@ -126,10 +160,20 @@ pub fn export_app_themes(
 pub fn init_app_theme_sync(cx: &mut App) {
     let mut last: Option<Inputs> = None;
     let pending: Rc<RefCell<Option<Task<()>>>> = Rc::default();
+    let mut seen = Plugin::of(&super::config(cx).read(cx).get().plugins, cx);
     let on_change = Rc::new(RefCell::new(move |cx: &mut App| {
         let store = super::config(cx);
         let cfg = store.read(cx).get();
-        if !crate::plugins::app_templates::on_in(&cfg.plugins, cx) {
+        let now = Plugin::of(&cfg.plugins, cx);
+        if std::mem::replace(&mut seen, now).switched_off(now) {
+            // Stop what was queued or under way before the switch-off,
+            // even when App templates is already back on: a fresh export
+            // below then starts from the current palette.
+            last = None;
+            *pending.borrow_mut() = None;
+            stop_app_theme_exports(cx);
+        }
+        if !now.on {
             // App templates is off: write nothing more (the files already
             // written stay), and export afresh once it is back on.
             last = None;
@@ -152,8 +196,16 @@ pub fn init_app_theme_sync(cx: &mut App) {
         *pending.borrow_mut() = Some(cx.spawn(async move |cx| {
             cx.background_executor().timer(SETTLE).await;
             let task = cx.update(|cx| {
-                export_app_themes(mandara_core::theme_entity(cx).read(cx).target().clone(), cx)
+                // Never export for an App templates the observer hasn't
+                // seen go off yet.
+                let plugins = &super::config(cx).read(cx).get().plugins;
+                crate::plugins::app_templates::on_in(plugins, cx).then(|| {
+                    export_app_themes(mandara_core::theme_entity(cx).read(cx).target().clone(), cx)
+                })
             });
+            let Some(task) = task else {
+                return;
+            };
             let files = task.await;
             cx.update(|cx| crate::powerctl::hooks::templates_rendered(&files, cx));
         }));
@@ -168,4 +220,22 @@ pub fn init_app_theme_sync(cx: &mut App) {
         (on_change.borrow_mut())(cx)
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Plugin;
+
+    #[test]
+    fn a_switch_off_is_seen_even_when_it_is_back_on() {
+        let on = Plugin { on: true, offs: 0 };
+        assert!(!on.switched_off(on));
+        assert!(on.switched_off(Plugin { on: false, offs: 1 }));
+        // Off and straight back on before the observer ran.
+        assert!(on.switched_off(Plugin { on: true, offs: 1 }));
+        // Staying off, or coming back on, is no new switch-off.
+        let off = Plugin { on: false, offs: 1 };
+        assert!(!off.switched_off(off));
+        assert!(!off.switched_off(Plugin { on: true, offs: 1 }));
+    }
 }
