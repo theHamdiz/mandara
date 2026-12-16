@@ -12,7 +12,10 @@
 //! offer, and the time commands are refused. The rows other features own
 //! stay on the page: the 24-hour clock and week start (also in General),
 //! your location, the weather and calendar events. The bar clock's "Show
-//! seconds" stays on the Bar page. Nothing saved is deleted.
+//! seconds" (also on the Bar page) and "Date in the bar" are the clock
+//! widget's and stay too. The Clock plugin's settings page lists the
+//! formats as well; they leave it while this plugin is off. Nothing saved
+//! is deleted.
 
 use mandara_config::PluginsConfig;
 use mandara_i18n::tk;
