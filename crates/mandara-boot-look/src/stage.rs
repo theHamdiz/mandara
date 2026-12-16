@@ -78,8 +78,10 @@ const STAGE_LOCK: &str = "stage.lock";
 const TRANSACTION: &str = "transaction";
 /// The journal's list of what it replaces.
 const MANIFEST: &str = "manifest.json";
-/// Written once everything is in place: the older versions can go.
-const COMMITTED: &str = "committed";
+/// A journal whose replacement is decided, as it is cleared
+/// ([`retire`]): `transaction-retired-<pid>-<nanos>`. Never read, only
+/// removed.
+const RETIRED: &str = "transaction-retired-";
 
 /// One place a replacement puts something.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -103,30 +105,55 @@ fn lock_stage(env: &Env) -> Result<std::fs::File, String> {
 }
 
 /// Finishes a replacement a stopped companion left half done, with the
-/// stage's lock held: one that was committed keeps what it placed, any
-/// other is rolled back, so the stage again holds exactly what it held
-/// before. When putting something back fails, every problem is reported
-/// and the journal (with the older versions in it) is kept and named.
+/// stage's lock held: a journal still at [`TRANSACTION`] was never
+/// committed and is rolled back, so the stage again holds exactly what it
+/// held before. A committed replacement's journal was renamed away in one
+/// step ([`retire`]), so whatever of it is left is only cleared, never
+/// read: an interruption while clearing it can't undo the replacement.
+/// When putting something back fails, every problem is reported and the
+/// journal (with the older versions in it) is kept and named.
 fn recover(env: &Env) -> Result<(), String> {
+    clear_retired(env);
     let txn = env.root.join(TRANSACTION);
     if std::fs::symlink_metadata(&txn).is_err() {
         return Ok(());
     }
     let entries: Option<Vec<Entry>> = std::fs::read(txn.join(MANIFEST)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
     match entries {
-        // Committed, or stopped before anything was parked.
-        _ if txn.join(COMMITTED).exists() => remove_journal(&txn),
-        None => remove_journal(&txn),
-        Some(entries) => roll_back(&txn, &entries),
+        // Stopped before anything was parked.
+        None => retire(env, &txn),
+        Some(entries) => roll_back(env, &txn, &entries),
     }
 }
 
-fn remove_journal(txn: &Path) -> Result<(), String> {
-    std::fs::remove_dir_all(txn).map_err(|e| format!("{}: {e}", txn.display()))
+/// Ends the journal `txn`: renamed out of the way in one step, so the
+/// decision it records (keep what was placed, or what was put back) can no
+/// longer change, then cleared (what an interruption leaves of it,
+/// [`clear_retired`] removes later).
+fn retire(env: &Env, txn: &Path) -> Result<(), String> {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let retired = env.root.join(format!("{RETIRED}{}-{nanos}", std::process::id()));
+    std::fs::rename(txn, &retired).map_err(|e| format!("{}: {e}", txn.display()))?;
+    let _ = std::fs::remove_dir_all(&retired);
+    Ok(())
+}
+
+/// Removes what is left of retired journals.
+fn clear_retired(env: &Env) {
+    for entry in std::fs::read_dir(&env.root).into_iter().flatten().flatten() {
+        if entry.file_name().to_str().is_some_and(|n| n.starts_with(RETIRED)) && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Whether a replacement left a journal behind (live or retired).
+fn has_journal(env: &Env) -> bool {
+    std::fs::symlink_metadata(env.root.join(TRANSACTION)).is_ok() || std::fs::read_dir(&env.root).into_iter().flatten().flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(RETIRED)))
 }
 
 /// Takes out what a replacement placed and puts back what it parked.
-fn roll_back(txn: &Path, entries: &[Entry]) -> Result<(), String> {
+fn roll_back(env: &Env, txn: &Path, entries: &[Entry]) -> Result<(), String> {
     let mut problems = Vec::new();
     let remove = |dest: &Path| match std::fs::symlink_metadata(dest) {
         Ok(m) if m.is_dir() => std::fs::remove_dir_all(dest),
@@ -150,7 +177,7 @@ fn roll_back(txn: &Path, entries: &[Entry]) -> Result<(), String> {
         }
     }
     if problems.is_empty() {
-        return remove_journal(txn);
+        return retire(env, txn);
     }
     problems.push(format!("the previous stage is kept in {}", txn.display()));
     Err(problems.join("\n"))
@@ -162,7 +189,8 @@ fn roll_back(txn: &Path, entries: &[Entry]) -> Result<(), String> {
 /// the stage never holds a mix of new and old, or loses what was staged
 /// before: not even when this companion is stopped half way, because the
 /// journal is outside every folder the caller sweeps then, and the next
-/// replacement (or request) finishes it first ([`recover`]).
+/// replacement (or request) finishes it first ([`recover`]). It is
+/// committed by retiring its journal in one rename ([`retire`]).
 fn replace_all(env: &Env, items: &[(&Path, &Path)]) -> Result<(), String> {
     let _lock = lock_stage(env)?;
     recover(env)?;
@@ -174,21 +202,19 @@ fn replace_all(env: &Env, items: &[(&Path, &Path)]) -> Result<(), String> {
     let partial = txn.join(format!("{MANIFEST}.partial"));
     std::fs::write(&partial, manifest).and_then(|()| std::fs::rename(&partial, txn.join(MANIFEST))).map_err(|e| format!("{}: {e}", txn.display()))?;
     if let Err(e) = park_and_place(&txn, &entries, items) {
-        return match roll_back(&txn, &entries) {
+        return match roll_back(env, &txn, &entries) {
             Ok(()) => Err(e),
             Err(problems) => Err(format!("{e}\n{problems}")),
         };
     }
-    // Not committed: everything goes back, as for a failure while placing.
-    if let Err(e) = std::fs::write(txn.join(COMMITTED), b"") {
-        let e = format!("{}: {e}", txn.display());
-        return match roll_back(&txn, &entries) {
+    // Committed by the rename; if it can't be, everything goes back, as
+    // for a failure while placing.
+    if let Err(e) = retire(env, &txn) {
+        return match roll_back(env, &txn, &entries) {
             Ok(()) => Err(e),
             Err(problems) => Err(format!("{e}\n{problems}")),
         };
     }
-    // Committed: a journal left behind is cleared by the next one.
-    let _ = remove_journal(&txn);
     Ok(())
 }
 
@@ -212,7 +238,7 @@ fn park_and_place(txn: &Path, entries: &[Entry], items: &[(&Path, &Path)]) -> Re
 /// look before reading the stage; [`replace_all`] does it under the lock
 /// anyway).
 pub fn recover_interrupted(env: &Env) -> Result<(), String> {
-    if std::fs::symlink_metadata(env.root.join(TRANSACTION)).is_err() {
+    if !has_journal(env) {
         return Ok(());
     }
     let _lock = lock_stage(env)?;
@@ -409,11 +435,19 @@ pub fn from_image(path: &Path, opts: &Options, screen: (u32, u32), menu: (u32, u
 const DIGEST_HEX: usize = 64;
 /// How many of them name a request file.
 const REQUEST_NAME_HEX: usize = 16;
+/// Names tried for one request before giving up.
+const REQUEST_NAME_TRIES: u32 = 64;
 
 /// Writes an approved request for the root side and returns its path,
 /// named after its plan's digest, which must be a SHA-256 in lowercase hex
-/// (anything else never reaches a path).
+/// (anything else never reaches a path), and this process and moment.
+///
+/// Every apply gets a file of its own, created here and never one that
+/// was there: two applies of the same plan (Studio and `mandara msg boot
+/// apply`, or one asked twice) each wait for approval with their own
+/// request, and each removes only its own.
 pub fn write_request(env: &Env, approved: &Approved) -> Result<PathBuf, String> {
+    use std::io::Write as _;
     let digest = approved.digest.as_str();
     if digest.len() != DIGEST_HEX || !digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err("the approved plan's digest isn't a SHA-256".into());
@@ -422,9 +456,22 @@ pub fn write_request(env: &Env, approved: &Approved) -> Result<PathBuf, String> 
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // Requests a stopped companion never got to remove.
     mandara_services::theme_pkg::clean_stale(&dir, "");
-    let path = dir.join(format!("{}.json", &digest[..REQUEST_NAME_HEX]));
-    std::fs::write(&path, serde_json::to_string_pretty(approved).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    Ok(path)
+    let body = serde_json::to_string_pretty(approved).map_err(|e| e.to_string())?;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    for n in 0..REQUEST_NAME_TRIES {
+        let path = dir.join(format!("{}-{}-{nanos:x}-{n}.json", &digest[..REQUEST_NAME_HEX], std::process::id()));
+        let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        if let Err(e) = file.write_all(body.as_bytes()) {
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("{}: {e}", path.display()));
+        }
+        return Ok(path);
+    }
+    Err(format!("{}: no free name for the request", dir.display()))
 }
 
 /// Runs this companion's `admin <args>` as root and returns its outcome:
@@ -569,26 +616,55 @@ mod tests {
         }
     }
 
-    /// A replacement stopped after it committed keeps the new stage; one
-    /// stopped before parking anything leaves the old stage as it was.
+    /// A replacement stopped after it committed keeps the new stage, even
+    /// when it was stopped while clearing its journal (the manifest and
+    /// some older versions still there); one stopped before parking
+    /// anything leaves the old stage as it was.
     #[test]
     fn a_committed_or_unstarted_replacement_keeps_what_is_there() {
         let dir = tempfile::tempdir().unwrap();
         let env = Env::under(dir.path());
-        let a = env.stage(Kind::Grub).join("one");
+        let (a, b) = (env.stage(Kind::Grub).join("one"), env.stage(Kind::Grub).join("two"));
         theme(&a, "new one");
-        let txn = env.root.join(TRANSACTION);
-        std::fs::create_dir_all(txn.join("0")).unwrap();
-        std::fs::write(txn.join(MANIFEST), serde_json::to_vec(&[Entry { dest: a.clone(), existed: true }]).unwrap()).unwrap();
-        std::fs::write(txn.join(COMMITTED), b"").unwrap();
+        theme(&b, "brand new");
+        // Committed, then stopped half way through clearing: the manifest
+        // and one parked older version are left; the new one placed at `b`
+        // wasn't there before.
+        let retired = env.root.join(format!("{RETIRED}1-2"));
+        theme(&retired.join("0"), "old one");
+        std::fs::write(retired.join(MANIFEST), serde_json::to_vec(&[Entry { dest: a.clone(), existed: true }, Entry { dest: b.clone(), existed: false }]).unwrap()).unwrap();
         recover_interrupted(&env).unwrap();
-        assert_eq!(body(&a), "new one");
-        assert!(!txn.exists());
+        assert_eq!((body(&a), body(&b)), ("new one".into(), "brand new".into()), "a committed replacement is never undone");
+        assert!(!retired.exists(), "what was left of its journal is cleared");
         // No manifest yet: nothing was parked.
+        let txn = env.root.join(TRANSACTION);
         std::fs::create_dir_all(&txn).unwrap();
         recover_interrupted(&env).unwrap();
         assert_eq!(body(&a), "new one");
         assert!(!txn.exists());
+        // A replacement commits by retiring its journal: none is left.
+        let built = theme(&dir.path().join("built"), "newer one");
+        replace_all(&env, &[(&a, &built)]).unwrap();
+        assert_eq!(body(&a), "newer one");
+        let left: Vec<String> = std::fs::read_dir(&env.root).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("transaction")).collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// Two applies of the same plan each get their own request file: one
+    /// that ends (and removes its request) never takes away the request
+    /// of another still waiting for approval.
+    #[test]
+    fn every_apply_writes_its_own_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::under(dir.path());
+        let approved = Approved { request: crate::plan::Request::Splash { theme: crate::plan::SplashChoice::Installed { name: "spinner".into() } }, digest: "ab".repeat(32) };
+        let first = write_request(&env, &approved).unwrap();
+        let second = write_request(&env, &approved).unwrap();
+        assert_ne!(first, second);
+        std::fs::remove_file(&second).unwrap();
+        let waiting: Approved = serde_json::from_slice(&std::fs::read(&first).unwrap()).unwrap();
+        assert_eq!(waiting, approved, "the first apply's request is still there");
+        assert!(write_request(&env, &Approved { digest: "../x".into(), ..approved }).is_err());
     }
 
     /// A failure while placing puts every older version back at once, and

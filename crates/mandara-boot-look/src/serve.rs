@@ -77,9 +77,14 @@ fn line(output: &mut impl Write, event: &Event) -> std::io::Result<()> {
 fn answer(request: Request, output: &mut impl Write, env: &Env, host: &Host) -> Result<(), String> {
     let io = |e: std::io::Error| e.to_string();
     // A stage replacement an earlier companion was stopped in the middle of
-    // is finished first, so what the caller reads next is whole. A failure
-    // is said here, and again (as the error) by the next stage change.
+    // is finished first, so what the caller reads next is whole. When that
+    // fails, every request that reads or changes the stage answers with the
+    // failure (it names the journal holding the older stage); the others
+    // don't depend on the stage and go on.
     if let Err(e) = stage::recover_interrupted(env) {
+        if reads_stage(&request) {
+            return Err(e);
+        }
         eprintln!("{}: {e}", BOOT_LOOK.binary);
     }
     // Never cancelled from here: the shell stops this process.
@@ -140,6 +145,13 @@ fn answer(request: Request, output: &mut impl Write, env: &Env, host: &Host) -> 
         }
     };
     line(output, &event).map_err(io)
+}
+
+/// Whether `request` reads or changes the stage: it can't be answered
+/// while a stopped replacement couldn't be finished. Status, Restore and a
+/// preview of your own picture don't.
+fn reads_stage(request: &Request) -> bool {
+    !matches!(request, Request::Status | Request::Restore { .. } | Request::ImagePreview { .. })
 }
 
 /// The root side's `--op <op>`, for an operation id the caller made.
@@ -337,6 +349,39 @@ mod tests {
         }
         assert_eq!(seen.borrow().len(), 1, "the root side was never started again");
         assert!(std::fs::read_dir(env.requests()).unwrap().next().is_none(), "no request file was written");
+    }
+
+    /// A stopped stage replacement that can't be finished (its older
+    /// stage can't be put back) is the answer to every request that reads
+    /// or changes the stage, never a missing picture or an empty plan;
+    /// requests that don't use the stage still work.
+    #[test]
+    fn a_stage_that_cant_be_put_back_is_the_answer_for_requests_that_use_it() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::detect::tests::arch_grub(dir.path(), true);
+        let env = Env::under(&dir.path().join("cache"));
+        let host = fixture_host(dir.path());
+        // The older stage was parked, and its place can't take it back (a
+        // file sits where its folder was).
+        std::fs::create_dir_all(&env.root).unwrap();
+        std::fs::write(env.root.join("blocker"), b"a file").unwrap();
+        let txn = env.root.join("transaction");
+        std::fs::create_dir_all(txn.join("0")).unwrap();
+        std::fs::write(txn.join("manifest.json"), serde_json::to_vec(&serde_json::json!([{ "dest": env.root.join("blocker/theme"), "existed": true }])).unwrap()).unwrap();
+        let staged = env.stage(Kind::Grub).join("mandara-x");
+        for request in [
+            Request::ThemePreview { kind: Kind::Grub, dir: staged.clone(), width: 64, height: 36 },
+            Request::Plan { request: PlanRequest::MenuTheme { theme: Staged { name: "mandara-x".into(), dir: staged.clone(), include: None }, gfxmode: None } },
+            Request::Import { source: dir.path().join("none").display().to_string(), confirmed_unverified: false },
+        ] {
+            let (result, out) = ask(request, &env, &host);
+            let message = result.unwrap_err();
+            assert!(message.contains("the previous stage is kept in") && message.contains("transaction"), "{message}");
+            assert!(matches!(&events(&out)[..], [Event::Error { message: m }] if *m == message));
+        }
+        assert!(txn.join("0").is_dir(), "the older stage is kept");
+        ask(Request::Status, &env, &host).0.unwrap();
+        ask(Request::Restore { id: "latest".into(), operation: None }, &env, &host).0.unwrap();
     }
 
     #[test]
