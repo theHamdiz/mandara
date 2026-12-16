@@ -232,6 +232,10 @@ pub struct StyleItems {
     /// Plugins it switched on, or took out of `plugins.disabled`.
     pub enabled: Vec<String>,
     pub undisabled: Vec<String>,
+    /// Your `bar.side_gap` before a style that moves the sides in (Montaza
+    /// Pier) changed it, so [`clear`] gives your own gap back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side_gap_was: Option<f32>,
 }
 
 impl StyleItems {
@@ -319,6 +323,8 @@ impl BarStyle {
     fn fit_items(self, cfg: &mut ShellConfig, fill: bool) -> StyleItems {
         let mut items = StyleItems {
             settled: true,
+            // The gap the style found stays recorded through the refit.
+            side_gap_was: cfg.bar().style_items.side_gap_was,
             ..StyleItems::default()
         };
         if let Some(rail) = self.rail() {
@@ -862,9 +868,9 @@ impl BarStyle {
         bar.vertical_width = l.vertical_width;
         bar.notch_width = l.notch_width;
         bar.floating_frame = l.floating_frame;
-        if let Some(gap) = l.side_gap {
-            bar.side_gap = gap;
-        }
+        // Your gap (as `clear` above left it) is recorded before the style
+        // moves the sides in.
+        let side_gap_was = l.side_gap.map(|gap| std::mem::replace(&mut bar.side_gap, gap));
         bar.style = Some(self);
         if l.mono {
             cfg.typography
@@ -887,6 +893,7 @@ impl BarStyle {
         }
         cfg.bar_mut().style_items = StyleItems {
             settled: true,
+            side_gap_was,
             ..StyleItems::default()
         };
     }
@@ -1142,6 +1149,7 @@ pub fn clear(cfg: &mut ShellConfig) {
     let Some(style) = cfg.bar_mut().style.take() else {
         return;
     };
+    let side_gap_was = cfg.bar().style_items.side_gap_was;
     give_back_items(cfg);
     let d = BarConfig::default();
     let bar = cfg.bar_mut();
@@ -1178,8 +1186,10 @@ pub fn clear(cfg: &mut ShellConfig) {
     if l.capsule_outline {
         bar.capsule_outline = d.capsule_outline;
     }
-    if l.side_gap.is_some() {
-        bar.side_gap = d.side_gap;
+    // Your own gap comes back, unless you changed it while the style was
+    // on (then yours stays).
+    if l.side_gap.is_some_and(|gap| bar.side_gap == gap) {
+        bar.side_gap = side_gap_was.unwrap_or(d.side_gap);
     }
     if l.mono {
         cfg.typography.bar_font = crate::TypographyConfig::default().bar_font;
@@ -1464,6 +1474,31 @@ mod tests {
         BarStyle::Segmented.apply(&mut mine);
         clear(&mut mine);
         assert_eq!(mine.bar().side_gap, 20.0);
+        // The pier moves your sides in and gives your own gap back, after
+        // another preset, after none and after a reload in between.
+        let pier_gap = BarStyle::MontazaPier.look().side_gap.unwrap();
+        for next in [Some(BarStyle::Expressive), Some(BarStyle::Taskbar), None] {
+            let mut c = ShellConfig::default();
+            c.bar_mut().side_gap = 20.0;
+            c.bar_mut().layout = BarLayout::FloatingPills;
+            BarStyle::MontazaPier.apply(&mut c);
+            assert_eq!(c.bar().side_gap, pier_gap);
+            let text = toml::to_string(&c).unwrap();
+            let mut c: ShellConfig = toml::from_str(&text).unwrap();
+            match next {
+                Some(style) => style.apply(&mut c),
+                None => clear(&mut c),
+            }
+            assert_eq!(c.bar().side_gap, 20.0, "after the pier, then {next:?}");
+            assert_eq!(c.bar().style_items.side_gap_was, None, "{next:?}: nothing left recorded");
+        }
+        // A gap you set while the pier is on stays yours.
+        let mut c = ShellConfig::default();
+        c.bar_mut().side_gap = 20.0;
+        BarStyle::MontazaPier.apply(&mut c);
+        c.bar_mut().side_gap = 16.0;
+        clear(&mut c);
+        assert_eq!(c.bar().side_gap, 16.0);
         // An outline you drew yourself stays through a style that has none.
         let mut outlined = ShellConfig::default();
         outlined.bar_mut().capsule_outline = true;

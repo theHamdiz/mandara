@@ -67,8 +67,9 @@ A twentieth bar preset: Montaza Pier floats the bar clear of every edge.
   of the screen and clear of both sides, on a soft shadow, its items on
   fine outlined chips and its icons on round outlined buttons. Panels
   still pour out of it. Pick it in Studio or with
-  `mandara msg bar style montaza-pier`; any other preset puts your bar
-  back on its edge (#338).
+  `mandara msg bar style montaza-pier`; any other preset, a Look or
+  `bar style none` puts your bar back on its edge with your own side gap
+  (#338).
 
 ## 0.53.1 — 2026-12-16
 
