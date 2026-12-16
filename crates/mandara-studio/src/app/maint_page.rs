@@ -4,14 +4,19 @@
 //! The page belongs to the Maintenance plugin
 //! (`mandara_ui::plugins::maintenance`). While it is off no check or
 //! storage scan runs, and the page offers the plugin with "Back up now"
-//! and "Factory reset" still below it. Its results are released the
-//! moment it goes off (`plugin_release`).
+//! and "Factory reset" still below it, along with the result of the last
+//! job. Its results are released the moment it goes off
+//! (`plugin_release`), and a repair, download, removal or cache clean-up
+//! still running finishes its current step, then stops: nothing after that
+//! step runs, no shell follow-up is sent and no check runs afterwards.
+//! Backing up and factory reset aren't the plugin's (they work while it is
+//! off), and neither is restoring a backup, so those always finish.
 
 use mandara_ui::bidi::Bidi as _;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
@@ -39,6 +44,63 @@ pub struct Maint {
     backups: Vec<PathBuf>,
     generation: u64,
     icons: Option<Option<String>>,
+    /// The stop flag of the plugin's jobs, set (and replaced by a fresh
+    /// one) when Maintenance goes off. Each job holds its session's flag,
+    /// so one started before a quick off and on still stops.
+    session: Arc<AtomicBool>,
+}
+
+/// Whose a job is: stopped with the plugin, or kept running.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Runs {
+    /// Checks, repairs, downloads and removals, cache clean-up.
+    WithPlugin,
+    /// Backing up and factory reset, offered while the plugin is off too,
+    /// and restoring a backup: each one step that, once started, must
+    /// finish with its shell follow-ups so the shell matches the files.
+    Always,
+}
+
+/// What a running job is given: where to report progress (per mille,
+/// `u32::MAX` = indeterminate) and the stop flag to check between steps.
+struct Job {
+    progress: Arc<AtomicU32>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Job {
+    /// Reports `done` of `total`.
+    fn report(&self, done: u64, total: u64) {
+        self.progress.store(u32::try_from(done * PERMILLE / total.max(1)).unwrap_or(u32::MAX - 1), Ordering::Relaxed);
+    }
+
+    /// Ends the job before its next step once Maintenance is off.
+    fn step(&self) -> Result<(), String> {
+        if self.stop.load(Ordering::Acquire) { Err(models::STOPPED.into()) } else { Ok(()) }
+    }
+}
+
+/// What a finished job leaves behind.
+#[derive(Debug, PartialEq)]
+struct Settled {
+    /// Shown on the page, on or off: success, and the text.
+    message: (bool, String),
+    /// Shell commands to send now (none once the session ended).
+    followups: Vec<Vec<String>>,
+    /// Whether to re-check afterwards (not once the session ended).
+    recheck: bool,
+}
+
+/// Settles a job's `result`. When its session `ended` (Maintenance was
+/// switched off while it ran) its message still shows (a stop says why),
+/// but it sends nothing to the shell and starts no check.
+fn settle(result: Result<(String, Vec<Vec<String>>), String>, ended: bool) -> Settled {
+    match result {
+        Ok((msg, followups)) if !ended => Settled { message: (true, msg), followups, recheck: true },
+        Ok((msg, _)) => Settled { message: (true, msg), followups: Vec::new(), recheck: false },
+        Err(e) if ended && e == models::STOPPED => Settled { message: (false, t("Maintenance was switched off, so the job stopped after its current step").into()), followups: Vec::new(), recheck: false },
+        Err(e) => Settled { message: (false, e), followups: Vec::new(), recheck: !ended },
+    }
 }
 
 impl Maint {
@@ -48,8 +110,12 @@ impl Maint {
     }
 
     /// Lets go of the results, storage figures and backup list (with their
-    /// storage); a check still running is made stale.
+    /// storage); a check still running is made stale, and the plugin's jobs
+    /// still running stop after their current step. The last job's message
+    /// stays: the page shows it while the plugin is off.
     fn release(&mut self) {
+        self.session.store(true, Ordering::Release);
+        self.session = Arc::default();
         self.invalidate();
         self.results = HashMap::new();
         self.cache_bytes = None;
@@ -113,8 +179,9 @@ fn human(bytes: u64) -> String {
 impl StudioView {
     /// Maintenance was switched off or removed: let go of the last checks,
     /// storage figures and backup list. A check still running finishes
-    /// into a stale generation and is dropped; nothing runs again while
-    /// it is off.
+    /// into a stale generation and is dropped; a repair, download, removal
+    /// or cache clean-up finishes its current step, then stops. Nothing
+    /// runs again while it is off.
     pub(super) fn release_maintenance(&mut self, _: &mut Context<Self>) {
         self.maint.release();
     }
@@ -147,15 +214,22 @@ impl StudioView {
     }
 
     /// Runs `work` in the background under `key`, showing progress, then
-    /// the message and any shell follow-ups; re-checks afterwards.
-    fn maint_job(&mut self, key: String, cx: &mut Context<Self>, work: impl FnOnce(Arc<AtomicU32>) -> Result<(String, Vec<Vec<String>>), String> + Send + 'static) {
-        if self.maint.jobs.contains_key(&key) {
+    /// the message and any shell follow-ups; re-checks afterwards. A job
+    /// that [`Runs::WithPlugin`] starts only while Maintenance is on and,
+    /// once it goes off, finishes its current step and stops (see
+    /// [`settle`]).
+    fn maint_job(&mut self, key: String, runs: Runs, cx: &mut Context<Self>, work: impl FnOnce(&Job) -> Result<(String, Vec<Vec<String>>), String> + Send + 'static) {
+        if self.maint.jobs.contains_key(&key) || (runs == Runs::WithPlugin && !maintenance_on(cx)) {
             return;
         }
         let progress = Arc::new(AtomicU32::new(u32::MAX));
         self.maint.jobs.insert(key.clone(), progress.clone());
-        let p = progress.clone();
-        let task = cx.background_executor().spawn(async move { work(p) });
+        let stop = match runs {
+            Runs::WithPlugin => self.maint.session.clone(),
+            Runs::Always => Arc::default(),
+        };
+        let job = Job { progress, stop: stop.clone() };
+        let task = cx.background_executor().spawn(async move { job.step().and_then(|()| work(&job)) });
         // Repaint while it runs so progress moves.
         cx.spawn({
             let key = key.clone();
@@ -173,19 +247,26 @@ impl StudioView {
         .detach();
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            // Give the shell a moment to act on follow-ups before re-checking.
-            let followups = result.as_ref().map(|(_, f)| f.clone()).unwrap_or_default();
-            let _ = this.update(cx, |this, cx| {
+            let Ok(settled) = this.update(cx, |this, cx| {
                 this.maint.jobs.remove(&key);
-                this.maint.message = Some(match &result {
-                    Ok((msg, _)) => (true, msg.clone()),
-                    Err(e) => (false, e.clone()),
-                });
-                run_ipc(cx, followups.clone());
+                let settled = settle(result, stop.load(Ordering::Acquire));
+                this.maint.message = Some(settled.message.clone());
+                run_ipc(cx, settled.followups.clone());
                 cx.notify();
-            });
-            if !followups.is_empty() {
+                settled
+            }) else {
+                return;
+            };
+            if !settled.recheck {
+                return;
+            }
+            // Give the shell a moment to act on follow-ups before re-checking.
+            if !settled.followups.is_empty() {
                 cx.background_executor().timer(FOLLOWUP_SETTLE).await;
+            }
+            // Switched off (and maybe back on) while the shell settled.
+            if stop.load(Ordering::Acquire) {
+                return;
             }
             let _ = this.update(cx, |this, cx| this.maint_refresh(cx));
         })
@@ -200,9 +281,7 @@ impl StudioView {
             return;
         }
         let fonts = cx.text_system().all_font_names();
-        self.maint_job(format!("check:{id:?}"), cx, move |p| {
-            m::fix(id, &fonts, &move |done, total| p.store(u32::try_from(done * PERMILLE / total.max(1)).unwrap_or(u32::MAX - 1), Ordering::Relaxed))
-        });
+        self.maint_job(format!("check:{id:?}"), Runs::WithPlugin, cx, move |job| m::fix(id, &fonts, &job.stop, &|done, total| job.report(done, total)));
     }
 
     /// Repair eligible checks; icon-theme choices remain an explicit Themes action.
@@ -222,10 +301,10 @@ impl StudioView {
     }
 
     fn maint_model(&mut self, id: &'static str, download: bool, cx: &mut Context<Self>) {
-        self.maint_job(format!("model:{id}"), cx, move |p| {
+        self.maint_job(format!("model:{id}"), Runs::WithPlugin, cx, move |job| {
             let model = models::find(id).ok_or(t("unknown model"))?;
             if download {
-                model.download(&move |done, total| p.store(u32::try_from(done * PERMILLE / total.max(1)).unwrap_or(u32::MAX - 1), Ordering::Relaxed))?;
+                model.download_until(&job.stop, &|done, total| job.report(done, total))?;
                 Ok((tf("{model} installed", &[("model", &tr(model.title))]), Vec::new()))
             } else {
                 model.remove()?;
@@ -238,12 +317,12 @@ impl StudioView {
     /// lets the shell load (or forget) them.
     fn maint_quran(&mut self, download: bool, cx: &mut Context<Self>) {
         use mandara_services::quran::store;
-        self.maint_job("quran".into(), cx, move |p| {
+        self.maint_job("quran".into(), Runs::WithPlugin, cx, move |job| {
             if download {
                 let cfg = mandara_config::ConfigStore::open_default().map(|s| s.snapshot()).unwrap_or_default();
                 let chosen: String = cfg.plugins.setting("quran", "translation", String::new());
                 let edition = mandara_services::quran::meaning_edition(mandara_i18n::language().code(), &chosen);
-                store::ensure(edition.as_deref(), &move |pr: store::Progress| p.store(u32::try_from(pr.done * PERMILLE / pr.total.max(1)).unwrap_or(u32::MAX - 1), Ordering::Relaxed))?;
+                store::ensure_until(edition.as_deref(), &job.stop, &|pr: store::Progress| job.report(pr.done, pr.total))?;
                 Ok((t("The Qur'an is downloaded").into(), vec![vec!["quran".into(), "download".into()]]))
             } else {
                 let freed = store::remove()?;
@@ -315,12 +394,12 @@ impl StudioView {
                 .caption(t("Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default."))
                 .wrap()
                 .trailing(button("maint-backup".into(), t("Back up now").into(), Some(&"backup".to_string()), ButtonKind::Tonal).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.maint_job("backup".into(), cx, |_| m::backup_now("manual").map(|p| (tf("Backed up to {folder}", &[("folder", &p.display())]), Vec::new())));
+                    this.maint_job("backup".into(), Runs::Always, cx, |_| m::backup_now("manual").map(|p| (tf("Backed up to {folder}", &[("folder", &p.display())]), Vec::new())));
                 })))
                 .trailing(button("maint-reset".into(), if armed { t("Click again to reset").into() } else { t("Factory reset").into() }, Some(&"reset".to_string()), if armed { ButtonKind::DangerArmed } else { ButtonKind::Danger }).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     if this.maint.reset_armed.is_some_and(|t| t.elapsed() < RESET_ARM_WINDOW) {
                         this.maint.reset_armed = None;
-                        this.maint_job("reset".into(), cx, |_| m::factory_reset().map(|(b, f)| (tf("Defaults restored — your old setup is in {folder}", &[("folder", &b.display())]), f)));
+                        this.maint_job("reset".into(), Runs::Always, cx, |_| m::factory_reset().map(|(b, f)| (tf("Defaults restored — your old setup is in {folder}", &[("folder", &b.display())]), f)));
                     } else {
                         this.maint.reset_armed = Some(Instant::now());
                         cx.notify();
@@ -329,10 +408,13 @@ impl StudioView {
                 .render(stack, mono.clone(), p)
         };
         let armed = self.maint.reset_armed.is_some_and(|t| t.elapsed() < RESET_ARM_WINDOW);
+        // The last job's result (a backup's folder, a reset's or a stopped
+        // job's outcome, any error), whether the plugin is on or off.
+        let message = self.maint.message.as_ref().map(|(ok, msg)| super::form::note(msg, !ok, p));
         if !on {
             let gate = self.plugin_gate(mandara_ui::plugins::maintenance::ID, &MAINTENANCE_GATE, p, window, cx);
             let backups = grouped::section(grouped::header(t("Storage & backups"), None, Vec::new(), p), grouped::group(vec![backup_row(armed, cx)], true, p));
-            return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(gate).child(backups).into_any_element();
+            return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(gate).children(message).child(backups).into_any_element();
         }
 
         // ── Overview ──────────────────────────────────────────────────────
@@ -376,8 +458,6 @@ impl StudioView {
             p,
         );
 
-        let message = self.maint.message.clone().map(|(ok, msg)| super::form::note(&msg, !ok, p));
-
         // ── Checks ────────────────────────────────────────────────────────
         let mut checks = Vec::with_capacity(CheckId::ALL.len());
         for id in CheckId::ALL {
@@ -416,14 +496,14 @@ impl StudioView {
         };
         let action = if installed {
             button("rm-hadith".into(), t("Remove").into(), Some(&key), ButtonKind::Tonal).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.maint_job("hadith-library".into(), cx, |_| {
+                this.maint_job("hadith-library".into(), Runs::WithPlugin, cx, |_| {
                     let freed = mandara_services::hadith::store::remove_all()?;
                     Ok((tf("Hadith library removed · {size} freed", &[("size", &human(freed))]), vec![vec!["hadith".into(), "status".into()]]))
                 });
             }))
         } else {
             button("dl-hadith".into(), t("Download").into(), Some(&key), ButtonKind::Primary).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.maint_job("hadith-library".into(), cx, |_| Ok((t("Downloading in the Hadith panel").to_string(), vec![vec!["hadith".into(), "download".into()]])));
+                this.maint_job("hadith-library".into(), Runs::WithPlugin, cx, |_| Ok((t("Downloading in the Hadith panel").to_string(), vec![vec!["hadith".into(), "download".into()]])));
             }))
         };
         downloads.push(grouped::row(Some("hadith"), t("Hadith library")).caption(caption).trailing(presence(installed)).trailing(action).render(stack, mono.clone(), p));
@@ -448,7 +528,7 @@ impl StudioView {
                 .caption(t("Thumbnails and Wallhaven previews; they rebuild on demand."))
                 .trailing(div().font_features(mandara_ui::fonts::tabular_nums()).text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(self.maint.cache_bytes.map(human).unwrap_or_else(|| "…".into())))
                 .trailing(button("maint-cache".into(), t("Clear").into(), Some(&"caches".to_string()), ButtonKind::Tonal).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.maint_job("caches".into(), cx, |_| m::clear_caches().map(|freed| (tf("Freed {size}", &[("size", &human(freed))]), Vec::new())));
+                    this.maint_job("caches".into(), Runs::WithPlugin, cx, |_| m::clear_caches().map(|freed| (tf("Freed {size}", &[("size", &human(freed))]), Vec::new())));
                 })))
                 .render(stack, mono.clone(), p),
             backup_row(armed, cx),
@@ -460,7 +540,7 @@ impl StudioView {
                 grouped::row(Some("clock"), name)
                     .trailing(button(format!("restore-{i}"), t("Restore").into(), Some(&format!("restore:{i}")), ButtonKind::Tonal).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         let path = path.clone();
-                        this.maint_job(format!("restore:{i}"), cx, move |_| m::restore(&path).map(|f| (t("Backup restored").to_string(), f)));
+                        this.maint_job(format!("restore:{i}"), Runs::Always, cx, move |_| m::restore(&path).map(|f| (t("Backup restored").to_string(), f)));
                     })))
                     .render(false, mono.clone(), p),
             );
@@ -511,6 +591,58 @@ mod tests {
         // The check that was running lands in a stale generation.
         assert!(!state.finish(running, HashMap::from([(CheckId::Fonts, Health::Warn("missing".into()))])));
         assert!(state.results.is_empty() && !state.checking);
+    }
+
+    /// A repair, download or removal running when Maintenance goes off
+    /// stops at its next step, even if the plugin is straight back on; jobs
+    /// started afterwards run.
+    #[test]
+    fn switching_maintenance_off_stops_its_running_jobs_after_their_step() {
+        let mut state = Maint::default();
+        let job = |state: &Maint| Job { progress: Arc::default(), stop: state.session.clone() };
+        let running = job(&state);
+        assert_eq!(running.step(), Ok(()));
+        state.release();
+        assert_eq!(running.step(), Err(models::STOPPED.to_string()), "the next step doesn't start");
+        // Back on: a new job has a session of its own.
+        let next = job(&state);
+        assert_eq!(next.step(), Ok(()));
+        assert_eq!(running.step(), Err(models::STOPPED.to_string()), "the old one stays stopped");
+        // A backup or factory reset never holds the plugin's flag.
+        let always = Job { progress: Arc::default(), stop: Arc::default() };
+        state.release();
+        assert_eq!(always.step(), Ok(()));
+        assert!(next.stop.load(Ordering::Acquire));
+    }
+
+    /// Once its session ended a job still says what happened, but sends no
+    /// follow-up to the shell and starts no check.
+    #[test]
+    fn a_job_finishing_after_the_switch_off_sends_nothing_to_the_shell() {
+        let followups = || vec![vec!["quran".to_string(), "remove".to_string()]];
+        let live = settle(Ok(("removed".into(), followups())), false);
+        assert_eq!(live, Settled { message: (true, "removed".into()), followups: followups(), recheck: true });
+        // The removal step finished as Maintenance went off: true, but the
+        // shell isn't told and nothing re-checks.
+        let ended = settle(Ok(("removed".into(), followups())), true);
+        assert_eq!(ended, Settled { message: (true, "removed".into()), followups: Vec::new(), recheck: false });
+        // Stopped between steps: say why.
+        let stopped = settle(Err(models::STOPPED.into()), true);
+        assert!(!stopped.message.0 && stopped.message.1 != models::STOPPED && stopped.followups.is_empty() && !stopped.recheck);
+        // A real failure keeps its own words either way.
+        assert_eq!(settle(Err("disk full".into()), true).message, (false, "disk full".into()));
+        assert!(settle(Err("disk full".into()), false).recheck);
+    }
+
+    /// Backing up while Maintenance is off reports where to (or why not):
+    /// the off page shows the message, and switching off never clears it.
+    #[test]
+    fn a_backup_result_outlives_the_switch_off() {
+        let mut state = Maint { message: Some((false, "/backups: permission denied".into())), ..Default::default() };
+        state.release();
+        assert_eq!(state.message, Some((false, "/backups: permission denied".into())));
+        let backup = settle(Ok(("Backed up to /b".into(), Vec::new())), false);
+        assert_eq!(backup.message, (true, "Backed up to /b".into()));
     }
 
     #[test]

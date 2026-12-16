@@ -5,6 +5,7 @@
 //! config) goes through the shell's IPC.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use mandara_config::compositor::{Target, include_installed, install_include};
 use mandara_config::{ShellConfig, paths};
@@ -501,12 +502,16 @@ fn cmd(words: &[&str]) -> Vec<String> {
 }
 
 /// Applies the fix for `id`. Returns a message and shell commands to run.
+/// Once `stop` is set a repair of several steps (the fonts, one by one)
+/// finishes the step it is on and ends with
+/// [`mandara_services::models::STOPPED`]; the rest are one step each.
 pub fn fix(
     id: CheckId,
     installed_fonts: &[String],
+    stop: &AtomicBool,
     progress: &dyn Fn(u64, u64),
 ) -> Result<(String, Followups), String> {
-    fix_in(&Roots::user(), id, installed_fonts, progress)
+    fix_in(&Roots::user(), id, installed_fonts, stop, progress)
 }
 
 /// [`fix`] against `roots`.
@@ -514,6 +519,7 @@ pub fn fix_in(
     roots: &Roots,
     id: CheckId,
     installed_fonts: &[String],
+    stop: &AtomicBool,
     progress: &dyn Fn(u64, u64),
 ) -> Result<(String, Followups), String> {
     match id {
@@ -603,7 +609,11 @@ pub fn fix_in(
             let dir = fonts_dir();
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let mut done = 0;
+            let mut installed = 0;
             for f in &missing {
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
                 let bytes = download(f.url, FONT_MAX_BYTES)?;
                 if format!("{:x}", sha2::Sha256::digest(&bytes)) != f.sha256 {
                     return Err(tf(
@@ -620,12 +630,19 @@ pub fn fix_in(
                     FontPackage::NerdTarXz => install_nerd_tar_xz(&bytes, &dir)?,
                 }
                 done += f.size;
+                installed += 1;
                 progress(done, total);
             }
-            let _ = std::process::Command::new("fc-cache")
-                .arg("-f")
-                .arg(&dir)
-                .status();
+            // Fonts already installed stay, and are made known.
+            if installed > 0 {
+                let _ = std::process::Command::new("fc-cache")
+                    .arg("-f")
+                    .arg(&dir)
+                    .status();
+            }
+            if installed < missing.len() {
+                return Err(mandara_services::models::STOPPED.into());
+            }
             Ok((
                 tf(
                     "Installed {fonts} into {folder} — restart the shell to use them",
@@ -1053,7 +1070,7 @@ mod tests {
             check_in(&roots, CheckId::Config, &[]),
             Health::Broken(_)
         ));
-        let (message, followups) = fix_in(&roots, CheckId::Config, &[], &no_progress).unwrap();
+        let (message, followups) = fix_in(&roots, CheckId::Config, &[], &AtomicBool::new(false), &no_progress).unwrap();
         assert!(message.contains("bar.layout"), "{message}");
         assert_eq!(followups, vec![cmd(&["config", "reload"])]);
         assert!(check_in(&roots, CheckId::Config, &[]).is_ok());
@@ -1078,7 +1095,7 @@ mod tests {
             check_in(&roots, CheckId::PluginDirs, &[]),
             Health::Warn(_)
         ));
-        fix_in(&roots, CheckId::PluginDirs, &[], &no_progress).unwrap();
+        fix_in(&roots, CheckId::PluginDirs, &[], &AtomicBool::new(false), &no_progress).unwrap();
         assert!(check_in(&roots, CheckId::PluginDirs, &[]).is_ok());
         assert!(roots.data.join("plugins").is_dir() && roots.data.join("plugins-dev").is_dir());
         assert!(matches!(
@@ -1087,13 +1104,13 @@ mod tests {
         ));
         write(&roots.themes().join("ghostty"), "x");
         assert!(check_in(&roots, CheckId::AppThemes, &[]).is_ok());
-        let (_, followups) = fix_in(&roots, CheckId::AppThemes, &[], &no_progress).unwrap();
+        let (_, followups) = fix_in(&roots, CheckId::AppThemes, &[], &AtomicBool::new(false), &no_progress).unwrap();
         assert_eq!(
             followups,
             vec![cmd(&["theme", "export"])],
             "the shell re-exports"
         );
-        let (_, followups) = fix_in(&roots, CheckId::CompositorDropIn, &[], &no_progress).unwrap();
+        let (_, followups) = fix_in(&roots, CheckId::CompositorDropIn, &[], &AtomicBool::new(false), &no_progress).unwrap();
         assert_eq!(
             followups,
             vec![cmd(&["compositor", "sync"])],

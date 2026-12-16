@@ -4403,6 +4403,7 @@ Main menu in the bar's gaps
 Mains
 Mains power
 Maintenance
+Maintenance was switched off, so the job stopped after its current step
 Make
 Make a GRUB font from the theme's own font
 Make a bar the primary one global features and `/bar` settings use

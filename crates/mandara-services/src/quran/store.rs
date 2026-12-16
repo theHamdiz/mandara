@@ -13,6 +13,7 @@
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use mandara_i18n::tf;
@@ -91,8 +92,10 @@ fn agent() -> ureq::Agent {
     ureq::Agent::config_builder().timeout_connect(Some(CONNECT_TIMEOUT)).timeout_recv_body(Some(BODY_TIMEOUT)).build().into()
 }
 
-/// GETs `path` of the API as text, reporting bytes as they arrive.
-fn get(path: &str, on_bytes: &mut dyn FnMut(u64)) -> Result<String, String> {
+/// GETs `path` of the API as text, reporting bytes as they arrive;
+/// [`crate::models::STOPPED`] once `stop` is set.
+fn get(path: &str, stop: &AtomicBool, on_bytes: &mut dyn FnMut(u64)) -> Result<String, String> {
+    stopped(stop)?;
     crate::offline::check()?;
     let url = format!("{API}{path}");
     let failed = |e: &dyn std::fmt::Display| tf("Downloading {url}: {error}", &[("url", &url), ("error", e)]);
@@ -101,6 +104,7 @@ fn get(path: &str, on_bytes: &mut dyn FnMut(u64)) -> Result<String, String> {
     let mut body = Vec::new();
     let mut buf = vec![0u8; CHUNK];
     loop {
+        stopped(stop)?;
         let n = reader.read(&mut buf).map_err(|e| failed(&e))?;
         if n == 0 {
             break;
@@ -132,10 +136,23 @@ pub fn load_meaning(edition: &str) -> Option<Translation> {
     (t.edition == edition && t.verify().is_ok()).then_some(t)
 }
 
+fn stopped(stop: &AtomicBool) -> Result<(), String> {
+    if stop.load(Ordering::Acquire) { Err(crate::models::STOPPED.into()) } else { Ok(()) }
+}
+
 /// The text (stored, else downloaded) and, when `edition` is given, its
 /// meaning (stored, else downloaded). `report` sees the progress of what
 /// is downloaded.
 pub fn ensure(edition: Option<&str>, report: &dyn Fn(Progress)) -> Result<(Quran, Option<Translation>), String> {
+    ensure_until(edition, &AtomicBool::new(false), report)
+}
+
+/// [`ensure`] that stops once `stop` is set, with
+/// [`crate::models::STOPPED`]: between chunks and between files. A file
+/// already being saved is saved whole first (each is written atomically),
+/// so the text can be kept while its meaning is not.
+pub fn ensure_until(edition: Option<&str>, stop: &AtomicBool, report: &dyn Fn(Progress)) -> Result<(Quran, Option<Translation>), String> {
+    stopped(stop)?;
     let text = load_text();
     let meaning = edition.and_then(load_meaning);
     let need_text = text.is_none();
@@ -145,10 +162,10 @@ pub fn ensure(edition: Option<&str>, report: &dyn Fn(Progress)) -> Result<(Quran
     let q = match text {
         Some(q) => q,
         None => {
-            let meta = get(META, &mut |n| report(Progress { stage: Stage::Index, done: n.min(META_BYTES), total }))?;
+            let meta = get(META, stop, &mut |n| report(Progress { stage: Stage::Index, done: n.min(META_BYTES), total }))?;
             let (surahs, juz) = text::parse_meta(&meta)?;
             base += META_BYTES;
-            let body = get(TEXT, &mut |n| report(Progress { stage: Stage::Text, done: base + n.min(TEXT_BYTES), total }))?;
+            let body = get(TEXT, stop, &mut |n| report(Progress { stage: Stage::Text, done: base + n.min(TEXT_BYTES), total }))?;
             base += TEXT_BYTES;
             report(Progress { stage: Stage::Saving, done: base, total });
             let q = text::build(&body, surahs, juz)?;
@@ -159,7 +176,7 @@ pub fn ensure(edition: Option<&str>, report: &dyn Fn(Progress)) -> Result<(Quran
     let meaning = match (edition, meaning) {
         (Some(_), Some(m)) => Some(m),
         (Some(e), None) => {
-            let body = get(&format!("/quran/{}", sanitize(e)), &mut |n| report(Progress { stage: Stage::Meaning, done: base + n.min(MEANING_BYTES), total }))?;
+            let body = get(&format!("/quran/{}", sanitize(e)), stop, &mut |n| report(Progress { stage: Stage::Meaning, done: base + n.min(MEANING_BYTES), total }))?;
             report(Progress { stage: Stage::Saving, done: total, total });
             let m = text::parse_translation(&body, e, &q.surahs)?;
             write(&meaning_path(e), &m)?;
@@ -178,7 +195,7 @@ pub fn editions() -> Result<Vec<EditionInfo>, String> {
     if let Some(list) = std::fs::read(editions_path()).ok().and_then(|b| serde_json::from_slice::<Vec<EditionInfo>>(&b).ok()).filter(|l| !l.is_empty()) {
         return Ok(list);
     }
-    let body = get(EDITIONS, &mut |_| {})?;
+    let body = get(EDITIONS, &AtomicBool::new(false), &mut |_| {})?;
     let list = text::parse_editions(&body)?;
     write(&editions_path(), &list)?;
     Ok(list)
@@ -258,6 +275,14 @@ pub fn remove() -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stopped_download_neither_fetches_nor_writes() {
+        let stop = AtomicBool::new(true);
+        let result = ensure_until(Some("en.sahih"), &stop, &|_| panic!("no progress"));
+        assert_eq!(result.err().as_deref(), Some(crate::models::STOPPED));
+        assert_eq!(get(META, &stop, &mut |_| panic!("no bytes")), Err(crate::models::STOPPED.to_string()));
+    }
 
     #[test]
     fn identifiers_are_safe_file_names() {
