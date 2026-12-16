@@ -543,7 +543,6 @@ fn image(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mu
     let w = if n.style.width > 0.0 { clamp(n.style.width, MAX_DIM_PX) } else { IMAGE_PX };
     let h = if n.style.height > 0.0 { clamp(n.style.height, MAX_DIM_PX) } else { w };
     let radius = clamp(n.style.radius, MAX_SPACE_PX);
-    let shell = styled(div().id(id), &n.style).w(px(w)).h(px(h)).flex_none().rounded(px(radius)).overflow_hidden();
     let source = (n.image != 0).then(|| (frame.images)(n.image, cx)).flatten();
     let drawn = source.and_then(|path| {
         // Decoded once at the physical size it is drawn at, by the shared
@@ -558,6 +557,10 @@ fn image(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mu
         }
         ready
     });
+    if let Some(path) = &drawn {
+        remember_shown(&id, path, cx);
+    }
+    let shell = styled(div().id(id), &n.style).w(px(w)).h(px(h)).flex_none().rounded(px(radius)).overflow_hidden();
     // A soft placeholder until the picture is decoded; none behind it after
     // (pictures with transparency keep their own shape).
     let shell = match drawn {
@@ -565,6 +568,38 @@ fn image(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mu
         None => shell.bg(p.on_surface.with_alpha(PLACEHOLDER_ALPHA).hsla()),
     };
     clickable(shell, n, p, frame, window, cx)
+}
+
+/// Picture elements remembered by [`remember_shown`]; past it the map
+/// starts over (their pictures stay cached until superseded again).
+const MAX_SHOWN_PICTURES: usize = 256;
+
+thread_local! {
+    /// The fitted picture each plugin image element drew last.
+    static SHOWN: std::cell::RefCell<std::collections::HashMap<ElementId, PathBuf>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Records that element `id` draws `path`. The picture it drew before
+/// leaves GPUI's image cache and the atlases unless another element still
+/// draws it: a view showing album covers kept every cover it ever showed.
+fn remember_shown(id: &ElementId, path: &std::path::Path, cx: &mut App) {
+    if let Some(old) = SHOWN.with_borrow_mut(|shown| supersede(shown, id, path)) {
+        // Deferred: the window being drawn is reached only outside its update.
+        cx.defer(move |cx| crate::image_cache::forget_path(&old, cx));
+    }
+}
+
+/// [`remember_shown`]'s bookkeeping: the picture `id` stops drawing, when no
+/// other element draws it. Allocates only when the picture changes.
+fn supersede(shown: &mut std::collections::HashMap<ElementId, PathBuf>, id: &ElementId, path: &std::path::Path) -> Option<PathBuf> {
+    if shown.get(id).is_some_and(|p| p == path) {
+        return None;
+    }
+    if shown.len() >= MAX_SHOWN_PICTURES && !shown.contains_key(id) {
+        *shown = std::collections::HashMap::new();
+    }
+    let old = shown.insert(id.clone(), path.to_path_buf())?;
+    (!shown.values().any(|p| *p == old)).then_some(old)
 }
 
 /// Most views remembered as waiting for a picture at once (each redraw
@@ -718,6 +753,23 @@ fn meter_fills_parent(style_width: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replaced_picture_is_forgotten_once_nothing_draws_it() {
+        let mut shown = std::collections::HashMap::new();
+        let (a, b) = (ElementId::Name("media#3".into()), ElementId::Name("other#1".into()));
+        let (one, two) = (std::path::Path::new("/c/cover-1.jpg"), std::path::Path::new("/c/cover-2.jpg"));
+        assert_eq!(supersede(&mut shown, &a, one), None, "the first picture replaces nothing");
+        assert_eq!(supersede(&mut shown, &a, one), None, "redrawing the same picture");
+        assert_eq!(supersede(&mut shown, &b, one), None);
+        assert_eq!(supersede(&mut shown, &a, two), None, "another element still draws cover 1");
+        assert_eq!(supersede(&mut shown, &b, two), Some(one.to_path_buf()), "nothing draws cover 1 any more");
+        assert_eq!(shown.len(), 2);
+        for i in 0..MAX_SHOWN_PICTURES + 1 {
+            supersede(&mut shown, &ElementId::Name(format!("v#{i}").into()), two);
+        }
+        assert!(shown.len() <= MAX_SHOWN_PICTURES, "bounded: {}", shown.len());
+    }
 
     /// One frame of a list: GPUI's sizing probe, then the rows on screen.
     fn frame(start: usize, sent: usize, on_screen: usize, visible: Range<usize>) -> Vec<(u32, u32)> {
