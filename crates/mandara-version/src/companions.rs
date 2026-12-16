@@ -261,9 +261,15 @@ pub fn backup_path(file: &Path) -> PathBuf {
 /// A file's identity: device, inode, size and modification time (all
 /// change when the file is replaced). `None` when it isn't a file.
 pub fn identity(path: &Path) -> Option<String> {
+    std::fs::metadata(path).ok().as_ref().and_then(identity_of)
+}
+
+/// [`identity`] of a file already open (its `metadata`): what is read
+/// from that file is the file with this identity, whatever its path holds
+/// by then.
+pub fn identity_of(m: &std::fs::Metadata) -> Option<String> {
     use std::os::unix::fs::MetadataExt as _;
-    let m = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file)?;
-    Some(format!("{} {} {} {} {}", m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
+    m.is_file().then(|| format!("{} {} {} {} {}", m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
 }
 
 /// `.<binary>.old.pair`: which shell rollback copy a companion's
@@ -327,13 +333,19 @@ pub fn drop_backup(companion_path: &Path) -> std::io::Result<()> {
 /// Removes the companion at `path` (a missing one is fine), with its
 /// rollback copy and that copy's record. Call with the shell locked
 /// ([`lock_shell`]).
+///
+/// The rollback copy goes first: a removal stopped halfway leaves the
+/// companion installed with nothing for a rollback to put back, never a
+/// companion that looks removed but that a rollback would bring back.
+/// Running the removal again finishes it.
 pub fn remove_companion(path: &Path) -> std::io::Result<()> {
+    drop_backup(path)?;
     if let Err(e) = std::fs::remove_file(path)
         && e.kind() != std::io::ErrorKind::NotFound
     {
         return Err(std::io::Error::new(e.kind(), format!("{}: {e}", path.display())));
     }
-    drop_backup(path)
+    Ok(())
 }
 
 /// A path's bytes as lowercase hex, so every path (newlines and all) fits
@@ -504,6 +516,8 @@ mod tests {
     #[test]
     fn pairing_records_round_trip_any_path() {
         let root = std::env::temp_dir().join(format!("mandara-version-pair-{}", std::process::id()));
+        // A run stopped halfway may have left its files under this name.
+        let _ = std::fs::remove_dir_all(&root);
         let bin = root.join("odd\nprefix/bin");
         std::fs::create_dir_all(&bin).unwrap();
         let (shell, agent) = (bin.join("mandara"), bin.join(AGENT.binary));
@@ -531,6 +545,7 @@ mod tests {
     #[test]
     fn removing_a_companion_takes_its_rollback_copy_along() {
         let root = std::env::temp_dir().join(format!("mandara-version-remove-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let agent = root.join(AGENT.binary);
         let shell_backup = backup_path(&root.join("mandara"));
@@ -542,6 +557,36 @@ mod tests {
         assert!(!agent.exists() && !backup_path(&agent).exists() && !pair_path(&agent).exists());
         // Missing already: fine.
         remove_companion(&agent).unwrap();
+        // Stopped before the companion itself went (here it can't: a
+        // folder took its place): its rollback copy and record are gone
+        // already, so a rollback can't bring back what is being removed.
+        std::fs::write(backup_path(&agent), b"agent 1").unwrap();
+        pair(&agent, &shell_backup).unwrap();
+        std::fs::create_dir(&agent).unwrap();
+        std::fs::write(agent.join("x"), b"").unwrap();
+        assert!(remove_companion(&agent).is_err());
+        assert!(!backup_path(&agent).exists() && !pair_path(&agent).exists());
+        assert_eq!(backup_of(&agent, &shell_backup), Backup::None);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An open file's identity is the identity of its path while that
+    /// path still names it, and stays its own once the path is replaced.
+    #[test]
+    fn an_open_file_keeps_its_identity_when_its_path_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("mandara-version-identity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, other) = (dir.join("mandara"), dir.join("other"));
+        std::fs::write(&file, b"one").unwrap();
+        let open = std::fs::File::open(&file).unwrap();
+        let before = identity_of(&open.metadata().unwrap());
+        assert_eq!(before, identity(&file));
+        std::fs::write(&other, b"two").unwrap();
+        std::fs::rename(&other, &file).unwrap();
+        assert_eq!(identity_of(&open.metadata().unwrap()), before);
+        assert_ne!(identity(&file), before);
+        assert_eq!(identity_of(&std::fs::metadata(&dir).unwrap()), None, "folders have none");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
