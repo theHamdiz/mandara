@@ -495,7 +495,7 @@ impl StudioView {
             let focus = self.universe.grid_focus.clone();
             let mut card = |at: usize| shown.get(at).map(|project| project_card(at, project, fit.card_w, &focus, p, cx));
             let cards: Vec<AnyElement> = (rows.first..rows.last).filter_map(&mut card).collect();
-            let kept = rows.kept.and_then(card);
+            let kept: Vec<(usize, AnyElement)> = rows.kept.clone().filter_map(|at| Some((at, card(at)?))).collect();
             let grid = rows.render(
                 &fit,
                 cards,
