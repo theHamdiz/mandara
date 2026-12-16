@@ -11434,3 +11434,4 @@
 "Checks your installation when you open this page, and repairs what it can safely" = "هنگام باز کردن این صفحه نصب شما را بررسی می‌کند و هرچه را بتواند با اطمینان تعمیر می‌کند"
 "Downloads optional models and data, and clears caches you no longer need" = "مدل‌ها و داده‌های اختیاری را بارگیری می‌کند و حافظه‌های نهانی را که دیگر لازم ندارید پاک می‌کند"
 "Run a check while it's off, or keep you from backing up or resetting" = "در حالت خاموش بررسی‌ای اجرا کند، یا جلوی پشتیبان‌گیری یا بازنشانی را بگیرد"
+"Maintenance was switched off, so the job stopped after its current step" = "نگهداری خاموش شد، پس کار پس از گام فعلی‌اش متوقف شد"
