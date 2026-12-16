@@ -1,7 +1,9 @@
 //! Studio → Performance → Diagnostics: a live frame-time graph of the
 //! shell (from `diagnostics frames`) and a memory profiler (`diagnostics
 //! memory`: heap / file-mapped / shared, GPU memory and busy time from the
-//! DRM fdinfo, caches and plugins). Polled only while the page is open.
+//! DRM fdinfo, caches and plugins). Polled only while the page is open
+//! and the Performance plugin is on; the readings are let go as soon as
+//! either stops.
 
 use mandara_ui::bidi::Bidi as _;
 use std::rc::Rc;
@@ -57,6 +59,21 @@ struct Diagnostics {
 }
 impl Global for Diagnostics {}
 
+impl Diagnostics {
+    /// The poll stopped (page hidden or Performance switched off): drop the
+    /// frames, the memory profile and the GPU sample, so the next visit
+    /// starts afresh instead of keeping them while nothing shows them.
+    fn release(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Whether the diagnostics keep polling: only while the Performance plugin
+/// is on and its page shows.
+fn keep_polling(plugin_on: bool, section: Section, searching: bool, visible: bool) -> bool {
+    plugin_on && super::activity::visible_page(section, &[Section::Performance], searching, visible)
+}
+
 fn state(cx: &mut App) -> &mut Diagnostics {
     cx.default_global::<Diagnostics>()
 }
@@ -78,9 +95,9 @@ impl StudioView {
             let mut tick = 0u32;
             loop {
                 let visible = cx.update_window(window, |_, window, _| window.is_visible()).unwrap_or(false);
-                let on_page = this.update(cx, |view, _| super::activity::visible_page(view.section, &[Section::Performance], !view.query.is_empty(), visible)).unwrap_or(false);
+                let on_page = this.update(cx, |view, cx| keep_polling(super::performance_on(cx), view.section, !view.query.is_empty(), visible)).unwrap_or(false);
                 if !on_page {
-                    let _ = this.update(cx, |_, cx| state(cx).polling = false);
+                    cx.update(|cx| state(cx).release());
                     return;
                 }
                 let frames = this.update(cx, |_, cx| crate::perf::query(&["diagnostics", "frames"], cx)).ok().flatten();
@@ -281,5 +298,32 @@ impl StudioView {
             }
         };
         div().row().flex_col().gap(px(SPACE_14_PX)).child(frame_card).child(memory_card).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polling_stops_when_the_plugin_is_switched_off_on_the_page() {
+        assert!(keep_polling(true, Section::Performance, false, true));
+        assert!(!keep_polling(false, Section::Performance, false, true), "switched off while the page shows");
+        assert!(!keep_polling(true, Section::Home, false, true));
+        assert!(!keep_polling(true, Section::Performance, true, true), "search results");
+        assert!(!keep_polling(true, Section::Performance, false, false), "hidden window");
+    }
+
+    #[test]
+    fn stopping_lets_go_of_every_reading() {
+        let mut d = Diagnostics {
+            polling: true,
+            frames: Some(Rc::new(Ok(serde_json::json!({ "frames": [] })))),
+            memory: Some(Rc::new(serde_json::json!({ "gpu_engine_ns": {} }))),
+            engine: Some((Instant::now(), 7)),
+            gpu_busy: Some(12.0),
+        };
+        d.release();
+        assert!(!d.polling && d.frames.is_none() && d.memory.is_none() && d.engine.is_none() && d.gpu_busy.is_none());
     }
 }

@@ -91,7 +91,8 @@ can switch off in Studio → Plugins without losing a setting.
 - **Performance is a plugin.** Studio → Performance now belongs to the
   Performance plugin, on by default, and reads as three tidy sections:
   the shell's live figures, Studio's own usage, and Restart or Quit.
-  Switched off, the page measures nothing and offers the plugin, while
+  Switched off, even while you're on the page, it stops measuring at once
+  and lets go of its graphs, then offers the plugin, while
   Restart and Quit stay right there and `diagnostics …` keeps answering
   for bug reports. Mandara now has 94 built-in plugins. (#330)
 
