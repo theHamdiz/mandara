@@ -62,6 +62,28 @@ mod tests {
         }
     }
 
+    /// Applying a profile or importing settings never switches the plugin
+    /// off (which would also drop Studio's Undo history, the apply's own
+    /// included) or brings back a removed one: that stays the person's call.
+    #[test]
+    fn profiles_and_imports_never_switch_it_off_or_on() {
+        use mandara_config::profiles::{self, ExportOptions, ProfileScope};
+        let mut theirs = mandara_config::ShellConfig::default();
+        mandara_plugins::lifecycle::remove(&mut theirs, ID, "Profiles & backups").unwrap();
+        let (text, _) = profiles::export_text(&theirs, ExportOptions::default()).unwrap();
+        let full = profiles::snapshot(&theirs, "Theirs", "", ProfileScope::Full, "").unwrap();
+        let mine = mandara_config::ShellConfig::default();
+        assert!(on(&profiles::apply(&mine, &full).unwrap().plugins));
+        assert!(on(&profiles::import_text(&text, &mine).unwrap().plugins));
+        // Removed here, settings that never removed it keep it removed.
+        let mine = theirs;
+        let clean = profiles::snapshot(&mandara_config::ShellConfig::default(), "Clean", "", ProfileScope::Full, "").unwrap();
+        let (text, _) = profiles::export_text(&mandara_config::ShellConfig::default(), ExportOptions::default()).unwrap();
+        for next in [profiles::apply(&mine, &clean).unwrap(), profiles::import_text(&text, &mine).unwrap()] {
+            assert!(!on(&next.plugins) && next.plugins.is_removed(ID));
+        }
+    }
+
     #[test]
     fn switching_it_off_or_removing_it_changes_nothing_else() {
         let before = mandara_config::ShellConfig::default();
