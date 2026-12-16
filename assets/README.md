@@ -29,7 +29,7 @@ clean. Pass `--check` in CI when a browser is available to catch stale exports.
 
 ## Plugins
 
-The 94 artwork entries below cover 93 of Mandara’s 94 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
+The 95 artwork entries below cover 94 of Mandara’s 95 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
 
 | Preview | Files | Notes |
 | --- | --- | --- |
@@ -127,6 +127,7 @@ The 94 artwork entries below cover 93 of Mandara’s 94 built-in plugins and the
 | <img src="plugins/window-switcher/icon.png" width="40" alt="Window switcher icon"> <img src="plugins/window-switcher/cover.png" width="128" alt="Window switcher cover"> | **Window switcher** · [SVG](plugins/window-switcher/icon.svg) · [256 PNG](plugins/window-switcher/icon.png) · [Cover](plugins/window-switcher/cover.png) | Twilight · illustration |
 | <img src="plugins/profiles/icon.png" width="40" alt="Profiles & backups icon"> <img src="plugins/profiles/cover.png" width="128" alt="Profiles & backups cover"> | **Profiles & backups** · [SVG](plugins/profiles/icon.svg) · [256 PNG](plugins/profiles/icon.png) · [Cover](plugins/profiles/cover.png) | Corniche · illustration |
 | <img src="plugins/performance/icon.png" width="40" alt="Performance icon"> <img src="plugins/performance/cover.png" width="128" alt="Performance cover"> | **Performance** · [SVG](plugins/performance/icon.svg) · [256 PNG](plugins/performance/icon.png) · [Cover](plugins/performance/cover.png) | Obsidian · illustration |
+| <img src="plugins/maintenance/icon.png" width="40" alt="Maintenance icon"> <img src="plugins/maintenance/cover.png" width="128" alt="Maintenance cover"> | **Maintenance** · [SVG](plugins/maintenance/icon.svg) · [256 PNG](plugins/maintenance/icon.png) · [Cover](plugins/maintenance/cover.png) | Corniche · illustration |
 
 ## Launcher alternatives
 
@@ -222,7 +223,7 @@ The whole pipeline is Rust (`xtask/src/art.rs`): SVGs render with [resvg](https:
 
 `cargo xtask art` turns every built-in plugin's art into the compact set the shell and Studio embed, in [`crates/mandara-ui/assets/plugin-art/<id>/`](../crates/mandara-ui/assets/plugin-art): `icon.webp` (128 px, rendered from the SVG), `icon@2x.webp` (256 px) and `cover.jpg` (960×540, JPEG quality 82; lossless `cover.webp` when the cover has transparency), plus the generated `index.rs` table. The generated files are committed — they are build inputs. Example plugins in `plugins/examples/` ship their own `icon.png` / `cover.png` inside their package instead.
 
-The embedded-art ceiling is **9,300,000 bytes (8.87 MiB)**, rounded to 50,000 bytes. Icons are embedded as pixel-exact lossless WebP and covers as 960×540 JPEG. The 93 artwork sets use **9,224,937 bytes (8.80 MiB)**, leaving **75,063 bytes (73 KiB)** of headroom. New artwork must fit this budget or raise it explicitly.
+The embedded-art ceiling is **9,450,000 bytes (9.01 MiB)**, rounded to 50,000 bytes. Icons are embedded as pixel-exact lossless WebP and covers as 960×540 JPEG. The 94 artwork sets use **9,342,560 bytes (8.91 MiB)**, leaving **107,440 bytes (104 KiB)** of headroom. New artwork must fit this budget or raise it explicitly.
 
 ```sh
 cargo xtask art --compose            # render source icons and compose covers (--only ID)
