@@ -11,17 +11,24 @@
 //! - **Cut**: the corners cut at 45 degrees ([`super::cut`]).
 //! - **Elevated**: a soft shadow that lifts on hover and settles while held
 //!   (no shadow while `style.shadows` is off).
+//! - **Glass**: a pill whose fill has a soft vertical sheen, under a rim of
+//!   light along its inner top edge and a faint shade along its bottom
+//!   (inset SDF shadows, so the edge follows the round ends).
+//! - **Leaf**: the leading top and trailing bottom corners fully round, the
+//!   other two small (mirrored right to left); while held the small ones
+//!   spring round and settle back on release.
 //!
 //! [`dress`] must run before the button's own children are added: the
 //! designs that animate or cut their shape draw it as a first child behind
 //! the label.
 
-use gpui::{Bounds, Div, ElementId, InteractiveElement as _, ParentElement as _, Pixels, SharedString, Stateful, StatefulInteractiveElement as _, Styled, canvas, div, prelude::FluentBuilder as _, px};
-use mandara_core::ToGpui as _;
+use gpui::{Bounds, BoxShadow, Corners, Div, ElementId, InteractiveElement as _, ParentElement as _, Pixels, SharedString, Stateful, StatefulInteractiveElement as _, Styled, canvas, div, point, prelude::FluentBuilder as _, px};
+use mandara_core::{ToGpui as _, oklab_gradient};
 use mandara_theme::{Color, MandaraPalette};
 
 use super::ButtonDesign;
 use super::motion::{self, Feel};
+use super::surfaces::Surface as _;
 
 /// Material's corner sizes, px before the corner scale: the square
 /// button's (`CornerMedium`) and a held expressive button's
@@ -39,8 +46,30 @@ pub const CUT_MAX_PX: f32 = 10.0;
 const ELEVATION: (f32, f32, f32) = (0.45, 0.8, 0.2);
 /// How much darker (or lighter) a held cut button gets than its hover.
 const CUT_PRESS_MIX: f32 = 0.08;
+/// The leaf's small corners, px before the corner scale, and an icon
+/// button's as a share of its side.
+pub const LEAF_SMALL_PX: f32 = 6.0;
+pub const LEAF_ICON_SHARE: f32 = 0.22;
+/// The glass sheen: how much lighter the fill's top is and darker its
+/// bottom (OKLCH lightness), and how much more the hover lifts it.
+const GLASS_SHEEN: (f32, f32) = (0.07, -0.05);
+const GLASS_HOVER_LIFT: f32 = 0.03;
+/// The glass rim: the highlight's and the shade's alpha (dark, light
+/// theme), the rim's offset and the shade's blur, px.
+const GLASS_RIM_LIGHT: (f32, f32) = (0.5, 0.7);
+const GLASS_RIM_SHADE: (f32, f32) = (0.22, 0.12);
+const GLASS_RIM_PX: f32 = 1.0;
+const GLASS_RIM_BLUR_PX: (f32, f32) = (0.5, 2.0);
+/// The glass gloss: a soft light falling from the top edge over the upper
+/// part of the button (alpha on a dark and a light theme, its reach and
+/// blur, px).
+const GLASS_GLOSS_ALPHA: (f32, f32) = (0.2, 0.3);
+const GLASS_GLOSS_PX: (f32, f32) = (7.0, 8.0);
 /// The group the designs' shape layer follows for hover.
 const GROUP: &str = "mandara-button";
+/// Without a palette, a glass button's container darker than this reads
+/// as on a dark theme.
+const GLASS_DARK_BELOW: f32 = 0.6;
 /// Key of the expressive morph's spring under the button.
 const MORPH_KEY: &str = "button-morph";
 
@@ -65,7 +94,8 @@ pub fn radius(design: ButtonDesign, h: f32, press: f32) -> f32 {
 pub fn radius_at_scale(design: ButtonDesign, h: f32, press: f32, scale: f32) -> f32 {
     let full = h / 2.0;
     match design {
-        ButtonDesign::Classic | ButtonDesign::Elevated => full,
+        // The leaf's largest corner (see [`corners_at_scale`]).
+        ButtonDesign::Classic | ButtonDesign::Elevated | ButtonDesign::Glass | ButtonDesign::Leaf => full,
         ButtonDesign::Square => (SQUARE_RADIUS_PX * scale.max(0.0)).min(full),
         ButtonDesign::Expressive => {
             let held = (PRESSED_RADIUS_PX * scale.max(0.0)).min(full);
@@ -75,12 +105,54 @@ pub fn radius_at_scale(design: ButtonDesign, h: f32, press: f32, scale: f32) -> 
     }
 }
 
+/// Each corner of a button `h` tall (a round icon button `h` wide when
+/// `icon`) in `design`, `press` of the way to held: the leaf's leading top
+/// and trailing bottom corners are full and its other two small, rounding
+/// out as it is held (mirrored when `rtl`); every other design rounds its
+/// corners alike.
+pub fn corners_at_scale(design: ButtonDesign, h: f32, press: f32, scale: f32, icon: bool, rtl: bool) -> Corners<Pixels> {
+    let full = h / 2.0;
+    if design != ButtonDesign::Leaf {
+        let r = if icon { icon_radius(design, h, press) } else { radius_at_scale(design, h, press, scale) };
+        return Corners::all(px(r));
+    }
+    let rest = if icon { h * LEAF_ICON_SHARE } else { LEAF_SMALL_PX * scale.max(0.0) }.min(full);
+    let small = px((rest + (full - rest) * press).clamp(0.0, full));
+    let full = px(full);
+    // Leading top and trailing bottom: top-left and bottom-right left to right.
+    if rtl {
+        Corners { top_left: small, top_right: full, bottom_left: full, bottom_right: small }
+    } else {
+        Corners { top_left: full, top_right: small, bottom_left: small, bottom_right: full }
+    }
+}
+
+/// The glass design's fill for a button whose container is `bg`, lifted by
+/// `lift` (the hover): a sheen from a lighter top to a deeper bottom.
+pub fn glass_fill(bg: Color, lift: f32) -> gpui::Background {
+    oklab_gradient(crate::plugins::panel_fx::ANGLE_DOWN_DEG, bg.lighten(GLASS_SHEEN.0 + lift), bg.lighten(GLASS_SHEEN.1 + lift))
+}
+
+/// The glass design's rim: a crisp light along the inner top edge with a
+/// soft gloss falling from it, and a soft shade along the inner bottom, on
+/// a `dark` theme or a light one.
+pub fn glass_rim(dark: bool) -> Vec<BoxShadow> {
+    let pick = |(d, l): (f32, f32)| if dark { d } else { l };
+    let white = Color::oklch(1.0, 0.0, 0.0);
+    let black = Color::oklch(0.0, 0.0, 0.0);
+    vec![
+        BoxShadow { color: white.with_alpha(pick(GLASS_RIM_LIGHT)).hsla(), offset: point(px(0.0), px(GLASS_RIM_PX)), blur_radius: px(GLASS_RIM_BLUR_PX.0), spread_radius: px(0.0), inset: true },
+        BoxShadow { color: white.with_alpha(pick(GLASS_GLOSS_ALPHA)).hsla(), offset: point(px(0.0), px(GLASS_GLOSS_PX.0)), blur_radius: px(GLASS_GLOSS_PX.1), spread_radius: px(0.0), inset: true },
+        BoxShadow { color: black.with_alpha(pick(GLASS_RIM_SHADE)).hsla(), offset: point(px(0.0), px(-GLASS_RIM_PX)), blur_radius: px(GLASS_RIM_BLUR_PX.1), spread_radius: px(0.0), inset: true },
+    ]
+}
+
 /// Corner radius of a round icon button `side` wide in `design`.
 pub fn icon_radius(design: ButtonDesign, side: f32, press: f32) -> f32 {
     let full = side / 2.0;
     let square = (side * ICON_SQUARE_SHARE).min(full);
     match design {
-        ButtonDesign::Classic | ButtonDesign::Elevated => full,
+        ButtonDesign::Classic | ButtonDesign::Elevated | ButtonDesign::Glass | ButtonDesign::Leaf => full,
         ButtonDesign::Square => square,
         ButtonDesign::Expressive => (full + (square - full) * press).clamp(0.0, full),
         ButtonDesign::Cut => 0.0,
@@ -107,7 +179,7 @@ pub fn designed(el: Stateful<Div>, id: impl Into<ElementId>, h: f32, icon: bool,
 /// Shapes `el` (id `id`, `h` tall) in `design` with `ink`. `icon` draws a
 /// round icon button's shapes. Classic leaves `el` to the caller. Without
 /// a `palette` (icon buttons are drawn from their ink alone) the elevated
-/// design casts no shadow.
+/// design casts no shadow and the glass rim follows the ink's lightness.
 pub fn dress(el: Stateful<Div>, id: ElementId, h: f32, icon: bool, ink: Ink, design: ButtonDesign, palette: Option<&MandaraPalette>) -> Stateful<Div> {
     let r = move |press: f32| if icon { icon_radius(design, h, press) } else { radius(design, h, press) };
     let outline = |el: Stateful<Div>| match ink.outline {
@@ -139,6 +211,30 @@ pub fn dress(el: Stateful<Div>, id: ElementId, h: f32, icon: bool, ink: Ink, des
                 el.rounded(px(r(t))).bg(bg).when_some(edge, |el, c| el.border_1().border_color(c))
             });
             motion::track_press(el.relative().group(SharedString::new_static(GROUP)), id).child(layer)
+        }
+        ButtonDesign::Glass => {
+            let hover = ink.hover;
+            let el = outline(el.rounded(px(r(0.0))));
+            match ink.bg {
+                // A text button has no container: only its hover shows.
+                None => el.hover(move |s| s.bg(hover.hsla())),
+                Some(bg) => {
+                    let dark = palette.map_or(bg.lightness() < GLASS_DARK_BELOW, |p| p.is_dark);
+                    el.bg(glass_fill(bg, 0.0)).shadow(glass_rim(dark)).hover(move |s| s.bg(glass_fill(hover, GLASS_HOVER_LIFT)))
+                }
+            }
+        }
+        ButtonDesign::Leaf => {
+            let held = motion::held(&id);
+            let (bg, hover, edge) = (ink.bg.map(|c| c.hsla()).unwrap_or_else(gpui::transparent_black), ink.hover.hsla(), ink.outline.map(|c| c.hsla()));
+            let (scale, rtl) = (crate::style::radius_scale(), crate::bidi::rtl());
+            let layer = div().absolute().top_0().left_0().size_full().group_hover(SharedString::new_static(GROUP), move |s| s.bg(hover));
+            let layer = motion::spring(layer, MORPH_KEY, if held { 1.0 } else { 0.0 }, Feel::FastSpatial, move |el, t| {
+                el.with_corners(corners_at_scale(design, h, t, scale, icon, rtl)).bg(bg).when_some(edge, |el, c| el.border_1().border_color(c))
+            });
+            // The button's own corners follow the resting leaf (its focus
+            // and clip outline).
+            motion::track_press(el.relative().with_corners(corners_at_scale(design, h, 0.0, scale, icon, rtl)).group(SharedString::new_static(GROUP)), id).child(layer)
         }
         ButtonDesign::Cut => {
             let held = motion::held(&id);
@@ -200,5 +296,47 @@ mod tests {
             }
         }
         assert_eq!(radius(ButtonDesign::Classic, 34.0, 0.0), 17.0, "classic buttons are pills");
+    }
+
+    /// The leaf's corners stay inside the button, mirror right to left and
+    /// round out as it is held; every other design rounds its corners
+    /// alike.
+    #[test]
+    fn the_leaf_mirrors_and_rounds_out_while_held() {
+        let all = |c: Corners<Pixels>| [c.top_left, c.top_right, c.bottom_left, c.bottom_right].map(f32::from);
+        for h in HEIGHTS {
+            for icon in [false, true] {
+                for press in [-0.2, 0.0, 0.5, 1.0, 1.3] {
+                    for scale in [0.0, 1.0, 2.0] {
+                        let (ltr, rtl) = (corners_at_scale(ButtonDesign::Leaf, h, press, scale, icon, false), corners_at_scale(ButtonDesign::Leaf, h, press, scale, icon, true));
+                        assert!(all(ltr).iter().all(|r| (0.0..=h / 2.0).contains(r)), "{h} {press}: {ltr:?}");
+                        assert_eq!((ltr.top_left, ltr.top_right, ltr.bottom_left, ltr.bottom_right), (rtl.top_right, rtl.top_left, rtl.bottom_right, rtl.bottom_left), "mirrored");
+                    }
+                }
+                let (rest, held) = (corners_at_scale(ButtonDesign::Leaf, h, 0.0, 1.0, icon, false), corners_at_scale(ButtonDesign::Leaf, h, 1.0, 1.0, icon, false));
+                assert_eq!((rest.top_left, rest.bottom_right), (px(h / 2.0), px(h / 2.0)), "leading top and trailing bottom full");
+                assert!(rest.top_right < rest.top_left && rest.bottom_left < rest.bottom_right, "the other two small");
+                assert_eq!(held.top_right, px(h / 2.0), "round while held");
+            }
+            for design in ButtonDesign::ALL.into_iter().filter(|d| *d != ButtonDesign::Leaf) {
+                let c = all(corners_at_scale(design, h, 0.0, 1.0, false, false));
+                assert!(c.iter().all(|r| *r == c[0]), "{design:?}: every corner alike");
+                assert_eq!(c[0], radius_at_scale(design, h, 0.0, 1.0));
+            }
+        }
+    }
+
+    /// The glass sheen runs lighter at the top, and its rim is a light on
+    /// top and a shade at the bottom, both inside the button.
+    #[test]
+    fn glass_has_a_top_light_and_a_bottom_shade() {
+        for dark in [false, true] {
+            let rim = glass_rim(dark);
+            assert_eq!(rim.len(), 3);
+            assert!(rim.iter().all(|s| s.inset && s.spread_radius == px(0.0)));
+            assert!(rim[0].offset.y > px(0.0) && rim[1].offset.y > rim[0].offset.y && rim[2].offset.y < px(0.0), "a rim and a gloss from the top, a shade from the bottom");
+            assert!(rim[0].color.l > rim[2].color.l && rim[1].color.a < rim[0].color.a, "the gloss is softer than the rim");
+        }
+        assert!(GLASS_SHEEN.0 > 0.0 && GLASS_SHEEN.1 < 0.0);
     }
 }

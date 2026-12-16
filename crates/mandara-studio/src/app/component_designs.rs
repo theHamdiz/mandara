@@ -1,14 +1,15 @@
 //! Studio → Themes → **Components**: how the shell's own controls look.
 //!
 //! At the top, the **presets**: one click sets every component's design at
-//! once (Classic, Material You, Expressive, Minimal, Brutalist soft), each
-//! shown as a small strip of its button, switch and meter. Then one card
-//! per component: its designs side by side, each drawn as the real control
-//! (drag, flip or type into a preview to try it, click the design to use
-//! it), then the settings that refine the component. The section lives on
-//! the Themes page, right before Fine-tune and its Style group, because
-//! these are looks like corner roundness and shadows (Studio keeps its
-//! pages).
+//! once (Classic, Material You, Expressive, Minimal, Brutalist soft, Glass,
+//! Hairline, Soft touch, Playful, Blocks), each shown as a small strip of
+//! its button, switch and meter on a card in its own corners and style.
+//! Then one card per component: its designs side by side, each drawn as
+//! the real control (drag, flip or type into a preview to try it, click
+//! the design to use it), then the settings that refine the component.
+//! The section lives on the Themes page, right before Fine-tune and its
+//! Style group, because these are looks like corner roundness and shadows
+//! (Studio keeps its pages).
 //!
 //! A component is one [`Component`] entry: the registry choice it writes,
 //! a line per design, the rows shown under the picker and how a preview is
@@ -117,6 +118,8 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("Round at rest; the corners square off while you press and spring back"),
             tk("Corners cut at an angle for a sharper, technical look"),
             tk("Raised on a soft shadow that lifts on hover and settles as you press"),
+            tk("Glossy pills with a soft sheen and a rim of light along the top"),
+            tk("Two round corners and two small ones, rounding out as you press"),
         ],
         rows: &[],
         preview: button_preview,
@@ -130,6 +133,8 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("An outlined track whose small thumb grows and shows a check when on"),
             tk("The thumb stretches as it slides, boxes round into circles as they fill"),
             tk("Soft and round: a big thumb, circular check boxes, filled radio buttons"),
+            tk("A slim rail under a large raised knob that takes the accent when on"),
+            tk("A rounded-rectangle track and knob, crisp square check boxes"),
         ],
         rows: &[],
         preview: toggle_preview,
@@ -143,6 +148,8 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("A tonal field with an underline that thickens in the accent colour"),
             tk("An outline that thickens while focused, with the hint floating into it"),
             tk("A fully rounded field with an accent ring while you type"),
+            tk("No box, only a hairline under the text that turns accent as you type"),
+            tk("A soft well sunk into its surface, with an accent ring while you type"),
         ],
         rows: &[],
         preview: input_preview,
@@ -155,6 +162,7 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("Options as pills on one soft track"),
             tk("One outlined group with fine dividers; the chosen option is tinted"),
             tk("Separate buttons close together; the chosen one fills and rounds fully"),
+            tk("Plain labels over a hairline; the chosen one gets an accent bar"),
         ],
         rows: &[],
         preview: chip_preview,
@@ -168,6 +176,8 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("The fill, a small gap, then the track ending in a dot"),
             tk("The fill drawn as a gentle wave, flat when nearly empty or full"),
             tk("Ten rounded steps"),
+            tk("A row of dots that light up one after another"),
+            tk("The fill over a hairline rail"),
         ],
         rows: &[],
         preview: progress_preview,
@@ -190,19 +200,24 @@ pub(super) const COMPONENTS: &[Component] = &[
         title: tk("Card style"),
         detail: tk("How cards stand off their panel; panels and popups keep Shadows and Panel edges"),
         path: "/style/card_style",
-        blurbs: &[tk("A tonal surface with a soft rim of light"), tk("Raised on a soft shadow"), tk("Flat, with a fine outline")],
+        blurbs: &[tk("A tonal surface with a soft rim of light"), tk("Raised on a soft shadow"), tk("Flat, with a fine outline"), tk("Sunk into the panel, with a soft shade along the top")],
         rows: &[],
         preview: card_style_preview,
     },
 ];
 
 /// The presets with their names and lines, in `ComponentPreset::ALL`'s order.
-const PRESETS: [(&str, &str); 5] = [
+const PRESETS: [(&str, &str); 10] = [
     (tk("Classic"), tk("Mandara's own look, as it has always been")),
     (tk("Material You"), tk("Material 3: outlined toggles, filled fields, tinted choices")),
     (tk("Expressive"), tk("Shapes that morph as you press, waves and mixed corners")),
     (tk("Minimal"), tk("Square buttons, round toggles and fine outlines")),
     (tk("Brutalist soft"), tk("Cut corners, steps and outlines with a gentle touch")),
+    (tk("Glass"), tk("Glossy pills with a rim of light, round toggles and a slim rail")),
+    (tk("Hairline"), tk("Fine lines: underlined fields, tabs, a slim switch and rails")),
+    (tk("Soft touch"), tk("Raised buttons and knobs over sunken fields and cards")),
+    (tk("Playful"), tk("Leaf buttons, bouncy toggles, dotted meters and mixed corners")),
+    (tk("Blocks"), tk("Tiles and steps: square buttons and switches, crisp corners")),
 ];
 
 /// A preset's name (`tk` text).
@@ -339,6 +354,13 @@ fn preview_card(family: SurfaceCorners, style: CardStyle, p: &MandaraPalette) ->
         .into_any_element()
 }
 
+/// The well a preset's strip sits in: a card in its corner family and card
+/// style (the tile's own fill, so every style shows on it).
+fn preset_well(family: SurfaceCorners, style: CardStyle, p: &MandaraPalette) -> gpui::Div {
+    use mandara_ui::components::surfaces::{CardSurface as _, Fill};
+    div().card_surface_as(family, style, RADIUS_14_PX, Fill(p.surface_container, None), mandara_ui::plugins::panel_fx::rim(p), p)
+}
+
 /// A design or preset tile's caption, the same height in every tile so
 /// rows line up whatever the language: the name on one line (ellipsized),
 /// then its line clamped to [`CAPTION_LINES`] lines.
@@ -390,11 +412,10 @@ impl StudioView {
             let d = preset.designs();
             let on = current == Some(preset);
             // The preset's button and switch, its meter under them.
-            let strip = div()
+            // On a card in the preset's corners and style.
+            let strip = preset_well(d.corners, d.card, p)
                 .h(px(PRESET_STRIP_H_PX))
                 .px(px(SPACE_12_PX))
-                .rounded(px(RADIUS_14_PX))
-                .bg(p.surface_container.hsla())
                 .flex()
                 .flex_col()
                 .justify_center()
@@ -528,6 +549,11 @@ mod tests {
             assert!(!preset_name(preset).is_empty());
         }
         assert_eq!(preset_name(ComponentPreset::BrutalistSoft), PRESETS[4].0);
+        assert_eq!(preset_name(ComponentPreset::Blocks), PRESETS[9].0);
+        // Every preset has its own name.
+        for (i, (a, _)) in PRESETS.iter().enumerate() {
+            assert!(PRESETS[i + 1..].iter().all(|(b, _)| a != b), "{a}: named once");
+        }
         assert_eq!(PRESETS.len(), ComponentPreset::ALL.len());
     }
 

@@ -233,7 +233,8 @@ pub(super) fn chip(
 }
 
 /// [`chip`] in `design`: Material's outlined filter chip (a check and a
-/// tint when chosen), or an outlined pill (Connected).
+/// tint when chosen), an outlined pill (Connected), or a label with a bar
+/// under it when chosen (Tabs).
 pub(super) fn chip_as(
     design: mandara_ui::components::ChipDesign,
     id: impl Into<SharedString>,
@@ -264,6 +265,22 @@ pub(super) fn chip_as(
                 el.bg(p.surface_container_high.hsla())
                     .text_color(p.on_surface_variant.hsla())
                     .hover(|s| s.bg(p.primary.with_alpha(ALPHA_12).hsla()))
+            })
+            .child(label.into());
+    }
+    if design == ChipDesign::Tabs {
+        // A label; the chosen one in the accent over its bar.
+        return el
+            .relative()
+            .rounded_t(px(RADIUS_10_PX))
+            .when(active, |el| {
+                el.text_color(p.primary.hsla())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(chips::tab_bar(p.primary))
+            })
+            .when(!active, |el| {
+                el.text_color(p.on_surface_variant.hsla())
+                    .hover(|s| s.bg(p.primary.with_alpha(ALPHA_8).hsla()))
             })
             .child(label.into());
     }

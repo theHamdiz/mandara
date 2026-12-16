@@ -12,11 +12,15 @@
 //!   separate tonal buttons a hair apart, small inner corners and round
 //!   outer ends; the chosen one fills and rounds fully. Chips are
 //!   outlined pills.
+//! - **Tabs**: the options as plain labels over a hairline, the chosen one
+//!   in the accent with a rounded bar under it ([`tab_bar`]); chips are
+//!   labels over a hairline, filter chips show the bar when chosen.
 //!
 //! The helpers here give the shape and colours; the controls lay out their
 //! options as before, so measured widths and grids stay the same.
 
-use gpui::{Corners, Pixels, px};
+use gpui::{Corners, Div, Pixels, Styled as _, div, px};
+use mandara_core::ToGpui as _;
 use mandara_theme::{Color, MandaraPalette};
 
 use super::ChipDesign;
@@ -29,6 +33,12 @@ pub const INNER_RADIUS_PX: f32 = 4.0;
 const OUTLINE_ALPHA: f32 = 0.55;
 /// The chosen option's tint over the accent (dark, light theme).
 const CHOSEN_TINT: (f32, f32) = (0.22, 0.16);
+/// The tabs' bar under the chosen option: its thickness, and how far it
+/// stays in from the option's sides as a share of its width.
+pub const TAB_BAR_PX: f32 = 2.5;
+const TAB_BAR_INSET_SHARE: f32 = 0.18;
+/// The hairline under tabs: its alpha over the palette's outline colour.
+const TAB_LINE_ALPHA: f32 = 0.3;
 
 /// Where an option sits in its row, left to right on screen.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -72,8 +82,28 @@ pub fn group_corners(place: Place, radius: f32, h: f32) -> Corners<Pixels> {
 pub fn chip_radius(design: ChipDesign, h: f32) -> f32 {
     match design {
         ChipDesign::Material => crate::style::radius(CHIP_RADIUS_PX).min(h / 2.0),
-        ChipDesign::Classic | ChipDesign::Connected => h / 2.0,
+        ChipDesign::Classic | ChipDesign::Connected | ChipDesign::Tabs => h / 2.0,
     }
+}
+
+/// The hairline tabs sit on.
+pub fn tab_line(palette: &MandaraPalette) -> Color {
+    palette.outline.with_alpha(TAB_LINE_ALPHA)
+}
+
+/// The bar under a chosen tab `w` wide: where it starts and ends, px from
+/// the option's start (centred, so the same in either reading direction).
+pub fn tab_bar_span(w: f32) -> (f32, f32) {
+    let w = w.max(0.0);
+    let inset = w * TAB_BAR_INSET_SHARE;
+    (inset, w - inset)
+}
+
+/// The rounded bar under a chosen tab, in `color`: absolute at the bottom
+/// of its (`relative`) option, inset from its sides.
+pub fn tab_bar(color: Color) -> Div {
+    let (start, _) = tab_bar_span(1.0);
+    div().absolute().bottom_0().left(gpui::relative(start)).right(gpui::relative(start)).h(px(TAB_BAR_PX)).rounded_full().bg(color.hsla())
 }
 
 /// The outline of outlined chips and groups.
@@ -126,6 +156,18 @@ mod tests {
             assert!(middle.top_left < px(h / 2.0), "inner corners are small");
             assert_eq!(connected_corners(Place::visual(1, 3), true, h).top_left, px(h / 2.0));
             assert!(chip_radius(ChipDesign::Material, h) <= h / 2.0);
+            assert_eq!(chip_radius(ChipDesign::Tabs, h), h / 2.0);
         }
+    }
+
+    #[test]
+    fn the_tab_bar_is_centred_under_its_option() {
+        for w in [0.0, 24.0, 60.0, 180.0] {
+            let (a, b) = tab_bar_span(w);
+            assert!(a >= 0.0 && b <= w && a <= b, "{w}: {a}..{b}");
+            assert!((a - (w - b)).abs() < 1e-4, "centred");
+        }
+        let p = mandara_theme::engine::default_palette(true);
+        assert!(tab_line(&p).alpha() < outline(&p).alpha(), "the hairline is quieter than an outline");
     }
 }

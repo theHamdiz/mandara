@@ -321,6 +321,10 @@ pub fn ring_as(design: crate::components::ProgressDesign, value: f32, diameter: 
                 }
                 return;
             }
+            if design == crate::components::ProgressDesign::Dots {
+                paint_ring_dots(window, bounds, stroke, value, color, track);
+                return;
+            }
             // The wave swings inside the stroke band: a thinner line.
             let thin = stroke * WAVE_STROKE_SHARE;
             for arc in ring_arcs(design, value) {
@@ -328,6 +332,7 @@ pub fn ring_as(design: crate::components::ProgressDesign, value: f32, diameter: 
                     ArcKind::Track => stroke_arc(window, bounds, stroke, arc.from, arc.sweep, track),
                     ArcKind::Fill => stroke_arc(window, bounds, stroke, arc.from, arc.sweep, color),
                     ArcKind::Wave => stroke_wave(window, bounds, stroke, thin, arc.from, arc.sweep, color),
+                    ArcKind::Hairline => hairline_ring(window, bounds, stroke, crate::components::progress::rail_ink(track)),
                 }
             }
         },
@@ -335,6 +340,34 @@ pub fn ring_as(design: crate::components::ProgressDesign, value: f32, diameter: 
     .size(px(diameter))
     .flex_none()
 }
+
+/// A whole hairline ring on the mid line of a ring whose stroke is `band`
+/// thick: one SDF quad's border, so it is round and smooth at any size.
+fn hairline_ring(window: &mut Window, bounds: Bounds<Pixels>, band: f32, color: Color) {
+    let size = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+    let width = crate::components::progress::rail(band);
+    let inset = (band - width) / 2.0;
+    let side = (size - 2.0 * inset).max(0.0);
+    let ring = Bounds::new(point(bounds.origin.x + px(inset), bounds.origin.y + px(inset)), gpui::size(px(side), px(side)));
+    window.paint_quad(gpui::quad(ring, gpui::Corners::all(px(side / 2.0)), gpui::transparent_black(), px(width), color.hsla(), gpui::BorderStyle::Solid));
+}
+
+/// The Dots ring: [`crate::components::progress::RING_DOTS`] SDF dots as
+/// wide as the stroke on its mid line, the lit ones in `color`.
+fn paint_ring_dots(window: &mut Window, bounds: Bounds<Pixels>, stroke: f32, value: f32, color: Color, track: Color) {
+    let size = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+    let r = (size - stroke) / 2.0;
+    let c = (f32::from(bounds.origin.x) + size / 2.0, f32::from(bounds.origin.y) + size / 2.0);
+    // Never so wide that neighbours touch on a small ring.
+    let d = stroke.min(TAU * r / crate::components::progress::RING_DOTS as f32 * RING_DOT_ROOM);
+    for (a, lit) in crate::components::progress::ring_dots(value) {
+        let dot = Bounds::new(point(px(c.0 + r * a.cos() - d / 2.0), px(c.1 + r * a.sin() - d / 2.0)), gpui::size(px(d), px(d)));
+        window.paint_subpixel_quad(gpui::fill(dot, if lit { color } else { track }.hsla()).corner_radii(px(d / 2.0)));
+    }
+}
+
+/// The share of a ring dot's room along the ring it may fill.
+const RING_DOT_ROOM: f32 = 0.62;
 
 /// The wavy ring's line as a share of the ring's stroke.
 const WAVE_STROKE_SHARE: f32 = 0.6;

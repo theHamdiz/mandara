@@ -8,7 +8,9 @@ About → What's new shows it too.
 
 The AI Shell Agent becomes an optional companion program, so Mandara
 itself gets smaller; the wallpaper picker gains two layouts, Rays and Arc;
-and MangoWM's overview settings in Studio now change the overview you open.
+Studio's Components presets double to ten, each with its own personality,
+from glossy glass to fine hairlines and soft sunken wells; and MangoWM's
+overview settings in Studio now change the overview you open.
 
 ### New
 
@@ -33,6 +35,17 @@ and MangoWM's overview settings in Studio now change the overview you open.
   reaches all the way to its sides, as Arc's cards do on very wide
   screens. Pick one in Studio → Wallpaper →
   Picker → Layout. (#325)
+- **Ten component presets instead of five.** Studio → Themes → Components
+  adds Glass (glossy pills with a rim of light and a thin rail), Hairline
+  (fine lines: underlined fields, tabs, a slim switch), Soft touch (raised
+  buttons and knobs over sunken fields and cards), Playful (leaf-shaped
+  buttons, bouncy toggles and dotted meters) and Blocks (square buttons and
+  switches, steps and crisp corners). They bring new designs you can also
+  pick one by one: Glass and Leaf buttons, Slim and Squared toggles,
+  Underline and Inset text fields, Tabs for choices, Dots and Thin rail
+  progress, and Inset cards. Each preset tile now shows its card corners
+  and style too. Classic stays the default, so nothing changes until you
+  pick one. (#326)
 
 ### Improved
 
