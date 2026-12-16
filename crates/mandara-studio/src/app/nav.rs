@@ -100,12 +100,12 @@ const NAV_STRONG: FontWeight = FontWeight::MEDIUM;
 /// The settings Home offers directly (config paths in the registry).
 pub(super) const QUICK_SETTINGS: &[&str] = &["/theme/mode", "/bar/layout", "/night_light/enabled", "/motion/reduce_motion", "/theme/adjustments/high_contrast"];
 
-/// Matching settings and pages per section for a search query.
-fn search_hits(query: &str) -> HashMap<Section, usize> {
+/// Matching settings and pages per section for a search query; settings
+/// of a plugin that is off don't count, as the page doesn't show them.
+fn search_hits(query: &str, cfg: &ShellConfig, plugins: Option<&PluginRegistry>) -> HashMap<Section, usize> {
     let mut hits: HashMap<Section, usize> = HashMap::new();
-    let all = registry::settings();
-    for &i in registry::search(query).iter() {
-        *hits.entry(all[usize::from(i)].section).or_default() += 1;
+    for setting in super::search_hits(query, cfg, plugins) {
+        *hits.entry(setting.section).or_default() += 1;
     }
     for (_, section) in super::form::matching_pages(&query.trim().to_lowercase()) {
         hits.entry(section).or_insert(1);
@@ -345,7 +345,10 @@ impl StudioView {
     pub(super) fn nav(&mut self, rail: bool, frame: Option<&mandara_config::studio::StudioFrame>, window: &mut Window, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.nav_focus.is_focused(window);
         let searching = !self.query.is_empty();
-        let hits = searching.then(|| search_hits(&self.query));
+        let hits = searching.then(|| {
+            let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
+            search_hits(&self.query, &cfg, cx.try_global::<PluginRegistry>())
+        });
         let mut nav = super::studio_frame::sidebar(div(), frame, p)
             .id("studio-nav")
             .track_focus(&self.nav_focus)
@@ -860,5 +863,23 @@ fn quick_icon(path: &str) -> &'static str {
         "/motion/reduce_motion" => "waves",
         "/theme/adjustments/high_contrast" => "eye",
         _ => "sliders",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sidebar's per-page counts agree with the page: a setting of a
+    /// plugin that is off is neither shown nor counted (#328).
+    #[test]
+    fn sidebar_counts_skip_rows_of_plugins_that_are_off() {
+        let mut plugins = PluginRegistry::default();
+        mandara_ui::plugins::register_builtin(&mut plugins);
+        let mut cfg = ShellConfig::default();
+        let query = "Switch on release";
+        assert!(search_hits(query, &cfg, Some(&plugins)).get(&Section::WindowSwitcher).is_some_and(|&n| n > 0));
+        mandara_plugins::lifecycle::set_enabled(&mut cfg, mandara_ui::plugins::window_switcher::ID, "Window switcher", false, None).unwrap();
+        assert_eq!(search_hits(query, &cfg, Some(&plugins)).get(&Section::WindowSwitcher), None);
     }
 }
