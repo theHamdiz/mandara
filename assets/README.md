@@ -29,7 +29,7 @@ clean. Pass `--check` in CI when a browser is available to catch stale exports.
 
 ## Plugins
 
-The 90 artwork entries below cover 89 of Mandara’s 90 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
+The 91 artwork entries below cover 90 of Mandara’s 91 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
 
 | Preview | Files | Notes |
 | --- | --- | --- |
@@ -123,6 +123,7 @@ The 90 artwork entries below cover 89 of Mandara’s 90 built-in plugins and the
 | <img src="plugins/2048/icon.png" width="40" alt="2048 icon"> <img src="plugins/2048/cover.png" width="128" alt="2048 cover"> | **2048** · [SVG](plugins/2048/icon.svg) · [256 PNG](plugins/2048/icon.png) · [Cover](plugins/2048/cover.png) | Twilight · sliding tiles and a gold merged tile · illustration |
 | <img src="plugins/backups/icon.png" width="40" alt="Backups icon"> <img src="plugins/backups/cover.png" width="128" alt="Backups cover"> | **Backups** · [SVG](plugins/backups/icon.svg) · [256 PNG](plugins/backups/icon.png) · [Cover](plugins/backups/cover.png) | Obsidian · layered archive and a gold return arc · illustration |
 | <img src="plugins/app-permissions/icon.png" width="40" alt="App permissions icon"> <img src="plugins/app-permissions/cover.png" width="128" alt="App permissions cover"> | **App permissions** · [SVG](plugins/app-permissions/icon.svg) · [256 PNG](plugins/app-permissions/icon.png) · [Cover](plugins/app-permissions/cover.png) | Corniche · access grid and a key · illustration |
+| <img src="plugins/privacy-center/icon.png" width="40" alt="Privacy center icon"> <img src="plugins/privacy-center/cover.png" width="128" alt="Privacy center cover"> | **Privacy center** · [SVG](plugins/privacy-center/icon.svg) · [256 PNG](plugins/privacy-center/icon.png) · [Cover](plugins/privacy-center/cover.png) | Obsidian · illustration |
 
 ## Launcher alternatives
 
@@ -218,7 +219,7 @@ The whole pipeline is Rust (`xtask/src/art.rs`): SVGs render with [resvg](https:
 
 `cargo xtask art` turns every built-in plugin's art into the compact set the shell and Studio embed, in [`crates/mandara-ui/assets/plugin-art/<id>/`](../crates/mandara-ui/assets/plugin-art): `icon.webp` (128 px, rendered from the SVG), `icon@2x.webp` (256 px) and `cover.jpg` (960×540, JPEG quality 82; lossless `cover.webp` when the cover has transparency), plus the generated `index.rs` table. The generated files are committed — they are build inputs. Example plugins in `plugins/examples/` ship their own `icon.png` / `cover.png` inside their package instead.
 
-The embedded-art ceiling is **8,950,000 bytes (8.54 MiB)**, rounded to 50,000 bytes. Icons are embedded as pixel-exact lossless WebP and covers as 960×540 JPEG. The 89 artwork sets use **8,852,279 bytes (8.44 MiB)**, leaving **97,721 bytes (95 KiB)** of headroom. New artwork must fit this budget or raise it explicitly.
+The embedded-art ceiling is **9,050,000 bytes (8.63 MiB)**, rounded to 50,000 bytes. Icons are embedded as pixel-exact lossless WebP and covers as 960×540 JPEG. The 90 artwork sets use **8,934,257 bytes (8.52 MiB)**, leaving **115,743 bytes (113 KiB)** of headroom. New artwork must fit this budget or raise it explicitly.
 
 ```sh
 cargo xtask art --compose            # render source icons and compose covers (--only ID)

@@ -792,5 +792,13 @@
     "motif": "lattice",
     "angle": 6,
     "panel": null
+  },
+  {
+    "id": "privacy-center",
+    "name": "Privacy center",
+    "palette": "obsidian",
+    "motif": "circuit",
+    "angle": -4,
+    "panel": null
   }
 ]
