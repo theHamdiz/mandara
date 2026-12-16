@@ -13,7 +13,8 @@
 //! for. Every change here follows the rules in [`mandara_version::companions`]
 //! (one lock, decide under it, check before reporting, recover loudly).
 //! Package-managed installs ship companions in their packages and never
-//! download them.
+//! download them. Staging files an install killed before it finished left
+//! behind are removed at the next update or start ([`sweep_staging`]).
 //!
 //! When the shell updates itself ([`super::apply`]), every installed
 //! companion, and every missing one a feature in use needs ([`wanted_by`]),
@@ -556,18 +557,99 @@ fn repair_mode(path: &Path) -> std::io::Result<()> {
 /// Writes `bin` beside `dest` under a staging name of its own (executable,
 /// synced), ready to be renamed into place by [`commit_file`]. Removed when
 /// dropped, unless it was renamed into place: a failed install never leaves
-/// it behind, and never removes another's.
+/// it behind, and never removes another's. It stays locked while it is held
+/// (an update holds it through the shell's download), so a sweep of files
+/// left behind ([`sweep_staging`]) never takes it.
 fn stage(dest: &Path, bin: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
     let dir = dest.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
-    let name = dest.file_name().unwrap_or_default().to_string_lossy();
-    let mut staged = tempfile::Builder::new().prefix(&format!(".{name}.")).suffix(STAGED_SUFFIX).tempfile_in(dir)?;
+    let mut staged = tempfile::Builder::new().prefix(&staging_prefix(dest)).suffix(STAGED_SUFFIX).tempfile_in(dir)?;
+    // Where files can't be locked, a sweep can't tell it is free either,
+    // and leaves it.
+    let _ = staged.as_file().try_lock();
     staged.write_all(bin)?;
     staged.as_file().set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
     staged.as_file().sync_all()?;
     Ok(staged)
+}
+
+/// `.<name>.`: the start of the staging names of `dest`'s files.
+fn staging_prefix(dest: &Path) -> String {
+    format!(".{}.", dest.file_name().unwrap_or_default().to_string_lossy())
+}
+
+/// Whether `name` is a staging name [`stage`] (or [`keep_backup`]) gives
+/// a file of `binary`: `.<binary>.<random letters and digits>.new`.
+fn staging_name_of(name: &str, binary: &str) -> bool {
+    name.strip_prefix('.')
+        .and_then(|n| n.strip_prefix(binary))
+        .and_then(|n| n.strip_prefix('.'))
+        .and_then(|n| n.strip_suffix(STAGED_SUFFIX))
+        .is_some_and(|random| !random.is_empty() && random.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// How old a companion's staging file must be before it counts as left
+/// behind by an install or update that was killed or lost power.
+const STALE_STAGING_AGE: Duration = Duration::from_secs(10 * 60);
+
+/// Suffix of the record an installer keeps of a switch in progress
+/// (`.<name>.switch`, `mandara install`'s): its files are what undoes it.
+const SWITCH_JOURNAL_SUFFIX: &str = ".switch";
+
+/// Removes the companion staging files ([`stage`]) that an install or
+/// update killed (or cut off by a power loss) before it finished left
+/// beside the shell at `shell`. Only files named as [`stage`] names a
+/// companion's, only plain files at least `age` old, never one an update
+/// still holds (locked, [`stage`]), and nothing while an installer's
+/// switch stopped halfway is recorded there. Best effort: what was removed
+/// is returned. Call with the shell locked (`_lock`).
+fn sweep_staging(shell: &Path, age: Duration, _lock: &ShellLock) -> Vec<PathBuf> {
+    let mut removed = Vec::new();
+    let Some(dir) = mandara_version::companions::path_for(&AGENT, shell).and_then(|p| p.parent().map(Path::to_path_buf)) else { return removed };
+    let Ok(entries) = std::fs::read_dir(&dir) else { return removed };
+    let names: Vec<String> = entries.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
+    if names.iter().any(|n| n.starts_with('.') && n.ends_with(SWITCH_JOURNAL_SUFFIX)) {
+        return removed;
+    }
+    let now = std::time::SystemTime::now();
+    for name in names.iter().filter(|n| ALL.iter().any(|c| staging_name_of(n, c.binary))) {
+        let path = dir.join(name);
+        if !left_behind(&path, now, age) {
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                tracing::info!("removed {}, left behind by an install that didn't finish", path.display());
+                removed.push(path);
+            }
+            Err(e) => tracing::warn!("{} was left behind by an install that didn't finish and couldn't be removed: {e}", path.display()),
+        }
+    }
+    if !removed.is_empty()
+        && let Ok(d) = std::fs::File::open(&dir)
+    {
+        let _ = d.sync_all();
+    }
+    removed
+}
+
+/// Whether the file at `path` is a plain file at least `age` old (at
+/// `now`) that nobody holds locked ([`stage`]).
+fn left_behind(path: &Path, now: std::time::SystemTime, age: Duration) -> bool {
+    let Ok(meta) = path.symlink_metadata() else { return false };
+    let old = meta.modified().ok().and_then(|m| now.duration_since(m).ok()).is_some_and(|a| a >= age);
+    meta.is_file() && old && std::fs::File::open(path).is_ok_and(|f| f.try_lock().is_ok())
+}
+
+/// [`sweep_staging`] of files [`STALE_STAGING_AGE`] old, when the shell's
+/// folder is free right now (it never waits: a busy folder is being
+/// installed into, and the next update or start sweeps).
+pub(crate) fn sweep_left_behind(shell: &Path) {
+    if let Ok(lock) = mandara_version::companions::lock_shell(shell, Duration::ZERO) {
+        sweep_staging(shell, STALE_STAGING_AGE, &lock);
+    }
 }
 
 /// [`commit`] of a file already [`stage`]d beside `dest`: keeps the
@@ -579,12 +661,7 @@ fn commit_file(dest: &Path, staged: tempfile::NamedTempFile, shell_backup: &Path
     match backup_of(dest, shell_backup) {
         Backup::Ours => {}
         Backup::None | Backup::Stale if shell_backup.is_file() && dest.is_file() && same_release() => {
-            let backup = install::backup_path(dest);
-            drop_backup(dest)?;
-            if std::fs::hard_link(dest, &backup).is_err() {
-                std::fs::copy(dest, &backup)?;
-                std::fs::File::open(&backup)?.sync_all()?;
-            }
+            keep_backup(dest)?;
             pair(dest, shell_backup)?;
             std::fs::File::open(pair_path(dest))?.sync_all()?;
         }
@@ -596,6 +673,42 @@ fn commit_file(dest: &Path, staged: tempfile::NamedTempFile, shell_backup: &Path
     sync(dir)?;
     staged.persist(dest).map_err(|e| e.error)?;
     Ok(placed(dest, sync(dir)))
+}
+
+/// Makes `dest` its own rollback copy (`<binary>.old`, a hard link or a
+/// copy), in place of the one there: the new copy is made under a staging
+/// name first and renamed over the old one, so when it can't be made the
+/// older copy is still there. Its record goes first (a copy with no record
+/// is never restored), and [`pair`] writes the new one. Call with the shell
+/// locked ([`lock_for`]).
+fn keep_backup(dest: &Path) -> std::io::Result<()> {
+    keep_backup_with(dest, &link_or_copy)
+}
+
+/// [`keep_backup`], the new copy of `dest` made at a free name by `make`.
+fn keep_backup_with(dest: &Path, make: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    let dir = dest.parent().unwrap_or(Path::new("."));
+    if let Err(e) = std::fs::remove_file(pair_path(dest))
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e);
+    }
+    let copy = tempfile::Builder::new().prefix(&staging_prefix(dest)).suffix(STAGED_SUFFIX).make_in(dir, |path| make(dest, path))?;
+    copy.into_temp_path().persist(install::backup_path(dest)).map_err(|e| e.error)
+}
+
+/// `file` at `path` too (which must be free): a hard link, or a copy where
+/// links aren't possible (synced, so the rollback copy that goes in place
+/// is never short after a power loss). A taken `path` fails as such, so
+/// another is tried.
+fn link_or_copy(file: &Path, path: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(file, path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) => std::fs::copy(file, path).and_then(|_| std::fs::File::open(path)?.sync_all()).inspect_err(|_| {
+            let _ = std::fs::remove_file(path);
+        }),
+        Ok(()) => Ok(()),
+    }
 }
 
 /// The release of `version` (`releases/tags/v<version>`).
@@ -726,7 +839,8 @@ pub const INSTALL_ACTION_PREFIX: &str = "mandara.companion-install:";
 /// folder (a file of its own, so it never races the update notifications'
 /// record).
 const RESTORED_FILE: &str = "companions-restored.json";
-/// Its key in that record.
+/// The start of each companion's key in that record
+/// (`companions.<id>`).
 const RESTORED_KEY: &str = "companions";
 
 /// What [`restore_missing`] did about one missing companion that a feature
@@ -802,18 +916,20 @@ pub fn install_action_target(key: &str) -> Option<&'static Companion> {
     key.strip_prefix(INSTALL_ACTION_PREFIX).and_then(find)
 }
 
-/// Once per shell version, when the shell starts: each companion a feature
-/// in use needs (`wanted`) that isn't installed beside the running shell
-/// (an update from a version that had the feature built in, or a companion
-/// removed since) is installed when Mandara manages itself, through the
-/// same verified path as `mandara companion install`; so is one that
-/// isn't this version's (its download failed during the update).
-/// Otherwise, or when that fails, what to tell you is returned. Blocking:
-/// call on a background thread.
+/// Once per shell version for each companion, when the shell starts: each
+/// companion a feature in use needs (`wanted`) that isn't installed beside
+/// the running shell (an update from a version that had the feature built
+/// in, or a companion removed since) is installed when Mandara manages
+/// itself, through the same verified path as `mandara companion install`;
+/// so is one that isn't this version's (its download failed during the
+/// update). Otherwise, or when that fails, what to tell you is returned:
+/// each of those counts as done only once it was shown ([`notice_shown`]),
+/// so one that couldn't be is looked at again at the next start. Staging
+/// files an install killed before it finished left behind go first
+/// ([`sweep_left_behind`]). Blocking: call on a background thread.
 pub fn restore_missing(wanted: Wanted) -> Vec<Notice> {
     let shell = mandara_config::paths::self_exe();
-    let current = |c: &Companion, path: &Path| matches!(probe(c, path), State::Ready { current: true, .. });
-    let notices = restore_missing_with(&mandara_config::paths::cache_dir().join(RESTORED_FILE), super::running_version(), &shell, ownership(&shell), wanted, &current, &|c| install(c, &|_| {}).map(drop));
+    let notices = restore_missing_with(&restored_record(), super::running_version(), &shell, ownership(&shell), wanted, &is_current, &|c| install(c, &|_| {}).map(drop));
     for n in &notices {
         match n {
             Notice::Installed(c) => tracing::info!("{} was missing for a feature in use; installed it", c.binary),
@@ -824,22 +940,51 @@ pub fn restore_missing(wanted: Wanted) -> Vec<Notice> {
     notices
 }
 
+/// Records that the notification of a [`restore_missing`] notice about
+/// `companion` was shown, so this version doesn't look at it again.
+pub fn notice_shown(companion: &Companion) {
+    notice_shown_in(&restored_record(), super::running_version(), companion);
+}
+
+/// [`notice_shown`] in `record`, for `version`.
+pub fn notice_shown_in(record: &Path, version: &str, companion: &Companion) {
+    super::record(record, &restored_key(companion), version);
+}
+
+/// [`RESTORED_FILE`] in the cache folder.
+fn restored_record() -> PathBuf {
+    mandara_config::paths::cache_dir().join(RESTORED_FILE)
+}
+
+/// The key of `companion` in [`RESTORED_FILE`].
+fn restored_key(companion: &Companion) -> String {
+    format!("{RESTORED_KEY}.{}", companion.id)
+}
+
+/// Whether the companion at `path` is the running shell's release and
+/// answers ([`probe`]).
+fn is_current(companion: &Companion, path: &Path) -> bool {
+    matches!(probe(companion, path), State::Ready { current: true, .. })
+}
+
 /// [`restore_missing`] for the shell at `shell` (managed as `ownership`) of
 /// `version`, recorded in `record`; `current` says whether an installed
 /// companion is `version`'s (asked only of companions Mandara manages
-/// itself), and `install` installs one. Nothing is done again once it was
-/// done for `version`; a run stopped before the end is done again at the
-/// next start. A development build builds its companions itself, so
+/// itself), and `install` installs one. A companion is not looked at again
+/// for `version` once it needed nothing, was installed, or its notice was
+/// shown ([`notice_shown_in`]); a run stopped before the end is done again
+/// at the next start. A development build builds its companions itself, so
 /// nothing is said about it.
 pub fn restore_missing_with(record: &Path, version: &str, shell: &Path, ownership: Ownership, wanted: Wanted, current: &dyn Fn(&Companion, &Path) -> bool, install: &dyn Fn(&'static Companion) -> Result<(), String>) -> Vec<Notice> {
-    if super::recorded(record, RESTORED_KEY, version) {
-        return Vec::new();
+    if ownership == Ownership::SelfManaged {
+        sweep_left_behind(shell);
     }
-    let notices = wanted
+    wanted
         .iter()
+        .filter(|c| !super::recorded(record, &restored_key(c), version))
         .filter_map(|c| {
             let installed = mandara_version::companions::path_for(c, shell).filter(|p| p.is_file());
-            match (ownership, installed) {
+            let notice = match (ownership, installed) {
                 (Ownership::SelfManaged, Some(path)) if current(c, &path) => None,
                 (Ownership::SelfManaged, _) => Some(match install(c) {
                     Ok(()) => Notice::Installed(c),
@@ -848,11 +993,51 @@ pub fn restore_missing_with(record: &Path, version: &str, shell: &Path, ownershi
                 (_, Some(_)) | (Ownership::Dev, None) => None,
                 (Ownership::Managed, None) => Some(Notice::Package(c)),
                 (Ownership::ReadOnly, None) => Some(Notice::Refused(c, refusal(c, ownership, shell).unwrap_or_default())),
+            };
+            // Done, unless there is something to tell: that is done once
+            // it was told.
+            if notice.as_ref().is_none_or(|n| n.message().is_none()) {
+                super::record(record, &restored_key(c), version);
             }
+            notice
         })
-        .collect();
-    super::record(record, RESTORED_KEY, version);
-    notices
+        .collect()
+}
+
+/// What answering an Install action ([`install_action`]) did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// No feature in use needs the companion (any more): nothing was done.
+    NotWanted,
+    /// It is already there and the running shell's release: nothing was
+    /// done.
+    Current(PathBuf),
+    /// It was installed here.
+    Installed(PathBuf),
+}
+
+/// Answers an Install action of one of the shell's own notifications:
+/// installs `companion` through the verified path ([`install`]) only while a
+/// feature in use needs it (`wanted`, [`wanted_by`]) and it is missing or
+/// isn't the running shell's release. Blocking: call on a background
+/// thread.
+pub fn install_asked(companion: &'static Companion, wanted: Wanted) -> Result<Asked, String> {
+    let shell = mandara_config::paths::self_exe();
+    install_asked_with(&shell, companion, wanted, &is_current, &|c| install(c, &|_| {}))
+}
+
+/// [`install_asked`] beside the shell at `shell`; `current` says whether an
+/// installed companion is its release, and `install` installs one.
+pub fn install_asked_with(shell: &Path, companion: &'static Companion, wanted: Wanted, current: &dyn Fn(&Companion, &Path) -> bool, install: &dyn Fn(&'static Companion) -> Result<PathBuf, String>) -> Result<Asked, String> {
+    if !wanted.contains(companion) {
+        return Ok(Asked::NotWanted);
+    }
+    if let Some(path) = mandara_version::companions::path_for(companion, shell).filter(|p| p.is_file())
+        && current(companion, &path)
+    {
+        return Ok(Asked::Current(path));
+    }
+    install(companion).map(Asked::Installed)
 }
 
 /// How updating one companion with the shell went.
@@ -1849,7 +2034,8 @@ mod tests {
     /// need, and only that: installed quietly when Mandara manages itself
     /// (also when the one there isn't this version's), a notification
     /// offering Install again when that fails, and for a package, a
-    /// development build or a folder that isn't writable, a word only.
+    /// development build or a folder that isn't writable, a word only. A
+    /// notice counts as done only once it was shown.
     #[test]
     fn missing_companions_are_restored_once_per_version_for_features_in_use() {
         let dir = tempfile::tempdir().unwrap();
@@ -1875,14 +2061,21 @@ mod tests {
         assert_eq!(notices, [Notice::Failed(&AGENT, "offline".into())]);
         assert_eq!(asked.take(), ["agent"]);
         assert!(notices[0].action().is_some() && notices[0].message().is_some());
-        // Once per version …
+        // Its notice couldn't be shown (no notification service): the next
+        // start tries again, and only for it.
+        assert_eq!(restore(1, "0.54.0", Ownership::SelfManaged, &current), [Notice::Failed(&AGENT, "offline".into())]);
+        assert_eq!(asked.take(), ["agent"]);
+        // Shown: once per version …
+        notice_shown_in(&record(1), "0.54.0", &AGENT);
         assert_eq!(restore(1, "0.54.0", Ownership::SelfManaged, &current), []);
         assert!(asked.borrow().is_empty());
         // … and again for the next one: a wallgen of another version is
-        // installed again too.
+        // installed again too, and that needs no notice to count as done.
         assert_eq!(restore(1, "0.54.1", Ownership::SelfManaged, &stale), [Notice::Failed(&AGENT, "offline".into()), Notice::Installed(&WALLGEN)]);
         assert_eq!(asked.take(), ["agent", "wallgen"]);
         assert_eq!(Notice::Installed(&WALLGEN).message(), None, "installed quietly");
+        assert_eq!(restore(1, "0.54.1", Ownership::SelfManaged, &stale), [Notice::Failed(&AGENT, "offline".into())]);
+        assert_eq!(asked.take(), ["agent"]);
         // A package: told to bring it with the package, nothing installed,
         // and an installed one is the package's business.
         let notices = restore(2, "0.54.0", Ownership::Managed, &stale);
@@ -1890,6 +2083,8 @@ mod tests {
         assert!(notices[0].action().is_none());
         let (summary, body) = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || notices[0].message().unwrap());
         assert!(summary.contains("AI Shell Agent") && body.contains("mandara-agent") && body.contains("package"), "{summary} / {body}");
+        notice_shown_in(&record(2), "0.54.0", &AGENT);
+        assert_eq!(restore(2, "0.54.0", Ownership::Managed, &stale), []);
         // A development build builds its own; a folder that isn't
         // writable says how to install it.
         assert_eq!(restore(3, "0.54.0", Ownership::Dev, &stale), []);
@@ -1897,6 +2092,126 @@ mod tests {
         assert!(matches!(notices.as_slice(), [Notice::Refused(c, why)] if c.id == "agent" && why.contains("--companion agent")), "{notices:?}");
         assert!(asked.borrow().is_empty(), "only a self-managed install downloads");
         assert!(!boot.exists());
+    }
+
+    /// An Install action installs only what a feature in use needs and
+    /// isn't there as the running shell's release: whatever posted it.
+    #[test]
+    fn an_install_action_installs_only_a_wanted_companion_that_isnt_current() {
+        let (_dir, exe, agent) = shell_with_agent();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let install = |c: &'static Companion| {
+            asked.borrow_mut().push(c.id);
+            Ok(exe.with_file_name(c.binary))
+        };
+        let current = |_: &Companion, _: &Path| true;
+        let stale = |_: &Companion, _: &Path| false;
+        let wanted = Wanted::NONE.with(&AGENT);
+        assert_eq!(install_asked_with(&exe, &AGENT, Wanted::NONE, &stale, &install), Ok(Asked::NotWanted));
+        assert_eq!(install_asked_with(&exe, &BOOT_LOOK, wanted, &stale, &install), Ok(Asked::NotWanted));
+        assert!(asked.borrow().is_empty(), "nothing is downloaded for a feature not in use");
+        // Missing: installed.
+        assert_eq!(install_asked_with(&exe, &AGENT, wanted, &current, &install), Ok(Asked::Installed(agent.clone())));
+        assert_eq!(asked.take(), ["agent"]);
+        // There and current: left alone; there but another release's: installed.
+        std::fs::write(&agent, b"\x7fELF agent").unwrap();
+        assert_eq!(install_asked_with(&exe, &AGENT, wanted, &current, &install), Ok(Asked::Current(agent.clone())));
+        assert!(asked.borrow().is_empty());
+        assert_eq!(install_asked_with(&exe, &AGENT, wanted, &stale, &install), Ok(Asked::Installed(agent)));
+        assert_eq!(asked.take(), ["agent"]);
+    }
+
+    /// Only the names [`stage`] gives a companion's files are staging names.
+    #[test]
+    fn staging_names_are_only_the_ones_stage_gives() {
+        for name in [".mandara-agent.a1B2c3.new", ".mandara-wallgen.XyZ987.new", ".mandara-boot-look.q.new"] {
+            assert!(ALL.iter().any(|c| staging_name_of(name, c.binary)), "{name}");
+        }
+        for name in [".mandara-agent.new", ".mandara-agent..new", ".mandara-agent.a-b.new", "mandara-agent.abc123.new", ".mandara.abc123.new", ".mandara-agent.abc123.replaced", ".mandara-agent.old.pair", ".mandara-agentx.abc123.new", ".mandara-agent.switch"] {
+            assert!(!ALL.iter().any(|c| staging_name_of(name, c.binary)), "{name}");
+        }
+    }
+
+    /// Staging files an install killed before it finished left behind (whole
+    /// executables) are swept, and nothing else: not a fresh one, not one an
+    /// update still holds, not another program's, not a link, and nothing
+    /// while an installer's switch stopped halfway is recorded.
+    #[test]
+    fn staging_files_left_behind_are_swept_and_nothing_else() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (dir, exe, agent) = shell_with_agent();
+        let folder = agent.parent().unwrap().to_path_buf();
+        let long_ago = std::time::SystemTime::now() - STALE_STAGING_AGE - Duration::from_secs(60);
+        let staging = |name: &str, old: bool| {
+            let path = folder.join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE)).unwrap();
+            if old {
+                file.set_modified(long_ago).unwrap();
+            }
+            path
+        };
+        let left = [staging(&format!(".{}.k1lled.new", AGENT.binary), true), staging(&format!(".{}.P0wer0.new", WALLGEN.binary), true)];
+        let fresh = staging(&format!(".{}.fresh1.new", BOOT_LOOK.binary), false);
+        let held = staging(&format!(".{}.h0ld3n.new", AGENT.binary), true);
+        let holder = std::fs::File::open(&held).unwrap();
+        holder.lock().unwrap();
+        let others = [staging(".mandara.sh3ll1.new", true), staging(&format!(".{}.old.pair", AGENT.binary), true), staging(&format!(".{}.k3pt00.replaced", AGENT.binary), true)];
+        let target = dir.path().join("elsewhere");
+        std::fs::write(&target, b"not ours").unwrap();
+        let link = folder.join(format!(".{}.l1nk00.new", AGENT.binary));
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        // An installer's switch stopped halfway: its files stay.
+        let journal = folder.join(".mandara.switch");
+        std::fs::write(&journal, b"mandara-switch 2\n").unwrap();
+        assert!(sweep_staging(&exe, STALE_STAGING_AGE, &lock_for(&exe).unwrap()).is_empty());
+        std::fs::remove_file(&journal).unwrap();
+        let mut swept = sweep_staging(&exe, STALE_STAGING_AGE, &lock_for(&exe).unwrap());
+        swept.sort();
+        let mut expected = left.to_vec();
+        expected.sort();
+        assert_eq!(swept, expected);
+        assert!(left.iter().all(|p| !p.exists()));
+        assert!(fresh.exists() && held.exists() && others.iter().all(|p| p.exists()) && link.symlink_metadata().is_ok() && target.exists());
+        // Released (its update ended without removing it): swept too.
+        drop(holder);
+        assert_eq!(sweep_staging(&exe, STALE_STAGING_AGE, &lock_for(&exe).unwrap()), [held]);
+        // A start of a self-managed install sweeps (here nothing is wanted).
+        let late = staging(&format!(".{}.l4te00.new", AGENT.binary), true);
+        let record = dir.path().join("record.json");
+        assert_eq!(restore_missing_with(&record, "0.54.0", &exe, Ownership::SelfManaged, Wanted::NONE, &|_, _| true, &|_| Ok(())), []);
+        assert!(!late.exists());
+        // An update holds the files it stages: they are never swept.
+        let staged = stage(&agent, b"\x7fELF agent").unwrap();
+        staged.as_file().set_modified(long_ago).unwrap();
+        assert!(sweep_staging(&exe, STALE_STAGING_AGE, &lock_for(&exe).unwrap()).is_empty());
+        assert!(staged.path().exists());
+    }
+
+    /// Making a new rollback copy never loses the one there before it
+    /// exists: when it can't be made, the older copy stays (only its record
+    /// goes, so it is never restored with the wrong shell).
+    #[test]
+    fn an_older_rollback_copy_stays_until_its_replacement_exists() {
+        let (_dir, exe, agent) = shell_with_agent();
+        let folder = agent.parent().unwrap().to_path_buf();
+        let shell_backup = install::backup_path(&exe);
+        std::fs::write(&shell_backup, b"\x7fELF shell 0").unwrap();
+        std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
+        std::fs::write(install::backup_path(&agent), b"\x7fELF agent 0").unwrap();
+        std::fs::write(pair_path(&agent), b"elsewhere\n").unwrap();
+        let full = |_: &Path, _: &Path| Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left"));
+        assert_eq!(keep_backup_with(&agent, &full).unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 0", "the older copy stays");
+        assert!(!pair_path(&agent).exists());
+        assert_eq!(backup_of(&agent, &shell_backup), Backup::Stale);
+        assert!(staged_files(&folder).is_empty());
+        // Once it can be made, the new copy replaces it, paired.
+        commit(&agent, b"\x7fELF agent 2", &shell_backup).unwrap();
+        assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 1");
+        assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent 2");
+        assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
+        assert!(staged_files(&folder).is_empty());
     }
 
     /// Writers of one companion folder (updates, installs, removals,

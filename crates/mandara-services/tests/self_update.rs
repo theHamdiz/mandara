@@ -641,6 +641,14 @@ fn self_update_and_plugin_updates_end_to_end() {
     let notices = restore(&root.path().join("restore-3.json"), wanted);
     assert!(matches!(notices.as_slice(), [n @ companions::Notice::Failed(c, _)] if *c == agent && n.action().is_some_and(|(key, _)| companions::install_action_target(&key) == Some(agent))), "{notices:?}");
     assert!(!agent_path.exists());
+    // Until its notice was shown, each start tries again; then, not this
+    // version.
+    let failed = root.path().join("restore-3.json");
+    assert!(matches!(restore(&failed, wanted).as_slice(), [companions::Notice::Failed(c, _)] if *c == agent));
+    companions::notice_shown_in(&failed, NEW, agent);
+    let requests = log.lock().unwrap().len();
+    assert_eq!(restore(&failed, wanted), []);
+    assert_eq!(log.lock().unwrap().len(), requests);
     swap(&format!("/download/{agent_tarball_name}"), genuine_agent);
     // A package-managed install is told to bring it with its package.
     let requests = log.lock().unwrap().len();

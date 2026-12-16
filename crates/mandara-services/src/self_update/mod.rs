@@ -562,6 +562,9 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     // shell (and its companions) with this older release.
     let installed = companions::identity(exe);
     offered_for(info, exe)?;
+    // Staging files an earlier update or install left behind when it was
+    // killed (or the power went) go first.
+    companions::sweep_left_behind(exe);
     // The companions first, each written beside the shell under a staging
     // name of its own (removed again on any failure below): the shell is
     // only replaced once they are ready, and at most one of them is in

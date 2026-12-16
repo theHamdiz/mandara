@@ -189,7 +189,8 @@ feature you don't use.
 - **Installed with `mandara install`** (Mandara updates itself): the
   missing companions are installed quietly in the background, from the
   same signed release, once per version. If that fails (you were offline,
-  say), a notification says why and offers **Install**; you can also
+  say), a notification says why and offers **Install** (a notification
+  that couldn't be shown is shown at the next start); you can also
   install them on their Studio pages (**AI Shell Agent**, **Wallpaper →
   Generator**, **Themes → Boot**) or with `mandara companion install
   <id>` (`agent`, `wallgen`, `boot-look`).
