@@ -25,6 +25,9 @@ pub struct Inputs {
     pub integrations: IntegrationsConfig,
     pub font_family: String,
     pub image: PathBuf,
+    /// Only undo the templates switched off since they were applied
+    /// ([`apply::retire_disabled`]) and write nothing else.
+    pub undo_only: bool,
 }
 
 pub fn targets(i: &IntegrationsConfig) -> (Targets, AppTargets) {
@@ -274,6 +277,16 @@ fn export_at(
     cancel: &AtomicBool,
     superseded: &dyn Fn() -> bool,
 ) -> anyhow::Result<Report> {
+    if inputs.undo_only {
+        if !super::file_io::present(&locations.applied())? {
+            return Ok(Report::default());
+        }
+        let _lock = locations.lock()?;
+        if superseded() || cancel.load(Ordering::Acquire) {
+            return Ok(Report::default());
+        }
+        return apply::retire_disabled(&inputs.integrations.app_themes, locations, cancel, superseded);
+    }
     let generated = locations.config.join("mandara/generated");
     let ledger_path = locations.ledger();
     let (targets, apps) = targets(&inputs.integrations);
@@ -419,7 +432,22 @@ mod tests {
             integrations: Default::default(),
             font_family: "Inter".into(),
             image: "wallpaper.webp".into(),
+            undo_only: false,
         }
+    }
+
+    #[test]
+    fn undo_only_writes_no_app_theme() {
+        let root = tempfile::tempdir().unwrap();
+        let locations = locations(root.path());
+        let mut job = inputs();
+        job.integrations.ghostty = true;
+        job.undo_only = true;
+        let report = export_at(&job, &locations, &AtomicBool::new(false), &|| false).unwrap();
+        assert!(report.files.is_empty() && report.errors.is_empty());
+        assert!(!locations.config.join("mandara/generated").exists() && !locations.cache.join("mandara/themes").exists(), "no theme is written");
+        job.undo_only = false;
+        assert!(!export_at(&job, &locations, &AtomicBool::new(false), &|| false).unwrap().files.is_empty(), "a normal export does write");
     }
 
     fn locations(root: &std::path::Path) -> Locations {
@@ -552,6 +580,7 @@ mod tests {
             integrations: Default::default(),
             font_family: "Inter".into(),
             image: "wallpaper.webp".into(),
+            undo_only: false,
         };
         let mut changed = original.clone();
         changed.palette.on_surface = mandara_theme::Color::hex("#ffcc00");

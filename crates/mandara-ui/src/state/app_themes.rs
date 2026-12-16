@@ -37,6 +37,7 @@ fn inputs(palette: mandara_theme::MandaraPalette, cx: &App) -> Inputs {
         integrations: cfg.integrations.clone(),
         font_family: cfg.typography.ui_font.clone(),
         image,
+        undo_only: false,
     }
 }
 
@@ -66,8 +67,28 @@ pub fn export_app_themes_report(
     submit(palette, true, cx)
 }
 
+/// Undoes the app templates switched off since they were applied and
+/// writes no app theme: `theme apps disable` while the App templates
+/// plugin is off.
+pub fn undo_disabled_app_themes(
+    cx: &mut App,
+) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
+    let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+    let inputs = Inputs { undo_only: true, ..inputs(palette, cx) };
+    submit_inputs(inputs, true, cx)
+}
+
 fn submit(
     palette: mandara_theme::MandaraPalette,
+    force: bool,
+    cx: &mut App,
+) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
+    let inputs = inputs(palette, cx);
+    submit_inputs(inputs, force, cx)
+}
+
+fn submit_inputs(
+    inputs: Inputs,
     force: bool,
     cx: &mut App,
 ) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
@@ -77,7 +98,7 @@ fn submit(
     let reply = cx
         .global::<AppThemeWorker>()
         .0
-        .submit(inputs(palette, cx), force);
+        .submit(inputs, force);
     cx.spawn(async move |cx| {
         let report = reply.recv().await.unwrap_or_else(|_| {
             std::sync::Arc::new(mandara_services::app_themes::apply::Report {

@@ -167,18 +167,8 @@ pub fn sync(
     let mut report = Report::default();
     let mut post_hooks = super::post_hooks::Hooks::new(cancel);
     let mut ledger = Ledger::read(&locations.ledger())?;
-    let mut applied: Applied = match read_text(&locations.applied()) {
-        Ok(text) => serde_json::from_str(&text).context("reading applied app themes")?,
-        Err(error) if super::file_io::absent(&locations.applied(), &error) =>
-        {
-            Applied::default()
-        }
-        Err(error) => return Err(error),
-    };
-    let mut enabled: BTreeSet<&str> = config.enabled.iter().map(String::as_str).collect();
-    if config.user.values().any(|entry| entry.enabled) {
-        enabled.insert("user");
-    }
+    let mut applied = read_applied(locations)?;
+    let enabled = enabled_packages(config);
     let retired = applied
         .entries
         .keys()
@@ -312,6 +302,73 @@ pub fn sync(
     report.files.sort();
     report.files.dedup();
     Ok(report)
+}
+
+/// Undoes every applied entry that is no longer enabled and writes nothing
+/// else: entries still enabled stay exactly as they are, even if the
+/// palette changed since. `theme apps disable` uses it while the App
+/// templates plugin is off, so a template can always be undone.
+pub fn retire_disabled(
+    config: &AppThemesConfig,
+    locations: &Locations,
+    cancel: &AtomicBool,
+    superseded: &dyn Fn() -> bool,
+) -> Result<Report> {
+    config.validate()?;
+    if !super::file_io::present(&locations.applied())? {
+        return Ok(Report::default());
+    }
+    let mut report = Report::default();
+    let mut post_hooks = super::post_hooks::Hooks::new(cancel);
+    let mut ledger = Ledger::read(&locations.ledger())?;
+    let mut applied = read_applied(locations)?;
+    let enabled = enabled_packages(config);
+    let retired = applied
+        .entries
+        .keys()
+        .filter(|id| {
+            id.split_once('/').is_some_and(|(package, entry)| {
+                !enabled.contains(package) || (package == "user" && !config.user.get(entry).is_some_and(|template| template.enabled))
+            })
+        })
+        .cloned()
+        .collect();
+    ApplyContext {
+        locations,
+        hooks: config.run_hooks,
+        cancel,
+        ledger: &mut ledger,
+        report: &mut report,
+        applied: &mut applied,
+        post_hooks: &mut post_hooks,
+    }
+    .retire(retired, superseded);
+    post_hooks.barrier(&mut report);
+    ledger.store(&locations.ledger())?;
+    store_applied(&locations.applied(), &applied)?;
+    report.errors.extend(ledger.take_errors());
+    report.files.sort();
+    report.files.dedup();
+    Ok(report)
+}
+
+/// The undo records of what is applied (none yet: empty).
+fn read_applied(locations: &Locations) -> Result<Applied> {
+    match read_text(&locations.applied()) {
+        Ok(text) => serde_json::from_str(&text).context("reading applied app themes"),
+        Err(error) if super::file_io::absent(&locations.applied(), &error) => Ok(Applied::default()),
+        Err(error) => Err(error),
+    }
+}
+
+/// The enabled packages: catalog ids, and `user` while one of your own
+/// templates is on.
+fn enabled_packages(config: &AppThemesConfig) -> BTreeSet<&str> {
+    let mut enabled: BTreeSet<&str> = config.enabled.iter().map(String::as_str).collect();
+    if config.user.values().any(|entry| entry.enabled) {
+        enabled.insert("user");
+    }
+    enabled
 }
 
 struct ApplyContext<'a, 'cancel> {
@@ -635,6 +692,32 @@ mod tests {
         assert!(sync(&AppThemesConfig::default(), &theme(), &locations, &AtomicBool::new(false), &||false).is_err());
         assert_eq!(std::fs::read_link(locations.applied()).unwrap(), target);
         assert!(!target.exists());
+    }
+
+    #[test]
+    fn retiring_only_undoes_the_disabled_template_and_writes_nothing_else() {
+        let root = tempfile::tempdir().unwrap();
+        let locations = locations(root.path());
+        let (off, kept) = (locations.home.join("off.css"), locations.home.join("kept.css"));
+        std::fs::write(&off, "mine").unwrap();
+        let entry = |path: &Path| Template { enabled: true, content: Some("themed".into()), output_path: Paths::One(path.into()), ..Default::default() };
+        let mut config = AppThemesConfig { user: [("off".into(), entry(&off)), ("kept".into(), entry(&kept))].into(), ..Default::default() };
+        let cancel = AtomicBool::new(false);
+        assert!(sync(&config, &theme(), &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(std::fs::read_to_string(&off).unwrap(), "themed");
+        // `theme apps disable user:off` with App templates off: the other
+        // template changed too, but only the undo runs.
+        config.user.get_mut("off").unwrap().enabled = false;
+        config.user.get_mut("kept").unwrap().content = Some("rethemed".into());
+        let report = retire_disabled(&config, &locations, &cancel, &|| false).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(std::fs::read_to_string(&off).unwrap(), "mine", "the disabled template is undone");
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "themed", "nothing else is written");
+        let applied = read_applied(&locations).unwrap();
+        assert!(!applied.entries.contains_key("user/off") && applied.entries.contains_key("user/kept"));
+        // Nothing applied: nothing to do.
+        let empty = tempfile::tempdir().unwrap();
+        assert!(retire_disabled(&config, &super::tests::locations(empty.path()), &cancel, &|| false).unwrap().files.is_empty());
     }
 
     #[test]
