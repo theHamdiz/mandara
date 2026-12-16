@@ -251,6 +251,7 @@ const NO_BAR: &[&str] = &[
     mandara_ui::plugins::motion::ID,
     mandara_ui::plugins::app_templates::ID,
     mandara_ui::plugins::date_time::ID,
+    mandara_ui::plugins::shortcuts::ID,
 ];
 
 /// Desktop-only families and service plugins have no bar view. A missing
@@ -1451,6 +1452,7 @@ mod tests {
             "motion",
             "app-templates",
             "date-time",
+            "shortcuts",
         ] {
             assert!(!bar_capable(id), "{id}");
             let mut c = bar();
