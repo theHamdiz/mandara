@@ -186,8 +186,7 @@ panel asks for its password again.
   failed at once without asking for a password, on every click. Mandara
   now joins through one of the network's access points, so the password
   dialog opens, and passes over such broken saved networks. A network you
-  saved as secured is never joined through an open one of the same name;
-  Mandara says why instead.
+  saved as secured is never joined through an open one of the same name.
 - **MangoWM overview settings now change the overview you actually
   open.** MangoWM has two overviews: the classic one, which its hot area
   and `toggleoverview` open, and the workspace overview. Studio's gap,

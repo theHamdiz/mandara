@@ -265,14 +265,28 @@ fn pick_ap<P>(aps: Vec<Candidate<P>>, with_psk: bool) -> Option<Candidate<P>> {
     aps.into_iter().filter(|a| if with_psk { a.psk } else { a.secured == any_secured }).max_by_key(|a| a.strength)
 }
 
-/// Whether a saved profile can join what's in range: some visible access
-/// point must share its security (a profile without security can't join a
-/// secured network: NetworkManager fails it before asking for a password).
-/// With nothing in range (hidden, or not scanned yet) it's worth a try;
-/// NetworkManager then joins only a compatible access point.
+/// The saved profile to activate, of those for the network (`true`:
+/// secured). A secured one always goes to NetworkManager, whatever the scan
+/// shows: it joins only an access point with that security, so an open twin
+/// can't downgrade it, and a hidden or unscanned real one still gets its
+/// chance. An open one only when nothing for this name is saved as secured
+/// nor in range as secured: a profile without security can't join a
+/// secured network (NetworkManager fails it before asking for a password;
+/// earlier versions saved such profiles), and never joins an open twin of a
+/// secured network.
 #[cfg(not(target_os = "freebsd"))]
-fn profile_fits<P>(secured_profile: bool, aps: &[Candidate<P>]) -> bool {
-    aps.is_empty() || aps.iter().any(|a| a.secured == secured_profile)
+fn saved_profile<P, A>(profiles: Vec<(P, bool)>, aps: &[Candidate<A>]) -> Option<P> {
+    let open_ok = !aps.iter().any(|a| a.secured);
+    let mut pick = None;
+    for (path, secured) in profiles {
+        if secured {
+            return Some(path);
+        }
+        if open_ok && pick.is_none() {
+            pick = Some(path);
+        }
+    }
+    pick
 }
 
 /// What a machine with no primary connection shows: connecting only while a
@@ -375,9 +389,9 @@ async fn execute(conn: &Connection, command: NetworkCommand) -> Result<String> {
             let dev = wifi_device(conn).await?.ok_or_else(|| anyhow::anyhow!(mandara_i18n::t("No Wi-Fi device")))?;
             let aps = candidates(conn, &dev, &ssid).await;
             // Reuse a saved profile for this SSID if one fits the network.
-            let mut saved_secured = false;
             let settings = proxy(conn, NM, "/org/freedesktop/NetworkManager/Settings", "org.freedesktop.NetworkManager.Settings").await?;
             let saved: Vec<OwnedObjectPath> = settings.call("ListConnections", &()).await?;
+            let mut profiles = Vec::new();
             for path in saved {
                 let c = proxy(conn, NM, path.as_str(), "org.freedesktop.NetworkManager.Settings.Connection").await?;
                 let cfg: HashMap<String, HashMap<String, zbus::zvariant::OwnedValue>> = c.call("GetSettings", &()).await?;
@@ -386,21 +400,16 @@ async fn execute(conn: &Connection, command: NetworkCommand) -> Result<String> {
                     .and_then(|w| w.get("ssid"))
                     .and_then(|v| Vec::<u8>::try_from(v.try_clone().ok()?).ok())
                     .is_some_and(|bytes| ssid_from_bytes(&bytes) == ssid);
-                let secured_profile = cfg.contains_key("802-11-wireless-security");
-                saved_secured |= matches && secured_profile;
-                if matches && password.is_none() && profile_fits(secured_profile, &aps) {
-                    let root = OwnedObjectPath::try_from("/")?;
-                    let _: OwnedObjectPath = nm.call("ActivateConnection", &(path, dev.clone(), root)).await?;
-                    return Ok(format!("activating saved profile for {ssid}"));
+                if matches {
+                    profiles.push((path, cfg.contains_key("802-11-wireless-security")));
                 }
             }
-            // Saved as secured, in range only as open: never fall back to an
-            // open connection under a trusted name.
-            if password.is_none() && saved_secured {
-                anyhow::bail!(mandara_i18n::tf(
-                    "{network} is in range only as an open network, but you saved it as a secured one, so Mandara didn't connect",
-                    &[("network", &ssid)]
-                ));
+            if password.is_none()
+                && let Some(path) = saved_profile(profiles, &aps)
+            {
+                let root = OwnedObjectPath::try_from("/")?;
+                let _: OwnedObjectPath = nm.call("ActivateConnection", &(path, dev.clone(), root)).await?;
+                return Ok(format!("activating saved profile for {ssid}"));
             }
             // New connection: NetworkManager fills in the rest (the security
             // type, then asks a secret agent for the password) from the access
@@ -447,18 +456,26 @@ mod tests {
     }
 
     /// A saved open profile (what joining a secured network without its
-    /// access point left behind) is not reused for a secured network, and a
-    /// saved secured one not for an open twin.
+    /// access point left behind) is not reused for a secured network, and
+    /// never wins over a profile saved as secured.
     #[test]
-    fn saved_profiles_must_match_the_networks_security() {
+    fn saved_profiles_never_downgrade_a_secured_network() {
         let wpa = [ap("a", 60, true, true)];
         let open = [ap("b", 90, false, false)];
         let both = [wpa[0].clone(), open[0].clone()];
-        assert!(!profile_fits(false, &wpa), "open profile, WPA network");
-        assert!(!profile_fits(true, &open), "secured profile, open twin only");
-        assert!(profile_fits(true, &wpa) && profile_fits(false, &open));
-        assert!(profile_fits(true, &both), "NetworkManager picks the compatible one");
-        assert!(profile_fits(false, &[] as &[Candidate<&str>]) && profile_fits(true, &[] as &[Candidate<&str>]), "network out of sight");
+        let none: [Candidate<&str>; 0] = [];
+        // Open twin in range, secured and open profiles saved, either order.
+        assert_eq!(saved_profile(vec![("open", false), ("wpa", true)], &open), Some("wpa"));
+        assert_eq!(saved_profile(vec![("wpa", true), ("open", false)], &open), Some("wpa"));
+        // A secured profile goes to NetworkManager whatever the scan shows.
+        for aps in [&wpa[..], &open, &both, &none] {
+            assert_eq!(saved_profile(vec![("wpa", true)], aps), Some("wpa"));
+        }
+        assert_eq!(saved_profile(vec![("open", false)], &wpa), None, "open profile, WPA network");
+        assert_eq!(saved_profile(vec![("open", false)], &both), None, "open profile, secured one in range");
+        assert_eq!(saved_profile(vec![("open", false)], &open), Some("open"));
+        assert_eq!(saved_profile(vec![("open", false)], &none), Some("open"), "network out of sight");
+        assert_eq!(saved_profile(Vec::<(&str, bool)>::new(), &wpa), None);
     }
 
     #[test]

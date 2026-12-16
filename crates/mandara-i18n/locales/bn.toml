@@ -11619,5 +11619,3 @@
 "{app}, Mandara's Files app" = "{app}, Mandara-র ফাইল অ্যাপ"
 "{file} doesn't match skwir's SHA256SUMS, so it wasn't installed" = "{file} skwir-এর SHA256SUMS-এর সঙ্গে মেলে না, তাই ইনস্টল হয়নি"
 "{file} isn't listed in skwir's SHA256SUMS, so it wasn't installed" = "{file} skwir-এর SHA256SUMS-এ তালিকাভুক্ত নয়, তাই ইনস্টল হয়নি"
-
-"{network} is in range only as an open network, but you saved it as a secured one, so Mandara didn't connect" = "{network} কেবল খোলা নেটওয়ার্ক হিসেবে নাগালে আছে, কিন্তু আপনি এটি সুরক্ষিত হিসেবে সংরক্ষণ করেছেন, তাই Mandara সংযোগ করেনি"
