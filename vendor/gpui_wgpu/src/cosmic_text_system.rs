@@ -295,8 +295,6 @@ impl CosmicTextSystem {
         Some((family, weight, substitutions))
     }
 
-    /// Builds reports for unresolved source indices after an outer text system
-    /// has applied its own fallback.
     /// Mandara patch 23: how many font files this text system has mapped
     /// (each file once, however many of its faces are in use).
     pub fn mapped_font_files(&self) -> usize {
@@ -315,6 +313,8 @@ impl CosmicTextSystem {
         paths.len()
     }
 
+    /// Builds reports for unresolved source indices after an outer text system
+    /// has applied its own fallback.
     pub fn missing_glyphs(
         &self,
         text: &str,
