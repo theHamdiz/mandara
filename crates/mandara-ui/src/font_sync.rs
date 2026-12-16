@@ -1,6 +1,7 @@
 //! Watches typography settings and pushes Mandara's families to the
 //! desktop when System font sync is on (`mandara_services::font_sync`),
-//! while the Typography plugin is on.
+//! while the Typography plugin is on. `fonts sync` (core) reconciles on
+//! demand either way.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
