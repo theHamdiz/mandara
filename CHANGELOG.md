@@ -69,11 +69,13 @@ A twentieth bar preset: Montaza Pier floats the bar clear of every edge.
   still pour out of it. Pick it in Studio or with
   `mandara msg bar style montaza-pier`; any other preset, a Look or
   `bar style none` puts your bar back on its edge with your own side gap.
-  A side inset you set while it is on stays yours afterwards, even one
-  set back to the pier's own 12 px, and is never overwritten by a change
-  Studio made from an older copy of your settings. A Look of yours that
-  uses the pier gives back the side gap of the bar it lands on, not the
-  one its author had (#338).
+  A side inset you set while it is on, in Studio or by hand, stays yours
+  afterwards, even one set back to the pier's own 12 px. Picking or
+  leaving the pier from an older copy of your settings works from the
+  side inset your bar has when the change lands, so it never puts back
+  an inset you already changed. A Look of yours that uses the pier gives
+  back the side gap of the bar it lands on, not the one its author had
+  (#338).
 
 ## 0.53.1 — 2026-12-16
 

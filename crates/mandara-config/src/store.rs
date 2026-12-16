@@ -487,6 +487,11 @@ impl ConfigStore {
                 &mut Arc::make_mut(&mut next).plugins,
             );
         }
+        // A gap the file changed under a style that kept its record was set by
+        // hand: it is yours now, as it would be set in Studio.
+        if crate::bar_styles::side_gap_unsettled(&self.current, &next) {
+            crate::bar_styles::settle_side_gap(&self.current, Arc::make_mut(&mut next));
+        }
         // A previous rename may have published these edits before its sync failed.
         if self.dirty && next == cfg {
             confirm_saved(&self.path)?;

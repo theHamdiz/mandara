@@ -604,7 +604,7 @@ impl BarStyle {
 
     /// The side gap the style moves the sides in to (`bar.side_gap`), if it
     /// sets one. Answers without building [`Self::look`]: every config edit
-    /// asks ([`settle_side_gap`], [`side_gap_releases`]).
+    /// asks ([`settle_side_gap`], [`side_gap_moves`]).
     pub fn side_gap(self) -> Option<f32> {
         match self {
             BarStyle::MontazaPier => Some(12.0),
@@ -1239,29 +1239,41 @@ fn owned_side_gap(bar: &BarConfig) -> Option<f32> {
 }
 
 /// A side gap set by anything but its style (Studio, `mandara msg`, a
-/// profile) is yours: when a bar's gap changes in an edit that keeps its
-/// style and the style's record, the record goes, so clearing the style
-/// leaves the gap you set, even one equal to the style's own. Applying,
-/// clearing or switching a style changes the style or the record, so its
-/// own gap edits pass. Runs on every config edit ([`ConfigStore::update`]):
+/// profile, a hand edit of the file) is yours: when a bar's gap changes
+/// in an edit that keeps its style and the style's record, the record
+/// goes, so clearing the style leaves the gap you set, even one equal to
+/// the style's own. Applying, clearing or switching a style changes the
+/// style or the record, so its own gap edits pass. Runs on every config
+/// edit ([`ConfigStore::update`]) and on a file read that changed a gap:
 /// a few comparisons per bar, no allocation.
 ///
 /// [`ConfigStore::update`]: crate::ConfigStore::update
 pub(crate) fn settle_side_gap(before: &ShellConfig, after: &mut ShellConfig) {
     for (id, bar) in &mut after.bars.bars {
-        if bar.style_items.side_gap_was.is_none() {
-            continue;
-        }
-        let Some(old) = before.bars.bars.get(id) else {
-            continue;
-        };
-        if bar.side_gap != old.side_gap
-            && bar.style == old.style
-            && bar.style_items.side_gap_was == old.style_items.side_gap_was
-        {
+        if before.bars.bars.get(id).is_some_and(|old| gap_set_since(old, bar)) {
             bar.style_items.side_gap_was = None;
         }
     }
+}
+
+/// Whether [`settle_side_gap`] has anything to do: checked first where the
+/// config is shared, so nothing is copied for a read that changed no gap.
+pub(crate) fn side_gap_unsettled(before: &ShellConfig, after: &ShellConfig) -> bool {
+    after.bars.bars.iter().any(|(id, bar)| {
+        before
+            .bars
+            .bars
+            .get(id)
+            .is_some_and(|old| gap_set_since(old, bar))
+    })
+}
+
+/// The bar's gap changed while its style and the style's record stayed.
+fn gap_set_since(old: &BarConfig, bar: &BarConfig) -> bool {
+    bar.style_items.side_gap_was.is_some()
+        && bar.side_gap != old.side_gap
+        && bar.style == old.style
+        && bar.style_items.side_gap_was == old.style_items.side_gap_was
 }
 
 /// After a Look's own settings were written over the primary bar
@@ -1288,21 +1300,86 @@ pub(crate) fn adopt_side_gap(
         .map(|_| gap_before);
 }
 
-/// The bars (by id) whose style gave its gap back between `before` and
-/// `after`: it owned the gap in `before`, and `after` has another style or
-/// none and another gap. That gap was decided against `before`, so a patch
-/// carrying it applies it only while the config it lands on still holds
-/// the style, its gap and its record ([`crate::patch::ConfigPatch`]):
-/// a gap another writer set in between stays.
-pub(crate) fn side_gap_releases<'a>(
+/// The gap a bar is left with once its style goes: the one an owning style
+/// gives back, else the gap it has. It is also the gap a style applied to
+/// it now would find.
+fn own_gap(bar: &BarConfig) -> f32 {
+    owned_side_gap(bar).unwrap_or(bar.side_gap)
+}
+
+/// A side gap a style moved between two configs, worked out again on the
+/// config a patch lands on ([`crate::patch::ConfigPatch`]): another writer
+/// may have changed that bar's gap, or its style, in between.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SideGapMove {
+    /// The bar's id (`bars.<id>`).
+    pub bar: String,
+    /// The bar's own gap ([`own_gap`]) in the config the move was made on.
+    pub found: f32,
+    /// `true`: its style went and gave the gap back. `false`: a style that
+    /// moves the sides in came and recorded the gap it found.
+    pub restore: bool,
+}
+
+/// The side gaps styles moved between `before` and `after`, by bar: a
+/// style that owned the gap went and `after` holds the gap it gave back
+/// (a gap you set in the same edit is yours, not a move), or a style that
+/// moves the sides in took the gap over.
+pub(crate) fn side_gap_moves<'a>(
     before: &'a ShellConfig,
     after: &'a ShellConfig,
-) -> impl Iterator<Item = &'a str> + 'a {
-    before.bars.bars.iter().filter_map(move |(id, old)| {
-        owned_side_gap(old)?;
-        let new = after.bars.bars.get(id)?;
-        (new.style != old.style && new.side_gap != old.side_gap).then_some(id.as_str())
+) -> impl Iterator<Item = SideGapMove> + 'a {
+    after.bars.bars.iter().flat_map(move |(id, new)| {
+        let old = before.bars.bars.get(id);
+        let gave_back = old.and_then(|old| {
+            let was = owned_side_gap(old)?;
+            (new.style != old.style && new.side_gap == was).then_some(was)
+        });
+        let took = old.and_then(|old| {
+            owned_side_gap(new)?;
+            (new.style != old.style
+                || new.style_items.side_gap_was != old.style_items.side_gap_was)
+                .then(|| own_gap(old))
+        });
+        let mv = |found, restore| SideGapMove {
+            bar: id.clone(),
+            found,
+            restore,
+        };
+        gave_back
+            .map(|found| mv(found, true))
+            .into_iter()
+            .chain(took.map(|found| mv(found, false)))
     })
+}
+
+/// Works `moves` out again on `next`, the patch applied to `target`: a
+/// gap given back is the one `target`'s bar gives back (its own gap when
+/// nothing owns it, so a gap set there since stays, and the record of a
+/// style applied there since is honoured); a style that took the gap over
+/// records the gap `target`'s bar had, unless that is still the one the
+/// move found (then the patch's record stands, a gap you set in the same
+/// edit included).
+pub(crate) fn reconcile_side_gaps(
+    target: &ShellConfig,
+    next: &mut ShellConfig,
+    moves: &[SideGapMove],
+) {
+    for m in moves {
+        let (Some(was), Some(bar)) = (target.bars.bars.get(&m.bar), next.bars.bars.get_mut(&m.bar))
+        else {
+            continue;
+        };
+        let own = own_gap(was);
+        if m.restore {
+            // Unless the patch put a style that moves the sides in there.
+            if owned_side_gap(bar).is_none() {
+                bar.side_gap = own;
+            }
+        } else if own != m.found && owned_side_gap(bar).is_some() {
+            bar.style_items.side_gap_was = Some(own);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1679,6 +1756,57 @@ mod tests {
         alone.update(clear);
         alone.flush().unwrap();
         assert_eq!(crate::ConfigStore::open(&path).unwrap().get().bar().side_gap, 22.0);
+    }
+
+    /// A gap changed by hand in the file is yours too: read back from 16 to
+    /// the pier's own 12, it stays when the pier goes. A file read that
+    /// changed no gap leaves the pier's record, and 20 comes back.
+    #[test]
+    fn a_gap_set_by_hand_in_the_file_is_yours() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut store = crate::ConfigStore::open(&path).unwrap();
+        store.update(|c| c.bar_mut().side_gap = 20.0);
+        store.update(|c| BarStyle::MontazaPier.apply(c));
+        store.flush().unwrap();
+        let by_hand = |edit: &dyn Fn(&mut toml::Table)| {
+            let mut t: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+            edit(&mut t);
+            std::fs::write(&path, toml::to_string(&t).unwrap()).unwrap();
+        };
+        let gap = |gap: f64| {
+            move |t: &mut toml::Table| {
+                t["bars"]["main"]
+                    .as_table_mut()
+                    .unwrap()
+                    .insert("side_gap".into(), gap.into());
+            }
+        };
+        // Nothing about the gap changes: the record stays.
+        by_hand(&|t| {
+            t["bars"]["main"]
+                .as_table_mut()
+                .unwrap()
+                .insert("name".into(), "Top".into());
+        });
+        store.reload_from_disk().unwrap();
+        assert_eq!(store.get().bar().style_items.side_gap_was, Some(20.0));
+        let mut untouched = store.get().clone();
+        clear(&mut untouched);
+        assert_eq!(untouched.bar().side_gap, 20.0);
+        let pier = BarStyle::MontazaPier.side_gap().unwrap();
+        by_hand(&gap(16.0));
+        store.reload_from_disk().unwrap();
+        assert_eq!(store.get().bar().style_items.side_gap_was, None);
+        by_hand(&gap(f64::from(pier)));
+        store.reload_from_disk().unwrap();
+        assert_eq!(store.get().bar().style_items.side_gap_was, None);
+        store.update(clear);
+        assert_eq!(store.get().bar().side_gap, pier, "your hand-set gap stays");
+        // The record's end is saved, so a restart agrees.
+        store.flush().unwrap();
+        let restarted = crate::ConfigStore::open(&path).unwrap();
+        assert_eq!((restarted.get().bar().style, restarted.get().bar().side_gap), (None, pier));
     }
 
     /// Every item the bar and the shown left rail place, in order.
