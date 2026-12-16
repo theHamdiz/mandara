@@ -73,21 +73,24 @@ pub fn find(id: &str) -> Option<&'static Companion> {
 }
 
 /// The folder companions of the shell at `shell_exe` live in: [`DIR_ENV`]
-/// when set to an absolute path, else the shell's own folder.
-pub fn dir_for(shell_exe: &Path) -> PathBuf {
+/// when set to an absolute path, else the shell's own folder. `None` when
+/// neither is absolute: a bare `mandara` (its path unknown) must not make a
+/// companion resolve against the caller's working folder.
+pub fn dir_for(shell_exe: &Path) -> Option<PathBuf> {
     dir_with(shell_exe, std::env::var_os(DIR_ENV).map(PathBuf::from))
 }
 
-fn dir_with(shell_exe: &Path, overridden: Option<PathBuf>) -> PathBuf {
+fn dir_with(shell_exe: &Path, overridden: Option<PathBuf>) -> Option<PathBuf> {
     match overridden.filter(|d| d.is_absolute()) {
-        Some(dir) => dir,
-        None => shell_exe.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")),
+        Some(dir) => Some(dir),
+        None => shell_exe.parent().filter(|p| p.is_absolute()).map(Path::to_path_buf),
     }
 }
 
-/// Where `companion` belongs for the shell at `shell_exe`.
-pub fn path_for(companion: &Companion, shell_exe: &Path) -> PathBuf {
-    dir_for(shell_exe).join(companion.binary)
+/// Where `companion` belongs for the shell at `shell_exe` (`None`: see
+/// [`dir_for`]).
+pub fn path_for(companion: &Companion, shell_exe: &Path) -> Option<PathBuf> {
+    dir_for(shell_exe).map(|dir| dir.join(companion.binary))
 }
 
 /// A JSON string literal (the info line carries only ids and versions, but
@@ -127,13 +130,20 @@ mod tests {
     fn companions_live_next_to_the_shell_unless_overridden() {
         for exe in ["/home/u/.local/bin/mandara", "/usr/bin/mandara", "/nix/store/abc-mandara-0.54.0/bin/mandara", "/src/m/target/release/mandara"] {
             let exe = Path::new(exe);
-            assert_eq!(dir_with(exe, None), exe.parent().unwrap());
+            assert_eq!(dir_with(exe, None).as_deref(), exe.parent());
         }
-        assert_eq!(dir_with(Path::new("mandara"), None), PathBuf::from("."));
-        assert_eq!(dir_with(Path::new("/usr/bin/mandara"), Some("/tmp/c".into())), PathBuf::from("/tmp/c"));
+        // A shell whose path is unknown (`self_exe`'s bare `mandara`) or
+        // relative has no companions, rather than ones resolved against the
+        // caller's working folder.
+        for exe in ["mandara", "./mandara", "bin/mandara", ""] {
+            assert_eq!(dir_with(Path::new(exe), None), None, "{exe:?}");
+            assert_eq!(dir_with(Path::new(exe), Some("rel".into())), None, "{exe:?}");
+        }
+        assert_eq!(dir_with(Path::new("mandara"), Some("/tmp/c".into())), Some(PathBuf::from("/tmp/c")));
+        assert_eq!(dir_with(Path::new("/usr/bin/mandara"), Some("/tmp/c".into())), Some(PathBuf::from("/tmp/c")));
         // A relative override is ignored rather than resolved against the
         // caller's folder.
-        assert_eq!(dir_with(Path::new("/usr/bin/mandara"), Some("rel".into())), PathBuf::from("/usr/bin"));
+        assert_eq!(dir_with(Path::new("/usr/bin/mandara"), Some("rel".into())), Some(PathBuf::from("/usr/bin")));
     }
 
     #[test]

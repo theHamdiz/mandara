@@ -438,7 +438,7 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert_eq!(info.companions.keys().collect::<Vec<_>>(), [agent.id]);
     assert_eq!(info.companions[agent.id].archive.file, agent_tarball_name);
     assert!(other.companions.is_empty(), "no companion was published for {sibling}");
-    let agent_path = mandara_version::companions::path_for(agent, &exe);
+    let agent_path = mandara_version::companions::path_for(agent, &exe).unwrap();
     assert_eq!(agent_path, exe.with_file_name(agent.binary));
     // Installed for exactly the shell's version, from its own release:
     // atomically, executable, no rollback copy.

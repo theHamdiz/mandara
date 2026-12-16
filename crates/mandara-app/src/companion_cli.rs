@@ -75,7 +75,9 @@ pub fn main(args: CompanionArgs) -> Result<()> {
             } else {
                 println!("{} ({})", tr(s.title), s.id);
                 println!("  {}", s.describe());
-                println!("  {}", s.path.display());
+                if !s.path.as_os_str().is_empty() {
+                    println!("  {}", s.path.display());
+                }
                 if let Some(why) = &s.note {
                     println!("  {why}");
                 }

@@ -34,21 +34,22 @@ use super::{AssetJson, Download, MAX_ARCHIVE_BYTES, MAX_BINARY_BYTES, MAX_JSON_B
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_POLL: Duration = Duration::from_millis(10);
 /// Largest [`INFO_FLAG`] answer read.
-const MAX_INFO_BYTES: u64 = 4096;
+const MAX_INFO_BYTES: usize = 4096;
 /// Suffix of a companion being written next to its final name.
 const STAGED_SUFFIX: &str = ".new";
 /// Mode of an installed companion.
 const MODE_EXECUTABLE: u32 = 0o755;
 
-/// Where `companion` belongs for the running shell.
-pub fn locate(companion: &Companion) -> PathBuf {
+/// Where `companion` belongs for the running shell. `None` when the shell's
+/// own path is unknown: the companion then counts as missing.
+pub fn locate(companion: &Companion) -> Option<PathBuf> {
     mandara_version::companions::path_for(companion, &mandara_config::paths::self_exe())
 }
 
 /// Whether `companion` exists next to the running shell (a file check only;
 /// [`status`] also asks it what it is).
 pub fn present(companion: &Companion) -> bool {
-    locate(companion).is_file()
+    locate(companion).is_some_and(|path| path.is_file())
 }
 
 /// What a companion answered.
@@ -86,6 +87,7 @@ pub struct Status {
     pub id: &'static str,
     pub title: &'static str,
     pub binary: &'static str,
+    /// Where it belongs (empty when the shell's own path is unknown).
     pub path: PathBuf,
     /// Size of the installed file.
     pub size: Option<u64>,
@@ -127,8 +129,8 @@ struct Info {
 /// manager is asked; the path decides). [`DIR_ENV`] makes its folder
 /// self-managed when it is writable.
 pub fn ownership(shell_exe: &Path) -> Ownership {
+    let Some(dir) = mandara_version::companions::dir_for(shell_exe) else { return Ownership::ReadOnly };
     if std::env::var_os(DIR_ENV).is_some_and(|d| Path::new(&d).is_absolute()) {
-        let dir = mandara_version::companions::dir_for(shell_exe);
         return if rustix::fs::access(&dir, rustix::fs::Access::WRITE_OK).is_ok() { Ownership::SelfManaged } else { Ownership::ReadOnly };
     }
     match install::classify(shell_exe, &|_| None) {
@@ -140,7 +142,8 @@ pub fn ownership(shell_exe: &Path) -> Ownership {
 }
 
 /// Asks the executable at `path` what it is (blocking: at most
-/// [`PROBE_TIMEOUT`]). Call on a background thread.
+/// [`PROBE_TIMEOUT`], even when it never exits or a process it started keeps
+/// its output open). Call on a background thread.
 pub fn probe(companion: &Companion, path: &Path) -> State {
     if !path.is_file() {
         return State::Missing;
@@ -149,26 +152,14 @@ pub fn probe(companion: &Companion, path: &Path) -> State {
         Ok(child) => child,
         Err(e) => return State::Broken { reason: e.to_string() },
     };
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) if start.elapsed() < PROBE_TIMEOUT => std::thread::sleep(PROBE_POLL),
-            Ok(None) => break Err(t("it didn't answer").to_string()),
-            Err(e) => break Err(e.to_string()),
-        }
-    };
-    let mut out = Vec::new();
-    if let Some(stdout) = child.stdout.take() {
-        let _ = stdout.take(MAX_INFO_BYTES).read_to_end(&mut out);
-    }
+    let answer = answer(&mut child);
+    // Killed and reaped on every path (a no-op once it exited).
     let _ = child.kill();
     let _ = child.wait();
-    match status {
-        Ok(s) if s.success() => {}
-        Ok(s) => return State::Broken { reason: s.to_string() },
+    let out = match answer {
+        Ok(out) => out,
         Err(reason) => return State::Broken { reason },
-    }
+    };
     match serde_json::from_slice::<Info>(out.trim_ascii()) {
         Ok(info) if info.id != companion.id => State::Broken { reason: tf("it is the {id} companion", &[("id", &info.id)]) },
         Ok(info) if info.protocol != companion.protocol => State::Incompatible { version: info.version, protocol: info.protocol },
@@ -177,13 +168,63 @@ pub fn probe(companion: &Companion, path: &Path) -> State {
     }
 }
 
+/// What `child` printed before it exited successfully, reading its output
+/// without ever blocking so [`PROBE_TIMEOUT`] always holds. At most
+/// [`MAX_INFO_BYTES`] are kept (a longer answer fails to parse).
+fn answer(child: &mut std::process::Child) -> Result<Vec<u8>, String> {
+    let mut stdout = child.stdout.take().ok_or_else(|| t("it didn't answer").to_string())?;
+    let flags = rustix::fs::fcntl_getfl(&stdout).map_err(|e| e.to_string())?;
+    rustix::fs::fcntl_setfl(&stdout, flags | rustix::fs::OFlags::NONBLOCK).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    let mut open = true;
+    let start = Instant::now();
+    loop {
+        if open {
+            open = read_available(&mut stdout, &mut out).map_err(|e| e.to_string())?;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                // Whatever it wrote before exiting is in the pipe now; a
+                // process it left behind can't hold the read open.
+                if open {
+                    read_available(&mut stdout, &mut out).map_err(|e| e.to_string())?;
+                }
+                return if status.success() { Ok(out) } else { Err(status.to_string()) };
+            }
+            Ok(None) if start.elapsed() < PROBE_TIMEOUT => std::thread::sleep(PROBE_POLL),
+            Ok(None) => return Err(t("it didn't answer").to_string()),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+/// Reads what `pipe` (non-blocking) holds into `out`, up to
+/// [`MAX_INFO_BYTES`]. `Ok(false)`: it reached the end, or the limit.
+fn read_available(pipe: &mut std::process::ChildStdout, out: &mut Vec<u8>) -> std::io::Result<bool> {
+    let mut buf = [0; 512];
+    loop {
+        let room = MAX_INFO_BYTES.saturating_sub(out.len()).min(buf.len());
+        if room == 0 {
+            return Ok(false);
+        }
+        match pipe.read(&mut buf[..room]) {
+            Ok(0) => return Ok(false),
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// `companion`'s status for the shell at `shell_exe` (blocking).
 pub fn status_at(companion: &'static Companion, shell_exe: &Path) -> Status {
     let path = mandara_version::companions::path_for(companion, shell_exe);
-    let size = std::fs::metadata(&path).ok().filter(|m| m.is_file()).map(|m| m.len());
+    let size = path.as_deref().and_then(|p| std::fs::metadata(p).ok()).filter(|m| m.is_file()).map(|m| m.len());
     let ownership = ownership(shell_exe);
     let note = refusal(companion, ownership, shell_exe);
-    Status { id: companion.id, title: companion.title, binary: companion.binary, state: probe(companion, &path), size, ownership, note, path }
+    let state = path.as_deref().map_or(State::Missing, |p| probe(companion, p));
+    Status { id: companion.id, title: companion.title, binary: companion.binary, state, size, ownership, note, path: path.unwrap_or_default() }
 }
 
 /// `companion`'s status for the running shell (blocking).
@@ -204,7 +245,7 @@ pub fn refusal(companion: &Companion, ownership: Ownership, shell_exe: &Path) ->
         Ownership::SelfManaged => None,
         Ownership::Managed => Some(t("Installed by your package manager, together with Mandara").to_string()),
         Ownership::Dev => Some(tf("{path} is a development build: build the companion next to it with `cargo build -p {package}`", &[("path", &shell_exe.display()), ("package", &companion.package)])),
-        Ownership::ReadOnly => Some(tf("{path} isn't writable; re-run `mandara install --companion {id}`", &[("path", &mandara_version::companions::dir_for(shell_exe).display()), ("id", &companion.id)])),
+        Ownership::ReadOnly => Some(tf("{path} isn't writable; re-run `mandara install --companion {id}`", &[("path", &mandara_version::companions::dir_for(shell_exe).as_deref().unwrap_or(shell_exe).display()), ("id", &companion.id)])),
     }
 }
 
@@ -313,7 +354,7 @@ pub fn install(companion: &'static Companion, progress: &dyn Fn(Progress)) -> Re
     if let Some(why) = refusal(companion, ownership(&shell), &shell) {
         return Err(why);
     }
-    let dest = mandara_version::companions::path_for(companion, &shell);
+    let dest = mandara_version::companions::path_for(companion, &shell).ok_or_else(|| refusal(companion, Ownership::ReadOnly, &shell).unwrap_or_default())?;
     install_with(&super::api_base(), super::running_version(), &super::running_target(), companion, &dest, progress)?;
     Ok(dest)
 }
@@ -340,7 +381,7 @@ pub fn remove(companion: &'static Companion) -> Result<PathBuf, String> {
     if let Some(why) = refusal(companion, ownership(&shell), &shell) {
         return Err(why);
     }
-    let path = mandara_version::companions::path_for(companion, &shell);
+    let path = mandara_version::companions::path_for(companion, &shell).ok_or_else(|| refusal(companion, Ownership::ReadOnly, &shell).unwrap_or_default())?;
     remove_at(&path)?;
     Ok(path)
 }
@@ -373,10 +414,7 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, progress: &
     let Some(sums) = info.signed_sums.as_deref() else { return Vec::new() };
     let mut out = Vec::new();
     for companion in ALL.iter().copied() {
-        let path = mandara_version::companions::path_for(companion, exe);
-        if !path.is_file() {
-            continue;
-        }
+        let Some(path) = mandara_version::companions::path_for(companion, exe).filter(|p| p.is_file()) else { continue };
         let result = match info.companions.get(companion.id) {
             None => Err(tf("Mandara {version} has no {title} for {target}", &[("version", &info.latest), ("title", &tr(companion.title)), ("target", &info.target)])),
             Some(d) => fetch_binary(companion, d, sums, progress).and_then(|bin| {
@@ -400,7 +438,7 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, progress: &
 pub(crate) fn rollback(exe: &Path) -> Vec<(&'static str, String)> {
     let mut failed = Vec::new();
     for companion in ALL.iter().copied() {
-        let path = mandara_version::companions::path_for(companion, exe);
+        let Some(path) = mandara_version::companions::path_for(companion, exe) else { continue };
         if install::backup_path(&path).is_file()
             && let Err(e) = install::restore(&path)
         {
@@ -452,6 +490,31 @@ mod tests {
         assert!(matches!(probe_retrying(&fixture(dir.path(), "stranger", &format!("echo '{}'", stranger.info_json(version)))), State::Broken { .. }));
         assert!(matches!(probe_retrying(&fixture(dir.path(), "failing", "exit 3")), State::Broken { .. }));
         assert!(matches!(probe_retrying(&fixture(dir.path(), "garbage", "echo hello")), State::Broken { .. }));
+    }
+
+    /// A companion that never answers, or answers and leaves a process
+    /// holding its output open, can't hold the probe past its timeout.
+    #[test]
+    fn a_silent_companion_is_broken_within_the_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let silent = fixture(dir.path(), "silent", "exec sleep 30");
+        let started = Instant::now();
+        let state = probe_retrying(&silent);
+        assert!(started.elapsed() < PROBE_TIMEOUT + Duration::from_secs(1), "{:?}", started.elapsed());
+        assert!(matches!(state, State::Broken { .. }), "{state:?}");
+        // It answers, then exits, while a process it started keeps the pipe.
+        let pid = dir.path().join("pid");
+        let version = super::super::running_version();
+        let lingering = fixture(dir.path(), "lingering", &format!("sleep 30 &\necho $! > '{}'\necho '{}'", pid.display(), AGENT.info_json(version)));
+        let started = Instant::now();
+        let state = probe_retrying(&lingering);
+        let elapsed = started.elapsed();
+        if let Some(pid) = std::fs::read_to_string(&pid).ok().and_then(|p| p.trim().parse::<i32>().ok()) {
+            // SAFETY: kill(2) on the fixture's own background sleep.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        assert_eq!(state, State::Ready { version: version.into(), current: true });
+        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
     }
 
     #[test]
