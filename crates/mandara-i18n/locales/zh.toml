@@ -11646,3 +11646,13 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "按 Alt+Tab 打开，按最近使用顺序显示窗口的实时预览"
 "Lets you choose its style, which windows it lists and how a switch ends" = "可选择样式、列出哪些窗口以及切换如何结束"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "关闭时更改 Alt+Tab 绑定或丢弃切换器设置"
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "配置方案与备份"
+"Undo recent changes, switch between saved setups, export and import" = "撤销最近的更改，在已保存的方案间切换，导出与导入"
+"Keeps your recent changes in Studio so you can undo any of them" = "保留你在 Studio 中最近的更改，方便撤销其中任意一项"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "把配置保存为可切换的方案，并导出或导入你的设置"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "删除你保存的方案，或阻止你重置页面、从终端备份"
+"Puts one page back to its defaults. Click twice to confirm." = "将一个页面恢复为默认值。点击两次确认。"
+"Recent changes are off" = "最近的更改已关闭"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "打开“配置方案与备份”即可撤销编辑并在已保存的方案间切换。"

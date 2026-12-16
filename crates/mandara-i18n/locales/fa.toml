@@ -11410,3 +11410,13 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "با Alt+Tab باز می‌شود و پیش‌نمایش زندهٔ پنجره‌ها را نشان می‌دهد، جدیدترین اول"
 "Lets you choose its style, which windows it lists and how a switch ends" = "به شما امکان می‌دهد سبک آن، پنجره‌های فهرست‌شده و نحوهٔ پایان جابه‌جایی را انتخاب کنید"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "هنگام خاموش کردن، میان‌بر Alt+Tab را تغییر دهد یا تنظیمات جابه‌جاگر را فراموش کند"
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "نمایه‌ها و پشتیبان‌ها"
+"Undo recent changes, switch between saved setups, export and import" = "واگرد تغییرات اخیر، جابه‌جایی بین چیدمان‌های ذخیره‌شده، برون‌بری و درون‌بری"
+"Keeps your recent changes in Studio so you can undo any of them" = "تغییرات اخیر شما را در استودیو نگه می‌دارد تا بتوانید هر کدام را واگرد کنید"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "چیدمان‌ها را به‌صورت نمایه‌هایی که بین آن‌ها جابه‌جا می‌شوید ذخیره می‌کند و تنظیمات را برون‌بری یا درون‌بری می‌کند"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "نمایه‌های ذخیره‌شده را حذف کند، یا جلوی بازنشانی یک صفحه یا پشتیبان‌گیری از ترمینال را بگیرد"
+"Puts one page back to its defaults. Click twice to confirm." = "یک صفحه را به پیش‌فرض‌هایش برمی‌گرداند. برای تأیید دو بار کلیک کنید."
+"Recent changes are off" = "تغییرات اخیر خاموش است"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "نمایه‌ها و پشتیبان‌ها را روشن کنید تا ویرایش‌ها را واگرد کنید و بین چیدمان‌های ذخیره‌شده جابه‌جا شوید."

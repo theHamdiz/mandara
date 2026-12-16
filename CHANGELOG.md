@@ -76,6 +76,13 @@ can switch off in Studio → Plugins without losing a setting.
   switches it back on as soon as the shell answers again (a shell older
   than this Studio gets the whole plugin lists, as before). Screen time keeps its place on the page,
   now in tidy grouped sections. Mandara now has 92 built-in plugins. (#328)
+- **Profiles & backups is a plugin.** Studio → Profiles & Backups now
+  belongs to the Profiles & backups plugin, on by default. Switched off,
+  Studio stops keeping your recent changes and lets go of the copies it
+  held for Undo, `profile …` commands wait for the plugin and Home says
+  so. Your saved profiles stay where they are, Reset a page stays on the
+  page, and backing up or resetting from the terminal always works.
+  Mandara now has 93 built-in plugins. (#329)
 
 ### Improved
 

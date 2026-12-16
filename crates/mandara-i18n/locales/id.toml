@@ -11410,3 +11410,13 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Terbuka dengan Alt+Tab berisi pratinjau langsung jendela Anda, yang terbaru lebih dulu"
 "Lets you choose its style, which windows it lists and how a switch ends" = "Memungkinkan Anda memilih gayanya, jendela yang dicantumkan, dan cara peralihan berakhir"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Mengubah pintasan Alt+Tab atau melupakan pengaturan pengalih saat Anda mematikannya"
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "Profil & cadangan"
+"Undo recent changes, switch between saved setups, export and import" = "Urungkan perubahan terbaru, beralih antar pengaturan tersimpan, ekspor dan impor"
+"Keeps your recent changes in Studio so you can undo any of them" = "Menyimpan perubahan terbaru Anda di Studio agar bisa diurungkan kapan saja"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "Menyimpan pengaturan sebagai profil yang bisa Anda ganti-ganti, serta mengekspor atau mengimpor pengaturan"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "Menghapus profil tersimpan Anda, atau menghalangi Anda mengatur ulang halaman atau mencadangkan dari terminal"
+"Puts one page back to its defaults. Click twice to confirm." = "Mengembalikan satu halaman ke bawaannya. Klik dua kali untuk mengonfirmasi."
+"Recent changes are off" = "Perubahan terbaru nonaktif"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "Aktifkan Profil & cadangan untuk mengurungkan suntingan dan beralih antar pengaturan tersimpan."

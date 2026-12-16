@@ -11309,3 +11309,13 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Hufunguka kwa Alt+Tab na muhtasari hai wa madirisha yako, la karibuni kwanza"
 "Lets you choose its style, which windows it lists and how a switch ends" = "Hukuruhusu kuchagua mtindo wake, madirisha yanayoorodheshwa na jinsi ubadilishaji unavyoisha"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Kubadilisha kifungo chako cha Alt+Tab au kusahau mipangilio ya kibadilishaji unapokizima"
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "Wasifu na nakala rudufu"
+"Undo recent changes, switch between saved setups, export and import" = "Tendua mabadiliko ya karibuni, badilisha kati ya mipangilio iliyohifadhiwa, hamisha na leta"
+"Keeps your recent changes in Studio so you can undo any of them" = "Huhifadhi mabadiliko yako ya karibuni katika Studio ili uweze kutendua lolote"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "Huhifadhi mipangilio kama wasifu unaoweza kubadilisha kati yake, na huhamisha au huleta mipangilio yako"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "Kufuta wasifu wako uliohifadhiwa, au kukuzuia kuweka upya ukurasa au kuhifadhi nakala kutoka kwenye terminal"
+"Puts one page back to its defaults. Click twice to confirm." = "Hurudisha ukurasa mmoja kwenye chaguo-msingi. Bofya mara mbili kuthibitisha."
+"Recent changes are off" = "Mabadiliko ya karibuni yamezimwa"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "Washa Wasifu na nakala rudufu ili kutendua mabadiliko na kubadilisha kati ya mipangilio iliyohifadhiwa."

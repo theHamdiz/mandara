@@ -2076,6 +2076,7 @@ Delete the topic “{name}”? It has {count} notes.
 Delete this VPN
 Delete user
 Delete user…
+Delete your saved profiles, or stop you resetting a page or backing up from the terminal
 Delete {count} old generations and collect garbage?
 Delete {name}?
 Delete “{name}”? It has {count} tasks.
@@ -3949,6 +3950,7 @@ Keeps a history of what you copy
 Keeps daily totals in Mandara's state folder
 Keeps the bar and its panels above fullscreen apps; applies after a shell restart
 Keeps your feeds and saved articles in Mandara's state folder
+Keeps your recent changes in Studio so you can undo any of them
 Keeps your shelves in Mandara's state folder and what you drop on them in its cache
 Keeps your stations and favourites in Mandara's state folder
 Kept
@@ -6166,6 +6168,7 @@ Profile picture
 Profile scope
 Profiles
 Profiles & Backups
+Profiles & backups
 Program
 Program and arguments, e.g. nautilus --new-window
 Program file
@@ -6211,6 +6214,7 @@ Put the bar away or bring it back
 Put the bar on a screen edge
 Put the dock on the overlay layer
 Put the picked color on the clipboard right away
+Puts one page back to its defaults. Click twice to confirm.
 Puts one page back to its defaults. Click twice to confirm; Undo is under Recent changes.
 Puzzles to play in the bar or right on the desktop
 Pywal-style colors.json and userChrome.css in ~/.cache/mandara/themes/firefox (see the README)
@@ -6384,6 +6388,7 @@ Recent
 Recent apps
 Recent apps:
 Recent changes
+Recent changes are off
 Recent changes, saved profiles, export and import
 Recent copies
 Recent encrypted backup snapshots
@@ -6903,6 +6908,7 @@ Saved {when}
 Saved — reconnect to apply
 Saved. Restart this app for the new permissions to take effect.
 Saves captures to ~/Pictures/Screenshots
+Saves setups as profiles you can switch between, and exports or imports your settings
 Saves the history in Mandara's data folder
 Saves the wallpapers you pick in Mandara's data folder
 Saves your game and best scores in Mandara's state folder
@@ -8957,6 +8963,7 @@ Turn on Feeds
 Turn on Item capsules first
 Turn on Magnification first
 Turn on Only at certain times first
+Turn on Profiles & backups to undo edits and switch between saved setups.
 Turn on Refresh in the background first
 Turn on Rim light first
 Turn on Screen frame first
@@ -9055,6 +9062,7 @@ Under the top group
 Underline
 Undo
 Undo could not finish. The retained file is available at {path}.
+Undo recent changes, switch between saved setups, export and import
 Undo the display change being tested right away
 Undo the last app permission change while its file is unchanged
 Undone

@@ -11649,3 +11649,13 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Öffnet sich mit Alt+Tab mit Live-Vorschauen Ihrer Fenster, die neuesten zuerst"
 "Lets you choose its style, which windows it lists and how a switch ends" = "Sie wählen den Stil, welche Fenster aufgelistet werden und wie ein Wechsel endet"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Beim Ausschalten Ihre Alt+Tab-Belegung ändern oder Ihre Umschalter-Einstellungen vergessen"
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "Profile & Sicherungen"
+"Undo recent changes, switch between saved setups, export and import" = "Letzte Änderungen rückgängig machen, zwischen gespeicherten Setups wechseln, exportieren und importieren"
+"Keeps your recent changes in Studio so you can undo any of them" = "Behält Ihre letzten Änderungen in Studio, damit Sie jede davon rückgängig machen können"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "Speichert Setups als Profile, zwischen denen Sie wechseln, und exportiert oder importiert Ihre Einstellungen"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "Ihre gespeicherten Profile löschen oder Sie am Zurücksetzen einer Seite oder an Sicherungen im Terminal hindern"
+"Puts one page back to its defaults. Click twice to confirm." = "Setzt eine Seite auf ihre Standardwerte zurück. Zum Bestätigen zweimal klicken."
+"Recent changes are off" = "Letzte Änderungen sind aus"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "Schalten Sie Profile & Sicherungen ein, um Änderungen rückgängig zu machen und zwischen gespeicherten Setups zu wechseln."

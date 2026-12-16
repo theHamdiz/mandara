@@ -16,7 +16,8 @@
 //!   Boot (the opt-in `boot-look` plugin's commands, in `boot_look.rs`).
 //! * `sound list|install|apply|remove|import|play` — Studio → Themes →
 //!   Sounds (the opt-in `sound-themes` plugin, `plugins::sound_themes`).
-//! * `profile list|save|apply|delete`, `config export|import|reset`.
+//! * `profile list|save|apply|delete` (the Profiles & backups plugin's,
+//!   `plugins::profiles`), `config export|import|reset` (always available).
 
 use gpui::{App, AsyncApp};
 use mandara_config::apps::{self, AutostartNew};
@@ -799,9 +800,9 @@ fn desktop_id(s: &str) -> String {
 }
 
 fn register_profiles(r: &mut PluginRegistry) {
-    r.command(CORE, CommandSpec::new("profile list", tk("Saved settings profiles"), |_, _| Ok(Value::Array(profiles::list().iter().map(|p| json!({ "name": p.name, "scope": p.scope, "saved": p.saved, "description": p.description })).collect()))));
+    r.command(super::profiles::ID, CommandSpec::new("profile list", tk("Saved settings profiles"), |_, _| Ok(Value::Array(profiles::list().iter().map(|p| json!({ "name": p.name, "scope": p.scope, "saved": p.saved, "description": p.description })).collect()))));
     r.command(
-        CORE,
+        super::profiles::ID,
         CommandSpec::new("profile save", tk("Save the current settings as a profile (look = appearance only)"), |a, cx| {
             let scope = match a.str(0)? {
                 "bar" => ProfileScope::Bar,
@@ -821,7 +822,7 @@ fn register_profiles(r: &mut PluginRegistry) {
         .example("profile save bar Desk"),
     );
     r.command(
-        CORE,
+        super::profiles::ID,
         CommandSpec::new("profile apply", tk("Switch to a saved profile"), |a, cx| {
             let name = a.rest(0);
             let profile = profiles::find(&name).ok_or_else(|| tf("No profile named \"{name}\"", &[("name", &name)]))?;
@@ -833,7 +834,7 @@ fn register_profiles(r: &mut PluginRegistry) {
         .arg(ArgSpec::required("name", ArgKind::String, tk("profile name"))),
     );
     r.command(
-        CORE,
+        super::profiles::ID,
         CommandSpec::new("profile delete", tk("Delete a saved profile"), |a, _| {
             profiles::delete(&a.rest(0)).map_err(err)?;
             Ok(json!("deleted"))

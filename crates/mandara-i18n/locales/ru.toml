@@ -11650,3 +11650,13 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Открывается по Alt+Tab с живыми превью окон, недавние первыми"
 "Lets you choose its style, which windows it lists and how a switch ends" = "Позволяет выбрать стиль, какие окна показывать и как завершается переключение"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Менять привязку Alt+Tab или забывать настройки переключателя при отключении"
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "Профили и резервные копии"
+"Undo recent changes, switch between saved setups, export and import" = "Отмена недавних изменений, переключение между сохранёнными наборами, экспорт и импорт"
+"Keeps your recent changes in Studio so you can undo any of them" = "Хранит недавние изменения в Studio, чтобы любое можно было отменить"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "Сохраняет наборы настроек как профили для переключения, экспортирует и импортирует настройки"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "Удалять сохранённые профили или мешать сбросу страницы и резервному копированию из терминала"
+"Puts one page back to its defaults. Click twice to confirm." = "Возвращает одной странице значения по умолчанию. Нажмите дважды для подтверждения."
+"Recent changes are off" = "Недавние изменения отключены"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "Включите «Профили и резервные копии», чтобы отменять правки и переключаться между сохранёнными наборами."

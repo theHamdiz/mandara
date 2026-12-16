@@ -11309,3 +11309,13 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Mở bằng Alt+Tab với bản xem trước trực tiếp các cửa sổ, cửa sổ gần nhất trước"
 "Lets you choose its style, which windows it lists and how a switch ends" = "Cho bạn chọn kiểu, những cửa sổ được liệt kê và cách kết thúc một lần chuyển"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Đổi phím Alt+Tab hay quên cài đặt trình chuyển khi bạn tắt nó"
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "Hồ sơ & sao lưu"
+"Undo recent changes, switch between saved setups, export and import" = "Hoàn tác thay đổi gần đây, chuyển giữa các thiết lập đã lưu, xuất và nhập"
+"Keeps your recent changes in Studio so you can undo any of them" = "Giữ các thay đổi gần đây trong Studio để bạn hoàn tác bất kỳ thay đổi nào"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "Lưu thiết lập thành hồ sơ để chuyển qua lại, và xuất hoặc nhập cài đặt của bạn"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "Xóa hồ sơ đã lưu, hay ngăn bạn đặt lại một trang hoặc sao lưu từ terminal"
+"Puts one page back to its defaults. Click twice to confirm." = "Đưa một trang về mặc định. Nhấp hai lần để xác nhận."
+"Recent changes are off" = "Thay đổi gần đây đang tắt"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "Bật Hồ sơ & sao lưu để hoàn tác chỉnh sửa và chuyển giữa các thiết lập đã lưu."

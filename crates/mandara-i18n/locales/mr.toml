@@ -11310,3 +11310,13 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Alt+Tab वर तुमच्या विंडोंच्या लाइव्ह पूर्वावलोकनांसह उघडते, सर्वात अलीकडची आधी"
 "Lets you choose its style, which windows it lists and how a switch ends" = "त्याची शैली, कोणत्या विंडो दिसतील आणि स्विच कसा संपेल हे निवडू देते"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "बंद केल्यावर तुमचे Alt+Tab बाइंडिंग बदलणे किंवा स्विचर सेटिंग्ज विसरणे"
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "प्रोफाइल आणि बॅकअप"
+"Undo recent changes, switch between saved setups, export and import" = "अलीकडील बदल पूर्ववत करा, जतन केलेल्या सेटअपमध्ये बदला, निर्यात आणि आयात करा"
+"Keeps your recent changes in Studio so you can undo any of them" = "Studio मधील तुमचे अलीकडील बदल ठेवते, जेणेकरून कोणताही पूर्ववत करता येईल"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "सेटअप प्रोफाइल म्हणून जतन करते ज्यांत बदलता येते, आणि तुमच्या सेटिंग्ज निर्यात किंवा आयात करते"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "तुमचे जतन केलेले प्रोफाइल हटवणे, किंवा पेज रीसेट करण्यापासून किंवा टर्मिनलवरून बॅकअप घेण्यापासून रोखणे"
+"Puts one page back to its defaults. Click twice to confirm." = "एक पेज त्याच्या डीफॉल्टवर परत आणते. पुष्टी करण्यासाठी दोनदा क्लिक करा."
+"Recent changes are off" = "अलीकडील बदल बंद आहेत"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "संपादने पूर्ववत करण्यासाठी आणि जतन केलेल्या सेटअपमध्ये बदलण्यासाठी प्रोफाइल आणि बॅकअप सुरू करा."
