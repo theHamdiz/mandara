@@ -1046,11 +1046,7 @@ impl StudioView {
         cx: &mut Context<Self>,
     ) -> Vec<(&'static str, Vec<&'a Setting>)> {
         let registry = cx.try_global::<mandara_plugins::PluginRegistry>();
-        let shown = |s: &&Setting| {
-            registry::required_plugin(s.path)
-                .is_none_or(|id| registry.is_some_and(|r| r.is_enabled(id, &cfg.plugins)))
-        };
-        let mut groups = group_rows(settings.into_iter().filter(shown).collect::<Vec<_>>());
+        let mut groups = group_rows(settings.into_iter().filter(|s| shown(s, cfg, registry)).collect::<Vec<_>>());
         // Related groups next to each other, the everyday ones first.
         if let Some(order) = groups
             .first()
@@ -2806,11 +2802,9 @@ impl Render for StudioView {
         self.fold_keys.clear();
         let (title, body) = if !self.query.is_empty() {
             let q = self.query.clone();
-            let all = registry::settings();
-            let matches: Vec<&Setting> = registry::search(&q)
-                .iter()
-                .map(|&i| &all[usize::from(i)])
-                .collect();
+            // Only rows that will show: a match owned by a plugin that is
+            // off must not hold back "No settings match".
+            let matches = search_hits(&q, &cfg, cx.try_global::<mandara_plugins::PluginRegistry>());
             // Pages whose name or topics match (VPN, autostart, cursor…),
             // including pages built from bespoke editors.
             let pages = form::page_matches(&q, &p, cx);
@@ -3234,6 +3228,18 @@ pub(crate) fn looks_yours_watch(cx: &mut gpui::App) {
     looks_yours::watch(cx);
 }
 
+/// Whether `setting`'s row shows: rows of a plugin that is off stay out
+/// (its store card offers it instead).
+fn shown(setting: &Setting, cfg: &ShellConfig, registry: Option<&mandara_plugins::PluginRegistry>) -> bool {
+    registry::required_plugin(setting.path).is_none_or(|id| registry.is_some_and(|r| r.is_enabled(id, &cfg.plugins)))
+}
+
+/// The settings matching search `query` that show (see [`shown`]).
+fn search_hits(query: &str, cfg: &ShellConfig, registry: Option<&mandara_plugins::PluginRegistry>) -> Vec<&'static Setting> {
+    let all = registry::settings();
+    registry::search(query).iter().map(|&i| &all[usize::from(i)]).filter(|s| shown(s, cfg, registry)).collect()
+}
+
 pub(crate) fn group_rows<'a>(
     settings: impl IntoIterator<Item = &'a Setting>,
 ) -> Vec<(&'static str, Vec<&'a Setting>)> {
@@ -3331,6 +3337,28 @@ fn open_link(url: &'static str) {
 #[cfg(test)]
 mod group_order_tests {
     use super::*;
+
+    /// Search must not pick its results body for matches that are all
+    /// hidden: with Window switcher off, "Switch on release" matches only
+    /// its (hidden) row, so the empty state shows (#328).
+    #[test]
+    fn search_counts_only_rows_that_show() {
+        let mut plugins = mandara_plugins::PluginRegistry::default();
+        mandara_ui::plugins::register_builtin(&mut plugins);
+        let path = "/switcher/release_commits";
+        let mut cfg = ShellConfig::default();
+        assert!(registry::search("Switch on release").iter().any(|&i| registry::settings()[usize::from(i)].path == path), "the registry matches the setting");
+        assert!(search_hits("Switch on release", &cfg, Some(&plugins)).iter().any(|s| s.path == path), "shown while the plugin is on");
+        mandara_plugins::lifecycle::set_enabled(&mut cfg, mandara_ui::plugins::window_switcher::ID, "Window switcher", false, None).unwrap();
+        assert!(search_hits("Switch on release", &cfg, Some(&plugins)).is_empty(), "nothing left to show: the empty state");
+        // A query matching an off plugin's row and an on plugin's keeps the
+        // visible one.
+        let hits = search_hits("Screen time", &cfg, Some(&plugins));
+        assert!(!hits.is_empty() && hits.iter().all(|s| !s.path.starts_with("/switcher/")));
+        // Settings no plugin owns show without a registry.
+        assert!(search_hits("Switch on release", &ShellConfig::default(), None).is_empty());
+        assert!(!search_hits("Screen time", &ShellConfig::default(), None).is_empty());
+    }
 
     #[test]
     fn bars_search_groups_never_mix_two_tabs_with_the_same_title() {
