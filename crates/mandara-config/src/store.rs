@@ -360,6 +360,7 @@ impl ConfigStore {
         let mut next = (*self.current).clone();
         f(&mut next);
         crate::plugin_grants::reconcile(&self.current.plugins, &mut next.plugins);
+        crate::bar_styles::settle_side_gap(&self.current, &mut next);
         if next == *self.current {
             return false;
         }

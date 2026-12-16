@@ -976,9 +976,16 @@ colours, insets and spacing, the screen frame, the notch's width
 to the bar (`[side_bars]`, left side on, right side off: scalloped
 buttons for Expressive, flowers for Raml Tram). The bar remembers it as
 `bar.style`; picking any other preset or a Look, or `bar style none`,
-first puts every field the style changed back to its default. Studio's
-presets can lay out their own items too (*Use the preset's items*);
-`bar style` never does.
+first puts every field the style changed back to its default. The side
+gap is the exception: *Montaza Pier* records the gap it found
+(`bar.style_items.side_gap_was`) and gives that back. Once you set the
+gap yourself while the pier is on (in Studio or with `mandara msg`), the
+gap is yours and stays when the style goes, even when you set it back to
+the pier's own 12 px; clearing the style from an older copy of your
+settings (another Studio window, a save racing yours) never puts the old
+gap over a newer one. A Look of yours that sets the pier records the gap
+of the bar it lands on, never its author's. Studio's presets can lay out
+their own items too (*Use the preset's items*); `bar style` never does.
 
 **Your items stay.** Whatever a preset or a Look lays out on the bars is
 recorded (`bar.layout_items`, and `bar.style_items` for what a style adds

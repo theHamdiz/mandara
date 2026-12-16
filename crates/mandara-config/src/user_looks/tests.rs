@@ -316,3 +316,63 @@ fn export_leaves_out_anything_personal() {
     );
     assert_eq!(back.widgets.map(|w| w.len()), Some(1));
 }
+
+/// A Look of yours that sets Montaza Pier records the receiving bar's own
+/// side gap, as picking the pier does, never the author's: clearing the
+/// style or the next Look gives the receiver's gap back, from the Look as
+/// exported too. A gap the Look sets itself stays.
+#[test]
+fn a_look_that_sets_the_pier_gives_the_receivers_own_gap_back() {
+    use crate::bar_styles::{BarStyle, clear};
+    let pier = BarStyle::MontazaPier.side_gap().unwrap();
+    let mut author = corniche().apply(&ShellConfig::default(), LookOptions::default());
+    author.bar_mut().side_gap = 20.0;
+    BarStyle::MontazaPier.apply(&mut author);
+    let Customized::Changed { parent, delta } = customized(&author, None) else {
+        panic!("customized")
+    };
+    assert!(
+        crate::profiles::get_path(&delta.settings, "bar.style_items").is_none(),
+        "the author's record stays theirs"
+    );
+    let child = UserLook::child(parent, delta, &[], "2026-12-17");
+    let text = child.to_text().unwrap();
+    assert!(!text.contains("side_gap_was"), "{text}");
+    // The file as another person reads it.
+    let shared: UserLook = toml::from_str(&text).unwrap();
+    let mut mine = ShellConfig::default();
+    mine.bar_mut().side_gap = 14.0;
+    for look in [&child, &shared] {
+        let on = look.apply(&mine, LookOptions::default()).unwrap();
+        assert_eq!((on.bar().style, on.bar().side_gap), (Some(BarStyle::MontazaPier), pier));
+        assert_eq!(on.bar().style_items.side_gap_was, Some(14.0), "this bar's own gap");
+        let mut off = on.clone();
+        clear(&mut off);
+        assert_eq!(off.bar().side_gap, 14.0, "clearing the style");
+        let next = corniche().apply(&on, LookOptions::default());
+        assert_eq!(next.bar().side_gap, 14.0, "the next Look");
+        let again = look.apply(&on, LookOptions::default()).unwrap();
+        assert_eq!(again.bar().style_items.side_gap_was, Some(14.0), "applied over itself");
+        assert_eq!(projection(&again), projection(&on));
+    }
+    // A gap the author set on the pier is the author's own, like any gap
+    // they set: the Look leaves the receiver's gap as it is.
+    author.bar_mut().side_gap = 15.0;
+    let Customized::Changed { parent, delta } = customized(&author, None) else {
+        panic!("customized")
+    };
+    let wider = UserLook::child(parent, delta, &[], "2026-12-17");
+    let on = wider.apply(&mine, LookOptions::default()).unwrap();
+    assert_eq!((on.bar().style, on.bar().side_gap), (Some(BarStyle::MontazaPier), 14.0));
+    assert_eq!(on.bar().style_items.side_gap_was, None);
+    let mut off = on.clone();
+    clear(&mut off);
+    assert_eq!(off.bar().side_gap, 14.0);
+    // A styled Look without the pier leaves your gap and records nothing.
+    let styled = looks::LOOKS
+        .iter()
+        .find(|l| l.bar.style().is_some_and(|s| s.side_gap().is_none()))
+        .expect("a styled look");
+    let on = styled.apply(&mine, LookOptions::default());
+    assert_eq!((on.bar().side_gap, on.bar().style_items.side_gap_was), (14.0, None));
+}

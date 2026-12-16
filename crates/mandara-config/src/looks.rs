@@ -959,7 +959,11 @@ impl LookDef {
             [left.top, left.middle, left.bottom] = rail.map(own);
         }
         if let Some(layer) = layer {
+            let (style, gap) = (c.bar().style, c.bar().side_gap);
             layer.merge_into(&mut c);
+            // A style your Look sets records this bar's own gap, never the
+            // author's.
+            crate::bar_styles::adopt_side_gap(&mut c, style, gap);
         }
         let rail = c.bar().style.and_then(BarStyle::rail).is_some().then(|| {
             let l = &c.side_bars.left;

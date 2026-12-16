@@ -31,6 +31,29 @@ struct Edit {
     value: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     order: Option<Order>,
+    /// What the edit was decided against: it applies only while the config
+    /// it lands on still holds every one of these values (read before any
+    /// edit of the patch), else that config keeps its own. A build that
+    /// doesn't know it applies the edit as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    expect: Vec<Expect>,
+}
+
+/// A value the config held where an [`Edit`] was decided (`None`: unset).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Expect {
+    path: Vec<Part>,
+    value: Option<Value>,
+}
+
+impl Edit {
+    /// Whether `root` (the config before the patch) still holds what this
+    /// edit expects.
+    fn holds(&self, root: &Value) -> bool {
+        self.expect
+            .iter()
+            .all(|e| get(root, &e.path) == e.value.as_ref())
+    }
 }
 
 fn identities<'a>(items: &'a [Value], field: &str) -> Option<Vec<&'a str>> {
@@ -45,11 +68,35 @@ fn identities<'a>(items: &'a [Value], field: &str) -> Option<Vec<&'a str>> {
 impl ConfigPatch {
     pub fn between(before: &ShellConfig, after: &ShellConfig) -> Result<Self> {
         let mut patch = Self::default();
-        patch.diff(
-            &serde_json::to_value(before)?,
-            &serde_json::to_value(after)?,
-            &mut Vec::new(),
-        );
+        let old = serde_json::to_value(before)?;
+        patch.diff(&old, &serde_json::to_value(after)?, &mut Vec::new());
+        // A side gap a bar style gave back was worked out from `before`:
+        // it lands only while the bar still holds that style, its gap and
+        // its record, so a gap set by another writer in between stays.
+        for id in crate::bar_styles::side_gap_releases(before, after) {
+            let key = |keys: &[&str]| -> Vec<Part> {
+                ["bars", id]
+                    .iter()
+                    .chain(keys)
+                    .map(|k| Part::Key((*k).to_string()))
+                    .collect()
+            };
+            let gap = key(&["side_gap"]);
+            let Some(edit) = patch
+                .edits
+                .iter_mut()
+                .find(|e| e.order.is_none() && e.path == gap)
+            else {
+                continue;
+            };
+            edit.expect = [key(&["style"]), gap, key(&["style_items", "side_gap_was"])]
+                .into_iter()
+                .map(|path| Expect {
+                    value: get(&old, &path).cloned(),
+                    path,
+                })
+                .collect();
+        }
         Ok(patch)
     }
 
@@ -58,6 +105,7 @@ impl ConfigPatch {
             path: path.into(),
             value,
             order: None,
+            expect: Vec::new(),
         });
     }
 
@@ -99,6 +147,7 @@ impl ConfigPatch {
                                 field: field.into(),
                                 ids: new.into_iter().map(str::to_string).collect(),
                             }),
+                            expect: Vec::new(),
                         });
                     }
                     return;
@@ -132,7 +181,14 @@ impl ConfigPatch {
     /// Apply atomically to the latest config, preserving unrelated edits.
     pub fn apply(&self, config: &ShellConfig) -> Result<ShellConfig> {
         let mut root = serde_json::to_value(config)?;
-        for edit in &self.edits {
+        // Read before any edit lands (empty, so free, without expectations).
+        let stale: Vec<usize> = (0..self.edits.len())
+            .filter(|i| !self.edits[*i].holds(&root))
+            .collect();
+        for (i, edit) in self.edits.iter().enumerate() {
+            if stale.contains(&i) {
+                continue;
+            }
             if let Some(order) = &edit.order {
                 if let Some(array) = at(&mut root, &edit.path)?.and_then(Value::as_array_mut) {
                     array.sort_by_key(|item| {
@@ -214,6 +270,20 @@ impl ConfigPatch {
             self.edits.push(edit);
         }
     }
+}
+
+/// The value at `path`, if every part names one (a list entry by identity).
+fn get<'a>(mut value: &'a Value, path: &[Part]) -> Option<&'a Value> {
+    for part in path {
+        value = match part {
+            Part::Key(key) => value.get(key)?,
+            Part::Item { field, id } => value
+                .as_array()?
+                .iter()
+                .find(|item| item.get(field).and_then(Value::as_str) == Some(id))?,
+        };
+    }
+    Some(value)
 }
 
 fn at<'a>(mut value: &'a mut Value, path: &[Part]) -> Result<Option<&'a mut Value>> {
@@ -432,5 +502,64 @@ mod tests {
                 .settings["example"],
             next.plugins.settings["example"]
         );
+    }
+
+    /// Clearing a style that moved the sides in gives your gap back, worked
+    /// out from the config it was cleared on. Landing on a config where the
+    /// bar's gap was set since (by the shell, another Studio, the file),
+    /// that newer gap stays; with nothing set in between, yours comes back.
+    #[test]
+    fn a_side_gap_given_back_never_overwrites_a_newer_one() {
+        use crate::bar_styles::{BarStyle, clear, settle_side_gap};
+        let mut base = ShellConfig::default();
+        base.bar_mut().side_gap = 20.0;
+        BarStyle::MontazaPier.apply(&mut base);
+        let mut cleared = base.clone();
+        clear(&mut cleared);
+        assert_eq!(cleared.bar().side_gap, 20.0);
+        // Sent as `config patch` sends it.
+        let json = serde_json::to_string(&ConfigPatch::between(&base, &cleared).unwrap()).unwrap();
+        let patch: ConfigPatch = serde_json::from_str(&json).unwrap();
+        let same = patch.apply(&base).unwrap();
+        assert_eq!((same.bar().style, same.bar().side_gap), (None, 20.0));
+        assert_eq!(same.bar().style_items.side_gap_was, None);
+        // Your newer gaps, the second equal to the pier's own.
+        let pier = BarStyle::MontazaPier.side_gap().unwrap();
+        for newer in [16.0, pier] {
+            let mut shell = base.clone();
+            let edited = |c: &ShellConfig, gap: f32| {
+                let mut next = c.clone();
+                next.bar_mut().side_gap = gap;
+                settle_side_gap(c, &mut next);
+                next
+            };
+            shell = edited(&shell, 16.0);
+            shell = edited(&shell, newer);
+            let merged = patch.apply(&shell).unwrap();
+            assert_eq!(merged.bar().side_gap, newer, "your gap set in between stays");
+            assert_eq!(merged.bar().style, None, "the style still goes");
+            assert_eq!(merged.bar().style_items.side_gap_was, None);
+        }
+        // Another bar's gap never holds this one's back.
+        let mut shell = base.clone();
+        let other = shell.bars.next_id();
+        shell.bars.add(crate::BarConfig::default(), None);
+        if let Some(bar) = shell.bars.bars.get_mut(&other) {
+            bar.side_gap = 30.0;
+        }
+        assert_eq!(patch.apply(&shell).unwrap().bar().side_gap, 20.0);
+        // A patch from a build without expectations applies as before.
+        let old: ConfigPatch =
+            serde_json::from_str(r#"{"edits":[{"path":["bars","main","side_gap"],"value":20.0}]}"#)
+                .unwrap();
+        let mut shell = base.clone();
+        shell.bar_mut().side_gap = 16.0;
+        assert_eq!(old.apply(&shell).unwrap().bar().side_gap, 20.0);
+        // A plain gap edit carries no expectations.
+        let mut wider = base.clone();
+        wider.bar_mut().side_gap = 24.0;
+        assert!(!serde_json::to_string(&ConfigPatch::between(&base, &wider).unwrap())
+            .unwrap()
+            .contains("expect"));
     }
 }
