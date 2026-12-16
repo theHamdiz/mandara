@@ -579,7 +579,7 @@ thread_local! {
 
 /// Redraws the view being rendered once the thumbnail worker finishes a
 /// job. Each waiting view is notified once, then forgotten.
-fn redraw_when_made(window: &Window, thumbs: &gpui::Entity<crate::wallpaper::Thumbnails>, cx: &mut App) {
+pub(crate) fn redraw_when_made(window: &Window, thumbs: &gpui::Entity<crate::wallpaper::Thumbnails>, cx: &mut App) {
     let view = window.current_view();
     let observing = WAITING.with(|w| {
         let mut w = w.borrow_mut();

@@ -774,9 +774,14 @@ impl CoverSlot {
         self.jobs.clear();
     }
 
+    /// Whether a cover is decoded or on its way.
+    pub(crate) fn holds(&self) -> bool {
+        self.image.is_some() || self.jobs.wanted().is_some()
+    }
+
     /// [`Self::release`] from outside a window update: the cover leaves
     /// every window's atlas.
-    fn release_everywhere(&mut self, cx: &mut App) {
+    pub(crate) fn release_everywhere(&mut self, cx: &mut App) {
         if let Some(image) = self.image.take() {
             cx.drop_image(image, None);
         }
