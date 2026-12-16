@@ -368,6 +368,7 @@ mod tests {
         "notifications",
         "power",
         "privacy-center",
+        "profiles",
         "quick-settings",
         "resources",
         "screenshot",

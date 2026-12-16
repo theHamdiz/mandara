@@ -11656,3 +11656,13 @@
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "يغيّر اختصار Alt+Tab أو ينسى إعدادات المبدّل عند إيقافه"
 "The running shell predates the Window switcher plugin" = "الواجهة العاملة أقدم من إضافة مبدّل النوافذ"
 "It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "ما زالت تفتح المبدّل بـ Alt+Tab ومبدّل النوافذ متوقف. أعد تشغيل الواجهة لتحديثها."
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "الملفات الشخصية والنسخ الاحتياطية"
+"Undo recent changes, switch between saved setups, export and import" = "تراجع عن التغييرات الأخيرة، وبدّل بين الإعدادات المحفوظة، وصدّر واستورد"
+"Keeps your recent changes in Studio so you can undo any of them" = "يحتفظ بتغييراتك الأخيرة في الاستوديو لتتمكن من التراجع عن أي منها"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "يحفظ الإعدادات كملفات شخصية تبدّل بينها، ويصدّر إعداداتك أو يستوردها"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "يحذف ملفاتك الشخصية المحفوظة، أو يمنعك من إعادة ضبط صفحة أو النسخ الاحتياطي من الطرفية"
+"Puts one page back to its defaults. Click twice to confirm." = "يعيد صفحة واحدة إلى قيمها الافتراضية. انقر مرتين للتأكيد."
+"Recent changes are off" = "التغييرات الأخيرة متوقفة"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "شغّل الملفات الشخصية والنسخ الاحتياطية للتراجع عن التعديلات والتبديل بين الإعدادات المحفوظة."

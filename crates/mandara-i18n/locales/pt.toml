@@ -11310,3 +11310,13 @@
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Mudar seu atalho Alt+Tab ou esquecer as configurações do alternador ao desligá-lo"
 "The running shell predates the Window switcher plugin" = "O shell em execução é anterior ao plugin Alternador de janelas"
 "It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "Ele ainda abre o alternador com Alt+Tab enquanto o Alternador de janelas está desligado. Reinicie o shell para atualizá-lo."
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "Perfis e backups"
+"Undo recent changes, switch between saved setups, export and import" = "Desfaça alterações recentes, alterne entre configurações salvas, exporte e importe"
+"Keeps your recent changes in Studio so you can undo any of them" = "Guarda suas alterações recentes no Studio para você desfazer qualquer uma"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "Salva configurações como perfis para alternar, e exporta ou importa suas configurações"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "Apagar seus perfis salvos, nem impedir que você redefina uma página ou faça backup pelo terminal"
+"Puts one page back to its defaults. Click twice to confirm." = "Volta uma página aos padrões. Clique duas vezes para confirmar."
+"Recent changes are off" = "As alterações recentes estão desligadas"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "Ligue Perfis e backups para desfazer edições e alternar entre configurações salvas."

@@ -11413,3 +11413,13 @@
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "বন্ধ করলে আপনার Alt+Tab বাইন্ডিং বদলায় না বা সুইচার সেটিংস ভোলে না"
 "The running shell predates the Window switcher plugin" = "চলমান শেলটি উইন্ডো সুইচার প্লাগইনের চেয়ে পুরোনো"
 "It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "উইন্ডো সুইচার বন্ধ থাকলেও এটি Alt+Tab-এ সুইচার খোলে। হালনাগাদ করতে শেল রিস্টার্ট করুন।"
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "প্রোফাইল ও ব্যাকআপ"
+"Undo recent changes, switch between saved setups, export and import" = "সাম্প্রতিক পরিবর্তন পূর্বাবস্থায় ফেরান, সংরক্ষিত সেটআপের মধ্যে বদলান, এক্সপোর্ট ও ইমপোর্ট করুন"
+"Keeps your recent changes in Studio so you can undo any of them" = "Studio-তে আপনার সাম্প্রতিক পরিবর্তনগুলো রাখে, যাতে যেকোনোটি পূর্বাবস্থায় ফেরাতে পারেন"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "সেটআপগুলো প্রোফাইল হিসেবে সংরক্ষণ করে যার মধ্যে বদলাতে পারেন, আর আপনার সেটিংস এক্সপোর্ট বা ইমপোর্ট করে"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "আপনার সংরক্ষিত প্রোফাইল মুছে ফেলা, বা পৃষ্ঠা রিসেট বা টার্মিনাল থেকে ব্যাকআপ নিতে বাধা দেওয়া"
+"Puts one page back to its defaults. Click twice to confirm." = "একটি পৃষ্ঠাকে ডিফল্টে ফেরায়। নিশ্চিত করতে দুবার ক্লিক করুন।"
+"Recent changes are off" = "সাম্প্রতিক পরিবর্তন বন্ধ"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "সম্পাদনা পূর্বাবস্থায় ফেরাতে আর সংরক্ষিত সেটআপের মধ্যে বদলাতে প্রোফাইল ও ব্যাকআপ চালু করুন।"

@@ -11312,3 +11312,13 @@
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "ఆఫ్ చేసినప్పుడు మీ Alt+Tab బైండింగ్ మార్చడం లేదా స్విచర్ సెట్టింగ్‌లు మరచిపోవడం"
 "The running shell predates the Window switcher plugin" = "నడుస్తున్న షెల్ విండో మార్పిడి ప్లగిన్ కంటే పాతది"
 "It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "విండో మార్పిడి ఆఫ్‌లో ఉన్నా ఇది Alt+Tabతో మార్పిడిని తెరుస్తుంది. నవీకరించడానికి షెల్‌ను పునఃప్రారంభించండి."
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "ప్రొఫైల్‌లు & బ్యాకప్‌లు"
+"Undo recent changes, switch between saved setups, export and import" = "ఇటీవలి మార్పులను రద్దు చేయండి, సేవ్ చేసిన సెటప్‌ల మధ్య మారండి, ఎగుమతి మరియు దిగుమతి చేయండి"
+"Keeps your recent changes in Studio so you can undo any of them" = "Studio లో మీ ఇటీవలి మార్పులను ఉంచుతుంది, వాటిలో దేనినైనా రద్దు చేయవచ్చు"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "సెటప్‌లను మారగలిగే ప్రొఫైల్‌లుగా సేవ్ చేస్తుంది, మీ సెట్టింగ్‌లను ఎగుమతి లేదా దిగుమతి చేస్తుంది"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "మీ సేవ్ చేసిన ప్రొఫైల్‌లను తొలగించడం, లేదా పేజీ రీసెట్ లేదా టెర్మినల్ నుండి బ్యాకప్ చేయకుండా ఆపడం"
+"Puts one page back to its defaults. Click twice to confirm." = "ఒక పేజీని డిఫాల్ట్‌లకు తిరిగి తెస్తుంది. నిర్ధారించడానికి రెండుసార్లు క్లిక్ చేయండి."
+"Recent changes are off" = "ఇటీవలి మార్పులు ఆఫ్‌లో ఉన్నాయి"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "సవరణలను రద్దు చేయడానికి, సేవ్ చేసిన సెటప్‌ల మధ్య మారడానికి ప్రొఫైల్‌లు & బ్యాకప్‌లను ఆన్ చేయండి."

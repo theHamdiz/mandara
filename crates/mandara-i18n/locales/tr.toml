@@ -11652,3 +11652,13 @@
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Kapattığınızda Alt+Tab atamanızı değiştirmek ya da geçiş ayarlarınızı unutmak"
 "The running shell predates the Window switcher plugin" = "Çalışan shell Pencere değiştirici eklentisinden daha eski"
 "It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "Pencere değiştirici kapalıyken de Alt+Tab ile değiştiriciyi açar. Güncellemek için shell'i yeniden başlatın."
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "Profiller ve yedekler"
+"Undo recent changes, switch between saved setups, export and import" = "Son değişiklikleri geri alın, kayıtlı düzenler arasında geçin, dışa ve içe aktarın"
+"Keeps your recent changes in Studio so you can undo any of them" = "Studio'daki son değişikliklerinizi tutar, böylece herhangi birini geri alabilirsiniz"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "Düzenleri aralarında geçebileceğiniz profiller olarak kaydeder, ayarlarınızı dışa veya içe aktarır"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "Kayıtlı profillerinizi silmek ya da bir sayfayı sıfırlamanızı veya terminalden yedek almanızı engellemek"
+"Puts one page back to its defaults. Click twice to confirm." = "Bir sayfayı varsayılanlarına döndürür. Onaylamak için iki kez tıklayın."
+"Recent changes are off" = "Son değişiklikler kapalı"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "Düzenlemeleri geri almak ve kayıtlı düzenler arasında geçmek için Profiller ve yedekler'i açın."

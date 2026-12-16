@@ -11412,3 +11412,13 @@
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "بند کرنے پر آپ کی Alt+Tab بائنڈنگ بدلنا یا سوئچر کی ترتیبات بھول جانا"
 "The running shell predates the Window switcher plugin" = "چلنے والا شیل ونڈو سوئچر پلگ اِن سے پرانا ہے"
 "It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "ونڈو سوئچر بند ہونے پر بھی یہ Alt+Tab پر سوئچر کھولتا ہے۔ اسے اپ ڈیٹ کرنے کے لیے شیل ری اسٹارٹ کریں۔"
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "پروفائلز اور بیک اپس"
+"Undo recent changes, switch between saved setups, export and import" = "حالیہ تبدیلیاں واپس لیں، محفوظ سیٹ اپس کے درمیان بدلیں، برآمد اور درآمد کریں"
+"Keeps your recent changes in Studio so you can undo any of them" = "Studio میں آپ کی حالیہ تبدیلیاں رکھتا ہے تاکہ آپ ان میں سے کوئی بھی واپس لے سکیں"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "سیٹ اپس کو پروفائلز کے طور پر محفوظ کرتا ہے جن کے درمیان آپ بدل سکیں، اور آپ کی ترتیبات برآمد یا درآمد کرتا ہے"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "آپ کے محفوظ پروفائلز حذف کرنا، یا صفحہ ری سیٹ کرنے یا ٹرمینل سے بیک اپ لینے سے روکنا"
+"Puts one page back to its defaults. Click twice to confirm." = "ایک صفحے کو اس کی طے شدہ حالت پر واپس لاتا ہے۔ تصدیق کے لیے دو بار کلک کریں۔"
+"Recent changes are off" = "حالیہ تبدیلیاں بند ہیں"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "ترامیم واپس لینے اور محفوظ سیٹ اپس کے درمیان بدلنے کے لیے پروفائلز اور بیک اپس آن کریں۔"

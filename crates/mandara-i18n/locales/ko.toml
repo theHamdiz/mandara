@@ -11411,3 +11411,13 @@
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "끌 때 Alt+Tab 단축키를 바꾸거나 전환기 설정을 잊는 일"
 "The running shell predates the Window switcher plugin" = "실행 중인 셸이 창 전환기 플러그인보다 오래되었습니다"
 "It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "창 전환기가 꺼져 있어도 Alt+Tab으로 전환기를 엽니다. 업데이트하려면 셸을 다시 시작하세요."
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "프로필 및 백업"
+"Undo recent changes, switch between saved setups, export and import" = "최근 변경 실행 취소, 저장된 구성 간 전환, 내보내기와 가져오기"
+"Keeps your recent changes in Studio so you can undo any of them" = "Studio의 최근 변경을 보관해 어느 것이든 실행 취소할 수 있습니다"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "구성을 프로필로 저장해 전환하고, 설정을 내보내거나 가져옵니다"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "저장된 프로필을 지우거나, 페이지 초기화나 터미널 백업을 막는 일"
+"Puts one page back to its defaults. Click twice to confirm." = "한 페이지를 기본값으로 되돌립니다. 확인하려면 두 번 클릭하세요."
+"Recent changes are off" = "최근 변경이 꺼져 있습니다"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "프로필 및 백업을 켜면 편집을 실행 취소하고 저장된 구성 간에 전환할 수 있습니다."

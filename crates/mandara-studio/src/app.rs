@@ -2902,7 +2902,7 @@ impl Render for StudioView {
                 Section::Network => self.network_page(&cfg, &p, cx),
                 Section::Input => self.input_page(&cfg, &p, cx),
                 Section::Applications => self.apps_page(&cfg, &p, window, cx),
-                Section::Profiles => self.profiles_page(&cfg, &p, cx),
+                Section::Profiles => self.profiles_page(&cfg, &p, window, cx),
                 Section::Power => self.power_page(&cfg, &p, cx),
                 Section::Displays => self.displays_page(&cfg, &p, cx),
                 Section::Maintenance => self.maintenance(&p, cx),

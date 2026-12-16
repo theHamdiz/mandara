@@ -11,6 +11,11 @@
 //! * **Reset a page** — put one Studio page's settings back to defaults.
 //! * **Support report** — versions, compositor and a redacted config in one
 //!   text file for bug reports.
+//!
+//! The page belongs to the Profiles & backups plugin
+//! (`mandara_ui::plugins::profiles`). While it is off nothing is recorded,
+//! the kept changes and the cached profile list are released and the page
+//! offers the plugin, with "Reset a page" still below it.
 
 use mandara_ui::bidi::Bidi as _;
 use std::collections::{HashMap, VecDeque};
@@ -136,10 +141,22 @@ pub(super) fn track_history(cx: &mut Context<StudioView>) {
     cx.default_global::<History>().last = Some(store.read(cx).snapshot());
     cx.observe(&store, |_, store, cx| {
         let now = store.read(cx).snapshot();
+        let on = plugin_on(&now.plugins, cx);
         let h = cx.default_global::<History>();
         let Some(prev) = h.last.replace(now.clone()) else {
             return;
         };
+        if !on {
+            // Switched off: nothing to undo later, so keep no copies.
+            h.changes = VecDeque::new();
+            h.undoing = false;
+            if cx.has_global::<ProfilesStudio>() {
+                let s = cx.global_mut::<ProfilesStudio>();
+                s.profiles = None;
+                s.sensitive = Vec::new();
+            }
+            return;
+        }
         if Arc::ptr_eq(&prev, &now) || *prev == *now {
             return;
         }
@@ -161,6 +178,11 @@ pub(super) fn track_history(cx: &mut Context<StudioView>) {
         }
     })
     .detach();
+}
+
+/// Whether the Profiles & backups plugin is on (its registry's word).
+pub(super) fn plugin_on(plugins: &mandara_config::PluginsConfig, cx: &App) -> bool {
+    cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::profiles::on(plugins), |r| r.is_enabled(mandara_ui::plugins::profiles::ID, plugins))
 }
 
 /// Restores the config from before change `i` (dropping it and newer ones).
@@ -358,8 +380,28 @@ impl StudioView {
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let section = |title: &'static str, caption: Option<&'static str>, body: AnyElement| {
+            grouped::section(
+                grouped::header(title, caption.map(SharedString::from), Vec::new(), p),
+                body,
+            )
+        };
+        if !plugin_on(&cfg.plugins, cx) {
+            // Off: the offer, then the one recovery tool that never waits
+            // for a plugin.
+            let gate = self.plugin_gate(mandara_ui::plugins::profiles::ID, &PROFILES_GATE, p, window, cx);
+            let reset = self.prof_reset(cfg, p, cx);
+            return div()
+                .row()
+                .flex_col()
+                .gap(px(GROUP_SECTION_GAP_PX))
+                .child(gate)
+                .child(section(t("Reset a page"), Some(t("Puts one page back to its defaults. Click twice to confirm.")), reset))
+                .into_any_element();
+        }
         if st(cx).profiles.is_none() {
             st(cx).profiles = Some(profiles::list());
         }
@@ -371,12 +413,6 @@ impl StudioView {
         let saved = self.prof_profiles(p, cx);
         let transfer = self.prof_transfer(p, cx);
         let reset = self.prof_reset(cfg, p, cx);
-        let section = |title: &'static str, caption: Option<&'static str>, body: AnyElement| {
-            grouped::section(
-                grouped::header(title, caption.map(SharedString::from), Vec::new(), p),
-                body,
-            )
-        };
         div()
             .row()
             .flex_col()
@@ -934,6 +970,14 @@ impl StudioView {
             .render(chips)
     }
 }
+
+const PROFILES_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        mandara_i18n::tk("Keeps your recent changes in Studio so you can undo any of them"),
+        mandara_i18n::tk("Saves setups as profiles you can switch between, and exports or imports your settings"),
+    ],
+    wont: &[mandara_i18n::tk("Delete your saved profiles, or stop you resetting a page or backing up from the terminal")],
+};
 
 #[cfg(test)]
 mod tests {

@@ -11311,3 +11311,13 @@
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Đổi phím Alt+Tab hay quên cài đặt trình chuyển khi bạn tắt nó"
 "The running shell predates the Window switcher plugin" = "Shell đang chạy cũ hơn plugin Trình chuyển cửa sổ"
 "It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "Shell vẫn mở trình chuyển bằng Alt+Tab khi Trình chuyển cửa sổ đang tắt. Khởi động lại shell để cập nhật."
+
+# ── Profiles & backups plugin ─────────────────────────────────
+"Profiles & backups" = "Hồ sơ & sao lưu"
+"Undo recent changes, switch between saved setups, export and import" = "Hoàn tác thay đổi gần đây, chuyển giữa các thiết lập đã lưu, xuất và nhập"
+"Keeps your recent changes in Studio so you can undo any of them" = "Giữ các thay đổi gần đây trong Studio để bạn hoàn tác bất kỳ thay đổi nào"
+"Saves setups as profiles you can switch between, and exports or imports your settings" = "Lưu thiết lập thành hồ sơ để chuyển qua lại, và xuất hoặc nhập cài đặt của bạn"
+"Delete your saved profiles, or stop you resetting a page or backing up from the terminal" = "Xóa hồ sơ đã lưu, hay ngăn bạn đặt lại một trang hoặc sao lưu từ terminal"
+"Puts one page back to its defaults. Click twice to confirm." = "Đưa một trang về mặc định. Nhấp hai lần để xác nhận."
+"Recent changes are off" = "Thay đổi gần đây đang tắt"
+"Turn on Profiles & backups to undo edits and switch between saved setups." = "Bật Hồ sơ & sao lưu để hoàn tác chỉnh sửa và chuyển giữa các thiết lập đã lưu."
