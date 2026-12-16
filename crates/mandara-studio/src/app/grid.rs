@@ -149,6 +149,166 @@ impl GridFit {
     }
 }
 
+/// Rows of cards built beyond the ones on screen, above and below, so a
+/// fast scroll never shows a gap before the next frame fills it.
+pub(super) const OVERSCAN_ROWS: usize = 2;
+/// Rows built before the grid's place on the page is known (its first
+/// frame): enough to fill a tall window.
+pub(super) const FIRST_FRAME_ROWS: usize = 6;
+/// A grid that moved less than this since it was measured keeps its rows.
+const MEASURE_EPSILON_PX: f32 = 0.5;
+
+/// Where an element drawn at `drawn_y` (window coordinates) sits in a scroll
+/// area's content: the area starts at `area_y`, and its content is shifted
+/// by `offset_y` (zero at the top, negative once scrolled down).
+pub(super) fn grid_top(drawn_y: f32, area_y: f32, offset_y: f32) -> f32 {
+    drawn_y - (area_y + offset_y)
+}
+
+/// The rows of a grid to build: the ones that overlap the viewport, plus
+/// [`OVERSCAN_ROWS`] either side. `grid_top` is the grid's place in the
+/// scrolled content (`None` before it was first drawn), `scrolled` how far
+/// the page is scrolled down, `viewport_h` the visible height and `row_h`
+/// one row and its gap.
+///
+/// The offset may be stale: when a filter shortened the page since the last
+/// layout, GPUI clamps it only during this frame's layout. So it is clamped
+/// here first to the furthest the grid (`grid_h` tall) can be scrolled,
+/// which keeps its last rows built instead of an empty range.
+pub(super) fn visible_rows(
+    grid_top: Option<f32>,
+    scrolled: f32,
+    viewport_h: f32,
+    row_h: f32,
+    grid_h: f32,
+    rows: usize,
+) -> std::ops::Range<usize> {
+    let Some(top) = grid_top.filter(|_| row_h > 0.0 && viewport_h > 0.0) else {
+        return 0..rows.min(FIRST_FRAME_ROWS);
+    };
+    let scrolled = scrolled.min((top + grid_h - viewport_h).max(0.0));
+    let from = ((scrolled - top) / row_h).floor().max(0.0) as usize;
+    let to = ((scrolled + viewport_h - top) / row_h).ceil().max(0.0) as usize;
+    let first = from.saturating_sub(OVERSCAN_ROWS).min(rows);
+    let last = to.saturating_add(OVERSCAN_ROWS).min(rows).max(first);
+    first..last
+}
+
+/// The cards to build for a row range: `[first, last)` into the `len`
+/// cards shown, both clamped so the slice is always valid.
+pub(super) fn item_span(rows: &std::ops::Range<usize>, cols: usize, len: usize) -> (usize, usize) {
+    let last = rows.end.saturating_mul(cols).min(len);
+    let first = rows.start.saturating_mul(cols).min(last);
+    (first, last)
+}
+
+/// One frame of a virtual grid: a grid of `len` cards that are all the
+/// same height, of which only the rows on screen (and [`OVERSCAN_ROWS`]
+/// either side) are built. The rest is empty space of the right height, so
+/// the scroll bar and the page length stay those of the whole grid.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Virtual {
+    /// Cards `[first, last)` are the ones to build this frame.
+    pub first: usize,
+    pub last: usize,
+    rows: std::ops::Range<usize>,
+    total_rows: usize,
+    row_h: f32,
+    grid_h: f32,
+    scrolled: f32,
+    viewport_h: f32,
+}
+
+impl GridFit {
+    /// Which of `len` cards, each `card_h` tall, to build this frame. `top`
+    /// is the grid's place in the page's scrolled content as last measured
+    /// (see [`Virtual::render`]), `scroll` the page's scroll area.
+    pub(super) fn virtual_rows(&self, len: usize, card_h: f32, top: Option<f32>, scroll: &gpui::ScrollHandle) -> Virtual {
+        let viewport_h = f32::from(scroll.bounds().size.height);
+        let scrolled = -f32::from(scroll.offset().y);
+        self.virtual_at(len, card_h, top, scrolled, viewport_h)
+    }
+
+    /// [`GridFit::virtual_rows`] for a known scroll position.
+    pub(super) fn virtual_at(&self, len: usize, card_h: f32, top: Option<f32>, scrolled: f32, viewport_h: f32) -> Virtual {
+        let cols = self.cols.max(1);
+        let total_rows = len.div_ceil(cols);
+        let row_h = card_h + self.gap;
+        let grid_h = (total_rows as f32 * row_h - self.gap).max(0.0);
+        let rows = visible_rows(top, scrolled, viewport_h, row_h, grid_h, total_rows);
+        let (first, last) = item_span(&rows, cols, len);
+        Virtual { first, last, rows, total_rows, row_h, grid_h, scrolled, viewport_h }
+    }
+}
+
+impl Virtual {
+    /// The whole grid's height.
+    #[cfg(test)]
+    pub(super) fn height(&self) -> f32 {
+        self.grid_h
+    }
+
+    /// Lays the built `cards` (cards `first..last`, in order) out in `fit`'s
+    /// columns, inside a box as tall as the whole grid and padded down to
+    /// the first built row.
+    ///
+    /// An empty canvas over the box measures where the grid sits in the
+    /// scrolled content into `top`. The rows were picked from the scroll
+    /// offset before this frame's layout: when layout moved the grid,
+    /// resized the viewport or clamped the offset (a filter shortened the
+    /// page), the rows built are not the rows on screen, so `view` is
+    /// asked for another frame. Notifying during prepaint is ignored, so it
+    /// waits for the frame's end.
+    pub(super) fn render<E: IntoElement>(
+        self,
+        fit: &GridFit,
+        cards: impl IntoIterator<Item = E>,
+        top: std::rc::Rc<std::cell::Cell<Option<f32>>>,
+        scroll: gpui::ScrollHandle,
+        view: gpui::WeakEntity<super::StudioView>,
+    ) -> AnyElement {
+        let Virtual { rows, total_rows, row_h, grid_h, scrolled, viewport_h, .. } = self;
+        let pad = rows.start as f32 * row_h;
+        let measure = gpui::canvas(
+            move |bounds, window, _| {
+                let now_top = grid_top(
+                    f32::from(bounds.origin.y),
+                    f32::from(scroll.bounds().origin.y),
+                    f32::from(scroll.offset().y),
+                );
+                let moved = top.get().is_none_or(|old| (old - now_top).abs() > MEASURE_EPSILON_PX);
+                if moved {
+                    top.set(Some(now_top));
+                }
+                let now_scrolled = -f32::from(scroll.offset().y);
+                let now_viewport = f32::from(scroll.bounds().size.height);
+                let resized = (now_viewport - viewport_h).abs() > MEASURE_EPSILON_PX;
+                let clamped = (now_scrolled - scrolled).abs() > MEASURE_EPSILON_PX
+                    && visible_rows(Some(now_top), now_scrolled, now_viewport, row_h, grid_h, total_rows) != rows;
+                if moved || resized || clamped {
+                    let view = view.clone();
+                    window.on_next_frame(move |_, cx| {
+                        let _ = view.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        div()
+            .relative()
+            .w_full()
+            .h(px(grid_h))
+            .pt(px(pad))
+            .child(fit.render(cards))
+            .child(measure)
+            .into_any_element()
+    }
+}
+
 thread_local! {
     /// Each chip strip's scroll and drag state, by key (one Studio window).
     static STRIPS: std::cell::RefCell<std::collections::HashMap<&'static str, HStrip>> = Default::default();

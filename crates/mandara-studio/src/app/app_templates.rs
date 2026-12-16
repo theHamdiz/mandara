@@ -7,13 +7,13 @@ mod native;
 mod review;
 mod layout;
 
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, FocusHandle, IntoElement, ParentElement,
     SharedString, InteractiveElement as _, StatefulInteractiveElement as _, Styled, Task, Window, div, px,
@@ -48,37 +48,75 @@ impl Drop for Job {
     }
 }
 
-#[derive(Clone)]
+/// One catalog entry and everything its card shows, worked out once when the
+/// catalog loads so drawing and scrolling the grid computes no text.
 struct Row {
-    entry: Entry,
+    entry: Arc<Entry>,
+    qualified: String,
     search: String,
+    name: SharedString,
     aliases: SharedString,
+    /// The source and category line.
+    meta: SharedString,
+    /// The category chip it belongs to (empty: Other).
+    category: String,
+    /// [`normalized_id`] of the id and of the name.
+    local_keys: [String; 2],
+    switch_id: SharedString,
+    update_id: SharedString,
+    review_id: SharedString,
 }
 
 impl Row {
     fn new(entry: Entry) -> Self {
         let aliases = entry.aliases.join(" · ");
         let search = format!("{} {} {} {} {aliases}", entry.name, entry.id, entry.source, entry.category).to_lowercase();
-        Self { entry, search, aliases: aliases.into() }
+        let qualified = entry.qualified_id();
+        Self {
+            search,
+            name: entry.name.clone().into(),
+            aliases: aliases.into(),
+            meta: format!("{} · {}", entry.source, entry.category).into(),
+            category: entry.category.trim().to_string(),
+            local_keys: [normalized_id(&entry.id), normalized_id(&entry.name)],
+            switch_id: format!("app-template-switch-{qualified}").into(),
+            update_id: format!("app-template-update-{qualified}").into(),
+            review_id: format!("app-template-review-{qualified}").into(),
+            qualified,
+            entry: Arc::new(entry),
+        }
     }
 }
 
 /// Keep catalog cards aligned with Studio's compact app tiles.
 const TEMPLATE_CARD_MIN_PX: f32 = 200.0;
 const TEMPLATE_CARD_MAX_PX: f32 = 320.0;
-
-/// The category a catalog row belongs to, with a label for uncategorized
-/// templates that need no translation of their own.
-fn category_key(entry: &Entry) -> String {
-    let category = entry.category.trim();
-    if category.is_empty() { t("Other").to_string() } else { category.to_string() }
-}
+/// The catalog grid's gap between cards.
+const TEMPLATE_CARD_GAP_PX: f32 = SPACE_8_PX;
+/// Padding inside a catalog card.
+const CARD_PAD_PX: f32 = SPACE_12_PX;
+/// The name line, as tall as the switch beside it.
+const CARD_HEAD_H_PX: f32 = DIM_24_PX;
+/// The apps line and the source line under the name.
+const CARD_LINE_H_PX: f32 = LEADING_16_PX;
+/// Room for a one-pixel border on either side, the same on every card.
+const CARD_EDGE_PX: f32 = 2.0;
+/// Every catalog card is this tall, whatever its text: one line each for
+/// the name, the apps it themes and its source (longer text ends in an
+/// ellipsis), then the action. Equal cards keep the rows straight and let
+/// the grid build only the rows on screen.
+const TEMPLATE_CARD_H_PX: f32 = CARD_PAD_PX * 2.0
+    + CARD_HEAD_H_PX
+    + (SPACE_8_PX + CARD_LINE_H_PX) * 2.0
+    + SPACE_8_PX
+    + DIM_34_PX
+    + CARD_EDGE_PX;
 
 fn category_label(category: &str) -> SharedString {
     let mut chars = category.chars();
     match chars.next() {
         Some(first) => SharedString::from(format!("{}{}", first.to_uppercase(), chars.as_str())),
-        None => t("All").into(),
+        None => t("Other").into(),
     }
 }
 
@@ -88,17 +126,57 @@ fn normalized_id(value: &str) -> String {
 
 /// A catalog entry already provided by a disabled user template has no remote
 /// files to install; opening it there is the only sensible action. An enabled
-/// catalog entry keeps its own disable and update controls.
-fn has_local_template(cfg: &ShellConfig, entry: &Entry) -> bool {
-    if cfg.integrations.app_themes.enabled.contains(&entry.qualified_id()) {
-        return false;
+/// catalog entry keeps its own disable and update controls. `locals` are the
+/// user templates' [`normalized_id`]s.
+fn has_local_template(enabled: &[String], locals: &[String], row: &Row) -> bool {
+    !enabled.contains(&row.qualified) && locals.iter().any(|local| row.local_keys.contains(local))
+}
+
+/// The catalog as filtered for the page: which rows have a card, and the
+/// category chips, worked out when the catalog, the search, the chosen
+/// category or the user's templates change, not on every frame. It holds
+/// row numbers only: the rows stay owned by [`Templates`].
+#[derive(Default)]
+struct Shown {
+    /// The language, enabled templates and user template names it was
+    /// worked out for.
+    lang: mandara_i18n::Lang,
+    enabled: Vec<String>,
+    user: Vec<String>,
+    /// Rows with a card, in catalog order.
+    cards: Rc<[usize]>,
+    /// Each category of the rows offered (search aside): its key (empty:
+    /// Other), its chip's id and label, sorted with Other last.
+    categories: Rc<[(SharedString, SharedString, SharedString)]>,
+}
+
+impl Shown {
+    fn build(rows: &[Row], app: &mandara_config::app_themes::AppThemesConfig, terms: &[String], category: Option<&str>) -> Self {
+        let locals: Vec<String> = app.user.keys().map(|key| normalized_id(key)).collect();
+        let offered = || rows.iter().enumerate().filter(|(_, row)| !has_local_template(&app.enabled, &locals, row));
+        let mut categories: Vec<&str> = offered().map(|(_, row)| row.category.as_str()).collect();
+        categories.sort_unstable_by(|a, b| (a.is_empty(), a).cmp(&(b.is_empty(), b)));
+        categories.dedup();
+        Self {
+            lang: mandara_i18n::language(),
+            enabled: app.enabled.clone(),
+            user: app.user.keys().cloned().collect(),
+            cards: offered()
+                .filter(|(_, row)| matches(row, terms) && category.is_none_or(|selected| row.category == selected))
+                .map(|(i, _)| i)
+                .collect(),
+            categories: categories
+                .into_iter()
+                .map(|key| (SharedString::from(key.to_string()), format!("app-template-category-{key}").into(), category_label(key)))
+                .collect(),
+        }
     }
-    let id = normalized_id(&entry.id);
-    let name = normalized_id(&entry.name);
-    cfg.integrations.app_themes.user.keys().any(|key| {
-        let local = normalized_id(key);
-        local == id || local == name
-    })
+
+    /// Whether it was worked out for this language, these enabled templates
+    /// and user templates (compared in place: nothing is allocated per frame).
+    fn fits(&self, app: &mandara_config::app_themes::AppThemesConfig) -> bool {
+        self.lang == mandara_i18n::language() && self.enabled == app.enabled && self.user.iter().eq(app.user.keys())
+    }
 }
 
 /// The four views of the Templates page. They share one toolbar, so a
@@ -165,8 +243,26 @@ pub(super) struct Templates {
     error: Option<String>,
     review: Option<review::Pending>,
     review_focus: Option<FocusHandle>,
+    /// The chosen category chip's key (empty: Other).
     category: Option<String>,
     loaded: bool,
+    /// The filtered catalog, worked out again only when what it depends on
+    /// changes (`None` until then).
+    shown: Option<Shown>,
+    /// Where the card grid starts in the page's scrolled content, as last
+    /// measured (`None` until it has been drawn once).
+    grid_top: Rc<std::cell::Cell<Option<f32>>>,
+}
+
+impl Templates {
+    /// The cards and category chips for `app`, worked out again only when
+    /// the catalog, search, category, language or user templates changed.
+    fn shown(&mut self, app: &mandara_config::app_themes::AppThemesConfig) -> &Shown {
+        if !self.shown.as_ref().is_some_and(|shown| shown.fits(app)) {
+            self.shown = Some(Shown::build(&self.rows, app, &self.terms, self.category.as_deref()));
+        }
+        self.shown.get_or_insert_with(Shown::default)
+    }
 }
 
 fn matches(row: &Row, terms: &[String]) -> bool {
@@ -200,13 +296,18 @@ fn editor_document(cfg: mandara_config::app_themes::AppThemesConfig) -> anyhow::
 }
 
 impl StudioView {
-    /// App templates was switched off or removed: drop the catalog, the
-    /// editors and any job (dropping it cancels it). Nothing loads again
-    /// while it is off.
+    /// App templates was switched off or removed: drop the catalog, its
+    /// filtered cards, the editors and any job (dropping it cancels it), and
+    /// hand a dropped catalog's pages back to the system. Nothing loads
+    /// again while it is off.
     pub(super) fn release_app_templates(&mut self, cx: &mut Context<Self>) {
+        let had_catalog = !self.app_templates.rows.is_empty();
         self.app_templates = Default::default();
         // An Apply already sent stops writing too.
         mandara_ui::state::stop_app_theme_exports(cx);
+        if had_catalog {
+            mandara_services::memory::request_trim();
+        }
     }
 
     /// Entering the Templates page opens the catalog straight away, so there
@@ -302,11 +403,8 @@ impl StudioView {
     }
 
     /// Clickable category filters keep a large catalog to one short list.
-    fn template_category_bar(&self, rows: &[Row], p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let mut categories: BTreeMap<String, usize> = BTreeMap::new();
-        for row in rows {
-            *categories.entry(category_key(&row.entry)).or_default() += 1;
-        }
+    /// `categories` come from [`Shown`], so drawing them formats nothing.
+    fn template_category_bar(&self, categories: &[(SharedString, SharedString, SharedString)], p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
         let mut items = Vec::with_capacity(categories.len() + 1);
         items.push(choice::ChoiceItem::new(
@@ -318,20 +416,20 @@ impl StudioView {
                 move |_, _, cx| {
                     let _ = view.update(cx, |this, cx| {
                         this.app_templates.category = None;
+                        this.app_templates.shown = None;
                         cx.notify();
                     });
                 }
             },
         ));
-        for category in categories.keys() {
-            let id = SharedString::from(format!("app-template-category-{category}"));
-            let label = category_label(category);
-            let active = self.app_templates.category.as_deref() == Some(category.as_str());
-            let selected = category.clone();
+        for (key, id, label) in categories {
+            let active = self.app_templates.category.as_deref() == Some(key.as_ref());
+            let selected = key.clone();
             let view = view.clone();
-            items.push(choice::ChoiceItem::new(id, label, active, move |_, _, cx| {
+            items.push(choice::ChoiceItem::new(id.clone(), label.clone(), active, move |_, _, cx| {
                 let _ = view.update(cx, |this, cx| {
-                    this.app_templates.category = Some(selected.clone());
+                    this.app_templates.category = Some(selected.to_string());
+                    this.app_templates.shown = None;
                     cx.notify();
                 });
             }));
@@ -465,6 +563,7 @@ impl StudioView {
                                 let _ = view.update(cx, |this, cx| {
                                     this.app_templates.terms =
                                         query.split_whitespace().map(str::to_lowercase).collect();
+                                    this.app_templates.shown = None;
                                     cx.notify();
                                 });
                             }),
@@ -486,130 +585,43 @@ impl StudioView {
                                 })),
                         ),
                 );
-                let rows: Vec<Row> = self
-                    .app_templates
-                    .rows
-                    .iter()
-                    .filter(|row| !has_local_template(cfg, &row.entry))
-                    .cloned()
-                    .collect();
-                content = content.child(self.template_category_bar(&rows, p, cx));
+                let shown = self.app_templates.shown(&cfg.integrations.app_themes);
+                let (cards, categories) = (shown.cards.clone(), shown.categories.clone());
+                content = content.child(self.template_category_bar(&categories, p, cx));
                 // The setup-commands caption above says what the old note here did.
                 if self.app_templates.busy {
                     content = content.child(div().text_size(px(TEXT_12_PX)).child(t("Loading…")));
                 }
-                let terms = self.app_templates.terms.clone();
-                let category = self.app_templates.category.clone();
                 let fit = super::grid::fit(
                     self.page.column_w,
                     CardGrid {
                         min_w: TEMPLATE_CARD_MIN_PX,
                         max_w: TEMPLATE_CARD_MAX_PX,
-                        gap: SPACE_8_PX,
+                        gap: TEMPLATE_CARD_GAP_PX,
                     },
                 );
-                let cards: Vec<AnyElement> = rows
+                // Only the rows on screen (and a few either side) are built:
+                // every card is the same height, so the rest is empty space.
+                let visible = fit.virtual_rows(
+                    cards.len(),
+                    TEMPLATE_CARD_H_PX,
+                    self.app_templates.grid_top.get(),
+                    &self.content_scroll,
+                );
+                let rows = self.app_templates.rows.clone();
+                let built: Vec<AnyElement> = cards[visible.first..visible.last]
                     .iter()
-                    .filter(|row| matches(row, &terms) && category.as_deref().is_none_or(|selected| category_key(&row.entry) == selected))
-                    .map(|row| {
-                        let entry = row.entry.clone();
-                        let id = entry.qualified_id();
-                        let on = cfg.integrations.app_themes.enabled.contains(&id);
-                        let focus = p.primary.hsla();
-                        let switch = {
-                            let id = id.clone();
-                            let entry = entry.clone();
-                            super::keyboard::switch_role(div().id(SharedString::from(format!("app-template-switch-{id}"))), entry.name.clone(), on)
-                                .cursor_pointer()
-                                .flex_none()
-                                .focusable()
-                                .tab_index(0)
-                                .focus(move |style| style.border_2().border_color(focus))
-                                .child(mandara_ui::plugins::network::switch(on, p))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    if this.app_templates.busy {
-                                        return;
-                                    }
-                                    if on {
-                                        update_config(cx, |config| {
-                                            config.integrations.app_themes.disable_catalog(&id);
-                                        });
-                                    } else {
-                                        this.enable_app_template(entry.clone(), cx);
-                                    }
-                                    cx.notify();
-                                }))
-                        };
-                        let mut card = super::compositor_page::card(p)
-                            .p(px(SPACE_12_PX))
-                            .gap(px(SPACE_8_PX))
-                            .child(
-                                div()
-                                    .row()
-                                    .items_center()
-                                    .gap(px(SPACE_8_PX))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .line_height(px(LEADING_16_PX))
-                                            .text_size(px(TEXT_13_5_PX))
-                                            .child(entry.name.clone()),
-                                    )
-                                    .child(switch),
-                            );
-                        if on {
-                            card = card
-                                .bg(p.primary.with_alpha(ALPHA_8).hsla())
-                                .border_1()
-                                .border_color(p.primary.with_alpha(ALPHA_35).hsla());
-                        }
-                        if !row.aliases.is_empty() {
-                            card = card.child(
-                                div()
-                                    .text_size(px(TEXT_11_5_PX))
-                                    .text_color(p.on_surface_variant.hsla())
-                                    .child(row.aliases.clone()),
-                            );
-                        }
-                        card = card.child(
-                            div()
-                                .text_size(px(TEXT_11_5_PX))
-                                .text_color(p.on_surface_variant.hsla())
-                                .child(format!("{} · {}", entry.source, entry.category)),
-                        );
-                        let action_entry = entry.clone();
-                        let action = if on {
-                            button(
-                                SharedString::from(format!("app-template-update-{id}")),
-                                "refresh",
-                                t("Update template"),
-                                false,
-                                p,
-                            )
-                        } else {
-                            button(
-                                SharedString::from(format!("app-template-review-{id}")),
-                                "plus",
-                                t("Review"),
-                                false,
-                                p,
-                            )
-                        };
-                        card.child(action.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if this.app_templates.busy {
-                                return;
-                            }
-                            if on {
-                                this.enable_app_template(action_entry.clone(), cx);
-                            } else {
-                                this.install_app_template(action_entry.clone(), cx);
-                            }
-                        })))
-                        .into_any_element()
-                    })
+                    .filter_map(|&i| rows.get(i))
+                    .map(|row| template_card(row, cfg.integrations.app_themes.enabled.contains(&row.qualified), p, cx))
                     .collect();
-                content = content.child(fit.render(cards));
+                let view = cx.entity().downgrade();
+                content = content.child(visible.render(
+                    &fit,
+                    built,
+                    self.app_templates.grid_top.clone(),
+                    self.content_scroll.clone(),
+                    view,
+                ));
             }
             TemplatesPanel::Native => {
                 content = content.child(self.native_app_section(cfg, p, cx));
@@ -663,11 +675,18 @@ impl StudioView {
             .clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let token = cancel.clone();
+        // Checked again once the catalogs are read: a page left meanwhile
+        // (its job dropped) keeps nothing of them.
+        let left = cancel.clone();
         self.app_templates.busy = true;
         self.app_templates.error = None;
         let task = cx.spawn(async move |view, cx| {
             let result = jobs::discover(sources, locations.catalogs(), refresh, token).await;
             let _ = view.update(cx, |this, cx| {
+                if left.load(Ordering::Acquire) {
+                    return;
+                }
+                this.app_templates.shown = None;
                 this.app_templates.rows = result
                     .entries
                     .into_iter()
@@ -915,6 +934,101 @@ const TEMPLATES_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
     wont: &[tk("Undo the colours apps already have, or forget the templates you chose")],
 };
 
+/// A catalog card's frame and text, [`TEMPLATE_CARD_H_PX`] tall whatever
+/// the text: the name beside its `switch`, a line of the apps it themes (when
+/// it names any) and a line of its source and category, each ending in an
+/// ellipsis when too long, and the `action` pinned to the bottom.
+fn card_frame(row: &Row, on: bool, switch: gpui::Stateful<gpui::Div>, action: gpui::Stateful<gpui::Div>, p: &MandaraPalette) -> gpui::Div {
+    let line = |text: &SharedString| {
+        div()
+            .h(px(CARD_LINE_H_PX))
+            .line_height(px(CARD_LINE_H_PX))
+            .text_size(px(TEXT_11_5_PX))
+            .text_color(p.on_surface_variant.hsla())
+            .truncate()
+            .child(text.clone())
+    };
+    let card = super::compositor_page::card(p)
+        .h(px(TEMPLATE_CARD_H_PX))
+        .flex_none()
+        .overflow_hidden()
+        .p(px(CARD_PAD_PX))
+        .gap(px(SPACE_8_PX))
+        .child(
+            div()
+                .row()
+                .items_center()
+                .gap(px(SPACE_8_PX))
+                .h(px(CARD_HEAD_H_PX))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .line_height(px(LEADING_16_PX))
+                        .text_size(px(TEXT_13_5_PX))
+                        .truncate()
+                        .child(row.name.clone()),
+                )
+                .child(switch),
+        )
+        .when(!row.aliases.is_empty(), |card| card.child(line(&row.aliases)))
+        .child(line(&row.meta))
+        .child(action.mt_auto());
+    if on {
+        card.bg(p.primary.with_alpha(ALPHA_8).hsla())
+            .border_1()
+            .border_color(p.primary.with_alpha(ALPHA_35).hsla())
+    } else {
+        card
+    }
+}
+
+/// One catalog card with its switch and its Review or Update action. The
+/// listeners hold the row's shared entry; ids and text come from the row.
+fn template_card(row: &Row, on: bool, p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
+    let focus = p.primary.hsla();
+    let entry = row.entry.clone();
+    let switch = div()
+        .id(row.switch_id.clone())
+        .cursor_pointer()
+        .flex_none()
+        .focusable()
+        .tab_index(0)
+        .focus(move |style| style.border_2().border_color(focus))
+        .child(mandara_ui::plugins::network::switch(on, p))
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if this.app_templates.busy {
+                return;
+            }
+            if on {
+                let id = entry.qualified_id();
+                update_config(cx, |config| {
+                    config.integrations.app_themes.disable_catalog(&id);
+                });
+            } else {
+                this.enable_app_template((*entry).clone(), cx);
+            }
+            cx.notify();
+        }));
+    let entry = row.entry.clone();
+    let action = if on {
+        button(row.update_id.clone(), "refresh", t("Update template"), false, p)
+    } else {
+        button(row.review_id.clone(), "plus", t("Review"), false, p)
+    }
+    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        if this.app_templates.busy {
+            return;
+        }
+        if on {
+            this.enable_app_template((*entry).clone(), cx);
+        } else {
+            this.install_app_template((*entry).clone(), cx);
+        }
+    }));
+    card_frame(row, on, switch, action, p).into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -935,7 +1049,7 @@ mod tests {
 
     #[test]
     fn a_suffixed_user_template_does_not_hide_a_catalog_entry() {
-        let entry = Entry {
+        let row = Row::new(Entry {
             id: "rofi".into(),
             source: "community".into(),
             name: "Rofi".into(),
@@ -945,24 +1059,24 @@ mod tests {
             files: Vec::new(),
             manifest: None,
             folder: "rofi".into(),
-        };
+        });
         let mut config = ShellConfig::default();
         config.integrations.app_themes.user.insert(
             "rofi_backup".into(),
             mandara_theme::templates::custom::Template::default(),
         );
-        assert!(!has_local_template(&config, &entry));
+        assert!(!local(&config, &row));
         config.integrations.app_themes.user.insert(
             "rofi".into(),
             mandara_theme::templates::custom::Template::default(),
         );
-        assert!(has_local_template(&config, &entry));
+        assert!(local(&config, &row));
         config
             .integrations
             .app_themes
             .enabled
-            .push(entry.qualified_id());
-        assert!(!has_local_template(&config, &entry));
+            .push(row.qualified.clone());
+        assert!(!local(&config, &row));
     }
 
     #[test]
@@ -1026,5 +1140,141 @@ mod tests {
         let panel = TemplatesPanel::Sources;
         assert!(!focuses_template_field(panel, TabActivation::Navigate));
         assert!(focuses_template_field(panel, TabActivation::Activate));
+    }
+
+    fn local(cfg: &ShellConfig, row: &Row) -> bool {
+        let locals: Vec<String> = cfg.integrations.app_themes.user.keys().map(|key| normalized_id(key)).collect();
+        has_local_template(&cfg.integrations.app_themes.enabled, &locals, row)
+    }
+
+    fn entry(id: &str, name: &str, aliases: &[&str], category: &str) -> Entry {
+        Entry {
+            id: id.into(),
+            source: "community".into(),
+            name: name.into(),
+            aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
+            category: category.into(),
+            documentation_url: String::new(),
+            files: Vec::new(),
+            manifest: None,
+            folder: id.into(),
+        }
+    }
+
+    /// A catalog the size of the built-in ones (148 templates).
+    fn catalog() -> Arc<[Row]> {
+        (0..148)
+            .map(|i| Row::new(entry(&format!("app{i}"), &format!("App {i}"), &[], ["terminal", "editor", ""][i % 3])))
+            .collect()
+    }
+
+    #[test]
+    fn every_catalog_card_is_as_tall_whatever_its_text() {
+        let cfg = ShellConfig::default();
+        let p = mandara_theme::ThemeEngine::new(cfg.theme.source.clone(), cfg.theme.mode.is_dark(), cfg.theme.adjustments)
+            .target()
+            .clone();
+        let short = Row::new(entry("bat", "bat", &[], "terminal"));
+        let long = Row::new(entry(
+            "chromium",
+            "A template with a name far longer than any card is wide, in every language",
+            &["Chromium", "Brave", "Vivaldi", "Opera", "Edge", "Thorium", "Helium", "Cromite"],
+            "a category name that does not fit on one line either",
+        ));
+        let height = Some(gpui::Length::from(px(TEMPLATE_CARD_H_PX)));
+        for row in [&short, &long] {
+            for on in [false, true] {
+                let mut card = card_frame(row, on, div().id("switch"), div().id("action"), &p);
+                assert_eq!(card.style().size.height, height, "{} on={on}", row.name);
+                assert_eq!(card.style().overflow.y, Some(gpui::Overflow::Hidden));
+            }
+        }
+        // The tallest card (name, apps and source lines, the action) fits
+        // inside, with a border on either side.
+        let content = CARD_PAD_PX * 2.0
+            + CARD_HEAD_H_PX
+            + (SPACE_8_PX + CARD_LINE_H_PX) * 2.0
+            + SPACE_8_PX
+            + DIM_34_PX
+            + 2.0;
+        assert!(content <= TEMPLATE_CARD_H_PX, "{content} > {TEMPLATE_CARD_H_PX}");
+    }
+
+    #[test]
+    fn only_cards_near_the_viewport_are_built() {
+        let fit = super::super::grid::fit(
+            900.0,
+            CardGrid { min_w: TEMPLATE_CARD_MIN_PX, max_w: TEMPLATE_CARD_MAX_PX, gap: TEMPLATE_CARD_GAP_PX },
+        );
+        let row_h = TEMPLATE_CARD_H_PX + TEMPLATE_CARD_GAP_PX;
+        let cols = fit.cols;
+        assert!(cols > 1, "{fit:?}");
+        let rows = 148usize.div_ceil(cols);
+        // Before the grid was drawn: the first rows only.
+        let first = fit.virtual_at(148, TEMPLATE_CARD_H_PX, None, 0.0, 800.0);
+        assert_eq!((first.first, first.last), (0, super::super::grid::FIRST_FRAME_ROWS * cols));
+        // At the top of an 800 px viewport, with the grid 300 px down the page.
+        let top = fit.virtual_at(148, TEMPLATE_CARD_H_PX, Some(300.0), 0.0, 800.0);
+        let on_screen = ((800.0 - 300.0) / row_h).ceil() as usize;
+        assert_eq!(top.first, 0);
+        assert_eq!(top.last, (on_screen + super::super::grid::OVERSCAN_ROWS) * cols);
+        // Halfway down: a window of rows around the viewport, never the whole catalog.
+        let scrolled = 300.0 + row_h * 15.0;
+        let mid = fit.virtual_at(148, TEMPLATE_CARD_H_PX, Some(300.0), scrolled, 800.0);
+        assert_eq!(mid.first, (15 - super::super::grid::OVERSCAN_ROWS) * cols);
+        let built = mid.last - mid.first;
+        let most = ((800.0 / row_h).ceil() as usize + 1 + 2 * super::super::grid::OVERSCAN_ROWS) * cols;
+        assert!(built <= most && built < 148, "{built} cards built");
+        // Past the end (a filter shortened the page): the last rows stay built.
+        let end = fit.virtual_at(148, TEMPLATE_CARD_H_PX, Some(300.0), 1e6, 800.0);
+        assert_eq!(end.last, 148);
+        assert!(end.first > 0 && end.first < 148);
+        assert_eq!(end.height(), rows as f32 * row_h - TEMPLATE_CARD_GAP_PX);
+        // Nothing to show: nothing built.
+        let none = fit.virtual_at(0, TEMPLATE_CARD_H_PX, Some(300.0), 0.0, 800.0);
+        assert_eq!((none.first, none.last, none.height()), (0, 0, 0.0));
+    }
+
+    #[test]
+    fn the_filtered_catalog_is_worked_out_once_and_holds_no_rows() {
+        let mut page = Templates { rows: catalog(), ..Default::default() };
+        let mut cfg = ShellConfig::default();
+        let cards = page.shown(&cfg.integrations.app_themes).cards.clone();
+        assert_eq!(cards.len(), 148);
+        let chips: Vec<&str> = page.shown(&cfg.integrations.app_themes).categories.iter().map(|(key, _, _)| key.as_ref()).collect();
+        assert_eq!(chips, ["editor", "terminal", ""], "sorted, Other last");
+        // Drawing again reuses it.
+        assert!(Rc::ptr_eq(&cards, &page.shown(&cfg.integrations.app_themes).cards));
+        // A user template of the same name hides its catalog card.
+        cfg.integrations.app_themes.user.insert("app0".into(), mandara_theme::templates::custom::Template::default());
+        let fewer = page.shown(&cfg.integrations.app_themes).cards.clone();
+        assert_eq!(fewer.len(), 147);
+        assert!(!fewer.contains(&0));
+        // A category, then a search, as the chips and the field set them.
+        page.category = Some("terminal".into());
+        page.shown = None;
+        let terminals = page.shown(&cfg.integrations.app_themes).cards.clone();
+        assert!(!terminals.is_empty() && terminals.iter().all(|&i| page.rows[i].category == "terminal"));
+        page.terms = vec!["app1".into()];
+        page.shown = None;
+        let found: Vec<usize> = page.shown(&cfg.integrations.app_themes).cards.to_vec();
+        assert!(!found.is_empty() && found.iter().all(|&i| page.rows[i].search.contains("app1")));
+        // The cache keeps row numbers, never the rows.
+        assert_eq!(Arc::strong_count(&page.rows), 1);
+    }
+
+    #[test]
+    fn leaving_the_page_keeps_nothing_of_the_catalog() {
+        let mut page = Templates { rows: catalog(), loaded: true, ..Default::default() };
+        let cfg = ShellConfig::default();
+        let _ = page.shown(&cfg.integrations.app_themes);
+        page.grid_top.set(Some(320.0));
+        let rows = Arc::downgrade(&page.rows);
+        let shown = Rc::downgrade(&page.shown.as_ref().unwrap().cards);
+        let entry = Arc::downgrade(&page.rows[0].entry);
+        // What Studio does when the page is left, hidden or its plugin turned off.
+        page = Templates::default();
+        assert!(rows.upgrade().is_none() && shown.upgrade().is_none() && entry.upgrade().is_none());
+        assert!(page.rows.is_empty() && page.shown.is_none() && page.grid_top.get().is_none() && !page.loaded);
     }
 }
