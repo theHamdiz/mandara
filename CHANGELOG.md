@@ -257,8 +257,10 @@ can switch off in Studio → Plugins without losing a setting.
   templates in Studio → Templates now ship inside Mandara, compressed, so
   the catalog opens instantly, works offline and never contacts another
   server. Each release carries the newest templates, with their sources
-  and licences noted. Your enabled templates, approvals and any catalogs
-  you added yourself carry over as they are. (#337)
+  and licences noted. Templates you already enabled keep working as
+  installed. Nothing is approved for you: the first time you update one
+  from the built-in catalog, it asks for a fresh review. Catalogs you
+  added yourself keep downloading as before. (#337)
 
 
 ### Fixed
