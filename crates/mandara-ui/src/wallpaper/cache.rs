@@ -7,6 +7,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
+/// How long a staging file may go unwritten before it counts as left
+/// behind (its encoder crashed or was killed): an encode writes its file
+/// within seconds.
+pub(super) const STAGING_STALE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Whether `path` is a staging file [`write`] encodes into before it
+/// publishes the finished file (`.<name>.<pid>.<n>.tmp`, next to it).
+pub(super) fn is_staging(path: &Path) -> bool {
+    path.file_name().map(|n| n.to_string_lossy()).is_some_and(|n| n.starts_with('.') && n.ends_with(".tmp"))
+}
+
 /// Starts every error [`write`] returns: the picture was made but could not
 /// be saved (a full disk, a read-only cache), which may pass.
 const WRITE_FAILED: &str = "cache write failed";

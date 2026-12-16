@@ -473,14 +473,26 @@ pub fn slant(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
 static FIT_PRUNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Keeps a cache directory under `limit` bytes, oldest files first.
-/// Returns whether any file was removed.
+/// Returns whether any finished file was removed. Staging files of encodes
+/// still running are neither counted nor removed (removing one failed its
+/// encode's publish, so the picture came late); those left behind by a
+/// crash ([`cache::STAGING_STALE`] untouched) are removed whatever the
+/// budget.
 fn prune(dir: &Path, limit: u64) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    let now = std::time::SystemTime::now();
     let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
         .flatten()
         .filter_map(|e| {
             let m = e.metadata().ok()?;
-            Some((m.modified().ok()?, m.len(), e.path()))
+            let (modified, path) = (m.modified().ok()?, e.path());
+            if cache::is_staging(&path) {
+                if now.duration_since(modified).is_ok_and(|age| age > cache::STAGING_STALE) {
+                    let _ = std::fs::remove_file(&path);
+                }
+                return None;
+            }
+            Some((modified, m.len(), path))
         })
         .collect();
     let mut total: u64 = files.iter().map(|f| f.1).sum();
@@ -2702,13 +2714,40 @@ fn rearm(armed: Option<Instant>, next: Option<Instant>) -> Option<Option<Instant
 }
 
 /// How a sharper picture (`detail`, drawn once decoded) fades in at `e`
-/// (0–1) over the picture that stands in for it: whether the stand-in is
-/// still painted, and the sharper one's opacity. The stand-in stays opaque
-/// under it: two pictures each partly see-through let what lies behind them
-/// show through both (a quarter of it halfway), so a picture dimmed as its
-/// sharper copy loaded. It is left out once the sharper one covers it.
-fn crossfade(detail_drawn: bool, e: f32) -> (bool, f32) {
-    (!(detail_drawn && e >= 1.0), e)
+/// (0–1) over the picture that stands in for it, in an item drawn at
+/// opacity `a` (its element's, which multiplies each picture's own): the
+/// stand-in's own opacity (`None`: left out) and the sharper one's.
+///
+/// The two should look like one picture, `e` of the sharper over `1 − e`
+/// of the stand-in, seen at `a`. GPUI has no group opacity (no offscreen
+/// layer per item): each picture blends on its own, so two pictures each at
+/// `a` cover more than `a` (and an opaque stand-in under a fading picture
+/// covers more), and the item's coverage stepped when the sharper picture
+/// decoded or the stand-in was dropped. With the sharper picture at
+/// `y = a·e` and the stand-in at `x = (a − y)/(1 − y)`, both pictures
+/// opaque, source-over gives exactly that group: the backdrop keeps
+/// `(1 − x)(1 − y) = 1 − a`, the sharper picture weighs `y = a·e` and the
+/// stand-in `(1 − y)·x = a·(1 − e)`. Returned relative to `a`: `e`, and
+/// `(1 − e)/(1 − a·e)`; at `a = 1` the stand-in stays opaque. It is left
+/// out once the sharper one alone is the picture (`e = 1`).
+fn crossfade(detail_drawn: bool, e: f32, a: f32) -> (Option<f32>, f32) {
+    if !detail_drawn {
+        return (Some(1.0), e);
+    }
+    let (e, a) = (e.clamp(0.0, 1.0), a.clamp(0.0, 1.0));
+    if e >= 1.0 {
+        return (None, 1.0);
+    }
+    (Some((1.0 - e) / (1.0 - a * e)), e)
+}
+
+/// Arc: the opacities of the two wallpapers the spring is between, `t` of
+/// the way from the base to the next, drawn as one picture seen at `a` (the
+/// layer's opacity, which multiplies each): the next weighs `t` of it and
+/// the base the rest ([`crossfade`]), once the next is drawn; until then the
+/// base alone is the picture.
+fn between(t: f32, a: f32, next_drawn: bool) -> [f32; 2] {
+    if next_drawn { [crossfade(true, t, a).0.unwrap_or(0.0), t] } else { [1.0, t] }
 }
 
 /// Whether `c` breaks a line or a paragraph where text is laid out: the
@@ -3182,7 +3221,7 @@ impl PickerView {
                     );
                 }
                 if thumb.is_some() || detail.is_some() {
-                    let (under, over) = crossfade(detail_drawn, e);
+                    let (under, over) = crossfade(detail_drawn, e, alpha);
                     let picture = div()
                         .absolute()
                         .left(px(x))
@@ -3190,7 +3229,7 @@ impl PickerView {
                         .w(px(w))
                         .h(px(h))
                         .opacity(alpha)
-                        .when_some(thumb.filter(|_| under), |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
+                        .when_some(thumb.zip(under), |el, ((p, _), under)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(under)))
                         .when_some(detail, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(over)));
                     out.push(fan::cut(picture, rays.cuts(span)).into_any_element());
                 }
@@ -3275,7 +3314,7 @@ impl PickerView {
         self.want_jobs(self.jobs_key(2, [cjw, cjh, pjw, pjh], d.near, d.reach, base * 2 + usize::from(next.is_some())), |this| arc_jobs(this.job_list(), this.selected, d.near, d.reach, sizes, base, next), cx);
         let thumbs = self.thumbs.read(cx);
         let rise = (1.0 - f.alpha) * ARC_RISE;
-        let layers = [(Some(base), 1.0), (next, t)];
+        let layers = [Some(base), next];
         let mut drawn = [false; 2];
         let mut preview_el = preview.map(|(px_, py_, pw, ph)| {
             div()
@@ -3290,17 +3329,23 @@ impl PickerView {
                 .shadow(vec![BoxShadow { color: gpui::black().opacity(0.32), offset: point(px(0.0), px(crate::kit::tokens::MD)), blur_radius: px(crate::kit::tokens::XXL * 1.5), spread_radius: px(0.0), inset: false }])
                 .opacity(f.alpha)
         });
-        for (i, (slot, alpha)) in layers.into_iter().enumerate() {
+        // Each layer's backdrop (blurred) and the preview's picture: its own
+        // picture over the thumbnail (framed alike), which shows until GPUI
+        // has decoded the picture; what the preview has drawn is what
+        // shows, not which files exist. Under a drawn picture the thumbnail
+        // would only add to its opacity: it is left out then.
+        let mut blurs: [Option<(gpui::ImageSource, bool)>; 2] = [None, None];
+        let mut pictures: [smallvec::SmallVec<[gpui::ImageSource; 2]>; 2] = Default::default();
+        for (i, slot) in layers.into_iter().enumerate() {
             let Some(slot) = slot else { continue };
             let path = &self.all[self.shown[slot]];
             if let Some(blur) = thumbs.get_at(path, BACKDROP_W, BACKDROP_H | BLUR_JOB) {
                 self.retained.mark(blur);
-                out.push(img(blur.clone()).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(alpha * f.alpha).into_any_element());
+                blurs[i] = Some(crate::image_cache::picture(blur, cx));
             }
-            // The preview's own picture over the thumbnail (framed alike),
-            // which shows until GPUI has decoded the picture; what the
-            // preview has drawn is what shows, not which files exist.
-            let Some(mut el) = preview_el.take() else { continue };
+            if preview_el.is_none() {
+                continue;
+            }
             let detail = thumbs.get_at(path, pjw, preview_job);
             let thumb = thumbs.get(path);
             for p in detail.into_iter().chain(thumb) {
@@ -3310,11 +3355,21 @@ impl PickerView {
             let thumb = thumb.map(|p| crate::image_cache::picture(p, cx));
             let detail_drawn = detail.as_ref().is_some_and(|d| d.1);
             drawn[i] = detail_drawn || thumb.as_ref().is_some_and(|t| t.1);
+            pictures[i].extend(thumb.filter(|_| !detail_drawn).into_iter().chain(detail).map(|(src, _)| src));
+        }
+        let blur_weights = between(t, f.alpha, blurs[1].as_ref().is_some_and(|b| b.1));
+        let preview_weights = between(t, f.alpha, drawn[1] && next.is_some());
+        for (i, blur) in blurs.into_iter().enumerate() {
+            if let Some((src, _)) = blur {
+                out.push(img(src).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(blur_weights[i] * f.alpha).into_any_element());
+            }
+        }
+        if let Some(mut el) = preview_el.take() {
             let rounded = px(crate::style::radius(ARC_PREVIEW_RADIUS));
-            // Under a drawn picture the thumbnail would only add to its
-            // opacity: it is left out then.
-            for (src, _) in thumb.filter(|_| !detail_drawn).into_iter().chain(detail) {
-                el = el.child(img(src).absolute().inset_0().size_full().rounded(rounded).object_fit(ObjectFit::Cover).opacity(alpha));
+            for (i, layer) in pictures.into_iter().enumerate() {
+                for src in layer {
+                    el = el.child(img(src).absolute().inset_0().size_full().rounded(rounded).object_fit(ObjectFit::Cover).opacity(preview_weights[i]));
+                }
             }
             preview_el = Some(el);
         }
@@ -3613,7 +3668,7 @@ impl Render for PickerView {
                 let big_drawn = big_img.as_ref().is_some_and(|b| b.1);
                 let ready = big_drawn || slice_img.as_ref().is_some_and(|s| s.1);
                 let placeholder = palette.surface_container_high.with_alpha(0.7);
-                let (under, over) = crossfade(big_drawn, e);
+                let (under, over) = crossfade(big_drawn, e, shown_alpha);
                 cards.push(
                     div()
                         .absolute()
@@ -3622,7 +3677,7 @@ impl Render for PickerView {
                         .w(px(width))
                         .h(px(h))
                         .opacity(shown_alpha)
-                        .when_some(slice_img.filter(|_| under), |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Fill)))
+                        .when_some(slice_img.zip(under), |el, ((p, _), under)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Fill).opacity(under)))
                         .when_some(big_img, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Fill).opacity(over)))
                         // Frame: dim when unfocused, light rim brightening with focus.
                         .child(
@@ -4021,23 +4076,50 @@ mod tests {
         assert_eq!(rearm(None, None), None);
     }
 
-    /// A sharper picture fades in over an opaque stand-in: the two together
-    /// cover the whole picture at every step (two pictures each partly
-    /// see-through let the backdrop show through both), and the stand-in is
-    /// left out only once it is covered.
+    /// A sharper picture fades in over its stand-in in an item drawn at
+    /// opacity `a` (which multiplies each picture's own): the two look like
+    /// one picture seen at `a` at every step, whatever `a`. The item covers
+    /// exactly `a` of what lies behind it (it stepped when the sharper
+    /// picture decoded or the stand-in was dropped), the sharper picture
+    /// weighs `a·e` and the stand-in `a·(1 − e)`, and the stand-in is left
+    /// out only once the sharper picture alone is the picture.
     #[test]
-    fn crossfades_keep_the_picture_covered() {
-        for detail_drawn in [false, true] {
-            for step in 0..=20 {
-                let e = step as f32 / 20.0;
-                let (under, over) = crossfade(detail_drawn, e);
-                let over = if detail_drawn { over } else { 0.0 };
-                // Source-over: what the two leave of the backdrop.
-                let through = (1.0 - over) * if under { 0.0 } else { 1.0 };
-                assert!(through.abs() < 1e-6, "the backdrop shows through ({through}) at e {e}, detail drawn {detail_drawn}");
+    fn crossfades_look_like_one_picture_at_the_items_opacity() {
+        for a in [1.0, 0.87, 0.5, 0.25, 0.0] {
+            for detail_drawn in [false, true] {
+                for step in 0..=20 {
+                    let e = step as f32 / 20.0;
+                    let (under, over) = crossfade(detail_drawn, e, a);
+                    // What each picture is drawn at: its own opacity times
+                    // the item's. One not yet decoded draws nothing.
+                    let x = under.map_or(0.0, |u| a * u);
+                    let y = if detail_drawn { a * over } else { 0.0 };
+                    assert!((0.0..=1.0 + 1e-6).contains(&x) && (0.0..=1.0 + 1e-6).contains(&y), "opacities in range: {x} {y}");
+                    // Source-over, the stand-in first: what is left of the
+                    // backdrop, and what each picture contributes.
+                    let through = (1.0 - x) * (1.0 - y);
+                    let (sharp, stand) = (y, (1.0 - y) * x);
+                    let want_sharp = if detail_drawn { a * e } else { 0.0 };
+                    let near = |v: f32, w: f32| (v - w).abs() < 1e-5;
+                    assert!(near(through, 1.0 - a), "covers {} instead of {a} at e {e}, detail drawn {detail_drawn}", 1.0 - through);
+                    assert!(near(sharp, want_sharp) && near(stand, a - want_sharp), "weights {sharp}/{stand} at a {a}, e {e}, detail drawn {detail_drawn}");
+                }
             }
         }
-        assert!(!crossfade(true, 1.0).0 && crossfade(false, 1.0).0 && crossfade(true, 0.99).0);
+        // Left out only once the sharper picture alone is the picture.
+        assert!(crossfade(true, 1.0, 0.5).0.is_none() && crossfade(false, 1.0, 0.5).0.is_some() && crossfade(true, 0.99, 0.5).0.is_some());
+        // An opaque item keeps an opaque stand-in under the fading picture.
+        assert_eq!(crossfade(true, 0.5, 1.0), (Some(1.0), 0.5));
+        // Arc's backdrop and preview between two wallpapers, as the picker
+        // opens or closes while the spring moves: one picture at `a`.
+        for a in [1.0, 0.6, 0.3] {
+            for t in [0.0, 0.25, 0.5, 0.9] {
+                let [base, next] = between(t, a, true);
+                let (x, y) = (a * base, a * next);
+                assert!(((1.0 - x) * (1.0 - y) - (1.0 - a)).abs() < 1e-5 && (y - a * t).abs() < 1e-5, "a {a}, t {t}");
+                assert_eq!(between(t, a, false)[0], 1.0, "the base alone until the next is drawn");
+            }
+        }
     }
 
     /// A wallpaper named across lines is named on one line (an Arc caption
@@ -4640,6 +4722,40 @@ mod tests {
         assert!(prune(&dir, 2500));
         assert!(!dir.join("0").exists() && !dir.join("1").exists() && dir.join("2").exists() && dir.join("3").exists());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The budget pruner leaves the staging files of encodes still running
+    /// alone (removing one failed that encode's publish) and does not count
+    /// them, even when they are the oldest; staging files left behind by a
+    /// crash go, whatever the budget.
+    #[test]
+    fn pruning_spares_running_encodes_and_clears_left_behind_ones() {
+        let dir = std::env::temp_dir().join(format!("mandara-prune-staging-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = std::time::SystemTime::now();
+        let file = |name: &str, len: usize, age: Duration| {
+            let f = dir.join(name);
+            std::fs::write(&f, vec![0u8; len]).unwrap();
+            std::fs::File::options().write(true).open(&f).unwrap().set_modified(now - age).unwrap();
+            f
+        };
+        // Finished pictures, a minute old and newer.
+        let finished: Vec<_> = (0..4u64).map(|i| file(&format!("{i:016x}.jpg"), 1000, Duration::from_secs(60 - i * 10))).collect();
+        // An encode running for two minutes (the oldest file here, and big),
+        // and one a crash left an hour ago.
+        let running = file(&format!(".{:016x}.jpg.{}.7.tmp", 9, std::process::id()), 5000, Duration::from_secs(120));
+        let left = file(".00000000000000aa.jpg.1.3.tmp", 5000, Duration::from_secs(3600));
+        assert!(cache::is_staging(&running) && cache::is_staging(&left) && !cache::is_staging(&finished[0]));
+        // Within budget without the staging files: nothing finished goes,
+        // the left-behind staging file does.
+        assert!(!prune(&dir, 4000), "staging files are not counted");
+        assert!(running.exists() && !left.exists() && finished.iter().all(|f| f.exists()));
+        // Over budget: the oldest finished pictures go, the running encode stays.
+        assert!(prune(&dir, 2500));
+        assert!(running.exists(), "a running encode keeps its staging file");
+        assert!(!finished[0].exists() && !finished[1].exists() && finished[2].exists() && finished[3].exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
