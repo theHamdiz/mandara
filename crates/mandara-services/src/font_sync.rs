@@ -1159,9 +1159,28 @@ pub fn apply(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &
 
 /// Same as [`apply`], surfacing whether the host Fontconfig drop-in itself failed.
 pub fn apply_checked(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &dyn FontGsettings) -> Result<Report, SyncError> {
+    apply_checked_until(families, targets, env, gsettings, &|| false)
+}
+
+/// Same as [`apply_checked`], but asks `stop` before it starts, once it
+/// holds the record lock and before each target group (fontconfig, GTK,
+/// Qt, KDE). Once `stop` says yes, no further group is written: the
+/// groups already written stay, each write already in the record, the
+/// same state a group that failed leaves, so a later apply or restore
+/// picks up from there. A group is never stopped halfway (GTK 3 and 4
+/// and gsettings always change together).
+pub fn apply_checked_until(families: &Families, targets: Targets, env: &ApplyEnv, gsettings: &dyn FontGsettings, stop: &dyn Fn() -> bool) -> Result<Report, SyncError> {
+    if stop() {
+        return Ok(Report::default());
+    }
     let normalized = families.normalized();
     let families = &normalized;
     let _lock = RecordLock::exclusive(&env.record).map_err(SyncError::other)?;
+    // Waiting for the lock (another apply, Studio's follow-up) may have
+    // taken long enough for the caller to give up.
+    if stop() {
+        return Ok(Report::default());
+    }
     if !targets.any() {
         return restore_groups_locked(env, gsettings, None);
     }
@@ -1201,10 +1220,10 @@ pub fn apply_checked(families: &Families, targets: Targets, env: &ApplyEnv, gset
 
     let mut errors: Vec<String> = Vec::new();
     let mut host_fontconfig_failed = false;
-    if targets.wants_fontconfig() {
+    if targets.wants_fontconfig() && !stop() {
         apply_fontconfig(env, &mut record, &mut report, families, &mut errors, &mut host_fontconfig_failed);
     }
-    if targets.gtk {
+    if targets.gtk && !stop() {
         for (file, value) in [("gtk-3.0/settings.ini", families.gtk_ui()), ("gtk-4.0/settings.ini", families.gtk_ui())] {
             if let Err(err) = apply_ini(
                 env,
@@ -1225,7 +1244,7 @@ pub fn apply_checked(families: &Families, targets: Targets, env: &ApplyEnv, gset
             }
         }
     }
-    if targets.qt {
+    if targets.qt && !stop() {
         let general = families.qt_font(&families.ui);
         let fixed = families.qt_font(&families.mono);
         for (file, key, value) in [
@@ -1244,7 +1263,7 @@ pub fn apply_checked(families: &Families, targets: Targets, env: &ApplyEnv, gset
             }
         }
     }
-    if targets.kde {
+    if targets.kde && !stop() {
         let ui = families.kde_font(&families.ui);
         let mono = families.kde_font(&families.mono);
         for (key, value) in [("font", ui.as_str()), ("menuFont", ui.as_str()), ("toolBarFont", ui.as_str()), ("smallestReadableFont", ui.as_str()), ("fixed", mono.as_str())] {
@@ -1531,8 +1550,18 @@ pub fn reconcile(cfg: &mandara_config::ShellConfig, env: &ApplyEnv, gsettings: &
 
 /// Same as [`reconcile`], surfacing whether the host Fontconfig drop-in itself failed.
 pub fn reconcile_checked(cfg: &mandara_config::ShellConfig, env: &ApplyEnv, gsettings: &dyn FontGsettings) -> Result<Report, SyncError> {
+    reconcile_checked_until(cfg, env, gsettings, &|| false)
+}
+
+/// Same as [`reconcile_checked`], asking `stop` the way
+/// [`apply_checked_until`] does. A restore (sync switched off) is asked
+/// only before it starts: once begun it puts every value back.
+pub fn reconcile_checked_until(cfg: &mandara_config::ShellConfig, env: &ApplyEnv, gsettings: &dyn FontGsettings, stop: &dyn Fn() -> bool) -> Result<Report, SyncError> {
     let sync = &cfg.typography.sync;
     if !sync.enabled {
+        if stop() {
+            return Ok(Report::default());
+        }
         return restore_checked(env, gsettings);
     }
     let targets = Targets {
@@ -1542,7 +1571,7 @@ pub fn reconcile_checked(cfg: &mandara_config::ShellConfig, env: &ApplyEnv, gset
         kde: sync.kde,
         browsers: sync.browsers,
     };
-    apply_checked(&Families::from_typography(&cfg.typography), targets, env, gsettings)
+    apply_checked_until(&Families::from_typography(&cfg.typography), targets, env, gsettings, stop)
 }
 
 /// Whether Mandara currently owns a system-font record.
@@ -2502,6 +2531,60 @@ mod tests {
         assert!(!cfg.join(FONTCONFIG_REL).exists());
         assert_eq!(std::fs::read_to_string(cfg.join("qt6ct/qt6ct.conf")).unwrap(), "[Fonts]\ngeneral=Old,10,-1,5,50,0,0,0,0,0\n", "the quoted value is recognised as Mandara's and undone");
         assert!(!active(&env));
+    }
+
+    /// A stop between groups leaves whole groups only, each in the record,
+    /// so a later apply finishes the job and a restore undoes all of it.
+    #[test]
+    fn a_stopped_apply_writes_no_further_group_and_stays_restorable() {
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let cfg = &env.config;
+        std::fs::create_dir_all(cfg.join("gtk-3.0")).unwrap();
+        std::fs::write(cfg.join("gtk-3.0/settings.ini"), "[Settings]\ngtk-font-name=Old 10\n").unwrap();
+        let gs = FakeGs::default();
+        gs.0.borrow_mut().insert("font-name".into(), "Old 10".into());
+        let targets = Targets { fontconfig: true, gtk: true, qt: false, kde: false, browsers: false };
+
+        // Stopped before it starts: nothing is touched, not even the record.
+        apply_checked_until(&families(), targets, &env, &gs, &|| true).unwrap();
+        assert!(!cfg.join(FONTCONFIG_REL).exists());
+        assert!(!active(&env));
+
+        // Stopped once fontconfig is written: GTK is never started.
+        let fc = cfg.join(FONTCONFIG_REL);
+        apply_checked_until(&families(), targets, &env, &gs, &|| fc.exists()).unwrap();
+        assert!(fc.exists());
+        assert_eq!(std::fs::read_to_string(cfg.join("gtk-3.0/settings.ini")).unwrap(), "[Settings]\ngtk-font-name=Old 10\n");
+        assert!(!cfg.join("gtk-4.0/settings.ini").exists(), "no half-written GTK group");
+        assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Old 10"));
+        assert!(active(&env), "what was written is owned");
+
+        apply(&families(), targets, &env, &gs).unwrap();
+        assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Inter 11"));
+        restore(&env, &gs).unwrap();
+        assert!(!fc.exists());
+        assert_eq!(std::fs::read_to_string(cfg.join("gtk-3.0/settings.ini")).unwrap(), "[Settings]\ngtk-font-name=Old 10\n");
+        assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Old 10"));
+        assert!(!active(&env));
+    }
+
+    #[test]
+    fn a_stopped_reconcile_neither_applies_nor_restores() {
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let gs = FakeGs::default();
+        let mut cfg = mandara_config::ShellConfig::default();
+        cfg.typography.sync.enabled = true;
+        reconcile_checked_until(&cfg, &env, &gs, &|| true).unwrap();
+        assert!(!env.config.join(FONTCONFIG_REL).exists());
+        reconcile_checked_until(&cfg, &env, &gs, &|| false).unwrap();
+        assert!(env.config.join(FONTCONFIG_REL).exists());
+        cfg.typography.sync.enabled = false;
+        reconcile_checked_until(&cfg, &env, &gs, &|| true).unwrap();
+        assert!(env.config.join(FONTCONFIG_REL).exists(), "a stopped restore leaves what sync wrote");
+        reconcile_checked_until(&cfg, &env, &gs, &|| false).unwrap();
+        assert!(!env.config.join(FONTCONFIG_REL).exists());
     }
 
     #[test]
