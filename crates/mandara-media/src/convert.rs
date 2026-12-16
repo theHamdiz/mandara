@@ -70,6 +70,23 @@ pub fn converted(source: &Path) -> Option<PathBuf> {
     converted_path(source).filter(|p| p.is_file())
 }
 
+/// Marks the converted copy of `source` (if it has one) as played now:
+/// the cache prunes the least recently played first.
+pub fn touch(source: &Path) {
+    if let Some(root) = cache_root() {
+        touch_in(source, &root);
+    }
+}
+
+/// [`touch`] with the copies under `root` (a clip without a copy, and
+/// the source file itself, are left alone).
+pub fn touch_in(source: &Path, root: &Path) {
+    let Some(copy) = converted_in(source, root).filter(|p| p.is_file()) else { return };
+    if let Ok(f) = std::fs::File::options().append(true).open(&copy) {
+        let _ = f.set_modified(std::time::SystemTime::now());
+    }
+}
+
 /// The error for a video that needs converting before it can play.
 pub(crate) fn needs_conversion(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, format!("{what}; only AV1 video plays directly"))

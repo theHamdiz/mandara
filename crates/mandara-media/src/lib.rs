@@ -86,16 +86,28 @@ impl Demuxer {
     /// (Mandara's cache folder; `None`: there are none).
     pub fn open_in(path: &Path, cache: Option<&Path>) -> io::Result<Demuxer> {
         let copy = || cache.and_then(|root| convert::converted_in(path, root)).filter(|p| p.is_file());
+        // A copy that doesn't open (cut short by a crash or a full disk) is
+        // removed, so the clip is converted again rather than refused.
+        let open_copy = |copy: PathBuf, otherwise: io::Error| match Self::open_native(&copy) {
+            Ok(d) => Ok(d),
+            // Not the copy's fault (permissions, too many open files).
+            Err(e) if !matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof | io::ErrorKind::Unsupported) => Err(e),
+            Err(e) => {
+                tracing::warn!("{}: converted copy of {} is unreadable ({e}); it will be converted again", copy.display(), path.display());
+                let _ = std::fs::remove_file(&copy);
+                Err(otherwise)
+            }
+        };
         if convert::is_convertible(path) {
             return match copy() {
-                Some(copy) => Self::open_native(&copy),
+                Some(copy) => open_copy(copy, convert::needs_conversion("an MP4 or QuickTime video")),
                 None if path.is_file() => Err(convert::needs_conversion("an MP4 or QuickTime video")),
                 None => Err(io::Error::new(io::ErrorKind::NotFound, "no such file")),
             };
         }
         match Self::open_native(path) {
             Err(e) if e.kind() == io::ErrorKind::Unsupported => match copy() {
-                Some(copy) => Self::open_native(&copy),
+                Some(copy) => open_copy(copy, e),
                 None => Err(e),
             },
             other => other,

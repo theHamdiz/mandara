@@ -234,6 +234,19 @@ pub fn partial(out: &Path) -> PathBuf {
     out.with_file_name(name)
 }
 
+/// Moves the finished `part` to `out` durably: its data reaches the disk
+/// before the name does, so a power cut never leaves a short clip that
+/// looks done.
+fn publish(part: &Path, out: &Path) -> std::io::Result<()> {
+    std::fs::File::open(part)?.sync_all()?;
+    std::fs::rename(part, out)?;
+    // The rename itself (best effort: not every filesystem syncs folders).
+    if let Some(dir) = out.parent() {
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    }
+    Ok(())
+}
+
 /// Converts `source` into `out` (blocking; a whole clip can take minutes):
 /// `progress` gets the share done (`None` when the length is unknown) as
 /// it moves; `cancel` stops it. `out` appears only when it is complete.
@@ -267,7 +280,7 @@ pub fn convert(source: &Path, out: &Path, cancel: &AtomicBool, progress: &mut dy
         Ok(())
     });
     let finished = match ran {
-        Ok(_) if std::fs::metadata(&part).is_ok_and(|m| m.len() > 0) => std::fs::rename(&part, out).map_err(|e| ConvertError::Failed(format!("{}: {e}", out.display()))),
+        Ok(_) if std::fs::metadata(&part).is_ok_and(|m| m.len() > 0) => publish(&part, out).map_err(|e| ConvertError::Failed(format!("{}: {e}", out.display()))),
         Ok(_) => Err(ConvertError::Failed(t("ffmpeg wrote nothing").to_string())),
         Err(_) if cancel.load(std::sync::atomic::Ordering::Acquire) => Err(ConvertError::Cancelled),
         Err(e) => Err(ConvertError::Failed(shorten(&format!("{e:#}")))),
@@ -336,6 +349,18 @@ mod tests {
         let p = input(Path::new("concat:a.mp4|b.mp4"));
         assert!(p.is_absolute() && p.ends_with("concat:a.mp4|b.mp4"), "{p:?}");
         assert_eq!(input(Path::new("/w/a.mp4")), Path::new("/w/a.mp4"));
+    }
+
+    #[test]
+    fn finished_files_are_published_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("a.webm");
+        let part = partial(&out);
+        std::fs::write(&part, b"clip").unwrap();
+        publish(&part, &out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"clip");
+        assert!(!part.exists());
+        assert!(publish(&part, &out).is_err(), "nothing to publish");
     }
 
     #[test]

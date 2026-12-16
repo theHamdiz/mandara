@@ -710,8 +710,9 @@ WebM in the background with your system's `ffmpeg`:
 - The copy keeps the picture only (no sound), at most 2560 × 1440 and
   60 fps, and goes to `~/.cache/mandara/videos/`. It is named after the
   source's path, size and modification time, so an edited clip is converted
-  again. The folder keeps at most 2 GiB; the oldest copies not in use go
-  first.
+  again. The folder keeps at most 2 GiB: the copies played longest ago go
+  first, never one a display, a variant or the slideshow playlist uses. A
+  copy left damaged (a crash or a full disk) is removed and made again.
 - One conversion runs at a time, at low priority. Choosing another
   wallpaper cancels it and removes the partial file.
 - `ffmpeg` needs an AV1 encoder: SVT-AV1 (`libsvtav1`, preferred), libaom

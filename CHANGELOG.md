@@ -148,7 +148,7 @@ GitHub's runners pull images, and checks on pull requests finish sooner.
   background with your system's ffmpeg, then plays it. Your current
   wallpaper stays until it's ready; the picker shows the progress and a
   notification says when it's done. `mandara install` now offers ffmpeg as
-  an optional package. (#VIDEOISSUE)
+  an optional package. (#371)
 
 ### Fixed
 
@@ -157,7 +157,7 @@ GitHub's runners pull images, and checks on pull requests finish sooner.
   desktop after a restart, with no message. Now the picker, Studio and
   `mandara msg wallpaper set` explain what's wrong and how to fix it (for
   example, installing ffmpeg), and a wallpaper the desktop can't show is
-  reported once with a notification. (#VIDEOISSUE)
+  reported once with a notification. (#371)
 
 ## 0.53.1 — 2026-12-16
 

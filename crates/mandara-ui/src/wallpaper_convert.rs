@@ -39,6 +39,9 @@ const PERCENT: f32 = 100.0;
 const CHANNEL: usize = 2;
 /// Sources whose failure was already reported, remembered this session.
 const MAX_TOLD: usize = 64;
+/// Wallpapers waiting to be converted after the running job (one per
+/// display at most, in practice).
+const MAX_WAITING: usize = 16;
 /// Notification icon.
 const ICON: &str = "image";
 /// Held by the conversion running.
@@ -108,6 +111,9 @@ struct Job {
 pub struct Conversions {
     job: Option<Job>,
     generation: u64,
+    /// Wallpapers the desktop couldn't show, converted after the running
+    /// job (they never cancel a conversion you chose).
+    waiting: Waiting,
     told: HashSet<PathBuf>,
     /// The last wallpaper refused or failed, and why (the picker shows it,
     /// even without a notification daemon).
@@ -132,6 +138,86 @@ impl Conversions {
 enum Msg {
     Progress(Option<f32>),
     Done(Result<(), ConvertError>),
+}
+
+/// What a new conversion request does to the running job.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// Nothing runs: start it.
+    Start,
+    /// The same clip is already converting: join it.
+    Join,
+    /// The desktop asked (not you) while another clip converts: wait.
+    Wait,
+    /// You chose it: it replaces the running job, whose clip waits again
+    /// when the desktop had asked for it (`Some`).
+    Replace(Option<PathBuf>),
+}
+
+/// How a request for `source` (`chosen`: by you, else by the desktop)
+/// meets the running job (its clip, and whether it was chosen).
+pub fn plan(running: Option<(&Path, bool)>, source: &Path, chosen: bool) -> Plan {
+    match running {
+        None => Plan::Start,
+        Some((clip, _)) if clip == source => Plan::Join,
+        Some(_) if !chosen => Plan::Wait,
+        Some((clip, was_chosen)) => Plan::Replace((!was_chosen).then(|| clip.to_path_buf())),
+    }
+}
+
+/// Wallpapers the desktop couldn't show, in the order it asked.
+#[derive(Default, Debug)]
+pub struct Waiting(Vec<PathBuf>);
+
+impl Waiting {
+    /// Queues `path` once (the oldest go past [`MAX_WAITING`]).
+    pub fn push(&mut self, path: PathBuf) {
+        if self.0.contains(&path) {
+            return;
+        }
+        if self.0.len() >= MAX_WAITING {
+            self.0.remove(0);
+        }
+        self.0.push(path);
+    }
+
+    /// The next one still in use (others are dropped: you chose another
+    /// wallpaper since).
+    pub fn next(&mut self, in_use: &[PathBuf]) -> Option<PathBuf> {
+        while !self.0.is_empty() {
+            let path = self.0.remove(0);
+            if in_use.contains(&path) {
+                return Some(path);
+            }
+        }
+        None
+    }
+}
+
+/// Every wallpaper the configuration can show now: the main one, its
+/// light / dark variants, each display's own, and the slideshow's
+/// playlist (its clips come round again).
+fn in_use(cx: &App) -> Vec<PathBuf> {
+    let w = &crate::state::config(cx).read(cx).get().wallpaper;
+    w.path
+        .iter()
+        .chain(w.variants.light.iter())
+        .chain(w.variants.dark.iter())
+        .chain(w.variants.monitors.values())
+        .chain(w.slideshow.playlist.iter())
+        .map(|p| mandara_config::paths::expand_tilde(&p.to_string_lossy()))
+        .collect()
+}
+
+/// Starts the next waiting conversion when nothing runs.
+fn next_waiting(cx: &mut App) {
+    if cx.try_global::<Conversions>().is_none_or(|c| c.job.is_some()) {
+        return;
+    }
+    let used = in_use(cx);
+    if let Some(path) = cx.global_mut::<Conversions>().waiting.next(&used) {
+        start(path, false, cx);
+    }
 }
 
 /// Why the last wallpaper chosen could not be used (cleared by the next).
@@ -235,31 +321,47 @@ pub fn applied(path: &Path, cx: &mut App) {
     state.problem = None;
     if let Some(job) = state.job.take_if(|j| j.source != path) {
         job.cancel.store(true, Ordering::Release);
+        // The desktop's own request may still be needed (another display).
+        if !job.apply {
+            state.waiting.push(job.source);
+        }
     }
+    next_waiting(cx);
 }
 
-/// Starts converting `source` (replacing any other conversion).
+/// Starts converting `source` (`apply`: you chose it, so it becomes the
+/// wallpaper when ready). Your choice replaces any other conversion; the
+/// desktop's own request waits for the running one ([`plan`]).
 fn start(source: PathBuf, apply: bool, cx: &mut App) {
     let current = crate::state::config(cx).read(cx).get().wallpaper.path.clone();
     let state = cx.default_global::<Conversions>();
-    if let Some(job) = state.job.as_mut().filter(|j| j.source == source) {
-        // Chosen again: it becomes the wallpaper when ready.
-        if apply {
-            job.apply = true;
-            job.was = current;
+    match plan(state.job.as_ref().map(|j| (j.source.as_path(), j.apply)), &source, apply) {
+        Plan::Join => {
+            // Chosen again: it becomes the wallpaper when ready.
+            if let Some(job) = state.job.as_mut().filter(|_| apply) {
+                job.apply = true;
+                job.was = current;
+            }
+            return;
         }
-        return;
-    }
-    if let Some(old) = state.job.take() {
-        old.cancel.store(true, Ordering::Release);
+        Plan::Wait => {
+            state.waiting.push(source);
+            return;
+        }
+        Plan::Replace(requeue) => {
+            if let Some(old) = state.job.take() {
+                old.cancel.store(true, Ordering::Release);
+            }
+            if let Some(path) = requeue {
+                state.waiting.push(path);
+            }
+        }
+        Plan::Start => {}
     }
     state.generation += 1;
     let generation = state.generation;
     let cancel = Arc::new(AtomicBool::new(false));
-    let w = &crate::state::config(cx).read(cx).get().wallpaper;
     let was = current;
-    // Converted copies the desktop shows now are never pruned.
-    let keep: Vec<PathBuf> = w.path.iter().chain(w.variants.light.iter()).chain(w.variants.dark.iter()).chain(w.variants.monitors.values()).map(|p| mandara_config::paths::expand_tilde(&p.to_string_lossy())).collect();
     cx.global_mut::<Conversions>().job = Some(Job { source: source.clone(), apply, was, generation, cancel: cancel.clone(), progress: None });
     let (tx, rx) = async_channel::bounded::<Msg>(CHANNEL);
     let worker = source.clone();
@@ -271,16 +373,12 @@ fn start(source: PathBuf, apply: bool, cx: &mut App) {
             Some(out) => {
                 // What was last sent (`None`: nothing yet).
                 let mut last: Option<Option<f32>> = None;
-                let r = video_convert::convert(&worker, &out, &cancel, &mut |p| {
+                video_convert::convert(&worker, &out, &cancel, &mut |p| {
                     if worth_sending(last, p) {
                         last = Some(p);
                         let _ = tx.try_send(Msg::Progress(p));
                     }
-                });
-                if r.is_ok() {
-                    prune(&out, &keep);
-                }
-                r
+                })
             }
             None => Err(ConvertError::Failed(tf("{path} can't be read", &[("path", &worker.display())]))),
         };
@@ -306,6 +404,7 @@ fn start(source: PathBuf, apply: bool, cx: &mut App) {
             let state = cx.global_mut::<Conversions>();
             if state.job.take_if(|j| j.generation == generation).is_some() {
                 tracing::error!("wallpaper conversion of {} stopped without a result", source.display());
+                next_waiting(cx);
             }
         });
     })
@@ -350,6 +449,7 @@ fn on_msg(source: PathBuf, generation: u64, msg: Msg, cx: &mut App) {
                     refused(&source, e.to_string(), cx);
                 }
             }
+            next_waiting(cx);
         }
     }
 }
@@ -364,14 +464,18 @@ fn finished(source: &Path, apply: bool, cx: &mut App) {
     }
     // Colours taken from the clip (it couldn't be read before).
     crate::state::sync_theme_from_config(cx);
+    // The cache, with what is in use now (and the new copy) kept.
+    let keep: Vec<PathBuf> = in_use(cx).into_iter().chain([source.to_path_buf()]).collect();
+    cx.background_executor().spawn(async move { prune(&keep) }).detach();
 }
 
-/// Keeps the converted clips under [`CACHE_BYTES`], oldest first, never
-/// removing `made` or the copies of `keep` (the wallpapers in use).
-fn prune(made: &Path, keep: &[PathBuf]) {
-    let Some(dir) = made.parent() else { return };
-    let kept: Vec<PathBuf> = keep.iter().filter_map(|p| mandara_media::convert::converted_path(p)).chain([made.to_path_buf()]).collect();
-    prune_dir(dir, CACHE_BYTES, &kept);
+/// Keeps the converted clips under [`CACHE_BYTES`], least recently played
+/// first ([`mandara_media::convert::touch`]), never removing the copies of
+/// `keep`. Blocking.
+fn prune(keep: &[PathBuf]) {
+    let Some(dir) = mandara_media::convert::cache_root().map(|r| r.join(mandara_media::convert::CONVERTED_DIR)) else { return };
+    let kept: Vec<PathBuf> = keep.iter().filter_map(|p| mandara_media::convert::converted_path(p)).collect();
+    prune_dir(&dir, CACHE_BYTES, &kept);
 }
 
 /// Removes the oldest files of `dir` (except `kept` and partial files)
@@ -404,6 +508,38 @@ pub fn prune_dir(dir: &Path, limit: u64, kept: &[PathBuf]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_desktop_never_cancels_a_conversion_you_chose() {
+        let (a, b) = (Path::new("/w/a.mp4"), Path::new("/w/b.mp4"));
+        assert_eq!(plan(None, a, false), Plan::Start);
+        assert_eq!(plan(None, a, true), Plan::Start);
+        assert_eq!(plan(Some((a, true)), a, false), Plan::Join);
+        // A display failing to show `a` waits for your `b`, whoever ran first.
+        assert_eq!(plan(Some((b, true)), a, false), Plan::Wait);
+        assert_eq!(plan(Some((b, false)), a, false), Plan::Wait, "two displays don't cancel each other");
+        // Your choice replaces the running job; the desktop's goes back in line.
+        assert_eq!(plan(Some((b, false)), a, true), Plan::Replace(Some(b.to_path_buf())));
+        assert_eq!(plan(Some((b, true)), a, true), Plan::Replace(None));
+    }
+
+    #[test]
+    fn waiting_conversions_resume_only_while_in_use() {
+        let mut w = Waiting::default();
+        let (a, b, c) = (PathBuf::from("/w/a.mp4"), PathBuf::from("/w/b.mp4"), PathBuf::from("/w/c.mp4"));
+        w.push(a.clone());
+        w.push(b.clone());
+        w.push(a.clone());
+        w.push(c.clone());
+        // `a` was replaced since: skipped; `b` is still shown somewhere.
+        assert_eq!(w.next(&[b.clone(), c.clone()]), Some(b));
+        assert_eq!(w.next(&[]), None, "nothing left in use");
+        for i in 0..MAX_WAITING + 4 {
+            w.push(PathBuf::from(format!("/w/{i}.mp4")));
+        }
+        assert_eq!(w.0.len(), MAX_WAITING, "bounded");
+        assert_eq!(w.0[0], PathBuf::from("/w/4.mp4"), "the oldest go first");
+    }
 
     #[test]
     fn progress_updates_are_coalesced() {
