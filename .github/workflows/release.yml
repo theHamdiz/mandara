@@ -100,20 +100,19 @@ jobs:
         with:
           key: xtask
 
-      # Every release ships the newest app templates: a fresh snapshot of
-      # their upstream repositories, committed with the release (the bump
-      # below stages crates/, so it rides in the release commit). If GitHub
-      # can't be reached the committed snapshot stays: a warning, never a
-      # failed release. No token: it only reads public repositories.
-      - name: Refresh the built-in app templates
-        run: cargo xtask templates sync --keep-on-failure
-
+      # Every release ships the newest app templates: once the hashes say a
+      # release is happening, --refresh-templates snapshots their upstream
+      # repositories into crates/, which the release commit stages. The
+      # snapshot is left out of the hashes, so upstream moving never starts
+      # a release by itself. If GitHub can't be reached or upstream broke,
+      # the committed snapshot stays: a warning, never a failed release. No
+      # token: it only reads public repositories.
       - name: Bump changed components
         id: bump
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          cargo xtask bump --commit --tag
+          cargo xtask bump --commit --tag --refresh-templates
           cargo xtask verify
 
       - name: Push release commit and tags

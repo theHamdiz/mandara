@@ -26,9 +26,16 @@
 //! - `--check` downloads nothing but the branch heads: it checks the
 //!   committed bundle against its checksums and reports whether upstream
 //!   moved since (exit status 1 when it did).
-//! - `--keep-on-failure` turns a network failure into a warning and keeps
-//!   the committed snapshot: the release workflow refreshes the snapshot
-//!   with it and must never fail because GitHub is unreachable.
+//! - `--keep-on-failure` turns a failed download, or a snapshot that
+//!   can't be built or written, into a warning and keeps the committed
+//!   snapshot: releases refresh the snapshot with it (`cargo xtask bump
+//!   --refresh-templates`) and must never fail because GitHub is
+//!   unreachable or upstream broke. A licence that is no longer MIT still
+//!   stops it.
+//!
+//! A single template that can't be bundled (an unreadable `template.toml`,
+//! too many files, too large, a name too long) is left out with a warning;
+//! the others are kept.
 //!
 //! Builds never touch the network: the shell embeds whatever is committed.
 
@@ -133,16 +140,18 @@ fn sync(args: &[String]) -> Result<()> {
         let official = download(&agent, &OFFICIAL, &commit(&OFFICIAL)?, wanted_official)?;
         Ok((community, official))
     })();
+    let keep_on_failure = flag(args, "--keep-on-failure");
     let (community, official) = match fetched {
         Ok(snapshots) => snapshots,
-        Err(error) if flag(args, "--keep-on-failure") => {
+        Err(error) if keep_on_failure => {
             warn(&format!("could not download the app templates, keeping the committed snapshot: {error}"));
             return Ok(());
         }
         Err(error) => return Err(error),
     };
-    let output = build(&community, &official)?;
-    let changed = write(&dir, &output)?;
+    let Some((output, changed)) = refresh(&dir, &community, &official, keep_on_failure)? else {
+        return Ok(());
+    };
     let bundle = Bundle::parse(&output.bundle)?;
     for catalog in &bundle.catalogs {
         println!("{:<10} {} {:>4} folders", catalog.id, catalog.commit, catalog.packages.len());
@@ -154,6 +163,32 @@ fn sync(args: &[String]) -> Result<()> {
         if changed { "updated" } else { "unchanged" }
     );
     Ok(())
+}
+
+/// Builds the snapshot from two downloads and writes it to `dir`, returning
+/// it and whether anything changed. A licence that is no longer MIT always
+/// stops the sync. With `keep_on_failure`, any other failure to build or
+/// write it is a warning that keeps the committed snapshot (`None`), like a
+/// failed download: a release never fails because upstream broke.
+fn refresh(dir: &Path, community: &Snapshot, official: &Snapshot, keep_on_failure: bool) -> Result<Option<(Output, bool)>> {
+    licence(official)?;
+    match build(community, official).and_then(|output| write(dir, &output).map(|changed| (output, changed))) {
+        Ok(written) => Ok(Some(written)),
+        Err(error) if keep_on_failure => {
+            warn(&format!("could not build the app templates, keeping the committed snapshot: {error}"));
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The official templates' licence, which must still be MIT.
+fn licence(official: &Snapshot) -> Result<Vec<u8>> {
+    let license = official.files.iter().find(|file| file.path == "LICENSE").map(|file| file.bytes.clone()).unwrap_or_default();
+    if !String::from_utf8_lossy(&license).contains("MIT License") {
+        return Err("the official templates' LICENSE is no longer the MIT licence; review it before bundling".into());
+    }
+    Ok(license)
 }
 
 /// The committed bundle is intact and matches `SOURCES.toml`; reports
@@ -388,39 +423,41 @@ struct Counts {
 /// Builds the bundle, `SOURCES.toml` and the licence from two snapshots.
 pub fn build(community: &Snapshot, official: &Snapshot) -> Result<Output> {
     let mut data = Vec::new();
+    // Checked before anything is appended, so a refused frame leaves the
+    // data as it was and its folder can be skipped.
     let mut frame = |bytes: &[u8], counts: &mut Counts| -> Result<Frame> {
+        let unpacked = u32::try_from(bytes.len()).ok().filter(|len| *len <= format::MAX_UNPACKED_BYTES).ok_or("larger than a template folder can be")?;
         let packed = compress(bytes)?;
         let frame = Frame {
             offset: u32::try_from(data.len()).map_err(|_| "bundle too large")?,
             len: u32::try_from(packed.len()).map_err(|_| "frame too large")?,
-            unpacked: u32::try_from(bytes.len()).map_err(|_| "frame too large")?,
+            unpacked,
         };
-        if frame.unpacked > format::MAX_UNPACKED_BYTES {
-            return Err("a template folder is too large".into());
-        }
         counts.bytes += bytes.len();
         counts.packed += packed.len();
         data.extend_from_slice(&packed);
         Ok(frame)
     };
     let mut community_counts = Counts::default();
-    let mut list = Vec::new();
-    for (folder, files) in folders(&community.files, "") {
+    let mut packages = Vec::new();
+    for (folder, mut files) in folders(&community.files, "") {
         if !valid_id(folder) {
-            eprintln!("skipping community/{folder}: not a template id");
+            warn(&format!("skipping community/{folder}: not a template id"));
             continue;
         }
         let Some((_, _, manifest)) = files.iter().find(|(name, _, _)| *name == "template.toml") else {
-            eprintln!("skipping community/{folder}: no template.toml");
+            warn(&format!("skipping community/{folder}: no template.toml"));
             continue;
         };
-        let (name, category) = catalog_metadata(folder, manifest)?;
-        list.push(Folder { folder, name, category, files });
-    }
-    let mut packages = Vec::new();
-    for mut folder in list {
-        drop_unused_images(&mut folder.files);
-        packages.push(package(folder, &mut frame, &mut community_counts)?);
+        // One broken template never costs the others theirs.
+        let packed = catalog_metadata(folder, manifest).and_then(|(name, category)| {
+            drop_unused_images(&mut files);
+            package(Folder { folder, name, category, files }, &mut frame, &mut community_counts)
+        });
+        match packed {
+            Ok(package) => packages.push(package),
+            Err(error) => warn(&format!("skipping community/{folder}: {error}")),
+        }
     }
     community_counts.packages = packages.len();
     community_counts.files = packages.iter().map(|p: &Owned| p.files.len()).sum();
@@ -435,11 +472,14 @@ pub fn build(community: &Snapshot, official: &Snapshot) -> Result<Output> {
     let mut official_packages = Vec::new();
     for (folder, mut files) in folders(&official.files, OFFICIAL_TEMPLATES) {
         if !valid_id(folder) {
-            eprintln!("skipping official/{folder}: not a template id");
+            warn(&format!("skipping official/{folder}: not a template id"));
             continue;
         }
         drop_unused_images(&mut files);
-        official_packages.push(package(Folder { folder, name: String::new(), category: String::new(), files }, &mut frame, &mut official_counts)?);
+        match package(Folder { folder, name: String::new(), category: String::new(), files }, &mut frame, &mut official_counts) {
+            Ok(package) => official_packages.push(package),
+            Err(error) => warn(&format!("skipping official/{folder}: {error}")),
+        }
     }
     official_counts.packages = official_packages.len();
     official_counts.files = official_packages.iter().map(|p| p.files.len()).sum::<usize>() + 1;
@@ -454,9 +494,11 @@ pub fn build(community: &Snapshot, official: &Snapshot) -> Result<Output> {
     let firefox = package(Folder { folder: FIREFOX, name: String::new(), category: String::new(), files: firefox }, &mut frame, &mut assets_counts)?;
     assets_counts.packages = 1;
     assets_counts.files = firefox.files.len();
-    let license = official.files.iter().find(|file| file.path == "LICENSE").map(|file| file.bytes.clone()).unwrap_or_default();
-    if !String::from_utf8_lossy(&license).contains("MIT License") {
-        return Err("the official templates' LICENSE is no longer the MIT licence; review it before bundling".into());
+    let license = licence(official)?;
+    for (id, packages) in [(COMMUNITY.catalog, &packages), (OFFICIAL.catalog, &official_packages)] {
+        if packages.len() > format::MAX_PACKAGES {
+            return Err(format!("the {id} catalog has more than {} templates", format::MAX_PACKAGES));
+        }
     }
 
     let specs = [
@@ -489,7 +531,12 @@ struct Owned {
 fn package(mut folder: Folder<'_>, frame: &mut impl FnMut(&[u8], &mut Counts) -> Result<Frame>, counts: &mut Counts) -> Result<Owned> {
     folder.files.sort_by(|a, b| a.0.cmp(b.0));
     if folder.files.len() > format::MAX_FILES {
-        return Err(format!("{} has too many files", folder.folder));
+        return Err(format!("more than {} files", format::MAX_FILES));
+    }
+    // The index stores every string with a 16-bit length.
+    let names = [folder.folder, folder.name.as_str(), folder.category.as_str()].into_iter().chain(folder.files.iter().map(|(name, _, _)| *name));
+    if let Some(long) = names.into_iter().find(|text| text.len() > usize::from(u16::MAX)) {
+        return Err(format!("a name of {} bytes is longer than the bundle can store", long.len()));
     }
     let mut raw = Vec::new();
     let mut files = Vec::with_capacity(folder.files.len());
@@ -549,19 +596,28 @@ fn sources_toml(catalogs: &[(&str, &str, &str, &str, &Counts)]) -> String {
 /// Writes what changed; returns whether anything did.
 fn write(dir: &Path, output: &Output) -> Result<bool> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut changed = false;
+    // Every changed file is written next to its target first and only then
+    // renamed into place, so a failed write leaves the committed snapshot
+    // whole rather than half replaced.
+    let mut staged: Vec<(PathBuf, PathBuf)> = Vec::new();
     for (name, bytes) in [(BUNDLE_FILE, output.bundle.as_slice()), (SOURCES_FILE, output.sources.as_bytes()), (LICENSE_FILE, output.license.as_slice())] {
         let path: PathBuf = dir.join(name);
         if std::fs::read(&path).ok().as_deref() == Some(bytes) {
             continue;
         }
-        // Next to the target, then renamed: a failure never leaves half a file.
         let partial = dir.join(format!(".{name}.partial"));
-        std::fs::write(&partial, bytes).map_err(|e| format!("{}: {e}", partial.display()))?;
-        std::fs::rename(&partial, &path).map_err(|e| format!("{}: {e}", path.display()))?;
-        changed = true;
+        if let Err(error) = std::fs::write(&partial, bytes) {
+            for (partial, _) in staged.iter().chain([(partial.clone(), path)].iter()) {
+                let _ = std::fs::remove_file(partial);
+            }
+            return Err(format!("{}: {error}", dir.join(name).display()));
+        }
+        staged.push((partial, path));
     }
-    Ok(changed)
+    for (partial, path) in &staged {
+        std::fs::rename(partial, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(!staged.is_empty())
 }
 
 #[cfg(test)]
@@ -711,5 +767,73 @@ mod tests {
             assert_eq!(recorded.get(catalog.id).map(String::as_str), Some(catalog.commit));
         }
         assert!(std::fs::read_to_string(dir.join(LICENSE_FILE)).unwrap().contains("MIT License"));
+    }
+
+    fn file(path: &str, bytes: &[u8]) -> RepoFile {
+        RepoFile { path: path.into(), executable: false, bytes: bytes.to_vec() }
+    }
+
+    #[test]
+    fn one_broken_template_is_left_out_and_the_others_kept() {
+        let (mut community, official) = snapshots();
+        // Not UTF-8, not TOML.
+        community.files.push(file("broken/template.toml", b"\xff\xfe[catalog"));
+        community.files.push(file("unparsable/template.toml", b"[catalog.unparsable\nname ="));
+        // More files than a template may have.
+        community.files.push(file("crowded/template.toml", b"[catalog.crowded]\nname = \"Crowded\"\n"));
+        for i in 0..format::MAX_FILES {
+            community.files.push(file(&format!("crowded/part{i:03}.conf"), b"x"));
+        }
+        // A display name longer than the index can store.
+        let long = format!("[catalog.verbose]\nname = \"{}\"\n", "v".repeat(usize::from(u16::MAX) + 1));
+        community.files.push(file("verbose/template.toml", long.as_bytes()));
+        // Larger than a folder may unpack to (refused before compressing).
+        community.files.push(file("huge/template.toml", b"[catalog.huge]\nname = \"Huge\"\n"));
+        let chunk = vec![0u8; 7 << 20];
+        for i in 0..5 {
+            community.files.push(file(&format!("huge/part{i}.bin"), &chunk));
+        }
+        community.files.sort_by(|a, b| a.path.cmp(&b.path));
+        let output = build(&community, &official).unwrap();
+        let bundle = Bundle::parse(&output.bundle).unwrap();
+        let folders: Vec<_> = bundle.catalog("community").unwrap().packages.iter().map(|p| p.folder).collect();
+        assert_eq!(folders, ["bat", "zed"]);
+        assert!(output.sources.contains("folders = 2"));
+        assert_eq!(output, build(&snapshots().0, &official).unwrap(), "the skipped folders leave no trace");
+    }
+
+    #[test]
+    fn a_snapshot_that_cannot_be_built_keeps_the_committed_one_when_asked() {
+        let (community, official) = snapshots();
+        let dir = tempfile::tempdir().unwrap();
+        let committed = build(&community, &official).unwrap();
+        write(dir.path(), &committed).unwrap();
+        let files = || [BUNDLE_FILE, SOURCES_FILE, LICENSE_FILE].map(|name| std::fs::read(dir.path().join(name)).unwrap());
+        let before = files();
+        let newer = Snapshot { commit: "4444444444444444444444444444444444444444".into(), ..community.clone() };
+        for missing in [format!("{OFFICIAL_TEMPLATES}{OFFICIAL_DOCUMENT}"), "assets/firefox_theme/css/userChrome.css".to_string()] {
+            let mut broken = official.clone();
+            broken.files.retain(|file| file.path != missing);
+            assert!(refresh(dir.path(), &newer, &broken, false).unwrap_err().contains("missing"), "{missing}");
+            assert!(refresh(dir.path(), &newer, &broken, true).unwrap().is_none(), "{missing}");
+            assert_eq!(files(), before, "{missing}: the committed snapshot stays whole");
+        }
+        // The licence check is never excused.
+        let mut relicensed = official.clone();
+        relicensed.files.iter_mut().find(|file| file.path == "LICENSE").unwrap().bytes = b"All rights reserved\n".to_vec();
+        assert!(refresh(dir.path(), &newer, &relicensed, true).unwrap_err().contains("MIT"));
+        assert_eq!(files(), before);
+        // A good snapshot replaces it.
+        let (written, changed) = refresh(dir.path(), &newer, &official, true).unwrap().unwrap();
+        assert!(changed);
+        assert_eq!(files()[0], written.bundle);
+        assert!(!dir.path().join(format!(".{BUNDLE_FILE}.partial")).exists());
+    }
+
+    /// The snapshot never decides whether a release happens: it is left out
+    /// of the component hashes `cargo xtask bump` compares.
+    #[test]
+    fn the_snapshot_is_left_out_of_the_release_hashes() {
+        assert!(mandara_version::manifest::UNHASHED.contains(&OUT_DIR));
     }
 }

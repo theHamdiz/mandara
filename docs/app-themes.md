@@ -108,7 +108,9 @@ the catalogs in TOML: the two built-in ones (`kind = "builtin"`,
 you add, which is fetched when the catalog opens; save with Ctrl+Enter. A
 config from an older version that still points the community or official
 catalog at its upstream server is moved to the built-in one when it loads,
-keeping your enabled templates and approvals. Nothing in a catalog is
+keeping the templates you enabled, which go on working as installed. Nothing
+is approved for you: updating one from the built-in catalog asks for a fresh
+review, because its files now come from the snapshot. Nothing in a catalog is
 downloaded or enabled merely by starting the shell.
 
 The snapshot, with the commit it was taken from and the licence notices, is in
@@ -116,8 +118,10 @@ The snapshot, with the commit it was taken from and the licence notices, is in
 the official templates are MIT licensed (the licence ships beside them), and
 the community templates come unchanged from their public repository (minus
 screenshots and preview images no template uses). `cargo xtask templates sync`
-refreshes it; the release workflow runs it for every release and keeps the
-committed snapshot when GitHub can't be reached.
+refreshes it. Every shell release takes a fresh snapshot in its release commit
+(the snapshot alone never starts a release), leaves out a template that can't
+be bundled with a warning, and keeps the committed snapshot when GitHub can't
+be reached or the catalog can't be built.
 
 **Run template setup commands** controls the selected templates' setup and
 reload commands. Read each app's instructions before enabling its template.
