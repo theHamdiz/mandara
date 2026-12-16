@@ -11364,3 +11364,10 @@
 "Undo the colours apps already have, or forget the templates you chose" = "యాప్‌లకు ఇప్పటికే ఉన్న రంగులను రద్దు చేయడం, లేదా మీరు ఎంచుకున్న టెంప్లేట్‌లను మర్చిపోవడం"
 "App templates was switched off" = "యాప్ టెంప్లేట్‌లు ఆఫ్ చేయబడ్డాయి"
 "It was switched back on, so it was not undone" = "అది మళ్లీ ఆన్ చేయబడింది, కాబట్టి రద్దు చేయలేదు"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "తేదీ, సమయం & స్థానం"
+"The system clock's time zone and network time, plus clock and date formats" = "సిస్టమ్ గడియారపు టైమ్ జోన్, నెట్‌వర్క్ సమయం, అలాగే గడియారం, తేదీ ఫార్మాట్‌లు"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "సిస్టమ్ టైమ్ జోన్, నెట్‌వర్క్ సమయాన్ని సెట్ చేస్తుంది, గడియారం మీ స్థానంతో సరిపోకపోతే హెచ్చరిస్తుంది"
+"Lets you choose the clock and date formats for the bar and lock screen" = "బార్, లాక్ స్క్రీన్ కోసం గడియారం, తేదీ ఫార్మాట్‌లను ఎంచుకోనిస్తుంది"
+"Change the time or formats you see when you switch it off" = "ఆఫ్ చేసినప్పుడు మీకు కనిపించే సమయం లేదా ఫార్మాట్‌లను మార్చడం"

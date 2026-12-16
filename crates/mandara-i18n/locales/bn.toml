@@ -11465,3 +11465,10 @@
 "Undo the colours apps already have, or forget the templates you chose" = "অ্যাপের বর্তমান রং ফিরিয়ে নেওয়া, বা আপনার বাছাই করা টেমপ্লেট ভুলে যাওয়া"
 "App templates was switched off" = "অ্যাপ টেমপ্লেট বন্ধ করা হয়েছে"
 "It was switched back on, so it was not undone" = "এটি আবার চালু করা হয়েছে, তাই পূর্বাবস্থায় ফেরানো হয়নি"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "তারিখ, সময় ও অবস্থান"
+"The system clock's time zone and network time, plus clock and date formats" = "সিস্টেম ঘড়ির টাইম জোন ও নেটওয়ার্ক সময়, সাথে ঘড়ি ও তারিখের ফরম্যাট"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "সিস্টেম টাইম জোন ও নেটওয়ার্ক সময় ঠিক করে, আর ঘড়ি ও আপনার অবস্থান না মিললে সতর্ক করে"
+"Lets you choose the clock and date formats for the bar and lock screen" = "বার ও লক স্ক্রিনের ঘড়ি ও তারিখের ফরম্যাট বেছে নিতে দেয়"
+"Change the time or formats you see when you switch it off" = "বন্ধ করলে আপনার দেখা সময় বা ফরম্যাট বদলানো"

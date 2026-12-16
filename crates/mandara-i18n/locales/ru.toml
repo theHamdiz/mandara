@@ -11704,3 +11704,10 @@
 "Undo the colours apps already have, or forget the templates you chose" = "Отменять цвета, которые уже есть у приложений, или забывать выбранные шаблоны"
 "App templates was switched off" = "Шаблоны приложений были выключены"
 "It was switched back on, so it was not undone" = "Его снова включили, поэтому отмена не выполнена"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "Дата, время и местоположение"
+"The system clock's time zone and network time, plus clock and date formats" = "Часовой пояс и сетевое время системных часов, а также форматы времени и даты"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "Задаёт часовой пояс и сетевое время и предупреждает, если часы не совпадают с местоположением"
+"Lets you choose the clock and date formats for the bar and lock screen" = "Позволяет выбрать форматы времени и даты для панели и экрана блокировки"
+"Change the time or formats you see when you switch it off" = "Менять отображаемое время или форматы при отключении"

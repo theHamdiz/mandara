@@ -11364,3 +11364,10 @@
 "Undo the colours apps already have, or forget the templates you chose" = "अ‍ॅप्सचे सध्याचे रंग परत करणे, किंवा निवडलेले टेम्पलेट विसरणे"
 "App templates was switched off" = "ॲप टेम्पलेट बंद केले गेले"
 "It was switched back on, so it was not undone" = "ते पुन्हा सुरू केले गेले, म्हणून पूर्ववत केले नाही"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "तारीख, वेळ आणि स्थान"
+"The system clock's time zone and network time, plus clock and date formats" = "सिस्टम घड्याळाचा टाइम झोन आणि नेटवर्क वेळ, तसेच घड्याळ आणि तारखेचे स्वरूप"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "सिस्टम टाइम झोन आणि नेटवर्क वेळ सेट करते, आणि घड्याळ व तुमचे स्थान जुळत नसल्यास सावध करते"
+"Lets you choose the clock and date formats for the bar and lock screen" = "बार आणि लॉक स्क्रीनसाठी घड्याळ आणि तारखेचे स्वरूप निवडू देते"
+"Change the time or formats you see when you switch it off" = "बंद केल्यावर दिसणारी वेळ किंवा स्वरूप बदलणे"

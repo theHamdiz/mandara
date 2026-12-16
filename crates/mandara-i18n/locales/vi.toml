@@ -11363,3 +11363,10 @@
 "Undo the colours apps already have, or forget the templates you chose" = "Hoàn tác màu mà ứng dụng đang có, hay quên các mẫu bạn đã chọn"
 "App templates was switched off" = "Mẫu ứng dụng đã bị tắt"
 "It was switched back on, so it was not undone" = "Mẫu đã được bật lại nên không được hoàn tác"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "Ngày, giờ & vị trí"
+"The system clock's time zone and network time, plus clock and date formats" = "Múi giờ và giờ mạng của đồng hồ hệ thống, cùng định dạng giờ và ngày"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "Đặt múi giờ hệ thống và giờ mạng, và cảnh báo khi đồng hồ không khớp vị trí của bạn"
+"Lets you choose the clock and date formats for the bar and lock screen" = "Cho bạn chọn định dạng giờ và ngày cho thanh và màn hình khóa"
+"Change the time or formats you see when you switch it off" = "Đổi giờ hoặc định dạng bạn thấy khi tắt nó"

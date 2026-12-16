@@ -21,6 +21,7 @@ pub mod boot_look;
 pub mod cursors;
 pub mod icon_themes;
 pub mod core_commands;
+pub mod date_time;
 pub mod displays;
 pub mod drives;
 pub mod power;
@@ -207,6 +208,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     typography::register(registry);
     motion::register(registry);
     app_templates::register(registry);
+    date_time::register(registry);
     profiles::register(registry);
     app_permissions::register(registry);
     backups::register(registry);

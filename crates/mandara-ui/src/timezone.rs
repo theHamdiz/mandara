@@ -2,7 +2,8 @@
 //! through systemd-timedated ([`mandara_services::timedate`]); changes ask
 //! for permission through polkit. Studio → Date, time & location shows the
 //! same, and warns when the clock's time zone doesn't match the shared
-//! location's ([`location_timezone`]).
+//! location's ([`location_timezone`]). The commands belong to the Date,
+//! time & location plugin; the clock-change watcher ([`init`]) always runs.
 
 use gpui::App;
 use mandara_i18n::{t, tk};
@@ -12,8 +13,8 @@ use serde_json::{Value, json};
 
 use crate::state::config;
 
-/// Owner id of the time commands.
-const OWNER: &str = "core";
+/// Owner of the time commands: the Date, time & location plugin.
+const OWNER: &str = crate::plugins::date_time::ID;
 /// Pending-reply channel size.
 const REPLY_QUEUE: usize = 1;
 

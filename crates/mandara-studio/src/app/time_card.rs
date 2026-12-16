@@ -89,6 +89,14 @@ pub(super) fn element(cx: &mut Context<StudioView>) -> AnyElement {
     card.into_any_element()
 }
 
+/// Drops the card and its time zone list (the Date, time & location
+/// plugin is off).
+pub(super) fn release(cx: &mut gpui::App) {
+    if cx.has_global::<CardHandle>() {
+        cx.remove_global::<CardHandle>();
+    }
+}
+
 impl TimeCard {
     fn new(cx: &mut Context<Self>) -> Self {
         let mut card = Self { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), busy: false, message: None, looked_up: None, looking: false };

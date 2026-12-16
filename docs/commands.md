@@ -516,7 +516,7 @@ mandara msg calendar day 2026-12-25   # one day as JSON: its events, ISO week, d
 mandara msg location locate          # geoclue|ip; location search <city>, geocode, set <lat> <lon> [name]
 mandara msg time                     # time zone, network time, and your location's time zone (suggested_timezone when they differ)
 mandara msg time zone Africa/Cairo   # set the system time zone (asks for your password); time zones [word] lists them
-mandara msg time auto on             # set the clock from internet time servers (on / off / toggle; asks for your password)
+mandara msg time auto on             # set the clock from internet time servers (on / off / toggle; asks for your password; time … needs the Date, time & location plugin)
 mandara msg world-clock add Mecca    # list, remove, search <query>, at <HH:MM>
 mandara msg authenticator code github  # list, copy, add <otpauth://…>, remove <id>, scan, demo on|off
 ```

@@ -11708,3 +11708,10 @@
 "Undo the colours apps already have, or forget the templates you chose" = "يتراجع عن الألوان التي لدى التطبيقات، أو ينسى القوالب التي اخترتها"
 "App templates was switched off" = "تم إيقاف قوالب التطبيقات"
 "It was switched back on, so it was not undone" = "أُعيد تشغيله، لذا لم يُتراجع عنه"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "التاريخ والوقت والموقع"
+"The system clock's time zone and network time, plus clock and date formats" = "المنطقة الزمنية لساعة النظام ووقت الشبكة، إضافة إلى تنسيقات الساعة والتاريخ"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "يضبط المنطقة الزمنية للنظام ووقت الشبكة، وينبّهك عندما تختلف الساعة عن موقعك"
+"Lets you choose the clock and date formats for the bar and lock screen" = "يتيح لك اختيار تنسيقات الساعة والتاريخ للشريط وشاشة القفل"
+"Change the time or formats you see when you switch it off" = "يغيّر الوقت أو التنسيقات التي تراها عند إيقافه"
