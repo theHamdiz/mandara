@@ -90,3 +90,41 @@ pub fn save_announced(recipe: &Recipe, options: &OutputOptions, announce: &dyn F
     let (path, recipe_path) = files::publish(&tmp, &options.dir, &stem, format.extension(), recipe, (width, height), "image", ENGINE, announce)?;
     Ok(Generated { path, recipe_path, width, height, bytes: bytes.len() as u64 })
 }
+
+/// The help, and the message for a call it doesn't understand, in your
+/// language (`LANG`); command names and flags stay as they are typed.
+pub fn usage() -> String {
+    use mandara_i18n::{t, tf};
+    let b = mandara_version::companions::WALLGEN.binary;
+    let rows = [
+        (format!("{b} --companion-info"), t("print the companion's id, version and protocol as JSON")),
+        (format!("{b} --version"), t("print the version")),
+        (format!("{b} serve"), t("serve one request on standard input")),
+    ];
+    let width = rows.iter().map(|(command, _)| command.chars().count()).max().unwrap_or(0);
+    let mut out = tf("{binary}: Mandara's wallpaper generator, started by the shell.", &[("binary", &b)]);
+    out.push_str("\n\n");
+    out.push_str(t("Usage:"));
+    for (command, what) in rows {
+        out.push_str(&format!("\n  {command:<width$}  {what}"));
+    }
+    out.push_str("\n\n");
+    out.push_str(&tf("Install or update it in Mandara Studio → Wallpaper → Generator, or with {command}.", &[("command", &"`mandara companion install wallgen`")]));
+    out
+}
+
+#[cfg(test)]
+mod usage_tests {
+    /// The help comes in your language, with every command and flag as it
+    /// is typed.
+    #[test]
+    fn the_help_is_translated_and_keeps_its_commands() {
+        let english = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), super::usage);
+        let french = mandara_i18n::with_language(Some(mandara_i18n::Lang::Fr), super::usage);
+        assert_ne!(english, french);
+        assert!(english.contains("Usage:") && !french.contains("Usage:"));
+        for typed in ["mandara-wallgen --companion-info", "mandara-wallgen --version", "mandara-wallgen serve", "`mandara companion install wallgen`"] {
+            assert!(english.contains(typed) && french.contains(typed), "{typed}");
+        }
+    }
+}

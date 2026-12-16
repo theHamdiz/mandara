@@ -116,7 +116,8 @@ overview you open.
   `mandara companion install boot-look`; packages include them, and
   updates keep them in step. Boot changes still show their plan first and
   ask for your approval; the part that runs as an administrator is now a
-  root-owned copy of the Boot look companion. (#321)
+  root-owned copy of the Boot look companion. Each companion's `--help`
+  is in your language. (#321)
 - **Companions clean up after themselves.** When a picture, a video loop
   or a theme download is cancelled, runs out of time or fails, the
   companion and everything it started stop at once, and its half-written

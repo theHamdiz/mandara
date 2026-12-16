@@ -33,7 +33,12 @@ fn tune_allocator() {
     }
 }
 
-const USAGE: &str = "mandara-wallgen: Mandara's wallpaper generator, started by the shell.\n\nUsage:\n  mandara-wallgen --companion-info   print {\"id\",\"version\",\"protocol\"}\n  mandara-wallgen --version          print the version\n  mandara-wallgen serve              serve one request on stdin\n\nInstall or update it in Mandara Studio → Wallpaper → Generator, or with `mandara companion install wallgen`.";
+
+/// The help in your language (`LANG`); a request names its own language,
+/// so nothing else follows `LANG`.
+fn help() -> String {
+    mandara_i18n::with_language(Some(mandara_i18n::Lang::from_env()), mandara_wallgen::usage)
+}
 
 fn main() -> std::process::ExitCode {
     tune_allocator();
@@ -59,11 +64,11 @@ fn main() -> std::process::ExitCode {
             }
         }
         (Some("--help" | "-h"), None) => {
-            println!("{USAGE}");
+            println!("{}", help());
             std::process::ExitCode::SUCCESS
         }
         _ => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", help());
             std::process::ExitCode::from(2)
         }
     }

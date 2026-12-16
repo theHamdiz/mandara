@@ -3713,6 +3713,8 @@ Install libxkbcommon before checking or changing compositor shortcuts.
 Install location
 Install one from the marketplace with a click, or drop a plugin folder into your plugin folders. It shows up here within a second.
 Install or run any project; its links open in your browser
+Install or update it in Mandara Studio → Themes → Boot, or with {command}.
+Install or update it in Mandara Studio → Wallpaper → Generator, or with {command}.
 Install pacman-contrib to check for updates without touching the system database
 Install the tailscale package, then start tailscaled
 Install the theme
@@ -9263,6 +9265,7 @@ Urgency
 Urgent
 Usage fades after
 Usage tracking is off
+Usage:
 Use
 Use 8 or more characters; a few words make a strong password
 Use Material You colors from the wallpaper (optionally choosing style and seed)
@@ -10324,6 +10327,8 @@ post id or address
 power-profiles-daemon is not running
 preset
 primary, secondary, tertiary, success, warning, urgent or hue:<0-359>
+print the companion's id, version and protocol as JSON
+print the version
 process ID
 profile name
 profile to switch to
@@ -10361,6 +10366,7 @@ search text, optionally with --index N and --dry-run
 seconds
 seen {span} ago
 send SIGKILL instead of SIGTERM
+serve one request on standard input
 session action
 settings
 short or long (default: the one due, else short)
@@ -10427,6 +10433,7 @@ the problem's id from `compositor check`
 the release doesn't publish the new binary's checksum
 the reply
 the result's id
+the root side (through pkexec)
 the text to share
 the whole config as JSON
 theme (catalog id[/variant], a prepared or installed name, or a Mandara theme for limine), then --dry-run, --gfxmode WxH, --wallpaper image|PATH, --branding TEXT
@@ -10544,6 +10551,8 @@ your default
 {binary} failed ({status})
 {binary} stopped in the middle of its answer
 {binary} took too long and was stopped
+{binary}: Mandara's Boot look engine, started by the shell.
+{binary}: Mandara's wallpaper generator, started by the shell.
 {bytes} / 8192 bytes
 {call} ms per call, {init} ms for init
 {changed} of {count} changed
