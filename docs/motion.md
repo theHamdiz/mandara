@@ -37,8 +37,10 @@ one by its id: `default`, `snappy`, `smooth`, `bouncy`, `subtle`, `tide`,
 `lighthouse`, `felucca`, `magnetic`, `mercury` or `raindrop`.
 The presets and these commands belong to the Motion plugin (on by
 default). Switched off, the motion you chose keeps applying, the preset
-commands are refused, and Studio → Motion keeps only the accessibility
-switches under the plugin's offer.
+commands are refused, and Studio → Motion shows the plugin's offer above
+the rows Motion doesn't own: the accessibility switches (follow the system,
+intensity, reduce motion), the [dock's animations](#dock) and the [window
+animation](#windows) style and speed.
 
 The live preview slides a dot and brings in a row of tiles with your current
 spring and choreography, or with the preset under the pointer. **Replay**
