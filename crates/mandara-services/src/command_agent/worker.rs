@@ -372,10 +372,12 @@ mod tests {
         Request { query: query.into(), catalog: vec![super::super::catalog::Command { path: "theme mode".into(), summary: "Theme".into(), args: vec![], examples: vec![] }], engine: super::super::Engine::FunctionGemma, prepare_index: false, preferred_command: None }
     }
 
+    #[cfg(target_os = "linux")]
     fn supervise(programs: &Programs, query: &str) -> (Result<()>, Vec<Event>) {
         supervise_until(programs, || request(query), IDLE_TIMEOUT)
     }
 
+    #[cfg(target_os = "linux")]
     fn supervise_until(programs: &Programs, request: impl Fn() -> Request, deadline: Duration) -> (Result<()>, Vec<Event>) {
         let (tx, rx) = async_channel::bounded(8);
         let result = run_until(Programs { companion: programs.companion, shell: programs.shell }, request(), deadline, Arc::new(AtomicBool::new(false)), tx);
