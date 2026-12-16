@@ -11,9 +11,22 @@ pub const MAX_TEMPLATES: usize = 128;
 const MAX_ID_BYTES: usize = 128;
 const MAX_SOURCES: usize = 16;
 const MAX_INLINE_BYTES: usize = 2 * mandara_theme::templates::custom::MAX_TEMPLATE_BYTES;
-/// Canonical community endpoints also identify the apps covered by shared templates.
-pub const COMMUNITY_INDEX_URL: &str = "https://api.noctalia.dev/templates";
-pub const COMMUNITY_FILES_URL: &str = "https://api.noctalia.dev/templates/{app}/{file}";
+/// `index_url` of a catalog served from the snapshot built into Mandara:
+/// `builtin:<catalog>`. Nothing about it touches the network.
+pub const BUILTIN_SCHEME: &str = "builtin:";
+/// The two catalogs built into Mandara (`cargo xtask templates sync`).
+pub const BUILTIN_COMMUNITY: &str = "builtin:community";
+pub const BUILTIN_OFFICIAL: &str = "builtin:official";
+/// The endpoints older versions fetched these catalogs from. They are only
+/// recognised, so a saved config moves to the built-in catalogs
+/// ([`AppThemesConfig::upgrade_sources`]); Mandara never contacts them.
+pub const LEGACY_COMMUNITY_INDEX_URL: &str = "https://api.noctalia.dev/templates";
+pub const LEGACY_COMMUNITY_FILES_URL: &str = "https://api.noctalia.dev/templates/{app}/{file}";
+const LEGACY_COMMUNITY_PREFIX: &str = "https://api.noctalia.dev/";
+const LEGACY_OFFICIAL_PREFIXES: [&str; 2] = [
+    "https://raw.githubusercontent.com/noctalia-dev/noctalia/",
+    "https://api.github.com/repos/noctalia-dev/noctalia/",
+];
 
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -27,16 +40,39 @@ pub fn valid_approval(fingerprint: &str) -> bool {
     fingerprint.len() == 64 && fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// A catalog is fetched when opened; palette changes use installed files.
+/// A catalog is read when opened (from the built-in snapshot, or fetched
+/// for an added HTTPS source); palette changes use installed files.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CatalogSource {
     pub id: String,
     pub name: String,
     pub kind: CatalogKind,
     pub index_url: String,
+    #[serde(default)]
     pub files_url: String,
     #[serde(default)]
     pub directory_url: String,
+}
+
+impl CatalogSource {
+    /// A catalog built into Mandara, named by its id in the snapshot.
+    pub fn builtin(id: &str, name: &str, catalog: &str) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            kind: CatalogKind::Builtin,
+            index_url: format!("{BUILTIN_SCHEME}{catalog}"),
+            files_url: String::new(),
+            directory_url: String::new(),
+        }
+    }
+
+    /// The snapshot catalog a built-in source reads, `None` for a fetched one.
+    pub fn builtin_catalog(&self) -> Option<&str> {
+        (self.kind == CatalogKind::Builtin)
+            .then(|| self.index_url.strip_prefix(BUILTIN_SCHEME))
+            .flatten()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +80,9 @@ pub struct CatalogSource {
 pub enum CatalogKind {
     Index,
     Manifest,
+    /// Served from the snapshot built into Mandara; `index_url` is
+    /// `builtin:<catalog>` and there are no file URLs.
+    Builtin,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -63,23 +102,11 @@ pub struct AppThemesConfig {
 impl Default for AppThemesConfig {
     fn default() -> Self {
         Self {
+            // Both ship inside Mandara: opening the catalog or installing
+            // a template makes no network request.
             sources: vec![
-                CatalogSource {
-                    id: "community".into(),
-                    name: "Community templates".into(),
-                    kind: CatalogKind::Index,
-                    index_url: COMMUNITY_INDEX_URL.into(),
-                    files_url: COMMUNITY_FILES_URL.into(),
-                    directory_url: String::new(),
-                },
-                CatalogSource {
-                    id: "official".into(),
-                    name: "Official templates".into(),
-                    kind: CatalogKind::Manifest,
-                    index_url: "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/assets/templates/builtin.toml".into(),
-                    files_url: "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/assets/templates/{app}/{file}".into(),
-                    directory_url: "https://api.github.com/repos/noctalia-dev/noctalia/contents/assets/templates/{app}".into(),
-                },
+                CatalogSource::builtin("community", "Community templates", "community"),
+                CatalogSource::builtin("official", "Official templates", "official"),
             ],
             enabled: Vec::new(),
             approved: BTreeMap::new(),
@@ -99,6 +126,32 @@ impl AppThemesConfig {
         self.approved.insert(id.into(), fingerprint.into());
         if !self.enabled.iter().any(|enabled| enabled == id) { self.enabled.push(id.into()); }
         Ok(())
+    }
+
+    /// Older versions fetched the community and official catalogs from
+    /// their upstream servers. A saved source still pointing there reads
+    /// the same catalog from the built-in snapshot instead, keeping its id
+    /// and name (so enabled templates and approvals stay attached). Added
+    /// sources elsewhere are left alone. Idempotent; returns whether
+    /// anything changed.
+    pub fn upgrade_sources(&mut self) -> bool {
+        let mut changed = false;
+        for source in &mut self.sources {
+            if source.kind == CatalogKind::Builtin {
+                continue;
+            }
+            let urls = [&source.index_url, &source.files_url, &source.directory_url];
+            let catalog = if urls.iter().any(|url| url.starts_with(LEGACY_COMMUNITY_PREFIX)) {
+                "community"
+            } else if urls.iter().any(|url| LEGACY_OFFICIAL_PREFIXES.iter().any(|prefix| url.starts_with(prefix))) {
+                "official"
+            } else {
+                continue;
+            };
+            *source = CatalogSource::builtin(&source.id, &source.name, catalog);
+            changed = true;
+        }
+        changed
     }
 
     pub fn disable_catalog(&mut self, id: &str) {
@@ -152,6 +205,15 @@ impl AppThemesConfig {
                         .all(|url| url.len() <= 4096),
                 "app-template source metadata is too large"
             );
+            if source.kind == CatalogKind::Builtin {
+                anyhow::ensure!(
+                    source.builtin_catalog().is_some_and(valid_id)
+                        && source.files_url.is_empty()
+                        && source.directory_url.is_empty(),
+                    "a built-in app-template catalog is named builtin:<catalog> and has no file URLs"
+                );
+                continue;
+            }
             anyhow::ensure!(
                 [&source.index_url, &source.files_url]
                     .iter()
@@ -214,6 +276,81 @@ mod tests {
         )
         .unwrap();
         assert_eq!(template.output_path.iter().count(), 2);
+    }
+
+    /// The upstream template servers asked not to be relied on: nothing in
+    /// a new config may point at them (or anywhere else on the network).
+    #[test]
+    fn default_catalogs_are_built_in_and_name_no_upstream_host() {
+        let config = AppThemesConfig::default();
+        let encoded = toml::to_string(&config).unwrap();
+        for host in ["noctalia", "api.github.com", "githubusercontent", "https://", "http://"] {
+            assert!(!encoded.contains(host), "the default config names {host}:\n{encoded}");
+        }
+        assert_eq!(
+            config.sources.iter().map(|source| (source.id.as_str(), source.builtin_catalog())).collect::<Vec<_>>(),
+            [("community", Some("community")), ("official", Some("official"))]
+        );
+    }
+
+    #[test]
+    fn saved_upstream_sources_move_to_the_built_in_catalogs() {
+        // What older versions wrote for the two default sources, plus one
+        // source the user added, which must stay as it is.
+        let old = r#"
+            enabled = ["community:bat", "official:kitty"]
+            [approved]
+            "community:bat" = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            [[sources]]
+            id = "community"
+            name = "Community templates"
+            kind = "index"
+            index_url = "https://api.noctalia.dev/templates"
+            files_url = "https://api.noctalia.dev/templates/{app}/{file}"
+            directory_url = ""
+            [[sources]]
+            id = "official"
+            name = "My official"
+            kind = "manifest"
+            index_url = "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/assets/templates/builtin.toml"
+            files_url = "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/assets/templates/{app}/{file}"
+            directory_url = "https://api.github.com/repos/noctalia-dev/noctalia/contents/assets/templates/{app}"
+            [[sources]]
+            id = "mine"
+            name = "Mine"
+            kind = "index"
+            index_url = "https://example.org/index.json"
+            files_url = "https://example.org/{app}/{file}"
+        "#;
+        let mut config: AppThemesConfig = toml::from_str(old).unwrap();
+        let custom = config.sources[2].clone();
+        assert!(config.upgrade_sources());
+        assert_eq!(config.sources[0], CatalogSource::builtin("community", "Community templates", "community"));
+        assert_eq!(config.sources[1], CatalogSource::builtin("official", "My official", "official"));
+        assert_eq!(config.sources[2], custom, "an added source keeps its own server");
+        assert_eq!(config.enabled, ["community:bat", "official:kitty"], "enabled templates stay enabled");
+        assert_eq!(config.approved.len(), 1, "approvals stay; a changed revision asks again on its own");
+        config.validate().unwrap();
+        assert!(!config.upgrade_sources(), "the upgrade is idempotent");
+        let encoded = toml::to_string(&config).unwrap();
+        assert!(!encoded.contains("noctalia"));
+        assert_eq!(toml::from_str::<AppThemesConfig>(&encoded).unwrap(), config);
+    }
+
+    #[test]
+    fn built_in_sources_have_no_urls_and_fetched_ones_use_https() {
+        let mut config = AppThemesConfig::default();
+        config.sources[0].files_url = "https://example.org/{app}/{file}".into();
+        assert!(config.validate().is_err());
+        config = AppThemesConfig::default();
+        config.sources[0].index_url = "builtin:../outside".into();
+        assert!(config.validate().is_err());
+        config = AppThemesConfig::default();
+        config.sources[0].kind = CatalogKind::Index;
+        assert!(config.validate().is_err(), "builtin: is not an HTTPS URL");
+        // A source written by hand without file URLs is still read.
+        let source: CatalogSource = toml::from_str("id = 'extra'\nname = 'Extra'\nkind = 'builtin'\nindex_url = 'builtin:community'\n").unwrap();
+        assert_eq!(source.builtin_catalog(), Some("community"));
     }
 
     #[test]

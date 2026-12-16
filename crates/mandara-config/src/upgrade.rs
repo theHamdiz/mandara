@@ -57,6 +57,14 @@
 //!   the style does now ([`crate::bar_styles::upgrade`]), recorded so
 //!   picking another preset puts them back.
 //!
+//! * **`[integrations.app_themes] sources`** — app templates used to be
+//!   fetched from their upstream servers each time the catalog opened. They
+//!   now ship inside Mandara, so a saved source still pointing at those
+//!   servers reads the built-in catalog of the same name instead, keeping
+//!   its id, name, enabled templates and approvals
+//!   ([`crate::app_themes::AppThemesConfig::upgrade_sources`]). Sources the
+//!   user added elsewhere keep their own server.
+//!
 //! The upgrade is idempotent and runs in memory; the next write persists it.
 
 use crate::ShellConfig;
@@ -118,6 +126,7 @@ pub fn upgrade(cfg: &mut ShellConfig) -> bool {
     changed |= upgrade_lock_look(cfg);
     changed |= crate::desktop_widgets::upgrade(&mut cfg.desktop.widgets);
     changed |= upgrade_depth_mask(cfg);
+    changed |= cfg.integrations.app_themes.upgrade_sources();
     changed |= cfg.dock.upgrade_launcher_button();
     changed |= crate::bar_styles::upgrade(cfg);
     changed
@@ -265,6 +274,17 @@ disabled = ["notes"]
         upgrade(&mut d);
         assert_eq!(d.dock.pinned, ShellConfig::default().dock.pinned);
         assert_eq!(d.dock.pinned.iter().filter(|p| *p == LAUNCHER_PIN).count(), 1);
+    }
+
+    #[test]
+    fn a_saved_config_with_upstream_template_servers_loads_the_built_in_catalogs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[integrations.app_themes]\nenabled = [\"community:bat\"]\n[[integrations.app_themes.sources]]\nid = \"community\"\nname = \"Community templates\"\nkind = \"index\"\nindex_url = \"https://api.noctalia.dev/templates\"\nfiles_url = \"https://api.noctalia.dev/templates/{app}/{file}\"\n").unwrap();
+        let store = crate::store::ConfigStore::open(&path).unwrap();
+        let themes = &store.get().integrations.app_themes;
+        assert_eq!(themes.sources[0].builtin_catalog(), Some("community"));
+        assert_eq!(themes.enabled, ["community:bat"]);
     }
 
     #[test]

@@ -10486,7 +10486,7 @@
 "Browse app templates" = "앱 템플릿 찾아보기"
 "Browse available app templates; pass refresh to update the catalog" = "사용 가능한 앱 템플릿을 표시합니다. refresh를 전달하면 카탈로그가 갱신됩니다"
 "Catalog sources" = "카탈로그 소스"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "카탈로그 소스는 HTTPS를 사용합니다. 이름과 URL을 편집한 뒤 Ctrl+Enter로 저장하세요."
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "기본 제공 카탈로그는 Mandara에 포함되어 있고, 추가한 카탈로그는 HTTPS를 사용합니다. 이름과 URL을 편집한 뒤 Ctrl+Enter로 저장하세요."
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "팔레트를 따를 앱을 선택하세요. 관리되는 파일은 백업되며 끄면 복원됩니다. 가져온 설정 명령은 자체 실행 취소 지침을 따릅니다."
 "Could not install app template: {error}" = "앱 템플릿을 설치할 수 없습니다: {error}"
 "Could not save app templates: {error}" = "앱 템플릿을 저장할 수 없습니다: {error}"

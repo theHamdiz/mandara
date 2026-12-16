@@ -10389,7 +10389,7 @@
 "Browse app templates" = "Vinjari violezo vya programu"
 "Browse available app templates; pass refresh to update the catalog" = "Vinjari violezo vinavyopatikana; tumia refresh kusasisha katalogi"
 "Catalog sources" = "Vyanzo vya katalogi"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "Vyanzo vya katalogi hutumia HTTPS. Hariri majina na URL, kisha hifadhi kwa Ctrl+Enter."
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "Katalogi zilizojengewa ndani huja na Mandara; katalogi unazoongeza hutumia HTTPS. Hariri majina na URL, kisha hifadhi kwa Ctrl+Enter."
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "Chagua programu zitakazofuata rangi zako. Faili zinazodhibitiwa huhifadhiwa nakala na kurejeshwa unapozima; amri za usanidi zilizoingizwa hufuata maelekezo yao ya kutengua."
 "Could not install app template: {error}" = "Imeshindwa kusakinisha kiolezo cha programu: {error}"
 "Could not save app templates: {error}" = "Imeshindwa kuhifadhi violezo vya programu: {error}"

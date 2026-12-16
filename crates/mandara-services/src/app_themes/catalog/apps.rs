@@ -1,7 +1,7 @@
 //! Searchable product names for templates shared by several applications.
 
 use anyhow::{Result, ensure};
-use mandara_config::app_themes::{COMMUNITY_FILES_URL, COMMUNITY_INDEX_URL, CatalogKind, CatalogSource};
+use mandara_config::app_themes::{CatalogKind, CatalogSource, LEGACY_COMMUNITY_FILES_URL, LEGACY_COMMUNITY_INDEX_URL};
 
 use super::Entry;
 
@@ -11,9 +11,12 @@ const MAX_ALIAS_BYTES: usize = 128;
 const CHROMIUM_APPS: &[&str] = &["Helium", "Chromium", "Chrome", "Brave"];
 
 pub(super) fn annotate(source: &CatalogSource, entries: &mut [Entry]) {
-    let canonical = source.kind == CatalogKind::Index
-        && source.index_url == COMMUNITY_INDEX_URL
-        && source.files_url == COMMUNITY_FILES_URL;
+    // The community catalog: built in, or (for a source an upgrade could
+    // not move) still at its old address.
+    let canonical = source.builtin_catalog() == Some("community")
+        || (source.kind == CatalogKind::Index
+            && source.index_url == LEGACY_COMMUNITY_INDEX_URL
+            && source.files_url == LEGACY_COMMUNITY_FILES_URL);
     for entry in entries {
         entry.aliases.clear();
         if canonical && entry.id == "chromium-based" {
@@ -40,10 +43,32 @@ mod tests {
         }
     }
 
+    /// The community catalog at the address older versions fetched it from.
+    fn legacy() -> CatalogSource {
+        CatalogSource {
+            id: "community".into(),
+            name: "Community templates".into(),
+            kind: CatalogKind::Index,
+            index_url: LEGACY_COMMUNITY_INDEX_URL.into(),
+            files_url: LEGACY_COMMUNITY_FILES_URL.into(),
+            directory_url: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_built_in_community_catalog_names_the_browsers_its_template_covers() {
+        let root = tempfile::tempdir().unwrap();
+        let source = AppThemesConfig::default().sources.remove(0);
+        let entries = list_with(&source, root.path(), false, &Catalog).unwrap();
+        let chromium = entries.iter().find(|entry| entry.id == "chromium-based").unwrap();
+        assert_eq!(chromium.aliases, CHROMIUM_APPS);
+        assert_eq!(chromium.qualified_id(), "community:chromium-based");
+    }
+
     #[test]
     fn shared_browser_names_survive_cache_and_keep_template_identity() {
         let root = tempfile::tempdir().unwrap();
-        let source = AppThemesConfig::default().sources.remove(0);
+        let source = legacy();
         for refresh in [true, false] {
             let entries = list_with(&source, root.path(), refresh, &Catalog).unwrap();
             assert_eq!(entries[0].aliases, CHROMIUM_APPS);
@@ -58,7 +83,7 @@ mod tests {
     #[test]
     fn old_cached_catalogs_gain_names_and_untrusted_names_are_removed() {
         let root = tempfile::tempdir().unwrap();
-        let source = AppThemesConfig::default().sources.remove(0);
+        let source = legacy();
         let mut entries = list_with(&source, root.path(), true, &Catalog).unwrap();
         entries[0].aliases.clear();
         let file = root.path().join("community/catalog.json");

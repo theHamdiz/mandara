@@ -36,6 +36,11 @@ toml = { workspace = true, features = ["display"] }
 # `cargo xtask delta` / `update-part` / `plugin-delta`: binary patches and
 # update.json (bidiff + zstd encoder; the shell links only the apply side).
 mandara-delta = { workspace = true, features = ["create", "sign"] }
+# `cargo xtask templates sync`: downloads the upstream template catalogs
+# (the shell's own HTTPS client) and packs them with the reference zstd
+# encoder mandara-delta already links; the shell only reads them (ruzstd).
+ureq.workspace = true
+zstd = { version = "0.14", default-features = false }
 # `cargo xtask resource-check` / `sandbox`: process control and /proc
 # (kill, setsid, rlimits, parent-death signal, clock ticks).
 rustix.workspace = true
