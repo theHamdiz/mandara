@@ -34,7 +34,12 @@ can switch off in Studio → Plugins without losing a setting.
   restarted portal starts from scratch. Turning on Presentation mode's
   screen-sharing switch during a share now announces it, so its "stopped"
   notice has a start, and a share that starts and stops in a blink can't
-  leave do not disturb stuck on or off. The screen-sharing settings now
+  leave do not disturb stuck on or off: when the notification service
+  can't be reached, Mandara keeps trying, waiting longer each time, until
+  it can. Shares from apps that don't name their request are seen too, and
+  a share from an app on the "Never report" list still turns on do not
+  disturb, while staying out of the indicators. One app can no longer
+  crowd out another's screen-sharing request. The screen-sharing settings now
   say that they apply to shares that start while they're on and the shell
   is running. Offline mode stays where it is and keeps its setting, so
   switching the plugin off never takes Mandara back online. Mandara now

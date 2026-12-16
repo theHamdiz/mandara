@@ -80,6 +80,11 @@ pub struct PrivacyState {
     pub microphone: Vec<AppUse>,
     pub camera: Vec<AppUse>,
     pub screen_share: Vec<AppUse>,
+    /// Any app shares the screen, "Never report" lists aside: do not
+    /// disturb follows this, while the lists above (what the indicators
+    /// show) leave ignored apps out.
+    #[serde(skip)]
+    pub screen_in_use: bool,
 }
 
 impl PrivacyState {
@@ -162,6 +167,7 @@ impl Shared {
                 microphone: raw.state.microphone.iter().filter(|a| !ignored(&ig.microphone, a)).cloned().collect(),
                 camera: raw.state.camera.iter().filter(|a| !ignored(&ig.camera, a)).cloned().collect(),
                 screen_share: raw.state.screen_share.iter().filter(|a| !ignored(&ig.screen, a)).cloned().collect(),
+                screen_in_use: !raw.state.screen_share.is_empty(),
             }
         };
         if last.as_ref() != Some(&state) {
@@ -1284,6 +1290,20 @@ mod tests {
         // Unchanged state isn't re-sent.
         shared.publish();
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn an_ignored_share_still_counts_for_do_not_disturb() {
+        let (tx, rx) = async_channel::bounded(4);
+        let shared = Shared::new(tx);
+        *shared.ignore.lock() = Ignore { screen: compile(&["^obs$".into()]), ..Default::default() };
+        shared.set(|s| s.screen_share = vec![app("obs")]);
+        let st = rx.try_recv().unwrap();
+        // The indicators leave it out; do not disturb still sees a share.
+        assert!(st.screen_share.is_empty() && !st.any());
+        assert!(st.screen_in_use);
+        shared.set(|s| s.screen_share.clear());
+        assert!(!rx.try_recv().unwrap().screen_in_use);
     }
 
     fn app(n: &str) -> AppUse {

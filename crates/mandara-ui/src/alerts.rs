@@ -56,6 +56,12 @@ impl Privacy {
         (self.generation == generation).then(|| std::mem::replace(&mut self.state, state))
     }
 
+    /// Do not disturb's view: any share, also one the indicators hide (an
+    /// app on the "Never report" list, or a screen watched only for it).
+    fn sharing_for_dnd(&self) -> bool {
+        self.state.screen_in_use
+    }
+
     /// Shows or hides screen sharing, returning what was shown before and
     /// after: revealing a share that is already running announces it, so
     /// its "stopped" notice later has a start.
@@ -96,7 +102,7 @@ pub fn privacy_state(cx: &App) -> PrivacyState {
 /// An app shares the screen, as far as the monitor knows (also when only
 /// do not disturb watches it).
 fn screen_shared(cx: &App) -> bool {
-    privacy_entity(cx).is_some_and(|p| !p.read(cx).state.screen_share.is_empty())
+    privacy_entity(cx).is_some_and(|p| p.read(cx).sharing_for_dnd())
 }
 
 /// "Firefox, OBS +1" for a list of app names.
@@ -291,7 +297,7 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
                         let before = p.shown();
                         let prev = p.accept(generation, std::mem::take(&mut state))?;
                         cx.notify();
-                        Some((before, p.shown(), prev.screen_share.is_empty() != p.state.screen_share.is_empty()))
+                        Some((before, p.shown(), prev.screen_in_use != p.state.screen_in_use))
                     }) else {
                         return false;
                     };
@@ -338,26 +344,24 @@ fn sync_auto_dnd(cx: &mut App) {
     let sharing = screen_shared(cx) || crate::recorder::is_recording(cx);
     let fullscreen = hub(cx).read(cx).focused.as_ref().is_some_and(|c| c.fullscreen);
     for (i, on) in [cfg.dnd_screen_share && sharing, cfg.dnd_fullscreen && fullscreen].into_iter().enumerate() {
-        let send = cx.default_global::<AutoDndSync>().0[i].want(on);
-        if let Some(on) = send {
-            send_auto(i, on, cx);
-        }
+        update_auto(i, |r| r.want(on), cx);
     }
 }
 
 /// The automatic do-not-disturb reasons the shell decides (quiet hours are
 /// the service's own), indexing `AutoDndSync`.
 const SHELL_AUTO: [AutoDnd; 2] = [AutoDnd::ScreenShare, AutoDnd::Fullscreen];
-/// Failed sends retried in a row before waiting for the next change.
-const AUTO_RETRIES: u8 = 3;
-const AUTO_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+/// A failed send is retried after this, doubling up to `AUTO_RETRY_MAX`.
+const AUTO_RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(1);
+const AUTO_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// One automatic do-not-disturb reason, kept where the shell wants it. The
 /// notification service owns the applied state, so the shell sends one
 /// command at a time and learns where it stands from that command's answer
 /// (or, with none out, the service's snapshot); whatever still differs from
 /// the latest wish is sent again. A share that starts and stops before the
-/// first answer can't leave do not disturb stuck either way.
+/// first answer can't leave do not disturb stuck either way, and a failed
+/// send is retried with a growing delay until one gets through.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct AutoReason {
     want: bool,
@@ -366,38 +370,64 @@ struct AutoReason {
     /// The value of the command on its way.
     sending: Option<bool>,
     /// Sends that failed in a row.
-    failures: u8,
+    failures: u32,
+    /// A failed send waits for its retry; the retry sends the latest wish.
+    waiting: bool,
+}
+
+/// What follows an answer.
+#[derive(Debug, PartialEq)]
+enum AutoStep {
+    Send(bool),
+    /// Send again after this long (unless a newer wish or snapshot comes first).
+    Retry(std::time::Duration),
+    Idle,
 }
 
 impl AutoReason {
     /// The value to send now, if any.
     fn next(&mut self) -> Option<bool> {
-        if self.sending.is_none() && self.applied != Some(self.want) {
+        if self.applied == Some(self.want) {
+            // Nothing pending: no retry either.
+            self.waiting = false;
+        }
+        if self.sending.is_none() && !self.waiting && self.applied != Some(self.want) {
             self.sending = Some(self.want);
             return Some(self.want);
         }
         None
     }
 
+    /// A new wish; sent at once unless a command is on its way or a retry
+    /// waits (which then sends this one instead).
     fn want(&mut self, on: bool) -> Option<bool> {
         self.want = on;
         self.next()
     }
 
     /// The service answered the command on its way (`ok`: it applied it).
-    fn answered(&mut self, ok: bool) -> Option<bool> {
+    fn answered(&mut self, ok: bool) -> AutoStep {
         let sent = self.sending.take();
         if ok {
             self.applied = sent;
             self.failures = 0;
-        } else {
-            self.applied = None;
-            self.failures = self.failures.saturating_add(1);
-            if self.failures >= AUTO_RETRIES {
-                // Wait for the next wish or snapshot.
-                return None;
-            }
+            return self.next().map_or(AutoStep::Idle, AutoStep::Send);
         }
+        self.applied = None;
+        self.failures = self.failures.saturating_add(1);
+        self.waiting = true;
+        AutoStep::Retry(self.backoff())
+    }
+
+    /// 1 s, 2 s, 4 s … up to 30 s.
+    fn backoff(&self) -> std::time::Duration {
+        let doublings = self.failures.saturating_sub(1).min(16);
+        AUTO_RETRY_FIRST.saturating_mul(1 << doublings).min(AUTO_RETRY_MAX)
+    }
+
+    /// The retry delay passed.
+    fn retry(&mut self) -> Option<bool> {
+        self.waiting = false;
         self.next()
     }
 
@@ -408,32 +438,59 @@ impl AutoReason {
             return None;
         }
         self.applied = Some(applied);
-        self.failures = 0;
         self.next()
     }
 }
 
 #[derive(Default)]
-struct AutoDndSync([AutoReason; 2]);
+struct AutoDndSync {
+    reasons: [AutoReason; 2],
+    /// A reason's retry timer; it exists only between a failed send and
+    /// its retry (a newer wish or snapshot drops it).
+    retry: [Option<gpui::Task<()>>; 2],
+}
 impl Global for AutoDndSync {}
+
+/// Runs `f` on reason `i`, then sends what it asks for. A retry timer
+/// outlives it only while the reason still waits for one.
+fn update_auto(i: usize, f: impl FnOnce(&mut AutoReason) -> Option<bool>, cx: &mut App) {
+    let sync = cx.default_global::<AutoDndSync>();
+    let send = f(&mut sync.reasons[i]);
+    if !sync.reasons[i].waiting {
+        sync.retry[i] = None;
+    }
+    if let Some(on) = send {
+        send_auto(i, on, cx);
+    }
+}
 
 fn send_auto(i: usize, on: bool, cx: &mut App) {
     let Some(service) = hub(cx).read(cx).notification_service.clone() else {
         // Sent once the service shows up (its first snapshot).
-        cx.default_global::<AutoDndSync>().0[i].sending = None;
+        cx.default_global::<AutoDndSync>().reasons[i].sending = None;
         return;
     };
     let answer = service.request(NotificationCommand::Auto(SHELL_AUTO[i], on));
     cx.spawn(async move |cx| {
         let ok = matches!(answer.recv().await, Ok(Ok(_)));
-        if !ok {
-            // A full or closed queue: try again shortly.
-            cx.background_executor().timer(AUTO_RETRY_DELAY).await;
-        }
         cx.update(|cx| {
-            let next = cx.default_global::<AutoDndSync>().0[i].answered(ok);
-            if let Some(on) = next {
-                send_auto(i, on, cx);
+            let step = cx.default_global::<AutoDndSync>().reasons[i].answered(ok);
+            match step {
+                AutoStep::Send(on) => send_auto(i, on, cx),
+                AutoStep::Retry(delay) => {
+                    let timer = cx.spawn(async move |cx| {
+                        cx.background_executor().timer(delay).await;
+                        cx.update(|cx| {
+                            if let Some(timer) = cx.default_global::<AutoDndSync>().retry[i].take() {
+                                // Finishing now; dropping it here would cancel it.
+                                timer.detach();
+                            }
+                            update_auto(i, AutoReason::retry, cx);
+                        });
+                    });
+                    cx.default_global::<AutoDndSync>().retry[i] = Some(timer);
+                }
+                AutoStep::Idle => {}
             }
         });
     })
@@ -443,10 +500,8 @@ fn send_auto(i: usize, on: bool, cx: &mut App) {
 /// The service's snapshot changed: reasons it disagrees on are sent again.
 fn observe_auto(applied: &[AutoDnd], cx: &mut App) {
     for (i, reason) in SHELL_AUTO.iter().enumerate() {
-        let send = cx.default_global::<AutoDndSync>().0[i].observed(applied.contains(reason));
-        if let Some(on) = send {
-            send_auto(i, on, cx);
-        }
+        let on = applied.contains(reason);
+        update_auto(i, |r| r.observed(on), cx);
     }
 }
 
@@ -711,14 +766,30 @@ mod tests {
 
     #[test]
     fn a_screen_watched_only_for_do_not_disturb_is_not_shown() {
-        let sharing = PrivacyState { microphone: vec![app("Call")], screen_share: vec![app("Meet")], ..Default::default() };
+        let sharing = PrivacyState { microphone: vec![app("Call")], screen_share: vec![app("Meet")], screen_in_use: true, ..Default::default() };
         let mut p = Privacy { state: sharing.clone(), monitor: None, generation: 0, screen_shown: false };
         // The chip, the panel and `privacy status` leave the screen out…
-        assert_eq!(p.shown(), PrivacyState { microphone: vec![app("Call")], ..Default::default() });
-        // …while do not disturb still sees it (`screen_shared` reads `state`).
-        assert!(!p.state.screen_share.is_empty());
+        assert_eq!(p.shown(), PrivacyState { microphone: vec![app("Call")], screen_in_use: true, ..Default::default() });
+        // …while do not disturb still sees it.
+        assert!(p.sharing_for_dnd());
         p.screen_shown = true;
         assert_eq!(p.shown(), sharing);
+    }
+
+    #[test]
+    fn a_share_from_a_never_reported_app_still_starts_do_not_disturb() {
+        // The monitor left the ignored app out of the list, not out of use.
+        let ignored = PrivacyState { screen_in_use: true, ..Default::default() };
+        let mut p = Privacy { state: PrivacyState::default(), monitor: None, generation: 0, screen_shown: true };
+        let before = p.shown();
+        let prev = p.accept(0, ignored).unwrap();
+        // Nothing shows and no notice is raised…
+        assert!(notices(&before, &p.shown()).is_empty());
+        assert!(p.shown().screen_share.is_empty());
+        // …but do not disturb sees the share start (the receiver's change
+        // check compares the same value).
+        assert!(p.sharing_for_dnd());
+        assert_ne!(prev.screen_in_use, p.state.screen_in_use);
     }
 
     #[test]
@@ -761,15 +832,15 @@ mod tests {
         assert_eq!(r.want(false), None);
         assert_eq!(r.observed(false), None);
         // The answer says "on", which is no longer wanted: "off" follows.
-        assert_eq!(r.answered(true), Some(false));
-        assert_eq!(r.answered(true), None);
+        assert_eq!(r.answered(true), AutoStep::Send(false));
+        assert_eq!(r.answered(true), AutoStep::Idle);
         assert_eq!(r.applied, Some(false));
         // The reverse: stop, start again before the answer.
         let mut r = AutoReason { want: true, applied: Some(true), ..Default::default() };
         assert_eq!(r.want(false), Some(false));
         assert_eq!(r.want(true), None);
-        assert_eq!(r.answered(true), Some(true));
-        assert_eq!(r.answered(true), None);
+        assert_eq!(r.answered(true), AutoStep::Send(true));
+        assert_eq!(r.answered(true), AutoStep::Idle);
         // A wish already applied sends nothing.
         assert_eq!(r.want(true), None);
     }
@@ -779,18 +850,49 @@ mod tests {
         let mut r = AutoReason { want: true, applied: Some(true), ..Default::default() };
         // The service lost it (restarted, or a snapshot disagrees): sent again.
         assert_eq!(r.observed(false), Some(true));
-        assert_eq!(r.answered(true), None);
+        assert_eq!(r.answered(true), AutoStep::Idle);
         assert_eq!(r.observed(true), None);
-        // A failed send is retried a few times, then waits for the next
-        // wish or snapshot.
+    }
+
+    #[test]
+    fn failed_sends_keep_retrying_with_a_capped_backoff() {
+        let secs = std::time::Duration::from_secs;
+        let mut r = AutoReason { want: true, applied: Some(true), ..Default::default() };
+        // The share ended; every send fails for a while.
         assert_eq!(r.want(false), Some(false));
-        assert_eq!(r.answered(false), Some(false));
-        assert_eq!(r.answered(false), Some(false));
-        assert_eq!(r.answered(false), None);
-        assert_eq!(r.sending, None);
-        assert_eq!(r.observed(true), Some(false));
-        assert_eq!(r.answered(true), None);
-        assert_eq!((r.applied, r.failures), (Some(false), 0));
+        let mut delays = Vec::new();
+        for _ in 0..8 {
+            let AutoStep::Retry(d) = r.answered(false) else { panic!("a failure retries") };
+            delays.push(d.as_secs());
+            assert!(r.waiting && r.sending.is_none());
+            // Waiting: the same wish again doesn't jump the queue.
+            assert_eq!(r.want(false), None);
+            assert_eq!(r.retry(), Some(false), "it never gives up");
+        }
+        assert_eq!(delays, [1, 2, 4, 8, 16, 30, 30, 30]);
+        // A newer wish during the wait replaces the pending one: the retry
+        // sends it.
+        assert_eq!(r.answered(false), AutoStep::Retry(secs(30)));
+        assert_eq!(r.want(true), None);
+        assert_eq!(r.retry(), Some(true));
+        // Success resets the backoff and sends a wish that changed meanwhile.
+        assert_eq!(r.want(false), None);
+        assert_eq!(r.answered(true), AutoStep::Send(false));
+        assert_eq!(r.failures, 0);
+        assert_eq!(r.answered(false), AutoStep::Retry(secs(1)));
+        // A snapshot showing the wish applied ends the wait: nothing is
+        // pending, so no retry (the timer is dropped).
+        assert_eq!(r.observed(false), None);
+        assert!(!r.waiting);
+        assert_eq!(r.retry(), None);
+        // So does a wish that matches what is known to be applied.
+        let mut r = AutoReason { want: true, applied: Some(false), ..Default::default() };
+        assert_eq!(r.next(), Some(true));
+        assert!(matches!(r.answered(false), AutoStep::Retry(_)));
+        assert_eq!(r.observed(false), None);
+        assert!(r.waiting, "still differs: the retry stays");
+        assert_eq!(r.want(false), None);
+        assert!(!r.waiting);
     }
 
     #[test]
