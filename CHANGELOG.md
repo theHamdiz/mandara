@@ -128,6 +128,9 @@ longer costs you settings.
   keeps them off, and a change to an idle behaviour or hook that the
   running shell can only partly read isn't applied at all. The log names
   such a setting without its value. (#364)
+Mandara's builds and releases no longer depend on Docker Hub letting
+GitHub's runners pull images.
+
 ### Under the hood
 
 - **Builds no longer stall on Docker Hub.** The Alpine and Arch Linux
