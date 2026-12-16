@@ -108,8 +108,17 @@ edit a file Limine doesn't read.
    session's reach and finishes on its own, even if Studio closed
    meanwhile: it never waits for anyone to read its progress, and writes
    every file through a scratch copy and a rename, so no change is left
-   half-written. Its result shows on the Boot tab the next time you open
-   it.
+   half-written. Each change has an id, and the root side notes under it
+   that it is running and then how it ended (readable by you, the newest
+   16 kept). If Mandara stops waiting first (after 30 minutes), a change
+   you hadn't approved yet is withdrawn and nothing changes; one that is
+   still running is reported as still finishing, not as failed: an open
+   Studio keeps showing what is known and its result once it ends,
+   `mandara msg boot apply|restore` say it still runs (or how it ended),
+   and `mandara msg boot status` lists recent changes as `running`,
+   `interrupted` or `finished` with their backup. After Studio closed, the Boot tab shows
+   the setup now in place and offers Restore for the newest apply; the
+   change's own message is only in `boot status`.
 9. **What it never does.** It never edits the kernel command line (if the
    splash needs `splash` there, it tells you), never replaces GRUB, shim,
    the Limine binary or any signed file, never touches boot entries, and
@@ -185,7 +194,7 @@ outside itself, and the renderer is told to load nothing from disk.
 ## Commands
 
 ```bash
-mandara msg boot status                     # the bootloader, firmware, splash, where their files are, and the backups
+mandara msg boot status                     # the bootloader, firmware, splash, where their files are, the backups and recent changes
 mandara msg boot list [menu|splash]         # the catalog (licence, pinned URL and SHA-256, downloaded) and installed splashes
 mandara msg boot install vimix/2k           # download, verify and prepare a theme (nothing on the system changes)
 mandara msg boot import ~/themes/my-grub.tar.gz

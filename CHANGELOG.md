@@ -124,7 +124,14 @@ overview you open.
   the next run clears what it left. Studio's Boot galleries draw at most
   two theme pictures at a time and stop the ones you no longer need, a
   second boot change is refused while the first still runs, and when a
-  companion fails, the message now says why in its own words. (#321)
+  companion fails, the message now says why in its own words, in your
+  language. If Mandara stops waiting for a boot change you approved, it
+  says the change is still finishing instead of reporting a failure:
+  Studio keeps following it and shows its result, and `mandara msg boot
+  status` lists recent changes and how they ended. One you never approved
+  is withdrawn, and nothing changes. A preview, size estimate or
+  thumbnail that failed can be tried again with Try again, and changing
+  an option while your image is drawn now draws that image again. (#321)
 
 ### Fixed
 

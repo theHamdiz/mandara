@@ -533,7 +533,7 @@ mandara msg authenticator code github  # list, copy, add <otpauth://…>, remove
 ```
 
 ```bash
-mandara msg boot status                 # bootloader in use (and how it was found), firmware, splash, files, backups
+mandara msg boot status                 # bootloader in use (and how it was found), firmware, splash, files, backups, recent changes
 mandara msg boot list menu              # boot menu catalog: licence, pinned URL + SHA-256, downloaded
 mandara msg boot install vimix/2k       # download, verify and prepare (nothing on the system changes)
 mandara msg boot import ~/Pictures/logo.svg --spinner ring   # splash, GRUB theme and Limine wallpaper from your image
