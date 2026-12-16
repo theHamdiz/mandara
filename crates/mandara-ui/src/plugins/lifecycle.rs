@@ -10,7 +10,7 @@
 //!   with the last instance;
 //! * clipboard history and the CPU / memory sampler: [`crate::hub`];
 //! * weather requests: `hub::ensure_weather`;
-//! * privacy monitor: `alerts::configure_privacy`;
+//! * privacy monitor (Privacy center and the indicators): `alerts::configure_privacy`;
 //! * tray host, soundscapes playback and the Pomodoro timer: [`sync`] here;
 //! * screen-time tracking and the dock check the registry themselves.
 
@@ -270,6 +270,7 @@ mod tests {
         "network",
         "notifications",
         "power",
+        "privacy-center",
         "quick-settings",
         "resources",
         "screenshot",

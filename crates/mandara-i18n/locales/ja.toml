@@ -11623,3 +11623,13 @@
 "Wi-Fi password" = "Wi-Fi パスワード"
 "{network} needs a password to connect." = "{network} に接続するにはパスワードが必要です。"
 "That's too long: at most {n} characters" = "長すぎます：最大 {n} 文字"
+
+# ── Privacy center plugin ─────────────────────────────────────
+"Privacy center" = "プライバシーセンター"
+"Offline mode, and what the privacy indicators watch and ignore" = "オフラインモードと、プライバシーインジケーターが見守るもの・無視するもの"
+"Shown by" = "表示するもの"
+"Watching for apps that use your microphone, camera or screen; the chip and the pill show them" = "マイク・カメラ・画面を使うアプリを見守ります。チップとピルに表示されます"
+"Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen" = "オフ: 何も見守っていません。アプリがマイク・カメラ・画面を使う間、バーのチップとピルを表示するにはオンにします"
+"Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill" = "プライバシーインジケーターのチップとピルのために、マイク・カメラ・画面共有を見守ります"
+"Lets you choose which devices are watched and which apps are never reported" = "見守るデバイスと、報告しないアプリを選べます"
+"Record or keep anything it sees, or change Offline mode when you switch it off" = "見たものを録画・保存したり、オフにしたときにオフラインモードを変えたりすること"

@@ -11625,3 +11625,13 @@
 "Wi-Fi password" = "كلمة مرور Wi-Fi"
 "{network} needs a password to connect." = "تحتاج {network} إلى كلمة مرور للاتصال."
 "That's too long: at most {n} characters" = "طويل جدًا: {n} حرف كحد أقصى"
+
+# ── Privacy center plugin ─────────────────────────────────────
+"Privacy center" = "مركز الخصوصية"
+"Offline mode, and what the privacy indicators watch and ignore" = "وضع عدم الاتصال، وما تراقبه مؤشرات الخصوصية وما تتجاهله"
+"Shown by" = "يعرضها"
+"Watching for apps that use your microphone, camera or screen; the chip and the pill show them" = "يراقب التطبيقات التي تستخدم الميكروفون أو الكاميرا أو الشاشة؛ وتعرضها الشارة والكبسولة"
+"Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen" = "متوقف: لا شيء مراقَب. شغّله لتظهر شارة في الشريط وكبسولة أثناء استخدام التطبيقات للميكروفون أو الكاميرا أو الشاشة"
+"Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill" = "يراقب الميكروفون والكاميرا ومشاركة الشاشة لشارة مؤشرات الخصوصية وكبسولتها"
+"Lets you choose which devices are watched and which apps are never reported" = "يتيح لك اختيار الأجهزة المراقَبة والتطبيقات التي لا يُبلَّغ عنها أبدًا"
+"Record or keep anything it sees, or change Offline mode when you switch it off" = "يسجّل أو يحتفظ بأي شيء يراه، أو يغيّر وضع عدم الاتصال عند إيقافه"

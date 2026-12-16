@@ -11617,3 +11617,13 @@
 "Wi-Fi password" = "Wi-Fi 密码"
 "{network} needs a password to connect." = "{network} 需要密码才能连接。"
 "That's too long: at most {n} characters" = "太长了：最多 {n} 个字符"
+
+# ── Privacy center plugin ─────────────────────────────────────
+"Privacy center" = "隐私中心"
+"Offline mode, and what the privacy indicators watch and ignore" = "离线模式，以及隐私指示器监视和忽略的内容"
+"Shown by" = "显示方式"
+"Watching for apps that use your microphone, camera or screen; the chip and the pill show them" = "正在留意使用麦克风、摄像头或屏幕的应用；由标签和胶囊显示"
+"Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen" = "已关闭：不留意任何内容。打开后，应用使用麦克风、摄像头或屏幕时，栏上会出现标签和胶囊"
+"Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill" = "为隐私指示器的标签和胶囊留意麦克风、摄像头和屏幕共享"
+"Lets you choose which devices are watched and which apps are never reported" = "可选择留意哪些设备，以及哪些应用从不报告"
+"Record or keep anything it sees, or change Offline mode when you switch it off" = "录制或保留看到的任何内容，或在关闭时改变离线模式"

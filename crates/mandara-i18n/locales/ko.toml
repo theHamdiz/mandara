@@ -11380,3 +11380,13 @@
 "Wi-Fi password" = "Wi-Fi 비밀번호"
 "{network} needs a password to connect." = "{network}에 연결하려면 비밀번호가 필요합니다."
 "That's too long: at most {n} characters" = "너무 깁니다: 최대 {n}자"
+
+# ── Privacy center plugin ─────────────────────────────────────
+"Privacy center" = "개인정보 센터"
+"Offline mode, and what the privacy indicators watch and ignore" = "오프라인 모드, 그리고 개인정보 표시기가 감시하고 무시하는 것"
+"Shown by" = "표시 위치"
+"Watching for apps that use your microphone, camera or screen; the chip and the pill show them" = "마이크, 카메라 또는 화면을 쓰는 앱을 지켜봅니다. 칩과 알약이 보여 줍니다"
+"Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen" = "꺼짐: 아무것도 지켜보지 않습니다. 앱이 마이크, 카메라 또는 화면을 쓰는 동안 바 칩과 알약을 보려면 켜세요"
+"Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill" = "개인정보 표시기 칩과 알약을 위해 마이크, 카메라, 화면 공유를 지켜봅니다"
+"Lets you choose which devices are watched and which apps are never reported" = "어떤 장치를 지켜보고 어떤 앱은 알리지 않을지 고를 수 있습니다"
+"Record or keep anything it sees, or change Offline mode when you switch it off" = "본 것을 기록하거나 보관하는 일, 또는 끌 때 오프라인 모드를 바꾸는 일"

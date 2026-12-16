@@ -11622,3 +11622,13 @@
 "Wi-Fi password" = "Mot de passe Wi-Fi"
 "{network} needs a password to connect." = "{network} nécessite un mot de passe pour se connecter."
 "That's too long: at most {n} characters" = "Trop long : {n} caractères au maximum"
+
+# ── Privacy center plugin ─────────────────────────────────────
+"Privacy center" = "Centre de confidentialité"
+"Offline mode, and what the privacy indicators watch and ignore" = "Le mode hors ligne, et ce que les indicateurs de confidentialité surveillent et ignorent"
+"Shown by" = "Affiché par"
+"Watching for apps that use your microphone, camera or screen; the chip and the pill show them" = "Surveille les apps qui utilisent le micro, la caméra ou l’écran ; la puce et la pastille les affichent"
+"Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen" = "Désactivé : rien n’est surveillé. Activez-le pour une puce dans la barre et une pastille pendant que des apps utilisent le micro, la caméra ou l’écran"
+"Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill" = "Surveille le micro, la caméra et le partage d’écran pour la puce et la pastille des indicateurs de confidentialité"
+"Lets you choose which devices are watched and which apps are never reported" = "Vous choisissez quels appareils sont surveillés et quelles apps ne sont jamais signalées"
+"Record or keep anything it sees, or change Offline mode when you switch it off" = "Enregistrer ou garder quoi que ce soit, ni modifier le mode hors ligne quand vous le désactivez"

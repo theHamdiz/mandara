@@ -11624,3 +11624,13 @@
 "Wi-Fi password" = "Wi-Fi पासवर्ड"
 "{network} needs a password to connect." = "कनेक्ट करने के लिए {network} को पासवर्ड चाहिए।"
 "That's too long: at most {n} characters" = "बहुत लंबा: अधिकतम {n} अक्षर"
+
+# ── Privacy center plugin ─────────────────────────────────────
+"Privacy center" = "गोपनीयता केंद्र"
+"Offline mode, and what the privacy indicators watch and ignore" = "ऑफ़लाइन मोड, और गोपनीयता संकेतक किस पर नज़र रखते हैं और किसे अनदेखा करते हैं"
+"Shown by" = "दिखाने वाला"
+"Watching for apps that use your microphone, camera or screen; the chip and the pill show them" = "माइक्रोफ़ोन, कैमरा या स्क्रीन इस्तेमाल करने वाले ऐप्स पर नज़र; चिप और पिल उन्हें दिखाते हैं"
+"Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen" = "बंद: किसी पर नज़र नहीं। ऐप्स के माइक्रोफ़ोन, कैमरा या स्क्रीन इस्तेमाल करते समय बार चिप और पिल के लिए इसे चालू करें"
+"Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill" = "गोपनीयता संकेतकों की चिप और पिल के लिए माइक्रोफ़ोन, कैमरा और स्क्रीन शेयरिंग पर नज़र रखता है"
+"Lets you choose which devices are watched and which apps are never reported" = "चुनने देता है कि किन डिवाइसों पर नज़र रहे और किन ऐप्स की कभी सूचना न दी जाए"
+"Record or keep anything it sees, or change Offline mode when you switch it off" = "जो देखे उसे रिकॉर्ड करना या रखना, या बंद करने पर ऑफ़लाइन मोड बदलना"

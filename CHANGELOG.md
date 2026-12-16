@@ -6,6 +6,17 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### New
+
+- **Privacy center is a plugin.** Studio → Privacy now belongs to the
+  Privacy center plugin, on by default. Its page starts with what shows
+  your privacy indicators, with the Privacy chip's switch right there and
+  a note when the chip isn't on your bar. Switched off, Mandara stops
+  watching your microphone, camera and screen sharing, and the page offers
+  the plugin back; Offline mode stays where it is and keeps its setting,
+  so switching the plugin off never takes Mandara back online. Mandara now
+  has 91 built-in plugins. (#327)
+
 ## 0.53.1 — 2026-12-16
 
 The network panel joins secured networks: Mandara now asks for Wi-Fi,

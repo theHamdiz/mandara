@@ -11281,3 +11281,13 @@
 "Wi-Fi password" = "Wi-Fi పాస్‌వర్డ్"
 "{network} needs a password to connect." = "కలవడానికి {network} కు పాస్‌వర్డ్ కావాలి."
 "That's too long: at most {n} characters" = "చాలా పొడవుగా ఉంది: గరిష్టంగా {n} అక్షరాలు"
+
+# ── Privacy center plugin ─────────────────────────────────────
+"Privacy center" = "గోప్యతా కేంద్రం"
+"Offline mode, and what the privacy indicators watch and ignore" = "ఆఫ్‌లైన్ మోడ్, మరియు గోప్యతా సూచికలు ఏమి గమనిస్తాయి, ఏమి విస్మరిస్తాయి"
+"Shown by" = "చూపించేది"
+"Watching for apps that use your microphone, camera or screen; the chip and the pill show them" = "మైక్రోఫోన్, కెమెరా లేదా స్క్రీన్ వాడే యాప్‌లను గమనిస్తోంది; చిప్, పిల్ వాటిని చూపిస్తాయి"
+"Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen" = "ఆఫ్: ఏదీ గమనించడం లేదు. యాప్‌లు మైక్రోఫోన్, కెమెరా లేదా స్క్రీన్ వాడేటప్పుడు బార్ చిప్, పిల్ కోసం దీన్ని ఆన్ చేయండి"
+"Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill" = "గోప్యతా సూచికల చిప్, పిల్ కోసం మైక్రోఫోన్, కెమెరా, స్క్రీన్ షేరింగ్‌ను గమనిస్తుంది"
+"Lets you choose which devices are watched and which apps are never reported" = "ఏ పరికరాలను గమనించాలో, ఏ యాప్‌లను ఎప్పుడూ నివేదించకూడదో ఎంచుకోనిస్తుంది"
+"Record or keep anything it sees, or change Offline mode when you switch it off" = "చూసినదాన్ని రికార్డ్ చేయడం లేదా ఉంచుకోవడం, లేదా ఆఫ్ చేసినప్పుడు ఆఫ్‌లైన్ మోడ్‌ను మార్చడం"

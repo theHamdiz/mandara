@@ -4084,6 +4084,7 @@ Let your life lightly dance on the edges of Time like dew on the tip of a leaf.
 Let your love for the Qur'an grow; that love is itself a way.
 Let your neighbours feel safe from your words and your hands.
 Let your word be true, even when it costs you something.
+Lets you choose which devices are watched and which apps are never reported
 Letter spacing
 Letter to Joë Bousquet, 1942
 Letter to Robert Hooke, 1676
@@ -5438,6 +5439,7 @@ Off. Nothing runs in the background until you turn it on.
 Off: each minimized window gets its own icon on the right side
 Off: every window gets a button of its own, with its title as the name
 Off: low-urgency notifications vanish when their popup closes
+Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen
 Off: only windows on the focused display
 Off: picking a look also brings its component designs, which you can change afterwards
 Off: pictures dropped as files are kept by reference, like any file. On: they are copied into the stash, so moving or deleting the original doesn't empty the shelf
@@ -5459,6 +5461,7 @@ Offline mode is on: nothing is downloaded
 Offline mode is on: nothing is downloaded until you turn it off (Studio → Privacy)
 Offline mode is on: the Arabic only
 Offline mode is on: the Qur'an downloads once you're online
+Offline mode, and what the privacy indicators watch and ignore
 Okakura Kakuzō
 Old cache files
 Old generations cleaned up
@@ -6130,6 +6133,7 @@ Priority {priority}
 Priority: the higher one is joined when several are in range
 Prism dispersion
 Privacy
+Privacy center
 Privacy indicators
 Private community
 Private key password
@@ -6400,6 +6404,7 @@ Record a region
 Record a window
 Record history
 Record images
+Record or keep anything it sees, or change Offline mode when you switch it off
 Record player
 Record region
 Record screen
@@ -7337,6 +7342,7 @@ Show video wallpapers as a still image: no decoding, no extra power
 Showing and hiding
 Showing the {shown} most-starred of {total} plugins. Search to narrow it down.
 Shown
+Shown by
 Shown in widgets; Find looks its coordinates up (Open-Meteo)
 Shown on the weather card
 Shown while a player is active
@@ -9398,7 +9404,9 @@ Warning before the action
 Wash strength
 Wash with care, then pray two rak'ahs with your whole heart.
 Washi tape
+Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill
 Watches your sites and services and tells you when one goes down
+Watching for apps that use your microphone, camera or screen; the chip and the pill show them
 Watercolour bleed from the lines
 Wave
 Wave at night, Lotus in daylight.

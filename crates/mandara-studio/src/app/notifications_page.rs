@@ -483,15 +483,65 @@ impl StudioView {
             .into_any_element()
     }
 
+    /// Studio → Privacy: the Privacy center plugin's page (see
+    /// `mandara_ui::plugins::privacy_center`). Off, the plugin's offer
+    /// shows over Offline mode, which stays reachable: it is a safety
+    /// switch, and switching the plugin off never changes it.
     pub(super) fn privacy_page(
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let rows = self.rows(registry::in_section(Section::Privacy), cfg, p, cx);
+        use mandara_ui::plugins::{privacy, privacy_center};
+        let registry = cx.try_global::<mandara_plugins::PluginRegistry>();
+        let center_on = registry.is_none_or(|r| r.is_enabled(privacy_center::ID, &cfg.plugins));
+        let offline = |this: &mut Self, cx: &mut Context<Self>| this.rows(registry::in_section(Section::Privacy).filter(|s| s.path == OFFLINE_PATH), cfg, p, cx);
+        if !center_on {
+            let gate = self.plugin_gate(privacy_center::ID, &PRIVACY_GATE, p, window, cx);
+            let offline = offline(self, cx);
+            return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(gate).child(offline).into_any_element();
+        }
+        let chip_on = registry.is_none_or(|r| r.is_enabled(privacy::ID, &cfg.plugins));
         let stack = self.stack_rows;
         let mono = mandara_ui::fonts::fonts(cx).mono.clone();
+        let placed = [&cfg.bar().left, &cfg.bar().center, &cfg.bar().right]
+            .iter()
+            .any(|z| z.iter().any(|id| id == privacy::ID));
+        // What shows what Privacy center finds: the indicators plugin (its
+        // chip and the privacy pill), and where the chip sits. One group
+        // instead of a separate notice card.
+        let switch = div()
+            .id("privacy-indicators-plugin")
+            .flex_none()
+            .cursor_pointer()
+            .child(mandara_ui::plugins::network::switch(chip_on, p))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.plugin_lifecycle(privacy::ID, if chip_on { mandara_ui::plugins::lifecycle::Action::Disable } else { mandara_ui::plugins::lifecycle::Action::Enable }, cx);
+            }));
+        let mut shown = vec![grouped::row(Some("shield"), t("Privacy indicators"))
+            .caption(if chip_on {
+                t("Watching for apps that use your microphone, camera or screen; the chip and the pill show them")
+            } else {
+                t("Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen")
+            })
+            .wrap()
+            .accent(chip_on)
+            .trailing(switch)
+            .render(stack, mono.clone(), p)];
+        if chip_on && !placed && cfg.privacy.indicators {
+            let open = button("privacy-open-bars", Section::Bars.icon(), Section::Bars.label(), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(Section::Bars, cx)));
+            shown.push(
+                grouped::row(Some("info"), t("The bar chip isn't placed"))
+                    .caption(tf("Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.", &[("name", &t("Privacy"))]))
+                    .wrap()
+                    .trailing(open)
+                    .render(stack, mono.clone(), p),
+            );
+        }
+        let status = grouped::section(grouped::header(t("Shown by"), None, Vec::new(), p), grouped::group(shown, true, p));
+        let rows = self.rows(registry::in_section(Section::Privacy), cfg, p, cx);
         let mic = self.ignore_list(
             "mic",
             mandara_i18n::tk("Microphone"),
@@ -516,9 +566,6 @@ impl StudioView {
             p,
             cx,
         );
-        let placed = [&cfg.bar().left, &cfg.bar().center, &cfg.bar().right]
-            .iter()
-            .any(|z| z.iter().any(|id| id == "privacy"));
         // Each list under its device's tile, one calm group.
         let device = |glyph: &'static str, list: AnyElement| {
             div()
@@ -536,28 +583,28 @@ impl StudioView {
             grouped::header(t("Never report"), Some(t("Apps you trust, e.g. a voice assistant that always listens. Case-insensitive regular expressions.").into()), Vec::new(), p),
             grouped::group(vec![device("mic", mic), device("camera", cam), device("monitor", screen)], true, p),
         );
-        let chip_note = (!placed && cfg.privacy.indicators).then(|| {
-            let open = button("privacy-open-bars", Section::Bars.icon(), Section::Bars.label(), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(Section::Bars, cx)));
-            grouped::group(
-                vec![grouped::row(Some("info"), t("The bar chip isn't placed"))
-                    .caption(tf("Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.", &[("name", &t("Privacy"))]))
-                    .wrap()
-                    .trailing(open)
-                    .render(stack, mono, p)],
-                true,
-                p,
-            )
-        });
         div()
             .row()
             .flex_col()
             .gap(px(GROUP_SECTION_GAP_PX))
+            .child(status)
             .child(rows)
-            .children(chip_note)
             .child(ignore)
             .into_any_element()
     }
 }
+
+/// Offline mode: on Privacy center's page, but not the plugin's to lock.
+const OFFLINE_PATH: &str = "/general/offline";
+
+/// Privacy center's offer while it is off (Studio → Privacy).
+const PRIVACY_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        mandara_i18n::tk("Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill"),
+        mandara_i18n::tk("Lets you choose which devices are watched and which apps are never reported"),
+    ],
+    wont: &[mandara_i18n::tk("Record or keep anything it sees, or change Offline mode when you switch it off")],
+};
 
 #[cfg(test)]
 mod tests {

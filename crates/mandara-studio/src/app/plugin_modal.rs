@@ -202,7 +202,9 @@ const OWNED_SETTINGS: &[(&str, &[&str])] = &[
     // With one shared location on, the plugins' own coordinates are unused:
     // the switch sits next to them.
     ("prayer-times", &["/location/shared"]),
-    ("privacy", &["/privacy/"]),
+    // The privacy indicators' settings are Privacy center's
+    // (`registry::required_plugin`); its page links the chip.
+    ("privacy-center", &["/general/offline"]),
     (
         "clock",
         &[

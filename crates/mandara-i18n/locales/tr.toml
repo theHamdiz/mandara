@@ -11621,3 +11621,13 @@
 "Wi-Fi password" = "Wi-Fi parolası"
 "{network} needs a password to connect." = "{network} ağına bağlanmak için parola gerekiyor."
 "That's too long: at most {n} characters" = "Çok uzun: en fazla {n} karakter"
+
+# ── Privacy center plugin ─────────────────────────────────────
+"Privacy center" = "Gizlilik merkezi"
+"Offline mode, and what the privacy indicators watch and ignore" = "Çevrimdışı mod ve gizlilik göstergelerinin neyi izleyip neyi yok saydığı"
+"Shown by" = "Gösteren"
+"Watching for apps that use your microphone, camera or screen; the chip and the pill show them" = "Mikrofonu, kamerayı veya ekranı kullanan uygulamaları izliyor; çip ve hap bunları gösterir"
+"Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen" = "Kapalı: hiçbir şey izlenmiyor. Uygulamalar mikrofonu, kamerayı veya ekranı kullanırken çubukta bir çip ve bir hap için açın"
+"Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill" = "Gizlilik göstergelerinin çipi ve hapı için mikrofonu, kamerayı ve ekran paylaşımını izler"
+"Lets you choose which devices are watched and which apps are never reported" = "Hangi aygıtların izleneceğini ve hangi uygulamaların asla bildirilmeyeceğini seçmenizi sağlar"
+"Record or keep anything it sees, or change Offline mode when you switch it off" = "Gördüğü hiçbir şeyi kaydetmek veya saklamak ya da kapattığınızda çevrimdışı modu değiştirmek"

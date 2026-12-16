@@ -167,8 +167,8 @@ impl Global for Routes {}
 
 fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
     let Some(entity) = privacy_entity(cx) else { return };
-    // The monitor belongs to the privacy plugin: off plugin, no watching.
-    let plugin_on = cx.try_global::<mandara_plugins::PluginRegistry>().is_none_or(|r| r.is_enabled(crate::plugins::privacy::ID, &cfg.plugins));
+    // Privacy center owns the watching; the indicators plugin shows it.
+    let plugin_on = crate::plugins::privacy_center::monitor_allowed(cx.try_global::<mandara_plugins::PluginRegistry>(), &cfg.plugins);
     let indicators = plugin_on && cfg.privacy.indicators && (cfg.privacy.microphone || cfg.privacy.camera || cfg.privacy.screen_share);
     // Presentation mode can follow screen sharing on its own: then the
     // screen is watched even with the privacy indicators off.

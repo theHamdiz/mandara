@@ -11621,3 +11621,13 @@
 "Wi-Fi password" = "Пароль Wi-Fi"
 "{network} needs a password to connect." = "Для подключения к {network} нужен пароль."
 "That's too long: at most {n} characters" = "Слишком длинно: не более {n} символов"
+
+# ── Privacy center plugin ─────────────────────────────────────
+"Privacy center" = "Центр конфиденциальности"
+"Offline mode, and what the privacy indicators watch and ignore" = "Автономный режим и то, за чем следят и что пропускают индикаторы конфиденциальности"
+"Shown by" = "Показывает"
+"Watching for apps that use your microphone, camera or screen; the chip and the pill show them" = "Следит за приложениями, использующими микрофон, камеру или экран; их показывают значок и капсула"
+"Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen" = "Выключено: ни за чем не следит. Включите, чтобы видеть значок на панели и капсулу, пока приложения используют микрофон, камеру или экран"
+"Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill" = "Следит за микрофоном, камерой и демонстрацией экрана для значка и капсулы индикаторов конфиденциальности"
+"Lets you choose which devices are watched and which apps are never reported" = "Позволяет выбрать, за какими устройствами следить и о каких приложениях никогда не сообщать"
+"Record or keep anything it sees, or change Offline mode when you switch it off" = "Записывать или хранить увиденное либо менять автономный режим при выключении"

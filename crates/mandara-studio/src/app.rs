@@ -2850,7 +2850,7 @@ impl Render for StudioView {
                 Section::Compositor => self.compositor_page(&cfg, &p, window, cx),
                 Section::Audio => self.audio_page(&cfg, &p, cx),
                 Section::Notifications => self.notifications_page(&cfg, &p, cx),
-                Section::Privacy => self.privacy_page(&cfg, &p, cx),
+                Section::Privacy => self.privacy_page(&cfg, &p, window, cx),
                 Section::Network => self.network_page(&cfg, &p, cx),
                 Section::Input => self.input_page(&cfg, &p, cx),
                 Section::Applications => self.apps_page(&cfg, &p, window, cx),
