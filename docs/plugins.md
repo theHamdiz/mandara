@@ -29,7 +29,7 @@ running can finish; disabling the plugin prevents a follow-up refresh.
 </tr>
 </table>
 
-The 90 first-party plugins (52 of them ship switched off, marked *opt-in*):
+The 91 first-party plugins (52 of them ship switched off, marked *opt-in*):
 
 | Plugin | What it does |
 |---|---|
