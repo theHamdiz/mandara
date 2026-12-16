@@ -631,7 +631,7 @@ impl StudioView {
                     Some(template_card(row, enabled.contains(&row.qualified), [focus.handle(at, 0, cx), focus.handle(at, 1, cx)], p, cx))
                 };
                 let built: Vec<AnyElement> = (visible.first..visible.last).filter_map(&mut card).collect();
-                let kept = visible.kept.and_then(card);
+                let kept: Vec<(usize, AnyElement)> = visible.kept.clone().filter_map(|at| Some((at, card(at)?))).collect();
                 let view = cx.entity().downgrade();
                 content = content.child(visible.render(
                     &fit,
