@@ -1361,6 +1361,19 @@ fn clip_plane_alpha(position: vec2<f32>, plane: ClipPlane) -> f32 {
     return saturate(dot(plane.normal, position) + plane.offset + 0.5);
 }
 
+// Mandara patch 22: how far past its edges a turned image is drawn, in
+// device pixels (`gpui::TURNED_SPRITE_MARGIN`).
+const TURNED_SPRITE_MARGIN: f32 = 1.0;
+
+// Mandara patch 22: `tile_position` kept within the centres of `tile`'s
+// edge texels.
+fn clamp_to_tile(tile_position: vec2<f32>, tile: AtlasTile) -> vec2<f32> {
+    let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+    let lo = (vec2<f32>(tile.bounds.origin) + 0.5) / atlas_size;
+    let hi = (vec2<f32>(tile.bounds.origin + tile.bounds.size) - 0.5) / atlas_size;
+    return clamp(tile_position, lo, max(lo, hi));
+}
+
 fn is_unit_transformation(transform: TransformationMatrix) -> bool {
     return all(transform.rotation_scale[0] == vec2<f32>(1.0, 0.0))
         && all(transform.rotation_scale[1] == vec2<f32>(0.0, 1.0))
@@ -1378,11 +1391,17 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     // Mandara patch 22: a turned image is drawn whole and clipped to its
     // content mask per fragment (a turned quad cannot be cut to a rectangle
     // by moving its corners).
+    // The quad reaches `TURNED_SPRITE_MARGIN` device pixels past the image's
+    // edges, so the pixels the edges cross are drawn and the corner SDF
+    // fades them; the texture is clamped to the tile there (fs_poly_sprite).
     if (!is_unit_transformation(sprite.transformation)) {
-        let position = unit_vertex * sprite.bounds.size + sprite.bounds.origin;
-        let transformed = transpose(sprite.transformation.rotation_scale) * position + sprite.transformation.translation;
+        let turn = sprite.transformation.rotation_scale;
+        let margin = TURNED_SPRITE_MARGIN / sqrt(max(abs(determinant(turn)), 1e-6));
+        let size = max(sprite.bounds.size, vec2<f32>(1e-6));
+        let position = sprite.bounds.origin - margin + unit_vertex * (sprite.bounds.size + 2.0 * margin);
+        let transformed = transpose(turn) * position + sprite.transformation.translation;
         out.position = to_device_position_impl(transformed);
-        out.tile_position = to_tile_position(unit_vertex, sprite.tile);
+        out.tile_position = to_tile_position((position - sprite.bounds.origin) / size, sprite.tile);
         out.clip_distances = distance_from_clip_rect_impl(transformed, mask);
         out.local_position = position;
         return out;
@@ -1406,13 +1425,16 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
 
 @fragment
 fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
-    let sample = textureSample(t_sprite, s_sprite, input.tile_position);
+    let sprite = load_poly_sprite(input.sprite_id);
+    // Mandara patch 22: a turned image's margin repeats its edge texels
+    // instead of sampling its neighbours in the atlas.
+    let tile_position = select(input.tile_position, clamp_to_tile(input.tile_position, sprite.tile), !is_unit_transformation(sprite.transformation));
+    let sample = textureSample(t_sprite, s_sprite, tile_position);
     // Alpha clip after using the derivatives.
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
 
-    let sprite = load_poly_sprite(input.sprite_id);
     // Mandara patch 22: the corners are the image's own, before its turn.
     let distance = quad_sdf(input.local_position, sprite.bounds, sprite.corner_radii);
 

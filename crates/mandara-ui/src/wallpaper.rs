@@ -34,6 +34,7 @@ use crate::state::{ShellState, config, shell, update_config};
 mod cache;
 mod fan;
 mod painted;
+mod retained;
 
 /// An online wallpaper is prefetched once the pointer rests on it this long (network politeness).
 const PREFETCH_DWELL: Duration = Duration::from_millis(450);
@@ -647,23 +648,75 @@ const MAX_QUEUED_THUMBS: usize = 256;
 /// Finished and failed thumbnails remembered before the lists start over.
 const MAX_REMEMBERED_THUMBS: usize = 4096;
 
+/// A job looked up by a borrowed path ([`Thumbnails::get_at`]): the maps
+/// are keyed by owned jobs, and building one per lookup copied the path
+/// for every picture of every frame.
+trait JobKey {
+    fn parts(&self) -> (&Path, u32, u32);
+}
+
+impl JobKey for Job {
+    fn parts(&self) -> (&Path, u32, u32) {
+        (&self.0, self.1, self.2)
+    }
+}
+
+impl JobKey for (&Path, u32, u32) {
+    fn parts(&self) -> (&Path, u32, u32) {
+        *self
+    }
+}
+
+impl<'a> std::borrow::Borrow<dyn JobKey + 'a> for Job {
+    fn borrow(&self) -> &(dyn JobKey + 'a) {
+        self
+    }
+}
+
+/// Hashes like [`Job`] does (a tuple hashes its fields in order, and a
+/// `PathBuf` as its `Path`), as `Borrow` requires.
+impl Hash for dyn JobKey + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let (path, w, h) = self.parts();
+        path.hash(state);
+        w.hash(state);
+        h.hash(state);
+    }
+}
+
+impl PartialEq for dyn JobKey + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+
+impl Eq for dyn JobKey + '_ {}
+
+/// A waiting job; `window` marks one the picker asked for for the
+/// wallpapers around its focus, dropped while still waiting once the focus
+/// moved on ([`Thumbnails::request_window`]).
+struct Queued {
+    job: Job,
+    window: bool,
+}
+
 #[derive(Default)]
 pub struct Thumbnails {
     ready: HashMap<Job, PathBuf>,
     failed: HashSet<Job>,
     requested: HashSet<Job>,
     /// Waiting jobs; the most important is last (popped first).
-    queue: Vec<Job>,
+    queue: Vec<Queued>,
     in_flight: usize,
 }
 
 impl Thumbnails {
     pub fn get(&self, path: &Path) -> Option<&PathBuf> {
-        self.ready.get(&(path.to_path_buf(), 0, 0))
+        self.get_at(path, 0, 0)
     }
 
     pub fn failed(&self, path: &Path) -> bool {
-        self.failed.contains(&(path.to_path_buf(), 0, 0))
+        self.failed_at(path, 0, 0)
     }
 
     pub fn get_job(&self, job: &Job) -> Option<&PathBuf> {
@@ -675,6 +728,16 @@ impl Thumbnails {
         self.failed.contains(job)
     }
 
+    /// [`Self::get_job`] without an owned job.
+    pub fn get_at(&self, path: &Path, w: u32, h: u32) -> Option<&PathBuf> {
+        self.ready.get(&(path, w, h) as &dyn JobKey)
+    }
+
+    /// [`Self::failed_job`] without an owned job.
+    pub fn failed_at(&self, path: &Path, w: u32, h: u32) -> bool {
+        self.failed.contains(&(path, w, h) as &dyn JobKey)
+    }
+
     /// Queues plain thumbnails (most important last).
     pub fn request(&mut self, paths: impl IntoIterator<Item = PathBuf>, cx: &mut Context<Self>) {
         self.request_jobs(paths.into_iter().map(|p| (p, 0, 0)), cx);
@@ -682,31 +745,65 @@ impl Thumbnails {
 
     /// Queues jobs (most important last: jobs are taken from the end).
     pub fn request_jobs(&mut self, jobs: impl IntoIterator<Item = Job>, cx: &mut Context<Self>) {
+        self.enqueue(jobs, false);
+        self.pump(cx);
+    }
+
+    /// The picker's jobs for the wallpapers around its focus (most
+    /// important last). They replace its previous window: whatever of that
+    /// is still waiting and not asked for again is dropped (an arrow held
+    /// through fifty wallpapers queued a large picture for each, all made
+    /// after it was let go). Jobs already running finish.
+    pub fn request_window(&mut self, jobs: Vec<Job>, cx: &mut Context<Self>) {
+        self.drop_stale_window(&jobs);
+        self.enqueue(jobs, true);
+        self.pump(cx);
+    }
+
+    /// Drops the waiting window jobs that `wanted` does not ask for again.
+    fn drop_stale_window(&mut self, wanted: &[Job]) {
+        if !self.queue.iter().any(|q| q.window) {
+            return;
+        }
+        let wanted: HashSet<&Job> = wanted.iter().collect();
+        let requested = &mut self.requested;
+        self.queue.retain(|q| {
+            let keep = !q.window || wanted.contains(&q.job);
+            if !keep {
+                requested.remove(&q.job);
+            }
+            keep
+        });
+    }
+
+    fn enqueue(&mut self, jobs: impl IntoIterator<Item = Job>, window: bool) {
         for job in jobs {
             if self.ready.contains_key(&job) || self.failed.contains(&job) {
                 continue;
             }
-            if self.requested.insert(job.clone()) {
-                self.queue.push(job);
+            if !self.requested.contains(&job) {
+                self.requested.insert(job.clone());
+                self.queue.push(Queued { job, window });
                 // Bounded: past the limit the least important waiting job
                 // (the front: the most important is last) is dropped.
                 if self.queue.len() > MAX_QUEUED_THUMBS {
                     let dropped = self.queue.remove(0);
-                    self.requested.remove(&dropped);
+                    self.requested.remove(&dropped.job);
                 }
-            } else if let Some(i) = self.queue.iter().position(|x| *x == job) {
-                // Re-prioritise something already queued.
-                let job = self.queue.remove(i);
-                self.queue.push(job);
+            } else if let Some(i) = self.queue.iter().position(|q| q.job == job) {
+                // Re-prioritise something already queued; a request from
+                // outside the picker's window keeps it for good.
+                let mut queued = self.queue.remove(i);
+                queued.window &= window;
+                self.queue.push(queued);
             }
         }
-        self.pump(cx);
     }
 
     /// Starts queued jobs up to [`MAX_THUMB_JOBS`].
     fn pump(&mut self, cx: &mut Context<Self>) {
         while self.in_flight < MAX_THUMB_JOBS {
-            let Some(job) = self.queue.pop() else { break };
+            let Some(Queued { job, .. }) = self.queue.pop() else { break };
             self.in_flight += 1;
             let work = job.clone();
             let task = cx.background_executor().spawn(async move {
@@ -1698,10 +1795,12 @@ pub struct PickerView {
     generated: HashSet<PathBuf>,
     gen_job: Option<u64>,
     gen_error: Option<String>,
-    /// Images drawn this session (thumbnails, slices, previews): released
-    /// from GPUI's image cache when the picker goes, or every session kept
-    /// its decoded pixels for good.
-    painted: HashSet<PathBuf>,
+    /// Images drawn (thumbnails, slices, previews): each frame releases
+    /// from GPUI's image cache the ones it neither drew nor still wants, and
+    /// the picker releases the rest when it goes, or their decoded pixels
+    /// stayed for good. `evicting` is the sweep's reused scratch list.
+    retained: retained::Retained,
+    evicting: Vec<PathBuf>,
     /// Rays and Arc: what their last request to the thumbnail worker was
     /// for, so frames that only move the spring do not ask again, and
     /// whether the worker finished something since (asked again then).
@@ -1756,7 +1855,8 @@ impl PickerView {
             generated: HashSet::new(),
             gen_job: None,
             gen_error: None,
-            painted: HashSet::new(),
+            retained: retained::Retained::default(),
+            evicting: Vec::new(),
             jobs_key: None,
             jobs_dirty: true,
             captions: HashMap::new(),
@@ -1764,8 +1864,13 @@ impl PickerView {
         // A picker removed without its outro (its output went away) still
         // lets go of its images.
         cx.on_release(|this: &mut Self, cx| {
-            for path in this.painted.drain() {
+            let mut released = false;
+            for path in this.retained.drain() {
                 crate::image_cache::forget_path(&path, cx);
+                released = true;
+            }
+            if released {
+                mandara_services::memory::request_trim();
             }
         })
         .detach();
@@ -2299,7 +2404,7 @@ impl PickerView {
             if self.jobs_due(self.jobs_key(1, [bw, bh, 0, 0], lo, hi)) {
                 let mut jobs: Vec<Job> = self.by_distance(reach).map(|slot| (self.all[self.shown[slot]].clone(), 0, 0)).collect();
                 jobs.extend(self.by_distance(1).map(|slot| (self.all[self.shown[slot]].clone(), bw, bh | PICKER_JOB)));
-                self.thumbs.update(cx, |t, cx| t.request_jobs(jobs, cx));
+                self.thumbs.update(cx, |t, cx| t.request_window(jobs, cx));
             }
             let thumbs = self.thumbs.read(cx);
             let mut marks = Vec::new();
@@ -2308,13 +2413,20 @@ impl PickerView {
                 let rel = slot as f32 - f.offset;
                 let span = rays.span(rel);
                 if !rays.visible(span) {
+                    // Off screen for now, about to turn in.
+                    if let Some(p) = thumbs.get(path) {
+                        self.retained.keep(p);
+                    }
                     continue;
                 }
                 let (x, y, w, h) = rays.frame(span);
                 let e = (1.0 - rel.abs()).clamp(0.0, 1.0);
-                let thumb = thumbs.get(path).cloned();
-                let detail = thumbs.get_job(&(path.clone(), bw, bh | PICKER_JOB)).cloned().filter(|_| e > 0.0);
-                self.painted.extend(thumb.iter().chain(detail.iter()).cloned());
+                let thumb = thumbs.get(path);
+                let detail = thumbs.get_at(path, bw, bh | PICKER_JOB).filter(|_| e > 0.0);
+                for p in thumb.into_iter().chain(detail) {
+                    self.retained.mark(p);
+                }
+                let (thumb, detail) = (thumb.cloned(), detail.cloned());
                 let alpha = side_alpha(rel, RAYS_SIDE_ALPHA, RAYS_FADE, RAYS_MIN_ALPHA) * f.alpha;
                 let unreadable = thumb.is_none() && detail.is_none() && thumbs.failed(path);
                 let picture = div()
@@ -2328,6 +2440,12 @@ impl PickerView {
                     .when_some(detail, |el, p| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(e)));
                 out.push(fan::cut(picture, rays.cuts(span)).into_any_element());
                 marks.extend(self.marks(path, unreadable, e > 0.5, rays.anchor(span, RAYS_BADGE_AT), alpha, f.palette));
+            }
+            // The focus's and its neighbours' large pictures stay ready.
+            for slot in self.by_distance(1) {
+                if let Some(p) = thumbs.get_at(&self.all[self.shown[slot]], bw, bh | PICKER_JOB) {
+                    self.retained.keep(p);
+                }
             }
             // One layer takes the clicks: the ray under the pointer, by angle
             // (the pictures' boxes overlap; their wedges do not).
@@ -2400,7 +2518,7 @@ impl PickerView {
             let mut jobs: Vec<Job> = self.by_distance(reach).map(|slot| (self.all[self.shown[slot]].clone(), cjw, cjh | PICKER_JOB)).collect();
             jobs.extend(self.by_distance(1).map(|slot| (self.all[self.shown[slot]].clone(), BACKDROP_W, BACKDROP_H | BLUR_JOB)));
             jobs.extend(self.by_distance(1).map(|slot| (self.all[self.shown[slot]].clone(), pjw, pjh | PICKER_JOB)));
-            self.thumbs.update(cx, |t, cx| t.request_jobs(jobs, cx));
+            self.thumbs.update(cx, |t, cx| t.request_window(jobs, cx));
         }
         let thumbs = self.thumbs.read(cx);
         // The backdrop and preview cross-fade between the two wallpapers the
@@ -2426,14 +2544,21 @@ impl PickerView {
                 continue;
             }
             let path = &self.all[self.shown[slot]];
-            if let Some(blur) = thumbs.get_job(&(path.clone(), BACKDROP_W, BACKDROP_H | BLUR_JOB)).cloned() {
-                self.painted.insert(blur.clone());
-                out.push(img(blur).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(alpha * f.alpha).into_any_element());
+            if let Some(blur) = thumbs.get_at(path, BACKDROP_W, BACKDROP_H | BLUR_JOB) {
+                self.retained.mark(blur);
+                out.push(img(blur.clone()).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(alpha * f.alpha).into_any_element());
             }
-            let detail = thumbs.get_job(&(path.clone(), pjw, pjh | PICKER_JOB)).or_else(|| thumbs.get_job(&(path.clone(), cjw, cjh | PICKER_JOB))).cloned();
+            let detail = thumbs.get_at(path, pjw, pjh | PICKER_JOB).or_else(|| thumbs.get_at(path, cjw, cjh | PICKER_JOB));
             if let Some(p) = detail {
-                self.painted.insert(p.clone());
-                preview_el = preview_el.child(img(p).absolute().inset_0().size_full().rounded(px(crate::style::radius(ARC_PREVIEW_RADIUS))).object_fit(ObjectFit::Cover).opacity(alpha));
+                self.retained.mark(p);
+                preview_el = preview_el.child(img(p.clone()).absolute().inset_0().size_full().rounded(px(crate::style::radius(ARC_PREVIEW_RADIUS))).object_fit(ObjectFit::Cover).opacity(alpha));
+            }
+        }
+        // The focus's and its neighbours' backdrops and previews stay ready.
+        for slot in self.by_distance(1) {
+            let path = &self.all[self.shown[slot]];
+            for p in thumbs.get_at(path, BACKDROP_W, BACKDROP_H | BLUR_JOB).into_iter().chain(thumbs.get_at(path, pjw, pjh | PICKER_JOB)) {
+                self.retained.keep(p);
             }
         }
         out.push(div().absolute().inset_0().bg(frame_color(f.palette).with_alpha(ARC_SCRIM * f.alpha).hsla()).into_any_element());
@@ -2474,12 +2599,19 @@ impl PickerView {
             let card = arc.card(rel);
             let (w, h) = card.size;
             let (x, y) = (card.centre.0 - w / 2.0, card.centre.1 - h / 2.0 + rise);
+            let picture = thumbs.get_at(path, cjw, cjh | PICKER_JOB);
             if x + w * 2.0 < 0.0 || x - w > f.sw || y > f.sh {
+                // Off screen for now, about to slide in.
+                if let Some(p) = picture {
+                    self.retained.keep(p);
+                }
                 continue;
             }
-            let picture = thumbs.get_job(&(path.clone(), cjw, cjh | PICKER_JOB)).cloned();
-            let unreadable = picture.is_none() && thumbs.failed_job(&(path.clone(), cjw, cjh | PICKER_JOB));
-            self.painted.extend(picture.iter().cloned());
+            let unreadable = picture.is_none() && thumbs.failed_at(path, cjw, cjh | PICKER_JOB);
+            if let Some(p) = picture {
+                self.retained.mark(p);
+            }
+            let picture = picture.cloned();
             let alpha = side_alpha(rel, ARC_SIDE_ALPHA, ARC_FADE, ARC_MIN_ALPHA) * f.alpha;
             let outline = ((card.focus - ARC_OUTLINE_FROM) / (1.0 - ARC_OUTLINE_FROM)).clamp(0.0, 1.0);
             let radius = px(crate::style::radius(ARC_CARD_RADIUS));
@@ -2547,8 +2679,15 @@ impl Render for PickerView {
         let dt = self.clock.tick(Instant::now());
         let moving = self.appear.step(dt) | self.offset.step(dt);
         if self.closing && self.appear.value() <= 0.01 {
-            for path in self.painted.drain() {
+            let mut released = false;
+            for path in self.retained.drain() {
                 crate::image_cache::evict_path(&path, window, cx);
+                released = true;
+            }
+            // The pictures' decoded pixels are back with the allocator: hand
+            // what it can of them back to the system (coalesced, off the UI).
+            if released {
+                mandara_services::memory::request_trim();
             }
             window.remove_window();
             return div().id("picker-root").size_full().into_any_element();
@@ -2558,6 +2697,9 @@ impl Render for PickerView {
         } else {
             self.clock.idle();
         }
+        // What this frame draws or still wants is marked below; the rest is
+        // released at its end.
+        self.retained.begin_frame();
         let appear = self.appear.value().clamp(0.0, 1.2);
         let shown_alpha = appear.min(1.0);
         let offset = self.offset.value();
@@ -2577,17 +2719,14 @@ impl Render for PickerView {
             mandara_config::PickerStyle::Rays | mandara_config::PickerStyle::Arc => 0,
         };
 
-        // Thumbnails for what's visible, nearest first (workers pop from the end).
-        if style == mandara_config::PickerStyle::Carousel {
-            let mut wanted: Vec<PathBuf> = Vec::new();
-            for d in (0..=reach + 4).rev() {
-                for i in [self.selected as isize + d, self.selected as isize - d] {
-                    if i >= 0 && (i as usize) < self.shown.len() {
-                        wanted.push(self.all[self.shown[i as usize]].clone());
-                    }
-                }
+        // Thumbnails for what's visible, nearest first (workers pop from the
+        // end), asked for again only when the window or the worker moved on.
+        if style == mandara_config::PickerStyle::Carousel && !self.shown.is_empty() {
+            let (lo, hi) = self.window_of(reach + 4);
+            if self.jobs_due(self.jobs_key(4, [0; 4], lo, hi)) {
+                let jobs: Vec<Job> = self.by_distance(reach + 4).map(|slot| (self.all[self.shown[slot]].clone(), 0, 0)).collect();
+                self.thumbs.update(cx, |t, cx| t.request_window(jobs, cx));
             }
-            self.thumbs.update(cx, |t, cx| t.request(wanted, cx));
         }
 
         let current = cfg.wallpaper.path.clone();
@@ -2605,23 +2744,27 @@ impl Render for PickerView {
             let q8 = |v: f32| ((v * scale / 8.0).round() * 8.0).max(8.0) as u32;
             let (sjw, sjh) = (q8(slices.slice.0), q8(slices.slice.1));
             let (bjw, bjh) = (q8(slices.expanded.0 * 0.8), q8(slices.expanded.1 * 0.8));
-            let lo = (self.selected as isize - reach).max(0) as usize;
-            let hi = ((self.selected as isize + reach) as usize).min(self.shown.len() - 1);
-            let mut jobs: Vec<Job> = Vec::new();
-            for slot in (lo..=hi).rev() {
-                jobs.push((self.all[self.shown[slot]].clone(), sjw, sjh));
-            }
-            for d in [1isize, -1, 0] {
-                let i = self.selected as isize + d;
-                if i >= 0 && (i as usize) < self.shown.len() {
-                    jobs.push((self.all[self.shown[i as usize]].clone(), bjw, bjh));
+            let (lo, hi) = self.window_of(reach);
+            if self.jobs_due(self.jobs_key(3, [sjw, sjh, bjw, bjh], lo, hi)) {
+                let mut jobs: Vec<Job> = (lo..=hi).rev().map(|slot| (self.all[self.shown[slot]].clone(), sjw, sjh)).collect();
+                for d in [1isize, -1, 0] {
+                    let i = self.selected as isize + d;
+                    if i >= 0 && (i as usize) < self.shown.len() {
+                        jobs.push((self.all[self.shown[i as usize]].clone(), bjw, bjh));
+                    }
                 }
+                self.thumbs.update(cx, |t, cx| t.request_window(jobs, cx));
             }
-            self.thumbs.update(cx, |t, cx| t.request_jobs(jobs, cx));
             let thumbs = self.thumbs.read(cx);
             // Far slices first so nearer ones overlap them.
-            let mut order: Vec<usize> = (lo..=hi).collect();
+            let mut order: smallvec::SmallVec<[usize; 16]> = (lo..=hi).collect();
             order.sort_by(|a, b| (*b as f32 - offset).abs().total_cmp(&(*a as f32 - offset).abs()));
+            // The focus's and its neighbours' large slices stay ready.
+            for slot in self.by_distance(1) {
+                if let Some(p) = thumbs.get_at(&self.all[self.shown[slot]], bjw, bjh) {
+                    self.retained.keep(p);
+                }
+            }
             for slot in order {
                 let path = &self.all[self.shown[slot]];
                 let rel = slot as f32 - offset;
@@ -2629,19 +2772,26 @@ impl Render for PickerView {
                 let y = y + (1.0 - shown_alpha) * 40.0;
                 let lean = SHEAR * h;
                 let (left, width) = (x - lean / 2.0, w + lean);
+                let slice_img = thumbs.get_at(path, sjw, sjh);
                 if left + width < 0.0 || left > sw {
+                    // Off screen for now, about to slide in.
+                    if let Some(p) = slice_img {
+                        self.retained.keep(p);
+                    }
                     continue;
                 }
                 let e = (1.0 - rel.abs()).clamp(0.0, 1.0);
                 let is_video = mandara_media::is_video(path);
                 let is_generated = self.generated.contains(path);
-                let slice_img = thumbs.get_job(&(path.clone(), sjw, sjh)).cloned();
-                let big_img = thumbs.get_job(&(path.clone(), bjw, bjh)).cloned();
-                self.painted.extend(slice_img.iter().chain(big_img.iter().filter(|_| e > 0.0)).cloned());
+                let big_img = thumbs.get_at(path, bjw, bjh);
+                for p in slice_img.into_iter().chain(big_img.filter(|_| e > 0.0)) {
+                    self.retained.mark(p);
+                }
+                let (slice_img, big_img) = (slice_img.cloned(), big_img.cloned());
                 let ready = slice_img.is_some() || big_img.is_some();
                 // An unreadable file (corrupt, or not an image despite its
                 // name) says so instead of looking forever like it loads.
-                let unreadable = !ready && thumbs.failed_job(&(path.clone(), sjw, sjh));
+                let unreadable = !ready && thumbs.failed_at(path, sjw, sjh);
                 let placeholder = palette.surface_container_high.with_alpha(0.7);
                 cards.push(
                     div()
@@ -2715,7 +2865,12 @@ impl Render for PickerView {
                 // Entrance: cards rise and fan out from the centre.
                 let x = cx0 + slot_center(rel, big, small, gap) * (0.85 + 0.15 * shown_alpha) - w / 2.0;
                 let y = cy0 - h / 2.0 + (1.0 - shown_alpha) * 50.0;
+                let thumb = thumbs.get(path);
                 if x + w < 0.0 || x > sw {
+                    // Off screen for now, about to slide in.
+                    if let Some(p) = thumb {
+                        self.retained.keep(p);
+                    }
                     continue;
                 }
                 let focus = (1.0 - rel.abs()).clamp(0.0, 1.0);
@@ -2724,8 +2879,10 @@ impl Render for PickerView {
                 let is_current = current.as_deref() == Some(path.as_path());
                 let is_video = mandara_media::is_video(path);
                 let is_generated = self.generated.contains(path);
-                let thumb = thumbs.get(path).cloned();
-                self.painted.extend(thumb.iter().cloned());
+                if let Some(p) = thumb {
+                    self.retained.mark(p);
+                }
+                let thumb = thumb.cloned();
                 let failed = thumbs.failed(path);
                 cards.push(
                     div()
@@ -2917,6 +3074,12 @@ impl Render for PickerView {
             mandara_config::PickerStyle::Arc => CONTROLS_EDGE - (1.0 - shown_alpha) * CONTROLS_RISE,
         };
         // Rays and Arc draw their own backdrop.
+        // Pictures this frame neither drew nor wants next leave GPUI's image
+        // cache now, not when the picker closes.
+        self.retained.sweep(&mut self.evicting);
+        for path in self.evicting.drain(..) {
+            crate::image_cache::evict_path(&path, window, cx);
+        }
         let veil = if matches!(style, mandara_config::PickerStyle::Rays | mandara_config::PickerStyle::Arc) { 0.0 } else { 0.32 * shown_alpha };
 
         div()
@@ -2984,6 +3147,70 @@ mod tests {
         // The thumbnail serves crops it has the pixels for.
         assert!(thumbnail_covers(THUMB_W, THUMB_H) && thumbnail_covers(300, 400) && thumbnail_covers(720, 200));
         assert!(!thumbnail_covers(300, 600) && !thumbnail_covers(1000, 400));
+    }
+
+    /// Lookups by a borrowed path find exactly what the owned job finds.
+    #[test]
+    fn thumbnail_lookups_borrow_the_path() {
+        let mut t = Thumbnails::default();
+        let wall = PathBuf::from("/walls/a.png");
+        t.ready.insert((wall.clone(), 0, 0), PathBuf::from("/cache/a-thumb.jpg"));
+        t.ready.insert((wall.clone(), 320, 480 | PICKER_JOB), PathBuf::from("/cache/a-pick.jpg"));
+        t.failed.insert((wall.clone(), BACKDROP_W, BACKDROP_H | BLUR_JOB));
+        assert_eq!(t.get(&wall), Some(&PathBuf::from("/cache/a-thumb.jpg")));
+        assert_eq!(t.get_at(&wall, 320, 480 | PICKER_JOB), t.get_job(&(wall.clone(), 320, 480 | PICKER_JOB)));
+        assert!(t.get_at(&wall, 320, 480 | PICKER_JOB).is_some());
+        assert!(t.get_at(&wall, 320, 480).is_none() && t.get_at(Path::new("/walls/b.png"), 0, 0).is_none());
+        assert!(t.failed_at(&wall, BACKDROP_W, BACKDROP_H | BLUR_JOB) && !t.failed(&wall));
+        // Equal paths spelled differently are the same key, as for `PathBuf`.
+        assert!(t.get(Path::new("/walls//a.png")).is_some());
+    }
+
+    /// The picker's window requests replace each other while waiting: an
+    /// arrow held through fifty wallpapers leaves only the last window's
+    /// jobs queued, not a large picture for every wallpaper passed. Jobs
+    /// already running and requests from outside the window stay.
+    #[test]
+    fn a_moving_window_drops_its_stale_waiting_jobs() {
+        let wall = |i: usize| PathBuf::from(format!("/walls/{i:02}.png"));
+        let window = |sel: usize| -> Vec<Job> {
+            let mut jobs: Vec<Job> = (sel.saturating_sub(2)..=sel + 2).map(|i| (wall(i), 0, 0)).collect();
+            jobs.extend((sel.saturating_sub(1)..=sel + 1).map(|i| (wall(i), 2048, 1104 | PICKER_JOB)));
+            jobs.push((wall(sel), BACKDROP_W, BACKDROP_H | BLUR_JOB));
+            jobs
+        };
+        let mut t = Thumbnails::default();
+        // A launcher picture asked for outside the picker, and one of the
+        // picker's own also asked for from outside.
+        let fit = (wall(0), 256, 256 | FIT_JOB);
+        t.enqueue([fit.clone()], false);
+        t.enqueue(window(0), true);
+        // Two jobs start (popped from the end, as `pump` does).
+        let running: Vec<Job> = (0..2).map(|_| t.queue.pop().unwrap().job).collect();
+        t.enqueue([(wall(1), 0, 0)], false);
+        for sel in 1..50 {
+            let jobs = window(sel);
+            t.drop_stale_window(&jobs);
+            t.enqueue(jobs, true);
+        }
+        let queued: HashSet<&Job> = t.queue.iter().map(|q| &q.job).collect();
+        let last: HashSet<Job> = window(49).into_iter().collect();
+        assert!(t.queue.len() <= last.len() + 2, "{} jobs waiting", t.queue.len());
+        for q in &t.queue {
+            assert!(last.contains(&q.job) || !q.window, "stale window job still waiting: {:?}", q.job);
+        }
+        assert!(queued.contains(&fit), "a request from outside the picker stays");
+        assert!(queued.contains(&(wall(1), 0, 0)), "a job asked for outside the window too stays");
+        let picker_jobs = t.queue.iter().filter(|q| q.job.2 & (PICKER_JOB | BLUR_JOB) != 0).count();
+        assert_eq!(picker_jobs, 4, "the last focus's three large pictures and backdrop");
+        // Requested = waiting + running, so finished running jobs clear and
+        // dropped ones can be asked for again.
+        assert_eq!(t.requested.len(), t.queue.len() + running.iter().filter(|j| !queued.contains(j)).count());
+        for job in &running {
+            assert!(t.requested.contains(job), "running jobs are not cancelled: {job:?}");
+        }
+        t.enqueue(window(0), true);
+        assert!(t.queue.iter().any(|q| q.job == (wall(0), 2048, 1104 | PICKER_JOB)), "a dropped job can be asked for again");
     }
 
     #[test]

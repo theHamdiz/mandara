@@ -459,19 +459,30 @@ words: the WebGL decoder's stride and `read_clip_plane` follow).
 
 * `vs_poly_sprite`: a sprite whose transformation is not the unit matrix is
   drawn whole, transformed, and clipped to its content mask per fragment
-  (patch 15's vertex-stage clip only works for upright quads). Upright
-  sprites keep patch 15 exactly. Both pass the position in the image's own
-  frame as a new varying, `local_position`.
+  (patch 15's vertex-stage clip only works for upright quads). Its quad
+  reaches `TURNED_SPRITE_MARGIN` (one device pixel, `gpui`'s constant of
+  the same name, which the scene culls and orders by) past the image's
+  edges: rasterising the turned quad as is drew only pixels whose centres
+  lay inside it, so its slanted edges stepped. Upright sprites keep patch
+  15 exactly. Both pass the position in the image's own frame as a new
+  varying, `local_position`.
 * `fs_poly_sprite` measures the rounded corners at `local_position`, so a
-  turned card keeps its own rounded, anti-aliased edges, and multiplies the
-  coverage of both cuts (`clip_plane_alpha`: one pixel of anti-aliasing across
-  each line). The default planes give 1, so upright, uncut images draw as
+  turned card keeps its own rounded, anti-aliased edges (the corner SDF fades
+  the margin out), and multiplies the coverage of both cuts
+  (`clip_plane_alpha`: one pixel of anti-aliasing across each line). A
+  turned sprite's texture position is clamped to its tile's edge texels
+  (`clamp_to_tile`), so the margin repeats the picture's edge instead of
+  sampling its neighbours in the atlas. The default planes give 1 and an
+  upright sprite samples exactly where it did (a `select`, not a branch, so
+  sampling stays in uniform control flow), so upright, uncut images draw as
   before.
 
 New test `poly_sprites_are_cut_and_turned` (headless): a solid image cut by
-two lines through one point keeps exactly the wedge between them, and a bar
+two lines through one point keeps exactly the wedge between them, a bar
 turned a quarter around its centre stands upright with its rounded corners
-following the turn. `webgl_record_sizes_match_shader_word_strides` checks the
+following the turn, and a square turned 45° fades across its edges (a pixel
+whose centre is a quarter pixel outside is partly drawn on each of the four
+sides, the one just inside nearly solid, the next one out clear). `webgl_record_sizes_match_shader_word_strides` checks the
 new 42-word record, and both shader variants still validate with naga.
 
 ## Tests

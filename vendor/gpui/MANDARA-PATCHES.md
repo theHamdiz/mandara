@@ -204,12 +204,23 @@ size and angle, re-made every frame the fan turns. The GPU does it instead
   colour fringes do not survive a turn); `paint_svg` composes its own
   transformation after it. Outside the scope every sprite carries the unit
   matrix and default cuts, exactly upstream's output.
-* Hit testing, layout and culling still use the untransformed bounds.
+* `Scene::insert_primitive` culls a turned image and gives it its draw
+  order by `PolychromeSprite::drawn_bounds`: the axis-aligned hull of its
+  turned corners, widened by `TURNED_SPRITE_MARGIN` (1 device pixel, the
+  margin `gpui_wgpu` draws past its edges). An upright sprite's is exactly
+  its bounds, so everything else is ordered as before. Without it a turned
+  card was culled when only its upright box left the mask, and a quad
+  painted later over a corner that only the turn reached was drawn under
+  it. Hit testing and layout still use the untransformed bounds.
 
-Test: `scene::tests::clip_planes_and_sprite_turns` (a cut's side and
+Tests: `scene::tests::clip_planes_and_sprite_turns` (a cut's side and
 distance, the default keeping everything, a quarter turn at 2× landing on
-the right device pixel); the drawing itself is tested headless in
-`gpui_wgpu` (patch 22). The scene test module's `TransitionSprite` fixture
+the right device pixel) and
+`scene::tests::turned_sprites_are_ordered_and_culled_by_their_turned_footprint`
+(the hull of a quarter-turned bar; a later quad over its turned end is
+ordered over it while the upright bar shares its order; a bar outside the
+mask upright but turned into it is kept); the drawing itself is tested
+headless in `gpui_wgpu` (patch 22). The scene test module's `TransitionSprite` fixture
 now fills `ContentMask::corner_radii` too, so the module compiles again.
 
 ## Tests

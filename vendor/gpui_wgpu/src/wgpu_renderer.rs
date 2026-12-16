@@ -3767,6 +3767,27 @@ mod tests {
         }
         // The rounded corners turn with it: the bar's far corners are cut.
         assert!(image.get_pixel(28, 12).0[0] < 128 && image.get_pixel(35, 51).0[0] < 128, "rounded corners in the image's frame");
+
+        // A 32 × 32 square turned 45° around its centre: a diamond whose
+        // edge |dx| + |dy| = 16√2 crosses pixels, which fade across it. The
+        // pixel whose centre is a quarter pixel outside the edge is partly
+        // drawn (it was not drawn at all when the turned quad was rasterised
+        // as is), the one 0.44 px inside nearly fully, the one 0.97 px
+        // outside not at all.
+        let square = solid_quad(16.0, 16.0, 32.0, 32.0, gpui::red()).bounds;
+        let turn = TransformationMatrix::unit().translate(centre).rotate(Radians(std::f32::consts::FRAC_PI_4)).translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
+        let mut scene = Scene::default();
+        scene.insert_primitive(sprite(square, Corners::default(), turn, Default::default()));
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        let red = |x: u32, y: u32| image.get_pixel(x, y).0[0];
+        assert_pixel(&image, 32, 32, RED);
+        for (outside, inside, beyond) in [((43, 43), (43, 42), (44, 43)), ((20, 20), (20, 21), (19, 20)), ((43, 20), (42, 20), (43, 19)), ((20, 43), (21, 43), (20, 44))] {
+            let (soft, solid, none) = (red(outside.0, outside.1), red(inside.0, inside.1), red(beyond.0, beyond.1));
+            assert!((16..=200).contains(&soft), "the edge fades outside it at {outside:?}: {soft}");
+            assert!(solid > soft && solid >= 200, "just inside is nearly solid at {inside:?}: {solid}");
+            assert!(none <= 8, "a pixel further out stays clear at {beyond:?}: {none}");
+        }
         Ok(())
     }
 
