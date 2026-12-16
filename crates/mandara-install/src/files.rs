@@ -123,10 +123,11 @@ pub struct Unrestored {
 ///    permission error removes every staged and kept copy and changes
 ///    nothing.
 /// 2. When more than one file switches, a journal beside the first
-///    destination names every destination, its staged and kept copy and
-///    the staged file's identity, so an install stopped between two
-///    renames (killed, or the machine went down) is undone by the next
-///    one ([`undo_interrupted`]).
+///    destination given (switched or not) names every destination, its
+///    staged and kept copy and the staged file's identity, so an install
+///    stopped between two renames (killed, or the machine went down) is
+///    undone by the next one ([`undo_interrupted`]). Every destination is
+///    in that folder.
 /// 3. Each is renamed into place. An error puts every replaced file back
 ///    (and removes one that wasn't there before).
 /// 4. The journal goes, then the kept copies.
@@ -169,8 +170,10 @@ pub(crate) fn prepare<'a>(pairs: &[(&Path, &'a Path)]) -> Result<Switch<'a>, Ins
         .map_err(at)?;
         entries.push((tmp.into_temp_path(), dst, kept));
     }
-    let journal = match entries.first() {
-        Some((_, first, _)) if entries.len() > 1 => Some(write_journal(first, &entries).map_err(|error| InstallError { path: journal_path(first), error, unrestored: Vec::new() })?),
+    // Beside the first destination given, even when that one is already
+    // in place: the one place the next install looks.
+    let journal = match pairs.first() {
+        Some(&(_, first)) if entries.len() > 1 => Some(write_journal(first, &entries).map_err(|error| InstallError { path: journal_path(first), error, unrestored: Vec::new() })?),
         _ => None,
     };
     Ok(Switch { entries, journal })
@@ -274,8 +277,11 @@ struct Journaled {
     id: String,
 }
 
-fn read_journal(text: &str) -> Option<Vec<Journaled>> {
+/// The entries of the journal `text` kept in `dir`; `None` when it isn't
+/// one, or names a file anywhere else (it only ever names files beside it).
+fn read_journal(text: &str, dir: &Path) -> Option<Vec<Journaled>> {
     use mandara_version::companions::decode_path;
+    let beside = |hex: &str| decode_path(hex).filter(|p| p.parent() == Some(dir) && p.file_name().is_some());
     let mut lines = text.lines();
     if lines.next()? != JOURNAL_HEADER {
         return None;
@@ -284,7 +290,7 @@ fn read_journal(text: &str) -> Option<Vec<Journaled>> {
         .map(|line| {
             let mut fields = line.splitn(4, ' ');
             let (dst, staged, kept, id) = (fields.next()?, fields.next()?, fields.next()?, fields.next()?);
-            Some(Journaled { dst: decode_path(dst)?, staged: decode_path(staged)?, kept: if kept == "-" { None } else { Some(decode_path(kept)?) }, id: id.to_string() })
+            Some(Journaled { dst: beside(dst)?, staged: beside(staged)?, kept: if kept == "-" { None } else { Some(beside(kept)?) }, id: id.to_string() })
         })
         .collect()
 }
@@ -304,8 +310,8 @@ pub fn interrupted(first: &Path) -> bool {
 /// file it put there (or was already put back by an earlier, interrupted
 /// undo): when anything replaced one since (an update, say), that newer
 /// state stands and only the leftover staged and kept copies are removed.
-/// A journal that can't be read is removed. Running it again after it
-/// stopped halfway finishes the job.
+/// A journal that can't be read, or names a file outside its folder, is
+/// removed. Running it again after it stopped halfway finishes the job.
 pub fn undo_interrupted(first: &Path) -> std::io::Result<Vec<PathBuf>> {
     use mandara_version::companions::identity;
     let journal = journal_path(first);
@@ -319,7 +325,7 @@ pub fn undo_interrupted(first: &Path) -> std::io::Result<Vec<PathBuf>> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(std::io::Error::new(e.kind(), format!("{}: {e}", p.display()))),
         _ => Ok(()),
     };
-    let entries = read_journal(&text).unwrap_or_default();
+    let entries = read_journal(&text, parent(first)).unwrap_or_default();
     // A switched destination still holds its new file, or an earlier undo
     // already put it back (its kept copy went back in place, or the new
     // file it added was removed).
@@ -549,11 +555,11 @@ mod tests {
     fn failed_recoveries_are_reported_and_keep_the_saved_file() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
-        let (bin, companions, src) = (dir.path().join("bin"), dir.path().join("companions"), dir.path().join("src"));
-        for d in [&bin, &companions, &src] {
+        let (bin, src) = (dir.path().join("bin"), dir.path().join("src"));
+        for d in [&bin, &src] {
             std::fs::create_dir(d).unwrap();
         }
-        let (shell, agent, new_shell, new_agent) = (bin.join("mandara"), companions.join("mandara-agent"), src.join("mandara"), src.join("mandara-agent"));
+        let (shell, agent, new_shell, new_agent) = (bin.join("mandara"), bin.join("mandara-agent"), src.join("mandara"), src.join("mandara-agent"));
         std::fs::write(&new_shell, b"shell 2").unwrap();
         std::fs::write(&new_agent, b"agent 2").unwrap();
         std::fs::write(&agent, b"agent 1").unwrap();
@@ -573,12 +579,10 @@ mod tests {
             let failed = finish(switch, &mut |dst| {
                 if dst == shell {
                     read_only(&bin, true);
-                    read_only(&companions, true);
                 }
             })
             .unwrap_err();
             read_only(&bin, false);
-            read_only(&companions, false);
             assert_eq!(failed.path, agent, "the first error is the companion's");
             let [lost] = failed.unrestored.as_slice() else { panic!("{failed:?}") };
             assert_eq!(lost.path, shell);
@@ -603,8 +607,8 @@ mod tests {
             } else {
                 assert!(!shell.exists());
             }
-            assert!(names(&bin).is_empty(), "{:?}", names(&bin));
-            assert_eq!(names(&companions), ["mandara-agent"]);
+            assert_eq!(names(&bin), ["mandara-agent"]);
+            assert_eq!(std::fs::read(&agent).unwrap(), b"agent 1");
         }
     }
 
@@ -662,6 +666,22 @@ mod tests {
         std::fs::write(journal_path(&shell), b"something else").unwrap();
         assert_eq!(undo_interrupted(&shell).unwrap(), Vec::<PathBuf>::new());
         assert!(!interrupted(&shell));
+        // One naming a file outside its folder is never acted on (read
+        // as one, it would remove that file as a new one it added).
+        let outside = src.join("mandara");
+        let hex = mandara_version::companions::encode_path;
+        let id = mandara_version::companions::identity(&outside).unwrap();
+        std::fs::write(journal_path(&shell), format!("{JOURNAL_HEADER}\n{} {} - {id}\n", hex(&outside), hex(&bin.join(".gone")))).unwrap();
+        assert_eq!(undo_interrupted(&shell).unwrap(), Vec::<PathBuf>::new());
+        assert!(!interrupted(&shell) && outside.is_file());
+        // The journal goes beside the first destination given, even one
+        // already in place, where the next install looks for it.
+        let other = bin.join("mandara-other");
+        let switch = prepare(&[(&shell, &shell), (&new_agent, &agent), (&new_shell, &other)]).unwrap();
+        assert!(interrupted(&shell) && !interrupted(&agent));
+        finish(switch, &mut |_| {}).unwrap();
+        assert!(!interrupted(&shell));
+        assert_eq!(names(&bin), ["mandara", "mandara-agent", "mandara-other"]);
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 2".to_vec(), b"agent 2".to_vec()));
     }
 
