@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Window switcher</title>
+  <defs>
+    <linearGradient id="tile" x1="64" y1="40" x2="448" y2="496" gradientUnits="userSpaceOnUse"><stop stop-color="#655AB4"/><stop offset="1" stop-color="#29265F"/></linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(98 48) rotate(45) scale(440 354)" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
+    <linearGradient id="rim" x1="76" y1="28" x2="446" y2="482" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".72"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity=".08"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".24"/></linearGradient>
+    <clipPath id="tile-clip"><rect x="16" y="16" width="480" height="480" rx="108"/></clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#light)"/>
+  <g clip-path="url(#tile-clip)"><path d="M-28 324C126 476 349 518 544 274v238H-28z" fill="#FFFFFF" opacity=".045"/></g>
+  <rect x="19" y="19" width="474" height="474" rx="105" stroke="url(#rim)" stroke-width="2"/>
+  <rect x="96" y="122" width="256" height="222" rx="34" fill="#FFF2D5" fill-opacity=".06" stroke="#FFF2D5" stroke-width="22"/>
+  <path d="M129 163h190" stroke="#FFF2D5" stroke-width="16" stroke-linecap="round" opacity=".62"/>
+  <path d="M131 294l58-58 47 43 39-35 46 50" stroke="#FFF2D5" stroke-width="17" stroke-linecap="round" stroke-linejoin="round" opacity=".68"/>
+  <rect x="181" y="194" width="228" height="202" rx="34" fill="#342D77" stroke="#FFD58A" stroke-width="25"/>
+  <path d="M215 233h160" stroke="#FFF2D5" stroke-width="15" stroke-linecap="round"/>
+  <path d="M216 347l51-57 42 35 38-44 35 66" fill="#FFF2D5" fill-opacity=".14" stroke="#FFF2D5" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="230" cy="233" r="5" fill="#FFD58A"/>
+</svg>

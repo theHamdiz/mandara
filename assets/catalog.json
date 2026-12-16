@@ -800,5 +800,13 @@
     "motif": "circuit",
     "angle": -4,
     "panel": null
+  },
+  {
+    "id": "window-switcher",
+    "name": "Window switcher",
+    "palette": "twilight",
+    "motif": "frame",
+    "angle": 5,
+    "panel": null
   }
 ]

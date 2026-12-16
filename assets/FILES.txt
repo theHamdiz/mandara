@@ -322,6 +322,9 @@ assets/plugins/wallpaper/icon.svg
 assets/plugins/weather/cover.png
 assets/plugins/weather/icon.png
 assets/plugins/weather/icon.svg
+assets/plugins/window-switcher/cover.png
+assets/plugins/window-switcher/icon.png
+assets/plugins/window-switcher/icon.svg
 assets/plugins/workspaces/cover.png
 assets/plugins/workspaces/icon.png
 assets/plugins/workspaces/icon.svg
