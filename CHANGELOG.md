@@ -160,6 +160,10 @@ overview settings in Studio now change the overview you open.
 - **Companion tests need nothing but Rust.** The tests that start pretend
   companions and catalog helpers now run Mandara's own test program in a
   fixture mode instead of writing shell scripts. (#320)
+- **Steadier toggle tests.** The checks on the new toggle and check box
+  corners now pass the corner setting in themselves, so tests that change
+  that setting at the same time can no longer make them fail now and
+  then. (#326)
 
 ## 0.53.1 — 2026-12-16
 

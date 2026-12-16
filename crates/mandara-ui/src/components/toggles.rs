@@ -140,8 +140,14 @@ pub fn switch_still(on: bool, design: ToggleDesign, palette: &MandaraPalette) ->
 /// The corners of a switch's track and thumb in `design`, px: full
 /// pills except the tile design's rounded rectangles.
 pub fn switch_radii(design: ToggleDesign, thumb_side: f32) -> (f32, f32) {
+    switch_radii_at(design, thumb_side, crate::style::radius_scale())
+}
+
+/// [`switch_radii`] with the corner-radius setting `scale` given rather
+/// than read from the shell's style.
+pub fn switch_radii_at(design: ToggleDesign, thumb_side: f32, scale: f32) -> (f32, f32) {
     match design {
-        ToggleDesign::Tile => (crate::style::radius(TILE_TRACK_RADIUS_PX).min(SWITCH_H_PX / 2.0), crate::style::radius(TILE_THUMB_RADIUS_PX).min(thumb_side / 2.0)),
+        ToggleDesign::Tile => ((TILE_TRACK_RADIUS_PX * scale).min(SWITCH_H_PX / 2.0), (TILE_THUMB_RADIUS_PX * scale).min(thumb_side / 2.0)),
         _ => (SWITCH_H_PX / 2.0, thumb_side / 2.0),
     }
 }
@@ -195,16 +201,22 @@ fn switch_at(el: Div, t: f32, design: ToggleDesign, p: &MandaraPalette) -> Div {
 /// Corner radius of a check box `side` wide in `design`, `t` of the way
 /// from clear to checked.
 pub fn check_radius(design: ToggleDesign, side: f32, t: f32) -> f32 {
+    check_radius_at(design, side, t, crate::style::radius_scale())
+}
+
+/// [`check_radius`] with the corner-radius setting `scale` given rather
+/// than read from the shell's style.
+pub fn check_radius_at(design: ToggleDesign, side: f32, t: f32, scale: f32) -> f32 {
     let full = side / 2.0;
     match design {
-        ToggleDesign::Classic | ToggleDesign::Material => crate::style::radius(side * CHECK_CORNER_SHARE).min(full),
+        ToggleDesign::Classic | ToggleDesign::Material => (side * CHECK_CORNER_SHARE * scale).min(full),
         ToggleDesign::Expressive => {
             let rest = side * EXPRESSIVE_CORNER_SHARE;
             (rest + (full - rest) * t.clamp(0.0, 1.0)).min(full)
         }
         ToggleDesign::Round => full,
         ToggleDesign::Slim => (side * SLIM_CORNER_SHARE).min(full),
-        ToggleDesign::Tile => crate::style::radius(side * TILE_CORNER_SHARE).min(full),
+        ToggleDesign::Tile => (side * TILE_CORNER_SHARE * scale).min(full),
     }
 }
 
@@ -309,22 +321,35 @@ mod tests {
         }
     }
 
+    /// Corner-radius settings (none to the largest) the geometry is checked
+    /// at, given rather than read from the shell's style: other tests
+    /// change that setting while these run.
+    const SCALES: [f32; 4] = [0.0, 0.5, 1.0, 2.0];
+
     #[test]
     fn boxes_and_dots_fit_and_the_expressive_box_rounds_as_it_fills() {
         for design in DESIGNS {
             for side in [14.0, 16.0, 18.0, 22.0] {
                 for t in TRAVEL {
-                    assert!((0.0..=side / 2.0).contains(&check_radius(design, side, t)), "{design:?} {side} {t}");
+                    for scale in SCALES {
+                        assert!((0.0..=side / 2.0).contains(&check_radius_at(design, side, t, scale)), "{design:?} {side} {t} {scale}");
+                    }
                     let dot = radio_dot(design, side, t);
                     assert!(dot >= 0.0 && dot <= side - 2.0 * edge(side), "{design:?} {side} {t}: {dot}");
                 }
                 assert_eq!(radio_dot(design, side, 0.0), 0.0, "no dot when clear");
             }
         }
-        assert!(check_radius(ToggleDesign::Expressive, 18.0, 1.0) > check_radius(ToggleDesign::Expressive, 18.0, 0.0));
-        assert_eq!(check_radius(ToggleDesign::Round, 18.0, 0.0), 9.0, "round boxes are circles");
-        assert!(check_radius(ToggleDesign::Tile, 18.0, 1.0) < check_radius(ToggleDesign::Material, 18.0, 1.0), "tile boxes are crisper");
-        assert!(check_radius(ToggleDesign::Slim, 18.0, 1.0) > check_radius(ToggleDesign::Material, 18.0, 1.0), "slim boxes are softer");
+        let at = |design, t| check_radius_at(design, 18.0, t, 1.0);
+        assert!(at(ToggleDesign::Expressive, 1.0) > at(ToggleDesign::Expressive, 0.0));
+        assert_eq!(at(ToggleDesign::Round, 0.0), 9.0, "round boxes are circles");
+        assert!(at(ToggleDesign::Tile, 1.0) < at(ToggleDesign::Material, 1.0), "tile boxes are crisper");
+        assert!(at(ToggleDesign::Slim, 1.0) > at(ToggleDesign::Material, 1.0), "slim boxes are softer");
+        // The tile and material corners follow the setting; the others are
+        // the design's own.
+        assert_eq!(check_radius_at(ToggleDesign::Tile, 18.0, 1.0, 0.0), 0.0);
+        assert!(check_radius_at(ToggleDesign::Material, 18.0, 1.0, 1.5) > at(ToggleDesign::Material, 1.0));
+        assert_eq!(check_radius_at(ToggleDesign::Slim, 18.0, 1.0, 0.0), at(ToggleDesign::Slim, 1.0));
     }
 
     /// The slim knob stands out of its rail, and the tile's track and knob
@@ -334,8 +359,12 @@ mod tests {
         let knob = thumb(ToggleDesign::Slim, 0.0);
         assert!(knob.h > SLIM_RAIL_PX, "the knob is taller than its rail");
         let tile = thumb(ToggleDesign::Tile, 1.0);
-        let (track, thumb_r) = switch_radii(ToggleDesign::Tile, tile.h);
+        let (track, thumb_r) = switch_radii_at(ToggleDesign::Tile, tile.h, 1.0);
         assert!(track < SWITCH_H_PX / 2.0 && thumb_r < tile.h / 2.0);
-        assert_eq!(switch_radii(ToggleDesign::Round, 20.0), (SWITCH_H_PX / 2.0, 10.0));
+        for scale in SCALES {
+            let (track, thumb_r) = switch_radii_at(ToggleDesign::Tile, tile.h, scale);
+            assert!((0.0..=SWITCH_H_PX / 2.0).contains(&track) && (0.0..=tile.h / 2.0).contains(&thumb_r), "{scale}");
+            assert_eq!(switch_radii_at(ToggleDesign::Round, 20.0, scale), (SWITCH_H_PX / 2.0, 10.0), "pills whatever the setting");
+        }
     }
 }
