@@ -3,8 +3,9 @@
 //!
 //! The page belongs to the Maintenance plugin
 //! (`mandara_ui::plugins::maintenance`). While it is off no check or
-//! storage scan runs, their results are released, and the page offers the
-//! plugin with "Back up now" and "Factory reset" still below it.
+//! storage scan runs, and the page offers the plugin with "Back up now"
+//! and "Factory reset" still below it. Its results are released the
+//! moment it goes off (`plugin_release`).
 
 use mandara_ui::bidi::Bidi as _;
 use std::collections::HashMap;
@@ -44,6 +45,16 @@ impl Maint {
     pub(super) fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.results.clear();
+    }
+
+    /// Lets go of the results, storage figures and backup list (with their
+    /// storage); a check still running is made stale.
+    fn release(&mut self) {
+        self.invalidate();
+        self.results = HashMap::new();
+        self.cache_bytes = None;
+        self.backups = Vec::new();
+        self.icons = None;
     }
 
     /// Discard results from a check that started before the page was invalidated.
@@ -100,6 +111,14 @@ fn human(bytes: u64) -> String {
 }
 
 impl StudioView {
+    /// Maintenance was switched off or removed: let go of the last checks,
+    /// storage figures and backup list. A check still running finishes
+    /// into a stale generation and is dropped; nothing runs again while
+    /// it is off.
+    pub(super) fn release_maintenance(&mut self, _: &mut Context<Self>) {
+        self.maint.release();
+    }
+
     /// Re-runs every check (and refreshes storage + backups).
     pub(super) fn maint_refresh(&mut self, cx: &mut Context<Self>) {
         if self.maint.checking || !maintenance_on(cx) {
@@ -245,14 +264,6 @@ impl StudioView {
             if self.maint.results.is_empty() && !self.maint.checking {
                 self.maint_refresh(cx);
             }
-        } else if !self.maint.results.is_empty() || self.maint.cache_bytes.is_some() || !self.maint.backups.is_empty() {
-            // Off: let go of the last checks; a check still running
-            // finishes into a stale generation and is dropped.
-            self.maint.invalidate();
-            self.maint.results = HashMap::new();
-            self.maint.cache_bytes = None;
-            self.maint.backups = Vec::new();
-            self.maint.icons = None;
         }
         let stack = self.stack_rows;
         let mono = mandara_ui::fonts::fonts(cx).mono.clone();
@@ -488,6 +499,18 @@ mod tests {
         assert!(!state.checking && state.results.is_empty());
         assert!(state.finish(state.generation, HashMap::from([(CheckId::Icons, Health::Ok("new theme".into()))])));
         assert!(state.results[&CheckId::Icons].is_ok());
+    }
+
+    #[test]
+    fn switching_maintenance_off_lets_go_of_everything_it_found() {
+        let mut state = Maint { checking: true, results: HashMap::from([(CheckId::Fonts, Health::Warn("missing".into()))]), cache_bytes: Some(4096), backups: vec!["/backups/a".into()], icons: Some(None), ..Default::default() };
+        let running = state.generation;
+        state.release();
+        assert!(state.results.is_empty() && state.results.capacity() == 0);
+        assert!(state.cache_bytes.is_none() && state.backups.capacity() == 0 && state.icons.is_none());
+        // The check that was running lands in a stale generation.
+        assert!(!state.finish(running, HashMap::from([(CheckId::Fonts, Health::Warn("missing".into()))])));
+        assert!(state.results.is_empty() && !state.checking);
     }
 
     #[test]
