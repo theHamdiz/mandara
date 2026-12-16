@@ -1,13 +1,16 @@
 //! Typography: a first-party plugin, on by default. It owns Studio →
-//! Typography (the four families, size and weight) and System font sync,
-//! which pushes Mandara's families to GTK, Qt and fontconfig.
+//! Typography (the four families, size and weight) and System font sync's
+//! automatic pushes of Mandara's families to GTK, Qt and fontconfig. The
+//! `fonts sync` command stays core: it syncs (or restores) on demand
+//! whether the plugin is on or off.
 //!
 //! Fonts are essential, so switching the plugin off never changes how
 //! anything looks: the shell keeps drawing with the families, size and
 //! weight already chosen, and Studio still shows them. What stops is the
-//! extra work: System font sync pushes nothing more (what it already wrote
-//! stays, so other apps don't change either), the fontconfig check is not
-//! run, and the settings wait behind the plugin's offer on the page.
+//! extra work: System font sync pushes nothing more by itself (what it
+//! already wrote stays, so other apps don't change either; `fonts sync`
+//! still runs when asked), the fontconfig check is not run, and the
+//! settings wait behind the plugin's offer on the page.
 //! Nothing saved is deleted.
 
 use gpui::App;

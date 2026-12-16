@@ -75,7 +75,7 @@ The 96 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Sudoku** | The number puzzle at four levels, with notes, highlights, hints, undo and a timer, in the bar and on the desktop *(opt-in)* |
 | **2048** | Slide and merge tiles to 2048 on a 3 × 3 to 6 × 6 board, with smooth tiles, best scores and undo, in the bar and on the desktop *(opt-in)* |
 | **Weather** | Animated current conditions, hourly and 5-day forecast |
-| **Typography** | Studio → Typography: interface, display, Arabic and monospace fonts, size and weight, and System font sync. Fonts are essential, so switching it off or removing it changes nothing you see: the shell keeps drawing with the fonts already chosen and the page shows them under the plugin's offer. Font sync pushes nothing more (what it already wrote stays), the fontconfig check doesn't run, and the settings wait behind the offer |
+| **Typography** | Studio → Typography: interface, display, Arabic and monospace fonts, size and weight, and System font sync. Fonts are essential, so switching it off or removing it changes nothing you see: the shell keeps drawing with the fonts already chosen and the page shows them under the plugin's offer. Automatic font sync pushes nothing more (what it already wrote stays; `mandara msg fonts sync` still syncs on demand), the fontconfig check doesn't run, and the settings wait behind the offer |
 | **Wallpaper** | Wallpaper picker and desktop background |
 | **Wallpaper depth** | Draws the wallpaper's subject over the desktop clock and widgets: hand-tuned, or with a small depth model downloaded on demand *(core)* |
 | **Wallhaven** | Search and download wallpapers from wallhaven.cc right in the wallpaper picker *(opt-in)* |
