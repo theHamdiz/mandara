@@ -110,6 +110,10 @@ can switch off in Studio → Plugins without losing a setting.
   forgets where it sat, even when the import finishes after you removed
   it. A removed plugin also stays off the bar when the new layout shows
   it, and Restore puts it back where you had it. (#329)
+- **Only bar plugins in the bar designer.** Studio's bar designer no
+  longer offers plugins that have nothing to show in a bar, such as
+  Profiles & backups, Privacy center, Window switcher, Boot look, Sound
+  themes and GPUI Universe. (#329)
 
 ## 0.53.1 — 2026-12-16
 
