@@ -437,7 +437,7 @@ the grant stop drawing. Ask only for what you use.
 | `events` | `subscribe {topic}`: `theme`, `wallpaper`, and with their read capability `windows`, `workspaces` and `power`, and with `wallpaper.live` `live-wallpaper` (the `outputs` of `status`). Each change arrives as `{topic, value}`. |
 | `timers` | `after {ms}` (5 s to 1 day) or `every {ms}` (at least a minute): wake-ups arrive as replies. Needs no grant. |
 | `launcher.global` | Not a service: lets your `global` launcher providers see plain searches and add results to them (at most 2 plugins are asked per search). |
-| `net:<host>` | `fetch {url, method GET or POST, body}` returns text (up to 1 MiB); `fetch-binary` returns up to 2 MiB as `{status, encoding: "base64", body}`; `fetch-image {url}` uses GET and returns `{status, image}` for a PNG, JPEG or WebP picture (4 MiB encoded, at most 4096 px per side). All use the exact approved HTTPS host on port 443, no redirects/proxy/private addresses, and the existing 10 s network budget, which includes looking the name up. Request bodies stay under 16 KiB. Two requests run at a time, with at most 32 waiting across plugins. |
+| `net:<host>` | `fetch {url, method GET or POST, body}` returns text (up to 1 MiB); `fetch-binary` returns up to 2 MiB as `{status, encoding: "base64", body}`; `fetch-image {url}` uses GET and returns `{status, image}` for a PNG, JPEG or WebP picture (4 MiB encoded, at most 4096 px per side). All use the exact approved HTTPS host on port 443, no redirects/proxy/private addresses, and the existing 10 s network budget, which includes looking the name up (at most 4 lookups run at once, 2 of them for one plugin). Request bodies stay under 16 KiB. Two requests run at a time, with at most 32 waiting across plugins. |
 | `net.images` | `fetch-image {url}` from any public HTTPS website, for plugins that show pictures from many sites (album covers, previews, avatars). The same rules as `net:<host>`: https on port 443, a public DNS name (never an IP address, `localhost` or a local-network name such as `.local`, `.lan` or `.internal`), addresses checked and pinned, no redirects, proxy, user name or password. Only pictures come back, as image handles; any failure to fetch one is the same error, `the picture couldn't be loaded`, so a plugin can't map which names lead into your network. Studio tells the person those sites see which pictures you ask for. |
 | `plugins.call:<id>` | Any operation plugin `<id>` lists in `serves`, with a JSON payload; answered on the next tick (calls never nest). |
 
@@ -519,7 +519,9 @@ Studio offers for that setting: a slider's range or a choice's values (a
 number left as it is passes, so you can write back what you read). No opacity a plugin sets
 goes below 0.3, so notifications, panels and the rest stay visible.
 An object changes only the keys it names (`set /style {"shadows": false}`
-keeps the radius as it is); a key the setting doesn't have is refused, and
+keeps the radius as it is) and is answered with those keys as stored (and
+its `kind`), never the ones it left alone, such as your wallpaper's path
+beside a theme's `variant`; a key the setting doesn't have is refused, and
 an object of another `kind` (a theme from a preset instead of a seed
 colour) replaces the setting whole. One `set` changes each setting once:
 two pointers that reach the same setting (`/bar/height` with

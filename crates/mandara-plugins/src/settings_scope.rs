@@ -692,12 +692,34 @@ fn split(pointer: &str) -> Result<(&str, &str), String> {
 /// The value at `pointer` (resolved and reachable), if it carries nothing
 /// a plugin may not see.
 pub fn read(cfg: &ShellConfig, pointer: &str) -> Result<Value, String> {
+    let value = stored_at(cfg, pointer)?;
+    check_value(&value).map_err(|_| format!("{pointer} holds something plugins can't read"))?;
+    Ok(value)
+}
+
+/// The value stored at `pointer`, unchecked (never handed to a plugin as
+/// it is).
+fn stored_at(cfg: &ShellConfig, pointer: &str) -> Result<Value, String> {
     let resolved = resolve(cfg, pointer);
     let (section, inner) = split(&resolved)?;
     let tree = read_section(cfg, section)?;
-    let value = tree.pointer(inner).cloned().ok_or_else(|| format!("no setting at {pointer}"))?;
-    check_value(&value).map_err(|_| format!("{pointer} holds something plugins can't read"))?;
-    Ok(value)
+    tree.pointer(inner).cloned().ok_or_else(|| format!("no setting at {pointer}"))
+}
+
+/// What a `set` of `written` answers from `stored` (the value now at its
+/// pointer): an object only the keys it named, each as stored (and its
+/// `kind`), anything else the value as stored. A key the plugin didn't
+/// name, such as your wallpaper's path beside the `variant` it set, is
+/// never part of the answer, so its own write never fails on it.
+fn answer(stored: &Value, written: &Value) -> Value {
+    match (stored, written) {
+        (Value::Object(stored), Value::Object(written)) => {
+            let named = written.iter().filter_map(|(key, value)| stored.get(key).map(|now| (key.clone(), answer(now, value))));
+            let kind = stored.get("kind").filter(|_| !written.contains_key("kind")).map(|kind| ("kind".to_string(), kind.clone()));
+            Value::Object(named.chain(kind).collect())
+        }
+        (stored, _) => stored.clone(),
+    }
 }
 
 /// Writes `value` at `pointer` the way `config set` does, with Studio's
@@ -881,18 +903,23 @@ pub fn apply_with(cfg: &mut ShellConfig, scope: &str, changes: &[(String, Value)
         return Err(format!("a set changes 1 to {MAX_BATCH} settings"));
     }
     check_batch(changes)?;
-    // One change is all or none by itself; a batch works on a copy that
-    // replaces the config only when every change landed.
+    // Every set works on a copy that replaces the config only once every
+    // change landed and every answer was made: an error anywhere leaves
+    // the config as it was.
     let batch = changes.len() > 1;
-    let mut copy = batch.then(|| cfg.clone());
-    let target = copy.as_mut().unwrap_or(&mut *cfg);
+    let mut copy = cfg.clone();
     for (pointer, value) in changes {
-        authorize(scope, pointer).and_then(|()| write_with(target, pointer, value.clone(), ranges)).map_err(|e| if batch { format!("{pointer}: {e} (nothing was changed)") } else { e })?;
+        authorize(scope, pointer).and_then(|()| write_with(&mut copy, pointer, value.clone(), ranges)).map_err(|e| if batch { format!("{pointer}: {e} (nothing was changed)") } else { e })?;
     }
-    let stored = changes.iter().map(|(p, _)| read(target, p)).collect::<Result<Vec<_>, _>>()?;
-    if let Some(copy) = copy {
-        *cfg = copy;
-    }
+    let stored = changes
+        .iter()
+        .map(|(pointer, value)| {
+            let shown = answer(&stored_at(&copy, pointer)?, value);
+            check_value(&shown).map_err(|_| format!("{pointer} holds something plugins can't read (nothing was changed)"))?;
+            Ok(shown)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    *cfg = copy;
     Ok(stored)
 }
 
@@ -1247,6 +1274,29 @@ mod tests {
         cfg.typography.sync.enabled = false;
         write(&mut cfg, "/typography/ui_font", serde_json::json!("Cairo")).unwrap();
         assert_eq!(cfg.typography.ui_font, "Cairo");
+    }
+
+    /// A set that keeps a key plugins can't read (your wallpaper's path)
+    /// succeeds and answers only what it named: the path never reaches
+    /// the plugin. Whatever fails, the config is left as it was.
+    #[test]
+    fn a_set_answers_what_it_named_and_never_leaves_half_a_change() {
+        use mandara_theme::{SchemeVariant, ThemeSource};
+        let mut cfg = ShellConfig::default();
+        cfg.theme.source = ThemeSource::Wallpaper { path: "/home/u/w.jpg".into(), variant: SchemeVariant::TonalSpot, seed: 0 };
+        let set = [("/theme/source".to_string(), serde_json::json!({"kind": "wallpaper", "variant": "vibrant"}))];
+        let stored = apply(&mut cfg, "/theme", &set).unwrap();
+        assert_eq!(stored, [serde_json::json!({"kind": "wallpaper", "variant": "vibrant"})]);
+        assert!(!serde_json::to_string(&stored).unwrap().contains("w.jpg"), "the path never reaches the plugin");
+        assert_eq!(cfg.theme.source, ThemeSource::Wallpaper { path: "/home/u/w.jpg".into(), variant: SchemeVariant::Vibrant, seed: 0 }, "the path stays");
+        let one = [("/theme/source/variant".to_string(), serde_json::json!("expressive"))];
+        assert_eq!(apply(&mut cfg, "/theme", &one).unwrap(), [serde_json::json!("expressive")]);
+        // Reading the whole source is still refused: it holds the path.
+        assert!(read(&cfg, "/theme/source").is_err());
+        // A refused single change leaves the config as it was.
+        let before = cfg.clone();
+        assert!(apply(&mut cfg, "/theme", &[("/theme/source".to_string(), serde_json::json!({"kind": "wallpaper", "variant": "no-such-variant"}))]).is_err());
+        assert_eq!(cfg, before, "nothing of a refused set lands");
     }
 
     /// The desktop clock's `[wallpaper]` keys move the clock widget they

@@ -121,15 +121,15 @@ enum NetAnswer { Reply(String), Image { status: u16, path: PathBuf } }
 fn fetch_net(job: &NetJob) -> Result<NetAnswer, String> {
     use mandara_services::plugin_net as net;
     match job.operation {
-        NetOperation::Text => net::fetch(&job.host, &job.url, &job.method, job.body.as_deref()).and_then(|r| text_reply(r.status, &r.body)).map(NetAnswer::Reply),
-        NetOperation::Binary => net::fetch_bytes(&job.host, &job.url, &job.method, job.body.as_deref(), net::MAX_BINARY_BYTES)
+        NetOperation::Text => net::fetch(&job.plugin, &job.host, &job.url, &job.method, job.body.as_deref()).and_then(|r| text_reply(r.status, &r.body)).map(NetAnswer::Reply),
+        NetOperation::Binary => net::fetch_bytes(&job.plugin, &job.host, &job.url, &job.method, job.body.as_deref(), net::MAX_BINARY_BYTES)
             .map(|r| NetAnswer::Reply(json!({"status":r.status,"encoding":"base64","body":net::encode_bytes(&r.body)}).to_string())),
         NetOperation::Image => {
             if !matches!(job.method.as_str(), "" | "GET" | "get") || job.body.as_ref().is_some_and(|b| !b.is_empty()) {
                 return Err("image downloads use GET without a body".into());
             }
             let fetched = (|| {
-                let response = net::fetch_bytes(&job.host, &job.url, "GET", None, net::MAX_IMAGE_BYTES)?;
+                let response = net::fetch_bytes(&job.plugin, &job.host, &job.url, "GET", None, net::MAX_IMAGE_BYTES)?;
                 if !(200..300).contains(&response.status) { return Err(format!("image download returned HTTP {}", response.status)); }
                 let path = net::images::store(&response.body)?;
                 Ok(NetAnswer::Image { status: response.status, path })

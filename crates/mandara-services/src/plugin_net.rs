@@ -152,14 +152,16 @@ impl ureq::unversioned::resolver::Resolver for Pinned {
 /// The host's addresses are looked up first and refused when any is local,
 /// so a public name can't be pointed at your router or printer, and the
 /// connection goes straight to those addresses (never through a proxy).
-pub fn fetch(host: &str, url: &str, method: &str, body: Option<&str>) -> Result<Response, String> {
-    let response = fetch_bytes(host, url, method, body, MAX_RESPONSE_BYTES)?;
+/// `owner` is the plugin asking: its name lookups share [`MAX_LOOKUPS`]
+/// with other plugins only up to [`MAX_LOOKUPS_PER_PLUGIN`].
+pub fn fetch(owner: &str, host: &str, url: &str, method: &str, body: Option<&str>) -> Result<Response, String> {
+    let response = fetch_bytes(owner, host, url, method, body, MAX_RESPONSE_BYTES)?;
     let body = String::from_utf8(response.body).map_err(|_| "the response isn't text".to_string())?;
     Ok(Response { status: response.status, body })
 }
 
 /// The same HTTPS policy for binary responses. Callers select a fixed host limit.
-pub fn fetch_bytes(host: &str, url: &str, method: &str, body: Option<&str>, limit: usize) -> Result<BytesResponse, String> {
+pub fn fetch_bytes(owner: &str, host: &str, url: &str, method: &str, body: Option<&str>, limit: usize) -> Result<BytesResponse, String> {
     if limit > MAX_IMAGE_BYTES.max(MAX_BINARY_BYTES).max(MAX_RESPONSE_BYTES) {
         return Err("the response limit is too large".into());
     }
@@ -180,7 +182,7 @@ pub fn fetch_bytes(host: &str, url: &str, method: &str, body: Option<&str>, limi
     // One deadline for the lookup and the exchange.
     let started = std::time::Instant::now();
     let name = host.to_string();
-    let addresses = resolve_within(TIMEOUT, &LOOKUPS, move || (name.as_str(), HTTPS_PORT).to_socket_addrs().map(Iterator::collect)).map_err(|e| format!("{host}: {e}"))?;
+    let addresses = resolve_within(TIMEOUT, &LOOKUPS, owner, move || (name.as_str(), HTTPS_PORT).to_socket_addrs().map(Iterator::collect)).map_err(|e| format!("{host}: {e}"))?;
     if addresses.is_empty() || addresses.iter().any(|a| is_local(a.ip())) {
         return Err(format!("{host} points at a local or private address"));
     }
@@ -205,29 +207,49 @@ pub fn fetch_bytes(host: &str, url: &str, method: &str, body: Option<&str>, limi
 /// gave up on them: the system resolver can't be cancelled, so each keeps
 /// its thread until it returns. Past this many a request is refused at
 /// once instead of starting another thread.
-const MAX_LOOKUPS: usize = 4;
-/// Name lookups running now.
-static LOOKUPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub const MAX_LOOKUPS: usize = 4;
+/// Most of those one plugin may hold, so a plugin whose host's nameserver
+/// stalls can't take every lookup from the others.
+pub const MAX_LOOKUPS_PER_PLUGIN: usize = 2;
+/// The plugin behind each name lookup running now (at most
+/// [`MAX_LOOKUPS`] entries).
+struct Lookups(std::sync::Mutex<Vec<String>>);
+static LOOKUPS: Lookups = Lookups(std::sync::Mutex::new(Vec::new()));
+
+impl Lookups {
+    /// Takes a place for `owner`'s lookup, if the caps leave one.
+    fn take(&'static self, owner: &str) -> Result<Place, String> {
+        let mut running = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if running.len() >= MAX_LOOKUPS {
+            return Err("too many name lookups are waiting; try again".into());
+        }
+        if running.iter().filter(|o| *o == owner).count() >= MAX_LOOKUPS_PER_PLUGIN {
+            return Err("this plugin already has too many name lookups waiting; try again".into());
+        }
+        running.push(owner.to_string());
+        Ok(Place(self, owner.to_string()))
+    }
+}
+
+/// A running lookup's place, given back when its thread ends, however it
+/// ends.
+struct Place(&'static Lookups, String);
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut running = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = running.iter().position(|o| *o == self.1) {
+            running.swap_remove(at);
+        }
+    }
+}
 
 /// Runs a blocking name lookup on its own thread and waits at most
 /// `limit` for it, so a resolver that hangs never holds a request (and its
 /// network slot) past the request's deadline. The lookup's thread ends
-/// when the resolver answers; at most [`MAX_LOOKUPS`] run at once
-/// (counted in `running`).
-fn resolve_within(limit: Duration, running: &'static std::sync::atomic::AtomicUsize, lookup: impl FnOnce() -> std::io::Result<Vec<std::net::SocketAddr>> + Send + 'static) -> Result<Vec<std::net::SocketAddr>, String> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    /// Gives the lookup's place back when its thread ends, however it ends.
-    struct Place(&'static AtomicUsize);
-    impl Drop for Place {
-        fn drop(&mut self) {
-            self.0.fetch_sub(1, Ordering::AcqRel);
-        }
-    }
-    if running.fetch_add(1, Ordering::AcqRel) >= MAX_LOOKUPS {
-        running.fetch_sub(1, Ordering::AcqRel);
-        return Err("too many name lookups are waiting; try again".into());
-    }
-    let place = Place(running);
+/// when the resolver answers; at most [`MAX_LOOKUPS`] run at once, and at
+/// most [`MAX_LOOKUPS_PER_PLUGIN`] of them for `owner` (kept in `running`).
+fn resolve_within(limit: Duration, running: &'static Lookups, owner: &str, lookup: impl FnOnce() -> std::io::Result<Vec<std::net::SocketAddr>> + Send + 'static) -> Result<Vec<std::net::SocketAddr>, String> {
+    let place = running.take(owner)?;
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("mandara-plugin-dns".into())
@@ -312,21 +334,21 @@ mod tests {
 
     #[test]
     fn methods_and_bodies_are_bounded_before_any_network_io() {
-        assert!(fetch("api.example.com", "https://api.example.com/", "DELETE", None).unwrap_err().contains("DELETE"));
-        assert!(fetch("api.example.com", "https://api.example.com/", "GET", Some("x")).unwrap_err().contains("no body"));
-        assert!(fetch("api.example.com", "https://api.example.com/", "POST", Some(&"x".repeat(MAX_BODY_BYTES + 1))).unwrap_err().contains("larger"));
-        assert!(fetch("api.example.com", "https://localhost/", "GET", None).unwrap_err().contains("only connect"));
+        assert!(fetch("test", "api.example.com", "https://api.example.com/", "DELETE", None).unwrap_err().contains("DELETE"));
+        assert!(fetch("test", "api.example.com", "https://api.example.com/", "GET", Some("x")).unwrap_err().contains("no body"));
+        assert!(fetch("test", "api.example.com", "https://api.example.com/", "POST", Some(&"x".repeat(MAX_BODY_BYTES + 1))).unwrap_err().contains("larger"));
+        assert!(fetch("test", "api.example.com", "https://localhost/", "GET", None).unwrap_err().contains("only connect"));
     }
 
     /// A lookup that hangs ends the request at its deadline (its network
     /// slot goes back), and hung lookups are bounded in number.
     #[test]
     fn name_lookups_end_at_the_deadline_and_stay_bounded() {
-        // Its own count, so other tests' lookups don't share it.
-        static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        // Its own list, so other tests' lookups don't share it.
+        static RUNNING: Lookups = Lookups(std::sync::Mutex::new(Vec::new()));
         let addr: std::net::SocketAddr = "93.184.216.34:443".parse().unwrap();
-        assert_eq!(resolve_within(Duration::from_secs(5), &RUNNING, move || Ok(vec![addr])).unwrap(), [addr]);
-        assert!(resolve_within(Duration::from_secs(5), &RUNNING, || Err(std::io::Error::other("no such name"))).unwrap_err().contains("no such name"));
+        assert_eq!(resolve_within(Duration::from_secs(5), &RUNNING, "moon", move || Ok(vec![addr])).unwrap(), [addr]);
+        assert!(resolve_within(Duration::from_secs(5), &RUNNING, "moon", || Err(std::io::Error::other("no such name"))).unwrap_err().contains("no such name"));
         let (release, wait) = std::sync::mpsc::channel::<()>();
         let wait = std::sync::Arc::new(std::sync::Mutex::new(wait));
         let hang = || {
@@ -337,17 +359,29 @@ mod tests {
             }
         };
         let started = std::time::Instant::now();
-        let mut refused = false;
-        for _ in 0..=MAX_LOOKUPS {
-            match resolve_within(Duration::from_millis(50), &RUNNING, hang()) {
-                Err(e) if e.contains("too many") => refused = true,
-                other => assert!(other.unwrap_err().contains("too long")),
-            }
+        let gave_up = |r: Result<_, String>| r.unwrap_err().contains("too long");
+        // One plugin's stalled lookups end at the deadline and hold at
+        // most its share: the next one of its own is refused at once.
+        for _ in 0..MAX_LOOKUPS_PER_PLUGIN {
+            assert!(gave_up(resolve_within(Duration::from_millis(50), &RUNNING, "stalled", hang())));
         }
+        assert!(resolve_within(Duration::from_millis(50), &RUNNING, "stalled", hang()).unwrap_err().contains("this plugin"));
+        // Another plugin still gets a lookup.
+        assert_eq!(resolve_within(Duration::from_secs(5), &RUNNING, "moon", move || Ok(vec![addr])).unwrap(), [addr]);
+        // Past the shared cap, everyone waits.
+        for owner in ["a", "b"] {
+            assert!(gave_up(resolve_within(Duration::from_millis(50), &RUNNING, owner, hang())));
+        }
+        assert!(resolve_within(Duration::from_millis(50), &RUNNING, "c", hang()).unwrap_err().contains("too many name lookups"));
         assert!(started.elapsed() < Duration::from_secs(5), "every request ended at its deadline");
-        assert!(refused, "hung lookups are bounded");
-        for _ in 0..=MAX_LOOKUPS {
+        for _ in 0..MAX_LOOKUPS {
             let _ = release.send(());
+        }
+        // Places come back as the lookups end.
+        let freed = std::time::Instant::now();
+        while !RUNNING.0.lock().unwrap().is_empty() {
+            assert!(freed.elapsed() < Duration::from_secs(5), "places are given back");
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -369,6 +403,6 @@ mod tests {
         let mut input = std::io::Cursor::new(vec![0; MAX_IMAGE_BYTES * 2]);
         assert!(read_body(&mut input, MAX_IMAGE_BYTES).is_err());
         assert_eq!(input.position(), (MAX_IMAGE_BYTES + 1) as u64);
-        assert!(fetch_bytes("example.com", "https://example.com", "GET", None, usize::MAX).is_err());
+        assert!(fetch_bytes("test", "example.com", "https://example.com", "GET", None, usize::MAX).is_err());
     }
 }

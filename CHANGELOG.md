@@ -45,9 +45,10 @@ permission you grant.
   pictures now ask the decoder itself to refuse anything that would need
   more than the largest picture Mandara shows, colour profile included,
   instead of relying on the size a file claims. A plugin's web request
-  gives up on a name lookup that hangs within its usual 10 seconds, and a
-  plugin waiting on many large replies now gets an answer for each one
-  rather than silence. (#322)
+  gives up on a name lookup that hangs within its usual 10 seconds (and one
+  plugin's stalled lookups can't hold up the others), and a plugin waiting
+  on many large replies now gets an answer for each one rather than
+  silence. (#322)
 
 ## 0.53.1 — 2026-12-16
 
