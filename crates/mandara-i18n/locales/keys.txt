@@ -10866,6 +10866,7 @@ your default
 {name} won't be able to sign in any more. This can't be undone.
 {name} · changed
 {name} · on the desktop
+{network} is in range only as an open network, but you saved it as a secured one, so Mandara didn't connect
 {network} needs a password to connect.
 {n} accounts · {backend}
 {n} apps

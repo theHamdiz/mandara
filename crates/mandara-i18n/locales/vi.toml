@@ -11516,3 +11516,5 @@
 "{app}, Mandara's Files app" = "{app}, ứng dụng Tệp của Mandara"
 "{file} doesn't match skwir's SHA256SUMS, so it wasn't installed" = "{file} không khớp với SHA256SUMS của skwir nên chưa được cài"
 "{file} isn't listed in skwir's SHA256SUMS, so it wasn't installed" = "{file} không có trong SHA256SUMS của skwir nên chưa được cài"
+
+"{network} is in range only as an open network, but you saved it as a secured one, so Mandara didn't connect" = "{network} chỉ có trong vùng phủ sóng dưới dạng mạng mở, nhưng bạn đã lưu nó là mạng bảo mật, nên Mandara không kết nối"

@@ -11857,3 +11857,5 @@
 "{app}, Mandara's Files app" = "{app} — приложение «Файлы» для Mandara"
 "{file} doesn't match skwir's SHA256SUMS, so it wasn't installed" = "{file} не совпадает с SHA256SUMS skwir, поэтому не установлен"
 "{file} isn't listed in skwir's SHA256SUMS, so it wasn't installed" = "{file} нет в SHA256SUMS skwir, поэтому не установлен"
+
+"{network} is in range only as an open network, but you saved it as a secured one, so Mandara didn't connect" = "{network} доступна только как открытая сеть, но вы сохранили её как защищённую, поэтому Mandara не подключилась"

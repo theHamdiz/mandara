@@ -11618,3 +11618,5 @@
 "{app}, Mandara's Files app" = "{app}, aplikasi File Mandara"
 "{file} doesn't match skwir's SHA256SUMS, so it wasn't installed" = "{file} tidak cocok dengan SHA256SUMS skwir, jadi tidak dipasang"
 "{file} isn't listed in skwir's SHA256SUMS, so it wasn't installed" = "{file} tidak tercantum dalam SHA256SUMS skwir, jadi tidak dipasang"
+
+"{network} is in range only as an open network, but you saved it as a secured one, so Mandara didn't connect" = "{network} hanya terjangkau sebagai jaringan terbuka, tetapi Anda menyimpannya sebagai jaringan aman, jadi Mandara tidak tersambung"
