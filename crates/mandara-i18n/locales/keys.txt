@@ -333,6 +333,7 @@ A “Mandara” color scheme in ~/.config/wezterm/colors
 A “Mandara” editor theme
 A “mandara” btop theme
 AI Shell Agent
+AI agent companion
 AI rendering of the meaning
 AI usage
 AM
@@ -518,7 +519,7 @@ Afternoon
 Afternoon greeting
 Agenda events
 Agenda length
-Agent worker activity and installed model files
+Agent companion, worker activity and installed model files
 Ah, make the most of what we yet may spend, before we too into the Dust descend.
 Airy
 Al-Mutanabbi
@@ -2304,6 +2305,7 @@ Downloading {language}…
 Downloading {language}… {size}
 Downloading {model} ({file}): {error}
 Downloading {percent}% · Cancel
+Downloading {title} ({size})…
 Downloading {url}: {error}
 Downloading…
 Downloading… {done} of {total} MB
@@ -3683,6 +3685,7 @@ Install from link
 Install gnome-keyring or KeePassXC (Secret Service) · {error}
 Install icon themes from an archive or folder, or from an https:// link (no checksum exists for those: pass --unverified)
 Install it from Studio → About.
+Install it in Studio → AI Shell Agent
 Install it into the development folder
 Install its icon
 Install libxkbcommon before checking or changing compositor shortcuts.
@@ -3709,6 +3712,7 @@ Installed by Mandara
 Installed by Nix — update it with your flake (nixos-rebuild switch, home-manager switch or nix profile upgrade)
 Installed by distribution packages: off until you turn them on, and read-only.
 Installed by your NixOS configuration: remove it from configuration.nix
+Installed by your package manager, together with Mandara
 Installed by your system — update through your package manager
 Installed cursor themes
 Installed folder
@@ -3724,6 +3728,8 @@ Installed {plugin} {version}
 Installed {themes}
 Installed {themes}; skipped {skipped}
 Installed {version}
+Installed · {version}
+Installed · {version} (an update to {shell} is available)
 Installed, but not unlocked when you log in
 Installing
 Installing native packages is turned off in the App Installer settings
@@ -3732,6 +3738,7 @@ Installing system packages is turned off.
 Installing {app}… {pct}%
 Installing {percent}%
 Installing {percent}% · Cancel
+Installing {title}…
 Installing…
 Installs system-wide with {manager}
 Installs them to ~/.local/share/icons
@@ -4325,6 +4332,7 @@ Looking for monitors…
 Looking for repositories…
 Looking for your devices…
 Looking inside {count} files…
+Looking up Mandara {version}…
 Looking…
 Looks
 Looks for new Mandara releases in the background and tells you once per version. Updates install as small binary patches, with the full download as the fallback
@@ -4476,8 +4484,10 @@ Mandara writes for
 Mandara writes these to its own drop-in for {target_name} (never your config) and reloads it. Chords your own config already uses are skipped and marked “taken”. Click a shortcut, then press the keys; Esc cancels.
 Mandara wrote `{key}`, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.
 Mandara {version} has no language packs to download
+Mandara {version} has no published release (a development build?)
 Mandara {version} has no published release to download languages from
 Mandara {version} has no {language} language pack to download
+Mandara {version} has no {title} for {target}
 Mandara {version} is already the latest version
 Mandara {version} is available
 Mandara {version} is the latest version
@@ -5315,6 +5325,7 @@ Not supported on FreeBSD
 Not sure which one
 Not unlocked at login: its PAM module isn't installed (package {package})
 Not warming now
+Not working: {reason}
 Not-running opacity
 Notch
 Notch style only
@@ -6547,6 +6558,7 @@ Removing
 Removing reviewed files…
 Removing the selected snapshot…
 Removing turns it off and takes it out of the bar and sidebar. It waits under Removed Mandara plugins until you restore it.
+Removing…
 Rename
 Rename a bar in Studio
 Rename a collection
@@ -8008,6 +8020,9 @@ That widget is not on this tab
 That's Mandara itself — use Studio → Performance → Quit
 That's too long: at most {n} characters
 The 114 surahs: names, meaning, Makki or Madani and ayah counts
+The AI agent companion doesn't match this version of Mandara (protocol {theirs}, expected {ours}). Update it in Studio → AI Shell Agent.
+The AI agent companion isn't installed
+The AI agent companion isn't installed. Install it in Studio → AI Shell Agent.
 The AI connection closed before the reply finished
 The AI response exceeded its size limit
 The AI server could not complete this reply
@@ -8329,6 +8344,7 @@ The meaning {edition} is incomplete
 The menu a right-click on empty desktop opens: a ring of icons around the pointer, or the classic list.
 The menu has its most custom items
 The model returned no text
+The models run in mandara-agent, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 The name is empty
 The name is too long
 The network name is empty
@@ -8402,6 +8418,7 @@ The recording thread crashed
 The release does not contain exactly one executable installer.
 The release has no download for this system
 The release has no plugin archive
+The release has no {file}
 The release has no {suffix} file
 The release mirror must use HTTPS.
 The release signature could not be verified. Nothing was installed.
@@ -9286,6 +9303,7 @@ Verses and hadith are shown exactly as in their sources. When in doubt, check a 
 Version
 Version {version}
 Version {version} available
+Version {version} doesn't match this Mandara; update it
 Version {version} is already installed
 Version {version} isn't recommended: {reason}
 Version, updates and what's new
@@ -10066,6 +10084,8 @@ internal error while reading text (logged)
 invalid value for {setting}: {error}
 isn't a valid regular expression
 issuer or account name
+it didn't answer
+it is the {id} companion
 item id, title or key
 items
 its [[launcher]] id
@@ -10593,6 +10613,7 @@ your default
 {failed} of {count} failed: {error}
 {feed} and {more} more feeds
 {file} already exists
+{file} describes {other} instead of {version}
 {file} doesn't compile: {error}
 {file} doesn't include {drop_in}
 {file} doesn't match the signed checksums
@@ -10743,6 +10764,7 @@ your default
 {path} in the archive doesn't match update.json
 {path} in the archive isn't an executable
 {path} is a custom autostart entry; Mandara left it unchanged
+{path} is a development build: build the companion next to it with `cargo build -p {package}`
 {path} is a development build; rebuild it from source (or pass --force-dev)
 {path} is made by Nix (Home Manager or NixOS) and is read-only: add this line to its Nix configuration, rebuild, and run `mandara setup` again: {line}
 {path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again.
@@ -10752,6 +10774,7 @@ your default
 {path} isn't a file
 {path} isn't a file (folders are never shared)
 {path} isn't a folder
+{path} isn't writable; re-run `mandara install --companion {id}`
 {path} isn't writable; re-run `mandara install` to update it
 {path} wasn't made by the wallpaper generator
 {path} wasn't written by Mandara (or was edited manually), so Studio won't overwrite it automatically. Move or rename that file and sync again if you want Mandara to manage fontconfig.

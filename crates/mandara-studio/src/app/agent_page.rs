@@ -1,4 +1,5 @@
-//! The opt-in command agent's downloads and non-executing test bench.
+//! The opt-in command agent: its companion executable (`mandara-agent`), its
+//! model downloads and a non-executing test bench.
 
 use super::{
     StudioView,
@@ -15,6 +16,10 @@ use gpui::{
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf};
 use mandara_services::command_agent::{self as agent, Event, Job, Request, models};
+use mandara_services::self_update::{
+    Progress,
+    companions::{self, AGENT, Ownership, State},
+};
 use mandara_ui::{
     bidi::Bidi as _,
     progress_fill::{self as fill, Observed, ProgressFill},
@@ -36,6 +41,20 @@ enum Action {
     Pause,
     Cancel,
     Purge,
+    CompanionInstall,
+    CompanionRemove,
+}
+
+/// The companion card: its last probed status and any install or removal
+/// running on the background executor.
+#[derive(Default)]
+struct Companion {
+    /// `None` until the first probe answers.
+    status: Option<companions::Status>,
+    /// The step an install or removal is on (it is running while `Some`).
+    step: Option<String>,
+    task: Option<gpui::Task<()>>,
+    error: Option<String>,
 }
 
 enum Download {
@@ -64,6 +83,7 @@ pub(super) struct AgentPage {
     error: Option<String>,
     active: bool,
     visibility: Option<gpui::Subscription>,
+    companion: Companion,
 }
 
 impl AgentPage {
@@ -96,6 +116,7 @@ impl AgentPage {
             error: None,
             active: false,
             visibility: None,
+            companion: Companion::default(),
         };
         cx.spawn(async move |this, cx| {
             let status = cx.background_executor().spawn(async { models::ALL.map(|m| m.installed()) }).await;
@@ -105,7 +126,120 @@ impl AgentPage {
             });
         })
         .detach();
+        let mut this = this;
+        this.probe_companion(cx);
         this
+    }
+
+    /// Ask the companion what it is, away from the UI thread (it is started
+    /// with `--companion-info` and answers within a few milliseconds).
+    fn probe_companion(&mut self, cx: &mut Context<Self>) {
+        if self.companion.task.is_some() {
+            return;
+        }
+        self.companion.task = Some(cx.spawn(async move |this, cx| {
+            let status = cx.background_executor().spawn(async { companions::status(&AGENT) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.companion.status = Some(status);
+                this.companion.task = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Install (or update) the companion for this exact Mandara version, or
+    /// remove it, on the background executor; then probe it again.
+    fn change_companion(&mut self, install: bool, cx: &mut Context<Self>) {
+        if self.companion.step.is_some() {
+            return;
+        }
+        if !install {
+            self.purge(cx);
+        }
+        self.companion.error = None;
+        self.companion.step = Some(if install { t("Preparing…") } else { t("Removing…") }.to_string());
+        self.companion.task = Some(cx.spawn(async move |this, cx| {
+            let (tx, rx) = async_channel::bounded::<String>(4);
+            let work = cx.background_executor().spawn(async move {
+                let result = if install {
+                    companions::install(&AGENT, &|p| {
+                        if let Progress::Step(step) = p {
+                            let _ = tx.try_send(step);
+                        }
+                    })
+                    .map(drop)
+                } else {
+                    companions::remove(&AGENT).map(drop)
+                };
+                drop(tx);
+                (result, companions::status(&AGENT))
+            });
+            while let Ok(step) = rx.recv().await {
+                if this
+                    .update(cx, |this, cx| {
+                        this.companion.step = Some(step);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            let (result, status) = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.companion = Companion { status: Some(status), step: None, task: None, error: result.err() };
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// The companion card: what is installed, and Install / Update / Remove
+    /// where Mandara manages its own files.
+    fn companion_card(&self, p: &mandara_theme::MandaraPalette, cx: &mut Context<Self>) -> gpui::Div {
+        let c = &self.companion;
+        let mut badges = div().row().flex_wrap().gap(px(SPACE_8_PX));
+        let mut actions = div().row().flex_wrap().gap(px(SPACE_8_PX));
+        let mut note = None;
+        match (&c.step, &c.status) {
+            (Some(step), _) => badges = badges.child(badge(step.clone(), p.primary)),
+            (None, None) => badges = badges.child(badge(t("Checking…"), p.on_surface_variant)),
+            (None, Some(status)) => {
+                let tone = match status.state {
+                    State::Ready { current: true, .. } => p.success_emerald,
+                    State::Ready { .. } | State::Incompatible { .. } => p.warning_amber,
+                    State::Missing => p.on_surface_variant,
+                    State::Broken { .. } => p.urgent_coral,
+                };
+                badges = badges.child(badge(status.describe(), tone));
+                if let Some(size) = status.size {
+                    badges = badges.child(badge(mandara_services::self_update::human_size(size), p.on_surface_variant));
+                }
+                if status.ownership == Ownership::SelfManaged {
+                    let (label, glyph) = match status.state {
+                        State::Missing => (t("Install"), "download"),
+                        State::Ready { current: true, .. } => (t("Reinstall"), "refresh"),
+                        _ => (t("Update"), "refresh"),
+                    };
+                    actions = actions.child(Self::action_button("agent-companion-install", glyph, label, matches!(status.state, State::Missing | State::Incompatible { .. }), Action::CompanionInstall, p, cx));
+                    if status.state != State::Missing {
+                        actions = actions.child(Self::action_button("agent-companion-remove", "trash", t("Remove"), false, Action::CompanionRemove, p, cx));
+                    }
+                } else {
+                    note = status.note.clone();
+                }
+            }
+        }
+        card(p)
+            .child(heading(
+                t("AI agent companion"),
+                t("The models run in mandara-agent, a separate program beside Mandara that is always the same version. Updates to Mandara update it too."),
+                p,
+            ))
+            .child(badges)
+            .children(note.map(|n| div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(n)))
+            .child(actions)
+            .children(c.error.clone().map(|e| div().text_size(px(TEXT_12_PX)).text_color(p.urgent_coral.hsla()).child(e)))
     }
 
     /// Cancel this bench request and release its displayed matches and payload.
@@ -310,6 +444,8 @@ impl AgentPage {
                 }
                 cx.notify();
             }
+            Action::CompanionInstall => self.change_companion(true, cx),
+            Action::CompanionRemove => self.change_companion(false, cx),
             Action::Purge => {
                 self.purge(cx);
                 agent::purge();
@@ -388,6 +524,7 @@ impl Render for AgentPage {
                         this.download_task = None;
                         this.observed = [Observed::Idle; 3];
                     } else {
+                        this.probe_companion(cx);
                         cx.notify();
                     }
                 });
@@ -437,6 +574,7 @@ impl Render for AgentPage {
                             .child(badge(tf("{count} available commands", &[("count", &count)]), p.on_surface_variant)),
                     ),
             )
+            .child(self.companion_card(&p, cx))
             .child(controls);
         for (i, model) in models::ALL.into_iter().enumerate() {
             let now = Instant::now();
