@@ -198,6 +198,7 @@ impl Fixture {
             xdg_config: None,
             xdg_data_dirs: None,
             release_keys: vec![sign::public_key(test_key()).unwrap()],
+            companion_dir: None,
         }
     }
 
@@ -939,11 +940,36 @@ fn companions_come_from_the_same_release_checked_and_beside_the_shell() {
     let mut facts = f.facts(Family::Arch);
     facts.x86_64_v3 = true;
     let args = InstallArgs { version: Some("9.9.9".into()), companion: vec!["agent".into()], yes: true, no_deps: true, no_greeter: true, ..Default::default() };
-    run(&mut host, &FakeProbe::default(), facts.clone(), args.clone()).unwrap();
     let agent = f.home().join(".local/bin/mandara-agent");
+    let info = format!("{} --companion-info", agent.display());
+    host.stdout.insert(info.clone(), registry::AGENT.info_json("9.9.9"));
+    run(&mut host, &FakeProbe::default(), facts.clone(), args.clone()).unwrap();
     assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent 9.9.9");
     assert!(host.text().contains(&format!("mandara-agent · {agent_name} · SHA-256 verified")), "{}", host.text());
-    assert!(host.ran().contains(&format!("{} --companion-info", agent.display())));
+    assert!(host.ran().contains(&info));
+    // The handshake is bounded, and only a valid one for this version is a success.
+    let asked = host.ran.iter().find(|c| c.display() == info).unwrap();
+    assert!(asked.bound.is_some_and(|(timeout, limit)| timeout <= Duration::from_secs(10) && limit <= 64 << 10), "{asked:?}");
+    assert!(host.text().contains(&format!("{} (companion: AI Shell Agent)", agent.display())), "{}", host.text());
+    let other = Companion { id: "other", ..registry::AGENT };
+    let newer = Companion { protocol: registry::AGENT.protocol + 1, ..registry::AGENT };
+    for (answer, why) in [
+        (String::new(), "gave no valid --companion-info answer"),
+        ("hello".to_string(), "gave no valid --companion-info answer"),
+        (other.info_json("9.9.9"), "is the other companion"),
+        (registry::AGENT.info_json("9.9.8"), "is version 9.9.8, not 9.9.9"),
+        (newer.info_json("9.9.9"), "which this Mandara doesn't speak"),
+    ] {
+        let g = Fixture::new();
+        let mut host = FakeHost::with(&["pacman", "sudo"]);
+        fake_release_with_agent(&mut host, "9.9.9", b"\x7fELF agent 9.9.9");
+        let agent = g.home().join(".local/bin/mandara-agent");
+        host.stdout.insert(format!("{} --companion-info", agent.display()), answer.clone());
+        run(&mut host, &FakeProbe::default(), Facts { x86_64_v3: true, ..g.facts(Family::Arch) }, args.clone()).unwrap();
+        let warned = host.out.iter().any(|(level, line)| *level == Level::Warn && line.contains(why) && line.contains("mandara companion install agent"));
+        assert!(warned, "{answer:?}: {}", host.text());
+        assert!(!host.text().contains("(companion: AI Shell Agent)"), "{answer:?}");
+    }
     // A tampered companion archive stops the install before anything is written.
     let g = Fixture::new();
     let mut host = FakeHost::with(&["pacman", "sudo"]);
@@ -979,6 +1005,30 @@ fn installed_companions_are_kept_in_step_and_local_builds_need_theirs() {
     let mut host = FakeHost::default();
     Installer::new(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs::default()).uninstall().unwrap();
     assert!(!installed.exists() && !f.home().join(".local/bin/mandara").exists());
+}
+
+/// `$MANDARA_COMPANION_DIR` moves companions for the shell, so the
+/// installer writes, lists, keeps in step and removes them there too.
+#[test]
+fn companions_follow_the_companion_folder_override() {
+    let f = Fixture::new();
+    let elsewhere = f.dir.path().join("companions");
+    let facts = Facts { companion_dir: Some(elsewhere.clone()), ..f.facts(Family::Arch) };
+    std::fs::write(f.exe().with_file_name("mandara-agent"), b"\x7fELF agent new").unwrap();
+    let args = InstallArgs { companion: vec!["agent".into()], yes: true, no_deps: true, no_greeter: true, ..Default::default() };
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), facts.clone(), args).unwrap();
+    let agent = elsewhere.join("mandara-agent");
+    assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent new");
+    assert!(!f.home().join(".local/bin/mandara-agent").exists());
+    assert!(host.ran().contains(&format!("{} --companion-info", agent.display())));
+    // Already there: kept in step without being asked, and listed by a dry run.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), facts.clone(), dry(InstallArgs { no_deps: true, ..Default::default() })).unwrap();
+    assert!(host.text().contains(&format!("would install the agent companion: {}", agent.display())), "{}", host.text());
+    let mut host = FakeHost::default();
+    Installer::new(&mut host, &FakeProbe::default(), facts, InstallArgs::default()).uninstall().unwrap();
+    assert!(!agent.exists());
 }
 
 #[test]

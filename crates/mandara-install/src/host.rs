@@ -7,7 +7,7 @@ use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, RawFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::tui::{self, Key};
 
@@ -28,6 +28,10 @@ const TTY: &str = "/dev/tty";
 const DEFAULT_COLUMNS: usize = 80;
 /// How long a lone escape waits for the rest of an arrow key.
 const ESCAPE_TIMEOUT_MS: libc::c_int = 40;
+/// How often a bounded command ([`Cmd::bounded`]) is polled.
+const BOUNDED_POLL: Duration = Duration::from_millis(10);
+/// Read granularity of a bounded command's output.
+const BOUNDED_CHUNK: usize = 512;
 const HIDE_CURSOR: &[u8] = b"\x1b[?25l";
 const SHOW_CURSOR: &[u8] = b"\x1b[?25h";
 
@@ -51,15 +55,29 @@ pub struct Cmd {
     /// Bytes written to its stdin.
     pub stdin: Option<Vec<u8>>,
     pub io: Io,
+    /// The longest it may run and the most output kept per stream
+    /// ([`Cmd::bounded`]); `None`: as long as it takes.
+    pub bound: Option<(Duration, usize)>,
 }
 
 impl Cmd {
     pub fn new<S: AsRef<str>>(argv: &[S]) -> Cmd {
-        Cmd { argv: argv.iter().map(|a| a.as_ref().to_string()).collect(), env: Vec::new(), cwd: None, stdin: None, io: Io::Inherit }
+        Cmd { argv: argv.iter().map(|a| a.as_ref().to_string()).collect(), env: Vec::new(), cwd: None, stdin: None, io: Io::Inherit, bound: None }
     }
 
     pub fn from_argv(argv: Vec<String>) -> Cmd {
-        Cmd { argv, env: Vec::new(), cwd: None, stdin: None, io: Io::Inherit }
+        Cmd { argv, env: Vec::new(), cwd: None, stdin: None, io: Io::Inherit, bound: None }
+    }
+
+    /// Runs it for at most `timeout`, keeping at most `max_output` bytes of
+    /// each captured stream, with no input (stdin closed): a program that
+    /// never exits, or leaves a process holding its output open, is killed
+    /// and reaped at the deadline and the run fails with
+    /// [`std::io::ErrorKind::TimedOut`]. For programs that answer a question
+    /// (a handshake), never for package managers or builds.
+    pub fn bounded(mut self, timeout: Duration, max_output: usize) -> Cmd {
+        self.bound = Some((timeout, max_output));
+        self
     }
 
     pub fn io(mut self, io: Io) -> Cmd {
@@ -210,6 +228,84 @@ pub fn find_program(name: &str, path_var: Option<&std::ffi::OsStr>) -> Option<Pa
     path_var.into_iter().flat_map(std::env::split_paths).chain(EXTRA_BIN_DIRS.iter().map(PathBuf::from)).map(|d| d.join(name)).find(|p| exec(p))
 }
 
+/// [`Host::run`] of a [`Cmd::bounded`] command: its pipes are read without
+/// blocking, so neither a program that never exits nor one that leaves a
+/// process holding its output open can hold the installer past `timeout`.
+fn run_bounded(mut c: Command, cmd: &Cmd, timeout: Duration, limit: usize) -> std::io::Result<Output> {
+    if cmd.stdin.is_some() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a bounded command takes no input"));
+    }
+    c.stdin(Stdio::null());
+    match cmd.io {
+        Io::Inherit => c.stdout(Stdio::inherit()).stderr(Stdio::inherit()),
+        Io::Capture => c.stdout(Stdio::piped()).stderr(Stdio::piped()),
+        Io::Quiet => c.stdout(Stdio::null()).stderr(Stdio::null()),
+    };
+    let mut child = c.spawn()?;
+    let result = bounded_wait(&mut child, timeout, limit);
+    // Killed and reaped on every path (a no-op once it exited).
+    let _ = child.kill();
+    let _ = child.wait();
+    let (status, stdout, stderr) = result?;
+    Ok(Output { success: status.success(), code: status.code(), stdout: String::from_utf8_lossy(&stdout).into_owned(), stderr: String::from_utf8_lossy(&stderr).into_owned() })
+}
+
+fn bounded_wait(child: &mut std::process::Child, timeout: Duration, limit: usize) -> std::io::Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
+    let mut stdout = child.stdout.take().map(|p| non_blocking(p.as_raw_fd()).map(|()| p)).transpose()?;
+    let mut stderr = child.stderr.take().map(|p| non_blocking(p.as_raw_fd()).map(|()| p)).transpose()?;
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let start = Instant::now();
+    loop {
+        drain(&mut stdout, &mut out, limit)?;
+        drain(&mut stderr, &mut err, limit)?;
+        if let Some(status) = child.try_wait()? {
+            // What it wrote before exiting is in the pipes now; a process it
+            // left behind can't hold the reads open.
+            drain(&mut stdout, &mut out, limit)?;
+            drain(&mut stderr, &mut err, limit)?;
+            return Ok((status, out, err));
+        }
+        if start.elapsed() >= timeout {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("no answer within {} s", timeout.as_secs_f32())));
+        }
+        std::thread::sleep(BOUNDED_POLL);
+    }
+}
+
+fn non_blocking(fd: RawFd) -> std::io::Result<()> {
+    // SAFETY: F_GETFL/F_SETFL on a pipe this process owns.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Reads what the non-blocking `pipe` holds into `out`, up to `limit`
+/// bytes; past the limit (or at its end) the pipe is closed, which a
+/// program still writing sees as a broken pipe.
+fn drain(pipe: &mut Option<impl std::io::Read>, out: &mut Vec<u8>, limit: usize) -> std::io::Result<()> {
+    let Some(p) = pipe else { return Ok(()) };
+    let mut buf = [0; BOUNDED_CHUNK];
+    loop {
+        let room = limit.saturating_sub(out.len()).min(buf.len());
+        if room == 0 {
+            *pipe = None;
+            return Ok(());
+        }
+        match p.read(&mut buf[..room]) {
+            Ok(0) => {
+                *pipe = None;
+                return Ok(());
+            }
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 impl Host for SystemHost {
     fn run(&mut self, cmd: &Cmd) -> std::io::Result<Output> {
         let (prog, args) = cmd.argv.split_first().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "empty command"))?;
@@ -220,6 +316,9 @@ impl Host for SystemHost {
         }
         if let Some(dir) = &cmd.cwd {
             c.current_dir(dir);
+        }
+        if let Some((timeout, limit)) = cmd.bound {
+            return run_bounded(c, cmd, timeout, limit);
         }
         c.stdin(if cmd.stdin.is_some() { Stdio::piped() } else { Stdio::inherit() });
         match cmd.io {
@@ -717,5 +816,70 @@ mod tests {
         }
         reader.join().unwrap();
         assert_eq!(answer.unwrap(), Answer::Closed);
+    }
+
+    /// What [`bounded_child`] does in a child, from the environment.
+    const CHILD_ENV: &str = "MANDARA_INSTALL_TEST_CHILD";
+    const PID_ENV: &str = "MANDARA_INSTALL_TEST_PID";
+
+    /// This test binary, re-run as [`bounded_child`] in `mode`.
+    fn child(mode: &str, pid_file: &Path) -> Cmd {
+        let exe = std::env::current_exe().unwrap();
+        Cmd::new(&[exe.to_string_lossy().as_ref(), "--exact", "host::tests::bounded_child", "--ignored", "--nocapture", "--test-threads=1"]).env(CHILD_ENV, mode).env(PID_ENV, pid_file.to_string_lossy())
+    }
+
+    /// Runs only as the child of the bounded-run tests.
+    #[test]
+    #[ignore = "subprocess fixture for bounded_runs_never_outlast_their_deadline"]
+    fn bounded_child() {
+        match std::env::var(CHILD_ENV).as_deref() {
+            Ok("hang") => std::thread::sleep(Duration::from_secs(30)),
+            Ok("flood") => {
+                let line = "x".repeat(1023);
+                for _ in 0..1024 {
+                    if writeln!(std::io::stdout(), "{line}").is_err() {
+                        break;
+                    }
+                }
+            }
+            Ok("linger") => {
+                let pid_file = std::env::var(PID_ENV).unwrap();
+                let exe = std::env::current_exe().unwrap();
+                #[expect(clippy::zombie_processes, reason = "the sleeper must outlive this child; it is re-parented and reaped when this child exits")]
+                let sleeper = Command::new(exe).args(["--exact", "host::tests::bounded_child", "--ignored", "--nocapture", "--test-threads=1"]).env(CHILD_ENV, "hang").spawn().unwrap();
+                std::fs::write(pid_file, sleeper.id().to_string()).unwrap();
+                println!("answered");
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn bounded_runs_never_outlast_their_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let mut host = SystemHost::new();
+        // It never exits: killed at the deadline.
+        let started = Instant::now();
+        let error = host.run(&child("hang", &pid_file).io(Io::Capture).bounded(Duration::from_millis(500), 4096)).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+        // It prints far more than is kept.
+        let out = host.run(&child("flood", &pid_file).io(Io::Capture).bounded(Duration::from_secs(20), 4096)).unwrap();
+        assert!(out.stdout.len() <= 4096 && out.stderr.len() <= 4096, "{} {}", out.stdout.len(), out.stderr.len());
+        // It answers and exits while a process it started keeps its output.
+        let started = Instant::now();
+        let out = host.run(&child("linger", &pid_file).io(Io::Capture).bounded(Duration::from_secs(20), 4096));
+        let elapsed = started.elapsed();
+        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|p| p.trim().parse::<i32>().ok()) {
+            // SAFETY: kill(2) on the fixture's own sleeping child.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        let out = out.unwrap();
+        assert!(out.success && out.stdout.contains("answered"), "{out:?}");
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+        // A bounded command takes no input.
+        let error = host.run(&Cmd::new(&["true"]).stdin(b"x".to_vec()).bounded(Duration::from_secs(1), 1)).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
     }
 }

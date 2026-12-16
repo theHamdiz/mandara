@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 mod path;
 mod completion;
@@ -33,7 +34,7 @@ use crate::platform::{self, MIN_RUST, RELEASED_ARCHES};
 use crate::release::{self, ARCHIVE_SUFFIX, MAX_ARCHIVE_BYTES, MAX_JSON_BYTES, SUMS_FILE, SelfCheck};
 use crate::tui;
 use mandara_i18n::{t, tf};
-use mandara_version::companions::{self as registry, Companion};
+use mandara_version::companions::{self as registry, Companion, Handshake};
 
 /// How to build greetd on FreeBSD.
 const FREEBSD_GREETD_DOC: &str = "https://github.com/theHamdiz/mandara/blob/main/docs/login-manager.md#freebsd";
@@ -71,6 +72,10 @@ const DELETED_SUFFIX: &str = " (deleted)";
 const FIX_CONFLICT_WORDS: &[&str] = &["retired", "rejected", "restored"];
 /// Mode of a staged binary.
 const MODE_EXECUTABLE: u32 = 0o755;
+/// Longest an installed companion may take to answer its handshake.
+const COMPANION_INFO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Largest handshake answer kept.
+const COMPANION_INFO_BYTES: usize = 4096;
 /// What `mandara_version::source_fingerprint` reports for builds not made
 /// by `cargo xtask build`.
 const DEV_FINGERPRINT: &str = "dev";
@@ -144,6 +149,9 @@ pub struct Facts {
     /// The release keys signatures are checked against (the shipped ones;
     /// a test key in tests).
     pub release_keys: Vec<PublicKey>,
+    /// `$MANDARA_COMPANION_DIR` when absolute: where companions go instead
+    /// of beside the installed `mandara` (as the shell reads it).
+    pub companion_dir: Option<PathBuf>,
 }
 
 impl Facts {
@@ -183,6 +191,7 @@ impl Facts {
             xdg_config: env("XDG_CONFIG_HOME"),
             xdg_data_dirs: env("XDG_DATA_DIRS"),
             release_keys: signing::trusted_keys(),
+            companion_dir: std::env::var_os(registry::DIR_ENV).map(PathBuf::from).filter(|d| d.is_absolute()),
         }
     }
 
@@ -838,7 +847,18 @@ impl<'a> Installer<'a> {
     /// every one already installed in the prefix, which is kept at the
     /// shell's version.
     fn wanted_companions(&self) -> Vec<&'static Companion> {
-        registry::ALL.iter().copied().filter(|c| self.args.companion.iter().any(|id| id == c.id) || self.paths.bin_dir.join(c.binary).is_file()).collect()
+        registry::ALL.iter().copied().filter(|c| self.args.companion.iter().any(|id| id == c.id) || self.companion_path(c).is_file()).collect()
+    }
+
+    /// The folder the installed shell finds its companions in: beside it,
+    /// or `$MANDARA_COMPANION_DIR` ([`Facts::companion_dir`]).
+    fn companion_dir(&self) -> PathBuf {
+        registry::dir_with(&self.paths.binary(), self.facts.companion_dir.as_deref()).unwrap_or_else(|| self.paths.bin_dir.clone())
+    }
+
+    /// Where the installed shell finds `c`.
+    fn companion_path(&self, c: &Companion) -> PathBuf {
+        self.companion_dir().join(c.binary)
     }
 
     /// Companions for the running binary: a local build's from beside it,
@@ -1205,7 +1225,7 @@ impl<'a> Installer<'a> {
         let (bin, desktop, icon) = (self.paths.binary(), self.paths.desktop_entry(), self.paths.icon());
         self.say(Level::Info, format!("would install: {}, {}, {}", bin.display(), desktop.display(), icon.display()));
         for c in self.wanted_companions() {
-            let dest = self.paths.bin_dir.join(c.binary);
+            let dest = self.companion_path(c);
             self.say(Level::Info, format!("would install the {} companion: {} (the same version as mandara)", c.id, dest.display()));
         }
         let mut setup = String::new();
@@ -1233,18 +1253,41 @@ impl<'a> Installer<'a> {
             std::fs::create_dir_all(&d).map_err(|e| err(&d, e))?;
         }
         let bin = self.paths.binary();
+        // The shell and its companions change together, never while an
+        // update or a companion install writes the same folder.
+        let companion_dir = self.companion_dir();
+        if !stage.companions.is_empty() {
+            std::fs::create_dir_all(&companion_dir).map_err(|e| err(&companion_dir, e))?;
+        }
+        let lock_dir = if companion_dir.is_dir() { companion_dir } else { self.paths.bin_dir.clone() };
+        let lock = registry::lock_folder(&lock_dir, registry::LOCK_TIMEOUT).map_err(|e| err(&lock_dir, e))?;
         files::install_binary(&stage.exe, &bin).map_err(|e| err(&bin, e))?;
+        for (c, staged) in &stage.companions {
+            let dest = self.companion_path(c);
+            files::install_binary(staged, &dest).map_err(|e| err(&dest, e))?;
+        }
+        drop(lock);
         let version = self.run(Cmd::new(&[bin.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).filter(|o| o.success).and_then(|o| o.stdout.lines().next().map(|l| l.split_once(' ').map_or(l, |(_, v)| v).to_string())).unwrap_or_else(|| "installed".into());
         self.say(Level::Ok, format!("{} ({version})", bin.display()));
-        // Companions beside it, then their handshake.
-        for (c, staged) in &stage.companions {
-            let dest = self.paths.bin_dir.join(c.binary);
-            files::install_binary(staged, &dest).map_err(|e| err(&dest, e))?;
-            let answered = self.run(Cmd::new(&[dest.to_string_lossy().as_ref(), registry::INFO_FLAG]).io(Io::Capture)).is_some_and(|o| o.success);
-            if answered {
-                self.say(Level::Ok, format!("{} (companion: {})", dest.display(), c.title));
-            } else {
-                self.say(Level::Warn, format!("{} doesn't answer {}: reinstall it with `mandara companion install {}`", dest.display(), registry::INFO_FLAG, c.id));
+        // Each companion must answer as itself, for this version.
+        let shell_version = stage.packs.0.clone();
+        for (c, _) in &stage.companions {
+            let dest = self.companion_path(c);
+            let answer = self.run(Cmd::new(&[dest.to_string_lossy().as_ref(), registry::INFO_FLAG]).io(Io::Capture).bounded(COMPANION_INFO_TIMEOUT, COMPANION_INFO_BYTES));
+            let problem = match answer {
+                None => Some(format!("didn't answer {} within {} s", registry::INFO_FLAG, COMPANION_INFO_TIMEOUT.as_secs())),
+                Some(o) if !o.success => Some(format!("failed {} ({})", registry::INFO_FLAG, o.code.map_or_else(|| "killed".to_string(), |c| format!("exit status {c}")))),
+                Some(o) => match registry::handshake(c, o.stdout.as_bytes(), &shell_version) {
+                    Handshake::Ready { current: true, .. } => None,
+                    Handshake::Ready { version, current: false } => Some(format!("is version {version}, not {shell_version}")),
+                    Handshake::Incompatible { version, protocol } => Some(format!("is version {version} with protocol {protocol}, which this Mandara doesn't speak")),
+                    Handshake::Foreign { id } => Some(format!("is the {id} companion")),
+                    Handshake::Invalid(why) => Some(format!("gave no valid {} answer ({why})", registry::INFO_FLAG)),
+                },
+            };
+            match problem {
+                None => self.say(Level::Ok, format!("{} (companion: {})", dest.display(), c.title)),
+                Some(why) => self.say(Level::Warn, format!("{} {why}: reinstall it with `mandara companion install {}`", dest.display(), c.id)),
             }
         }
         // Language packs: checked (version and language in the header)
@@ -1786,7 +1829,7 @@ impl<'a> Installer<'a> {
                 self.run(Cmd::new(&[exe.as_str(), "msg", "quit"]).io(Io::Quiet));
             }
         }
-        let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.paths.bin_dir.join(c.binary)).collect();
+        let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.companion_path(c)).collect();
         for f in [bin, self.paths.desktop_entry(), self.paths.icon()].into_iter().chain(companions) {
             if self.dry() {
                 if f.exists() {
