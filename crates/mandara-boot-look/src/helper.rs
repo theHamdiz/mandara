@@ -615,7 +615,12 @@ pub fn restore(sys: &Sys, id: &str, runner: &dyn Runner) -> Result<Outcome, (i32
         let real = sys.path(&d.path);
         match &d.previous {
             // The previous version replaces the folder whole, or not at all.
-            Some(prev) => replace_dir(&dir.join(prev), &real).map_err(|e| fail(EXIT_FAILED, e))?,
+            Some(prev) => {
+                replace_dir(&dir.join(prev), &real).map_err(|e| fail(EXIT_FAILED, e))?;
+                if !installed.dirs.contains(&d.path) {
+                    installed.dirs.push(d.path.clone());
+                }
+            }
             None => {
                 let _ = std::fs::remove_dir_all(&real);
                 installed.dirs.retain(|p| *p != d.path);
