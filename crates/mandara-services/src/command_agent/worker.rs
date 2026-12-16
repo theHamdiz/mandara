@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use std::{
     io::{BufRead, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -105,20 +105,50 @@ struct Programs<'a> {
     shell: &'a Path,
 }
 
-/// Reads `output` (made non-blocking) until EOF, polling cancellation and
-/// the deadline between reads, and hands every complete line to `line`.
-/// At most [`MAX_WIRE_BYTES`] are buffered. `Ok(false)`: cancelled, or
-/// nobody listens any more.
-fn drain(output: std::process::ChildStdout, cancel: &AtomicBool, events: &async_channel::Sender<Event>, start: Instant, deadline: Duration, mut line: impl FnMut(&[u8]) -> Result<()>) -> Result<bool> {
-    let flags = rustix::fs::fcntl_getfl(&output)?;
-    rustix::fs::fcntl_setfl(&output, flags | rustix::fs::OFlags::NONBLOCK)?;
+fn non_blocking(pipe: impl std::os::fd::AsFd) -> Result<()> {
+    let flags = rustix::fs::fcntl_getfl(&pipe)?;
+    rustix::fs::fcntl_setfl(&pipe, flags | rustix::fs::OFlags::NONBLOCK)?;
+    Ok(())
+}
+
+/// Reads `output` until EOF while writing `input` and then closing it, both
+/// non-blocking in one loop: a child that never reads its input (a request
+/// can be larger than the pipe) or never closes its output can't hold the
+/// supervisor past the deadline or a cancellation, which are polled between
+/// attempts. Every complete line goes to `line`; at most [`MAX_WIRE_BYTES`]
+/// are buffered. `input` is freed as soon as it was written. `Ok(false)`:
+/// cancelled, or nobody listens any more.
+fn pump(output: ChildStdout, mut input: Option<(ChildStdin, Vec<u8>)>, cancel: &AtomicBool, events: &async_channel::Sender<Event>, start: Instant, deadline: Duration, mut line: impl FnMut(&[u8]) -> Result<()>) -> Result<bool> {
+    non_blocking(&output)?;
+    if let Some((stdin, _)) = &input {
+        non_blocking(stdin)?;
+    }
     let mut output = std::io::BufReader::new(output);
     let mut pending = Vec::new();
+    let mut written = 0;
     loop {
         if cancel.load(Ordering::Acquire) || events.is_closed() {
             return Ok(false);
         }
         ensure!(start.elapsed() < deadline, "agent idle timeout");
+        let mut progressed = false;
+        if let Some((stdin, wire)) = &mut input {
+            match stdin.write(&wire[written..]) {
+                Ok(n) => {
+                    written += n;
+                    progressed = n > 0;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => progressed = true,
+                // A companion that refuses the request closes its input early.
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => written = wire.len(),
+                Err(error) => return Err(error.into()),
+            }
+            if written >= wire.len() {
+                // Closing its input ends the request.
+                input = None;
+            }
+        }
         match output.fill_buf() {
             Ok([]) => break,
             Ok(bytes) => {
@@ -130,13 +160,34 @@ fn drain(output: std::process::ChildStdout, cancel: &AtomicBool, events: &async_
                     line(&pending[..end])?;
                     pending.drain(..=end);
                 }
+                progressed = true;
             }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(CANCEL_INTERVAL),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => progressed = true,
             Err(error) => return Err(error.into()),
+        }
+        if !progressed {
+            std::thread::sleep(CANCEL_INTERVAL);
         }
     }
     ensure!(pending.is_empty(), "incomplete agent response");
     Ok(true)
+}
+
+/// Waits for `child` to exit, polling cancellation and the deadline: one
+/// that closed its output but keeps running can't hold the supervisor (or
+/// the inference permit). `Ok(None)`: cancelled, or nobody listens any more.
+fn reap(child: &mut Child, cancel: &AtomicBool, events: &async_channel::Sender<Event>, start: Instant, deadline: Duration) -> Result<Option<ExitStatus>> {
+    loop {
+        if cancel.load(Ordering::Acquire) || events.is_closed() {
+            return Ok(None);
+        }
+        if let Some(status) = child.0.try_wait()? {
+            return Ok(Some(status));
+        }
+        ensure!(start.elapsed() < deadline, "agent idle timeout");
+        std::thread::sleep(CANCEL_INTERVAL);
+    }
 }
 
 /// The message shown when the companion isn't installed (translated).
@@ -149,23 +200,29 @@ pub fn missing_message() -> String {
 /// both it and the settings-catalog helper are killed and reaped on
 /// cancellation, timeout and errors.
 pub fn run(request: Request, cancel: Arc<AtomicBool>, events: async_channel::Sender<Event>) -> Result<()> {
-    run_at(&companions::locate(&AGENT), request, cancel, events)
+    run_at(companions::locate(&AGENT).as_deref(), request, cancel, events)
 }
 
-fn run_at(companion: &Path, request: Request, cancel: Arc<AtomicBool>, events: async_channel::Sender<Event>) -> Result<()> {
+/// `companion`: `None` when its place is unknown (it counts as missing).
+fn run_at(companion: Option<&Path>, request: Request, cancel: Arc<AtomicBool>, events: async_channel::Sender<Event>) -> Result<()> {
     if cancel.load(Ordering::Acquire) {
         return Ok(());
     }
-    ensure!(companion.is_file(), "{}", missing_message());
+    let Some(companion) = companion.filter(|path| path.is_file()) else { anyhow::bail!("{}", missing_message()) };
     run_with(Programs { companion, shell: &shell_image()? }, request, cancel, events)
 }
 
-fn run_with(programs: Programs, mut request: Request, cancel: Arc<AtomicBool>, events: async_channel::Sender<Event>) -> Result<()> {
+fn run_with(programs: Programs, request: Request, cancel: Arc<AtomicBool>, events: async_channel::Sender<Event>) -> Result<()> {
+    let deadline = if request.prepare_index { super::INDEX_SETUP_TIMEOUT } else { IDLE_TIMEOUT };
+    run_until(programs, request, deadline, cancel, events)
+}
+
+/// [`run_with`], giving up (and killing both children) after `deadline`.
+fn run_until(programs: Programs, mut request: Request, deadline: Duration, cancel: Arc<AtomicBool>, events: async_channel::Sender<Event>) -> Result<()> {
     let _reclaim = Reclaim;
     if cancel.load(Ordering::Acquire) {
         return Ok(());
     }
-    let deadline = if request.prepare_index { super::INDEX_SETUP_TIMEOUT } else { IDLE_TIMEOUT };
     let start = Instant::now();
     let _active = Active::new(&cancel);
     let _permit = loop {
@@ -197,7 +254,7 @@ fn run_with(programs: Programs, mut request: Request, cancel: Arc<AtomicBool>, e
     let mut catalog = Child(Command::new(programs.shell).arg(CATALOG_SUBCOMMAND).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?);
     let output = catalog.0.stdout.take().ok_or_else(|| anyhow::anyhow!("missing catalog output"))?;
     let mut settings = None;
-    let finished = drain(output, &cancel, &events, start, deadline, |line| {
+    let finished = pump(output, None, &cancel, &events, start, deadline, |line| {
         ensure!(settings.is_none(), "unexpected catalog output");
         settings = Some(serde_json::from_slice::<Vec<super::catalog::Command>>(line)?);
         Ok(())
@@ -205,39 +262,43 @@ fn run_with(programs: Programs, mut request: Request, cancel: Arc<AtomicBool>, e
     if !finished {
         return Ok(());
     }
-    ensure!(catalog.0.wait()?.success(), "the settings catalog failed");
+    let Some(status) = reap(&mut catalog, &cancel, &events, start, deadline)? else { return Ok(()) };
+    ensure!(status.success(), "the settings catalog failed");
     drop(catalog);
     request.catalog.extend(settings.unwrap_or_default());
-    let mut input = child.0.stdin.take().ok_or_else(|| anyhow::anyhow!("missing worker input"))?;
+    let input = child.0.stdin.take().ok_or_else(|| anyhow::anyhow!("missing worker input"))?;
     let mut wire = Vec::new();
     super::encode(&request, &mut wire)?;
     drop(request);
     ensure!(wire.len() <= MAX_WIRE_BYTES, "agent request too large");
-    // A companion that refuses the request closes its input early.
-    if let Err(error) = input.write_all(&wire)
-        && error.kind() != std::io::ErrorKind::BrokenPipe
-    {
-        return Err(error.into());
-    }
-    drop((input, wire));
     let output = child.0.stdout.take().ok_or_else(|| anyhow::anyhow!("missing worker output"))?;
-    let finished = drain(output, &cancel, &events, start, deadline, |line| {
+    let finished = pump(output, Some((input, wire)), &cancel, &events, start, deadline, |line| {
         let _ = events.try_send(serde_json::from_slice::<Event>(line)?);
         Ok(())
     })?;
     if !finished {
         return Ok(());
     }
-    ensure!(child.0.wait()?.success(), "agent worker failed");
+    let Some(status) = reap(&mut child, &cancel, &events, start, deadline)? else { return Ok(()) };
+    ensure!(status.success(), "agent worker failed");
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tests that start requests or count them share the process-wide
+    /// tracking list (and `purge` cancels every request in it): one at a time.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     /// Verify that purge signals every owned job and frees spare tracking capacity.
     fn purge_cancels_active_requests_and_releases_tracking_storage() {
+        let _serial = serial();
         let first = Arc::new(AtomicBool::new(false));
         let second = Arc::new(AtomicBool::new(false));
         let a = Active::new(&first);
@@ -322,9 +383,13 @@ mod tests {
     /// Runs `run_with`, retrying while a fork elsewhere in the test binary
     /// briefly holds a fresh fixture open for writing ("Text file busy").
     fn supervise(programs: &Programs, query: &str) -> (Result<()>, Vec<Event>) {
+        supervise_until(programs, || request(query), IDLE_TIMEOUT)
+    }
+
+    fn supervise_until(programs: &Programs, request: impl Fn() -> Request, deadline: Duration) -> (Result<()>, Vec<Event>) {
         for _ in 0..100 {
             let (tx, rx) = async_channel::bounded(8);
-            let result = run_with(Programs { companion: programs.companion, shell: programs.shell }, request(query), Arc::new(AtomicBool::new(false)), tx);
+            let result = run_until(Programs { companion: programs.companion, shell: programs.shell }, request(), deadline, Arc::new(AtomicBool::new(false)), tx);
             if result.as_ref().is_err_and(|e| e.to_string().contains("busy")) {
                 std::thread::sleep(Duration::from_millis(20));
                 continue;
@@ -343,6 +408,7 @@ mod tests {
     /// image, and relays its event lines.
     #[test]
     fn the_companion_gets_the_settings_catalog_and_its_events_are_relayed() {
+        let _serial = serial();
         let dir = tempfile::tempdir().unwrap();
         let shell = script(dir.path(), "shell", &format!("[ \"$1\" = {CATALOG_SUBCOMMAND} ] || exit 9\necho '[{{\"path\":\"config set /bar/height\",\"summary\":\"Bar height\"}}]'"));
         // Echoes what it received: the protocol, then every command path.
@@ -364,11 +430,47 @@ mod tests {
         assert!(result.is_err() && events.is_empty());
     }
 
+    /// A companion that never reads its request (larger than a pipe holds),
+    /// or reads it and closes its output without exiting, and a catalog
+    /// helper that does the same, are stopped at the deadline; the inference
+    /// permit is free again for the next request.
+    #[test]
+    fn stuck_children_stop_at_the_deadline_and_free_the_next_request() {
+        let _serial = serial();
+        let dir = tempfile::tempdir().unwrap();
+        let shell = script(dir.path(), "shell", "echo '[]'");
+        let deaf = script(dir.path(), "deaf", "exec sleep 30");
+        let silent = script(dir.path(), "silent", "cat >/dev/null\nexec sleep 30 >&-");
+        let hung_shell = script(dir.path(), "hung-shell", "echo '[]'\nexec sleep 30 >&-");
+        let answering = script(dir.path(), "answering", "cat >/dev/null\necho '{\"type\":\"error\",\"message\":\"served\"}'");
+        // About 1 MiB of request: far more than a pipe buffers.
+        let large = || {
+            let mut r = request("dark");
+            r.catalog.extend((0..2048).map(|i| super::super::catalog::Command { path: format!("cmd {i}"), summary: "x".repeat(512), args: vec![], examples: vec![] }));
+            r
+        };
+        let deadline = Duration::from_secs(1);
+        for (companion, catalog) in [(&deaf, &shell), (&silent, &shell), (&answering, &hung_shell)] {
+            let started = Instant::now();
+            let (result, events) = supervise_until(&Programs { companion, shell: catalog }, large, deadline);
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("timeout"), "{companion:?}: {error}");
+            assert!(started.elapsed() < deadline + Duration::from_secs(4), "{companion:?} held the supervisor for {:?}", started.elapsed());
+            assert!(events.is_empty(), "{events:?}");
+            assert_eq!(active_requests(), 0);
+            // The permit was released: the next request runs at once.
+            let (result, events) = supervise_until(&Programs { companion: &answering, shell: &shell }, || request("dark"), deadline);
+            result.unwrap();
+            assert!(matches!(events.as_slice(), [Event::Error { message }] if message == "served"), "{events:?}");
+        }
+    }
+
     #[test]
     fn a_missing_companion_is_a_clear_error_and_starts_nothing() {
+        let _serial = serial();
         let dir = tempfile::tempdir().unwrap();
         let (tx, rx) = async_channel::bounded(2);
-        let error = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || run_at(&dir.path().join("mandara-agent"), request("dark"), Arc::new(AtomicBool::new(false)), tx).unwrap_err().to_string());
+        let error = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || run_at(Some(&dir.path().join("mandara-agent")), request("dark"), Arc::new(AtomicBool::new(false)), tx).unwrap_err().to_string());
         assert!(error.contains("Studio → AI Shell Agent"), "{error}");
         assert!(rx.try_recv().is_err());
         assert_eq!(active_requests(), 0);
@@ -384,7 +486,7 @@ mod tests {
             prepare_index: false,
             preferred_command: None,
         };
-        assert!(run_at(Path::new("/nonexistent/mandara-agent"), request, Arc::new(AtomicBool::new(true)), tx).is_ok());
+        assert!(run_at(Some(Path::new("/nonexistent/mandara-agent")), request, Arc::new(AtomicBool::new(true)), tx).is_ok());
         assert!(rx.try_recv().is_err());
     }
 }
