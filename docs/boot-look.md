@@ -109,15 +109,18 @@ edit a file Limine doesn't read.
    meanwhile: it never waits for anyone to read its progress, and writes
    every file and every theme folder through a scratch copy and a rename
    (a folder is copied in full beside its place first), so no change is
-   left half-written: a copy that fails leaves what was there as it was. Each change has an id, and the root side notes under it
-   that it is running and then how it ended (readable by you, the newest
-   16 kept). If Mandara stops waiting first (after 30 minutes), a change
+   left half-written: a copy that fails leaves what was there as it was.
+   Each change has an id of its own (one already used is refused), and
+   the root side notes under it that it is running and then how it ended
+   (readable by you; the newest 16 are kept, and every change still
+   running). If Mandara stops waiting first (after 30 minutes), a change
    you hadn't approved yet is withdrawn and nothing changes; one that is
    still running is reported as still finishing, not as failed: an open
    Studio keeps showing what is known and its result once it ends,
    `mandara msg boot apply|restore` say it still runs (or how it ended),
    and `mandara msg boot status` lists recent changes as `running`,
-   `interrupted` or `finished` with their backup. After Studio closed, the Boot tab shows
+   `interrupted` or `finished` with their backup, even when it can't
+   detect the bootloader (as `detection_error`). After Studio closed, the Boot tab shows
    the setup now in place and offers Restore for the newest apply; the
    change's own message is only in `boot status`.
 9. **What it never does.** It never edits the kernel command line (if the

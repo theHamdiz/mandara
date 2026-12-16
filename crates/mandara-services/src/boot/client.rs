@@ -32,6 +32,16 @@ const DRAW_DEADLINE: Duration = Duration::from_secs(3 * 60);
 const ADMIN_DEADLINE: Duration = Duration::from_secs(30 * 60);
 /// [`ADMIN_DEADLINE`] in minutes, for the message when it passes.
 const ADMIN_DEADLINE_MINUTES: u64 = ADMIN_DEADLINE.as_secs() / 60;
+/// Time for starting and stopping the companions of one command, and for
+/// handing its answer back.
+const COMMAND_MARGIN: Duration = Duration::from_secs(60);
+/// The longest a `boot` command takes before it answers, its pending
+/// result included: `boot apply` detects and plans (one
+/// [`QUICK_DEADLINE`] each), waits for the change ([`ADMIN_DEADLINE`]),
+/// then up to [`NOTE_GRACE`] for its note. Whoever waits for a command
+/// (`mandara msg`) waits at least this long, so a change still running
+/// is answered with its id, never a timeout.
+pub const LONGEST_COMMAND: Duration = Duration::from_secs(2 * QUICK_DEADLINE.as_secs() + ADMIN_DEADLINE.as_secs() + NOTE_GRACE.as_secs() + COMMAND_MARGIN.as_secs());
 
 /// Whether the companion is installed.
 pub fn available() -> bool {
@@ -314,6 +324,18 @@ pub fn theme_preview(kind: Kind, dir: &Path, width: u32, height: u32, cancel: Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every boot command answers within [`LONGEST_COMMAND`], an apply
+    /// still running past its wait included (detection, planning, the
+    /// wait, the note's grace and its last look).
+    #[test]
+    fn every_command_answers_within_the_longest_wait() {
+        let apply = 2 * QUICK_DEADLINE + ADMIN_DEADLINE + NOTE_GRACE + NOTE_POLL;
+        for longest in [apply, DOWNLOAD_DEADLINE, DRAW_DEADLINE + QUICK_DEADLINE] {
+            assert!(LONGEST_COMMAND > longest, "{longest:?}");
+        }
+        assert!(LONGEST_COMMAND - apply >= Duration::from_secs(30), "time is left to answer");
+    }
 
     #[test]
     fn a_stopped_companions_leftovers_are_swept() {

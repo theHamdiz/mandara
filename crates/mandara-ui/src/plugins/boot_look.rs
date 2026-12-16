@@ -220,22 +220,29 @@ fn unknown(op: &str, state: OpState, done: impl FnOnce(helper::Outcome) -> Value
     }
 }
 
+/// `boot status`: what was detected, and the backups and changes noted on
+/// this machine. Those are read from their folders, without the companion:
+/// when detection fails (the companion is gone, or broken) they are still
+/// listed, with the failure as `detection_error`.
+fn status_json(detected: Result<Detection, String>, sys: &mandara_services::boot::Sys) -> Value {
+    // The whole history, from the backup folder itself: the companion's
+    // answer stays small however long it grows.
+    let backups: Vec<Value> = helper::records(sys).iter().map(|r| json!({ "id": r.id, "what": r.what, "state": r.state })).collect();
+    // Applies and restores, newest first, so one the shell stopped waiting
+    // for can be looked up by its id.
+    let operations: Vec<Value> = helper::operations(sys).into_iter().map(|(op, state)| operation_json(&op, &state)).collect();
+    match detected {
+        Ok(det) => json!({ "detected": det, "backups": backups, "operations": operations }),
+        Err(e) => json!({ "detected": null, "detection_error": e, "backups": backups, "operations": operations }),
+    }
+}
+
 /// `boot status|list|install|import|apply|restore`.
 pub fn register_commands(r: &mut PluginRegistry) {
     r.command(
         ID,
         CommandSpec::new_output("boot status", tk("Which bootloader and splash this machine uses, where their files are, and the backups Boot look kept"), |_, _| {
-            Ok(job(|| {
-                let (det, _) = client::status()?;
-                // The whole history, from the backup folder itself: the
-                // companion's answer stays small however long it grows.
-                let records = helper::records(&mandara_services::boot::Sys::real());
-                let backups: Vec<Value> = records.iter().map(|r| json!({ "id": r.id, "what": r.what, "state": r.state })).collect();
-                // Applies and restores, newest first, so one the shell
-                // stopped waiting for can be looked up by its id.
-                let operations: Vec<Value> = helper::operations(&mandara_services::boot::Sys::real()).into_iter().map(|(op, state)| operation_json(&op, &state)).collect();
-                Ok(json!({ "detected": det, "backups": backups, "operations": operations }))
-            }))
+            Ok(job(|| Ok(status_json(client::status().map(|(det, _)| det), &mandara_services::boot::Sys::real()))))
         }),
     );
     r.command(
@@ -379,6 +386,33 @@ mod tests {
         assert_eq!(unknown("19a2b3c4-03", OpState::Finished(failed), done).unwrap_err(), "grub-mkconfig failed");
         assert_eq!(unknown("19a2b3c4-03", OpState::Interrupted, done).unwrap_err(), client::unknown_message(&OpState::Interrupted));
         assert!(unknown("19a2b3c4-03", OpState::NotStarted, done).is_err());
+    }
+
+    /// The backups and changes noted here are listed whether or not
+    /// detection works (the companion may be gone while a change it
+    /// started still runs).
+    #[test]
+    fn status_lists_backups_and_changes_without_detection() {
+        use mandara_services::boot::{BACKUP_DIR, OPERATIONS_DIR, Sys};
+        let dir = tempfile::tempdir().unwrap();
+        let sys = Sys::under(dir.path());
+        let backup = sys.path(BACKUP_DIR).join("20261216-101010-menu");
+        std::fs::create_dir_all(&backup).unwrap();
+        let record = helper::Record { id: "20261216-101010-menu".into(), created: 1, kind: "menu".into(), what: "GRUB theme".into(), state: helper::State::Applied, files: Vec::new(), dirs: Vec::new(), regenerate: Vec::new() };
+        std::fs::write(backup.join("record.json"), serde_json::to_vec(&record).unwrap()).unwrap();
+        std::fs::create_dir_all(sys.path(OPERATIONS_DIR)).unwrap();
+        let running = helper::Note::Running { pid: std::process::id(), started: 1, boot: helper::boot_id() };
+        std::fs::write(helper::note_path(&sys, "19a2b3c4-04"), serde_json::to_vec(&running).unwrap()).unwrap();
+        let failed = status_json(Err("mandara-boot-look isn't installed".into()), &sys);
+        assert_eq!(failed["detection_error"], json!("mandara-boot-look isn't installed"));
+        assert_eq!(failed["detected"], Value::Null);
+        assert_eq!(failed["backups"], json!([{ "id": "20261216-101010-menu", "what": "GRUB theme", "state": "applied" }]));
+        assert_eq!(failed["operations"], json!([operation_json("19a2b3c4-04", &OpState::Running)]));
+        let det = Detection::unsupported();
+        let found = status_json(Ok(det.clone()), &sys);
+        assert_eq!(found["detected"], serde_json::to_value(&det).unwrap());
+        assert!(found.get("detection_error").is_none());
+        assert_eq!((&found["backups"], &found["operations"]), (&failed["backups"], &failed["operations"]));
     }
 
     #[test]
