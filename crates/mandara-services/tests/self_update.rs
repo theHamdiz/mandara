@@ -560,6 +560,7 @@ fn self_update_and_plugin_updates_end_to_end() {
     // A companion something else replaced while this one downloaded is a
     // conflict, left as it is; one replaced by the very file this
     // update would write counts as updated.
+    use std::os::unix::fs::PermissionsExt as _;
     let replace_agent = |with: &[u8]| {
         let tmp = agent_path.with_file_name("agent-replacement");
         std::fs::write(&tmp, with).unwrap();
@@ -576,9 +577,21 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert_eq!(std::fs::read(&agent_path).unwrap(), b"\x7fELF another installation's agent");
     install::rollback(&exe).unwrap();
     std::fs::write(&agent_path, &old_agent).unwrap();
+    // The very file, but one that can't be run, is a conflict too.
     let report = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
         if matches!(&p, su::Progress::Step(s) if s.starts_with("Installing ") && s.contains(agent.title)) {
             replace_agent(&new_agent);
+            std::fs::set_permissions(&agent_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    })
+    .unwrap();
+    assert!(matches!(report.companions.as_slice(), [c] if c.error.as_deref().is_some_and(|e| e.contains("another install changed"))), "{:?}", report.companions);
+    install::rollback(&exe).unwrap();
+    std::fs::write(&agent_path, &old_agent).unwrap();
+    let report = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
+        if matches!(&p, su::Progress::Step(s) if s.starts_with("Installing ") && s.contains(agent.title)) {
+            replace_agent(&new_agent);
+            std::fs::set_permissions(&agent_path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
     })
     .unwrap();

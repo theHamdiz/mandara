@@ -11453,3 +11453,6 @@
 "An install that was stopped halfway was undone first, which changed {path}; run the install again" = "중간에 멈춘 설치를 먼저 되돌려서 {path}이(가) 바뀌었습니다. 설치를 다시 실행하세요"
 "{path} changed after it was checked (an update finished there), so it wasn't installed; run the install again" = "{path}이(가) 확인 후에 바뀌어(그곳에서 업데이트가 끝남) 설치하지 않았습니다. 설치를 다시 실행하세요"
 "{path} is a link to {target}, which looks for its companions beside itself: install with that prefix, or replace the link with Mandara itself; nothing was changed" = "{path}은(는) {target}에 대한 링크이며, 동반 프로그램은 그 옆에서 찾습니다. 그 접두사로 설치하거나 링크를 Mandara 자체로 바꾸세요. 아무것도 바꾸지 않았습니다"
+"{path} is a folder, so the version being replaced couldn't be kept for a rollback; nothing was changed" = "{path}이(가) 폴더라서 교체되는 버전을 롤백용으로 보관할 수 없었습니다. 아무것도 바꾸지 않았습니다"
+"{path} couldn't be kept for a rollback ({error}), so the update was undone and Mandara is as it was" = "{path}을(를) 롤백용으로 보관할 수 없어({error}) 업데이트를 되돌렸으며 Mandara는 그대로입니다"
+"{path} is now Mandara {found}, not {current}, the version this update was offered for (another update or install finished first), so nothing was changed; check for updates again" = "{path}은(는) 이제 이 업데이트가 제안된 {current}이(가) 아니라 Mandara {found}입니다(다른 업데이트나 설치가 먼저 끝남). 아무것도 바꾸지 않았습니다. 업데이트를 다시 확인하세요"

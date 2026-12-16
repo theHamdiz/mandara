@@ -11690,3 +11690,6 @@
 "An install that was stopped halfway was undone first, which changed {path}; run the install again" = "已先撤销一次中途停止的安装，{path} 因此发生了变化；请重新运行安装"
 "{path} changed after it was checked (an update finished there), so it wasn't installed; run the install again" = "{path} 在检查之后发生了变化（那里刚完成一次更新），因此未安装；请重新运行安装"
 "{path} is a link to {target}, which looks for its companions beside itself: install with that prefix, or replace the link with Mandara itself; nothing was changed" = "{path} 是指向 {target} 的链接，而后者在自身旁边查找配套程序：请使用该前缀安装，或用 Mandara 本身替换该链接；未做任何更改"
+"{path} is a folder, so the version being replaced couldn't be kept for a rollback; nothing was changed" = "{path} 是一个文件夹，因此无法保留被替换的版本用于回滚；未做任何更改"
+"{path} couldn't be kept for a rollback ({error}), so the update was undone and Mandara is as it was" = "无法保留 {path} 用于回滚（{error}），因此已撤销此次更新，Mandara 保持原样"
+"{path} is now Mandara {found}, not {current}, the version this update was offered for (another update or install finished first), so nothing was changed; check for updates again" = "{path} 现在是 Mandara {found}，而不是此更新所针对的 {current}（另一次更新或安装先完成了），因此未做任何更改；请重新检查更新"

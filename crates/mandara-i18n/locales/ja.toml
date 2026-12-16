@@ -11696,3 +11696,6 @@
 "An install that was stopped halfway was undone first, which changed {path}; run the install again" = "途中で止まったインストールを先に元に戻したため {path} が変わりました。もう一度インストールを実行してください"
 "{path} changed after it was checked (an update finished there), so it wasn't installed; run the install again" = "{path} は確認後に変わったため（そこで更新が完了しました）、インストールしませんでした。もう一度インストールを実行してください"
 "{path} is a link to {target}, which looks for its companions beside itself: install with that prefix, or replace the link with Mandara itself; nothing was changed" = "{path} は {target} へのリンクで、コンパニオンはその隣で探されます。そのプレフィックスでインストールするか、リンクを Mandara 本体に置き換えてください。何も変更していません"
+"{path} is a folder, so the version being replaced couldn't be kept for a rollback; nothing was changed" = "{path} はフォルダーのため、置き換えるバージョンをロールバック用に残せませんでした。何も変更していません"
+"{path} couldn't be kept for a rollback ({error}), so the update was undone and Mandara is as it was" = "{path} をロールバック用に残せなかったため ({error})、更新を元に戻しました。Mandara は元のままです"
+"{path} is now Mandara {found}, not {current}, the version this update was offered for (another update or install finished first), so nothing was changed; check for updates again" = "{path} は現在 Mandara {found} で、この更新が提示された {current} ではありません（別の更新またはインストールが先に完了しました）。何も変更していません。もう一度更新を確認してください"

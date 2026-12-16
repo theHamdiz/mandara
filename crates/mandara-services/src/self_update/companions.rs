@@ -345,18 +345,35 @@ fn lock_error(e: &LockError) -> String {
 /// image itself, or a binary that says so (`--version`, bounded). A
 /// companion downloaded for one version is never written beside another.
 pub(crate) fn shell_is(exe: &Path, version: &str) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    if version == super::running_version() && same_file(Path::new("/proc/self/exe"), exe) {
+    if running_image(exe, version) {
         return Ok(());
     }
-    let mut command = Command::new(exe);
-    command.arg(VERSION_FLAG);
-    let found = bounded_output(command, VERSION_TIMEOUT, MAX_VERSION_BYTES).ok().and_then(|out| String::from_utf8_lossy(&out).split_whitespace().nth(1).map(str::to_string));
-    match found {
+    match shell_version(exe) {
         Some(found) if found.trim_start_matches('v') == version.trim_start_matches('v') => Ok(()),
         Some(found) => Err(tf("{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again", &[("path", &exe.display()), ("found", &found), ("version", &version)])),
         None => Err(tf("{path} didn't say its version, so nothing was installed beside it", &[("path", &exe.display())])),
     }
+}
+
+/// The version the shell at `exe` says it is (`--version`, bounded);
+/// `None` when it doesn't say.
+pub(crate) fn shell_version(exe: &Path) -> Option<String> {
+    let mut command = Command::new(exe);
+    command.arg(VERSION_FLAG);
+    bounded_output(command, VERSION_TIMEOUT, MAX_VERSION_BYTES).ok().and_then(|out| String::from_utf8_lossy(&out).split_whitespace().nth(1).map(str::to_string))
+}
+
+/// Whether `exe` is this very process's image, and `version` its version
+/// (nothing is started or read to know).
+#[cfg(target_os = "linux")]
+pub(crate) fn running_image(exe: &Path, version: &str) -> bool {
+    version == super::running_version() && same_file(Path::new("/proc/self/exe"), exe)
+}
+
+/// [`running_image`] where the running image can't be named: never.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn running_image(_exe: &Path, _version: &str) -> bool {
+    false
 }
 
 #[cfg(target_os = "linux")]
@@ -384,8 +401,12 @@ fn commit(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn Fn() 
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
     // Already this very file (a repair or reinstall of the same version):
-    // nothing is replaced, so no rollback copy is made of it either.
+    // nothing is replaced, so no rollback copy is made of it either; only
+    // its permission to run is put back when it lost it.
     if holds(dest, bin) {
+        if !executable(dest) {
+            std::fs::set_permissions(dest, std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
+        }
         return Ok(());
     }
     let dir = dest.parent().unwrap_or(Path::new("."));
@@ -564,7 +585,7 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
                 }
                 if now == before {
                     commit(&path, &bin, &shell_backup, &|| same_release(companion, &path, &shell_backup)).map_err(|e| format!("{}: {e}", path.display()))?;
-                } else if !holds(&path, &bin) {
+                } else if !(holds(&path, &bin) && executable(&path)) {
                     return Err(tf("another install changed {path} meanwhile", &[("path", &path.display())]));
                 }
                 Ok(true)
@@ -586,6 +607,16 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
     }
     out
 }
+
+/// Whether the file at `path` may be run by its owner (the mode installs
+/// give it, [`MODE_EXECUTABLE`], or any other with that bit).
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & OWNER_EXECUTE != 0)
+}
+
+/// The owner's execute bit.
+const OWNER_EXECUTE: u32 = 0o100;
 
 /// Whether the file at `path` holds exactly `bytes`, compared as it is
 /// read (never a second copy in memory).
@@ -776,6 +807,25 @@ mod tests {
     /// test).
     fn commit(dest: &Path, bin: &[u8], shell_backup: &Path) -> std::io::Result<()> {
         super::commit(dest, bin, shell_backup, &|| true)
+    }
+
+    /// A companion that already holds the release's bytes but can't be
+    /// run (its execute bits were taken away) is made runnable again by a
+    /// reinstall, in place: no rollback copy is made of it.
+    #[test]
+    fn a_matching_companion_that_cant_run_gets_its_permission_back() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, agent) = (dir.path().join("mandara"), dir.path().join(AGENT.binary));
+        let shell_backup = install::backup_path(&exe);
+        std::fs::write(&shell_backup, b"\x7fELF previous").unwrap();
+        std::fs::write(&agent, b"\x7fELF agent").unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!executable(&agent));
+        commit(&agent, b"\x7fELF agent", &shell_backup).unwrap();
+        assert_eq!(std::fs::metadata(&agent).unwrap().permissions().mode() & 0o777, MODE_EXECUTABLE);
+        assert!(!install::backup_path(&agent).exists(), "nothing was replaced, so nothing is kept");
+        assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent");
     }
 
     fn staged_files(dir: &Path) -> Vec<String> {

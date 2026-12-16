@@ -522,8 +522,12 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     let mut downloaded = 0;
     let mut fallback = None;
     // The installed shell this update was decided for: it must still be
-    // there when the new one replaces it.
+    // there when the new one replaces it (checked under the lock), and it
+    // must be the version the update was offered for, or an offer shown
+    // before another update or install finished would replace a newer
+    // shell (and its companions) with this older release.
     let installed = companions::identity(exe);
+    offered_for(info, exe)?;
     if !opts.full_only {
         // The installed binary is only needed to rebuild the new one.
         let delta = {
@@ -556,6 +560,51 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     let companions = companions::update_installed(info, exe, shell.as_deref(), progress);
     confirm(info, exe, shell.as_deref())?;
     Ok(ApplyReport { method: Method::Full, version: info.latest.clone(), downloaded, full_size, fallback, dry_run: false, companions })
+}
+
+/// Whether `exe` may be the Mandara `info` was offered for
+/// (`info.current`): refused only when it says it is another version
+/// (`--version`, bounded), never asked of the running image of that
+/// version or of the published build of it (the patch's base, read as it
+/// streams). A binary that doesn't say (a local build that can't be asked)
+/// still gets the update; the lock then makes sure it is unchanged.
+fn offered_for(info: &UpdateInfo, exe: &Path) -> Result<(), String> {
+    if companions::running_image(exe, &info.current) {
+        return Ok(());
+    }
+    if info.patch.as_ref().filter(|p| p.from == info.current).is_some_and(|p| sha256_file(exe).is_ok_and(|sha| sha.eq_ignore_ascii_case(&p.from_sha256))) {
+        return Ok(());
+    }
+    match companions::shell_version(exe) {
+        Some(found) if found.trim_start_matches('v') != info.current.trim_start_matches('v') => Err(tf(
+            "{path} is now Mandara {found}, not {current}, the version this update was offered for (another update or install finished first), so nothing was changed; check for updates again",
+            &[("path", &exe.display()), ("found", &found), ("current", &info.current)],
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The SHA-256 of the file at `path`, read in pieces (never whole in memory).
+fn sha256_file(path: &Path) -> std::io::Result<String> {
+    use sha2::Digest as _;
+    use std::fmt::Write as _;
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = sha2::Sha256::new();
+    let mut buf = [0; 64 << 10];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let mut hex = String::with_capacity(64);
+    for b in hasher.finalize() {
+        let _ = write!(hex, "{b:02x}");
+    }
+    Ok(hex)
 }
 
 /// [`install::replace`] with the shell and companion folder locked, so a
@@ -610,6 +659,40 @@ pub fn human_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An offer shown before another update or install put a newer
+    /// Mandara in place is never installed over it: the shell says which
+    /// version it is, and the update stops before downloading anything.
+    /// The version offered for, or a binary that doesn't say, goes ahead.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_offer_for_another_version_is_never_installed() {
+        use crate::test_process::fixture::{self, Mode};
+        let dir = tempfile::tempdir().unwrap();
+        let shell = fixture::link(dir.path(), Mode::Version);
+        let target = std::fs::read_link(&shell).unwrap();
+        let says = |version: &str| std::fs::write(dir.path().join("version"), version).unwrap();
+        // Versions this test binary isn't, so it is never the running image.
+        let info = UpdateInfo { available: true, current: "7.0.1".into(), latest: "7.0.2".into(), signed_sums: Some(String::new()), ..Default::default() };
+        says("7.1.0");
+        let error = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || apply(&info, &shell, ApplyOptions::default(), &|p| panic!("nothing is downloaded: {p:?}")).unwrap_err());
+        assert!(error.contains("7.1.0") && error.contains("7.0.1"), "{error}");
+        assert_eq!(std::fs::read_link(&shell).unwrap(), target, "untouched");
+        assert!(!install::backup_path(&shell).exists());
+        says("7.0.1");
+        assert_eq!(offered_for(&info, &shell), Ok(()));
+        says("v7.0.1");
+        assert_eq!(offered_for(&info, &shell), Ok(()));
+        // One that doesn't say (a local build that can't be asked).
+        let fake = dir.path().join("fake");
+        std::fs::write(&fake, b"\x7fELF not really").unwrap();
+        assert_eq!(offered_for(&info, &fake), Ok(()));
+        // The published build of the version offered for isn't asked.
+        let patch = PatchDownload { from: "7.0.1".into(), from_sha256: mandara_delta::sha256_hex(b"\x7fELF not really"), download: Download::default() };
+        let published = UpdateInfo { patch: Some(patch), ..info.clone() };
+        assert_eq!(offered_for(&published, &fake), Ok(()));
+        assert_eq!(sha256_file(&fake).unwrap(), mandara_delta::sha256_hex(b"\x7fELF not really"));
+    }
 
     #[test]
     fn semver_ordering() {

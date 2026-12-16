@@ -192,15 +192,28 @@ fn fsync_dir(dir: &Path) {
 /// folder, fsyncs it, keeps the current binary (a hard link, so a running
 /// copy is untouched) under a name of its own and renames the new one into
 /// place; only then does that copy become `mandara.old`. A failure before
-/// the switch leaves `exe` and the earlier `mandara.old` as they were; one
-/// after it names where the replaced binary is kept. A running process
-/// keeps its old inode until it restarts.
+/// the switch leaves `exe` and the earlier `mandara.old` as they were. A
+/// `mandara.old` that can't be written (a folder in its place) stops it
+/// before the switch; if keeping the copy still fails after it, the switch
+/// is undone, so the update never stands without its rollback copy (and
+/// when even that fails, the error says where the replaced binary is
+/// kept). A running process keeps its old inode until it restarts.
 pub fn replace(exe: &Path, new: &[u8]) -> std::io::Result<()> {
+    replace_with(exe, new, &|| {})
+}
+
+/// [`replace`], calling `switched` right after the new binary is in place
+/// (tests make keeping the rollback copy fail there).
+fn replace_with(exe: &Path, new: &[u8], switched_hook: &dyn Fn()) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     if !new.starts_with(ELF_MAGIC) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not an executable"));
     }
     let dir = exe.parent().unwrap_or(Path::new("."));
+    let backup = backup_path(exe);
+    if backup.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, tf("{path} is a folder, so the version being replaced couldn't be kept for a rollback; nothing was changed", &[("path", &backup.display())])));
+    }
     let staged = sibling(exe, STAGED_SUFFIX);
     let kept = sibling(exe, &format!("{BACKUP_STAGED_INFIX}{}", std::process::id()));
     let mut switched = false;
@@ -219,10 +232,21 @@ pub fn replace(exe: &Path, new: &[u8]) -> std::io::Result<()> {
         }
         std::fs::rename(&staged, exe)?;
         switched = true;
-        let backup = if had { std::fs::rename(&kept, backup_path(exe)) } else { Ok(()) };
+        switched_hook();
+        if had && let Err(e) = std::fs::rename(&kept, &backup) {
+            // No rollback copy: the switch is undone.
+            let undone = std::fs::rename(&kept, exe);
+            fsync_dir(dir);
+            return Err(match undone {
+                Ok(()) => {
+                    switched = false;
+                    std::io::Error::new(e.kind(), tf("{path} couldn't be kept for a rollback ({error}), so the update was undone and Mandara is as it was", &[("path", &backup.display()), ("error", &e)]))
+                }
+                Err(_) => std::io::Error::new(e.kind(), format!("{e}; the previous version is kept at {}", kept.display())),
+            });
+        }
         fsync_dir(dir);
-        // The new binary is in place; the one it replaced is kept and named.
-        backup.map_err(|e| std::io::Error::new(e.kind(), format!("{e}; the previous version is kept at {}", kept.display())))
+        Ok(())
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&staged);
@@ -393,5 +417,36 @@ mod tests {
         let mut names: Vec<_> = std::fs::read_dir(other.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         assert_eq!(names, ["mandara", "mandara.old"]);
+    }
+
+    /// A rollback copy that can't be kept never leaves the update in place
+    /// without it: a folder where `mandara.old` goes stops it before the
+    /// switch, and a failure after the switch undoes it. Either way the
+    /// installed binary is the one it was, and nothing is left behind.
+    #[test]
+    fn an_update_never_stands_without_its_rollback_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("mandara");
+        std::fs::write(&exe, b"\x7fELF version one").unwrap();
+        let blocked = || {
+            std::fs::create_dir(backup_path(&exe)).unwrap();
+            std::fs::write(backup_path(&exe).join("x"), b"").unwrap();
+        };
+        let names = || {
+            let mut names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        blocked();
+        let error = replace(&exe, b"\x7fELF version two").unwrap_err();
+        assert!(error.to_string().contains("is a folder"), "{error}");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF version one");
+        assert_eq!(names(), ["mandara", "mandara.old"]);
+        std::fs::remove_dir_all(backup_path(&exe)).unwrap();
+        // Taken only once the new binary is in place.
+        let error = replace_with(&exe, b"\x7fELF version two", &blocked).unwrap_err();
+        assert!(error.to_string().contains("the update was undone"), "{error}");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF version one");
+        assert_eq!(names(), ["mandara", "mandara.old"]);
     }
 }
