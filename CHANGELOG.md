@@ -168,7 +168,8 @@ can switch off in Studio → Plugins without losing a setting.
 - **Keyboard shortcuts is a plugin.** Studio → Keyboard Shortcuts now
   belongs to the Keyboard shortcuts plugin, on by default, and Mandara's
   shortcuts sit in one tidy grouped list. Switching it off never removes
-  or stops a shortcut; only the editing waits for the plugin. The
+  or stops a shortcut; only the editing waits for the plugin, and an
+  edit you hadn't saved is let go at once. The
   shortcuts cheatsheet stays its own plugin. Mandara now has 100
   built-in plugins. (#336)
 
