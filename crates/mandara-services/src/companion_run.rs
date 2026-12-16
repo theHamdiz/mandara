@@ -34,6 +34,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, Command, ExitStatus, Stdio};
+use std::fs::File;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -53,6 +54,14 @@ pub const STDERR_TAIL: usize = 4 << 10;
 const QUOTED_TAIL: usize = 512;
 /// Read size from the companion's error output (on the stack).
 const ERR_CHUNK: usize = 4 << 10;
+/// Most of the error output read in one go: a companion writing it faster
+/// than it is read can't keep the reader from cancellation and the
+/// deadline, which are checked between reads.
+const ERR_DRAIN_BUDGET: usize = 4 * ERR_CHUNK;
+/// Most of it read once the companion has exited, for its last words
+/// (more than a pipe holds): something it started that still writes
+/// there can't hold the caller either.
+const ERR_FINAL_BUDGET: usize = 1 << 20;
 
 /// What one message from the companion is.
 pub enum Message<'a> {
@@ -174,12 +183,16 @@ impl Drop for Group<'_> {
 /// The end of the companion's error output, read whenever it has
 /// something so a chatty companion never blocks on a full pipe.
 struct Tail {
-    pipe: Option<ChildStderr>,
+    pipe: Option<File>,
     bytes: Vec<u8>,
 }
 
 impl Tail {
     fn new(pipe: ChildStderr) -> std::io::Result<Self> {
+        Self::from_pipe(File::from(std::os::fd::OwnedFd::from(pipe)))
+    }
+
+    fn from_pipe(pipe: File) -> std::io::Result<Self> {
         nonblocking(&pipe)?;
         Ok(Self { pipe: Some(pipe), bytes: Vec::new() })
     }
@@ -188,17 +201,27 @@ impl Tail {
         self.pipe.as_ref().map(AsFd::as_fd)
     }
 
-    /// Reads what is waiting, keeping the last [`STDERR_TAIL`] bytes.
+    /// Reads what is waiting, at most [`ERR_DRAIN_BUDGET`] bytes, keeping
+    /// the last [`STDERR_TAIL`] bytes. What is left waits for the next
+    /// call, so the caller gets back to its checks in bounded time however
+    /// fast the companion writes.
     fn drain(&mut self) {
+        self.drain_up_to(ERR_DRAIN_BUDGET);
+    }
+
+    /// [`Tail::drain`] with its own bound.
+    fn drain_up_to(&mut self, budget: usize) {
         let Some(pipe) = self.pipe.as_mut() else { return };
         let mut chunk = [0u8; ERR_CHUNK];
-        loop {
+        let mut read = 0;
+        while read < budget {
             match pipe.read(&mut chunk) {
                 Ok(0) => {
                     self.pipe = None;
                     return;
                 }
                 Ok(n) => {
+                    read += n;
                     self.bytes.extend_from_slice(&chunk[..n]);
                     if self.bytes.len() > STDERR_TAIL {
                         self.bytes.drain(..self.bytes.len() - STDERR_TAIL);
@@ -417,7 +440,7 @@ pub fn run(r: Run<'_>, mut on: impl FnMut(Message<'_>) -> Result<Option<usize>, 
         wait(None, errors.fd(), None);
     };
     // What it wrote last (a panic's message).
-    errors.drain();
+    errors.drain_up_to(ERR_FINAL_BUDGET);
     if !answer.line.is_empty() || answer.payload.is_some() {
         return Err(errors.explain(r.companion, tf("{binary} stopped in the middle of its answer", &[("binary", &r.companion.binary)])));
     }
@@ -623,6 +646,24 @@ mod tests {
                 0
             }
             "fail" => 3,
+            "err-flood" => {
+                // Error output as fast as it goes, never an answer.
+                let mut err = std::io::stderr().lock();
+                loop {
+                    let _ = err.write_all(&[b'e'; 4096]);
+                }
+            }
+            "err-flood-after" => {
+                say(b"done\n");
+                // Its output closed, its error output never stops.
+                let null = std::fs::File::open("/dev/null").unwrap();
+                // SAFETY: replaces this process's own standard output.
+                unsafe { libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&null), libc::STDOUT_FILENO) };
+                let mut err = std::io::stderr().lock();
+                loop {
+                    let _ = err.write_all(&[b'e'; 4096]);
+                }
+            }
             "no-newline" => {
                 say(b"no newline");
                 0
@@ -765,6 +806,57 @@ mod tests {
             assert_eq!(c.result.unwrap(), Finish::Cancelled);
         });
         assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    /// One read of the error output takes at most its budget, keeping the
+    /// end of what it read; the rest waits for the next.
+    #[test]
+    fn one_read_of_the_error_output_is_bounded() {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        let mut tail = Tail::from_pipe(File::from(std::os::fd::OwnedFd::from(reader))).unwrap();
+        // 40 KiB, each 1 KiB block holding its own number.
+        let blocks = 40;
+        for n in 0..blocks {
+            writer.write_all(&[n as u8; 1024]).unwrap();
+        }
+        let ends_with = |tail: &Tail, last: usize| tail.bytes.len() == STDERR_TAIL && tail.bytes.chunks(1024).zip(last + 1 - STDERR_TAIL / 1024..=last).all(|(b, n)| b.iter().all(|x| *x as usize == n));
+        tail.drain();
+        assert!(tail.pipe.is_some() && ends_with(&tail, ERR_DRAIN_BUDGET / 1024 - 1), "stopped at its budget");
+        tail.drain();
+        tail.drain();
+        assert!(ends_with(&tail, blocks - 1), "the rest came with the next reads");
+        drop(writer);
+        // (A process another test is starting may hold a copy of the
+        // writing end for a moment, until it execs.)
+        let until = Instant::now() + Duration::from_secs(5);
+        while tail.pipe.is_some() && Instant::now() < until {
+            tail.drain();
+            std::thread::sleep(WAKE);
+        }
+        assert!(tail.pipe.is_none(), "closed once it ended");
+    }
+
+    /// A companion flooding its error output, before or after its answer,
+    /// still stops at a cancel or the deadline.
+    #[test]
+    fn a_companion_flooding_its_error_output_cannot_hold_the_caller() {
+        for mode in ["err-flood", "err-flood-after"] {
+            let started = Instant::now();
+            let c = collect(mode, None, 4096, None, Duration::from_millis(500), None);
+            assert_eq!(c.result.unwrap(), Finish::OutOfTime, "{mode}");
+            assert!(started.elapsed() < Duration::from_secs(10), "{mode} held the caller");
+            let cancel = AtomicBool::new(false);
+            let started = Instant::now();
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    std::thread::sleep(Duration::from_millis(300));
+                    cancel.store(true, Ordering::Release);
+                });
+                let c = collect(mode, None, 4096, Some(&cancel), Duration::from_secs(60), None);
+                assert_eq!(c.result.unwrap(), Finish::Cancelled, "{mode}");
+            });
+            assert!(started.elapsed() < Duration::from_secs(10), "{mode} held the caller");
+        }
     }
 
     #[test]
