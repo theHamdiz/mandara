@@ -11405,3 +11405,7 @@
 "Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)" = "Melihat aplikasi mana yang merekam dari mikrofon lewat server suara (PipeWire / PulseAudio)"
 "Finds the apps holding a camera open from the process list" = "Menemukan aplikasi yang membuka kamera dari daftar proses"
 "Watches the desktop portal's screen-sharing requests on the session bus" = "Memantau permintaan berbagi layar ke portal desktop di bus sesi"
+"Alt-Tab between your windows, with live previews" = "Alt-Tab di antara jendela Anda, dengan pratinjau langsung"
+"Opens on Alt+Tab with live previews of your windows, most recent first" = "Terbuka dengan Alt+Tab berisi pratinjau langsung jendela Anda, yang terbaru lebih dulu"
+"Lets you choose its style, which windows it lists and how a switch ends" = "Memungkinkan Anda memilih gayanya, jendela yang dicantumkan, dan cara peralihan berakhir"
+"Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Mengubah pintasan Alt+Tab atau melupakan pengaturan pengalih saat Anda mematikannya"

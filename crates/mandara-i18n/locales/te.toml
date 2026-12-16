@@ -11305,3 +11305,7 @@
 "Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)" = "సౌండ్ సర్వర్ ద్వారా ఏ యాప్‌లు మైక్రోఫోన్ నుండి రికార్డ్ చేస్తున్నాయో చూస్తుంది (PipeWire / PulseAudio)"
 "Finds the apps holding a camera open from the process list" = "ప్రాసెస్ జాబితా నుండి కెమెరాను తెరిచి ఉంచిన యాప్‌లను కనుగొంటుంది"
 "Watches the desktop portal's screen-sharing requests on the session bus" = "సెషన్ బస్‌లో డెస్క్‌టాప్ పోర్టల్‌కు వచ్చే స్క్రీన్ పంచుకునే అభ్యర్థనలను గమనిస్తుంది"
+"Alt-Tab between your windows, with live previews" = "లైవ్ ప్రివ్యూలతో Alt-Tab ద్వారా మీ విండోల మధ్య మారండి"
+"Opens on Alt+Tab with live previews of your windows, most recent first" = "Alt+Tab తో మీ విండోల లైవ్ ప్రివ్యూలతో తెరుచుకుంటుంది, ఇటీవలిది ముందు"
+"Lets you choose its style, which windows it lists and how a switch ends" = "దాని శైలి, ఏ విండోలు చూపాలి, మార్పు ఎలా ముగియాలి అనేవి ఎంచుకోనిస్తుంది"
+"Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "ఆఫ్ చేసినప్పుడు మీ Alt+Tab బైండింగ్ మార్చడం లేదా స్విచర్ సెట్టింగ్‌లు మరచిపోవడం"

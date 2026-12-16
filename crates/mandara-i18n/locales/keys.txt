@@ -599,6 +599,7 @@ Alt+Shift
 Alt+Space
 Alt+Tab and screen time
 Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`
+Alt-Tab between your windows, with live previews
 Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard
 AltGr
 Although the world is full of suffering, it is full also of the overcoming of it.
@@ -702,7 +703,6 @@ App names
 App permissions
 App permissions are available for Flatpak apps on Linux.
 App permissions supports up to 512 installed Flatpak apps.
-App reminders
 App templates and their sources
 App theme files
 App themes
@@ -1302,6 +1302,7 @@ Change wallpaper
 Change wallpapers only between the two times below
 Change wallpapers only between two times of day, or always (off)
 Change wallpaper…
+Change your Alt+Tab binding or forget your switcher settings when you switch it off
 Change your cursor until you pick one
 Change your icons until you pick a theme
 Change your station
@@ -4088,6 +4089,7 @@ Let your life lightly dance on the edges of Time like dew on the tip of a leaf.
 Let your love for the Qur'an grow; that love is itself a way.
 Let your neighbours feel safe from your words and your hands.
 Let your word be true, even when it costs you something.
+Lets you choose its style, which windows it lists and how a switch ends
 Lets you choose which devices are watched and which apps are never reported
 Letter spacing
 Letter to Joë Bousquet, 1942
@@ -5668,6 +5670,7 @@ Opening…
 Opens drives and folders from Mandara; empty uses your default
 Opens files and links
 Opens links from Mandara; empty uses your default
+Opens on Alt+Tab with live previews of your windows, most recent first
 Opens on the first entry
 Opens on “{entry}”
 Opens the launcher

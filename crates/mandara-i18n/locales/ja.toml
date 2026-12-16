@@ -11647,3 +11647,7 @@
 "Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)" = "サウンドサーバー経由でマイクから録音しているアプリを確認します (PipeWire / PulseAudio)"
 "Finds the apps holding a camera open from the process list" = "プロセス一覧からカメラを開いているアプリを見つけます"
 "Watches the desktop portal's screen-sharing requests on the session bus" = "セッションバス上のデスクトップポータルへの画面共有リクエストを見守ります"
+"Alt-Tab between your windows, with live previews" = "ライブプレビュー付きの Alt-Tab でウィンドウを切り替え"
+"Opens on Alt+Tab with live previews of your windows, most recent first" = "Alt+Tab でウィンドウのライブプレビューを最近使った順に表示します"
+"Lets you choose its style, which windows it lists and how a switch ends" = "スタイル、表示するウィンドウ、切り替えの確定方法を選べます"
+"Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "オフにしたときに Alt+Tab の割り当てを変えたり、切り替えの設定を忘れたりすること"

@@ -11645,3 +11645,7 @@
 "Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)" = "Видит через звуковой сервер, какие приложения записывают с микрофона (PipeWire / PulseAudio)"
 "Finds the apps holding a camera open from the process list" = "Находит приложения, держащие камеру открытой, по списку процессов"
 "Watches the desktop portal's screen-sharing requests on the session bus" = "Следит за запросами демонстрации экрана к порталу рабочего стола на сессионной шине"
+"Alt-Tab between your windows, with live previews" = "Alt-Tab между окнами с живыми превью"
+"Opens on Alt+Tab with live previews of your windows, most recent first" = "Открывается по Alt+Tab с живыми превью окон, недавние первыми"
+"Lets you choose its style, which windows it lists and how a switch ends" = "Позволяет выбрать стиль, какие окна показывать и как завершается переключение"
+"Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Менять привязку Alt+Tab или забывать настройки переключателя при отключении"

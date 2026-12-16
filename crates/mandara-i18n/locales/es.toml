@@ -11640,3 +11640,7 @@
 "Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)" = "Ve qué apps graban del micrófono a través del servidor de sonido (PipeWire / PulseAudio)"
 "Finds the apps holding a camera open from the process list" = "Encuentra las apps que tienen una cámara abierta a partir de la lista de procesos"
 "Watches the desktop portal's screen-sharing requests on the session bus" = "Vigila las solicitudes de compartir pantalla al portal de escritorio en el bus de sesión"
+"Alt-Tab between your windows, with live previews" = "Alt-Tab entre tus ventanas, con vistas previas en vivo"
+"Opens on Alt+Tab with live previews of your windows, most recent first" = "Se abre con Alt+Tab con vistas previas en vivo de tus ventanas, la más reciente primero"
+"Lets you choose its style, which windows it lists and how a switch ends" = "Te deja elegir su estilo, qué ventanas muestra y cómo termina un cambio"
+"Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Cambiar tu atajo Alt+Tab ni olvidar los ajustes del selector al desactivarlo"

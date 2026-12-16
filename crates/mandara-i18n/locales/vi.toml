@@ -11304,3 +11304,7 @@
 "Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)" = "Xem ứng dụng nào đang ghi âm từ micrô qua máy chủ âm thanh (PipeWire / PulseAudio)"
 "Finds the apps holding a camera open from the process list" = "Tìm các ứng dụng đang mở camera từ danh sách tiến trình"
 "Watches the desktop portal's screen-sharing requests on the session bus" = "Theo dõi các yêu cầu chia sẻ màn hình gửi tới cổng desktop trên bus phiên"
+"Alt-Tab between your windows, with live previews" = "Alt-Tab giữa các cửa sổ, kèm bản xem trước trực tiếp"
+"Opens on Alt+Tab with live previews of your windows, most recent first" = "Mở bằng Alt+Tab với bản xem trước trực tiếp các cửa sổ, cửa sổ gần nhất trước"
+"Lets you choose its style, which windows it lists and how a switch ends" = "Cho bạn chọn kiểu, những cửa sổ được liệt kê và cách kết thúc một lần chuyển"
+"Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Đổi phím Alt+Tab hay quên cài đặt trình chuyển khi bạn tắt nó"

@@ -923,6 +923,8 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
         // Offline mode (`/general/offline`) stays reachable while Privacy
         // center is off: it is a safety switch.
         Some(mandara_ui::plugins::privacy_center::ID)
+    } else if path.starts_with("/switcher/") {
+        Some(mandara_ui::plugins::window_switcher::ID)
     } else {
         None
     }

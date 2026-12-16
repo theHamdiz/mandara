@@ -12,6 +12,7 @@
 //! * weather requests: `hub::ensure_weather`;
 //! * privacy monitor (Privacy center and the indicators): `alerts::configure_privacy`;
 //! * tray host, soundscapes playback and the Pomodoro timer: [`sync`] here;
+//! * the Alt-Tab switcher's overlay and previews: [`super::window_switcher::stop`];
 //! * screen-time tracking and the dock check the registry themselves.
 
 use std::cell::RefCell;
@@ -140,6 +141,9 @@ fn sync(cx: &mut App) {
     }
     if !is_on(super::stash::ID, cx) {
         super::stash::stop(cx);
+    }
+    if !is_on(super::window_switcher::ID, cx) {
+        super::window_switcher::stop(cx);
     }
     if !is_on(super::tray::ID, cx) {
         super::tray::stop(cx);
@@ -279,6 +283,7 @@ mod tests {
         "wallpaper",
         "wallpaper-depth",
         "weather",
+        "window-switcher",
         "workspaces",
     ];
 
