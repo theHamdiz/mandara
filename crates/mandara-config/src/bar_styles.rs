@@ -613,9 +613,10 @@ impl BarStyle {
     }
 
     /// The bar floats clear of its edge and both ends (the edge frame's
-    /// floating form).
+    /// floating form). Matches [`Self::look`]'s `floating_frame` without
+    /// building it: Studio asks every frame.
     pub fn floats(self) -> bool {
-        self.look().floating_frame
+        matches!(self, BarStyle::MontazaPier)
     }
 
     fn look(self) -> Look {
@@ -1723,6 +1724,10 @@ mod tests {
             }
             assert_eq!(c.bar().side_gap, 20.0, "after the pier, then {next:?}");
             assert_eq!(c.bar().style_items.side_gap_was, None, "{next:?}: nothing left recorded");
+        }
+        // `floats` answers without building the look, and agrees with it.
+        for style in BarStyle::ALL {
+            assert_eq!(style.floats(), style.look().floating_frame, "{style:?}");
         }
         // A gap you set while the pier is on stays yours.
         let mut c = ShellConfig::default();

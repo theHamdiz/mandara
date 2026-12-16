@@ -746,6 +746,12 @@ fn antoniadis_garden_is_unlike_every_other_look_and_gives_everything_back() {
     let g = garden.apply(&plain, LookOptions::default());
     assert_ne!(g.bar().side_gap, 14.0, "the pier's own gaps while it is on");
     assert_eq!(restore(&g, &before).unwrap(), plain, "garden → restore is exact");
+    // Look to Look: the next look gives your own side gap back.
+    let next = find("corniche-dusk").unwrap().apply(&g, LookOptions::default());
+    assert_eq!(next.bar().side_gap, 14.0, "your gap after the garden, not the shipped one");
+    let again = garden.apply(&next, LookOptions::default());
+    let last = find("souk-tiles").unwrap().apply(&again, LookOptions::default());
+    assert_eq!(last.bar().side_gap, 14.0, "and again through a styled look");
 }
 
 /// Ink Rush draws everything inked and gives the ink back on leaving; its
