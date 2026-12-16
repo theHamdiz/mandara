@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.53.1 — 2026-12-16
+
 The network panel joins secured networks: Mandara now asks for Wi-Fi,
 VPN and other network passwords itself.
 
