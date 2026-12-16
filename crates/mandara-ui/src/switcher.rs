@@ -119,12 +119,33 @@ const DEFAULT_SCALE: f32 = 2.0;
 
 /// Previews by window id, kept between openings (refreshed on each).
 #[derive(Default)]
-struct Thumbs(HashMap<u64, Arc<RenderImage>>);
+struct Thumbs {
+    images: HashMap<u64, Arc<RenderImage>>,
+    /// Bumped by [`Thumbs::release`]: a capture started before it is stale.
+    generation: u64,
+}
 impl Global for Thumbs {}
 
 impl Thumbs {
     fn retain_live(&mut self, live: &[Toplevel]) {
-        self.0.retain(|id, _| live.iter().any(|window| window.id == *id));
+        self.images.retain(|id, _| live.iter().any(|window| window.id == *id));
+    }
+
+    /// Drops every preview (and the map's storage) and makes captures
+    /// still on their way stale.
+    fn release(&mut self) {
+        self.images = HashMap::new();
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Keeps `image` from a capture started at `generation`; a stale one
+    /// (released since) is dropped. Whether it was kept.
+    fn keep(&mut self, generation: u64, id: u64, image: Arc<RenderImage>) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        self.images.insert(id, image);
+        true
     }
 }
 
@@ -685,8 +706,10 @@ fn render_image(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
 }
 
 /// Copies fresh previews of `list` in the background; each lands in
-/// [`Thumbs`] and re-renders the overlay.
+/// [`Thumbs`] and re-renders the overlay. Captures finishing after the
+/// previews were released (the plugin was switched off) are dropped.
 fn capture_previews(list: &[Toplevel], scale: f32, cursor: bool, cx: &mut App) {
+    let generation = cx.default_global::<Thumbs>().generation;
     let targets: Vec<mandara_services::window_capture::Target> = list.iter().map(|t| mandara_services::window_capture::Target { app_id: t.app_id.clone(), title: t.title.clone() }).collect();
     let ids: Vec<u64> = list.iter().map(|t| t.id).collect();
     let w = (config(cx).read(cx).get().switcher.thumbnail_width * scale).min(THUMB_MAX_PHYSICAL_W).round() as u32;
@@ -705,14 +728,24 @@ fn capture_previews(list: &[Toplevel], scale: f32, cursor: bool, cx: &mut App) {
         .ok();
     cx.spawn(async move |cx| {
         while let Ok((id, image)) = rx.recv().await {
-            cx.update(|cx| {
+            let current = cx.update(|cx| {
+                // Switched off since: keep nothing, and stop listening.
+                if crate::plugins::lifecycle::off_reason(OWNER, cx).is_some() {
+                    return false;
+                }
                 let live = crate::windows::windows(cx).is_some_and(|windows| windows.read(cx).list().iter().any(|window| window.id == id));
-                if !live { return; }
-                cx.default_global::<Thumbs>().0.insert(id, image);
+                if !live { return true; }
+                if !cx.default_global::<Thumbs>().keep(generation, id, image) {
+                    return false;
+                }
                 if let Some(h) = cx.try_global::<Switcher>().and_then(|s| s.handle) {
                     let _ = h.update(cx, |_, _, cx| cx.notify());
                 }
+                true
             });
+            if !current {
+                break;
+            }
         }
     })
     .detach();
@@ -738,9 +771,7 @@ pub fn stop(cx: &mut App) {
         let _ = with_view(cx, |v, cx| v.cancel(cx));
     }
     if cx.has_global::<Thumbs>() {
-        let thumbs = &mut cx.global_mut::<Thumbs>().0;
-        thumbs.clear();
-        thumbs.shrink_to_fit();
+        cx.global_mut::<Thumbs>().release();
     }
     if cx.has_global::<Switcher>() {
         let switcher = cx.global_mut::<Switcher>();
@@ -800,7 +831,7 @@ pub fn show(mode: Mode, forward: bool, cx: &mut App) -> Result<serde_json::Value
     if cfg.previews && cfg.style == SwitcherStyle::Carousel {
         // Drop previews of windows that are gone.
         let live: Vec<u64> = windows.read(cx).list().iter().map(|t| t.id).collect();
-        cx.default_global::<Thumbs>().0.retain(|id, _| live.contains(id));
+        cx.default_global::<Thumbs>().images.retain(|id, _| live.contains(id));
         capture_previews(&list, LAST_SCALE.with(|s| s.get()), false, cx);
     }
     let n = list.len();
@@ -931,7 +962,7 @@ impl Render for SwitcherView {
         let p = self.open.value().clamp(0.0, 1.0);
         let scale = OPEN_SCALE_FROM + (1.0 - OPEN_SCALE_FROM) * p;
         let accent = readable(palette.primary, &palette);
-        let thumbs = cx.try_global::<Thumbs>().map(|t| t.0.clone()).unwrap_or_default();
+        let thumbs = cx.try_global::<Thumbs>().map(|t| t.images.clone()).unwrap_or_default();
         // Full-colour app icons read best at switcher sizes.
         let monochrome = false;
         LAST_SCALE.with(|s| s.set(window.scale_factor()));
@@ -1121,13 +1152,31 @@ mod tests {
         let kept = render_image(image::RgbaImage::new(2, 2));
         let closed = render_image(image::RgbaImage::new(2, 2));
         let weak = Arc::downgrade(&closed);
-        let mut thumbs = Thumbs(HashMap::from([(1, kept.clone()), (2, closed)]));
+        let mut thumbs = Thumbs { images: HashMap::from([(1, kept.clone()), (2, closed)]), generation: 0 };
         thumbs.retain_live(&[win(1, "terminal", "DP-1")]);
         assert!(weak.upgrade().is_none());
-        assert_eq!(thumbs.0.len(), 1);
-        assert!(Arc::ptr_eq(&thumbs.0[&1], &kept));
+        assert_eq!(thumbs.images.len(), 1);
+        assert!(Arc::ptr_eq(&thumbs.images[&1], &kept));
         thumbs.retain_live(&[]);
-        assert!(thumbs.0.is_empty());
+        assert!(thumbs.images.is_empty());
+    }
+
+    #[test]
+    fn captures_landing_after_a_release_are_dropped() {
+        let mut thumbs = Thumbs::default();
+        let started = thumbs.generation;
+        assert!(thumbs.keep(started, 1, render_image(image::RgbaImage::new(2, 2))));
+        // The plugin is switched off while a capture is still running.
+        thumbs.release();
+        assert!(thumbs.images.is_empty() && thumbs.images.capacity() == 0);
+        let late = render_image(image::RgbaImage::new(2, 2));
+        let weak = Arc::downgrade(&late);
+        assert!(!thumbs.keep(started, 2, late), "a capture from before the release is stale");
+        assert!(thumbs.images.is_empty(), "the late preview doesn't refill the released cache");
+        assert!(weak.upgrade().is_none(), "and its pixels are freed");
+        // A capture started after the release (the plugin is back) lands.
+        assert!(thumbs.keep(thumbs.generation, 3, render_image(image::RgbaImage::new(2, 2))));
+        assert_eq!(thumbs.images.len(), 1);
     }
 
     #[test]
