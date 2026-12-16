@@ -115,6 +115,9 @@ const HEADER_H: f32 = 36.0;
 const HEADER_BUTTON: f32 = 30.0;
 /// Home: the profile card, the avatar, the quick toggles' column.
 const PROFILE_H: f32 = 132.0;
+/// Widest the profile card gets (the menu less its rail and toggles): its
+/// wallpaper is decoded at this size, not the wallpaper's own.
+const PROFILE_MAX_W: f32 = WIDTH - RAIL_W - TOGGLES_W;
 const AVATAR: f32 = 76.0;
 const TOGGLES_W: f32 = 268.0;
 /// Media card art and transport buttons.
@@ -478,7 +481,62 @@ fn profile_scrim(palette: &MandaraPalette) -> mandara_theme::Color {
     )
 }
 
-fn profile(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> gpui::AnyElement {
+thread_local! {
+    /// The profile card's wallpaper copy last drawn, forgotten when the
+    /// menu closes or the wallpaper changes.
+    static PROFILE_WALL: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// The thumbnail job for the profile card's wallpaper: cover-cropped at
+/// the card's physical size by the shared worker, never the full picture.
+fn profile_job(wall: PathBuf, scale: f32) -> crate::wallpaper::Job {
+    (wall, crate::wallpaper::fit_size(PROFILE_MAX_W * scale), crate::wallpaper::fit_size(PROFILE_H * scale) | crate::wallpaper::FIT_JOB)
+}
+
+/// The card-sized copy of `wall`, asked for when it isn't made yet.
+fn profile_wallpaper(wall: PathBuf, window: &mut Window, cx: &mut App) -> Option<PathBuf> {
+    let job = profile_job(wall, window.scale_factor());
+    let thumbs = crate::wallpaper::thumbnails(cx);
+    let ready = thumbs.read(cx).get_job(&job).cloned();
+    let failed = ready.is_none() && thumbs.read(cx).failed_job(&job);
+    if ready.is_none() && !failed {
+        super::plugin_view::redraw_when_made(window, &thumbs, cx);
+        thumbs.update(cx, |t, cx| t.request_jobs([job], cx));
+    }
+    let (shown, evict) = PROFILE_WALL.with(|last| next_profile_wall(&mut last.borrow_mut(), ready, failed));
+    if let Some(evict) = evict {
+        crate::image_cache::evict_path(&evict, window, cx);
+    }
+    shown
+}
+
+/// What the profile card draws and which copy leaves the caches. Until the
+/// new copy is made the card keeps the one it had (no blank flash on a
+/// wallpaper or scale change), then the old one goes; a wallpaper that
+/// can't be read shows none rather than the previous one.
+fn next_profile_wall(last: &mut Option<PathBuf>, ready: Option<PathBuf>, failed: bool) -> (Option<PathBuf>, Option<PathBuf>) {
+    match ready {
+        Some(ready) if last.as_ref() == Some(&ready) => (Some(ready), None),
+        Some(ready) => (Some(ready.clone()), last.replace(ready)),
+        None if failed => (None, last.take()),
+        None => (last.clone(), None),
+    }
+}
+
+/// The menu closed: its wallpaper copy and cover leave GPUI's caches.
+fn release_pictures(cover: &RefCell<super::media::CoverSlot>, cx: &mut App) {
+    let wall = PROFILE_WALL.with(|last| last.borrow_mut().take());
+    let had_cover = cover.borrow().holds();
+    cover.borrow_mut().release_everywhere(cx);
+    if let Some(wall) = &wall {
+        crate::image_cache::forget_path(wall, cx);
+    }
+    if wall.is_some() || had_cover {
+        mandara_services::memory::request_trim();
+    }
+}
+
+fn profile(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
     let me = me();
     let cfg = config(cx).read(cx).snapshot();
     let wall = mandara_config::desktop::effective_wallpaper(
@@ -487,7 +545,8 @@ fn profile(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> gpui::AnyElement 
         None,
         cfg.theme.mode.is_dark(),
     )
-    .and_then(|p| crate::wallpaper::still_ready(&p));
+    .and_then(|p| crate::wallpaper::still_ready(&p))
+    .and_then(|p| profile_wallpaper(p, window, cx));
     let avatar = match &me.picture {
         Some(p) => img(p.clone())
             .size(px(AVATAR))
@@ -617,12 +676,17 @@ fn profile(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> gpui::AnyElement 
 }
 
 /// What's playing, or nothing.
-fn media(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> Option<gpui::AnyElement> {
+fn media(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut App) -> Option<gpui::AnyElement> {
+    let playing_now = crate::hub::hub(cx).read(cx).media.as_ref().filter(|m| !m.title.is_empty()).map(|m| m.art_path.clone());
+    // Decoded at the size drawn, one job at a time, released on close (and
+    // as soon as nothing plays).
+    let cover = super::media::CoverSlot::get(tc.cover, playing_now.as_ref().and_then(|art| art.as_deref()), ART, window, cx);
+    playing_now?;
     let hub = crate::hub::hub(cx).read(cx);
-    let m = hub.media.as_ref().filter(|m| !m.title.is_empty())?;
+    let m = hub.media.as_ref()?;
     let playing = m.status == mandara_services::PlaybackStatus::Playing;
-    let art = match &m.art_path {
-        Some(p) => img(p.clone())
+    let art = match cover {
+        Some(image) => img(ImageSource::Render(image))
             .size(px(ART))
             .rounded(px(tokens::MD))
             .object_fit(ObjectFit::Cover)
@@ -808,7 +872,7 @@ fn home(
         .flex()
         .flex_col()
         .gap(px(tokens::SM))
-        .children(media(palette, tc, cx).map(|m| div().flex_1().flex().flex_col().child(m)))
+        .children(media(palette, tc, window, cx).map(|m| div().flex_1().flex().flex_col().child(m)))
         .child(
             div()
                 .flex_1()
@@ -851,7 +915,7 @@ fn home(
         .flex()
         .flex_col()
         .gap(px(tokens::SM))
-        .child(reveal(p, 1, profile(palette, tc, cx)))
+        .child(reveal(p, 1, profile(palette, tc, window, cx)))
         .child(fill(
             p,
             2,
@@ -1038,6 +1102,8 @@ impl Glow {
 #[derive(Copy, Clone)]
 struct TileCx<'a> {
     glow: &'a Rc<RefCell<Glow>>,
+    /// The media card's cover, decoded at the size drawn.
+    cover: &'a Rc<RefCell<super::media::CoverSlot>>,
     /// `panels.menu_patterns`.
     patterns: bool,
     /// `panels.menu_calligraphy`: Kufic words on the app and tool tiles.
@@ -1272,6 +1338,7 @@ fn look(
 fn render(
     page: &Rc<Cell<Page>>,
     glow: &Rc<RefCell<Glow>>,
+    cover: &Rc<RefCell<super::media::CoverSlot>>,
     themes: &Rc<RefCell<theme_card::Catalog>>,
     fit: &Rc<Cell<gpui::Size<gpui::Pixels>>>,
     palette: &MandaraPalette,
@@ -1482,6 +1549,7 @@ fn render(
     let panels = &config(cx).read(cx).get().panels;
     let tc = TileCx {
         glow,
+        cover,
         patterns,
         calligraphy: panels.menu_calligraphy,
         compact: false,
@@ -1672,17 +1740,20 @@ pub fn register(r: &mut PluginRegistry) {
             let measured = fit.clone();
             let themes = Rc::new(RefCell::new(theme_card::Catalog::default()));
             let clear = themes.clone();
+            let cover = Rc::new(RefCell::new(super::media::CoverSlot::default()));
+            let release = cover.clone();
             let panel = fn_view_observing(
                 None,
                 move |cx| {
                     Some(cx.observe(&shell(cx), move |_, state, cx| {
                         if state.read(cx).panel.as_deref() != Some(ID) {
                             clear.borrow_mut().clear();
+                            release_pictures(&release, cx);
                         }
                     }))
                 },
                 move |palette, window, cx| {
-                    render(&page, &glow, &themes, &measured, palette, &p, window, cx)
+                    render(&page, &glow, &cover, &themes, &measured, palette, &p, window, cx)
                 },
                 window,
                 cx,
@@ -1713,6 +1784,29 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_profile_card_keeps_its_copy_until_the_next_is_made() {
+        let (a, b) = (PathBuf::from("/c/a.jpg"), PathBuf::from("/c/b.jpg"));
+        let mut last = None;
+        assert_eq!(next_profile_wall(&mut last, Some(a.clone()), false), (Some(a.clone()), None));
+        assert_eq!(next_profile_wall(&mut last, Some(a.clone()), false), (Some(a.clone()), None), "same copy: nothing evicted");
+        assert_eq!(next_profile_wall(&mut last, None, false), (Some(a.clone()), None), "new copy pending: keep drawing the old one");
+        assert_eq!(next_profile_wall(&mut last, Some(b.clone()), false), (Some(b.clone()), Some(a.clone())), "made: the old one goes");
+        assert_eq!(next_profile_wall(&mut last, None, true), (None, Some(b)), "unreadable: nothing, and the old copy goes");
+        assert_eq!(last, None);
+    }
+
+    #[test]
+    fn the_profile_wallpaper_is_decoded_at_the_card_size_not_its_own() {
+        let wall = PathBuf::from("/walls/8k-photo.jpg");
+        let (path, w, h) = profile_job(wall.clone(), 1.5);
+        assert_eq!(path, wall, "the shared worker cuts the copy from the wallpaper");
+        assert_ne!(h & crate::wallpaper::FIT_JOB, 0, "a plain cover-cropped picture");
+        let h = h & !crate::wallpaper::FIT_JOB;
+        assert!(w as f32 >= PROFILE_MAX_W * 1.5 && w <= 512, "{w}: as wide as the card, no wider");
+        assert!(h as f32 >= PROFILE_H * 1.5 && h <= 208, "{h}: as tall as the card");
+    }
 
     /// Each rail mode only takes the width the menu gained: the cards keep
     /// the width they had when the rail was icon-only (640 − 48).

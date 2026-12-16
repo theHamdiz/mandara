@@ -283,7 +283,10 @@ can switch off in Studio → Plugins without losing a setting.
   its picture cache on disk now keeps at most 48 MiB, dropping the
   pictures used longest ago. Fonts load only the weights and styles on
   screen instead of every face of a family, so fewer font files are read
-  into memory. (#323)
+  into memory. The main menu draws its wallpaper and cover from small
+  copies made at the size shown, and lets go of them when it closes,
+  instead of keeping the full-size pictures; and Wallpaper depth builds
+  its cut-out without a second screen-sized copy of your wallpaper. (#323)
 
 ### Under the hood
 
