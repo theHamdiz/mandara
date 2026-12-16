@@ -363,7 +363,7 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join("x.webp")).unwrap(), b"theirs");
         assert_eq!(std::fs::read(&path).unwrap(), b"mine");
         assert_eq!(recipe_for(&path), Some(recipe()));
-        assert_eq!(*heard.borrow(), [path.clone()]);
+        assert_eq!(*heard.borrow(), std::slice::from_ref(&path));
         // A sidecar left by a file that's gone doesn't keep a name taken.
         std::fs::remove_file(&path).unwrap();
         let (again, _) = publish(&staged(b"again"), dir.path(), "x", "webp", &recipe(), (4, 2), "image", "test", &announce).unwrap();
