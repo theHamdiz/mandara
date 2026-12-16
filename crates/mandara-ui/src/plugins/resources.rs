@@ -1398,7 +1398,7 @@ fn processes(snap: &Snapshot, labels: &[TopLabels], top_apps: usize, palette: &M
             .zip(labels)
             .map(|(a, l)| {
                 let avatar = match &a.icon {
-                    Some(path) => div().size(px(AVATAR_PX)).flex_none().child(img(path.clone()).size_full().object_fit(ObjectFit::Contain)),
+                    Some(path) => div().size(px(AVATAR_PX)).flex_none().child(img(crate::icon_raster::sized(path, AVATAR_PX)).size_full().object_fit(ObjectFit::Contain)),
                     None => {
                         let tint = readable(l.tint, palette);
                         div()

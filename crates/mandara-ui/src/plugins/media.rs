@@ -900,7 +900,7 @@ fn head(
                 .items_center()
                 .gap(px(PLAYER_GAP_PX))
                 .child(match &snap.app_icon {
-                    Some(path) => img(path.clone())
+                    Some(path) => img(crate::icon_raster::sized(path, PLAYER_ICON_PX))
                         .size(px(PLAYER_ICON_PX))
                         .object_fit(ObjectFit::Contain)
                         .into_any_element(),
