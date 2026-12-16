@@ -169,6 +169,11 @@ can switch off in Studio → Plugins without losing a setting.
   with Restart shell, which restarts only that shell: one that took its
   place meanwhile is asked again instead. Mandara now has 97 built-in
   plugins. (#333)
+- **App templates is a plugin.** Studio → Templates now belongs to the
+  App templates plugin, on by default, with its setup switch and Apply
+  button grouped at the top of the page. Switched off, Mandara stops
+  writing your palette into other apps, which keep the colours they
+  already have. Mandara now has 98 built-in plugins. (#334)
 
 
 ### Improved

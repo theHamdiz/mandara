@@ -3,6 +3,7 @@
 
 pub mod app_installer;
 pub mod app_permissions;
+pub mod app_templates;
 pub mod backups;
 pub mod audio;
 pub mod bluetooth;
@@ -205,6 +206,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     maintenance::register(registry);
     typography::register(registry);
     motion::register(registry);
+    app_templates::register(registry);
     profiles::register(registry);
     app_permissions::register(registry);
     backups::register(registry);

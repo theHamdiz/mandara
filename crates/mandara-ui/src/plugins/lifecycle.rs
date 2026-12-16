@@ -339,6 +339,7 @@ mod tests {
     /// widgets people already have must keep showing).
     const ON_BY_DEFAULT: &[&str] = &[
         "active-window",
+        "app-templates",
         "audio",
         "bluetooth",
         "clipboard",

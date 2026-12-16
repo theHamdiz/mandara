@@ -1,4 +1,5 @@
-//! App styling commands share Studio's catalog and template worker.
+//! App styling commands share Studio's catalog and template worker; they
+//! belong to the App templates plugin.
 
 use gpui::App;
 use mandara_i18n::tk;
@@ -33,7 +34,7 @@ fn id(words: &[String]) -> Result<(&str, &str), String> {
 
 pub(super) fn register(registry: &mut PluginRegistry) {
     registry.command(
-        "core",
+        crate::plugins::app_templates::ID,
         CommandSpec::new_output(
             "theme apps catalog",
             tk("Browse available app templates; pass refresh to update the catalog"),
@@ -72,7 +73,7 @@ pub(super) fn register(registry: &mut PluginRegistry) {
         .example("theme apps catalog"),
     );
     registry.command(
-        "core",
+        crate::plugins::app_templates::ID,
         CommandSpec::new_output("theme apps enable", tk("Review an app template; pass its approval token to enable it"), |arguments, cx| {
             let (source, app) = id(&arguments.0)?;
             if source == "user" {
@@ -129,7 +130,7 @@ pub(super) fn register(registry: &mut PluginRegistry) {
         .example("theme apps enable community:bat"),
     );
     registry.command(
-        "core",
+        crate::plugins::app_templates::ID,
         CommandSpec::new_output(
             "theme apps disable",
             tk("Disable an app template and undo its managed changes"),
@@ -167,7 +168,7 @@ pub(super) fn register(registry: &mut PluginRegistry) {
         .example("theme apps disable community:bat"),
     );
     registry.command(
-        "core",
+        crate::plugins::app_templates::ID,
         CommandSpec::new_output(
             "theme apps import",
             tk("Import a local app-template document without enabling new entries"),
@@ -207,7 +208,7 @@ pub(super) fn register(registry: &mut PluginRegistry) {
         .example("theme apps import ~/themes/apps.toml"),
     );
     registry.command(
-        "core",
+        crate::plugins::app_templates::ID,
         CommandSpec::new("theme apps status", tk("Show the last app-theme export and any setup errors"), |_, cx| {
             Ok(json!({"enabled":config(cx).read(cx).get().integrations.app_themes.enabled,"result":crate::state::app_theme_status(cx)}))
         })

@@ -659,7 +659,7 @@ pub fn register(r: &mut PluginRegistry) {
         .example("theme wallpaper vibrant 1"),
     );
     r.command(
-        core,
+        super::app_templates::ID,
         CommandSpec::new_output(
             "theme export",
             mandara_i18n::tk(

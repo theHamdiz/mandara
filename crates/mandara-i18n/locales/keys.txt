@@ -705,6 +705,7 @@ App names
 App permissions
 App permissions are available for Flatpak apps on Linux.
 App permissions supports up to 512 installed Flatpak apps.
+App templates
 App templates and their sources
 App theme files
 App themes
@@ -3623,7 +3624,7 @@ Import a WireGuard (.conf) or OpenVPN (.ovpn) profile
 Import a local app-template document without enabling new entries
 Import a profile
 Import and export
-Imported templates can run app setup commands. Check their instructions before switching them on. Theme changes use installed files without downloading again.
+Imported templates can run app setup commands. Check their instructions before switching them on.
 Imported {added} of {total} feeds
 Imported {name}
 Imported {name} — switch it on above
@@ -3956,6 +3957,7 @@ Keep toolbar
 Keep up to {count} communities
 Keep windows clear of the dock
 Keep your tongue
+Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes
 Keeps Mandara running if anything ever takes it down. Turn off to let it stay stopped after a crash or kill
 Keeps a history of what you copy
 Keeps daily totals in Mandara's state folder
@@ -4103,6 +4105,7 @@ Let your love for the Qur'an grow; that love is itself a way.
 Let your neighbours feel safe from your words and your hands.
 Let your word be true, even when it costs you something.
 Lets Notifications watch the screen-cast portal themselves, so any app sharing your screen turns do not disturb on, even with Privacy center and Presentation mode not watching. Off until you switch it on; only the screen is watched
+Lets you browse and review app templates, write your own and edit their sources
 Lets you choose its style, which windows it lists and how a switch ends
 Lets you choose the interface, display, Arabic and monospace fonts, their size and weight
 Lets you choose which devices are watched and which apps are never reported
@@ -8601,6 +8604,7 @@ Their home is managed by systemd-homed: it needs their current password too.
 Their old age is an open door; serve them with love while you can.
 Theme
 Theme accent
+Theme changes use installed files without downloading again.
 Theme crossfade
 Theme files and activation steps: docs/app-themes.md
 Theme follows these colors
@@ -9087,6 +9091,7 @@ Underline
 Undo
 Undo could not finish. The retained file is available at {path}.
 Undo recent changes, switch between saved setups, export and import
+Undo the colours apps already have, or forget the templates you chose
 Undo the display change being tested right away
 Undo the last app permission change while its file is unchanged
 Undone
@@ -9850,6 +9855,7 @@ Your own icon sets
 Your own mix of designs. A preset sets every component below at once; corner size, shadows, panel edges and the slider handle stay yours
 Your own plugins while you build them: enabled automatically and reloaded on every change.
 Your package manager couldn't fit this package with what is already installed.
+Your palette in other apps, with a catalog of templates
 Your picture is ~/.face or your account picture.
 Your picture, name, user@host, uptime and a status
 Your pinned and running apps in the bar
