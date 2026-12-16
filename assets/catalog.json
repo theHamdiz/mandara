@@ -840,5 +840,13 @@
     "motif": "paper",
     "angle": 4,
     "panel": null
+  },
+  {
+    "id": "motion",
+    "name": "Motion",
+    "palette": "corniche",
+    "motif": "waves",
+    "angle": -6,
+    "panel": null
   }
 ]
