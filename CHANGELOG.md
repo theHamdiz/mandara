@@ -274,6 +274,8 @@ can switch off in Studio → Plugins without losing a setting.
   through every card, scrolling each one into view, and a card keeps its
   focus while you scroll away. The project cards in Studio → Universe
   work the same way, and Tab now reaches their buttons too. (#341)
+- **A lighter shell and Studio.** The window switcher no longer copies
+  every window preview each time it draws. (#323)
 
 ### Under the hood
 
