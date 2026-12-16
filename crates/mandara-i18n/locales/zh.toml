@@ -11710,3 +11710,10 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "通过 systemd-timedated 设置系统时区和网络时间；每次更改都会询问您的密码"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "天气开启时，在 open-meteo.com 查询您所在位置的时区"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} 已关闭：其设置会等到它重新开启"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "键盘快捷键"
+"Edit Mandara's shortcuts and your compositor's own" = "编辑 Mandara 的快捷键和合成器自身的快捷键"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "按下按键即可添加和修改 Mandara 快捷键，并标出已被占用的组合"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "列出合成器自身的快捷键，并安全编辑，带备份与撤销"
+"Remove or stop a shortcut you already have when you switch it off" = "关闭时删除或停用你已有的快捷键"

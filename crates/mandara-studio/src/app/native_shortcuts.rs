@@ -1,4 +1,6 @@
-//! A lazy native shortcut list and a draft that writes only on Save.
+//! A lazy native shortcut list and a draft that writes only on Save. The
+//! page belongs to the Keyboard shortcuts plugin: while it is off the page
+//! offers it and nothing is scanned, captured or written.
 
 mod rows;
 mod details;
@@ -188,6 +190,14 @@ impl StudioView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if !shortcuts_on(cfg, cx) {
+            // Off: every binding keeps working; only the editing stops.
+            self.capturing = None;
+            self.native_shortcuts.release();
+            super::keybind_conflicts::release(cx);
+            self.list_fields.retain(|key, _| !key.starts_with("bind-"));
+            return self.plugin_gate(mandara_ui::plugins::shortcuts::ID, &SHORTCUTS_GATE, p, window, cx);
+        }
         let tabs = page_tabs::bar(
             "shortcut-tabs",
             &ShortcutsTab::ALL,
@@ -433,6 +443,19 @@ fn row_target(current: usize, count: usize, page: usize, key: &str) -> Option<us
         _ => None,
     }
 }
+
+/// Whether the Keyboard shortcuts plugin is on (its registry's word).
+fn shortcuts_on(cfg: &ShellConfig, cx: &gpui::App) -> bool {
+    cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::shortcuts::on(&cfg.plugins), |r| r.is_enabled(mandara_ui::plugins::shortcuts::ID, &cfg.plugins))
+}
+
+const SHORTCUTS_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        mandara_i18n::tk("Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken"),
+        mandara_i18n::tk("Lists your compositor's own shortcuts and edits them safely, with a backup and undo"),
+    ],
+    wont: &[mandara_i18n::tk("Remove or stop a shortcut you already have when you switch it off")],
+};
 
 #[cfg(test)]
 mod tests {

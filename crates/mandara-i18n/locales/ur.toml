@@ -11474,3 +11474,10 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "systemd-timedated کے ذریعے سسٹم کا ٹائم زون اور نیٹ ورک ٹائم سیٹ کرتا ہے؛ ہر تبدیلی آپ کا پاس ورڈ مانگتی ہے"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "موسم آن ہونے تک open-meteo.com پر آپ کے مقام کا ٹائم زون تلاش کرتا ہے"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} بند ہے: اس کی ترتیبات دوبارہ آن ہونے تک منتظر رہتی ہیں"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "کی بورڈ شارٹ کٹس"
+"Edit Mandara's shortcuts and your compositor's own" = "Mandara کے شارٹ کٹس اور اپنے کمپوزیٹر کے اپنے شارٹ کٹس میں ترمیم کریں"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "کلیدیں دبا کر Mandara کے شارٹ کٹس شامل اور تبدیل کرنے دیتا ہے، اور پہلے سے لیے گئے امتزاج دکھاتا ہے"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "آپ کے کمپوزیٹر کے اپنے شارٹ کٹس دکھاتا ہے اور بیک اپ و واپسی کے ساتھ محفوظ طریقے سے ترمیم کرتا ہے"
+"Remove or stop a shortcut you already have when you switch it off" = "بند کرنے پر آپ کا موجودہ شارٹ کٹ ہٹانا یا روکنا"

@@ -378,6 +378,7 @@ mod tests {
         "resources",
         "screenshot",
         "session",
+        "shortcuts",
         "tray",
         "typography",
         "wallpaper",
