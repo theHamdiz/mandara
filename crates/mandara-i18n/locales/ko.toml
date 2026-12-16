@@ -11480,3 +11480,4 @@
 "Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "키를 눌러 Mandara 단축키를 추가하고 바꾸며, 이미 쓰인 조합을 표시합니다"
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "컴포지터 자체 단축키를 보여 주고 백업과 실행 취소로 안전하게 편집합니다"
 "Remove or stop a shortcut you already have when you switch it off" = "끌 때 이미 있는 단축키를 지우거나 멈추는 일"
+"Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "이 변경 사항을 쓰기 전에 키보드 단축키가 꺼졌습니다. 아무것도 바뀌지 않았습니다."

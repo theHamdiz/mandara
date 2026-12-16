@@ -3996,6 +3996,7 @@ Keyboard model
 Keyboard only
 Keyboard shortcut
 Keyboard shortcuts
+Keyboard shortcuts was switched off before this change was written. Nothing was changed.
 Keyboard, mouse, touchpad and cursor
 Keycode
 Keypad {key}

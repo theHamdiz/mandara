@@ -218,7 +218,11 @@ can switch off in Studio → Plugins without losing a setting.
   belongs to the Keyboard shortcuts plugin, on by default, and Mandara's
   shortcuts sit in one tidy grouped list. Switching it off never removes
   or stops a shortcut; only the editing waits for the plugin, and an
-  edit you hadn't saved is let go at once. The
+  edit you hadn't saved is let go at once. A compositor shortcut Save
+  or Undo still waiting to write when you switch it off, in Studio or
+  from the terminal, now changes nothing, even if you switch it straight
+  back on; one already writing finishes whole and can still be undone
+  once the plugin is back on. The
   shortcuts cheatsheet stays its own plugin. Mandara now has 100
   built-in plugins. (#336)
 

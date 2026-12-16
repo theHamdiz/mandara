@@ -11716,3 +11716,4 @@
 "Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "Te deja añadir y cambiar los atajos de Mandara pulsando las teclas, y marca las combinaciones ya usadas"
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Muestra los atajos propios de tu compositor y los edita con seguridad, con copia y deshacer"
 "Remove or stop a shortcut you already have when you switch it off" = "Quitar o detener un atajo que ya tienes al desactivarlo"
+"Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Atajos de teclado se desactivó antes de escribir este cambio. No se cambió nada."

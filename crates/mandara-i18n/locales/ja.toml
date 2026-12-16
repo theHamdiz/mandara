@@ -11723,3 +11723,4 @@
 "Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "キーを押して Mandara のショートカットを追加・変更でき、使用済みの組み合わせを知らせます"
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "コンポジター自身のショートカットを一覧にし、バックアップと取り消し付きで安全に編集します"
 "Remove or stop a shortcut you already have when you switch it off" = "オフにしたときに既存のショートカットを削除・停止すること"
+"Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "この変更を書き込む前にキーボードショートカットがオフになりました。何も変更されていません。"
