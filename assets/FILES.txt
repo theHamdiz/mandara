@@ -217,6 +217,9 @@ assets/plugins/notes/icon.svg
 assets/plugins/notifications/cover.png
 assets/plugins/notifications/icon.png
 assets/plugins/notifications/icon.svg
+assets/plugins/performance/cover.png
+assets/plugins/performance/icon.png
+assets/plugins/performance/icon.svg
 assets/plugins/phone-connect/cover.png
 assets/plugins/phone-connect/icon.png
 assets/plugins/phone-connect/icon.svg
