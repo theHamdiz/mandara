@@ -262,6 +262,15 @@ can switch off in Studio → Plugins without losing a setting.
   from the built-in catalog, it asks for a fresh review. Catalogs you
   added yourself keep downloading as before. (#337)
 
+### Under the hood
+
+- `cargo xtask templates sync` snapshots the template catalogs into a
+  reproducible bundle (`--check` reports whether they moved, `--pinned`
+  rebuilds the recorded commits). Every shell release refreshes it in the
+  release commit, and the snapshot alone never starts a release; a
+  template that can't be bundled is left out with a warning, and if
+  GitHub can't be reached or the catalog can't be built, the last
+  snapshot ships. (#337)
 
 ### Fixed
 
