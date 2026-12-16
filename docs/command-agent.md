@@ -137,7 +137,14 @@ shell using it is refused with a message saying to update it.
   companion is only written beside the Mandara version it was downloaded
   for: an install started in an older Studio that finishes after an update
   is refused instead of putting the older agent back, and an agent removed
-  while an update downloads it stays removed.
+  while an update downloads it stays removed. Each of them decides what to
+  write only once it holds the lock: an update overtaken by a rollback or
+  another update reports an error instead of success, an agent another
+  installation replaced meanwhile is reported as a conflict and left
+  alone, and the installer stops without changing anything when the shell
+  or its companions changed since it started. When putting a file back
+  fails, the error names every file concerned and where the replaced one
+  is kept.
 - **Packages:** the Arch packages, `.deb`, `.rpm` and the Nix package ship
   `mandara-agent` next to `mandara`. Studio then shows "Installed by your
   package manager" instead of the buttons.
@@ -147,7 +154,9 @@ shell using it is refused with a message saying to update it.
   replaced is put back. It then checks that the agent answers as itself for
   that version within five seconds (an answer longer than 4 KB is refused),
   warning with the repair command if not; companions already installed are
-  always kept at the shell's version, and `mandara uninstall` removes them.
+  always kept at the shell's version, and `mandara uninstall` removes them
+  with their rollback copies (a copy that belongs to another installation
+  sharing the folder stays).
 - **From source:** `cargo xtask build` builds `mandara` and `mandara-agent`
   together (`--no-companions` skips it); a plain
   `cargo build --release -p mandara-agent` works too.
