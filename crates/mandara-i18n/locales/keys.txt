@@ -1264,7 +1264,6 @@ Carousel
 Carousel: how much bigger the middle wallpaper is
 Cascade
 Catalog sources
-Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter.
 Catching drags
 Categories
 Category
@@ -8190,6 +8189,7 @@ The bell and its badge, or the latest notification's app and summary with the co
 The big clock on the lock screen
 The boot menu and the splash before your desktop: themes from their authors or your own image. Every change shows its plan first, is backed up and can be restored.
 The boot theme catalog (licence, pinned download, downloaded) and the splash themes installed here
+The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter.
 The built-in encoder has quality presets only
 The built-in encoder records AV1 only
 The built-in encoder records at most 60 fps

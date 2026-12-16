@@ -324,3 +324,26 @@ fn nix_install_instructions_preserve_the_system_input() {
         "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst"
     );
 }
+
+#[test]
+fn every_release_refreshes_the_built_in_app_templates_without_failing_or_a_token() {
+    let workflow = std::fs::read_to_string(crate::root().join(".github/workflows/release.yml")).unwrap();
+    let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+    let steps = workflow["jobs"]["version"]["steps"].as_sequence().unwrap();
+    let position = |needle: &str| steps.iter().position(|step| step["run"].as_str().is_some_and(|run| run.contains(needle)));
+    let sync = position("cargo xtask templates sync").expect("the Version job refreshes the app templates");
+    let bump = position("cargo xtask bump").expect("the Version job bumps");
+    assert!(sync < bump, "the snapshot is refreshed before the release commit, which stages it");
+    let step = &steps[sync];
+    let run = step["run"].as_str().unwrap();
+    assert!(run.contains("--keep-on-failure"), "an unreachable GitHub keeps the committed snapshot instead of failing the release");
+    assert!(!run.contains("--check") && !run.contains("--pinned"), "the release takes the newest upstream commits");
+    assert!(step["continue-on-error"].is_null(), "failures other than the network still stop the release");
+    assert!(no_token(&step["env"]), "the sync reads public repositories without a token");
+    // The bump commit stages crates/, where the snapshot lives.
+    let bump_run = steps[bump]["run"].as_str().unwrap();
+    assert!(bump_run.contains("--commit"));
+    let main = std::fs::read_to_string(crate::root().join("xtask/src/main.rs")).unwrap();
+    assert!(main.contains("\"add\", \"-A\"") && main.contains("\"crates\""), "the release commit stages crates/");
+    assert!(crate::templates::OUT_DIR.starts_with("crates/"));
+}

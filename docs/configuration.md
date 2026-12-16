@@ -35,6 +35,7 @@ load (in memory; the next write saves it), never losing what it had on:
 |---|---|---|
 | `[plugins] defaults_version = 1` | 0.2 | Fifteen built-ins became opt-in (containers, services, drives, updates, process hunter, authenticator, soundscapes, world clock, network speed, color picker, Pomodoro, notes, to-do, privacy, app installer) and Wallhaven and cursor themes became the opt-in `wallhaven` and `cursors` plugins. A config without the key keeps each of these on (written into `enabled`) unless it had switched it off or removed it; `wallhaven` is on when the old `wallpaper.wallhaven` was, `cursors` when any `compositor.input.cursor.*` was set. |
 | `[integrations] version = 1` | 0.2 | Every app theme (and compositor borders) is off by default. A table still exactly at the 0.1 defaults is recorded as off and the files 0.1 wrote stay as they were; a table you had changed keeps every value. Compositor borders keep their value (they live in Mandara's own drop-in). |
+| `[integrations.app_themes] sources` | 0.54 | The community and official template catalogs ship inside Mandara. A source still pointing at their upstream servers becomes the built-in catalog (`kind = "builtin"`, `index_url = "builtin:community"` or `"builtin:official"`) with the same id and name, so enabled templates and approvals stay. Sources you added elsewhere are unchanged. |
 
 `[plugins] enabled` lists opt-in plugins you switched on, `disabled` the
 ones you switched off; a plugin in neither follows its default. Exports
@@ -1572,6 +1573,9 @@ map records the reviewed revision and destinations for catalog entries; revision
 command or destination changes require another review. All applications
 start disabled; `run_hooks` controls commands for entries you explicitly enable.
 Installed templates follow palette and font changes without network access.
+The default `sources` are the two catalogs built into Mandara
+(`kind = "builtin"`); a source you add is an HTTPS catalog (`kind = "index"`
+or `"manifest"`).
 See [App themes](app-themes.md#more-apps-and-your-own-templates) for the document
 format and setup controls.
 

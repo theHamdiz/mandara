@@ -253,6 +253,13 @@ can switch off in Studio → Plugins without losing a setting.
   that change nothing or an empty list. This covers Compositor, Privacy
   center, Window switcher, Typography, App templates, Motion, Date, time
   & location, Wallhaven, Cursor themes and Sound themes. (#335)
+- **App templates come with Mandara.** The community and official app
+  templates in Studio → Templates now ship inside Mandara, compressed, so
+  the catalog opens instantly, works offline and never contacts another
+  server. Each release carries the newest templates, with their sources
+  and licences noted. Your enabled templates, approvals and any catalogs
+  you added yourself carry over as they are. (#337)
+
 
 ### Fixed
 

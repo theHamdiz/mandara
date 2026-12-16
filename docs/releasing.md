@@ -153,8 +153,11 @@ Every push and pull request runs:
 
 On every push to `main` (not on its own `chore(release)` commits):
 
-1. **Version:** `cargo xtask bump --commit --tag` and `cargo xtask verify`,
-   then the release commit and tags are pushed. When the shell's version
+1. **Version:** `cargo xtask templates sync --keep-on-failure` refreshes the
+   app templates built into Mandara from their upstream repositories (when
+   GitHub can't be reached it warns and keeps the committed snapshot), then
+   `cargo xtask bump --commit --tag` and `cargo xtask verify`, then the
+   release commit (which carries any refreshed snapshot) and tags are pushed. When the shell's version
    changes, the bump also turns `CHANGELOG.md`'s **Unreleased** notes into
    the new version's entry (dated today) and starts a fresh Unreleased
    section. If nobody wrote notes, the release's commit subjects fill a
