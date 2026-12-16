@@ -101,7 +101,9 @@ can switch off in Studio → Plugins without losing a setting.
   held for Undo, `profile …` commands wait for the plugin and Home says
   so. Your saved profiles stay where they are, Reset a page stays on the
   page, and backing up or resetting from the terminal always works.
-  Mandara now has 93 built-in plugins. (#329)
+  Applying a profile or importing settings can't switch the plugin off,
+  so it never costs you the Undo for that very change. Mandara now has 93
+  built-in plugins. (#329)
 
 ### Improved
 
@@ -119,6 +121,14 @@ can switch off in Studio → Plugins without losing a setting.
   dragging, and Home and End go right to its ends, even when the end
   isn't a whole number of steps away. Searching for a setting of a plugin that's off now
   says nothing matches instead of showing an empty page. (#328)
+
+### Fixed
+
+- **Removed plugins stay removed.** Applying a profile or importing
+  settings no longer removes a plugin, brings back one you removed or
+  forgets where it sat, even when the import finishes after you removed
+  it. A removed plugin also stays off the bar when the new layout shows
+  it, and Restore puts it back where you had it. (#329)
 
 ## 0.53.1 — 2026-12-16
 
