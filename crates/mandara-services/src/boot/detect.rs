@@ -79,18 +79,26 @@ impl Os {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grub {
     /// `/boot/grub` or `/boot/grub2`.
+    #[serde(with = "mandara_version::wire_path")]
     pub dir: PathBuf,
     /// The config GRUB reads (`<dir>/grub.cfg`).
+    #[serde(with = "mandara_version::wire_path")]
     pub cfg: PathBuf,
     /// `/etc/default/grub`.
+    #[serde(with = "mandara_version::wire_path")]
     pub defaults: PathBuf,
     /// `/etc/default/grub.d` when this system's `grub-mkconfig` reads it
     /// (Debian, Ubuntu, Mint): settings then go in a drop-in.
+    #[serde(default, with = "mandara_version::wire_path::option")]
     pub dropin_dir: Option<PathBuf>,
+    #[serde(with = "mandara_version::wire_path")]
     pub mkconfig: PathBuf,
+    #[serde(default, with = "mandara_version::wire_path::option")]
     pub script_check: Option<PathBuf>,
+    #[serde(default, with = "mandara_version::wire_path::option")]
     pub mkfont: Option<PathBuf>,
     /// A full `grub.cfg` on the ESP (older layouts): unsupported.
+    #[serde(default, with = "mandara_version::wire_path::option")]
     pub efi_full_config: Option<PathBuf>,
     /// Whether `/boot/grub*` could be read (without root it often can't).
     pub readable: bool,
@@ -115,8 +123,10 @@ pub struct GrubSettings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Limine {
     /// The FAT partition holding the config.
+    #[serde(with = "mandara_version::wire_path")]
     pub esp: PathBuf,
     /// The config Limine reads.
+    #[serde(with = "mandara_version::wire_path")]
     pub config: PathBuf,
     /// Whether `config` was seen (an unreadable `/boot` hides it).
     pub config_seen: bool,
@@ -126,11 +136,13 @@ pub struct Limine {
     /// `ENABLE_ENROLL_LIMINE_CONFIG=yes`: the config's hash is enrolled in
     /// the Limine binary, so every change must be enrolled again.
     pub enroll: bool,
+    #[serde(default, with = "mandara_version::wire_path::option")]
     pub enroll_tool: Option<PathBuf>,
     /// `ENABLE_VERIFICATION=yes`: entries carry file hashes.
     pub verification: bool,
     /// A config Limine finds before [`Self::config`] (so changing that one
     /// would change nothing, or the wrong file).
+    #[serde(default, with = "mandara_version::wire_path::option")]
     pub shadowed_by: Option<PathBuf>,
 }
 
@@ -141,7 +153,9 @@ pub fn limine_shadow(l: &Limine) -> Option<&PathBuf> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refind {
+    #[serde(with = "mandara_version::wire_path")]
     pub dir: PathBuf,
+    #[serde(with = "mandara_version::wire_path")]
     pub conf: PathBuf,
 }
 
@@ -150,10 +164,10 @@ pub struct Refind {
 #[serde(tag = "tool", content = "path", rename_all = "kebab-case")]
 pub enum Initramfs {
     /// CachyOS + Limine: rebuilds and re-hashes the Limine entries.
-    LimineMkinitcpio(PathBuf),
-    Mkinitcpio(PathBuf),
-    Dracut(PathBuf),
-    UpdateInitramfs(PathBuf),
+    LimineMkinitcpio(#[serde(with = "mandara_version::wire_path")] PathBuf),
+    Mkinitcpio(#[serde(with = "mandara_version::wire_path")] PathBuf),
+    Dracut(#[serde(with = "mandara_version::wire_path")] PathBuf),
+    UpdateInitramfs(#[serde(with = "mandara_version::wire_path")] PathBuf),
 }
 
 impl Initramfs {
@@ -171,7 +185,9 @@ impl Initramfs {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plymouth {
+    #[serde(with = "mandara_version::wire_path")]
     pub themes_dir: PathBuf,
+    #[serde(with = "mandara_version::wire_path")]
     pub set_default: PathBuf,
     /// The theme in effect (`plymouthd.conf`, else the distribution's default).
     pub current: Option<String>,

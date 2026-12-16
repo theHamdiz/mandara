@@ -54,6 +54,7 @@ pub enum Edit {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileBackup {
+    #[serde(with = "mandara_version::wire_path")]
     pub path: PathBuf,
     pub existed: bool,
     /// The copy's name in the backup folder.
@@ -65,6 +66,7 @@ pub struct FileBackup {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirChange {
+    #[serde(with = "mandara_version::wire_path")]
     pub path: PathBuf,
     /// Mandara's previous version of the folder, kept in the backup.
     pub previous: Option<String>,

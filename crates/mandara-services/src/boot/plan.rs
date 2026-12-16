@@ -251,37 +251,87 @@ pub enum Step {
     /// Run `grub-mkconfig` into a scratch file and check it, before
     /// anything changes: a system whose GRUB config can't be rebuilt now
     /// gets nothing.
-    GrubPreflight { mkconfig: PathBuf, check: Option<PathBuf>, cfg: PathBuf },
+    GrubPreflight {
+        #[serde(with = "mandara_version::wire_path")]
+        mkconfig: PathBuf,
+        #[serde(default, with = "mandara_version::wire_path::option")]
+        check: Option<PathBuf>,
+        #[serde(with = "mandara_version::wire_path")]
+        cfg: PathBuf,
+    },
     /// Copy the file into this apply's backup folder (or note it didn't exist).
-    Backup { path: PathBuf },
+    Backup {
+        #[serde(with = "mandara_version::wire_path")]
+        path: PathBuf,
+    },
     /// Install a staged theme folder (replacing only Mandara's own).
     InstallTheme {
         #[serde(with = "mandara_version::wire_path")]
         from: PathBuf,
+        #[serde(with = "mandara_version::wire_path")]
         to: PathBuf,
         kind: Kind,
     },
     /// `grub-mkfont -s <size> -o <out> <font>` for a theme that ships only
     /// a TrueType / OpenType font.
-    MakeFont { tool: PathBuf, size: u32, font: PathBuf, out: PathBuf },
+    MakeFont {
+        #[serde(with = "mandara_version::wire_path")]
+        tool: PathBuf,
+        size: u32,
+        #[serde(with = "mandara_version::wire_path")]
+        font: PathBuf,
+        #[serde(with = "mandara_version::wire_path")]
+        out: PathBuf,
+    },
     /// Set keys in `/etc/default/grub` (`None`: retire the line).
-    GrubKeys { file: PathBuf, keys: Vec<(String, Option<String>)> },
+    GrubKeys {
+        #[serde(with = "mandara_version::wire_path")]
+        file: PathBuf,
+        keys: Vec<(String, Option<String>)>,
+    },
     /// Write Mandara's own GRUB drop-in.
-    GrubDropIn { file: PathBuf, keys: Vec<(String, Option<String>)> },
+    GrubDropIn {
+        #[serde(with = "mandara_version::wire_path")]
+        file: PathBuf,
+        keys: Vec<(String, Option<String>)>,
+    },
     /// `grub-mkconfig -o <cfg>.mandara-new`, `grub-script-check` it, then
     /// move it over `cfg`.
-    GrubConfig { mkconfig: PathBuf, check: Option<PathBuf>, cfg: PathBuf },
-    LimineOptions { file: PathBuf, options: Vec<(String, String)> },
+    GrubConfig {
+        #[serde(with = "mandara_version::wire_path")]
+        mkconfig: PathBuf,
+        #[serde(default, with = "mandara_version::wire_path::option")]
+        check: Option<PathBuf>,
+        #[serde(with = "mandara_version::wire_path")]
+        cfg: PathBuf,
+    },
+    LimineOptions {
+        #[serde(with = "mandara_version::wire_path")]
+        file: PathBuf,
+        options: Vec<(String, String)>,
+    },
     CopyFile {
         #[serde(with = "mandara_version::wire_path")]
         from: PathBuf,
+        #[serde(with = "mandara_version::wire_path")]
         to: PathBuf,
     },
     /// `limine-enroll-config`: enrol the changed config's hash.
-    LimineEnroll { tool: PathBuf },
-    RefindInclude { file: PathBuf, include: String },
+    LimineEnroll {
+        #[serde(with = "mandara_version::wire_path")]
+        tool: PathBuf,
+    },
+    RefindInclude {
+        #[serde(with = "mandara_version::wire_path")]
+        file: PathBuf,
+        include: String,
+    },
     /// `plymouth-set-default-theme <name>`, then read back.
-    PlymouthDefault { tool: PathBuf, name: String },
+    PlymouthDefault {
+        #[serde(with = "mandara_version::wire_path")]
+        tool: PathBuf,
+        name: String,
+    },
     Initramfs { argv: Vec<String> },
 }
 

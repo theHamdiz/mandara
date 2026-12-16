@@ -195,6 +195,51 @@ mod tests {
         assert_eq!(back, made);
     }
 
+    /// Detection, plans and backup records name system files, which may
+    /// have names in another encoding (an EFI vendor folder): every path in
+    /// them keeps its bytes, and a plan's digest tells such paths apart.
+    #[test]
+    fn detections_plans_and_records_keep_paths_in_any_encoding() {
+        use std::os::unix::ffi::OsStringExt as _;
+        use crate::boot::detect::{Grub, GrubSettings, Initramfs, Limine, Loader, Plymouth, Refind};
+        use crate::boot::helper::{DirChange, Edit, FileBackup, State};
+        use crate::boot::plan::Step;
+        let odd = |name: &[u8]| PathBuf::from(std::ffi::OsString::from_vec([b"/boot/efi/EFI/".as_slice(), name].concat()));
+        let mut det = Detection::unsupported();
+        det.supported = true;
+        det.in_use = Some(Loader::Grub);
+        det.installed = vec![Loader::Grub, Loader::Limine, Loader::Refind];
+        det.grub = Some(Grub { dir: odd(b"grub\xff"), cfg: odd(b"grub\xff/grub.cfg"), defaults: "/etc/default/grub".into(), dropin_dir: Some(odd(b"d\xe9")), mkconfig: "/usr/bin/grub-mkconfig".into(), script_check: None, mkfont: Some(odd(b"mkfont\xff")), efi_full_config: Some(odd(b"v\xe9ndor/grub.cfg")), readable: true, current: GrubSettings::default() });
+        det.limine = Some(Limine { esp: odd(b"\xff"), config: odd(b"\xff/limine.conf"), config_seen: true, entry_tool: false, enroll: false, enroll_tool: None, verification: false, shadowed_by: Some(odd(b"\xfe.conf")) });
+        det.refind = Some(Refind { dir: odd(b"refind\xff"), conf: odd(b"refind\xff/refind.conf") });
+        det.plymouth = Some(Plymouth { themes_dir: odd(b"themes\xff"), set_default: "/usr/bin/plymouth-set-default-theme".into(), current: None, installed: Vec::new(), modules: Vec::new(), initramfs: Some(Initramfs::Dracut(odd(b"dracut\xff"))), in_initramfs: None, splash_on_cmdline: true });
+        let record = Record { id: "20261216-101010-menu".into(), created: 1, kind: "menu".into(), what: "x".into(), state: State::Applied, files: vec![FileBackup { path: odd(b"v\xe9ndor/grub.cfg"), existed: true, copy: Some("file-0".into()), after: None, edit: Edit::Whole }], dirs: vec![DirChange { path: odd(b"themes\xff/x"), previous: None }], regenerate: Vec::new() };
+        let json = serde_json::to_string(&Event::Status { detection: det.clone(), latest: Some(record.clone()) }).unwrap();
+        let Event::Status { detection, latest } = serde_json::from_str(&json).unwrap() else { panic!("{json}") };
+        assert_eq!((detection, latest), (det.clone(), Some(record)));
+        let steps = |name: &[u8]| vec![
+            Step::GrubPreflight { mkconfig: odd(name), check: Some(odd(name)), cfg: odd(name) },
+            Step::Backup { path: odd(name) },
+            Step::InstallTheme { from: odd(name), to: odd(name), kind: Kind::Grub },
+            Step::MakeFont { tool: odd(name), size: 16, font: odd(name), out: odd(name) },
+            Step::GrubKeys { file: odd(name), keys: Vec::new() },
+            Step::LimineOptions { file: odd(name), options: Vec::new() },
+            Step::CopyFile { from: odd(name), to: odd(name) },
+            Step::LimineEnroll { tool: odd(name) },
+            Step::RefindInclude { file: odd(name), include: "t".into() },
+            Step::PlymouthDefault { tool: odd(name), name: "n".into() },
+        ];
+        let plan = Plan { loader: Some(Loader::Grub), steps: steps(b"a\xff"), notes: Vec::new() };
+        let json = serde_json::to_string(&Event::Planned { detection: det.clone(), plan: plan.clone() }).unwrap();
+        let Event::Planned { detection, plan: back } = serde_json::from_str(&json).unwrap() else { panic!("{json}") };
+        assert_eq!((detection, &back), (det, &plan));
+        let other = Plan { steps: steps(b"a\xfe"), ..plan.clone() };
+        assert_ne!(plan.digest(), other.digest(), "a different file is a different plan");
+        // A path that is UTF-8 is written as before, so digests don't change.
+        let plain = Plan { loader: None, steps: vec![Step::Backup { path: "/etc/default/grub".into() }], notes: Vec::new() };
+        assert_eq!(serde_json::to_string(&plain.steps).unwrap(), r#"[{"step":"backup","path":"/etc/default/grub"}]"#);
+    }
+
     #[test]
     fn a_detection_survives_the_trip() {
         let det = Detection::unsupported();
