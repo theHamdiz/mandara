@@ -5606,6 +5606,7 @@ Open in terminal
 Open in the reader
 Open link
 Open notes as preview
+Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on
 Open on hover
 Open or close the main menu
 Open or close the shortcuts cheatsheet (bind this to a key yourself)

@@ -11649,6 +11649,7 @@
 "Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)" = "يرى التطبيقات التي تسجّل من الميكروفون عبر خادم الصوت (PipeWire / PulseAudio)"
 "Finds the apps holding a camera open from the process list" = "يجد التطبيقات التي تفتح الكاميرا من قائمة العمليات"
 "Watches the desktop portal's screen-sharing requests on the session bus" = "يراقب طلبات مشاركة الشاشة إلى بوابة سطح المكتب على ناقل الجلسة"
+"Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on" = "يفتح بـ Alt+Tab وهو متوقف؛ يبقى اختصارك، فيعود Alt+Tab للعمل فور إعادة تشغيله"
 "Alt-Tab between your windows, with live previews" = "التنقل بين نوافذك بـ Alt-Tab، مع معاينات حية"
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "يفتح مع Alt+Tab بمعاينات حية لنوافذك، الأحدث أولًا"
 "Lets you choose its style, which windows it lists and how a switch ends" = "يتيح لك اختيار شكله، والنوافذ التي يعرضها، وكيف ينتهي التبديل"

@@ -11641,6 +11641,7 @@
 "Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)" = "通过声音服务器查看哪些应用在从麦克风录音 (PipeWire / PulseAudio)"
 "Finds the apps holding a camera open from the process list" = "从进程列表中找出打开摄像头的应用"
 "Watches the desktop portal's screen-sharing requests on the session bus" = "留意会话总线上发往桌面门户的屏幕共享请求"
+"Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on" = "关闭期间响应 Alt+Tab；绑定会保留，重新开启后 Alt+Tab 即可再次使用"
 "Alt-Tab between your windows, with live previews" = "用 Alt-Tab 在窗口间切换，附带实时预览"
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "按 Alt+Tab 打开，按最近使用顺序显示窗口的实时预览"
 "Lets you choose its style, which windows it lists and how a switch ends" = "可选择样式、列出哪些窗口以及切换如何结束"

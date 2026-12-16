@@ -11405,6 +11405,7 @@
 "Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)" = "ساؤنڈ سرور کے ذریعے دیکھتا ہے کہ کون سی ایپس مائیکروفون سے ریکارڈ کر رہی ہیں (PipeWire / PulseAudio)"
 "Finds the apps holding a camera open from the process list" = "پراسیس فہرست سے کیمرا کھلا رکھنے والی ایپس ڈھونڈتا ہے"
 "Watches the desktop portal's screen-sharing requests on the session bus" = "سیشن بس پر ڈیسک ٹاپ پورٹل کی اسکرین شیئرنگ درخواستوں پر نظر رکھتا ہے"
+"Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on" = "بند رہتے ہوئے Alt+Tab پر کھلنا؛ آپ کی بائنڈنگ برقرار رہتی ہے، اس لیے دوبارہ آن کرتے ہی Alt+Tab پھر کام کرتا ہے"
 "Alt-Tab between your windows, with live previews" = "لائیو پیش نظاروں کے ساتھ Alt-Tab سے اپنی ونڈوز کے درمیان جائیں"
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Alt+Tab پر آپ کی ونڈوز کے لائیو پیش نظاروں کے ساتھ کھلتا ہے، تازہ ترین پہلے"
 "Lets you choose its style, which windows it lists and how a switch ends" = "اس کا انداز، کون سی ونڈوز دکھائی جائیں اور سوئچ کیسے ختم ہو، یہ چننے دیتا ہے"

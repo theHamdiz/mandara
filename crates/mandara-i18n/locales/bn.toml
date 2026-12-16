@@ -11406,6 +11406,7 @@
 "Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)" = "সাউন্ড সার্ভারের মাধ্যমে কোন অ্যাপ মাইক্রোফোন থেকে রেকর্ড করছে তা দেখে (PipeWire / PulseAudio)"
 "Finds the apps holding a camera open from the process list" = "প্রসেস তালিকা থেকে ক্যামেরা খুলে রাখা অ্যাপগুলো খুঁজে বের করে"
 "Watches the desktop portal's screen-sharing requests on the session bus" = "সেশন বাসে ডেস্কটপ পোর্টালের স্ক্রিন শেয়ারিং অনুরোধের দিকে নজর রাখে"
+"Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on" = "বন্ধ থাকাকালীন Alt+Tab-এ খোলা; আপনার বাইন্ডিং থেকে যায়, তাই আবার চালু করলেই Alt+Tab কাজ করে"
 "Alt-Tab between your windows, with live previews" = "লাইভ প্রিভিউসহ Alt-Tab দিয়ে আপনার উইন্ডোগুলোর মধ্যে যান"
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Alt+Tab চাপলে খোলে, আপনার উইন্ডোগুলোর লাইভ প্রিভিউসহ, সাম্প্রতিকটি আগে"
 "Lets you choose its style, which windows it lists and how a switch ends" = "এর ধরন, কোন উইন্ডো দেখাবে আর সুইচ কীভাবে শেষ হবে তা বেছে নিতে দেয়"

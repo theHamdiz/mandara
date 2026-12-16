@@ -65,8 +65,9 @@ can switch off in Studio → Plugins without losing a setting.
   has 91 built-in plugins. (#327)
 - **Window switcher is a plugin.** Alt+Tab and Studio → Window Switcher
   now belong to the Window switcher plugin, on by default. Switched off,
-  an open switcher closes, its saved previews are let go and Alt+Tab opens
-  nothing, while your Alt+Tab binding and switcher settings stay put for
+  an open switcher closes, its saved previews are let go and Alt+Tab stays
+  bound but opens nothing (the page's offer says so), while your Alt+Tab
+  binding and switcher settings stay put for
   when you switch it back on. Screen time keeps its place on the page,
   now in tidy grouped sections. Mandara now has 92 built-in plugins. (#328)
 

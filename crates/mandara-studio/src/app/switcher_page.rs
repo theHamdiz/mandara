@@ -146,5 +146,8 @@ const SWITCHER_GATE: Gate = Gate {
         tk("Opens on Alt+Tab with live previews of your windows, most recent first"),
         tk("Lets you choose its style, which windows it lists and how a switch ends"),
     ],
-    wont: &[tk("Change your Alt+Tab binding or forget your switcher settings when you switch it off")],
+    wont: &[
+        tk("Change your Alt+Tab binding or forget your switcher settings when you switch it off"),
+        tk("Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on"),
+    ],
 };

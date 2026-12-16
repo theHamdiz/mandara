@@ -50,7 +50,7 @@ mandara msg studio displays
 | Super+Shift+V or Alt+V | Clipboard history |
 | Super+Shift+T | Light / dark |
 | Super+Shift+E · Ctrl+Alt+Delete | Power menu |
-| Alt+Tab · Alt+Shift+Tab | Window switcher (new installs; Studio → Window switcher → Bind Alt+Tab) |
+| Alt+Tab · Alt+Shift+Tab | Window switcher (new installs; Studio → Window switcher → Bind Alt+Tab). With the Window switcher plugin off, the keys stay bound but open nothing until you switch it back on |
 
 Shortcuts can be changed in Studio → Keyboard shortcuts. Keys you already
 use in your compositor are never overridden.
