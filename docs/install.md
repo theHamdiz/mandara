@@ -147,8 +147,11 @@ and empties the compositor drop-ins; your settings are kept.
 The on-device AI agent is an optional [companion](command-agent.md#companions),
 `mandara-agent`, kept out of the main binary. Install it later from **Studio →
 AI Shell Agent**, or now with `--companion agent`. Companions already
-installed are always kept at the shell's version, and they live right beside
-`mandara`. The shell and its companions are switched together; an install
+installed are kept at the shell's version, and they live right beside
+`mandara`. One exception: if a companion's download fails during a
+self-update, the new Mandara stays installed beside the old companion and
+the update says so; install the companion again with
+`mandara companion install agent` (or in Studio). The shell and its companions are switched together; an install
 that is stopped between the two (killed, or the machine went down) is undone
 by the next `mandara install` or `mandara uninstall`, which says so.
 

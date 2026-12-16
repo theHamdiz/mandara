@@ -36,7 +36,12 @@ the overview you open.
   two always match. The agent always lives right beside the `mandara`
   it belongs to, so Mandara, Studio and the terminal always agree on which
   agent that is, and nothing outside Mandara's own folder can stand in for
-  it. (#320)
+  it. A Mandara still running after an update or rollback refuses an agent
+  of another version and asks for a restart. An update offer shown before
+  another update finished never replaces the newer Mandara, and an update
+  never stays in place when its rollback copy can't be kept. Reinstalling
+  an agent that lost its permission to run fixes it, and removing the
+  agent can't leave a copy a rollback would bring back. (#320)
 
 ### Fixed
 

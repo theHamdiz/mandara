@@ -110,8 +110,10 @@ the same version. Mandara looks for it only beside its own executable,
 never in a folder named by the environment: that folder belongs to one
 Mandara installation, the shell, Studio and the terminal all find the same
 agent there, and nobody who can't already replace `mandara` can replace the
-agent. An agent whose protocol doesn't match the shell is refused with a
-message saying to update it.
+agent. Every request carries the running Mandara's version, and an agent of
+another version refuses it with a message saying what to do: after an
+update or rollback without a restart, the running Mandara and the agent on
+disk differ until you restart Mandara.
 
 - **Install it** in **Studio → AI Shell Agent → AI agent companion →
   Install**, or with `mandara companion install agent`. Mandara downloads it
@@ -120,9 +122,14 @@ message saying to update it.
   atomically.
 - **Updates:** Studio → About → Update now updates every installed
   companion together with Mandara, and rolling back puts both back. A
-  companion that can't be updated keeps its old copy, is reported (on the
-  update card and by `mandara update apply`), and is never left
-  half-written; reopen Studio and install it again.
+  companion that can't be updated (its download failed, say) keeps its old
+  copy beside the new Mandara, is reported (on the update card and by
+  `mandara update apply`), and is never left half-written; install it again
+  with `mandara companion install agent` or in Studio. An update offer
+  shown before another update or install finished is refused once that
+  newer Mandara says its version, and an update never stays in place
+  without its `mandara.old`. Reinstalling a companion that lost its
+  permission to run gives it back.
 - **Rollback:** a companion's previous copy (`mandara-agent.old`) is only
   restored together with the `mandara.old` it was kept with. A hidden
   `.mandara-agent.old.pair` beside it records which shell copy that is, so a
@@ -140,7 +147,9 @@ message saying to update it.
   for: an install started in an older Studio that finishes after an update
   is refused instead of putting the older agent back, a removal started in
   an older Studio removes nothing once an update replaced Mandara, and an
-  agent removed while an update downloads it stays removed. Each of them decides what to
+  agent removed while an update downloads it stays removed. A removal
+  drops the agent's rollback copy before the agent itself, so one stopped
+  halfway never leaves an agent that a rollback would bring back. Each of them decides what to
   write only once it holds the lock: an update overtaken by a rollback or
   another update reports an error instead of success, an agent something
   else replaced meanwhile is reported as a conflict and left alone, and the installer stops without changing anything when the shell
@@ -155,8 +164,13 @@ message saying to update it.
   switched together: if the agent can't be written, the shell it would have
   replaced is put back. If the install itself is stopped between the two
   (killed, or the machine goes down), a small journal beside `mandara` lets
-  the next `mandara install` or `mandara uninstall` undo it first, as long
-  as nothing replaced those files since, and say so. It then checks that the agent answers as itself for
+  the next `mandara install` or `mandara uninstall` undo it first, under the
+  same lock it writes with, as long as nothing replaced any of those files
+  since, and say so (it finds the journal through any path to that folder,
+  and an install never writes over one still to be undone). The shell
+  copied into another prefix is the very file that was checked. A
+  `mandara` in the prefix that is a link into another folder gets no
+  companions: install with that folder's prefix, or replace the link. It then checks that the agent answers as itself for
   that version within five seconds (an answer longer than 4 KB is refused),
   warning with the repair command if not; companions already installed are
   always kept at the shell's version, and `mandara uninstall` removes them
