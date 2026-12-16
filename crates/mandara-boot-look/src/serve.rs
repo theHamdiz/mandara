@@ -398,6 +398,13 @@ mod tests {
         assert_eq!((width, height, out.len() - at - 1), (320, 180, 320 * 180 * 4));
         let expected = image::preview(&image::load(&logo).unwrap(), &Options::default(), (320, 180));
         assert_eq!(&out[at + 1..], expected.as_raw().as_slice(), "the same pixels Studio drew itself");
+        // The smallest sizes the protocol accepts are drawn at exactly that size.
+        for (w, h) in [(1, 20), (20, 1)] {
+            let (result, out) = ask(Request::ImagePreview { path: logo.clone(), options: Options::default(), width: w, height: h }, &env, &host);
+            result.unwrap();
+            let at = out.iter().position(|b| *b == b'\n').unwrap();
+            assert!(matches!(serde_json::from_slice(&out[..at]).unwrap(), Event::Image { width, height } if (width, height) == (w, h)));
+        }
         // A folder with no picture answers so; sizes are bounded.
         let (result, out) = ask(Request::ThemePreview { kind: Kind::Grub, dir: dir.path().join("none"), width: 64, height: 36 }, &env, &host);
         result.unwrap();

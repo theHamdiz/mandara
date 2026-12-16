@@ -33,6 +33,9 @@ const ENTRY_W_1080: f32 = 300.0;
 const ENTRY_H_1080: f32 = 38.0;
 const BULLET_PX_1080: f32 = 9.0;
 const LOCK_PX_1080: f32 = 22.0;
+/// Smallest side of a boot picture Mandara writes (a preview may be any
+/// size the protocol accepts).
+const MIN_ASSET_SIDE: u32 = 16;
 /// GRUB menu metrics at 1080p.
 const GRUB_ITEM_H: f32 = 40.0;
 const GRUB_SELECT_PAD: f32 = 4.0;
@@ -222,9 +225,10 @@ fn over(dst: &mut RgbaImage, src: &RgbaImage, x: i64, y: i64) {
 }
 
 /// The screen as the boot shows it: the background colour (or the picture
-/// covering it) with the image placed by `opts`.
+/// covering it) with the image placed by `opts`, at exactly `w × h`
+/// (each at least 1, at most [`MAX_SIDE`]).
 pub fn screen(src: &Source, opts: &Options, (w, h): (u32, u32)) -> RgbaImage {
-    let (w, h) = (w.clamp(16, MAX_SIDE), h.clamp(16, MAX_SIDE));
+    let (w, h) = (w.clamp(1, MAX_SIDE), h.clamp(1, MAX_SIDE));
     if opts.fill.unwrap_or_else(|| src.is_photo()) {
         return src.cover(w, h);
     }
@@ -471,6 +475,7 @@ pub fn write_wallpaper(path: &Path, src: &Source, opts: &Options, size: (u32, u3
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
+    let size = (size.0.clamp(MIN_ASSET_SIDE, MAX_SIDE), size.1.clamp(MIN_ASSET_SIDE, MAX_SIDE));
     save(&screen(src, opts, size), path)
 }
 
@@ -508,15 +513,16 @@ mod tests {
         let junk = dir.path().join("junk.png");
         std::fs::write(&junk, b"not a png").unwrap();
         assert!(load(&junk).is_err());
-        // A PNG header claiming a 100000 × 100000 image.
-        let mut huge = Vec::new();
-        huge.extend_from_slice(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR");
-        huge.extend_from_slice(&100_000u32.to_be_bytes());
-        huge.extend_from_slice(&100_000u32.to_be_bytes());
-        huge.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
-        let hp = dir.path().join("huge.png");
-        std::fs::write(&hp, huge).unwrap();
-        assert!(load(&hp).is_err(), "dimensions over the cap");
+        // A valid picture one pixel wider than the side limit is refused
+        // for its size; one at the limit is read.
+        let wide = dir.path().join("wide.png");
+        RgbaImage::from_pixel(MAX_SIDE + 1, 1, Rgba([9, 9, 9, 255])).save_with_format(&wide, image::ImageFormat::Png).unwrap();
+        assert!(image::open(&wide).is_ok(), "the picture itself is valid");
+        let refused = load(&wide).err().expect("one pixel over the side limit");
+        assert!(refused.to_ascii_lowercase().contains("limit"), "refused for its size: {refused}");
+        let edge = dir.path().join("edge.png");
+        RgbaImage::from_pixel(MAX_SIDE, 1, Rgba([9, 9, 9, 255])).save_with_format(&edge, image::ImageFormat::Png).unwrap();
+        assert!(matches!(load(&edge), Ok(Source::Raster(i)) if i.dimensions() == (MAX_SIDE, 1)));
         assert!(load(dir.path()).is_err(), "a folder");
     }
 
@@ -583,6 +589,26 @@ mod tests {
         let out = svg.cover(96, 54);
         assert_eq!(out.dimensions(), (96, 54));
         assert!(red(out.get_pixel(2, 27).0) && blue(out.get_pixel(93, 27).0));
+    }
+
+    /// A preview comes at exactly any size the protocol accepts, the
+    /// smallest included; the pictures written for the boot keep their
+    /// own minimum.
+    #[test]
+    fn previews_come_at_every_accepted_size() {
+        let photo = Source::Raster(RgbaImage::from_pixel(40, 30, Rgba([200, 30, 40, 255])));
+        let logo = svg_source(LOGO).unwrap();
+        for src in [&photo, &logo] {
+            for size in [(1, 20), (20, 1), (1, 1), (15, 15), (mandara_services::boot::protocol::MAX_PICTURE_SIDE, 2)] {
+                assert!(mandara_services::boot::protocol::picture_size_ok(size.0, size.1));
+                assert_eq!(preview(src, &Options::default(), size).dimensions(), size);
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let wall = dir.path().join("wallpaper.png");
+        write_wallpaper(&wall, &photo, &Options::default(), (4, 4)).unwrap();
+        let written = image::open(&wall).unwrap();
+        assert_eq!((written.width(), written.height()), (MIN_ASSET_SIDE, MIN_ASSET_SIDE));
     }
 
     fn red(p: [u8; 4]) -> bool {

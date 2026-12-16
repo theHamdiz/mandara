@@ -19,14 +19,18 @@ use super::image::Options;
 use super::plan::{self, Approved, LimineStyle, Request, SplashChoice};
 use super::stage::{self, Env};
 
-/// The command in this module's docs selects [`vm_stage_plan_and_approve`]
-/// by its name as the test harness lists it (a filter that matches nothing
-/// runs nothing and still passes).
+/// The command in this module's docs runs [`vm_stage_plan_and_approve`]:
+/// it asks for ignored tests (the test is one, and is skipped otherwise)
+/// and names it as the test harness lists it (a filter that matches
+/// nothing runs nothing and still passes).
 #[test]
 fn the_documented_command_selects_the_vm_test() {
     let path = module_path!().split_once("::").map_or(module_path!(), |(_, rest)| rest);
-    let filter = format!("--exact {path}::vm_stage_plan_and_approve");
-    assert!(include_str!("vm_tests.rs").lines().take_while(|l| l.starts_with("//!")).any(|l| l.ends_with(&filter)), "{filter}");
+    let test = format!("{path}::vm_stage_plan_and_approve");
+    let command: Vec<&str> = include_str!("vm_tests.rs").lines().take_while(|l| l.starts_with("//!")).find(|l| l.contains("<test binary>")).expect("the documented command").split_whitespace().collect();
+    let after_binary = &command[command.iter().position(|w| *w == "binary>").expect("<test binary>") + 1..];
+    assert!(after_binary.contains(&"--ignored"), "{command:?}");
+    assert!(after_binary.windows(2).any(|w| w == ["--exact", test.as_str()]), "{command:?} doesn't name {test}");
 }
 
 #[test]
