@@ -158,6 +158,15 @@ impl PerfMonitor {
     pub fn peak_vram(&self) -> f32 {
         self.shell.iter().filter_map(|u| u.vram_mib).fold(0.0, f32::max)
     }
+
+    /// The sampler stopped (nothing on screen shows the figures, or
+    /// Performance was switched off on its page): let go of the history
+    /// and its storage. The newest reading stays, so a page shown again
+    /// doesn't flash "not running" before its first new sample.
+    fn release_history(&mut self) {
+        let newest = self.shell.pop_back();
+        self.shell = newest.into_iter().collect();
+    }
 }
 
 /// Raw counters from `/proc/<pid>/stat` + `status`.
@@ -287,7 +296,10 @@ pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) 
         let mut lookups = 0u32;
         loop {
             if !active(cx) {
-                let _ = weak.update(cx, |m, _| m.polling = false);
+                let _ = weak.update(cx, |m, _| {
+                    m.polling = false;
+                    m.release_history();
+                });
                 return;
             }
             let link = link.clone();
@@ -346,6 +358,21 @@ mod tests {
         let status = "Name:\tmandara\nVmRSS:\t  81920 kB\nThreads:\t17\n";
         let raw = parse_stat(stat, status).unwrap();
         assert_eq!(raw, Raw { ticks: 300, rss_kib: 81920, threads: 17, vram_kib: None });
+    }
+
+    #[test]
+    fn stopping_keeps_only_the_newest_reading() {
+        let mut m = PerfMonitor::default();
+        for i in 0..HISTORY {
+            m.shell.push_back(Usage { cpu: i as f32, ..Default::default() });
+        }
+        m.release_history();
+        assert_eq!(m.shell.len(), 1);
+        assert!(m.shell.capacity() < HISTORY, "the history's storage is let go");
+        assert_eq!(m.latest().map(|u| u.cpu), Some((HISTORY - 1) as f32));
+        m.shell.clear();
+        m.release_history();
+        assert!(m.latest().is_none());
     }
 
     #[test]
