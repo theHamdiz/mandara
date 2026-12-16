@@ -278,7 +278,10 @@ can switch off in Studio → Plugins without losing a setting.
   every window preview each time it draws. Leaving Studio → Compositor,
   hiding Studio or switching the Compositor plugin off now lets go of the
   window list, outputs, drop-in preview and Config doctor reports at once;
-  coming back shows the same tab and tag. (#323)
+  coming back shows the same tab and tag. Studio → GPUI Universe hands
+  back its pictures, catalog and their storage the moment you leave, and
+  its picture cache on disk now keeps at most 48 MiB, dropping the
+  pictures used longest ago. (#323)
 
 ### Under the hood
 
