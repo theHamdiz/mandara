@@ -153,14 +153,84 @@ impl Rays {
         (self.hub.0 + (end.0 - self.hub.0) * fraction, self.hub.1 + (end.1 - self.hub.1) * fraction)
     }
 
-    /// The slot (out of `lo..=hi`) whose ray holds angle `theta` when the
-    /// focus is at `offset`, if any.
-    pub fn slot_at(&self, theta: f32, offset: f32, lo: usize, hi: usize) -> Option<usize> {
-        (lo..=hi).find(|&slot| {
+    /// Whether `p` is on the ray as it is painted: on the output, and on
+    /// the kept side of both [`Self::cuts`] (so not on a seam). A ray that
+    /// is not [`Self::visible`] is not painted, so holds nothing.
+    pub fn contains(&self, span: Span, p: (f32, f32)) -> bool {
+        let (w, h) = self.screen;
+        self.visible(span) && (0.0..=w).contains(&p.0) && (0.0..=h).contains(&p.1) && self.cuts(span).iter().all(|&cut| kept(cut, p) >= 0.0)
+    }
+
+    /// The outline of the ray as it is painted (the output cut by both
+    /// [`Self::cuts`]), corner by corner; empty when it is not painted.
+    pub fn outline(&self, span: Span) -> Outline {
+        let (w, h) = self.screen;
+        let mut shape: Outline = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].into_iter().collect();
+        if !self.visible(span) {
+            shape.clear();
+            return shape;
+        }
+        for cut in self.cuts(span) {
+            shape = clip(&shape, cut);
+        }
+        shape
+    }
+
+    /// The slot (out of `lo..=hi`) whose ray, painted with the focus at
+    /// `offset`, holds `p` ([`Self::contains`]), if any. Rays do not
+    /// overlap, so at most one does.
+    pub fn slot_at(&self, p: (f32, f32), offset: f32, lo: usize, hi: usize) -> Option<usize> {
+        (lo..=hi).find(|&slot| self.contains(self.span(slot as f32 - offset), p))
+    }
+
+    /// Whether `p` is within the angles the rays `lo..=hi` span, seams
+    /// included: a press there is inside the fan even when it is on a seam.
+    pub fn in_fan(&self, p: (f32, f32), offset: f32, lo: usize, hi: usize) -> bool {
+        let theta = self.angle_of(p);
+        (lo..=hi).any(|slot| {
             let span = self.span(slot as f32 - offset);
             self.visible(span) && theta >= span.0 && theta <= span.1
         })
     }
+}
+
+/// A convex outline, corner by corner (a ray's is at most six corners).
+pub(super) type Outline = smallvec::SmallVec<[(f32, f32); 8]>;
+
+/// How far `p` is on the kept side of `cut` (negative: cut away).
+fn kept(((px, py), (nx, ny)): ((f32, f32), (f32, f32)), p: (f32, f32)) -> f32 {
+    (p.0 - px) * nx + (p.1 - py) * ny
+}
+
+/// `shape` (convex) with the part `cut` removes taken away.
+fn clip(shape: &Outline, cut: ((f32, f32), (f32, f32))) -> Outline {
+    let mut out = Outline::new();
+    for (i, &a) in shape.iter().enumerate() {
+        let b = shape[(i + 1) % shape.len()];
+        let (da, db) = (kept(cut, a), kept(cut, b));
+        if da >= 0.0 {
+            out.push(a);
+        }
+        if (da >= 0.0) != (db >= 0.0) {
+            let t = da / (da - db);
+            out.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+        }
+    }
+    out
+}
+
+/// The area of a convex outline (0 for fewer than three corners).
+#[cfg(test)]
+pub(super) fn area(shape: &[(f32, f32)]) -> f32 {
+    let n = shape.len();
+    if n < 3 {
+        return 0.0;
+    }
+    (0..n).map(|i| {
+        let (a, b) = (shape[i], shape[(i + 1) % n]);
+        a.0 * b.1 - b.0 * a.1
+    }).sum::<f32>().abs()
+        / 2.0
 }
 
 // ── Arc ──────────────────────────────────────────────────────────────────
@@ -191,15 +261,80 @@ pub(super) struct Card {
     pub focus: f32,
 }
 
+/// How a card is painted around its box: the corners' radius, and the
+/// caption's box under it when names are shown (its gap below the card,
+/// how far it reaches past either side and its height).
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub(super) struct CardShape {
+    pub radius: f32,
+    pub caption: Option<(f32, f32, f32)>,
+}
+
 impl Card {
-    /// Whether `p` is on the card as it is painted: turned by its angle
-    /// around its centre.
-    pub fn contains(&self, p: (f32, f32)) -> bool {
+    /// `p` in the card's own frame (its centre at the origin): the
+    /// clockwise turn undone.
+    fn local(&self, p: (f32, f32)) -> (f32, f32) {
         let (dx, dy) = (p.0 - self.centre.0, p.1 - self.centre.1);
         let (s, c) = self.angle.sin_cos();
-        // Back into the card's own frame: the clockwise turn undone.
-        let (x, y) = (c * dx + s * dy, c * dy - s * dx);
-        x.abs() <= self.size.0 / 2.0 && y.abs() <= self.size.1 / 2.0
+        (c * dx + s * dy, c * dy - s * dx)
+    }
+
+    /// A point of the card's own frame on the output: turned by its angle
+    /// around its centre (the inverse of [`Self::local`]).
+    fn world(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        let (s, c) = self.angle.sin_cos();
+        (self.centre.0 + c * x - s * y, self.centre.1 + s * x + c * y)
+    }
+
+    /// The corner radius as painted: no more than half the shorter side.
+    fn radius(&self, shape: CardShape) -> f32 {
+        shape.radius.clamp(0.0, self.size.0.min(self.size.1) / 2.0)
+    }
+
+    /// Whether `p` is on the card as it is painted: turned by its angle
+    /// around its centre, its corners rounded, and its caption (turned
+    /// with it) when it has one.
+    pub fn contains(&self, p: (f32, f32), shape: CardShape) -> bool {
+        let (x, y) = self.local(p);
+        let (hw, hh) = (self.size.0 / 2.0, self.size.1 / 2.0);
+        if let Some((gap, reach, height)) = shape.caption
+            && x.abs() <= hw + reach
+            && (hh + gap..=hh + gap + height).contains(&y)
+        {
+            return true;
+        }
+        if x.abs() > hw || y.abs() > hh {
+            return false;
+        }
+        // Within a corner's square, only inside its quarter circle.
+        let r = self.radius(shape);
+        let (cx, cy) = (x.abs() - (hw - r), y.abs() - (hh - r));
+        cx <= 0.0 || cy <= 0.0 || cx * cx + cy * cy <= r * r
+    }
+
+    /// The card's outline as painted (turned, its corners rounded), for
+    /// what is drawn on it before its picture is ready.
+    pub fn path(&self, shape: CardShape) -> Option<gpui::Path<Pixels>> {
+        let (hw, hh) = (self.size.0 / 2.0, self.size.1 / 2.0);
+        let r = self.radius(shape);
+        let at = |p: (f32, f32)| {
+            let (x, y) = self.world(p);
+            point(gpui::px(x), gpui::px(y))
+        };
+        let mut b = gpui::PathBuilder::fill();
+        let radii = point(gpui::px(r), gpui::px(r));
+        // Clockwise on the output (y down) from the top edge; each corner
+        // a quarter circle.
+        let sides = [((-hw + r, -hh), (hw - r, -hh), (hw, -hh + r)), ((hw, -hh + r), (hw, hh - r), (hw - r, hh)), ((hw - r, hh), (-hw + r, hh), (-hw, hh - r)), ((-hw, hh - r), (-hw, -hh + r), (-hw + r, -hh))];
+        b.move_to(at(sides[0].0));
+        for (_, end, corner) in sides {
+            b.line_to(at(end));
+            if r > 0.0 {
+                b.arc_to(radii, gpui::px(0.0), false, true, at(corner));
+            }
+        }
+        b.close();
+        b.build().ok()
     }
 }
 
@@ -267,9 +402,9 @@ impl ArcLayout {
     }
 
     /// The slot (out of `lo..=hi`) whose card, painted turned and `rise`
-    /// lower with the focus at `offset`, holds `p`. Cards nearer the focus
-    /// are painted over farther ones, so they are tried first.
-    pub fn card_at(&self, p: (f32, f32), offset: f32, rise: f32, lo: usize, hi: usize) -> Option<usize> {
+    /// lower with the focus at `offset` ([`Card::contains`]), holds `p`.
+    /// Cards nearer the focus are painted over farther ones, so they win.
+    pub fn card_at(&self, p: (f32, f32), offset: f32, rise: f32, lo: usize, hi: usize, shape: CardShape) -> Option<usize> {
         let p = (p.0, p.1 - rise);
         let mut front: Option<(f32, usize)> = None;
         for slot in lo..=hi {
@@ -278,7 +413,7 @@ impl ArcLayout {
             if front.is_some_and(|(d, _)| rel.abs() > d) {
                 continue;
             }
-            if self.card(rel).contains(p) {
+            if self.card(rel).contains(p, shape) {
                 front = Some((rel.abs(), slot));
             }
         }
@@ -412,14 +547,54 @@ mod tests {
     #[test]
     fn a_click_finds_its_ray() {
         let rays = Rays::new(W, H, 1.0, 1.0, false);
-        let below = rays.angle_of((W / 2.0, H - 10.0));
-        assert_eq!(rays.slot_at(below, 5.0, 0, 10), Some(5), "straight down is the focused one");
+        assert_eq!(rays.slot_at((W / 2.0, H - 10.0), 5.0, 0, 10), Some(5), "straight down is the focused one");
         let right = rays.span(1.0);
         let p = rays.anchor(right, 0.5);
-        assert_eq!(rays.slot_at(rays.angle_of(p), 5.0, 0, 10), Some(6));
+        assert_eq!(rays.slot_at(p, 5.0, 0, 10), Some(6));
         let rtl = Rays::new(W, H, 1.0, 1.0, true);
-        assert_eq!(rtl.slot_at(rays.angle_of(p), 5.0, 0, 10), Some(4), "in RTL the right holds the previous one");
-        assert_eq!(rays.slot_at(rays.angle_of(p), 5.0, 0, 5), None, "past the last wallpaper");
+        assert_eq!(rtl.slot_at(p, 5.0, 0, 10), Some(4), "in RTL the right holds the previous one");
+        assert_eq!(rays.slot_at(p, 5.0, 0, 5), None, "past the last wallpaper");
+        assert!(rays.in_fan(p, 5.0, 0, 10) && !rays.in_fan((2.0, 2.0), 5.0, 0, 10), "the top corners are above the fan");
+    }
+
+    /// A ray is hit exactly where it is painted: the seams the cuts leave
+    /// dark between rays belong to none (though they are inside the fan),
+    /// and the painted outline is the output cut by the same two lines.
+    #[test]
+    fn rays_are_hit_where_they_are_painted_not_on_their_seams() {
+        for (w, h, size) in [(W, H, 1.0), (400.0, 300.0, 1.6), (640.0, 360.0, 0.5)] {
+            let rays = Rays::new(w, h, size, 1.0, false);
+            let span = rays.span(0.0);
+            // One pixel inside the focused ray's right edge, halfway down:
+            // on the seam the cut leaves.
+            let along = |theta: f32, d: f32| (rays.hub.0 + theta.sin() * d, rays.hub.1 + theta.cos() * d);
+            let d = (h - RAYS_HUB_Y) / 2.0;
+            let edge = along(span.1, d);
+            let seam = (edge.0 - span.1.cos() * 1.0, edge.1 + span.1.sin() * 1.0);
+            assert!((rays.angle_of(seam) - span.1).abs() < span.1 - span.0, "inside the ray's angles");
+            assert_eq!(rays.slot_at(seam, 0.0, 0, 4), None, "{w}×{h} at {size}: on the seam");
+            assert!(rays.in_fan(seam, 0.0, 0, 4));
+            // Three pixels in: past the half seam, on the picture.
+            let inside = (edge.0 - span.1.cos() * 3.0, edge.1 + span.1.sin() * 3.0);
+            assert_eq!(rays.slot_at(inside, 0.0, 0, 4), Some(0));
+            for k in -3..=3 {
+                let span = rays.span(k as f32);
+                let shape = rays.outline(span);
+                if shape.is_empty() {
+                    continue;
+                }
+                let (x, y, fw, fh) = rays.frame(span);
+                let n = shape.len() as f32;
+                let centroid = (shape.iter().map(|p| p.0).sum::<f32>() / n, shape.iter().map(|p| p.1).sum::<f32>() / n);
+                assert!(rays.contains(span, centroid), "{k}: its middle is on it");
+                for &(px, py) in &shape {
+                    assert!(px >= x - 0.01 && px <= x + fw + 0.01 && py >= y - 0.01 && py <= y + fh + 0.01, "{k}: the picture's box holds the outline");
+                    assert!(px >= -0.01 && px <= w + 0.01 && py >= -0.01 && py <= h + 0.01, "{k}: on the output");
+                }
+                // Every corner is on both cuts' kept side (or on a line).
+                assert!(shape.iter().all(|&p| rays.cuts(span).iter().all(|&c| kept(c, p) >= -0.01)));
+            }
+        }
     }
 
     #[test]
@@ -490,6 +665,7 @@ mod tests {
     #[test]
     fn turned_cards_are_hit_where_they_are_painted() {
         let arc = ArcLayout::new(W, H, 1.0, false);
+        let square = CardShape::default();
         let card = arc.card(4.0);
         assert!(card.angle > 0.05, "turned: {}", card.angle);
         let (s, c) = card.angle.sin_cos();
@@ -497,28 +673,36 @@ mod tests {
         let (lx, ly) = (card.size.0 / 2.0 - 2.0, -card.size.1 / 2.0 + 2.0);
         let corner = (card.centre.0 + c * lx - s * ly, card.centre.1 + s * lx + c * ly);
         let upright = |p: (f32, f32)| (p.0 - card.centre.0).abs() <= card.size.0 / 2.0 && (p.1 - card.centre.1).abs() <= card.size.1 / 2.0;
-        assert!(card.contains(corner) && !upright(corner), "the turned corner is outside the upright box");
-        assert_eq!(arc.card_at(corner, 0.0, 0.0, 0, 8), Some(4));
+        assert!(card.contains(corner, square) && !upright(corner), "the turned corner is outside the upright box");
+        assert_eq!(arc.card_at(corner, 0.0, 0.0, 0, 8, square), Some(4));
         // The upright box's top-left corner: the turn left it.
         let left = (card.centre.0 - card.size.0 / 2.0 + 1.0, card.centre.1 - card.size.1 / 2.0 + 1.0);
-        assert!(upright(left) && !card.contains(left));
-        assert_ne!(arc.card_at(left, 0.0, 0.0, 4, 4), Some(4));
+        assert!(upright(left) && !card.contains(left, square));
+        assert_ne!(arc.card_at(left, 0.0, 0.0, 4, 4, square), Some(4));
         // Rising with the picker moves the hit area with the cards.
-        assert_eq!(arc.card_at((corner.0, corner.1 + 30.0), 0.0, 30.0, 0, 8), Some(4));
-        assert_eq!(arc.card_at((W / 2.0, 10.0), 0.0, 0.0, 0, 8), None, "above the cards");
+        assert_eq!(arc.card_at((corner.0, corner.1 + 30.0), 0.0, 30.0, 0, 8, square), Some(4));
+        assert_eq!(arc.card_at((W / 2.0, 10.0), 0.0, 0.0, 0, 8, square), None, "above the cards");
         // Cards packed so they overlap: where they do, the one nearer the
         // focus is painted over the other and takes the click; halfway
         // between two, the later one is painted last.
         let packed = ArcLayout { gap: -80.0, ..arc };
         let (focus, next) = (packed.card(0.0), packed.card(1.0));
         let both = ((focus.centre.0 + focus.size.0 / 2.0 + next.centre.0 - next.size.0 / 2.0) / 2.0, next.centre.1);
-        assert!(focus.contains(both) && next.contains(both), "they overlap there");
-        assert_eq!(packed.card_at(both, 0.0, 0.0, 0, 8), Some(0), "the focused card is on top");
-        assert_eq!(packed.card_at(both, 1.0, 0.0, 0, 8), Some(1), "now the other one is focused");
+        assert!(focus.contains(both, square) && next.contains(both, square), "they overlap there");
+        assert_eq!(packed.card_at(both, 0.0, 0.0, 0, 8, square), Some(0), "the focused card is on top");
+        assert_eq!(packed.card_at(both, 1.0, 0.0, 0, 8, square), Some(1), "now the other one is focused");
         let (a, b) = (packed.card(-0.5), packed.card(0.5));
         let mid = ((a.centre.0 + a.size.0 / 2.0 + b.centre.0 - b.size.0 / 2.0) / 2.0, a.centre.1);
-        assert!(a.contains(mid) && b.contains(mid));
-        assert_eq!(packed.card_at(mid, 0.5, 0.0, 0, 8), Some(1), "as near: the later one is on top");
+        assert!(a.contains(mid, square) && b.contains(mid, square));
+        assert_eq!(packed.card_at(mid, 0.5, 0.0, 0, 8, square), Some(1), "as near: the later one is on top");
+        // Rounded corners: the corner's tip is not on the card, a point just
+        // inside the quarter circle is; the caption under it is part of it.
+        let round = CardShape { radius: 12.0, caption: Some((8.0, 8.0, 20.0)) };
+        let (hw, hh) = (card.size.0 / 2.0, card.size.1 / 2.0);
+        assert!(card.contains(card.world((hw - 1.0, -hh + 1.0)), square) && !card.contains(card.world((hw - 1.0, -hh + 1.0)), round));
+        assert!(card.contains(card.world((hw - 4.0, -hh + 4.0)), round));
+        assert!(card.contains(card.world((hw + 6.0, hh + 18.0)), round) && !card.contains(card.world((hw + 6.0, hh + 18.0)), square), "on its caption");
+        assert!(!card.contains(card.world((0.0, hh + 4.0)), round), "between the card and its caption");
     }
 
     /// On a short output at a large size the cards shrink so the room above

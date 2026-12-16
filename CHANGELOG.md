@@ -22,7 +22,12 @@ and MangoWM's overview settings in Studio now change the overview you open.
   the wedge or tilted card exactly where it is drawn, End and Home glide
   over the last few wallpapers instead of spinning past blank ones, and on
   a small screen at the largest size Arc's cards shrink so its preview
-  keeps its room. Pick one in Studio → Wallpaper → Picker → Layout. (#325)
+  keeps its room; on a very small screen Arc leaves the preview out and the
+  focused card is the one you click. The thin dark lines between rays
+  aren't part of either ray, a ray or card still loading shows its shape,
+  and Arc's preview applies the wallpaper it is showing, nothing before
+  its picture appears. Pick one in Studio → Wallpaper → Picker → Layout.
+  (#325)
 
 ### Improved
 
@@ -94,6 +99,15 @@ and MangoWM's overview settings in Studio now change the overview you open.
   MangoWM now also has **Overview card gap** and **Overview edge gap** for
   the classic overview, both checked by MangoWM itself before they are
   written. (#324)
+- **The Slices and Carousel wallpaper pickers click and frame what you
+  see.** A click on a slanted slice picks the slice drawn there, not one
+  whose box only reaches under it, and a click picks a wallpaper only when
+  you press and release on that same wallpaper, even if typing changed the
+  list in between. End, Home and Page keys glide over the last few
+  wallpapers instead of showing an empty screen on the way, slices keep the
+  framing of the wallpaper whatever their size, and on a small screen at a
+  large size the Carousel's side cards are no longer bigger than the
+  focused one and its controls stay on screen. (#325)
 
 ### Under the hood
 
