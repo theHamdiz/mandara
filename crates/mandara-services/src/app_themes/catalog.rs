@@ -367,6 +367,18 @@ pub fn install_with(
     root: &Path,
     transport: &impl Transport,
 ) -> Result<Installed> {
+    install_from(super::bundle::open, source, entry, root, transport)
+}
+
+/// [`install_with`], reading built-in templates and the Firefox assets from
+/// the bundle `bundle` opens (only when the install needs it).
+fn install_from<'a>(
+    bundle: impl Fn() -> Result<super::bundle::Bundle<'a>>,
+    source: &CatalogSource,
+    entry: &Entry,
+    root: &Path,
+    transport: &impl Transport,
+) -> Result<Installed> {
     ensure!(
         entry.source == source.id && valid_id(&entry.id) && valid_id(&entry.folder),
         "catalog entry belongs to another source"
@@ -389,7 +401,7 @@ pub fn install_with(
     };
     if source.kind == CatalogKind::Builtin {
         running(transport)?;
-        let bundle = super::bundle::open()?;
+        let bundle = bundle()?;
         let catalog = super::bundle::catalog(&bundle, source)?;
         let folder = catalog
             .package(&entry.folder)
@@ -440,7 +452,8 @@ pub fn install_with(
         // Browser CSS is installed with the selected package from the copy
         // built into Mandara, never fetched by a palette change or a
         // connected extension. The order is the revision's.
-        let assets = super::bundle::firefox_assets()?;
+        let assets_bundle = bundle()?;
+        let assets = super::bundle::firefox_assets(&assets_bundle)?;
         package.base = scratch.path().join(".mandara/firefox");
         for name in FIREFOX_FILES {
             let bytes = assets
@@ -660,6 +673,59 @@ mod tests {
         mandara_config::app_themes::AppThemesConfig::default().sources
     }
 
+    /// The official manifest of [`snapshot`]: two apps sharing a folder.
+    const OFFICIAL: &str = "[catalog.gtk3]\nname = 'GTK 3'\n[catalog.gtk4]\nname = 'GTK 4'\n\
+        [templates.gtk3]\ninput_path = 'gtk/gtk3.css'\noutput_path = '~/.config/gtk-3.0/mandara.css'\n\
+        [templates.gtk4]\ninput_path = 'gtk/gtk4.css'\noutput_path = '~/.config/gtk-4.0/mandara.css'\n";
+
+    /// A snapshot laid out like the shipped one, with templates of its own.
+    /// Each release refreshes the shipped snapshot from upstream, so tests
+    /// of what a template does never name an upstream template.
+    fn snapshot() -> Vec<u8> {
+        super::super::bundle::tests::build(&[
+            (
+                "community",
+                None,
+                &[
+                    (
+                        "browser",
+                        "Browser",
+                        "browser",
+                        &[
+                            ("colors.json", 0o644, b"{\"bg\": \"{{ colors.surface.default.hex }}\"}\n"),
+                            ("template.toml", 0o644, b"[templates.browser]\ninput_path = 'colors.json'\noutput_path = '~/.cache/browser/colors.json'\npost_action = 'firefox-theme'\n"),
+                        ],
+                    ),
+                    (
+                        "term",
+                        "Term",
+                        "terminal",
+                        &[
+                            ("apply.sh", 0o755, b"#!/bin/sh\n"),
+                            ("colors.conf", 0o644, b"bg = {{ colors.surface.default.hex }}\n"),
+                            ("template.toml", 0o644, b"[templates.term]\ninput_path = 'colors.conf'\noutput_path = '~/.config/term/mandara.conf'\n"),
+                        ],
+                    ),
+                ],
+            ),
+            ("official", Some(OFFICIAL), &[("gtk", "", "", &[("gtk3.css", 0o644, b"a {}\n"), ("gtk4.css", 0o644, b"b {}\n")])]),
+            (
+                super::super::bundle::ASSETS_CATALOG,
+                None,
+                &[(super::super::bundle::FIREFOX_ASSETS, "", "", &[("userChrome.css", 0o644, b"#nav-bar {}\n"), ("userContent.css", 0o644, b"body {}\n"), ("LICENSE", 0o644, b"MIT License\n")])],
+            ),
+        ])
+    }
+
+    fn parsed(bytes: &[u8]) -> super::super::bundle::Bundle<'_> {
+        super::super::bundle::Bundle::parse(bytes).unwrap()
+    }
+
+    /// The listed entry `id` of `source` in `bytes`.
+    fn entry(bytes: &[u8], source: &CatalogSource, id: &str) -> Entry {
+        builtin_from(&parsed(bytes), source).unwrap().into_iter().find(|entry| entry.id == id).unwrap()
+    }
+
     #[test]
     fn the_default_catalogs_list_from_the_binary_without_a_request() {
         let dir = tempfile::tempdir().unwrap();
@@ -669,34 +735,38 @@ mod tests {
         let sources = defaults();
         let community = list_with(&sources[0], dir.path(), false, &Offline).unwrap();
         assert!(!dir.path().join("community/catalog.json").exists());
-        assert!(community.len() > 50, "{} community templates", community.len());
-        let bat = community.iter().find(|entry| entry.id == "bat").unwrap();
-        assert_eq!((bat.folder.as_str(), bat.category.as_str(), bat.qualified_id().as_str()), ("bat", "terminal", "community:bat"));
+        assert!(!community.is_empty() && community.iter().all(|entry| entry.source == "community" && entry.manifest.is_none()));
         let official = list_with(&sources[1], dir.path(), true, &Offline).unwrap();
-        let gtk = official.iter().find(|entry| entry.id == "gtk3").unwrap();
-        assert_eq!(gtk.folder, "gtk", "official templates live in their manifest's folder");
+        assert!(!official.is_empty() && official.iter().all(|entry| entry.source == "official" && entry.manifest.is_some()));
+        // What a listed entry holds, on a snapshot of known content.
+        let bytes = snapshot();
+        let term = entry(&bytes, &sources[0], "term");
+        assert_eq!((term.folder.as_str(), term.name.as_str(), term.category.as_str(), term.qualified_id().as_str()), ("term", "Term", "terminal", "community:term"));
+        let gtk = entry(&bytes, &sources[1], "gtk3");
+        assert_eq!((gtk.folder.as_str(), gtk.name.as_str()), ("gtk", "GTK 3"), "official templates live in their manifest's folder");
         assert!(gtk.manifest.is_some());
-        assert!(official.iter().all(|entry| entry.source == "official"));
     }
 
     #[test]
     fn built_in_templates_install_without_a_request_and_keep_their_revision() {
         let dir = tempfile::tempdir().unwrap();
         let sources = defaults();
-        let community = list_with(&sources[0], dir.path(), false, &Offline).unwrap();
-        let bat = community.iter().find(|entry| entry.id == "bat").unwrap();
-        let installed = install_with(&sources[0], bat, dir.path(), &Offline).unwrap();
+        let bytes = snapshot();
+        let open = || Ok(parsed(&bytes));
+        let term = entry(&bytes, &sources[0], "term");
+        let installed = install_from(open, &sources[0], &term, dir.path(), &Offline).unwrap();
         assert!(installed.root.join("template.toml").is_file());
         let script = installed.root.join("apply.sh");
         assert_eq!(std::fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755, "setup scripts stay executable");
+        assert_eq!(std::fs::metadata(installed.root.join("colors.conf")).unwrap().permissions().mode() & 0o777, 0o644);
         assert!(!installed.manifest.templates.is_empty());
         // The same snapshot is the same revision: approvals stay valid.
-        let again = install_with(&sources[0], bat, dir.path(), &Offline).unwrap();
+        let again = install_from(open, &sources[0], &term, dir.path(), &Offline).unwrap();
         assert_eq!(again.root, installed.root);
-        let official = list_with(&sources[1], dir.path(), false, &Offline).unwrap();
-        let gtk = official.iter().find(|entry| entry.id == "gtk3").unwrap();
-        let installed = install_with(&sources[1], gtk, dir.path(), &Offline).unwrap();
+        let gtk = entry(&bytes, &sources[1], "gtk4");
+        let installed = install_from(open, &sources[1], &gtk, dir.path(), &Offline).unwrap();
         let input = &installed.manifest.templates.values().next().unwrap().input_path;
+        assert_eq!(input, Path::new("gtk/gtk4.css"));
         assert!(installed.root.join(input).is_file(), "{} resolves inside the package", input.display());
     }
 
@@ -770,20 +840,20 @@ mod tests {
     #[test]
     fn a_cancelled_built_in_install_publishes_nothing() {
         let sources = defaults();
-        let listing = tempfile::tempdir().unwrap();
-        let community = list_with(&sources[0], listing.path(), false, &Offline).unwrap();
-        let bat = community.iter().find(|entry| entry.id == "bat").unwrap();
+        let bytes = snapshot();
+        let open = || Ok(parsed(&bytes));
+        let term = entry(&bytes, &sources[0], "term");
         let complete = CancelAt { checks: Cell::new(0), at: usize::MAX };
         let dir = tempfile::tempdir().unwrap();
-        install_with(&sources[0], bat, dir.path(), &complete).unwrap();
+        install_from(open, &sources[0], &term, dir.path(), &complete).unwrap();
         let checks = complete.checks.get();
-        assert!(checks >= 3, "{checks} checks: before unpacking, per file, before publishing");
+        assert!(checks >= 5, "{checks} checks: before unpacking, per file (three), before publishing");
         for at in 0..checks {
             let dir = tempfile::tempdir().unwrap();
-            let error = install_with(&sources[0], bat, dir.path(), &CancelAt { checks: Cell::new(0), at }).unwrap_err();
+            let error = install_from(open, &sources[0], &term, dir.path(), &CancelAt { checks: Cell::new(0), at }).unwrap_err();
             assert!(error.to_string().contains("cancelled"), "{at}: {error:#}");
-            assert!(installed(dir.path(), "community:bat").is_err(), "{at}: nothing was published");
-            let left: Vec<_> = std::fs::read_dir(dir.path().join("community/bat")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+            assert!(installed(dir.path(), "community:term").is_err(), "{at}: nothing was published");
+            let left: Vec<_> = std::fs::read_dir(dir.path().join("community/term")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
             assert!(left.iter().all(|name| name.len() != 64 && !name.to_string_lossy().starts_with("download-")), "{at}: {left:?}");
         }
     }
@@ -792,13 +862,17 @@ mod tests {
     fn the_firefox_template_installs_the_built_in_browser_css() {
         let dir = tempfile::tempdir().unwrap();
         let sources = defaults();
-        let community = list_with(&sources[0], dir.path(), false, &Offline).unwrap();
-        let entry = community.iter().find(|entry| entry.id == "pywalfox").unwrap();
-        let installed = install_with(&sources[0], entry, dir.path(), &Offline).unwrap();
+        let bytes = snapshot();
+        let browser = entry(&bytes, &sources[0], "browser");
+        let installed = install_from(|| Ok(parsed(&bytes)), &sources[0], &browser, dir.path(), &Offline).unwrap();
         assert!(installed.manifest.templates.values().any(|template| template.post_action == "firefox-theme"));
-        for name in FIREFOX_FILES {
-            assert!(installed.root.join(".mandara/firefox").join(name).is_file(), "{name}");
+        for (name, text) in FIREFOX_FILES.into_iter().zip(["#nav-bar {}\n", "body {}\n", "MIT License\n"]) {
+            assert_eq!(std::fs::read_to_string(installed.root.join(".mandara/firefox").join(name)).unwrap(), text, "{name}");
         }
+        // A template without the action gets no browser files.
+        let term = entry(&bytes, &sources[0], "term");
+        let installed = install_from(|| Ok(parsed(&bytes)), &sources[0], &term, dir.path(), &Offline).unwrap();
+        assert!(!installed.root.join(".mandara").exists());
     }
 
     #[test]

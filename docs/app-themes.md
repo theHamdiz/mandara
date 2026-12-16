@@ -127,10 +127,11 @@ refreshes it. Every shell release takes a fresh snapshot in its release commit
 (the snapshot alone never starts a release), leaves out a template that can't
 be bundled (a file too large, too many files, a manifest Mandara refuses) with
 a warning, along with its entry in the official list, and keeps the committed
-snapshot when GitHub can't be reached or the catalog can't be built. The
-snapshot is read back with Mandara's own template reader before it is kept
-(`--check` reads the committed one the same way), so every template the
-catalog lists installs.
+snapshot when GitHub can't be reached or the catalog can't be built. A preview
+image too large to bundle that no template uses is simply left out. The
+snapshot is read back with Mandara's own template reader and decompressor
+before it is kept (`--check` reads the committed one the same way), so every
+template the catalog lists installs.
 
 **Run template setup commands** controls the selected templates' setup and
 reload commands. Read each app's instructions before enabling its template.

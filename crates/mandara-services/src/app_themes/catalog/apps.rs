@@ -58,12 +58,24 @@ mod tests {
 
     #[test]
     fn the_built_in_community_catalog_names_the_browsers_its_template_covers() {
-        let root = tempfile::tempdir().unwrap();
+        // A snapshot of known content: the shipped one is refreshed from
+        // upstream by every release.
+        let bytes = super::super::super::bundle::tests::build(&[(
+            "community",
+            None,
+            &[
+                ("chromium-based", "Chromium", "browser", &[("template.toml", 0o644, b"[templates.chromium]\n")]),
+                ("term", "Term", "terminal", &[("template.toml", 0o644, b"[templates.term]\n")]),
+            ],
+        )]);
+        let bundle = super::super::super::bundle::Bundle::parse(&bytes).unwrap();
         let source = AppThemesConfig::default().sources.remove(0);
-        let entries = list_with(&source, root.path(), false, &Catalog).unwrap();
+        let mut entries = super::super::builtin_from(&bundle, &source).unwrap();
+        annotate(&source, &mut entries);
         let chromium = entries.iter().find(|entry| entry.id == "chromium-based").unwrap();
         assert_eq!(chromium.aliases, CHROMIUM_APPS);
         assert_eq!(chromium.qualified_id(), "community:chromium-based");
+        assert!(entries.iter().find(|entry| entry.id == "term").unwrap().aliases.is_empty());
     }
 
     #[test]

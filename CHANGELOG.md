@@ -224,13 +224,16 @@ can switch off in Studio → Plugins without losing a setting.
   rebuilds the recorded commits). Every shell release refreshes it in the
   release commit, and the snapshot alone never starts a release; a
   template that can't be bundled (a file too large included) is left out
-  with a warning, along with its entry in the official list, and if
-  GitHub can't be reached or the catalog can't be built, the last
-  snapshot ships. The snapshot is read back with Mandara's own template
-  reader before it's kept, and `--check` reads the official list too, so
-  a release never ships a catalog Mandara would refuse. A write that
-  fails halfway puts the previous files back, and fails the release if it
-  can't. (#337)
+  with a warning, along with its entry in the official list, while a
+  preview picture too large to bundle costs only itself; if GitHub can't
+  be reached or the catalog can't be built, the last snapshot ships.
+  Screenshots are left out by the same rule the installer uses. The
+  snapshot is read back with Mandara's own template reader and
+  decompressor before it's kept, and `--check` reads the official list
+  too, so a release never ships a catalog Mandara would refuse. A write
+  that fails halfway puts the previous files back, and fails the release
+  if it can't. Tests check templates on fixtures of their own, so a
+  refreshed snapshot never fails the release's tests. (#337)
 
 ### Fixed
 

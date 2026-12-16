@@ -348,7 +348,8 @@ fn download(agent: &ureq::Agent, upstream: &Upstream, commit: &str, wanted: fn(&
 /// The regular files of a repository tarball whose path (below its one
 /// top-level folder) `wanted` accepts, sorted by path. A file larger than a
 /// template file can be is not read but recorded in `rejected`: one such
-/// file costs only its own template ([`build`] leaves its folder out).
+/// file costs at most its own template ([`build`] leaves its folder out,
+/// or only the file when it is an image no template uses).
 pub fn read_tarball(reader: impl Read, wanted: fn(&str) -> bool) -> Result<Tarball> {
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(reader));
     let mut files = Vec::new();
@@ -377,17 +378,20 @@ pub fn read_tarball(reader: impl Read, wanted: fn(&str) -> bool) -> Result<Tarba
     Ok(Tarball { files, rejected })
 }
 
-fn screenshot(path: &str) -> bool {
-    path.rsplit('/').next().is_some_and(|name| name.to_ascii_lowercase().contains("screenshot"))
+/// Whether the shell leaves a template's file out on install: its path
+/// inside the template folder mentions a screenshot (the shell's own rule,
+/// `catalog::screenshot`), so it isn't bundled either.
+fn screenshot(inside: &str) -> bool {
+    inside.to_ascii_lowercase().contains("screenshot")
 }
 
 /// A file inside a template folder (not the repository's own files).
 fn wanted_community(path: &str) -> bool {
-    path.split_once('/').is_some_and(|(folder, _)| !folder.starts_with('.')) && !screenshot(path)
+    path.split_once('/').is_some_and(|(folder, inside)| !folder.starts_with('.') && !screenshot(inside))
 }
 
 fn wanted_official(path: &str) -> bool {
-    (path.starts_with(OFFICIAL_TEMPLATES) && !screenshot(path)) || FIREFOX_FILES.iter().any(|(from, _)| *from == path)
+    path.strip_prefix(OFFICIAL_TEMPLATES).is_some_and(|rest| !screenshot(rest.split_once('/').map_or(rest, |(_, inside)| inside))) || FIREFOX_FILES.iter().any(|(from, _)| *from == path)
 }
 
 /// A template folder on its way into the bundle.
@@ -399,16 +403,20 @@ struct Folder<'a> {
     files: Vec<(&'a str, bool, &'a [u8])>,
 }
 
+fn image(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
+/// Whether a file of `files` other than an image or a Markdown page names
+/// `file` (by its file name): a template uses it.
+fn used(files: &[(&str, bool, &[u8])], file: &str) -> bool {
+    let base = file.rsplit('/').next().unwrap_or(file);
+    files.iter().any(|(other, _, bytes)| !image(other) && !other.to_ascii_lowercase().ends_with(".md") && bytes.windows(base.len()).any(|window| window == base.as_bytes()))
+}
+
 /// Drops images no other file of the folder names (README pictures).
 fn drop_unused_images(files: &mut Vec<(&str, bool, &[u8])>) {
-    let image = |name: &str| name.rsplit_once('.').is_some_and(|(_, ext)| IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()));
-    let named = |file: &str| {
-        let base = file.rsplit('/').next().unwrap_or(file);
-        files.iter().any(|(other, _, bytes)| {
-            !image(other) && !other.to_ascii_lowercase().ends_with(".md") && bytes.windows(base.len()).any(|window| window == base.as_bytes())
-        })
-    };
-    let keep: Vec<bool> = files.iter().map(|(name, _, _)| !image(name) || named(name)).collect();
+    let keep: Vec<bool> = files.iter().map(|(name, _, _)| !image(name) || used(files, name)).collect();
     let mut keep = keep.into_iter();
     files.retain(|_| keep.next().unwrap_or(true));
 }
@@ -438,8 +446,13 @@ fn compress(bytes: &[u8]) -> Result<Vec<u8>> {
     zstd::bulk::compress(bytes, LEVEL).map_err(|e| format!("zstd: {e}"))
 }
 
+/// Unpacks a frame the way the shell does (`bundle::inflate`: ruzstd, at
+/// most one byte past the recorded length), so a frame only the reference
+/// decoder accepts fails here and not on a user's machine.
 fn inflate(compressed: &[u8], unpacked: u32) -> Result<Vec<u8>> {
-    let bytes = zstd::bulk::decompress(compressed, unpacked as usize).map_err(|e| format!("zstd: {e}"))?;
+    let mut decoder = ruzstd::decoding::StreamingDecoder::new(compressed).map_err(|e| format!("zstd: {e}"))?;
+    let mut bytes = Vec::with_capacity(unpacked as usize);
+    (&mut decoder).take(u64::from(unpacked) + 1).read_to_end(&mut bytes).map_err(|e| format!("zstd: {e}"))?;
     if bytes.len() != unpacked as usize {
         return Err("a bundle frame has the wrong length".into());
     }
@@ -484,7 +497,7 @@ pub fn build(community: &Snapshot, official: &Snapshot) -> Result<Output> {
             warn(&format!("skipping community/{folder}: not a template id"));
             continue;
         }
-        if let Some(path) = rejected_file(community, "", folder) {
+        if let Some(path) = rejected_file(community, "", folder, &files) {
             warn(&format!("skipping community/{folder}: {path} is larger than a template file can be"));
             continue;
         }
@@ -521,7 +534,7 @@ pub fn build(community: &Snapshot, official: &Snapshot) -> Result<Output> {
             warn(&format!("skipping official/{folder}: not a template id"));
             continue;
         }
-        if let Some(path) = rejected_file(official, OFFICIAL_TEMPLATES, folder) {
+        if let Some(path) = rejected_file(official, OFFICIAL_TEMPLATES, folder, &files) {
             warn(&format!("skipping official/{folder}: {path} is larger than a template file can be"));
             continue;
         }
@@ -580,13 +593,16 @@ fn frame_size(bytes: &[u8]) -> Result<u32> {
     u32::try_from(bytes.len()).ok().filter(|len| *len <= format::MAX_UNPACKED_BYTES).ok_or_else(|| "larger than a template folder can be".to_string())
 }
 
-/// A file of `folder` (below `prefix`) that was too large to read.
-fn rejected_file<'a>(snapshot: &'a Snapshot, prefix: &str, folder: &str) -> Option<&'a str> {
-    snapshot
-        .rejected
-        .iter()
-        .map(String::as_str)
-        .find(|path| path.strip_prefix(prefix).and_then(|path| path.split_once('/')).is_some_and(|(name, _)| name == folder))
+/// A file of `folder` (below `prefix`) too large to read that the folder
+/// needs. An image no other file of `files` (the folder's) names is a README
+/// picture [`drop_unused_images`] would leave out anyway: it is left out
+/// instead of costing the folder.
+fn rejected_file<'a>(snapshot: &'a Snapshot, prefix: &str, folder: &str, files: &[(&str, bool, &[u8])]) -> Option<&'a str> {
+    snapshot.rejected.iter().map(String::as_str).find(|path| {
+        path.strip_prefix(prefix)
+            .and_then(|path| path.split_once('/'))
+            .is_some_and(|(name, inside)| name == folder && (!image(inside) || used(files, inside)))
+    })
 }
 
 /// `bytes` read by the shell's own manifest reader, as installing reads it.
@@ -1028,10 +1044,10 @@ mod tests {
         for i in 0..format::MAX_FILES {
             community.files.push(file(&format!("crowded/part{i:03}.conf"), b"x"));
         }
-        // A display name longer than the index can store.
         // Valid TOML the shell still refuses (a template id that is no
         // directory name), so it could never be installed.
         community.files.push(file("refused/template.toml", b"[catalog.refused]\nname = \"Refused\"\n[templates.\"bad id\"]\ninput_path = \"x.conf\"\noutput_path = \"~/.config/x.conf\"\n"));
+        // A display name longer than the index can store.
         let long = format!("[catalog.verbose]\nname = \"{}\"\n[templates.verbose]\ninput_path = \"v.conf\"\noutput_path = \"~/.config/v.conf\"\n", "v".repeat(usize::from(u16::MAX) + 1));
         community.files.push(file("verbose/template.toml", long.as_bytes()));
         // Larger than a folder may unpack to (refused before compressing).
@@ -1086,7 +1102,8 @@ mod tests {
 
     /// One file too large for a template costs only its own template: the
     /// download goes on, and the folder is left out whole rather than
-    /// bundled without it.
+    /// bundled without it. An image no template uses (a README picture)
+    /// costs only itself: it would be left out anyway.
     #[test]
     fn an_oversized_file_leaves_out_only_its_template() {
         let big = vec![0u8; MAX_FILE_BYTES as usize + 1];
@@ -1096,17 +1113,71 @@ mod tests {
                 ("oversized/template.toml", 0o644, b"[catalog.oversized]\nname = \"Oversized\"\n[templates.oversized]\ninput_path = \"small.conf\"\noutput_path = \"~/.config/o.conf\"\n"),
                 ("oversized/small.conf", 0o644, b"x = 1\n"),
                 ("oversized/data.bin", 0o644, &big),
+                // A README picture too large to read costs only itself; an
+                // image a template uses costs its folder, as any file does.
+                ("zed/README.md", 0o644, b"![preview](preview.gif)\n"),
+                ("zed/preview.gif", 0o644, &big),
+                ("used/template.toml", 0o644, b"[catalog.used]\nname = \"Used\"\n[templates.used]\ninput_path = \"used.conf\"\noutput_path = \"~/.config/used.conf\"\npost_hook = \"sh '{{ config_dir }}/apply.sh'\"\n"),
+                ("used/used.conf", 0o644, b"x = 1\n"),
+                ("used/apply.sh", 0o755, b"#!/bin/sh\ncp wallpaper.png \"$HOME\"\n"),
+                ("used/wallpaper.png", 0o644, &big),
                 ("zed/template.toml", 0o644, b"[catalog.zed]\nname = \"Zed\"\n[templates.zed]\ninput_path = \"zed.json\"\noutput_path = \"~/.config/zed/themes/mandara.json\"\n"),
                 ("zed/zed.json", 0o644, b"{}\n"),
             ],
         );
         let community = snapshot(COMMUNITY_COMMIT, &tarball, wanted_community);
-        assert_eq!(community.rejected, ["oversized/data.bin"]);
-        assert!(community.files.iter().all(|file| file.path != "oversized/data.bin"), "never read");
+        assert_eq!(community.rejected, ["oversized/data.bin", "used/wallpaper.png", "zed/preview.gif"]);
+        assert!(community.files.iter().all(|file| !community.rejected.contains(&file.path)), "never read");
         let (_, official) = snapshots();
         let output = build(&community, &official).unwrap();
         let bundle = Bundle::parse(&output.bundle).unwrap();
-        assert_eq!(bundle.catalog("community").unwrap().packages.iter().map(|p| p.folder).collect::<Vec<_>>(), ["zed"]);
+        let catalog = bundle.catalog("community").unwrap();
+        assert_eq!(catalog.packages.iter().map(|p| p.folder).collect::<Vec<_>>(), ["zed"]);
+        assert_eq!(catalog.package("zed").unwrap().files().map(|f| f.name).collect::<Vec<_>>(), ["README.md", "template.toml", "zed.json"]);
+    }
+
+    /// The bundle leaves out what the shell would skip on install: any file
+    /// whose path inside its template folder mentions a screenshot, at any
+    /// depth and in any case. The folder's own name doesn't count.
+    #[test]
+    fn screenshots_are_left_out_by_the_shells_rule() {
+        for (path, kept) in [
+            ("bat/apply.sh", true),
+            ("bat/screenshot.png", false),
+            ("bat/screenshots/dark.png", false),
+            ("bat/docs/ScreenShot-light.webp", false),
+            ("screenshot-tool/template.toml", true),
+            ("loose.txt", false),
+            (".github/screenshot.png", false),
+        ] {
+            assert_eq!(wanted_community(path), kept, "community {path}");
+        }
+        for (path, kept) in [
+            ("assets/templates/builtin.toml", true),
+            ("assets/templates/gtk/gtk3.css", true),
+            ("assets/templates/gtk/Screenshots/gtk.png", false),
+            ("assets/templates/screenshot-tool/a.conf", true),
+            ("assets/templates/screenshot.png", false),
+            ("assets/firefox_theme/css/userChrome.css", true),
+            ("assets/wallpaper.png", false),
+        ] {
+            assert_eq!(wanted_official(path), kept, "official {path}");
+        }
+    }
+
+    /// `verify` reads every frame with the shell's decoder (ruzstd), which
+    /// must accept the reference encoder's output at the level `sync`
+    /// uses, and holds a frame to its recorded length as the shell does.
+    #[test]
+    fn frames_are_read_back_with_the_shells_decoder() {
+        let text: Vec<u8> = (0..50_000u32).flat_map(|i| format!("color{} = #{:06x}\n", i % 977, i.wrapping_mul(2_654_435_761) >> 8).into_bytes()).collect();
+        let packed = compress(&text).unwrap();
+        let len = u32::try_from(text.len()).unwrap();
+        assert_eq!(inflate(&packed, len).unwrap(), text);
+        assert!(inflate(&packed, len - 1).is_err(), "longer than recorded");
+        assert!(inflate(&packed, len + 1).is_err(), "shorter than recorded");
+        assert!(inflate(&packed[..packed.len() / 2], len).is_err(), "truncated");
+        assert!(inflate(b"not zstd", 8).is_err());
     }
 
     /// The official manifest in the bundle names only apps whose folder was
