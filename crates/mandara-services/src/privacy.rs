@@ -11,9 +11,11 @@
 //!   video device. Without inotify the scan runs every
 //!   `privacy.camera_poll_s` instead.
 //! - **Screen sharing**: a D-Bus *monitor* connection watches the desktop
-//!   portal's `ScreenCast` / `RemoteDesktop` `Start` calls, their `Response`
-//!   and the sessions' `Close` / `Closed` (best effort: tools that use
-//!   wlr-screencopy directly bypass the portal).
+//!   portal's `ScreenCast` / `RemoteDesktop` `Start` calls, the portal's
+//!   own `Response` and the sessions' `Close` / `Closed`, trusting only the
+//!   portal and each session's creator (best effort: tools that use
+//!   wlr-screencopy directly bypass the portal, and a share that started
+//!   before the watcher isn't seen).
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -49,6 +51,11 @@ const DEV: &str = "/dev";
 #[cfg(not(target_os = "freebsd"))]
 const PROC: &str = "/proc";
 const PORTAL_PATH_REQUEST: &str = "/org/freedesktop/portal/desktop/request";
+const PORTAL_PATH_SESSION: &str = "/org/freedesktop/portal/desktop/session";
+/// The desktop portal's well-known bus name.
+const PORTAL_NAME: &str = "org.freedesktop.portal.Desktop";
+/// The bus itself (sender of `NameOwnerChanged`).
+const BUS_NAME: &str = "org.freedesktop.DBus";
 /// pavucontrol & co. open peak-detect streams to draw meters.
 const PEAK_RESAMPLER: &str = "peaks";
 /// Portal response code for "the user allowed it".
@@ -533,6 +540,23 @@ fn camera_inotify(w: &Writer, scan: &dyn Fn(&Writer)) -> Result<(), String> {
 }
 
 // ── Screen sharing ───────────────────────────────────────────────────────
+//
+// Any app on the session bus can send a message that looks like the
+// portal's, so only authoritative ones change what counts as shared:
+//
+// - `Response` and `Session.Closed` count only from the portal itself: the
+//   bus-assigned unique name that owns `org.freedesktop.portal.Desktop`
+//   right now (followed through the bus's own `NameOwnerChanged`).
+// - A `Start` only opens a request, for a session on its caller's own
+//   session path, addressed to the portal; the portal's answer activates
+//   it. A `Start` without a `handle_token` can't be matched to its answer
+//   and is not counted.
+// - A `Session.Close` call counts only from the session's creator.
+// - The portal restarting (or leaving) ends every session it held.
+//
+// A share that started before the watcher did is not seen: the bus offers
+// no list of running screen casts (portal session objects don't say what
+// they are for, global-shortcut sessions look the same).
 
 #[derive(Clone, Debug)]
 struct Session {
@@ -541,9 +565,152 @@ struct Session {
     active: bool,
 }
 
+/// One bus message the screen watcher saw, reduced to what it decides on.
+/// `sender` is the bus-stamped unique name; nobody can forge it.
+#[derive(Debug)]
+enum PortalEvent {
+    /// An app called `ScreenCast.Start` / `RemoteDesktop.Start`.
+    Start { sender: String, destination: String, session: String, token: Option<String>, app: AppUse },
+    /// A `Request.Response` signal.
+    Response { sender: String, path: String, code: u32 },
+    /// A `Session.Close` method call.
+    Close { sender: String, destination: String, path: String },
+    /// A `Session.Closed` signal.
+    Closed { sender: String, path: String },
+    /// `NameOwnerChanged` (`new` is empty when the name was released).
+    OwnerChanged { sender: String, name: String, new: String },
+}
+
+/// Bus-escaped unique name, as the portal puts it in object paths.
+fn escaped(sender: &str) -> String {
+    sender.trim_start_matches(':').replace('.', "_")
+}
+
 /// The request object path the portal answers a `Start` call on.
 fn request_path(sender: &str, token: &str) -> String {
-    format!("{PORTAL_PATH_REQUEST}/{}/{token}", sender.trim_start_matches(':').replace('.', "_"))
+    format!("{PORTAL_PATH_REQUEST}/{}/{token}", escaped(sender))
+}
+
+/// Session objects of `sender` live under this path.
+fn session_prefix(sender: &str) -> String {
+    format!("{PORTAL_PATH_SESSION}/{}/", escaped(sender))
+}
+
+/// What the portal has confirmed: its sessions and the requests it still
+/// has to answer.
+#[derive(Default)]
+struct Portal {
+    /// The unique name that owns the portal's well-known name now.
+    owner: Option<String>,
+    /// Session path → session.
+    sessions: HashMap<String, Session>,
+    /// Request path → (session path, when it was asked).
+    requests: HashMap<String, (String, std::time::Instant)>,
+}
+
+impl Portal {
+    fn new(owner: Option<String>) -> Self {
+        Self { owner: owner.filter(|o| !o.is_empty()), ..Default::default() }
+    }
+
+    fn from_portal(&self, sender: &str) -> bool {
+        self.owner.as_deref() == Some(sender)
+    }
+
+    fn to_portal(&self, destination: &str) -> bool {
+        destination == PORTAL_NAME || self.from_portal(destination)
+    }
+
+    /// Whether a `Start` would be considered (its sender is looked up only then).
+    fn considers_start(&self, sender: &str, destination: &str, session: &str, token: Option<&str>) -> bool {
+        token.is_some() && self.to_portal(destination) && session.starts_with(&session_prefix(sender))
+    }
+
+    fn active(&self) -> Vec<AppUse> {
+        let mut apps: Vec<AppUse> = Vec::new();
+        for s in self.sessions.values().filter(|s| s.active) {
+            if !apps.iter().any(|a| a.name == s.app.name) {
+                apps.push(s.app.clone());
+            }
+        }
+        apps.sort_by(|a, b| a.name.cmp(&b.name));
+        apps
+    }
+
+    fn forget_orphans(&mut self) {
+        let sessions = &self.sessions;
+        self.requests.retain(|_, (sp, _)| sessions.contains_key(sp));
+    }
+
+    /// A request nobody answered must not pin its entry.
+    fn expire(&mut self) {
+        self.requests.retain(|_, (_, at)| at.elapsed() < REQUEST_TTL);
+    }
+
+    /// Applies one message; `true` when the active apps changed.
+    fn apply(&mut self, event: PortalEvent) -> bool {
+        let before = self.active();
+        match event {
+            PortalEvent::Start { sender, destination, session, token, app } => {
+                if !self.considers_start(&sender, &destination, &session, token.as_deref()) {
+                    return false;
+                }
+                let Some(token) = token else { return false };
+                self.requests.insert(request_path(&sender, &token), (session.clone(), std::time::Instant::now()));
+                self.sessions.entry(session).or_insert(Session { sender, app, active: false });
+            }
+            PortalEvent::Response { sender, path, code } => {
+                if !self.from_portal(&sender) {
+                    return false;
+                }
+                let Some((session, _)) = self.requests.remove(&path) else { return false };
+                if code == PORTAL_OK {
+                    if let Some(s) = self.sessions.get_mut(&session) {
+                        s.active = true;
+                    }
+                } else if self.sessions.get(&session).is_some_and(|s| !s.active) {
+                    // A refused `Start`; a running share stays.
+                    self.sessions.remove(&session);
+                    self.forget_orphans();
+                }
+            }
+            PortalEvent::Close { sender, destination, path } => {
+                let creator = self.sessions.get(&path).is_some_and(|s| s.sender == sender);
+                if !creator || !self.to_portal(&destination) {
+                    return false;
+                }
+                self.sessions.remove(&path);
+                self.forget_orphans();
+            }
+            PortalEvent::Closed { sender, path } => {
+                if !self.from_portal(&sender) {
+                    return false;
+                }
+                self.sessions.remove(&path);
+                self.forget_orphans();
+            }
+            PortalEvent::OwnerChanged { sender, name, new } => {
+                // Only the bus itself announces owners.
+                if sender != BUS_NAME {
+                    return false;
+                }
+                if name == PORTAL_NAME {
+                    let new = (!new.is_empty()).then_some(new);
+                    if new != self.owner {
+                        // A new portal knows none of the old one's sessions.
+                        self.owner = new;
+                        self.sessions.clear();
+                        self.requests.clear();
+                    }
+                } else if new.is_empty() && name.starts_with(':') {
+                    // The app left: its sessions ended with it.
+                    self.sessions.retain(|_, s| s.sender != name);
+                    self.forget_orphans();
+                }
+            }
+        }
+        self.active() != before
+    }
 }
 
 async fn sender_app(conn: &zbus::Connection, sender: &str) -> AppUse {
@@ -555,6 +722,13 @@ async fn sender_app(conn: &zbus::Connection, sender: &str) -> AppUse {
     .await;
     let name = pid.and_then(comm).unwrap_or_else(|| sender.to_string());
     AppUse { name, pid, icon: None }
+}
+
+/// The portal's current unique name (`None` while it isn't running).
+async fn portal_owner(conn: &zbus::Connection) -> Option<String> {
+    let dbus = zbus::fdo::DBusProxy::new(conn).await.ok()?;
+    let name = zbus::names::BusName::try_from(PORTAL_NAME).ok()?;
+    dbus.get_name_owner(name).await.ok().map(|o| o.to_string())
 }
 
 fn spawn_screen(w: Writer) {
@@ -585,7 +759,7 @@ fn spawn_screen(w: Writer) {
 
 async fn watch_portal(w: &Writer) -> zbus::Result<()> {
     use futures::{FutureExt as _, StreamExt as _};
-    // A normal connection for PID lookups; a separate one becomes the monitor.
+    // A normal connection for lookups; a separate one becomes the monitor.
     let lookup = crate::runtime::session().await?;
     let monitor = crate::runtime::connect(zbus::connection::Builder::session()?).await?;
     let rule = |kind: zbus::message::Type, iface: &'static str, member: &'static str| -> zbus::Result<zbus::MatchRule<'static>> {
@@ -602,76 +776,49 @@ async fn watch_portal(w: &Writer) -> zbus::Result<()> {
     ];
     zbus::fdo::MonitoringProxy::new(&monitor).await?.become_monitor(&rules, 0).await?;
     let mut stream = zbus::MessageStream::from(monitor).fuse();
-    // session path → session; request path → session path.
-    let mut sessions: HashMap<String, Session> = HashMap::new();
-    let mut requests: HashMap<String, (String, std::time::Instant)> = HashMap::new();
-    let publish = |sessions: &HashMap<String, Session>| {
-        let mut apps: Vec<AppUse> = Vec::new();
-        for s in sessions.values().filter(|s| s.active) {
-            if !apps.iter().any(|a| a.name == s.app.name) {
-                apps.push(s.app.clone());
-            }
-        }
-        apps.sort_by(|a, b| a.name.cmp(&b.name));
-        w.set(apps);
-    };
+    // Asked once the monitor runs: owner changes from here on arrive in
+    // order on the stream.
+    let mut portal = Portal::new(portal_owner(&lookup).await);
     loop {
         let msg = futures::select! {
             m = stream.next() => match m { Some(Ok(m)) => m, Some(Err(e)) => return Err(e), None => return Ok(()) },
             _ = crate::runtime::sleep(ALIVE_CHECK).fuse() => {
                 if !w.running() { return Ok(()) }
-                // A Response that never came must not pin its entry.
-                requests.retain(|_, (_, at)| at.elapsed() < REQUEST_TTL);
+                portal.expire();
                 continue;
             }
         };
         let header = msg.header();
         let member = header.member().map(|m| m.as_str().to_string()).unwrap_or_default();
         let sender = header.sender().map(|s| s.as_str().to_string()).unwrap_or_default();
+        let destination = header.destination().map(|d| d.as_str().to_string()).unwrap_or_default();
         let path = header.path().map(|p| p.as_str().to_string()).unwrap_or_default();
-        match (header.message_type(), member.as_str()) {
+        let event = match (header.message_type(), member.as_str()) {
             (MethodCall, "Start") => {
                 type StartArgs = (zbus::zvariant::OwnedObjectPath, String, HashMap<String, zbus::zvariant::OwnedValue>);
                 let Ok((session, _parent, options)) = msg.body().deserialize::<StartArgs>() else { continue };
                 let token = options.get("handle_token").and_then(|v| String::try_from(v.try_clone().ok()?).ok());
-                let app = sender_app(&lookup, &sender).await;
                 let session = session.as_str().to_string();
-                // Active once the user accepts (or at once when we can't
-                // see the answer).
-                let active = token.is_none();
-                if let Some(t) = token {
-                    requests.insert(request_path(&sender, &t), (session.clone(), std::time::Instant::now()));
+                if !portal.considers_start(&sender, &destination, &session, token.as_deref()) {
+                    continue;
                 }
-                sessions.insert(session, Session { sender, app, active });
-                publish(&sessions);
+                let app = sender_app(&lookup, &sender).await;
+                PortalEvent::Start { sender, destination, session, token, app }
             }
             (Signal, "Response") => {
-                let Some((session, _)) = requests.remove(&path) else { continue };
                 let code = msg.body().deserialize::<(u32, HashMap<String, zbus::zvariant::OwnedValue>)>().map(|(c, _)| c).unwrap_or(u32::MAX);
-                if code == PORTAL_OK {
-                    if let Some(s) = sessions.get_mut(&session) {
-                        s.active = true;
-                    }
-                } else {
-                    sessions.remove(&session);
-                }
-                publish(&sessions);
+                PortalEvent::Response { sender, path, code }
             }
-            (MethodCall, "Close") | (Signal, "Closed") => {
-                if sessions.remove(&path).is_some() {
-                    requests.retain(|_, (sp, _)| sessions.contains_key(sp));
-                    publish(&sessions);
-                }
-            }
+            (MethodCall, "Close") => PortalEvent::Close { sender, destination, path },
+            (Signal, "Closed") => PortalEvent::Closed { sender, path },
             (Signal, "NameOwnerChanged") => {
                 let Ok((name, _old, new)) = msg.body().deserialize::<(String, String, String)>() else { continue };
-                if new.is_empty() && sessions.values().any(|s| s.sender == name) {
-                    sessions.retain(|_, s| s.sender != name);
-                    requests.retain(|_, (sp, _)| sessions.contains_key(sp));
-                    publish(&sessions);
-                }
+                PortalEvent::OwnerChanged { sender, name, new }
             }
-            _ => {}
+            _ => continue,
+        };
+        if portal.apply(event) && !w.set(portal.active()) {
+            return Ok(());
         }
     }
 }
@@ -683,6 +830,110 @@ mod tests {
     #[test]
     fn request_paths_follow_the_portal_convention() {
         assert_eq!(request_path(":1.234", "mandara7"), "/org/freedesktop/portal/desktop/request/1_234/mandara7");
+    }
+
+    const OWNER: &str = ":1.10";
+    const APP: &str = ":1.42";
+    const ROGUE: &str = ":1.66";
+
+    fn session(of: &str, token: &str) -> String {
+        format!("{}{token}", session_prefix(of))
+    }
+
+    fn start_call(sender: &str, session: &str, token: &str) -> PortalEvent {
+        PortalEvent::Start { sender: sender.into(), destination: PORTAL_NAME.into(), session: session.into(), token: Some(token.into()), app: app(sender) }
+    }
+
+    fn response(sender: &str, of: &str, token: &str, code: u32) -> PortalEvent {
+        PortalEvent::Response { sender: sender.into(), path: request_path(of, token), code }
+    }
+
+    /// A portal owned by `OWNER` with `APP` sharing its screen.
+    fn sharing() -> (Portal, String) {
+        let mut p = Portal::new(Some(OWNER.into()));
+        let s = session(APP, "s1");
+        assert!(!p.apply(start_call(APP, &s, "r1")), "asking alone shares nothing");
+        assert!(p.apply(response(OWNER, APP, "r1", PORTAL_OK)));
+        assert_eq!(p.active(), vec![app(APP)]);
+        (p, s)
+    }
+
+    #[test]
+    fn only_the_portal_confirms_or_ends_a_share() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        let s = session(APP, "s1");
+        p.apply(start_call(APP, &s, "r1"));
+        // Anyone else "answering" the request is ignored…
+        assert!(!p.apply(response(ROGUE, APP, "r1", PORTAL_OK)));
+        assert!(!p.apply(response(APP, APP, "r1", PORTAL_OK)));
+        assert!(p.active().is_empty());
+        // …and the portal's own answer still finds its request.
+        assert!(p.apply(response(OWNER, APP, "r1", PORTAL_OK)));
+        // A forged Closed doesn't end the share; the portal's does.
+        assert!(!p.apply(PortalEvent::Closed { sender: ROGUE.into(), path: s.clone() }));
+        assert_eq!(p.active(), vec![app(APP)]);
+        assert!(p.apply(PortalEvent::Closed { sender: OWNER.into(), path: s }));
+        assert!(p.active().is_empty());
+    }
+
+    #[test]
+    fn only_a_sessions_creator_closes_it() {
+        let (mut p, s) = sharing();
+        let close = |sender: &str, destination: &str| PortalEvent::Close { sender: sender.into(), destination: destination.into(), path: s.clone() };
+        assert!(!p.apply(close(ROGUE, PORTAL_NAME)));
+        assert!(!p.apply(close(OWNER, PORTAL_NAME)));
+        // The creator's call to somebody else isn't a portal call.
+        assert!(!p.apply(close(APP, ":1.77")));
+        assert_eq!(p.active(), vec![app(APP)]);
+        assert!(p.apply(close(APP, OWNER)));
+        assert!(p.active().is_empty());
+    }
+
+    #[test]
+    fn a_forged_start_neither_shares_nor_hides_a_share() {
+        let (mut p, s) = sharing();
+        // Another app naming the running session (it isn't on its path)…
+        assert!(!p.apply(start_call(ROGUE, &s, "r9")));
+        assert!(!p.apply(response(OWNER, ROGUE, "r9", 2)));
+        assert_eq!(p.active(), vec![app(APP)]);
+        // …a Start sent past the portal, and one without a token, are ignored.
+        let own = session(ROGUE, "s2");
+        let past = PortalEvent::Start { sender: ROGUE.into(), destination: ":1.77".into(), session: own.clone(), token: Some("r2".into()), app: app(ROGUE) };
+        let untokened = PortalEvent::Start { sender: ROGUE.into(), destination: PORTAL_NAME.into(), session: own, token: None, app: app(ROGUE) };
+        assert!(!p.apply(past));
+        assert!(!p.apply(untokened));
+        assert!(!p.apply(response(OWNER, ROGUE, "r2", PORTAL_OK)));
+        assert_eq!(p.active(), vec![app(APP)]);
+        // A refused second Start on a running session leaves it running.
+        p.apply(start_call(APP, &s, "r3"));
+        assert!(!p.apply(response(OWNER, APP, "r3", 1)));
+        assert_eq!(p.active(), vec![app(APP)]);
+    }
+
+    #[test]
+    fn only_the_bus_moves_the_portal_and_a_restart_ends_its_sessions() {
+        let owner_changed = |sender: &str, name: &str, new: &str| PortalEvent::OwnerChanged { sender: sender.into(), name: name.into(), new: new.into() };
+        let (mut p, _) = sharing();
+        // An app can't claim to be the bus, or end another app's share.
+        assert!(!p.apply(owner_changed(ROGUE, PORTAL_NAME, ROGUE)));
+        assert!(!p.apply(owner_changed(ROGUE, APP, "")));
+        assert_eq!(p.owner.as_deref(), Some(OWNER));
+        assert_eq!(p.active(), vec![app(APP)]);
+        // The portal restarting resets every session honestly…
+        assert!(p.apply(owner_changed(BUS_NAME, PORTAL_NAME, ":1.11")));
+        assert!(p.active().is_empty());
+        // …and the old portal's late answers no longer count.
+        let s = session(APP, "s4");
+        p.apply(start_call(APP, &s, "r4"));
+        assert!(!p.apply(response(OWNER, APP, "r4", PORTAL_OK)));
+        assert!(p.apply(response(":1.11", APP, "r4", PORTAL_OK)));
+        // The sharing app leaving ends its share.
+        assert!(p.apply(owner_changed(BUS_NAME, APP, "")));
+        assert!(p.active().is_empty());
+        // Without a portal nothing is answered.
+        p.apply(owner_changed(BUS_NAME, PORTAL_NAME, ""));
+        p.apply(start_call(APP, &s, "r5"));
+        assert!(!p.apply(response(":1.11", APP, "r5", PORTAL_OK)));
     }
 
     #[test]
