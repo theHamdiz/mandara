@@ -55,6 +55,29 @@ impl Privacy {
     fn accept(&mut self, generation: u64, state: PrivacyState) -> Option<PrivacyState> {
         (self.generation == generation).then(|| std::mem::replace(&mut self.state, state))
     }
+
+    /// Shows or hides screen sharing, returning what was shown before and
+    /// after: revealing a share that is already running announces it, so
+    /// its "stopped" notice later has a start.
+    fn show_screen(&mut self, shown: bool) -> (PrivacyState, PrivacyState) {
+        let before = self.shown();
+        self.screen_shown = shown;
+        (before, self.shown())
+    }
+}
+
+/// The notices between two shown states: `(icon, started, apps)` for each
+/// device that started or stopped being used.
+fn notices(before: &PrivacyState, after: &PrivacyState) -> Vec<(&'static str, bool, String)> {
+    let mut out = Vec::new();
+    for (icon, before, after) in [("mic", &before.microphone, &after.microphone), ("camera", &before.camera, &after.camera), ("monitor", &before.screen_share, &after.screen_share)] {
+        match (before.is_empty(), after.is_empty()) {
+            (true, false) => out.push((icon, true, names(after))),
+            (false, true) => out.push((icon, false, names(before))),
+            _ => {}
+        }
+    }
+    out
 }
 
 #[derive(Clone)]
@@ -212,10 +235,14 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
     let watch = crate::plugins::privacy_center::Watch::new(indicators_on, presenting, cfg.notifications.dnd_screen_share, &cfg.privacy);
     let monitor = watch.monitor(&cfg.privacy);
     let want = monitor.is_some();
+    let mut shown = None;
     let start = entity.update(cx, |p, _| {
-        p.screen_shown = watch.screen_shown(&cfg.privacy);
+        let (before, after) = p.show_screen(watch.screen_shown(&cfg.privacy));
         match (&mut p.monitor, monitor) {
             (Some(m), Some(monitor)) => {
+                // Still watching: only the screen can have appeared or
+                // gone (the devices' own changes arrive as states).
+                shown = Some((before, after));
                 m.configure(&monitor);
                 None
             }
@@ -236,6 +263,16 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
             }
         }
     });
+    if let Some((before, after)) = shown
+        && before != after
+    {
+        entity.update(cx, |_, cx| cx.notify());
+        show_notices(&before, &after, cx);
+        hub(cx).update(cx, |hub, cx| {
+            hub.mark_changed(crate::hub::Domains::PRIVACY);
+            cx.notify();
+        });
+    }
     if !want {
         entity.update(cx, |_, cx| cx.notify());
         sync_auto_dnd(cx);
@@ -249,16 +286,19 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
                 }
                 let alive = cx.update(|cx| {
                     let Some(entity) = weak.upgrade() else { return false };
-                    let next = state.clone();
                     // A replaced monitor's receiver stops here.
-                    let Some(prev) = entity.update(cx, |p, cx| {
-                        let prev = p.accept(generation, next)?;
+                    let Some((before, after, screen_moved)) = entity.update(cx, |p, cx| {
+                        let before = p.shown();
+                        let prev = p.accept(generation, std::mem::take(&mut state))?;
                         cx.notify();
-                        Some(prev)
+                        Some((before, p.shown(), prev.screen_share.is_empty() != p.state.screen_share.is_empty()))
                     }) else {
                         return false;
                     };
-                    privacy_changed(&prev, &state, cx);
+                    if screen_moved {
+                        sync_auto_dnd(cx);
+                    }
+                    show_notices(&before, &after, cx);
                     // Plugin views (the bar chip) re-render on hub changes.
                     hub(cx).update(cx, |hub, cx| {
                         hub.mark_changed(crate::hub::Domains::PRIVACY);
@@ -275,30 +315,19 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
     }
 }
 
-/// OSDs for each device that started / stopped being used, and auto-DND.
-/// A screen watched only for do not disturb raises no notices.
-fn privacy_changed(prev: &PrivacyState, next: &PrivacyState, cx: &mut App) {
-    if prev.screen_share.is_empty() != next.screen_share.is_empty() {
-        sync_auto_dnd(cx);
-    }
-    let screen_shown = privacy_entity(cx).is_some_and(|p| p.read(cx).screen_shown);
-    let none = Vec::new();
-    let (screen_before, screen_after) = if screen_shown { (&prev.screen_share, &next.screen_share) } else { (&none, &none) };
-    let pairs = [
-        ("mic", t("Microphone in use").to_string(), t("Microphone released").to_string(), &prev.microphone, &next.microphone),
-        ("camera", t("Camera in use").to_string(), t("Camera released").to_string(), &prev.camera, &next.camera),
-        ("monitor", t("Screen sharing").to_string(), t("Screen sharing stopped").to_string(), screen_before, screen_after),
-    ];
-    for (icon, on_title, off_title, before, after) in pairs {
-        match (before.is_empty(), after.is_empty()) {
-            (true, false) => {
-                osd::show(OsdEvent::privacy(icon, on_title, true, &names(after)), cx);
-            }
-            (false, true) => {
-                osd::show(OsdEvent::privacy(icon, off_title, false, &names(before)), cx);
-            }
-            _ => {}
-        }
+/// OSDs for what started or stopped being shown (a screen watched only
+/// for do not disturb is never shown, so it raises none).
+fn show_notices(before: &PrivacyState, after: &PrivacyState, cx: &mut App) {
+    for (icon, started, apps) in notices(before, after) {
+        let title = match (icon, started) {
+            ("mic", true) => t("Microphone in use"),
+            ("mic", false) => t("Microphone released"),
+            ("camera", true) => t("Camera in use"),
+            ("camera", false) => t("Camera released"),
+            (_, true) => t("Screen sharing"),
+            (_, false) => t("Screen sharing stopped"),
+        };
+        osd::show(OsdEvent::privacy(icon, title.to_string(), started, &apps), cx);
     }
 }
 
@@ -308,10 +337,115 @@ fn sync_auto_dnd(cx: &mut App) {
     let cfg = config(cx).read(cx).get().notifications.clone();
     let sharing = screen_shared(cx) || crate::recorder::is_recording(cx);
     let fullscreen = hub(cx).read(cx).focused.as_ref().is_some_and(|c| c.fullscreen);
-    let current = hub(cx).read(cx).notifications.auto_dnd.clone();
-    for (reason, on) in [(AutoDnd::ScreenShare, cfg.dnd_screen_share && sharing), (AutoDnd::Fullscreen, cfg.dnd_fullscreen && fullscreen)] {
-        if current.contains(&reason) != on {
-            notify_service(NotificationCommand::Auto(reason, on), cx);
+    for (i, on) in [cfg.dnd_screen_share && sharing, cfg.dnd_fullscreen && fullscreen].into_iter().enumerate() {
+        let send = cx.default_global::<AutoDndSync>().0[i].want(on);
+        if let Some(on) = send {
+            send_auto(i, on, cx);
+        }
+    }
+}
+
+/// The automatic do-not-disturb reasons the shell decides (quiet hours are
+/// the service's own), indexing `AutoDndSync`.
+const SHELL_AUTO: [AutoDnd; 2] = [AutoDnd::ScreenShare, AutoDnd::Fullscreen];
+/// Failed sends retried in a row before waiting for the next change.
+const AUTO_RETRIES: u8 = 3;
+const AUTO_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// One automatic do-not-disturb reason, kept where the shell wants it. The
+/// notification service owns the applied state, so the shell sends one
+/// command at a time and learns where it stands from that command's answer
+/// (or, with none out, the service's snapshot); whatever still differs from
+/// the latest wish is sent again. A share that starts and stops before the
+/// first answer can't leave do not disturb stuck either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct AutoReason {
+    want: bool,
+    /// What the service applied, as far as known.
+    applied: Option<bool>,
+    /// The value of the command on its way.
+    sending: Option<bool>,
+    /// Sends that failed in a row.
+    failures: u8,
+}
+
+impl AutoReason {
+    /// The value to send now, if any.
+    fn next(&mut self) -> Option<bool> {
+        if self.sending.is_none() && self.applied != Some(self.want) {
+            self.sending = Some(self.want);
+            return Some(self.want);
+        }
+        None
+    }
+
+    fn want(&mut self, on: bool) -> Option<bool> {
+        self.want = on;
+        self.next()
+    }
+
+    /// The service answered the command on its way (`ok`: it applied it).
+    fn answered(&mut self, ok: bool) -> Option<bool> {
+        let sent = self.sending.take();
+        if ok {
+            self.applied = sent;
+            self.failures = 0;
+        } else {
+            self.applied = None;
+            self.failures = self.failures.saturating_add(1);
+            if self.failures >= AUTO_RETRIES {
+                // Wait for the next wish or snapshot.
+                return None;
+            }
+        }
+        self.next()
+    }
+
+    /// The service's snapshot; ignored while a command is on its way (the
+    /// snapshot may predate it).
+    fn observed(&mut self, applied: bool) -> Option<bool> {
+        if self.sending.is_some() {
+            return None;
+        }
+        self.applied = Some(applied);
+        self.failures = 0;
+        self.next()
+    }
+}
+
+#[derive(Default)]
+struct AutoDndSync([AutoReason; 2]);
+impl Global for AutoDndSync {}
+
+fn send_auto(i: usize, on: bool, cx: &mut App) {
+    let Some(service) = hub(cx).read(cx).notification_service.clone() else {
+        // Sent once the service shows up (its first snapshot).
+        cx.default_global::<AutoDndSync>().0[i].sending = None;
+        return;
+    };
+    let answer = service.request(NotificationCommand::Auto(SHELL_AUTO[i], on));
+    cx.spawn(async move |cx| {
+        let ok = matches!(answer.recv().await, Ok(Ok(_)));
+        if !ok {
+            // A full or closed queue: try again shortly.
+            cx.background_executor().timer(AUTO_RETRY_DELAY).await;
+        }
+        cx.update(|cx| {
+            let next = cx.default_global::<AutoDndSync>().0[i].answered(ok);
+            if let Some(on) = next {
+                send_auto(i, on, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// The service's snapshot changed: reasons it disagrees on are sent again.
+fn observe_auto(applied: &[AutoDnd], cx: &mut App) {
+    for (i, reason) in SHELL_AUTO.iter().enumerate() {
+        let send = cx.default_global::<AutoDndSync>().0[i].observed(applied.contains(reason));
+        if let Some(on) = send {
+            send_auto(i, on, cx);
         }
     }
 }
@@ -353,8 +487,9 @@ pub fn init(cx: &mut App) {
     let mut track: Option<(String, String)> = h.read(cx).media.as_ref().map(|m| (m.title.clone(), m.artist.clone()));
     let mut fullscreen = h.read(cx).focused.as_ref().is_some_and(|c| c.fullscreen);
     let mut recording = crate::recorder::is_recording(cx);
+    let mut auto: Option<Vec<AutoDnd>> = None;
     cx.observe(&h, move |h, cx| {
-        let (chime, now_quiet, now_audio, now_track, playing, now_fullscreen) = {
+        let (chime, now_quiet, now_audio, now_track, playing, now_fullscreen, now_auto) = {
             let s = h.read(cx);
             (
                 s.notifications.chime.clone(),
@@ -363,8 +498,15 @@ pub fn init(cx: &mut App) {
                 s.media.as_ref().map(|m| (m.title.clone(), m.artist.clone())),
                 s.media.as_ref().is_some_and(|m| m.status == PlaybackStatus::Playing),
                 s.focused.as_ref().is_some_and(|c| c.fullscreen),
+                s.notification_service.as_ref().map(|_| s.notifications.auto_dnd.clone()),
             )
         };
+        if now_auto != auto {
+            if let Some(applied) = &now_auto {
+                observe_auto(applied, cx);
+            }
+            auto = now_auto;
+        }
         if let Some(c) = chime
             && seen_chime != Some(c.seq)
         {
@@ -561,7 +703,7 @@ mod tests {
         assert_eq!(p.accept(3, using.clone()), Some(using.clone()));
         // …then the old monitor's receiver delivers its watcher's exit
         // clear: dropped, so the indicator stays and no "Microphone
-        // released" notice can follow (`privacy_changed` needs the
+        // released" notice can follow (`show_notices` needs the
         // previous state `accept` withholds).
         assert_eq!(p.accept(1, PrivacyState::default()), None);
         assert_eq!(p.state, using);
@@ -577,6 +719,78 @@ mod tests {
         assert!(!p.state.screen_share.is_empty());
         p.screen_shown = true;
         assert_eq!(p.shown(), sharing);
+    }
+
+    #[test]
+    fn a_running_share_revealed_or_hidden_gets_its_notice() {
+        let sharing = PrivacyState { screen_share: vec![app("Meet")], ..Default::default() };
+        // Do not disturb alone watches a running share: nothing shows, and
+        // its states raise no notices.
+        let mut p = Privacy { state: PrivacyState::default(), monitor: None, generation: 0, screen_shown: false };
+        let before = p.shown();
+        p.accept(0, sharing.clone());
+        assert!(notices(&before, &p.shown()).is_empty());
+        // Presentation mode starts following the screen: the running share
+        // is announced, though the monitor's state didn't change…
+        let (before, after) = p.show_screen(true);
+        assert_eq!(notices(&before, &after), vec![("monitor", true, "Meet".to_string())]);
+        // …so the "stopped" notice that follows has its start.
+        let before = p.shown();
+        p.accept(0, PrivacyState::default());
+        assert_eq!(notices(&before, &p.shown()), vec![("monitor", false, "Meet".to_string())]);
+        // Hidden again while sharing: the screen leaves the indicators, as a
+        // device switched off does.
+        p.accept(0, sharing);
+        let (before, after) = p.show_screen(false);
+        assert_eq!(notices(&before, &after), vec![("monitor", false, "Meet".to_string())]);
+        // Unchanged, or nothing shared: no notice.
+        let (before, after) = p.show_screen(false);
+        assert!(notices(&before, &after).is_empty());
+        p.accept(0, PrivacyState::default());
+        let (before, after) = p.show_screen(true);
+        assert!(notices(&before, &after).is_empty());
+    }
+
+    #[test]
+    fn a_quick_start_and_stop_never_leaves_do_not_disturb_stuck() {
+        let mut r = AutoReason::default();
+        // Sharing starts: one command goes out…
+        assert_eq!(r.want(true), Some(true));
+        // …and stops before the service answered: nothing more is sent yet,
+        // and a snapshot from before the command doesn't count.
+        assert_eq!(r.want(false), None);
+        assert_eq!(r.observed(false), None);
+        // The answer says "on", which is no longer wanted: "off" follows.
+        assert_eq!(r.answered(true), Some(false));
+        assert_eq!(r.answered(true), None);
+        assert_eq!(r.applied, Some(false));
+        // The reverse: stop, start again before the answer.
+        let mut r = AutoReason { want: true, applied: Some(true), ..Default::default() };
+        assert_eq!(r.want(false), Some(false));
+        assert_eq!(r.want(true), None);
+        assert_eq!(r.answered(true), Some(true));
+        assert_eq!(r.answered(true), None);
+        // A wish already applied sends nothing.
+        assert_eq!(r.want(true), None);
+    }
+
+    #[test]
+    fn the_services_own_state_is_reconciled() {
+        let mut r = AutoReason { want: true, applied: Some(true), ..Default::default() };
+        // The service lost it (restarted, or a snapshot disagrees): sent again.
+        assert_eq!(r.observed(false), Some(true));
+        assert_eq!(r.answered(true), None);
+        assert_eq!(r.observed(true), None);
+        // A failed send is retried a few times, then waits for the next
+        // wish or snapshot.
+        assert_eq!(r.want(false), Some(false));
+        assert_eq!(r.answered(false), Some(false));
+        assert_eq!(r.answered(false), Some(false));
+        assert_eq!(r.answered(false), None);
+        assert_eq!(r.sending, None);
+        assert_eq!(r.observed(true), Some(false));
+        assert_eq!(r.answered(true), None);
+        assert_eq!((r.applied, r.failures), (Some(false), 0));
     }
 
     #[test]
