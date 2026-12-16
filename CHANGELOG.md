@@ -266,6 +266,11 @@ can switch off in Studio → Plugins without losing a setting.
   so going back to one keeps your catalogs, enabled templates and
   approvals. Only templates that can be installed are listed, and
   cancelling an install leaves the previous one in place. (#337)
+- **Tidier, lighter template cards.** Every card in Studio → Templates is
+  now the same height, with long names and app lists ending in an
+  ellipsis, so the rows line up. Only the cards on screen are drawn, so
+  the catalog scrolls smoothly and Studio stays small. Leaving the page,
+  or switching App templates off, lets go of the whole catalog. (#341)
 
 ### Under the hood
 
