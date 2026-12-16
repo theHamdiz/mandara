@@ -7,7 +7,6 @@
 //! `/var/lib/AccountsService/icons/`.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use image::{DynamicImage, ImageFormat, RgbaImage, imageops::FilterType};
@@ -174,13 +173,21 @@ const GRADIENT_STEPS: usize = 256;
 const MONOGRAM_FAMILIES: &[&str] = &["Alexandria", "Inter", "Cairo", "Noto Sans", "Noto Sans Arabic", "Noto Sans CJK SC", "Noto Sans Devanagari", "DejaVu Sans"];
 const MONOGRAM_WEIGHT: u16 = 600;
 
-fn fonts() -> &'static fontdb::Database {
-    static DB: OnceLock<fontdb::Database> = OnceLock::new();
-    DB.get_or_init(|| {
-        let mut db = fontdb::Database::new();
-        crate::system_fonts::load(&mut db);
-        db
-    })
+/// The system font list, while a monogram is being drawn: shared by the
+/// presets drawn together ([`preset_files`]) and dropped after (Studio
+/// keeps running long after its avatar editor closed).
+static FONTS: std::sync::Mutex<std::sync::Weak<fontdb::Database>> = std::sync::Mutex::new(std::sync::Weak::new());
+
+fn fonts() -> std::sync::Arc<fontdb::Database> {
+    let mut held = FONTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(db) = held.upgrade() {
+        return db;
+    }
+    let mut db = fontdb::Database::new();
+    crate::system_fonts::load(&mut db);
+    let db = std::sync::Arc::new(db);
+    *held = std::sync::Arc::downgrade(&db);
+    db
 }
 
 /// The first installed font that has every glyph of `text`.
@@ -337,9 +344,20 @@ fn hex_of(s: &str) -> String {
     s.bytes().map(|b| format!("{b:02x}")).collect()
 }
 
+fn preset_path(index: usize, initials: &str, size: u32) -> PathBuf {
+    cache_dir().join(format!("preset-{}-{}-{size}.png", index % PRESETS.len(), hex_of(initials.trim())))
+}
+
+/// Every preset as a cached PNG (those that render), reading the system
+/// font list once for all of them when any is missing.
+pub fn preset_files(initials: &str, size: u32) -> Vec<PathBuf> {
+    let _fonts = (0..PRESETS.len()).any(|i| !preset_path(i, initials, size).is_file()).then(fonts);
+    (0..PRESETS.len()).filter_map(|i| preset_file(i, initials, size).ok()).collect()
+}
+
 /// The preset as a cached PNG (rendered once per preset + initials).
 pub fn preset_file(index: usize, initials: &str, size: u32) -> Result<PathBuf, String> {
-    let path = cache_dir().join(format!("preset-{}-{}-{size}.png", index % PRESETS.len(), hex_of(initials.trim())));
+    let path = preset_path(index, initials, size);
     if !path.is_file() {
         let tmp = path.with_extension(format!("{}.tmp", stamp()));
         render_preset(index, initials, size).save_with_format(&tmp, ImageFormat::Png).map_err(|e| e.to_string())?;
@@ -351,6 +369,20 @@ pub fn preset_file(index: usize, initials: &str, size: u32) -> Result<PathBuf, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_font_list_is_shared_while_held_and_dropped_after() {
+        let (a, b) = (fonts(), fonts());
+        assert!(std::sync::Arc::ptr_eq(&a, &b), "one list while held");
+        let weak = std::sync::Arc::downgrade(&a);
+        drop((a, b));
+        // Other tests may be drawing a monogram right now: wait for them.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while weak.upgrade().is_some() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(weak.upgrade().is_none(), "nothing keeps the font list once drawn");
+    }
 
     #[test]
     fn crop_rect_stays_inside() {

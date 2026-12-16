@@ -589,7 +589,7 @@ impl UsersPage {
         cx.spawn(async move |this, cx| {
             let files = cx
                 .background_executor()
-                .spawn(async move { (0..PRESETS.len()).filter_map(|i| avatar::preset_file(i, &initials, avatar::AVATAR_SIZE).ok()).collect::<Vec<_>>() })
+                .spawn(async move { avatar::preset_files(&initials, avatar::AVATAR_SIZE) })
                 .await;
             let _ = this.update(cx, |page, cx| {
                 if let Some(ed) = page.avatar.as_mut().filter(|e| e.uid == uid) {
