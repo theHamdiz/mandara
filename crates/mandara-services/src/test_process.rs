@@ -35,6 +35,8 @@ pub(crate) mod fixture {
     const PREFIX: &str = "mandara-test-fixture-";
     /// How long a fixture that "hangs" waits: far past every deadline tested.
     const HANG: Duration = Duration::from_secs(30);
+    /// The longest handshake the shell reads.
+    pub(crate) const INFO_BYTES: usize = 4096;
 
     /// What a fixture does.
     #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -51,6 +53,11 @@ pub(crate) mod fixture {
         Failing,
         /// Prints `hello`.
         Garbage,
+        /// Answers the agent's handshake padded with spaces to exactly
+        /// [`INFO_BYTES`].
+        Filled,
+        /// … then one more (non-space) byte.
+        Overfilled,
         /// Never answers and never exits.
         Silent,
         /// Starts a [`Mode::Sleeper`] that keeps its output open (its pid in
@@ -85,6 +92,8 @@ pub(crate) mod fixture {
         ("stranger", Mode::Stranger),
         ("failing", Mode::Failing),
         ("garbage", Mode::Garbage),
+        ("filled", Mode::Filled),
+        ("overfilled", Mode::Overfilled),
         ("silent", Mode::Silent),
         ("lingering", Mode::Lingering),
         ("sleeper", Mode::Sleeper),
@@ -155,6 +164,14 @@ pub(crate) mod fixture {
             Mode::Stranger => say(&Companion { id: "other", ..AGENT }.info_json(version)),
             Mode::Failing => return 3,
             Mode::Garbage => say("hello"),
+            Mode::Filled | Mode::Overfilled => {
+                let mut answer = AGENT.info_json(version).into_bytes();
+                answer.resize(INFO_BYTES, b' ');
+                if mode == Mode::Overfilled {
+                    answer.push(b'x');
+                }
+                let _ = std::io::stdout().write_all(&answer);
+            }
             Mode::Silent | Mode::Sleeper | Mode::Deaf => std::thread::sleep(HANG),
             Mode::Lingering => {
                 let Ok(child) = std::process::Command::new(link(dir, Mode::Sleeper)).spawn() else { return 4 };

@@ -301,9 +301,10 @@ pub fn main(args: UpdateArgs) -> Result<()> {
                 // Companions beside the shell follow it to the same version;
                 // one that couldn't keeps its previous copy.
                 for c in &report.companions {
+                    let title = mandara_i18n::tr(c.title);
                     match &c.error {
-                        None => println!("updated the {} companion to {}", c.id, report.version),
-                        Some(e) => eprintln!("warning: the {} companion wasn't updated ({e}); run `mandara companion install {}`", c.id, c.id),
+                        None => println!("{}", mandara_i18n::tf("Updated the {title} to {version}", &[("title", &title), ("version", &report.version)])),
+                        Some(e) => eprintln!("{}", mandara_i18n::tf("Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`", &[("title", &title), ("error", e), ("id", &c.id)])),
                     }
                 }
                 // The new version's language packs, so it starts translated
@@ -333,7 +334,7 @@ pub fn main(args: UpdateArgs) -> Result<()> {
             let notes = install::rollback(&exe).map_err(anyhow::Error::msg)?;
             println!("restored the previous version of {}", exe.display());
             for note in notes {
-                eprintln!("warning: {note}");
+                eprintln!("{}", mandara_i18n::tf("Warning: {note}", &[("note", &note)]));
             }
             if !no_restart {
                 restart_shell(&exe);

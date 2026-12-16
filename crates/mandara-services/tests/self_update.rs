@@ -154,6 +154,9 @@ fn self_update_and_plugin_updates_end_to_end() {
         std::env::set_var("LC_ALL", "C");
         std::env::set_var(su::API_ENV, &base);
         std::env::set_var(mandara_services::marketplace::API_ENV, &base);
+        // Companions go beside the test's shell, whatever the developer's
+        // environment says.
+        std::env::remove_var(companions::DIR_ENV);
     }
     mandara_services::offline::set(false);
     assert_eq!(su::api_base(), base);
@@ -504,6 +507,28 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert_eq!(std::fs::read(&exe).unwrap(), old_bin);
     assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
     swap(&format!("/download/{agent_tarball_name}"), genuine_agent);
+    // A companion removed while its download runs (`mandara companion
+    // remove`) stays removed, and isn't listed.
+    let report = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
+        if matches!(&p, su::Progress::Step(s) if s.contains(agent.title)) {
+            let _ = std::fs::remove_file(&agent_path);
+        }
+    })
+    .unwrap();
+    assert!(report.companions.is_empty() && !agent_path.exists(), "{:?}", report.companions);
+    install::rollback(&exe).unwrap();
+    std::fs::write(&agent_path, &old_agent).unwrap();
+    // A rollback while it downloads puts the shell it was for away: it is
+    // never written beside the shell restored.
+    let report = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
+        if matches!(&p, su::Progress::Step(s) if s.starts_with("Installing ") && s.contains(agent.title)) {
+            install::rollback(&exe).unwrap();
+        }
+    })
+    .unwrap();
+    assert!(matches!(report.companions.as_slice(), [c] if c.id == agent.id && c.error.is_some()), "{:?}", report.companions);
+    assert_eq!(std::fs::read(&exe).unwrap(), old_bin);
+    assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
     // A shell with no companion beside it updates as before.
     std::fs::remove_file(&agent_path).unwrap();
     let report = su::apply(&info, &exe, ApplyOptions::default(), &|_| {}).unwrap();

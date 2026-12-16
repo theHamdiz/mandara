@@ -42,6 +42,10 @@ struct FakeHost {
     tty: bool,
     /// Commands (argv joined by spaces) whose captured stdout is this.
     stdout: HashMap<String, String>,
+    /// Commands whose captured stdout was longer than their bound.
+    truncated: HashSet<String>,
+    /// Commands that can't be run (or time out): this error.
+    run_errors: HashMap<String, std::io::ErrorKind>,
     /// What `select` returns, in order (the default once empty).
     menus: Vec<usize>,
     /// `select` is cancelled instead.
@@ -71,10 +75,13 @@ impl FakeHost {
 impl Host for FakeHost {
     fn run(&mut self, cmd: &Cmd) -> std::io::Result<Output> {
         self.ran.push(cmd.clone());
+        if let Some(kind) = self.run_errors.get(&cmd.display()) {
+            return Err((*kind).into());
+        }
         let code = self.codes.get(&cmd.display()).copied();
         let stdout = if cmd.io == crate::host::Io::Capture { self.stdout.get(&cmd.display()).cloned().unwrap_or_default() } else { String::new() };
         let failed_once = self.failing_once.remove(&cmd.display());
-        Ok(Output { success: !failed_once && !self.failing.contains(&cmd.display()) && code.is_none(), code, stdout, ..Default::default() })
+        Ok(Output { success: !failed_once && !self.failing.contains(&cmd.display()) && code.is_none(), code, stdout, truncated: self.truncated.contains(&cmd.display()), ..Default::default() })
     }
 
     fn has_program(&self, name: &str) -> bool {
@@ -953,18 +960,44 @@ fn companions_come_from_the_same_release_checked_and_beside_the_shell() {
     assert!(host.text().contains(&format!("{} (companion: AI Shell Agent)", agent.display())), "{}", host.text());
     let other = Companion { id: "other", ..registry::AGENT };
     let newer = Companion { protocol: registry::AGENT.protocol + 1, ..registry::AGENT };
-    for (answer, why) in [
-        (String::new(), "gave no valid --companion-info answer"),
-        ("hello".to_string(), "gave no valid --companion-info answer"),
-        (other.info_json("9.9.9"), "is the other companion"),
-        (registry::AGENT.info_json("9.9.8"), "is version 9.9.8, not 9.9.9"),
-        (newer.info_json("9.9.9"), "which this Mandara doesn't speak"),
+    /// How the fake companion answers.
+    #[derive(Debug)]
+    enum Reply {
+        Says(String),
+        /// Says this, but printed more than the bound.
+        Overlong(String),
+        Fails(std::io::ErrorKind),
+        Exits(i32),
+    }
+    for (reply, why) in [
+        (Reply::Says(String::new()), "its answer isn't JSON"),
+        (Reply::Says("hello".to_string()), "its answer isn't JSON"),
+        (Reply::Says("{}".to_string()), "its answer has no id, version and protocol: {}"),
+        (Reply::Says(other.info_json("9.9.9")), "is the other companion"),
+        (Reply::Says(registry::AGENT.info_json("9.9.8")), "is version 9.9.8, not 9.9.9"),
+        (Reply::Says(newer.info_json("9.9.9")), "which this Mandara doesn't speak"),
+        // A valid reply that went on past the bound isn't taken for one.
+        (Reply::Overlong(registry::AGENT.info_json("9.9.9")), "its answer is too long"),
+        // Start errors and timeouts are told apart.
+        (Reply::Fails(std::io::ErrorKind::TimedOut), "it didn't answer --companion-info within 5 s"),
+        (Reply::Fails(std::io::ErrorKind::PermissionDenied), "it couldn't be started ("),
+        (Reply::Exits(3), "--companion-info failed with exit status 3"),
     ] {
         let g = Fixture::new();
         let mut host = FakeHost::with(&["pacman", "sudo"]);
         fake_release_with_agent(&mut host, "9.9.9", b"\x7fELF agent 9.9.9");
         let agent = g.home().join(".local/bin/mandara-agent");
-        host.stdout.insert(format!("{} --companion-info", agent.display()), answer.clone());
+        let info = format!("{} --companion-info", agent.display());
+        match &reply {
+            Reply::Says(answer) => drop(host.stdout.insert(info, answer.clone())),
+            Reply::Overlong(answer) => {
+                host.stdout.insert(info.clone(), answer.clone());
+                host.truncated.insert(info);
+            }
+            Reply::Fails(kind) => drop(host.run_errors.insert(info, *kind)),
+            Reply::Exits(code) => drop(host.codes.insert(info, *code)),
+        }
+        let answer = &reply;
         run(&mut host, &FakeProbe::default(), Facts { x86_64_v3: true, ..g.facts(Family::Arch) }, args.clone()).unwrap();
         let warned = host.out.iter().any(|(level, line)| *level == Level::Warn && line.contains(why) && line.contains("mandara companion install agent"));
         assert!(warned, "{answer:?}: {}", host.text());
@@ -1029,6 +1062,60 @@ fn companions_follow_the_companion_folder_override() {
     let mut host = FakeHost::default();
     Installer::new(&mut host, &FakeProbe::default(), facts, InstallArgs::default()).uninstall().unwrap();
     assert!(!agent.exists());
+}
+
+/// The shell and its companions are switched together: a companion that
+/// can't be written leaves the installed shell as it was, and no staging
+/// or kept file behind.
+#[test]
+fn a_companion_that_cant_be_written_leaves_the_shell_as_it_was() {
+    let f = Fixture::new();
+    let elsewhere = f.dir.path().join("companions");
+    // The agent's place is taken by a folder.
+    std::fs::create_dir_all(elsewhere.join("mandara-agent")).unwrap();
+    std::fs::write(elsewhere.join("mandara-agent/keep"), b"").unwrap();
+    let bin = f.home().join(".local/bin/mandara");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"\x7fELF installed").unwrap();
+    std::fs::write(f.exe().with_file_name("mandara-agent"), b"\x7fELF agent new").unwrap();
+    let facts = Facts { companion_dir: Some(elsewhere.clone()), ..f.facts(Family::Arch) };
+    let args = InstallArgs { companion: vec!["agent".into()], yes: true, no_deps: true, no_greeter: true, ..Default::default() };
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    let err = run(&mut host, &FakeProbe::default(), facts, args).unwrap_err();
+    assert!(err.contains("mandara-agent"), "{err}");
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF installed", "the shell was put back");
+    let left: Vec<_> = std::fs::read_dir(bin.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, ["mandara"], "no staging or kept file is left");
+    assert!(!host.ran().iter().any(|c| c.contains("--companion-info")), "nothing installed is asked anything");
+}
+
+/// `mandara uninstall` takes the writers' locks before removing anything,
+/// so it waits for an update or install of the same shell to finish; a dry
+/// run takes none.
+#[test]
+fn uninstall_waits_for_the_writers_lock() {
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"\x7fELF installed").unwrap();
+    let held = registry::lock_shell(&bin, None, registry::LOCK_TIMEOUT).unwrap();
+    let mut host = FakeHost::default();
+    Installer::new(&mut host, &FakeProbe::default(), f.facts(Family::Arch), dry(InstallArgs::default())).uninstall().unwrap();
+    assert!(bin.exists());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let mut host = FakeHost::default();
+            Installer::new(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs::default()).uninstall().unwrap();
+            tx.send(std::time::Instant::now()).unwrap();
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(bin.exists(), "nothing is removed while another party writes");
+        let released = std::time::Instant::now();
+        drop(held);
+        assert!(rx.recv().unwrap() >= released);
+    });
+    assert!(!bin.exists());
 }
 
 #[test]

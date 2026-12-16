@@ -70,7 +70,8 @@ impl Cmd {
     }
 
     /// Runs it for at most `timeout`, keeping at most `max_output` bytes of
-    /// each captured stream, with no input (stdin closed): a program that
+    /// each captured stream ([`Output::truncated`] says when it printed
+    /// more), with no input (stdin closed): a program that
     /// never exits, or leaves a process holding its output open, is killed
     /// and reaped at the deadline and the run fails with
     /// [`std::io::ErrorKind::TimedOut`]. For programs that answer a question
@@ -127,6 +128,9 @@ pub struct Output {
     /// Captured output ([`Io::Capture`] only).
     pub stdout: String,
     pub stderr: String,
+    /// A [`Cmd::bounded`] stream printed more than was kept: what was kept
+    /// is only the start of it.
+    pub truncated: bool,
 }
 
 /// A download that produced no body.
@@ -246,8 +250,13 @@ fn run_bounded(mut c: Command, cmd: &Cmd, timeout: Duration, limit: usize) -> st
     // Killed and reaped on every path (a no-op once it exited).
     let _ = child.kill();
     let _ = child.wait();
-    let (status, stdout, stderr) = result?;
-    Ok(Output { success: status.success(), code: status.code(), stdout: String::from_utf8_lossy(&stdout).into_owned(), stderr: String::from_utf8_lossy(&stderr).into_owned() })
+    let (status, mut stdout, mut stderr) = result?;
+    // One byte past the limit was read to tell a reply that fills it from
+    // a longer one; it isn't kept.
+    let truncated = stdout.len() > limit || stderr.len() > limit;
+    stdout.truncate(limit);
+    stderr.truncate(limit);
+    Ok(Output { success: status.success(), code: status.code(), stdout: String::from_utf8_lossy(&stdout).into_owned(), stderr: String::from_utf8_lossy(&stderr).into_owned(), truncated })
 }
 
 fn bounded_wait(child: &mut std::process::Child, timeout: Duration, limit: usize) -> std::io::Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
@@ -281,14 +290,15 @@ fn non_blocking(fd: RawFd) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Reads what the non-blocking `pipe` holds into `out`, up to `limit`
-/// bytes; past the limit (or at its end) the pipe is closed, which a
-/// program still writing sees as a broken pipe.
+/// Reads what the non-blocking `pipe` holds into `out`, up to one byte
+/// past `limit` (so a stream that fills the limit exactly and a longer one
+/// are told apart); past the limit (or at its end) the pipe is closed,
+/// which a program still writing sees as a broken pipe.
 fn drain(pipe: &mut Option<impl std::io::Read>, out: &mut Vec<u8>, limit: usize) -> std::io::Result<()> {
     let Some(p) = pipe else { return Ok(()) };
     let mut buf = [0; BOUNDED_CHUNK];
     loop {
-        let room = limit.saturating_sub(out.len()).min(buf.len());
+        let room = (limit + 1).saturating_sub(out.len()).min(buf.len());
         if room == 0 {
             *pipe = None;
             return Ok(());
@@ -346,7 +356,7 @@ impl Host for SystemHost {
             Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => return Err(e),
             _ => {}
         }
-        Ok(Output { success: out.status.success(), code: out.status.code(), stdout: String::from_utf8_lossy(&out.stdout).into_owned(), stderr: String::from_utf8_lossy(&out.stderr).into_owned() })
+        Ok(Output { success: out.status.success(), code: out.status.code(), stdout: String::from_utf8_lossy(&out.stdout).into_owned(), stderr: String::from_utf8_lossy(&out.stderr).into_owned(), truncated: false })
     }
 
     fn has_program(&self, name: &str) -> bool {
@@ -834,6 +844,13 @@ mod tests {
     fn bounded_child() {
         match std::env::var(CHILD_ENV).as_deref() {
             Ok("hang") => std::thread::sleep(Duration::from_secs(30)),
+            // On stderr, which libtest leaves alone, so the count is exact.
+            Ok("exact") => {
+                let _ = std::io::stderr().write_all(&[b'x'; 4096]);
+            }
+            Ok("one-more") => {
+                let _ = std::io::stderr().write_all(&[b'x'; 4097]);
+            }
             Ok("flood") => {
                 let line = "x".repeat(1023);
                 for _ in 0..1024 {
@@ -867,6 +884,12 @@ mod tests {
         // It prints far more than is kept.
         let out = host.run(&child("flood", &pid_file).io(Io::Capture).bounded(Duration::from_secs(20), 4096)).unwrap();
         assert!(out.stdout.len() <= 4096 && out.stderr.len() <= 4096, "{} {}", out.stdout.len(), out.stderr.len());
+        assert!(out.truncated);
+        // A reply that fills the limit exactly is whole; one byte more isn't.
+        let out = host.run(&child("exact", &pid_file).io(Io::Capture).bounded(Duration::from_secs(20), 4096)).unwrap();
+        assert!(out.success && out.stderr.len() == 4096 && !out.truncated, "{} {}", out.stderr.len(), out.truncated);
+        let out = host.run(&child("one-more", &pid_file).io(Io::Capture).bounded(Duration::from_secs(20), 4096)).unwrap();
+        assert!(out.success && out.stderr.len() == 4096 && out.truncated, "{} {}", out.stderr.len(), out.truncated);
         // It answers and exits while a process it started keeps its output.
         let started = Instant::now();
         let out = host.run(&child("linger", &pid_file).io(Io::Capture).bounded(Duration::from_secs(20), 4096));

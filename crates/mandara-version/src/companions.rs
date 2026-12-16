@@ -108,9 +108,19 @@ pub enum Handshake {
     Incompatible { version: String, protocol: u32 },
     /// Another companion (`id`) answered.
     Foreign { id: String },
-    /// Not a handshake at all: why (not one JSON object with a string `id`
-    /// and `version` and a numeric `protocol`).
-    Invalid(String),
+    /// Not a handshake at all: why.
+    Invalid(Malformed),
+}
+
+/// Why an answer isn't a handshake. Readers word it in the user's language
+/// (this crate has no catalog: the catalog crate depends on it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Malformed {
+    /// Not one JSON value; the parser's (technical) reason.
+    NotJson(String),
+    /// JSON, but not one object with a string `id` and `version` and a
+    /// numeric `protocol`; what it was, shortened.
+    Fields(String),
 }
 
 /// Reads `answer` (what `companion` printed for [`INFO_FLAG`]) for the
@@ -118,7 +128,7 @@ pub enum Handshake {
 pub fn handshake(companion: &Companion, answer: &[u8], shell_version: &str) -> Handshake {
     let value: serde_json::Value = match serde_json::from_slice(answer.trim_ascii()) {
         Ok(value) => value,
-        Err(e) => return Handshake::Invalid(e.to_string()),
+        Err(e) => return Handshake::Invalid(Malformed::NotJson(e.to_string())),
     };
     let field = |name: &str| value.get(name);
     let (Some(id), Some(version), Some(protocol)) = (
@@ -126,7 +136,7 @@ pub fn handshake(companion: &Companion, answer: &[u8], shell_version: &str) -> H
         field("version").and_then(serde_json::Value::as_str),
         field("protocol").and_then(serde_json::Value::as_u64).and_then(|p| u32::try_from(p).ok()),
     ) else {
-        return Handshake::Invalid(format!("expected {{\"id\",\"version\",\"protocol\"}}, got {}", truncated(&value.to_string())));
+        return Handshake::Invalid(Malformed::Fields(truncated(&value.to_string())));
     };
     if id != companion.id {
         return Handshake::Foreign { id: id.to_string() };
@@ -152,30 +162,86 @@ fn truncated(s: &str) -> String {
 pub const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 const LOCK_POLL: Duration = Duration::from_millis(50);
 
-/// An exclusive advisory lock on a companion folder, held while a party
-/// replaces the shell or a companion in it (the updater, a companion
-/// install or removal, a rollback, the installer), so a slower party can't
-/// write an older release over what a faster one just installed. Released
-/// when dropped.
+/// An exclusive advisory lock on one folder. Released when dropped.
 #[derive(Debug)]
 pub struct FolderLock {
     _dir: std::fs::File,
 }
 
+/// Why a folder couldn't be locked. Readers word it in the user's language
+/// (see [`Malformed`]).
+#[derive(Debug)]
+pub enum LockError {
+    /// Another party held it for the whole timeout.
+    Busy(PathBuf),
+    /// It couldn't be opened or locked.
+    Failed(PathBuf, std::io::Error),
+}
+
+impl LockError {
+    /// The folder concerned.
+    pub fn dir(&self) -> &Path {
+        match self {
+            LockError::Busy(dir) | LockError::Failed(dir, _) => dir,
+        }
+    }
+}
+
 /// Locks `dir` (`flock` on the folder itself, so no lock file is left
 /// behind), waiting at most `timeout` for whoever holds it. Never nest two
 /// locks on one folder in one process: they would wait for each other.
-pub fn lock_folder(dir: &Path, timeout: Duration) -> std::io::Result<FolderLock> {
-    let file = std::fs::File::open(dir)?;
+pub fn lock_folder(dir: &Path, timeout: Duration) -> Result<FolderLock, LockError> {
+    let file = std::fs::File::open(dir).map_err(|e| LockError::Failed(dir.to_path_buf(), e))?;
     let start = Instant::now();
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(FolderLock { _dir: file }),
             Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < timeout => std::thread::sleep(LOCK_POLL),
-            Err(std::fs::TryLockError::WouldBlock) => return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("{} is busy: another Mandara update or install is running", dir.display()))),
-            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+            Err(std::fs::TryLockError::WouldBlock) => return Err(LockError::Busy(dir.to_path_buf())),
+            Err(std::fs::TryLockError::Error(e)) => return Err(LockError::Failed(dir.to_path_buf(), e)),
         }
     }
+}
+
+/// The locks held while a shell or one of its companions is replaced (by
+/// the updater, a companion install or removal, a rollback, the installer
+/// or `mandara uninstall`), so a slower party can't write an older release
+/// over what a faster one just installed. Released when dropped.
+#[derive(Debug)]
+pub struct ShellLock {
+    _held: Vec<FolderLock>,
+}
+
+/// Locks the shell at `shell_exe` and its companion folder `companions`
+/// ([`dir_with`]):
+///
+/// - the shell's own folder, always: one lock per shell that every party
+///   takes, whether or not a companion folder exists yet, so a party that
+///   finds no override folder and one that has just created it still take
+///   turns;
+/// - the companion folder too when it is another, existing folder, so
+///   shells sharing it take turns on its companions.
+///
+/// Both are taken in one order for every party (by device and inode), so
+/// two parties never wait for each other. Create the companion folder
+/// first when it will be written.
+pub fn lock_shell(shell_exe: &Path, companions: Option<&Path>, timeout: Duration) -> Result<ShellLock, LockError> {
+    use std::os::unix::fs::MetadataExt as _;
+    let shell_dir = shell_exe.parent().filter(|p| p.is_absolute()).ok_or_else(|| LockError::Failed(shell_exe.to_path_buf(), std::io::ErrorKind::InvalidInput.into()))?;
+    let key = |dir: &Path| std::fs::metadata(dir).map(|m| (m.dev(), m.ino())).map_err(|e| LockError::Failed(dir.to_path_buf(), e));
+    let mut dirs = vec![(key(shell_dir)?, shell_dir)];
+    if let Some(dir) = companions.filter(|d| d.is_dir()) {
+        let id = key(dir)?;
+        if id != dirs[0].0 {
+            dirs.push((id, dir));
+        }
+    }
+    dirs.sort_by_key(|(id, _)| *id);
+    let mut held = Vec::with_capacity(dirs.len());
+    for (_, dir) in dirs {
+        held.push(lock_folder(dir, timeout)?);
+    }
+    Ok(ShellLock { _held: held })
 }
 
 /// A JSON string literal (the info line carries only ids and versions, but
@@ -249,10 +315,12 @@ mod tests {
         assert_eq!(handshake(&AGENT, newer.info_json("9.9.9").as_bytes(), "0.54.0"), Handshake::Incompatible { version: "9.9.9".into(), protocol: AGENT.protocol + 1 });
         let other = Companion { id: "other", ..AGENT };
         assert_eq!(handshake(&AGENT, other.info_json("0.54.0").as_bytes(), "0.54.0"), Handshake::Foreign { id: "other".into() });
+        assert!(matches!(handshake(&AGENT, b"hello", "1"), Handshake::Invalid(Malformed::NotJson(_))));
+        assert_eq!(handshake(&AGENT, b"{}", "1"), Handshake::Invalid(Malformed::Fields("{}".into())));
         for bad in ["", "hello", "[]", r#"{"id":"agent","version":"1"}"#, r#"{"id":"agent","version":1,"protocol":1}"#, r#"{"id":"agent","version":"1","protocol":-1}"#, r#"{"id":"agent","version":"1","protocol":4294967296}"#] {
             assert!(matches!(handshake(&AGENT, bad.as_bytes(), "1"), Handshake::Invalid(_)), "{bad:?}");
         }
-        let Handshake::Invalid(why) = handshake(&AGENT, format!("{{\"x\":\"{}\"}}", "y".repeat(500)).as_bytes(), "1") else { panic!() };
+        let Handshake::Invalid(Malformed::Fields(why)) = handshake(&AGENT, format!("{{\"x\":\"{}\"}}", "y".repeat(500)).as_bytes(), "1") else { panic!() };
         assert!(why.chars().count() < 200, "{why}");
     }
 
@@ -263,12 +331,51 @@ mod tests {
         let held = lock_folder(&dir, LOCK_TIMEOUT).unwrap();
         let started = Instant::now();
         let busy = lock_folder(&dir, Duration::from_millis(150)).unwrap_err();
-        assert_eq!(busy.kind(), std::io::ErrorKind::TimedOut);
+        assert!(matches!(&busy, LockError::Busy(d) if d == &dir), "{busy:?}");
         assert!(started.elapsed() >= Duration::from_millis(150));
         drop(held);
         drop(lock_folder(&dir, Duration::ZERO).unwrap());
         assert!(std::fs::read_dir(&dir).unwrap().next().is_none(), "no lock file is left behind");
         std::fs::remove_dir(&dir).unwrap();
-        assert!(lock_folder(&dir, Duration::ZERO).is_err(), "a missing folder can't be locked");
+        assert!(matches!(lock_folder(&dir, Duration::ZERO), Err(LockError::Failed(..))), "a missing folder can't be locked");
+    }
+
+    /// Every party locks the shell's own folder, so one that found no
+    /// companion folder and one that has just created it still exclude
+    /// each other; a companion folder shared by two shells is locked too.
+    #[test]
+    fn shell_locks_are_stable_and_cover_a_shared_companion_folder() {
+        let root = std::env::temp_dir().join(format!("mandara-version-shell-lock-{}", std::process::id()));
+        let (a, b, shared) = (root.join("a"), root.join("b"), root.join("shared"));
+        for d in [&a, &b] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let (shell_a, shell_b) = (a.join("mandara"), b.join("mandara"));
+        let busy = |exe: &Path, dir: Option<&Path>| matches!(lock_shell(exe, dir, Duration::from_millis(60)), Err(LockError::Busy(_)));
+        // The override folder doesn't exist yet: only the shell's folder is held …
+        let early = lock_shell(&shell_a, Some(&shared), LOCK_TIMEOUT).unwrap();
+        std::fs::create_dir(&shared).unwrap();
+        // … and still excludes a party that finds the folder created.
+        assert!(busy(&shell_a, Some(&shared)));
+        assert!(busy(&shell_a, None));
+        assert!(!busy(&shell_b, Some(&shared)), "another shell's companion folder was free");
+        drop(early);
+        // Both folders held: the other shell sharing the companion folder waits.
+        let both = lock_shell(&shell_a, Some(&shared), LOCK_TIMEOUT).unwrap();
+        assert!(busy(&shell_b, Some(&shared)));
+        assert!(!busy(&shell_b, None));
+        drop(both);
+        // The companion folder is the shell's own (by another name): one lock, not two.
+        let same = lock_shell(&shell_a, Some(&a.join(".")), Duration::ZERO).unwrap();
+        drop(same);
+        // Crossed overrides take their locks in one order, so they never deadlock.
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| drop(lock_shell(&shell_a, Some(&b), LOCK_TIMEOUT).unwrap()));
+                s.spawn(|| drop(lock_shell(&shell_b, Some(&a), LOCK_TIMEOUT).unwrap()));
+            }
+        });
+        assert!(matches!(lock_shell(Path::new("mandara"), None, Duration::ZERO), Err(LockError::Failed(..))), "a shell whose folder is unknown");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

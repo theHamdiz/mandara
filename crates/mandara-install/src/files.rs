@@ -82,24 +82,111 @@ pub fn desktop_entry(template: &str, binary: &Path) -> String {
     out
 }
 
-/// Copies `src` to `dst` atomically (`.mandara.new` next to it, then a
-/// rename), so a running shell keeps its old executable. Nothing happens
-/// when both are the same file.
+/// Copies `src` to `dst` atomically (a staging file of its own next to it,
+/// then a rename: [`install_binaries`]), so a running shell keeps its old
+/// executable. Nothing happens when both are the same file.
 /// The new binary takes effect on the shell's next start. Installation preserves
 /// compositor startup entries and existing display settings. A running supervisor
 /// relaunches the executable path it started with; its child uses the new binary
 /// only when installation replaces that same path.
 pub fn install_binary(src: &Path, dst: &Path) -> std::io::Result<()> {
+    install_binaries(&[(src, dst)]).map_err(|(_, e)| e)
+}
+
+/// Puts several executables in place together, each `(src, dst)`: all or
+/// none.
+///
+/// 1. Each is copied beside its destination under a staging name of its
+///    own (synced, executable). A copy or permission error removes every
+///    staged copy and changes nothing.
+/// 2. Each is renamed into place, the file it replaces kept (a hard link,
+///    or a copy, under a name of its own) until every rename succeeded.
+///    An error puts every replaced file back (and removes one that wasn't
+///    there before).
+///
+/// Installing a file over itself is a no-op. On error, the destination
+/// concerned is returned with the error.
+pub fn install_binaries(pairs: &[(&Path, &Path)]) -> Result<(), (PathBuf, std::io::Error)> {
     use std::os::unix::fs::PermissionsExt as _;
-    if same_file(src, dst) {
-        return Ok(());
+    // 1. Staged beside each destination: dropped (removed) on any error.
+    let mut staged = Vec::with_capacity(pairs.len());
+    for &(src, dst) in pairs {
+        if same_file(src, dst) {
+            continue;
+        }
+        let at = |e: std::io::Error| (dst.to_path_buf(), e);
+        let mut tmp = tempfile::Builder::new().prefix(&hidden_prefix(dst)).suffix(STAGED_SUFFIX).tempfile_in(parent(dst)).map_err(at)?;
+        std::io::copy(&mut std::fs::File::open(src).map_err(at)?, tmp.as_file_mut()).map_err(at)?;
+        tmp.as_file().set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE)).map_err(at)?;
+        tmp.as_file().sync_all().map_err(at)?;
+        staged.push((tmp.into_temp_path(), dst));
     }
-    let tmp = dst.with_file_name(format!(".{}.new", dst.file_name().unwrap_or_default().to_string_lossy()));
-    std::fs::copy(src, &tmp)?;
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
-    std::fs::rename(&tmp, dst).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    // 2. Switched in order; what each replaced is kept until all are.
+    let mut switched: Vec<(&Path, Option<tempfile::TempPath>)> = Vec::with_capacity(staged.len());
+    for (tmp, dst) in staged.drain(..) {
+        let kept = match dst.symlink_metadata() {
+            Ok(_) => keep(dst).map(Some),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        };
+        let result = kept.and_then(|kept| tmp.persist(dst).map(|()| kept).map_err(std::io::Error::from));
+        match result {
+            Ok(kept) => switched.push((dst, kept)),
+            Err(e) => {
+                // Put back what was replaced, newest first.
+                for (dst, kept) in switched.into_iter().rev() {
+                    let _ = match kept {
+                        Some(kept) => kept.persist(dst).map_err(std::io::Error::from),
+                        None => std::fs::remove_file(dst),
+                    };
+                }
+                return Err((dst.to_path_buf(), e));
+            }
+        }
+    }
+    for dir in pairs.iter().map(|(_, dst)| parent(dst)) {
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    // The replaced files are dropped (removed) here.
+    Ok(())
+}
+
+/// Suffix of a file being staged next to its final name.
+const STAGED_SUFFIX: &str = ".new";
+/// Suffix of a replaced file kept until an install completes.
+const KEPT_SUFFIX: &str = ".replaced";
+
+fn parent(path: &Path) -> &Path {
+    path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
+/// `.<name>.`: staging and kept files are hidden and named after their file.
+fn hidden_prefix(path: &Path) -> String {
+    format!(".{}.", path.file_name().unwrap_or_default().to_string_lossy())
+}
+
+/// `file` kept under a name of its own beside it (a hard link, or a copy
+/// where links aren't possible), removed when dropped unless it is put back.
+fn keep(file: &Path) -> std::io::Result<tempfile::TempPath> {
+    let kept = tempfile::Builder::new().prefix(&hidden_prefix(file)).suffix(KEPT_SUFFIX).make_in(parent(file), |path| match std::fs::hard_link(file, path) {
+        // Taken: another name is tried.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) => {
+            let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+            let copied = (|| {
+                std::io::copy(&mut std::fs::File::open(file)?, &mut out)?;
+                out.set_permissions(std::fs::metadata(file)?.permissions())
+            })();
+            if copied.is_err() {
+                let _ = std::fs::remove_file(path);
+            }
+            copied
+        }
+        Ok(()) => Ok(()),
+    })?;
+    Ok(kept.into_temp_path())
 }
 
 /// Whether two paths are the same file.
@@ -201,10 +288,57 @@ mod tests {
         install_binary(&src, &dst).unwrap();
         assert_eq!(std::fs::read(&dst).unwrap(), b"new");
         assert_eq!(std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777, 0o755);
-        assert!(!dir.path().join(".mandara.new").exists());
+        assert_eq!(names(dir.path()), ["mandara", "src"], "no staging or kept file is left behind");
         // Installing the installed binary over itself is a no-op.
         install_binary(&dst, &dst).unwrap();
         assert_eq!(std::fs::read(&dst).unwrap(), b"new");
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    /// A shell and its companion are switched together: when the companion
+    /// can't be written, the shell already switched is put back, and no
+    /// staging or kept file is left.
+    #[test]
+    fn binaries_are_installed_all_or_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let (bin, companions) = (dir.path().join("bin"), dir.path().join("companions"));
+        let src = dir.path().join("src");
+        for d in [&bin, &companions, &src] {
+            std::fs::create_dir(d).unwrap();
+        }
+        let (shell, agent) = (bin.join("mandara"), companions.join("mandara-agent"));
+        let (new_shell, new_agent) = (src.join("mandara"), src.join("mandara-agent"));
+        std::fs::write(&new_shell, b"shell 2").unwrap();
+        std::fs::write(&new_agent, b"agent 2").unwrap();
+        // A fresh install: both appear.
+        install_binaries(&[(&new_shell, &shell), (&new_agent, &agent)]).unwrap();
+        assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 2".to_vec(), b"agent 2".to_vec()));
+        std::fs::write(&shell, b"shell 1").unwrap();
+        std::fs::write(&agent, b"agent 1").unwrap();
+        // The agent's place is taken by a folder: the rename fails after the
+        // shell was switched, and the shell is put back.
+        let blocked = companions.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::write(blocked.join("x"), b"").unwrap();
+        let (at, _) = install_binaries(&[(&new_shell, &shell), (&new_agent, &blocked)]).unwrap_err();
+        assert_eq!(at, blocked);
+        assert_eq!(std::fs::read(&shell).unwrap(), b"shell 1");
+        // A shell that wasn't there before is removed again.
+        std::fs::remove_file(&shell).unwrap();
+        assert!(install_binaries(&[(&new_shell, &shell), (&new_agent, &blocked)]).is_err());
+        assert!(!shell.exists());
+        // A source that can't be read: nothing is switched.
+        std::fs::write(&shell, b"shell 1").unwrap();
+        let (at, _) = install_binaries(&[(&new_shell, &shell), (&src.join("absent"), &agent)]).unwrap_err();
+        assert_eq!(at, agent);
+        assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
+        assert_eq!(names(&bin), ["mandara"]);
+        assert_eq!(names(&companions), ["blocked", "mandara-agent"]);
     }
 
     #[test]

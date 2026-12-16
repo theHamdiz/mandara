@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 
 use mandara_delta::{MANIFEST_FILE, Manifest, Target};
 use mandara_i18n::{t, tf, tr};
-use mandara_version::companions::{FolderLock, Handshake, LOCK_TIMEOUT};
+use mandara_version::companions::{Handshake, LOCK_TIMEOUT, LockError, Malformed, ShellLock};
 pub use mandara_version::companions::{AGENT, ALL, Companion, DIR_ENV, INFO_FLAG, find};
 use serde::{Deserialize, Serialize};
 
@@ -60,8 +60,9 @@ const STAGED_SUFFIX: &str = ".new";
 /// Suffix (after `.<binary>.old`) of the record pairing a companion's
 /// rollback copy with the shell's.
 const PAIR_SUFFIX: &str = ".pair";
-/// Largest pairing record read.
-const MAX_PAIR_BYTES: u64 = 4096;
+/// Largest pairing record read: a path of `PATH_MAX` bytes, hex-encoded,
+/// and its identity.
+const MAX_PAIR_BYTES: u64 = 2 * 4096 + 128;
 /// Mode of an installed companion.
 const MODE_EXECUTABLE: u32 = 0o755;
 
@@ -175,14 +176,23 @@ pub fn probe(companion: &Companion, path: &Path) -> State {
         Handshake::Ready { version, current } => State::Ready { version, current },
         Handshake::Incompatible { version, protocol } => State::Incompatible { version, protocol },
         Handshake::Foreign { id } => State::Broken { reason: tf("it is the {id} companion", &[("id", &id)]) },
-        Handshake::Invalid(reason) => State::Broken { reason },
+        Handshake::Invalid(why) => State::Broken { reason: malformed(&why) },
+    }
+}
+
+/// Why an answer isn't a handshake, in the user's language.
+fn malformed(why: &Malformed) -> String {
+    match why {
+        Malformed::NotJson(error) => tf("its answer isn't JSON ({error})", &[("error", error)]),
+        Malformed::Fields(got) => tf("its answer has no id, version and protocol: {got}", &[("got", got)]),
     }
 }
 
 /// What `command` printed before it exited successfully (stdin and stderr
 /// closed), waiting at most `timeout` even when it never exits or a process
 /// it started keeps its output open. The child is killed and reaped on
-/// every path. At most `limit` bytes are kept.
+/// every path. An answer longer than `limit` bytes is refused, never cut
+/// short (a cut one could still parse).
 fn bounded_output(mut command: Command, timeout: Duration, limit: usize) -> Result<Vec<u8>, String> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
     let answer = answer(&mut child, timeout, limit);
@@ -193,8 +203,8 @@ fn bounded_output(mut command: Command, timeout: Duration, limit: usize) -> Resu
 }
 
 /// What `child` printed before it exited successfully, reading its output
-/// without ever blocking so `timeout` always holds. At most `limit` bytes
-/// are kept (a longer answer fails to parse).
+/// without ever blocking so `timeout` always holds. More than `limit`
+/// bytes is an error.
 fn answer(child: &mut std::process::Child, timeout: Duration, limit: usize) -> Result<Vec<u8>, String> {
     let mut stdout = child.stdout.take().ok_or_else(|| t("it didn't answer").to_string())?;
     let flags = rustix::fs::fcntl_getfl(&stdout).map_err(|e| e.to_string())?;
@@ -206,12 +216,18 @@ fn answer(child: &mut std::process::Child, timeout: Duration, limit: usize) -> R
         if open {
             open = read_available(&mut stdout, &mut out, limit).map_err(|e| e.to_string())?;
         }
+        if out.len() > limit {
+            return Err(t("its answer is too long").to_string());
+        }
         match child.try_wait() {
             Ok(Some(status)) => {
                 // Whatever it wrote before exiting is in the pipe now; a
                 // process it left behind can't hold the read open.
                 if open {
                     read_available(&mut stdout, &mut out, limit).map_err(|e| e.to_string())?;
+                }
+                if out.len() > limit {
+                    return Err(t("its answer is too long").to_string());
                 }
                 return if status.success() { Ok(out) } else { Err(status.to_string()) };
             }
@@ -222,12 +238,13 @@ fn answer(child: &mut std::process::Child, timeout: Duration, limit: usize) -> R
     }
 }
 
-/// Reads what `pipe` (non-blocking) holds into `out`, up to `limit` bytes.
-/// `Ok(false)`: it reached the end, or the limit.
+/// Reads what `pipe` (non-blocking) holds into `out`, up to one byte past
+/// `limit` (so an answer of exactly `limit` bytes and a longer one are told
+/// apart). `Ok(false)`: it reached the end, or past the limit.
 fn read_available(pipe: &mut std::process::ChildStdout, out: &mut Vec<u8>, limit: usize) -> std::io::Result<bool> {
     let mut buf = [0; 512];
     loop {
-        let room = limit.saturating_sub(out.len()).min(buf.len());
+        let room = (limit + 1).saturating_sub(out.len()).min(buf.len());
         if room == 0 {
             return Ok(false);
         }
@@ -320,9 +337,10 @@ fn fetch_binary(companion: &Companion, d: &CompanionDownload, sums: &str, progre
     Ok(bin)
 }
 
-/// The file identity a pairing record keeps: device, inode, size and
-/// modification time (all change when a rollback copy is replaced).
-fn identity(path: &Path) -> Option<String> {
+/// The file identity a pairing record keeps (and the updater compares a
+/// shell with): device, inode, size and modification time (all change when
+/// the file is replaced).
+pub(crate) fn identity(path: &Path) -> Option<String> {
     use std::os::unix::fs::MetadataExt as _;
     let m = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file)?;
     Some(format!("{} {} {} {} {}", m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
@@ -355,9 +373,8 @@ fn backup_of(companion_path: &Path, shell_backup: &Path) -> Backup {
     }
     let mut text = String::new();
     let read = std::fs::File::open(pair_path(companion_path)).and_then(|f| f.take(MAX_PAIR_BYTES).read_to_string(&mut text));
-    let Some((path, id)) = read.ok().and(text.split_once('\n')) else { return Backup::Stale };
-    let (path, id) = (Path::new(path), id.trim_end());
-    if identity(path).as_deref() != Some(id) {
+    let Some((path, id)) = read.ok().and(text.split_once('\n')).and_then(|(path, id)| Some((decode_path(path)?, id.trim_end()))) else { return Backup::Stale };
+    if identity(&path).as_deref() != Some(id) {
         Backup::Stale
     } else if path == shell_backup {
         Backup::Ours
@@ -366,11 +383,34 @@ fn backup_of(companion_path: &Path, shell_backup: &Path) -> Backup {
     }
 }
 
-/// Records that `companion_path`'s rollback copy goes with `shell_backup`.
+/// Records that `companion_path`'s rollback copy goes with `shell_backup`:
+/// its path (hex-encoded, so every path round-trips, newlines and all) and
+/// its identity, one per line.
 fn pair(companion_path: &Path, shell_backup: &Path) -> std::io::Result<()> {
     let id = identity(shell_backup).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, shell_backup.display().to_string()))?;
-    let path = shell_backup.to_str().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, shell_backup.display().to_string()))?;
-    std::fs::write(pair_path(companion_path), format!("{path}\n{id}\n"))
+    std::fs::write(pair_path(companion_path), format!("{}\n{id}\n", encode_path(shell_backup)))
+}
+
+/// A path's bytes as lowercase hex.
+fn encode_path(path: &Path) -> String {
+    use std::fmt::Write as _;
+    use std::os::unix::ffi::OsStrExt as _;
+    let bytes = path.as_os_str().as_bytes();
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+/// [`encode_path`] reversed; `None` for anything else.
+fn decode_path(hex: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt as _;
+    if hex.is_empty() || !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes = (0..hex.len()).step_by(2).map(|i| hex.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok())).collect::<Option<Vec<u8>>>()?;
+    Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
 }
 
 /// Drops `companion_path`'s rollback copy and its record.
@@ -379,12 +419,23 @@ fn drop_backup(companion_path: &Path) {
     let _ = std::fs::remove_file(install::backup_path(companion_path));
 }
 
-/// Locks the companion folder of the shell at `exe` (its own folder when
-/// that doesn't exist yet). `None`: the shell's place is unknown.
-pub(crate) fn lock_for(exe: &Path) -> Result<Option<FolderLock>, String> {
-    let Some(dir) = mandara_version::companions::dir_for(exe) else { return Ok(None) };
-    let dir = if dir.is_dir() { dir } else { exe.parent().map(Path::to_path_buf).unwrap_or(dir) };
-    mandara_version::companions::lock_folder(&dir, LOCK_TIMEOUT).map(Some).map_err(|e| format!("{}: {e}", dir.display()))
+/// Locks the shell at `exe` and its companion folder
+/// ([`mandara_version::companions::lock_shell`], the installer's locks
+/// too). `None`: the shell's place is unknown.
+pub(crate) fn lock_for(exe: &Path) -> Result<Option<ShellLock>, String> {
+    if !exe.parent().is_some_and(Path::is_absolute) {
+        return Ok(None);
+    }
+    let dir = mandara_version::companions::dir_for(exe);
+    mandara_version::companions::lock_shell(exe, dir.as_deref(), LOCK_TIMEOUT).map(Some).map_err(|e| lock_error(&e))
+}
+
+/// Why a folder couldn't be locked, in the user's language.
+fn lock_error(e: &LockError) -> String {
+    match e {
+        LockError::Busy(dir) => tf("{path} is busy: another Mandara update or install is running", &[("path", &dir.display())]),
+        LockError::Failed(dir, error) => format!("{}: {error}", dir.display()),
+    }
 }
 
 /// Whether the shell at `exe` is (still) Mandara `version`: the running
@@ -551,40 +602,74 @@ pub struct CompanionUpdate {
 
 /// After the shell at `exe` was replaced by `info`'s version: updates every
 /// companion installed beside it to that version, one at a time (so at most
-/// one companion is held in memory), each written with the companion folder
-/// locked and only while `exe` is still the shell just installed. Each
-/// keeps its previous copy for rollback, paired with the shell's; one that
-/// fails keeps its current copy (which is what goes with the shell's
-/// rollback copy now) and drops a stale rollback copy.
-pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, progress: &dyn Fn(Progress)) -> Vec<CompanionUpdate> {
+/// one companion is held in memory), each written with the shell and
+/// companion folder locked and only while `exe` is still the shell just
+/// installed: `shell`, its identity read while the replacement still held
+/// the lock (`None`: it couldn't be read, so no companion is touched and
+/// each says why). Each keeps its previous copy for rollback, paired with the
+/// shell's; one that fails keeps its current copy (which is what goes with
+/// the shell's rollback copy now) and drops a stale rollback copy.
+///
+/// A companion removed while its download ran stays removed (and isn't
+/// listed). One replaced meanwhile is already this version: while `exe` is
+/// unchanged, every other writer installs only the shell's own version.
+pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Option<&str>, progress: &dyn Fn(Progress)) -> Vec<CompanionUpdate> {
     let Some(sums) = info.signed_sums.as_deref() else { return Vec::new() };
-    let shell = identity(exe);
     let shell_backup = install::backup_path(exe);
     let mut out = Vec::new();
     for companion in ALL.iter().copied() {
         let Some(path) = mandara_version::companions::path_for(companion, exe).filter(|p| p.is_file()) else { continue };
-        let result = match info.companions.get(companion.id) {
-            None => Err(tf("Mandara {version} has no {title} for {target}", &[("version", &info.latest), ("title", &tr(companion.title)), ("target", &info.target)])),
-            Some(d) => fetch_binary(companion, d, sums, progress).and_then(|bin| {
+        let before = identity(&path);
+        let result = match (shell, info.companions.get(companion.id)) {
+            (None, _) => Err(tf("{path} changed while its companions were updating", &[("path", &exe.display())])),
+            (Some(_), None) => Err(tf("Mandara {version} has no {title} for {target}", &[("version", &info.latest), ("title", &tr(companion.title)), ("target", &info.target)])),
+            (Some(shell), Some(d)) => fetch_binary(companion, d, sums, progress).and_then(|bin| {
                 progress(Progress::Step(tf("Installing {title}…", &[("title", &tr(companion.title))])));
                 let _lock = lock_for(exe)?;
-                if identity(exe) != shell {
+                if identity(exe).as_deref() != Some(shell) {
                     return Err(tf("{path} changed while its companions were updating", &[("path", &exe.display())]));
                 }
-                commit(&path, &bin, &shell_backup).map_err(|e| format!("{}: {e}", path.display()))
+                let now = identity(&path);
+                if now.is_none() {
+                    return Ok(false);
+                }
+                if now == before {
+                    commit(&path, &bin, &shell_backup).map_err(|e| format!("{}: {e}", path.display()))?;
+                }
+                Ok(true)
             }),
         };
-        if let Err(e) = &result {
-            tracing::warn!("{} wasn't updated: {e}", companion.binary);
-            // Its rollback copy belonged to an older shell than the one
-            // `mandara.old` now holds; the current copy is what pairs with it.
-            if backup_of(&path, &shell_backup) == Backup::Stale {
-                drop_backup(&path);
+        match result {
+            Ok(false) => tracing::info!("{} was removed while it downloaded; it stays removed", companion.binary),
+            Ok(true) => out.push(CompanionUpdate { id: companion.id, title: companion.title, error: None }),
+            Err(e) => {
+                tracing::warn!("{} wasn't updated: {e}", companion.binary);
+                if let Some(shell) = shell {
+                    drop_stale_backup(exe, shell, &path, &shell_backup);
+                }
+                out.push(CompanionUpdate { id: companion.id, title: companion.title, error: Some(e) });
             }
         }
-        out.push(CompanionUpdate { id: companion.id, title: companion.title, error: result.err() });
     }
     out
+}
+
+/// After a companion at `path` failed to follow the shell at `exe`: its
+/// rollback copy belonged to an older shell than the one `mandara.old` now
+/// holds (the current copy is what pairs with it), so it goes. Checked and
+/// dropped together under the lock, and only while `exe` is still `shell`:
+/// a retry that succeeded meanwhile paired the copy with the shell's. When
+/// the lock can't be taken, the copy stays.
+fn drop_stale_backup(exe: &Path, shell: &str, path: &Path, shell_backup: &Path) {
+    match lock_for(exe) {
+        Ok(lock) => {
+            if identity(exe).as_deref() == Some(shell) && backup_of(path, shell_backup) == Backup::Stale {
+                drop_backup(path);
+            }
+            drop(lock);
+        }
+        Err(e) => tracing::warn!("{} keeps its rollback copy: {e}", path.display()),
+    }
 }
 
 /// Puts back each companion's rollback copy that goes with the shell's
@@ -635,6 +720,21 @@ mod tests {
         for mode in [Mode::Stranger, Mode::Failing, Mode::Garbage] {
             assert!(matches!(probe(mode), State::Broken { .. }), "{mode:?}");
         }
+        // A reply that fills the limit is whole; one byte more is refused,
+        // never cut back to the valid reply before it.
+        assert_eq!(fixture::INFO_BYTES, MAX_INFO_BYTES);
+        assert_eq!(probe(Mode::Filled), State::Ready { version: version.into(), current: true });
+        let over = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || probe(Mode::Overfilled));
+        assert_eq!(over, State::Broken { reason: "its answer is too long".into() });
+    }
+
+    /// Answers that aren't handshakes are explained in the user's language.
+    #[test]
+    fn malformed_answers_are_explained() {
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || {
+            assert!(malformed(&Malformed::NotJson("expected value".into())).starts_with("its answer isn't JSON (expected value"));
+            assert_eq!(malformed(&Malformed::Fields("{}".into())), "its answer has no id, version and protocol: {}");
+        });
     }
 
     /// A companion that never answers, or answers and leaves a process
@@ -847,6 +947,54 @@ mod tests {
         assert_eq!(rollback(&exe).unwrap(), Vec::<String>::new());
         install::rollback(&exe).unwrap();
         assert_eq!((std::fs::read(&exe).unwrap(), std::fs::read(&agent).unwrap()), (b"\x7fELF shell 1".to_vec(), b"\x7fELF agent 1".to_vec()));
+    }
+
+    /// A shell whose path holds a newline (a custom prefix) still pairs
+    /// with its companion's rollback copy, and the rollback restores both.
+    #[test]
+    fn pairing_records_round_trip_any_path() {
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("odd\nprefix/bin/mandara");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"\x7fELF shell 1").unwrap();
+        let agent = exe.with_file_name(AGENT.binary);
+        std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
+        let shell_backup = install::backup_path(&exe);
+        install::replace(&exe, b"\x7fELF shell 2").unwrap();
+        commit(&agent, b"\x7fELF agent 2", &shell_backup).unwrap();
+        assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
+        assert_eq!(decode_path(&encode_path(&shell_backup)), Some(shell_backup.clone()));
+        for bad in ["", "0", "zz", "6\n"] {
+            assert_eq!(decode_path(bad), None, "{bad:?}");
+        }
+        install::rollback(&exe).unwrap();
+        assert_eq!((std::fs::read(&exe).unwrap(), std::fs::read(&agent).unwrap()), (b"\x7fELF shell 1".to_vec(), b"\x7fELF agent 1".to_vec()));
+    }
+
+    /// After a companion failed to follow the shell, its stale rollback copy
+    /// goes only while the shell is unchanged and the copy is still stale:
+    /// one a successful retry paired with the shell stays.
+    #[test]
+    fn a_stale_rollback_copy_is_dropped_only_while_it_is_stale() {
+        let (_dir, exe, agent) = shell_with_agent();
+        let shell_backup = install::backup_path(&exe);
+        std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
+        install::replace(&exe, b"\x7fELF shell 2").unwrap();
+        commit(&agent, b"\x7fELF agent 2", &shell_backup).unwrap();
+        install::replace(&exe, b"\x7fELF shell 3").unwrap();
+        let shell = identity(&exe).unwrap();
+        // The shell changed again since: the copy stays.
+        drop_stale_backup(&exe, "another shell", &agent, &shell_backup);
+        assert!(install::backup_path(&agent).is_file());
+        // A retry paired a copy with the shell's: it stays.
+        commit(&agent, b"\x7fELF agent 3", &shell_backup).unwrap();
+        assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
+        drop_stale_backup(&exe, &shell, &agent, &shell_backup);
+        assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 2");
+        // Stale, with the shell unchanged: dropped, record and all.
+        std::fs::remove_file(pair_path(&agent)).unwrap();
+        drop_stale_backup(&exe, &shell, &agent, &shell_backup);
+        assert!(!install::backup_path(&agent).exists() && !pair_path(&agent).exists());
     }
 
     /// Two shells sharing one companion folder never restore, replace or

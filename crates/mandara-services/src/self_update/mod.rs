@@ -521,9 +521,9 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
         match try_delta(&plan, &old, progress) {
             Ok((new, spent)) => {
                 progress(Progress::Step(t("Installing…").to_string()));
-                replace_locked(exe, &new)?;
+                let shell = replace_locked(exe, &new)?;
                 drop(new);
-                let companions = companions::update_installed(info, exe, progress);
+                let companions = companions::update_installed(info, exe, shell.as_deref(), progress);
                 return Ok(ApplyReport { method: Method::Delta, version: info.latest.clone(), downloaded: spent, full_size, fallback: None, dry_run: false, companions });
             }
             Err((reason, spent)) => {
@@ -538,17 +538,22 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     downloaded += spent;
     let bin = extract_shell(&archive, &plan)?;
     progress(Progress::Step(t("Installing…").to_string()));
-    replace_locked(exe, &bin)?;
+    let shell = replace_locked(exe, &bin)?;
     drop((archive, bin));
-    let companions = companions::update_installed(info, exe, progress);
+    let companions = companions::update_installed(info, exe, shell.as_deref(), progress);
     Ok(ApplyReport { method: Method::Full, version: info.latest.clone(), downloaded, full_size, fallback, dry_run: false, companions })
 }
 
-/// [`install::replace`] with the companion folder locked, so a companion
-/// install that started under the previous version can't finish after it.
-fn replace_locked(exe: &Path, new: &[u8]) -> Result<(), String> {
+/// [`install::replace`] with the shell and companion folder locked, so a
+/// companion install that started under the previous version can't finish
+/// after it. Returns the identity of the shell it installed, read before
+/// the lock is released: the companions follow exactly that shell, never
+/// one a rollback put back meanwhile. `None` when it can't be read back:
+/// the companions are then left as they are.
+fn replace_locked(exe: &Path, new: &[u8]) -> Result<Option<String>, String> {
     let _lock = companions::lock_for(exe)?;
-    install::replace(exe, new).map_err(|e| format!("{}: {e}", exe.display()))
+    install::replace(exe, new).map_err(|e| format!("{}: {e}", exe.display()))?;
+    Ok(companions::identity(exe))
 }
 
 /// `4.2 MB`, `38 MB`, `512 KB` (decimal units, like download sizes).

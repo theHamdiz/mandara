@@ -34,7 +34,7 @@ use crate::platform::{self, MIN_RUST, RELEASED_ARCHES};
 use crate::release::{self, ARCHIVE_SUFFIX, MAX_ARCHIVE_BYTES, MAX_JSON_BYTES, SUMS_FILE, SelfCheck};
 use crate::tui;
 use mandara_i18n::{t, tf};
-use mandara_version::companions::{self as registry, Companion, Handshake};
+use mandara_version::companions::{self as registry, Companion, Handshake, LockError, Malformed};
 
 /// How to build greetd on FreeBSD.
 const FREEBSD_GREETD_DOC: &str = "https://github.com/theHamdiz/mandara/blob/main/docs/login-manager.md#freebsd";
@@ -1259,35 +1259,22 @@ impl<'a> Installer<'a> {
         if !stage.companions.is_empty() {
             std::fs::create_dir_all(&companion_dir).map_err(|e| err(&companion_dir, e))?;
         }
-        let lock_dir = if companion_dir.is_dir() { companion_dir } else { self.paths.bin_dir.clone() };
-        let lock = registry::lock_folder(&lock_dir, registry::LOCK_TIMEOUT).map_err(|e| err(&lock_dir, e))?;
-        files::install_binary(&stage.exe, &bin).map_err(|e| err(&bin, e))?;
-        for (c, staged) in &stage.companions {
-            let dest = self.companion_path(c);
-            files::install_binary(staged, &dest).map_err(|e| err(&dest, e))?;
-        }
+        let lock = registry::lock_shell(&bin, Some(&companion_dir), registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?;
+        // All or none: a companion that can't be written leaves the shell
+        // it would have replaced in place.
+        let dests: Vec<PathBuf> = stage.companions.iter().map(|(c, _)| self.companion_path(c)).collect();
+        let pairs: Vec<(&Path, &Path)> = std::iter::once((stage.exe.as_path(), bin.as_path())).chain(stage.companions.iter().zip(&dests).map(|((_, staged), dest)| (staged.as_path(), dest.as_path()))).collect();
+        files::install_binaries(&pairs).map_err(|(path, e)| err(&path, e))?;
         drop(lock);
         let version = self.run(Cmd::new(&[bin.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).filter(|o| o.success).and_then(|o| o.stdout.lines().next().map(|l| l.split_once(' ').map_or(l, |(_, v)| v).to_string())).unwrap_or_else(|| "installed".into());
         self.say(Level::Ok, format!("{} ({version})", bin.display()));
         // Each companion must answer as itself, for this version.
         let shell_version = stage.packs.0.clone();
-        for (c, _) in &stage.companions {
-            let dest = self.companion_path(c);
-            let answer = self.run(Cmd::new(&[dest.to_string_lossy().as_ref(), registry::INFO_FLAG]).io(Io::Capture).bounded(COMPANION_INFO_TIMEOUT, COMPANION_INFO_BYTES));
-            let problem = match answer {
-                None => Some(format!("didn't answer {} within {} s", registry::INFO_FLAG, COMPANION_INFO_TIMEOUT.as_secs())),
-                Some(o) if !o.success => Some(format!("failed {} ({})", registry::INFO_FLAG, o.code.map_or_else(|| "killed".to_string(), |c| format!("exit status {c}")))),
-                Some(o) => match registry::handshake(c, o.stdout.as_bytes(), &shell_version) {
-                    Handshake::Ready { current: true, .. } => None,
-                    Handshake::Ready { version, current: false } => Some(format!("is version {version}, not {shell_version}")),
-                    Handshake::Incompatible { version, protocol } => Some(format!("is version {version} with protocol {protocol}, which this Mandara doesn't speak")),
-                    Handshake::Foreign { id } => Some(format!("is the {id} companion")),
-                    Handshake::Invalid(why) => Some(format!("gave no valid {} answer ({why})", registry::INFO_FLAG)),
-                },
-            };
-            match problem {
-                None => self.say(Level::Ok, format!("{} (companion: {})", dest.display(), c.title)),
-                Some(why) => self.say(Level::Warn, format!("{} {why}: reinstall it with `mandara companion install {}`", dest.display(), c.id)),
+        for (c, dest) in stage.companions.iter().map(|(c, _)| *c).zip(dests) {
+            let title = mandara_i18n::tr(c.title);
+            match self.companion_problem(c, &dest, &shell_version) {
+                None => self.say(Level::Ok, tf("{path} (companion: {title})", &[("path", &dest.display()), ("title", &title)])),
+                Some(why) => self.say(Level::Warn, tf("The {title} at {path} isn't ready ({problem}); reinstall it with `mandara companion install {id}`", &[("title", &title), ("path", &dest.display()), ("problem", &why), ("id", &c.id)])),
             }
         }
         // Language packs: checked (version and language in the header)
@@ -1317,6 +1304,35 @@ impl<'a> Installer<'a> {
             }
         }
         Ok(())
+    }
+
+    /// What is wrong with the companion `c` installed at `path`, asked
+    /// with its handshake (bounded), in the user's language; `None` when it
+    /// answers as itself for `shell_version`.
+    fn companion_problem(&mut self, c: &Companion, path: &Path, shell_version: &str) -> Option<String> {
+        let flag = registry::INFO_FLAG;
+        let o = match self.host.run(&Cmd::new(&[path.to_string_lossy().as_ref(), flag]).io(Io::Capture).bounded(COMPANION_INFO_TIMEOUT, COMPANION_INFO_BYTES)) {
+            Ok(o) => o,
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return Some(tf("it didn't answer {flag} within {seconds} s", &[("flag", &flag), ("seconds", &COMPANION_INFO_TIMEOUT.as_secs())])),
+            Err(e) => return Some(tf("it couldn't be started ({error})", &[("error", &e)])),
+        };
+        if !o.success {
+            return Some(match o.code {
+                Some(code) => tf("{flag} failed with exit status {code}", &[("flag", &flag), ("code", &code)]),
+                None => tf("{flag} was stopped before it answered", &[("flag", &flag)]),
+            });
+        }
+        if o.truncated {
+            return Some(t("its answer is too long").to_string());
+        }
+        match registry::handshake(c, o.stdout.as_bytes(), shell_version) {
+            Handshake::Ready { current: true, .. } => None,
+            Handshake::Ready { version, current: false } => Some(tf("it is version {version}, not {shell}", &[("version", &version), ("shell", &shell_version)])),
+            Handshake::Incompatible { version, protocol } => Some(tf("it is version {version} with protocol {protocol}, which this Mandara doesn't speak", &[("version", &version), ("protocol", &protocol)])),
+            Handshake::Foreign { id } => Some(tf("it is the {id} companion", &[("id", &id)])),
+            Handshake::Invalid(Malformed::NotJson(error)) => Some(tf("its answer isn't JSON ({error})", &[("error", &error)])),
+            Handshake::Invalid(Malformed::Fields(got)) => Some(tf("its answer has no id, version and protocol: {got}", &[("got", &got)])),
+        }
     }
 
     fn update_path_profiles(&mut self, bin_dir: &Path, marked_only: bool) {
@@ -1830,6 +1846,9 @@ impl<'a> Installer<'a> {
             }
         }
         let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.companion_path(c)).collect();
+        // The shell and its companions go together, never while an update,
+        // a companion install or the installer writes them (the same locks).
+        let lock = if self.dry() || !self.paths.bin_dir.is_dir() { None } else { Some(registry::lock_shell(&bin, Some(&self.companion_dir()), registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?) };
         for f in [bin, self.paths.desktop_entry(), self.paths.icon()].into_iter().chain(companions) {
             if self.dry() {
                 if f.exists() {
@@ -1841,8 +1860,9 @@ impl<'a> Installer<'a> {
                 return Err(format!("{}: {e}", f.display()));
             }
         }
+        drop(lock);
         if !self.dry() {
-            self.say(Level::Ok, "binary, companions and desktop entry removed");
+            self.say(Level::Ok, t("binary, companions and desktop entry removed"));
         }
         let startup = self.paths.config_dir.join("autostart").join(files::KWIN_AUTOSTART_FILE);
         match std::fs::read_to_string(&startup) {
@@ -1883,6 +1903,14 @@ impl<'a> Installer<'a> {
 
 /// Whether an rc.conf value (`sysrc -n` output) means yes: `YES`, `TRUE`,
 /// `ON` or `1`, any case, as rc.subr's `checkyesno` reads it.
+/// Why the shell's folders couldn't be locked, in the user's language.
+fn lock_error(e: &LockError) -> String {
+    match e {
+        LockError::Busy(dir) => tf("{path} is busy: another Mandara update or install is running", &[("path", &dir.display())]),
+        LockError::Failed(dir, error) => format!("{}: {error}", dir.display()),
+    }
+}
+
 fn rc_yes(value: &str) -> bool {
     matches!(value.trim().to_ascii_uppercase().as_str(), "YES" | "TRUE" | "ON" | "1")
 }

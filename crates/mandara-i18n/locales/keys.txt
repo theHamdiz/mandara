@@ -8564,6 +8564,7 @@ The world clock holds up to {n} cities
 The world is like a Mask dancing. If you want to see it well, you do not stand in one place.
 The {corner} corner has no action
 The {language} language pack was downloaded but couldn't be loaded
+The {title} at {path} isn't ready ({problem}); reinstall it with `mandara companion install {id}`
 The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again
 The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`.
 The {title}'s previous copy belongs to another Mandara installation, so it stays as it is
@@ -9195,6 +9196,7 @@ Update now
 Update template
 Update the system in Mandara, with progress and Mandara's password dialog (system, AUR and Flatpak, or one)
 Updated 1 package
+Updated the {title} to {version}
 Updated to {version} with a binary patch: {sizes}
 Updated to {version} with the full download: {sizes}
 Updated {count} packages
@@ -9421,6 +9423,8 @@ Warn once when the charge drops to this while discharging
 Warn when a mouse, keyboard or headset runs low
 Warning
 Warning before the action
+Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`
+Warning: {note}
 Wash strength
 Wash with care, then pray two rak'ahs with your whole heart.
 Washi tape
@@ -9916,6 +9920,7 @@ backup to {folder}: {error}
 bar id or name
 bar name
 bar style
+binary, companions and desktop entry removed
 boot entry id (see `session boot-entries`) or firmware
 boot entry id, e.g. windows.conf
 built in
@@ -10088,11 +10093,18 @@ internal error while reading text (logged)
 invalid value for {setting}: {error}
 isn't a valid regular expression
 issuer or account name
+it couldn't be started ({error})
 it didn't answer
+it didn't answer {flag} within {seconds} s
 it is the {id} companion
+it is version {version} with protocol {protocol}, which this Mandara doesn't speak
+it is version {version}, not {shell}
 item id, title or key
 items
 its [[launcher]] id
+its answer has no id, version and protocol: {got}
+its answer is too long
+its answer isn't JSON ({error})
 its command, then any words for it
 its name (default: the parent's name · Custom)
 job id from apps jobs
@@ -10637,8 +10649,10 @@ your default
 {file} sources Mandara's drop-in
 {file}, line {line}
 {first} and {second}
+{flag} failed with exit status {code}
 {flag} needs a number, got {value}
 {flag} needs a value
+{flag} was stopped before it answered
 {folders} missing
 {from}–{to} of {count}
 {gpu}% GPU / {cpu}% CPU
@@ -10764,6 +10778,7 @@ your default
 {package} didn't build: {reason}
 {package} is part of your system and can't be removed here
 {page} is back to its defaults — Undo is under Recent changes
+{path} (companion: {title})
 {path} already exists, so no command is added
 {path} changed while its companions were updating
 {path} didn't say its version, so nothing was installed beside it
@@ -10772,6 +10787,7 @@ your default
 {path} is a custom autostart entry; Mandara left it unchanged
 {path} is a development build: build the companion next to it with `cargo build -p {package}`
 {path} is a development build; rebuild it from source (or pass --force-dev)
+{path} is busy: another Mandara update or install is running
 {path} is made by Nix (Home Manager or NixOS) and is read-only: add this line to its Nix configuration, rebuild, and run `mandara setup` again: {line}
 {path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again
 {path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again.
