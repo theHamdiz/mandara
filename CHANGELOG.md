@@ -275,7 +275,10 @@ can switch off in Studio → Plugins without losing a setting.
   focus while you scroll away. The project cards in Studio → Universe
   work the same way, and Tab now reaches their buttons too. (#341)
 - **A lighter shell and Studio.** The window switcher no longer copies
-  every window preview each time it draws. (#323)
+  every window preview each time it draws. Leaving Studio → Compositor,
+  hiding Studio or switching the Compositor plugin off now lets go of the
+  window list, outputs, drop-in preview and Config doctor reports at once;
+  coming back shows the same tab and tag. (#323)
 
 ### Under the hood
 
