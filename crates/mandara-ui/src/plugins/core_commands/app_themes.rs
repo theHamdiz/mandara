@@ -136,6 +136,9 @@ pub(super) fn register(registry: &mut PluginRegistry) {
             tk("Disable an app template and undo its managed changes"),
             |arguments, cx| {
                 let (source, app) = id(&arguments.0)?;
+                // Undoing always works: with App templates off only the
+                // undo runs, and no app theme is written.
+                let plugin_on = crate::plugins::app_templates::on_in(&config(cx).read(cx).get().plugins, cx);
                 update_config(cx, |config| {
                     if source == "user" {
                         if let Some(entry) = config.integrations.app_themes.user.get_mut(app) {
@@ -149,10 +152,14 @@ pub(super) fn register(registry: &mut PluginRegistry) {
                 let task = cx.spawn(async move |cx| {
                     let report = cx
                         .update(|cx| {
-                            crate::state::export_app_themes_report(
-                                mandara_core::theme_entity(cx).read(cx).target().clone(),
-                                cx,
-                            )
+                            if plugin_on {
+                                crate::state::export_app_themes_report(
+                                    mandara_core::theme_entity(cx).read(cx).target().clone(),
+                                    cx,
+                                )
+                            } else {
+                                crate::state::undo_disabled_app_themes(cx)
+                            }
                         })
                         .await;
                     Ok(json!({"id":qualified,"enabled":false,"result":report}))
@@ -165,7 +172,8 @@ pub(super) fn register(registry: &mut PluginRegistry) {
             ArgKind::String,
             tk("source:app template id"),
         ))
-        .example("theme apps disable community:bat"),
+        .example("theme apps disable community:bat")
+        .works_when_off(),
     );
     registry.command(
         crate::plugins::app_templates::ID,

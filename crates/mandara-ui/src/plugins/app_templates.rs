@@ -9,8 +9,10 @@
 //! template setup commands don't run. The files it already wrote stay,
 //! so every app keeps its current colours and nothing is restored or
 //! deleted. The page offers the plugin, the catalog isn't loaded and the
-//! commands are refused. Your template choices and sources are kept for
-//! when it is back on.
+//! commands are refused, except `theme apps disable`: undoing a template
+//! always works, and with the plugin off it only runs the undo (no app
+//! theme is written). Your template choices and sources are kept for when
+//! it is back on.
 
 use gpui::App;
 use mandara_config::PluginsConfig;
@@ -58,6 +60,8 @@ mod tests {
         for path in ["theme export", "theme apps catalog", "theme apps enable", "theme apps disable", "theme apps import", "theme apps status"] {
             let spec = r.commands.all().iter().find(|c| c.path == path).unwrap_or_else(|| panic!("{path} is registered"));
             assert_eq!(spec.owner, ID, "{path}");
+            // Undoing a template never waits for the plugin; the rest does.
+            assert_eq!(spec.works_when_off, path == "theme apps disable", "{path}");
         }
         let palette = r.commands.all().iter().find(|c| c.path == "theme seeds").expect("theme seeds");
         assert_ne!(palette.owner, ID, "the palette itself stays core");

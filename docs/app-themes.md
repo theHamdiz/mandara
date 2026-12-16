@@ -13,7 +13,10 @@ setting of their own keep it.
 
 All of this belongs to the **App templates** plugin, on by default. Switched
 off or removed in Studio → Plugins, Mandara writes no more app themes and the
-`theme export` and `theme apps …` commands are refused. The files already
+`theme export` and `theme apps …` commands are refused, except `theme apps
+disable`: undoing a template always works, and with the plugin off it runs
+only that undo (with the template's undo command when setup commands are
+allowed) and writes no other theme. The files already
 written stay, so every app keeps its current colours, and your choices are
 kept for when you turn it back on.
 The apps themselves are optional and installed separately; Mandara's installer

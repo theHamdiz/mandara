@@ -125,7 +125,7 @@ mandara msg config set /integrations/gtk4 true   # theme an app (all off by defa
 mandara msg theme apps catalog              # browse catalogs; add refresh to fetch metadata again
 mandara msg theme apps enable community:rofi # download and review files and commands
 mandara msg theme apps enable community:rofi "$APPROVAL_TOKEN" # set APPROVAL_TOKEN to the token returned by the review
-mandara msg theme apps disable community:rofi # undo its managed changes
+mandara msg theme apps disable community:rofi # undo its managed changes (works with App templates off too)
 mandara msg theme apps import ~/Themes/apps.toml # import new entries switched off
 mandara msg theme apps status               # last export and setup errors
 mandara msg plugins vet ./my-plugin          # the marketplace's compliance check: {"ok":true} or {"ok":false,"class":"broken|malicious|placeholder","reason":…}
