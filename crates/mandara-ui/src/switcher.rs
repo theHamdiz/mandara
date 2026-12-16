@@ -123,6 +123,9 @@ struct Thumbs {
     images: HashMap<u64, Arc<RenderImage>>,
     /// Bumped by [`Thumbs::release`]: a capture started before it is stale.
     generation: u64,
+    /// The running capture batch's stop flag (its producer checks it
+    /// before each window).
+    batch: Option<Arc<AtomicBool>>,
 }
 impl Global for Thumbs {}
 
@@ -136,6 +139,23 @@ impl Thumbs {
     fn release(&mut self) {
         self.images = HashMap::new();
         self.generation = self.generation.wrapping_add(1);
+        self.stop_batch();
+    }
+
+    /// Stops the batch still capturing (a newer one replaces it) and
+    /// returns the stop flag of the next one.
+    fn start_batch(&mut self) -> Arc<AtomicBool> {
+        self.stop_batch();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.batch = Some(flag.clone());
+        flag
+    }
+
+    /// Tells the running batch, if any, to start no further capture.
+    fn stop_batch(&mut self) {
+        if let Some(flag) = self.batch.take() {
+            flag.store(true, Ordering::Release);
+        }
     }
 
     /// Keeps `image` from a capture started at `generation`; a stale one
@@ -752,10 +772,12 @@ fn render_image(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
 }
 
 /// Copies fresh previews of `list` in the background; each lands in
-/// [`Thumbs`] and re-renders the overlay. Captures finishing after the
-/// previews were released (the plugin was switched off) are dropped.
+/// [`Thumbs`] and re-renders the overlay. Switching the plugin off stops
+/// the batch before its next window, and captures finishing after the
+/// previews were released are dropped; a newer batch replaces this one.
 fn capture_previews(list: &[Toplevel], scale: f32, cursor: bool, cx: &mut App) {
-    let generation = cx.default_global::<Thumbs>().generation;
+    let thumbs = cx.default_global::<Thumbs>();
+    let (generation, stop) = (thumbs.generation, thumbs.start_batch());
     let targets: Vec<mandara_services::window_capture::Target> = list.iter().map(|t| mandara_services::window_capture::Target { app_id: t.app_id.clone(), title: t.title.clone() }).collect();
     let ids: Vec<u64> = list.iter().map(|t| t.id).collect();
     let w = (config(cx).read(cx).get().switcher.thumbnail_width * scale).min(THUMB_MAX_PHYSICAL_W).round() as u32;
@@ -764,8 +786,9 @@ fn capture_previews(list: &[Toplevel], scale: f32, cursor: bool, cx: &mut App) {
     std::thread::Builder::new()
         .name("mandara-switcher-previews".into())
         .spawn(move || {
-            let result = mandara_services::window_capture::capture_windows(&targets, max, cursor, |i, img| {
-                let _ = tx.send_blocking((ids[i], render_image(img)));
+            // Nobody listening (the overlay's receiver stopped): stop.
+            let result = mandara_services::window_capture::capture_windows(&targets, max, cursor, &stop, |i, img| {
+                !tx.is_closed() && tx.send_blocking((ids[i], render_image(img))).is_ok()
             });
             if let Err(err) = result {
                 tracing::debug!("switcher previews: {err:#}");
@@ -1207,7 +1230,7 @@ mod tests {
         let kept = render_image(image::RgbaImage::new(2, 2));
         let closed = render_image(image::RgbaImage::new(2, 2));
         let weak = Arc::downgrade(&closed);
-        let mut thumbs = Thumbs { images: HashMap::from([(1, kept.clone()), (2, closed)]), generation: 0 };
+        let mut thumbs = Thumbs { images: HashMap::from([(1, kept.clone()), (2, closed)]), ..Thumbs::default() };
         thumbs.retain_live(&[win(1, "terminal", "DP-1")]);
         assert!(weak.upgrade().is_none());
         assert_eq!(thumbs.images.len(), 1);
@@ -1229,6 +1252,21 @@ mod tests {
                 assert_eq!(key_act(key, shift, false), None, "{key} acts while closing");
             }
         }
+    }
+
+    /// Switching the plugin off stops the running capture batch before its
+    /// next window, and a new opening replaces an older batch (#328).
+    #[test]
+    fn a_release_or_a_newer_batch_stops_the_running_capture() {
+        let mut thumbs = Thumbs::default();
+        let first = thumbs.start_batch();
+        assert!(!first.load(Ordering::Acquire));
+        let second = thumbs.start_batch();
+        assert!(first.load(Ordering::Acquire), "a newer batch replaces the older one");
+        assert!(!second.load(Ordering::Acquire));
+        thumbs.release();
+        assert!(second.load(Ordering::Acquire), "switched off: no further window is captured");
+        assert!(thumbs.batch.is_none());
     }
 
     #[test]
