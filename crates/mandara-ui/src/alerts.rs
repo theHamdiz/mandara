@@ -388,8 +388,10 @@ impl AutoReason {
     /// The value to send now, if any.
     fn next(&mut self) -> Option<bool> {
         if self.applied == Some(self.want) {
-            // Nothing pending: no retry either.
+            // Nothing pending: no retry either, and the next failure starts
+            // its backoff afresh.
             self.waiting = false;
+            self.failures = 0;
         }
         if self.sending.is_none() && !self.waiting && self.applied != Some(self.want) {
             self.sending = Some(self.want);
@@ -885,6 +887,15 @@ mod tests {
         assert_eq!(r.observed(false), None);
         assert!(!r.waiting);
         assert_eq!(r.retry(), None);
+        // Confirmed applied, the next failure starts from 1 s again.
+        assert_eq!(r.want(true), Some(true));
+        assert!(matches!(r.answered(false), AutoStep::Retry(_)));
+        assert_eq!(r.retry(), Some(true));
+        assert_eq!(r.answered(false), AutoStep::Retry(secs(2)));
+        assert_eq!(r.observed(true), None);
+        assert_eq!(r.failures, 0);
+        assert_eq!(r.want(false), Some(false));
+        assert_eq!(r.answered(false), AutoStep::Retry(secs(1)));
         // So does a wish that matches what is known to be applied.
         let mut r = AutoReason { want: true, applied: Some(false), ..Default::default() };
         assert_eq!(r.next(), Some(true));

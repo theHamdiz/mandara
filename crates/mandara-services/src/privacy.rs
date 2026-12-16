@@ -705,11 +705,11 @@ impl Portal {
     /// other apps' requests.
     fn make_room(&mut self, sender: &str) -> bool {
         let own = self.pending.iter().filter(|p| p.sender == sender).count();
-        if own >= MAX_REQUESTS_PER_APP || (self.pending.len() >= MAX_REQUESTS && own > 0) {
-            if let Some(i) = self.pending.iter().position(|p| p.sender == sender) {
-                self.pending.remove(i);
-                self.tidy();
-            }
+        if (own >= MAX_REQUESTS_PER_APP || (self.pending.len() >= MAX_REQUESTS && own > 0))
+            && let Some(i) = self.pending.iter().position(|p| p.sender == sender)
+        {
+            self.pending.remove(i);
+            self.tidy();
         }
         self.pending.len() < MAX_REQUESTS
     }
@@ -912,6 +912,17 @@ async fn watch_portal(w: &Writer) -> zbus::Result<()> {
             return Ok(());
         }
         let header = msg.header();
+        // Every portal reply on the bus arrives here: only the awaited ones
+        // are looked at further (checked before anything is copied).
+        if matches!(header.message_type(), MethodReturn | Error) {
+            let awaited = match (header.sender(), header.destination(), header.reply_serial()) {
+                (Some(from), Some(to), Some(serial)) => portal.awaits_reply(from.as_str(), to.as_str(), serial.get()),
+                _ => false,
+            };
+            if !awaited {
+                continue;
+            }
+        }
         let member = header.member().map(|m| m.as_str().to_string()).unwrap_or_default();
         let interface = header.interface().map(|i| i.as_str().to_string()).unwrap_or_default();
         let sender = header.sender().map(|s| s.as_str().to_string()).unwrap_or_default();
