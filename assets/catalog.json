@@ -856,5 +856,13 @@
     "motif": "tiles",
     "angle": 3,
     "panel": null
+  },
+  {
+    "id": "date-time",
+    "name": "Date, time & location",
+    "palette": "twilight",
+    "motif": "timer",
+    "angle": -4,
+    "panel": null
   }
 ]

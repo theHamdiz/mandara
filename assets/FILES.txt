@@ -112,6 +112,9 @@ assets/plugins/crashes/icon.svg
 assets/plugins/cursors/cover.png
 assets/plugins/cursors/icon.png
 assets/plugins/cursors/icon.svg
+assets/plugins/date-time/cover.png
+assets/plugins/date-time/icon.png
+assets/plugins/date-time/icon.svg
 assets/plugins/desktop-calendar/cover.png
 assets/plugins/desktop-calendar/icon.png
 assets/plugins/desktop-calendar/icon.svg
