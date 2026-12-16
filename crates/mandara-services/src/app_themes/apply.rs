@@ -304,12 +304,15 @@ pub fn sync(
     Ok(report)
 }
 
-/// Undoes every applied entry that is no longer enabled and writes nothing
-/// else: entries still enabled stay exactly as they are, even if the
-/// palette changed since. `theme apps disable` uses it while the App
-/// templates plugin is off, so a template can always be undone.
+/// Undoes the applied entries of `templates` (ids as `theme apps disable`
+/// takes them, `source:app`) that are no longer enabled, and writes nothing
+/// else: every other entry stays exactly as it is, even one switched off
+/// whose undo is still waiting, and entries still enabled keep their files
+/// even if the palette changed since. `theme apps disable` uses it while
+/// the App templates plugin is off, so a template can always be undone.
 pub fn retire_disabled(
     config: &AppThemesConfig,
+    templates: &[String],
     locations: &Locations,
     cancel: &AtomicBool,
     superseded: &dyn Fn() -> bool,
@@ -328,7 +331,8 @@ pub fn retire_disabled(
         .keys()
         .filter(|id| {
             id.split_once('/').is_some_and(|(package, entry)| {
-                !enabled.contains(package) || (package == "user" && !config.user.get(entry).is_some_and(|template| template.enabled))
+                templates.iter().any(|template| names(template, package, entry))
+                    && (!enabled.contains(package) || (package == "user" && !config.user.get(entry).is_some_and(|template| template.enabled)))
             })
         })
         .cloned()
@@ -350,6 +354,16 @@ pub fn retire_disabled(
     report.files.sort();
     report.files.dedup();
     Ok(report)
+}
+
+/// Whether `template` (`source:app`) names the applied entry `package/entry`:
+/// one of your own templates is its own entry, a catalog template owns
+/// every entry of its package.
+fn names(template: &str, package: &str, entry: &str) -> bool {
+    match template.split_once(':') {
+        Some(("user", app)) => package == "user" && entry == app,
+        _ => package == template,
+    }
 }
 
 /// The undo records of what is applied (none yet: empty).
@@ -698,26 +712,51 @@ mod tests {
     fn retiring_only_undoes_the_disabled_template_and_writes_nothing_else() {
         let root = tempfile::tempdir().unwrap();
         let locations = locations(root.path());
-        let (off, kept) = (locations.home.join("off.css"), locations.home.join("kept.css"));
+        let (off, stale, kept) = (locations.home.join("off.css"), locations.home.join("stale.css"), locations.home.join("kept.css"));
         std::fs::write(&off, "mine").unwrap();
+        std::fs::write(&stale, "also mine").unwrap();
         let entry = |path: &Path| Template { enabled: true, content: Some("themed".into()), output_path: Paths::One(path.into()), ..Default::default() };
-        let mut config = AppThemesConfig { user: [("off".into(), entry(&off)), ("kept".into(), entry(&kept))].into(), ..Default::default() };
+        let mut config = AppThemesConfig { user: [("off".into(), entry(&off)), ("stale".into(), entry(&stale)), ("kept".into(), entry(&kept))].into(), ..Default::default() };
         let cancel = AtomicBool::new(false);
         assert!(sync(&config, &theme(), &locations, &cancel, &|| false).unwrap().errors.is_empty());
         assert_eq!(std::fs::read_to_string(&off).unwrap(), "themed");
-        // `theme apps disable user:off` with App templates off: the other
-        // template changed too, but only the undo runs.
+        // `stale` was switched off too, but its undo is still waiting (an
+        // interrupted or failed cleanup). `theme apps disable user:off`
+        // with App templates off undoes `off` alone: `stale` keeps its
+        // files and its undo record, and the template that changed is not
+        // rewritten.
         config.user.get_mut("off").unwrap().enabled = false;
+        config.user.get_mut("stale").unwrap().enabled = false;
         config.user.get_mut("kept").unwrap().content = Some("rethemed".into());
-        let report = retire_disabled(&config, &locations, &cancel, &|| false).unwrap();
+        let report = retire_disabled(&config, &["user:off".into()], &locations, &cancel, &|| false).unwrap();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
-        assert_eq!(std::fs::read_to_string(&off).unwrap(), "mine", "the disabled template is undone");
+        assert_eq!(std::fs::read_to_string(&off).unwrap(), "mine", "the named template is undone");
+        assert_eq!(std::fs::read_to_string(&stale).unwrap(), "themed", "another switched-off template is left alone");
         assert_eq!(std::fs::read_to_string(&kept).unwrap(), "themed", "nothing else is written");
         let applied = read_applied(&locations).unwrap();
-        assert!(!applied.entries.contains_key("user/off") && applied.entries.contains_key("user/kept"));
+        assert!(!applied.entries.contains_key("user/off"));
+        assert!(applied.entries.contains_key("user/stale") && applied.entries.contains_key("user/kept"));
+        // Naming a template still enabled undoes nothing.
+        let report = retire_disabled(&config, &["user:kept".into()], &locations, &cancel, &|| false).unwrap();
+        assert!(report.files.is_empty() && report.errors.is_empty());
+        assert!(read_applied(&locations).unwrap().entries.contains_key("user/kept"));
+        // Its own name undoes the waiting one.
+        assert!(retire_disabled(&config, &["user:stale".into()], &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(std::fs::read_to_string(&stale).unwrap(), "also mine");
         // Nothing applied: nothing to do.
         let empty = tempfile::tempdir().unwrap();
-        assert!(retire_disabled(&config, &super::tests::locations(empty.path()), &cancel, &|| false).unwrap().files.is_empty());
+        assert!(retire_disabled(&config, &["user:off".into()], &super::tests::locations(empty.path()), &cancel, &|| false).unwrap().files.is_empty());
+    }
+
+    #[test]
+    fn a_disabled_id_names_its_own_entries_only() {
+        assert!(names("user:off", "user", "off"));
+        assert!(!names("user:off", "user", "kept"));
+        assert!(names("community:bat", "community:bat", "bat"));
+        assert!(names("community:bat", "community:bat", "extra"), "a catalog template owns every entry of its package");
+        assert!(!names("community:bat", "community:rofi", "bat"));
+        assert!(!names("community:bat", "user", "bat"));
+        assert!(!names("user:bat", "community:bat", "bat"));
     }
 
     #[test]

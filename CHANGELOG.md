@@ -139,9 +139,11 @@ can switch off in Studio → Plugins without losing a setting.
 - **App templates is a plugin.** Studio → Templates now belongs to the
   App templates plugin, on by default, with its setup switch and Apply
   button grouped at the top of the page. Switched off, Mandara stops
-  writing your palette into other apps (`mandara msg theme apps disable`
-  still undoes a template), and they keep the colours they
-  already have. Mandara now has 98 built-in plugins. (#334)
+  writing your palette into other apps, which keep the colours they
+  already have: an update already waiting or under way stops before its
+  next app (a template or setup command already running finishes).
+  `mandara msg theme apps disable` still undoes the template you name,
+  and only that one. Mandara now has 98 built-in plugins. (#334)
 
 
 ### Improved

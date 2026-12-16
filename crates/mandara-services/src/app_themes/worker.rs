@@ -25,9 +25,10 @@ pub struct Inputs {
     pub integrations: IntegrationsConfig,
     pub font_family: String,
     pub image: PathBuf,
-    /// Only undo the templates switched off since they were applied
-    /// ([`apply::retire_disabled`]) and write nothing else.
-    pub undo_only: bool,
+    /// Only undo these templates (`source:app`, as `theme apps disable`
+    /// takes them) if they are switched off ([`apply::retire_disabled`]),
+    /// and write nothing else. [`Worker::stop_exports`] never stops it.
+    pub undo_only: Option<Vec<String>>,
 }
 
 pub fn targets(i: &IntegrationsConfig) -> (Targets, AppTargets) {
@@ -63,6 +64,9 @@ pub fn targets(i: &IntegrationsConfig) -> (Targets, AppTargets) {
 /// Callers waiting for the same export share its result; repeated commands
 /// cannot retain an unbounded number of reply channels.
 const MAX_WAITERS: usize = 8;
+
+const REPLACED: &str = "a newer app-theme request replaced this one";
+const STOPPED: &str = "App templates was switched off";
 
 struct Request {
     inputs: Arc<Inputs>,
@@ -103,7 +107,16 @@ pub struct Worker {
     wake: async_channel::Sender<()>,
     requests: Arc<Mutex<Requests>>,
     generation: Arc<AtomicU64>,
+    /// Exports (not undos) up to this generation were stopped by
+    /// [`Worker::stop_exports`].
+    stopped: Arc<AtomicU64>,
     cancel: Arc<AtomicBool>,
+}
+
+/// Whether [`Worker::stop_exports`] stopped this request: every export
+/// submitted before it, never an undo.
+fn stopped(inputs: &Inputs, generation: u64, stopped: &AtomicU64) -> bool {
+    inputs.undo_only.is_none() && generation <= stopped.load(Ordering::Acquire)
 }
 
 fn failed(error: impl Into<String>) -> Arc<Report> {
@@ -124,8 +137,9 @@ impl Worker {
         let (wake, receiver) = async_channel::bounded(1);
         let requests = Arc::new(Mutex::new(Requests::default()));
         let generation = Arc::new(AtomicU64::new(0));
+        let stop_mark = Arc::new(AtomicU64::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
-        let (queue, latest, shutdown) = (requests.clone(), generation.clone(), cancel.clone());
+        let (queue, latest, shutdown, stop) = (requests.clone(), generation.clone(), cancel.clone(), stop_mark.clone());
         let exporter = Arc::new(exporter);
         crate::runtime::spawn("app-themes", async move {
             while receiver.recv().await.is_ok() {
@@ -152,26 +166,29 @@ impl Worker {
                     let (report, finished) = if let Some(previous) = previous {
                         (previous, true)
                     } else {
-                        let (job, latest, shutdown, exporter) = (
+                        let (job, latest, shutdown, stop, exporter) = (
                             inputs.clone(),
                             latest.clone(),
                             shutdown.clone(),
+                            stop.clone(),
                             exporter.clone(),
                         );
                         crate::runtime::unblock(move || {
-                            let superseded = || latest.load(Ordering::Acquire) != generation;
-                            if superseded() || shutdown.load(Ordering::Acquire) {
-                                return (
-                                    failed("a newer app-theme request replaced this one"),
-                                    false,
-                                );
+                            // A switch-off stops an export like a newer
+                            // request does: after the lock, between apps and
+                            // templates, before the next setup command.
+                            let switched_off = || stopped(&job, generation, &stop);
+                            let superseded = || latest.load(Ordering::Acquire) != generation || switched_off();
+                            let ended = || {
+                                (superseded() || shutdown.load(Ordering::Acquire))
+                                    .then(|| (failed(if switched_off() { STOPPED } else { REPLACED }), false))
+                            };
+                            if let Some(ended) = ended() {
+                                return ended;
                             }
                             let result = exporter.export(&job, &shutdown, &superseded);
-                            if superseded() || shutdown.load(Ordering::Acquire) {
-                                return (
-                                    failed("a newer app-theme request replaced this one"),
-                                    false,
-                                );
+                            if let Some(ended) = ended() {
+                                return ended;
                             }
                             let report = result
                                 .map(Arc::new)
@@ -183,6 +200,9 @@ impl Worker {
                     };
                     let active = {
                         let mut requests = queue.lock();
+                        // An export stopped as it finished isn't reused once
+                        // App templates is back on.
+                        let finished = finished && !stopped(&inputs, generation, &stop);
                         requests.completed = finished.then_some(inputs);
                         requests.status = report.clone();
                         requests.active.take()
@@ -199,11 +219,12 @@ impl Worker {
             wake,
             requests,
             generation,
+            stopped: stop_mark,
             cancel,
         }
     }
 
-    pub fn submit(&self, inputs: Inputs, force: bool) -> async_channel::Receiver<Arc<Report>> {
+    pub fn submit(&self, mut inputs: Inputs, force: bool) -> async_channel::Receiver<Arc<Report>> {
         let (reply, receiver) = async_channel::bounded(1);
         let mut requests = self.requests.lock();
         if !force {
@@ -211,11 +232,11 @@ impl Worker {
                 .pending
                 .as_ref()
                 .is_some_and(|request| *request.inputs == inputs);
+            // A stopped export is never joined: it writes nothing more.
             let matching_active = requests.pending.is_none()
-                && requests
-                    .active
-                    .as_ref()
-                    .is_some_and(|request| *request.inputs == inputs);
+                && requests.active.as_ref().is_some_and(|request| {
+                    *request.inputs == inputs && !stopped(&request.inputs, request.generation, &self.stopped)
+                });
             let matching = if matching_pending {
                 requests.pending.as_mut()
             } else if matching_active {
@@ -232,9 +253,28 @@ impl Worker {
                 return receiver;
             }
         }
+        let mut replies = vec![reply];
+        if let Some(undo) = inputs.undo_only.as_mut() {
+            // An undo replacing another (a second `theme apps disable` before
+            // the first finished) takes the first one's templates and callers
+            // with it, so every template asked for is undone.
+            let Requests { pending, active, .. } = &mut *requests;
+            let earlier = pending.as_mut().into_iter().chain(active.as_mut());
+            for request in earlier.filter(|request| request.inputs.undo_only.is_some()) {
+                if replies.len() + request.replies.len() > MAX_WAITERS {
+                    continue;
+                }
+                for template in request.inputs.undo_only.iter().flatten() {
+                    if !undo.contains(template) {
+                        undo.push(template.clone());
+                    }
+                }
+                replies.append(&mut request.replies);
+            }
+        }
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         if let Some(old) = requests.pending.take() {
-            let report = failed("a newer app-theme request replaced this one");
+            let report = failed(REPLACED);
             for reply in old.replies {
                 let _ = reply.try_send(report.clone());
             }
@@ -243,10 +283,29 @@ impl Worker {
             inputs: Arc::new(inputs),
             generation,
             force,
-            replies: vec![reply],
+            replies,
         });
         let _ = self.wake.force_send(());
         receiver
+    }
+
+    /// App templates was switched off: every export queued or running
+    /// stops writing. One waiting is dropped; one under way stops after the
+    /// lock, between apps and templates and before the next setup command
+    /// (a template or setup command already under way finishes). Undo
+    /// requests carry on, and the next export after this one starts fresh.
+    pub fn stop_exports(&self) {
+        let mut requests = self.requests.lock();
+        self.stopped.fetch_max(self.generation.load(Ordering::Acquire), Ordering::AcqRel);
+        requests.completed = None;
+        if requests.pending.as_ref().is_some_and(|request| request.inputs.undo_only.is_none())
+            && let Some(old) = requests.pending.take()
+        {
+            let report = failed(STOPPED);
+            for reply in old.replies {
+                let _ = reply.try_send(report.clone());
+            }
+        }
     }
 
     pub fn status(&self) -> Arc<Report> {
@@ -277,7 +336,7 @@ fn export_at(
     cancel: &AtomicBool,
     superseded: &dyn Fn() -> bool,
 ) -> anyhow::Result<Report> {
-    if inputs.undo_only {
+    if let Some(templates) = &inputs.undo_only {
         if !super::file_io::present(&locations.applied())? {
             return Ok(Report::default());
         }
@@ -285,7 +344,7 @@ fn export_at(
         if superseded() || cancel.load(Ordering::Acquire) {
             return Ok(Report::default());
         }
-        return apply::retire_disabled(&inputs.integrations.app_themes, locations, cancel, superseded);
+        return apply::retire_disabled(&inputs.integrations.app_themes, templates, locations, cancel, superseded);
     }
     let generated = locations.config.join("mandara/generated");
     let ledger_path = locations.ledger();
@@ -310,6 +369,11 @@ fn export_at(
         &locations.config,
         &mut ledger,
     );
+    let ended = || superseded() || cancel.load(Ordering::Acquire);
+    if ended() {
+        ledger.store(&ledger_path)?;
+        return Ok(Report { files: native.files, errors: native.errors, ..Default::default() });
+    }
     if targets.gtk {
         use mandara_theme::templates::{gtk, gtk_flatpak_directories, install_gtk_stylesheet};
         match gtk_flatpak_directories(&locations.home, "gtk-4.0") {
@@ -334,6 +398,9 @@ fn export_at(
         &mut ledger,
     ));
     ledger.store(&ledger_path)?;
+    if ended() {
+        return Ok(Report { files: native.files, errors: native.errors, ..Default::default() });
+    }
     // Built-in KDE / Qt switches write the scheme files above; apply them so
     // Dolphin and other Qt apps actually read Mandara's palette (not a stale
     // qt6ct path or an unselected .colors file). Turning a switch off puts
@@ -405,18 +472,25 @@ mod tests {
         calls: Arc<std::sync::atomic::AtomicUsize>,
         started: std::sync::mpsc::Sender<()>,
         release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+        /// What each export was asked to undo.
+        undos: Arc<std::sync::Mutex<Vec<Option<Vec<String>>>>>,
+        /// Whether the first export, once released, would stop before its
+        /// next app or template.
+        first_stopped: Arc<AtomicBool>,
     }
     impl Exporter for Mock {
         fn export(
             &self,
-            _: &Inputs,
+            inputs: &Inputs,
             _: &AtomicBool,
-            _: &dyn Fn() -> bool,
+            superseded: &dyn Fn() -> bool,
         ) -> anyhow::Result<Report> {
             let number = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            self.undos.lock().unwrap().push(inputs.undo_only.clone());
             if number == 1 {
                 self.started.send(()).unwrap();
                 self.release.lock().unwrap().recv().unwrap();
+                self.first_stopped.store(superseded(), Ordering::SeqCst);
             }
             Ok(Report {
                 files: vec![number.to_string().into()],
@@ -432,7 +506,7 @@ mod tests {
             integrations: Default::default(),
             font_family: "Inter".into(),
             image: "wallpaper.webp".into(),
-            undo_only: false,
+            undo_only: None,
         }
     }
 
@@ -442,11 +516,11 @@ mod tests {
         let locations = locations(root.path());
         let mut job = inputs();
         job.integrations.ghostty = true;
-        job.undo_only = true;
+        job.undo_only = Some(vec!["user:gone".into()]);
         let report = export_at(&job, &locations, &AtomicBool::new(false), &|| false).unwrap();
         assert!(report.files.is_empty() && report.errors.is_empty());
         assert!(!locations.config.join("mandara/generated").exists() && !locations.cache.join("mandara/themes").exists(), "no theme is written");
-        job.undo_only = false;
+        job.undo_only = None;
         assert!(!export_at(&job, &locations, &AtomicBool::new(false), &|| false).unwrap().files.is_empty(), "a normal export does write");
     }
 
@@ -555,6 +629,8 @@ mod tests {
             calls: calls.clone(),
             started,
             release: std::sync::Mutex::new(blocked),
+            undos: Default::default(),
+            first_stopped: Default::default(),
         });
         let first = worker.submit(inputs(), true);
         waiting.recv().unwrap();
@@ -571,6 +647,131 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
+    /// A worker whose first export waits for `release`, with what its
+    /// exports saw.
+    struct Blocked {
+        worker: Worker,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+        undos: Arc<std::sync::Mutex<Vec<Option<Vec<String>>>>>,
+        first_stopped: Arc<AtomicBool>,
+        started: std::sync::mpsc::Receiver<()>,
+        release: std::sync::mpsc::Sender<()>,
+    }
+    fn blocked() -> Blocked {
+        let (calls, undos, first_stopped) = (Arc::new(std::sync::atomic::AtomicUsize::new(0)), Arc::default(), Arc::new(AtomicBool::new(false)));
+        let (started, waiting) = std::sync::mpsc::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let worker = Worker::new(Mock { calls: calls.clone(), started, release: std::sync::Mutex::new(blocked), undos: Arc::clone(&undos), first_stopped: first_stopped.clone() });
+        Blocked { worker, calls, undos, first_stopped, started: waiting, release }
+    }
+    fn stopped_report(report: &Report) -> bool {
+        report.errors.values().any(|error| error == STOPPED)
+    }
+    fn undo(templates: &[&str]) -> Inputs {
+        Inputs { undo_only: Some(templates.iter().map(|t| (*t).to_owned()).collect()), ..inputs() }
+    }
+
+    #[test]
+    fn switching_app_templates_off_stops_queued_and_running_exports() {
+        let b = blocked();
+        let running = b.worker.submit(inputs(), true);
+        b.started.recv().unwrap();
+        let mut other = inputs();
+        other.font_family = "Other".into();
+        let queued = b.worker.submit(other, false);
+        b.worker.stop_exports();
+        // The export waiting behind it never starts.
+        assert!(stopped_report(&queued.recv_blocking().unwrap()));
+        b.release.send(()).unwrap();
+        // The one under way stops before its next app or template: no newer
+        // request exists, only the switch-off.
+        assert!(stopped_report(&running.recv_blocking().unwrap()));
+        assert!(b.first_stopped.load(Ordering::SeqCst));
+        assert_eq!(b.calls.load(Ordering::SeqCst), 1);
+        // Back on: the same export runs afresh instead of reusing anything.
+        let fresh = b.worker.submit(inputs(), false).recv_blocking().unwrap();
+        assert!(fresh.errors.is_empty(), "{:?}", fresh.errors);
+        assert_eq!(fresh.files, vec![PathBuf::from("2")]);
+        assert_eq!(b.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn switching_back_on_never_joins_a_stopped_export() {
+        let b = blocked();
+        let running = b.worker.submit(inputs(), true);
+        b.started.recv().unwrap();
+        b.worker.stop_exports();
+        // Back on before the stopped export finished, with the same inputs.
+        let fresh = b.worker.submit(inputs(), false);
+        b.release.send(()).unwrap();
+        assert!(!running.recv_blocking().unwrap().errors.is_empty());
+        let fresh = fresh.recv_blocking().unwrap();
+        assert!(fresh.errors.is_empty(), "{:?}", fresh.errors);
+        assert_eq!(b.calls.load(Ordering::SeqCst), 2);
+        // And an export finished before the switch-off isn't reused after it.
+        b.worker.stop_exports();
+        assert!(b.worker.submit(inputs(), false).recv_blocking().unwrap().errors.is_empty());
+        assert_eq!(b.calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn undos_carry_on_through_a_switch_off() {
+        // An undo under way finishes.
+        let b = blocked();
+        let running = b.worker.submit(undo(&["user:a"]), true);
+        b.started.recv().unwrap();
+        b.worker.stop_exports();
+        b.release.send(()).unwrap();
+        assert!(running.recv_blocking().unwrap().errors.is_empty());
+        assert!(!b.first_stopped.load(Ordering::SeqCst));
+        // An undo waiting behind a stopped export still runs.
+        let b = blocked();
+        let export = b.worker.submit(inputs(), true);
+        b.started.recv().unwrap();
+        let waiting = b.worker.submit(undo(&["user:a"]), true);
+        b.worker.stop_exports();
+        b.release.send(()).unwrap();
+        assert!(!export.recv_blocking().unwrap().errors.is_empty());
+        assert!(waiting.recv_blocking().unwrap().errors.is_empty());
+        assert_eq!(*b.undos.lock().unwrap(), vec![None, Some(vec!["user:a".to_owned()])]);
+    }
+
+    #[test]
+    fn a_second_undo_takes_the_first_ones_templates_and_callers_along() {
+        let b = blocked();
+        let first = b.worker.submit(undo(&["user:a"]), true);
+        b.started.recv().unwrap();
+        let second = b.worker.submit(undo(&["community:b"]), true);
+        let again = b.worker.submit(undo(&["user:a"]), true);
+        b.release.send(()).unwrap();
+        let (first, second, again) = (first.recv_blocking().unwrap(), second.recv_blocking().unwrap(), again.recv_blocking().unwrap());
+        assert!(first.errors.is_empty() && second.errors.is_empty(), "{:?} {:?}", first.errors, second.errors);
+        assert!(Arc::ptr_eq(&first, &second) && Arc::ptr_eq(&second, &again), "one undo answers every caller");
+        let undos = b.undos.lock().unwrap();
+        assert_eq!(undos.len(), 2);
+        assert_eq!(undos[1], Some(vec!["user:a".to_owned(), "community:b".to_owned()]), "each template once");
+    }
+
+    #[test]
+    fn an_export_stopped_after_its_built_in_apps_keeps_their_ownership_record() {
+        use mandara_theme::templates::custom::{Paths, Template};
+        let root = tempfile::tempdir().unwrap();
+        let locations = locations(root.path());
+        let own = locations.home.join("own.css");
+        let mut job = inputs();
+        job.integrations.ghostty = true;
+        job.integrations.app_themes.user.insert("own".into(), Template { enabled: true, content: Some("themed".into()), output_path: Paths::One(own.clone()), ..Default::default() });
+        // Switched off once the lock is held and the built-in apps are written.
+        let checks = std::cell::Cell::new(0);
+        let stopped = || { checks.set(checks.get() + 1); checks.get() > 1 };
+        let report = export_at(&job, &locations, &AtomicBool::new(false), &stopped).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(locations.config.join("ghostty/themes/mandara").exists());
+        assert_eq!(Ledger::read(&locations.ledger()).unwrap().files.len(), 1, "what was written stays owned, so it can be undone");
+        assert!(!own.exists(), "no template is applied after the switch-off");
+        assert!(!locations.applied().exists());
+    }
+
     #[test]
     fn every_palette_role_and_template_context_participates_in_invalidation() {
         let original = Inputs {
@@ -580,7 +781,7 @@ mod tests {
             integrations: Default::default(),
             font_family: "Inter".into(),
             image: "wallpaper.webp".into(),
-            undo_only: false,
+            undo_only: None,
         };
         let mut changed = original.clone();
         changed.palette.on_surface = mandara_theme::Color::hex("#ffcc00");
