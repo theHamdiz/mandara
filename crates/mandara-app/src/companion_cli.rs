@@ -1,6 +1,7 @@
 //! `mandara companion`: list, check, install and remove the first-party
-//! companion executables that live beside `mandara` (the on-device AI agent
-//! is the first: `mandara-agent`). Plain file work on this install; no
+//! companion executables that live beside `mandara` (`mandara-agent`, the
+//! on-device AI agent; `mandara-wallgen`, the wallpaper generator;
+//! `mandara-boot-look`, Boot look). Plain file work on this install; no
 //! running shell is needed. Logic in
 //! `mandara_services::self_update::companions`.
 

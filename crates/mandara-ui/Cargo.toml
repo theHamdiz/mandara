@@ -32,7 +32,7 @@ image.workspace = true
 # Video wallpapers: demux, AV1 decode, YUV conversion into wl_shm buffers.
 mandara-media.workspace = true
 # The wallpaper generator plugin's engine.
-mandara-wallgen.workspace = true
+mandara-wallgen-model.workspace = true
 tiny-skia.workspace = true
 # Already used by image: stream full reading cards without a full-height RGBA buffer.
 png = { version = "0.18.1", default-features = false }

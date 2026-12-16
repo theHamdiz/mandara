@@ -1,4 +1,5 @@
-//! Mandara's procedural wallpaper engine.
+//! Mandara's procedural wallpaper engine, shipped as the `mandara-wallgen`
+//! companion beside the shell (see [`serve`] for its protocol).
 //!
 //! A [`Recipe`] (style, seed, palette, parameters, light or dark) fully
 //! determines a wallpaper. [`render`] turns it into pixels at any size:
@@ -14,8 +15,10 @@
 //!   shell theme; every blend happens in OKLab.
 //! * Scheduling helpers: [`next_due`] and [`prune`].
 //!
-//! The engine has no UI dependency; the wallpaper-generator plugin and
-//! Studio build on it.
+//! The recipes, styles, palettes and file bookkeeping live in
+//! `mandara-wallgen-model`, which the shell links; this engine is linked
+//! only into the companion, which the wallpaper-generator plugin, the
+//! picker and Studio start for every picture.
 
 mod color;
 mod dither;
@@ -23,25 +26,21 @@ mod fmath;
 mod noise;
 mod output;
 mod palette;
-mod params;
-mod recipe;
 mod render;
-mod resolution;
-mod schedule;
-mod style;
+pub mod serve;
 mod styles;
 mod video;
 
 use image::RgbImage;
+use mandara_wallgen_model::output as files;
+use mandara_wallgen_model::{params, recipe, style};
 
-pub use output::{DEFAULT_JPEG_QUALITY, Format, Generated, OutputOptions, encode, encode_resolved, is_generated, prune, recipe_for, sidecar_path};
-pub use palette::{DEFAULT_PALETTE, MAX_STOPS, MIN_STOPS, NamedPalette, PALETTES, PaletteSpec, named_palette, palettes, parse_hex};
-pub use params::{COMMON_PARAMS, ParamSpec};
-pub use recipe::{RECIPE_VERSION, Recipe};
-pub use resolution::{Resolution, MAX_PIXELS};
-pub use schedule::{is_due, next_due};
-pub use style::Style;
-pub use video::{VideoOptions, render_video};
+pub use mandara_wallgen_model::{COMMON_PARAMS, DEFAULT_JPEG_QUALITY, DEFAULT_PALETTE, Format, Generated, MAX_PIXELS, MAX_STOPS, MIN_STOPS, NamedPalette, OutputOptions, PALETTES, PaletteSpec, ParamSpec, RECIPE_VERSION, Recipe, Resolution, Style, VideoOptions, is_due, is_generated, named_palette, next_due, palettes, parse_hex, protocol, prune, recipe_for, sidecar_path};
+pub use output::{encode, encode_resolved};
+pub use video::render_video;
+
+/// Identifies this engine in recipe sidecars.
+pub const ENGINE: &str = concat!("mandara-wallgen ", env!("CARGO_PKG_VERSION"));
 
 /// Renders `recipe` at `width × height` (each at least 1).
 pub fn render(recipe: &Recipe, width: u32, height: u32) -> RgbImage {
@@ -69,9 +68,9 @@ pub fn save(recipe: &Recipe, options: &OutputOptions) -> Result<Generated, Strin
     // `Lossless` resolves to WebP or PNG here, and names the file by it.
     let (bytes, format) = encode_resolved(&img, options.format)?;
     drop(img);
-    let stem = options.name.clone().unwrap_or_else(|| output::default_stem(recipe, width, height));
-    let path = output::unique_path(&options.dir, &stem, format.extension());
-    output::write_atomic(&path, &bytes).map_err(|e| output::io_error(&path, &e))?;
-    let recipe_path = output::write_sidecar(&path, recipe, width, height, "image")?;
+    let stem = options.name.clone().unwrap_or_else(|| files::default_stem(recipe, width, height));
+    let path = files::unique_path(&options.dir, &stem, format.extension());
+    files::write_atomic(&path, &bytes).map_err(|e| files::io_error(&path, &e))?;
+    let recipe_path = files::write_sidecar(&path, recipe, width, height, "image", ENGINE)?;
     Ok(Generated { path, recipe_path, width, height, bytes: bytes.len() as u64 })
 }

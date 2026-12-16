@@ -14,9 +14,12 @@
 //!
 //! Applying always opens the plan first (every file and command), then
 //! asks for administrator approval; the root side backs everything up and
-//! checks with the tools' own checkers (`mandara_services::boot`).
-//! Downloads, detection, decoding and applying run off the UI thread;
-//! everything this page holds is dropped when you leave it.
+//! checks with the tools' own checkers. All of that, detection, downloads
+//! and every picture are the `mandara-boot-look` companion's
+//! (`mandara_services::boot::client`), one short-lived process per
+//! request: Studio holds only the pictures it shows, at the size it shows
+//! them, and drops everything when you leave the page. Without the
+//! companion the page offers to install it.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -24,15 +27,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, anchored, deferred, div, img, point, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, AppContext as _, ClickEvent, Context, Entity, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, anchored, deferred, div, img, point, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::boot::catalog::{self, BootTheme, Variant};
 use mandara_services::boot::detect::{Detection, Firmware, Loader};
 use mandara_services::boot::helper::{Outcome, Record};
-use mandara_services::boot::image::{self, Options, Position, Spinner};
-use mandara_services::boot::plan::{self, Approved, LimineStyle, Plan, Request, SplashChoice, Staged, Step};
+use mandara_services::boot::image::{Options, Position, Spinner};
+use mandara_services::boot::client;
+use mandara_services::boot::plan::{Approved, LimineStyle, Plan, Request, SplashChoice, Staged, Step};
 use mandara_services::boot::stage::{self, FromImage};
 use mandara_services::boot::theme::Kind;
 use mandara_theme::{Color, MandaraPalette};
@@ -41,6 +45,7 @@ use mandara_ui::icons::icon;
 use mandara_ui::plugins::boot_look::{DEFAULT_SCREEN, ID};
 
 use super::StudioView;
+use super::companion_card::CompanionCard;
 use super::compositor_page::{badge, button, chip, tip};
 use super::plugin_gate::Gate;
 use super::themes_page::section_head;
@@ -117,10 +122,9 @@ struct Job {
 
 #[derive(Default)]
 struct ImageFlow {
+    /// The picture in use, once the companion drew it.
     path: Option<PathBuf>,
     opts: Options,
-    /// The checked picture, shared with preview jobs.
-    source: Option<Arc<image::Source>>,
     preview: Option<Arc<RenderImage>>,
     /// Bumped on every change: older preview results are dropped.
     generation: u64,
@@ -169,6 +173,13 @@ struct BootStudio {
     menu_size: usize,
     limine_image: bool,
     dialog: Option<Dialog>,
+    /// The `mandara-boot-look` companion's card, and a fresh look at the
+    /// machine when it changes.
+    companion: Option<Entity<CompanionCard>>,
+    companion_watch: Option<gpui::Subscription>,
+    /// Why the last look at the machine failed (the companion is missing,
+    /// …): tried again when the companion changes.
+    failed: Option<String>,
 }
 impl Global for BootStudio {}
 
@@ -190,8 +201,11 @@ pub(super) fn release(cx: &mut gpui::App) {
     let mut images: Vec<Arc<RenderImage>> = s.previews.drain().map(|(_, i)| i).collect();
     s.previews.shrink_to_fit();
     images.extend(s.image.preview.take());
-    s.image.source = None;
+    s.image.path = None;
     s.image.generation += 1;
+    s.failed = None;
+    s.companion = None;
+    s.companion_watch = None;
     if !matches!(s.dialog.as_ref().map(|d| &d.state), Some(DialogState::Running)) {
         s.dialog = None;
     }
@@ -322,28 +336,11 @@ fn forget_previews(s: &mut BootStudio, which: impl Fn(Kind, &str) -> bool) -> Ve
     gone.into_iter().filter_map(|key| s.previews.remove(&key)).collect()
 }
 
-/// A theme picture decoded to fill a card (in a job).
-fn decode_preview(kind: Kind, dir: PathBuf) -> Option<Arc<RenderImage>> {
-    let pick = mandara_services::boot::theme::preview(kind, &dir)?;
-    let mut reader = ::image::ImageReader::open(&pick.file).ok()?.with_guessed_format().ok()?;
-    let mut limits = ::image::Limits::default();
-    limits.max_alloc = Some(256 << 20);
-    reader.limits(limits);
-    let picture = reader.decode().ok()?.into_rgba8();
-    let src = image::Source::Raster(picture);
+/// A theme's picture, drawn by the companion at the card's size (in a job).
+fn theme_picture(kind: Kind, dir: PathBuf) -> Option<Arc<RenderImage>> {
     let (w, h) = PREVIEW_DECODE;
-    let out = match pick.screen {
-        // A splash element sits on the dark screen it is drawn on.
-        false => {
-            let mut canvas = ::image::RgbaImage::from_pixel(w, h, ::image::Rgba([0, 0, 0, u8::MAX]));
-            let frame = src.fit(w as f32 * 0.6, h as f32 * 0.6);
-            ::image::imageops::overlay(&mut canvas, &frame, (i64::from(w) - i64::from(frame.width())) / 2, (i64::from(h) - i64::from(frame.height())) / 2);
-            canvas
-        }
-        true => src.cover(w, h),
-    };
-    drop(src);
-    Some(mandara_ui::backdrop::widgets::render_image(out))
+    let picture = client::theme_preview(kind, &dir, w, h).ok()??;
+    Some(mandara_ui::backdrop::widgets::render_image(picture))
 }
 
 impl StudioView {
@@ -352,32 +349,37 @@ impl StudioView {
             return;
         }
         st(cx).detecting = true;
-        let reload_image = st(cx).image.source.is_none();
+        let reload_image = st(cx).image.path.is_none();
         let task = cx.background_executor().spawn(async move {
-            let det = mandara_services::boot::detect::detect_now();
-            let records = mandara_services::boot::helper::records(&mandara_services::boot::Sys::real());
-            // The picture used last time, ready again.
-            let last = reload_image.then(|| stage::last_image(&stage::Env::current())).flatten().and_then(|p| image::load(&p).ok().map(|src| (p, src)));
-            (det, records, read_staged(), last)
+            let status = client::status();
+            // The picture used last time, offered again.
+            let last = reload_image.then(|| stage::last_image(&stage::Env::current())).flatten();
+            (status, read_staged(), last)
         });
         cx.spawn(async move |this, cx| {
-            let (det, records, staged, last) = task.await;
+            let (status, staged, last) = task.await;
             let _ = this.update(cx, |this, cx| {
                 let s = st(cx);
                 s.detecting = false;
+                let (det, records) = match status {
+                    Ok(found) => found,
+                    Err(e) => {
+                        s.failed = Some(e);
+                        cx.notify();
+                        return;
+                    }
+                };
+                s.failed = None;
                 s.det = Some(Arc::new(det));
                 s.records = records;
                 s.staged = staged;
                 for i in forget_previews(st(cx), |_, _| true) {
                     cx.drop_image(i, None);
                 }
-                let s = st(cx);
-                if let Some((path, src)) = last
-                    && s.image.source.is_none()
+                if let Some(path) = last
+                    && st(cx).image.path.is_none()
                 {
-                    s.image.path = Some(path);
-                    s.image.source = Some(Arc::new(src));
-                    this.boot_image_preview(cx);
+                    this.boot_image_load(path, false, cx);
                 }
                 cx.notify();
             });
@@ -396,7 +398,7 @@ impl StudioView {
         let from = preview_from(st(cx), source, kind, name)?;
         let generation = begin_load(st(cx), &key)?;
         let name = name.to_string();
-        let task = cx.background_executor().spawn(async move { decode_preview(kind, from.dir(kind, &name)?) });
+        let task = cx.background_executor().spawn(async move { theme_picture(kind, from.dir(kind, &name)?) });
         cx.spawn(async move |this, cx| {
             let image = task.await;
             let _ = this.update(cx, |_, cx| {
@@ -422,7 +424,7 @@ impl StudioView {
         s.errors.remove(name);
         s.jobs.insert(name, Job { progress: progress.clone(), cancel: cancel.clone() });
         let (watched, finished) = (cancel.clone(), cancel.clone());
-        let task = cx.background_executor().spawn(async move { stage::stage_catalog(theme, variant, &stage::Env::current(), &|f| progress.store((f * PERMILLE) as u32, Ordering::Relaxed), &cancel) });
+        let task = cx.background_executor().spawn(async move { client::stage_catalog(theme.id, variant.id, &|f| progress.store((f * PERMILLE) as u32, Ordering::Relaxed), &cancel) });
         cx.spawn(async move |this, cx| {
             let started = Instant::now();
             loop {
@@ -482,10 +484,7 @@ impl StudioView {
     /// Opens the plan dialog for `request` (planned off the UI thread).
     fn boot_review(&mut self, title: String, request: Request, cx: &mut Context<Self>) {
         st(cx).dialog = Some(Dialog { title, request: Some(request.clone()), restore: None, state: DialogState::Planning });
-        let task = cx.background_executor().spawn(async move {
-            let det = mandara_services::boot::detect::detect_now();
-            plan::build(&det, &request, None)
-        });
+        let task = cx.background_executor().spawn(async move { client::plan(&request).map(|(_, plan)| plan) });
         cx.spawn(async move |this, cx| {
             let plan = task.await;
             let _ = this.update(cx, |_, cx| {
@@ -512,17 +511,11 @@ impl StudioView {
         let job: Box<dyn FnOnce() -> Result<Outcome, String> + Send> = match (&d.request, &d.restore, &d.state) {
             (Some(req), _, DialogState::Review(Ok(plan)) | DialogState::Failed(_, Some(plan))) => {
                 let approved = Approved { request: req.clone(), digest: plan.digest() };
-                Box::new(move || {
-                    let env = stage::Env::current();
-                    let path = stage::write_request(&env, &approved)?;
-                    let out = stage::run_admin(&["apply", &path.display().to_string()]);
-                    let _ = std::fs::remove_file(&path);
-                    out
-                })
+                Box::new(move || client::apply(&approved))
             }
             (None, Some(record), _) => {
                 let id = record.id.clone();
-                Box::new(move || stage::run_admin(&["restore", &id]))
+                Box::new(move || client::restore(&id))
             }
             _ => return,
         };
@@ -551,14 +544,22 @@ impl StudioView {
         if !cfg.plugins.opted_in(ID) {
             return self.plugin_gate(ID, &GATE, p, window, cx);
         }
-        if st(cx).det.is_none() {
+        if st(cx).det.is_none() && st(cx).failed.is_none() {
             self.boot_detect(cx);
         }
         let display = mandara_ui::fonts::fonts(cx).display.clone();
         let det = st(cx).det.clone();
         let head = section_head(t("Boot look"), t("The boot menu and the splash before your desktop: themes from their authors or your own image. Every change shows its plan first, is backed up and can be restored."), Vec::new(), display.clone(), p);
+        // The companion's card leads while it needs attention (missing,
+        // outdated, a request failed), and closes the page once settled.
+        let companion = self.boot_companion(cx);
+        let failed = st(cx).failed.clone();
+        let lead = failed.is_some() || !companion.read(cx).settled();
+        let card = div().row().flex_col().gap(px(SPACE_8_PX)).child(companion).children(failed.map(|e| div().px(px(SPACE_4_PX)).text_size(px(TEXT_12_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(e))));
+        let (first, last) = if lead { (Some(card), None) } else { (None, Some(card)) };
         let Some(det) = det else {
-            return div().row().flex_col().gap(px(SPACE_14_PX)).child(head).child(div().p(px(SPACE_16_PX)).text_size(px(TEXT_13_PX)).text_color(p.on_surface_variant.hsla()).child(t("Looking at how this machine boots…"))).into_any_element();
+            let looking = st(cx).detecting.then(|| div().p(px(SPACE_16_PX)).text_size(px(TEXT_13_PX)).text_color(p.on_surface_variant.hsla()).child(t("Looking at how this machine boots…")));
+            return div().row().flex_col().gap(px(SPACE_14_PX)).child(head).children(first).children(looking).children(last).into_any_element();
         };
         let status = self.boot_status(&det, p, cx);
         let sub = st(cx).sub;
@@ -591,7 +592,27 @@ impl StudioView {
         };
         let image = self.boot_image(&det, sub, p, cx);
         let dialog = self.boot_dialog(p, window, cx);
-        div().row().flex_col().gap(px(PAGE_SECTION_GAP_PX)).child(head).child(status).child(tabs).child(image).child(body).children(dialog).into_any_element()
+        div().row().flex_col().gap(px(PAGE_SECTION_GAP_PX)).child(head).children(first).child(status).child(tabs).child(image).child(body).children(last).children(dialog).into_any_element()
+    }
+
+    /// The `mandara-boot-look` companion's card, made on first use; the
+    /// machine is looked at again whenever it changes.
+    fn boot_companion(&mut self, cx: &mut Context<Self>) -> Entity<CompanionCard> {
+        if let Some(card) = st(cx).companion.clone() {
+            return card;
+        }
+        let card = cx.new(|cx| CompanionCard::new(&mandara_services::self_update::companions::BOOT_LOOK, t("Detection, theme downloads, your image and every change to how this machine boots are handled by mandara-boot-look, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.").into(), cx));
+        let watch = cx.observe(&card, |_, _, cx| {
+            let s = st(cx);
+            if s.failed.take().is_some() {
+                s.det = None;
+            }
+            cx.notify();
+        });
+        let s = st(cx);
+        s.companion = Some(card.clone());
+        s.companion_watch = Some(watch);
+        card
     }
 
     /// "Your boot": the bootloader, firmware, splash and Restore.
@@ -988,7 +1009,7 @@ impl StudioView {
         let fit = super::grid::fit(self.page.column_w, LOOK_GRID);
         let with_image = st(cx).limine_image;
         let wallpaper = stage::Env::current().wallpaper();
-        let has_image = st(cx).image.source.is_some() || wallpaper.is_file();
+        let has_image = st(cx).image.path.is_some() || wallpaper.is_file();
         let toggle = chip("boot-limine-image", t("With my image as the wallpaper"), with_image && has_image, p).tab_index(0).when(!has_image, |el| el.opacity(ALPHA_45)).tooltip(tip(if has_image { t("Uses the picture made with Use my image") } else { t("Make one with Use my image first") }, p)).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
             if has_image {
                 let s = st(cx);
@@ -1053,20 +1074,48 @@ impl StudioView {
 
     /// Re-renders the "Use my image" preview off the UI thread.
     fn boot_image_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = st(cx).image.path.clone() {
+            self.boot_image_load(path, false, cx);
+        }
+    }
+
+    /// Has the companion draw `path` as the splash; the picture is used
+    /// once it could be drawn (`picked`: you just chose it, so it is also
+    /// remembered for next time).
+    fn boot_image_load(&mut self, path: PathBuf, picked: bool, cx: &mut Context<Self>) {
         let s = st(cx);
         s.image.generation += 1;
         let generation = s.image.generation;
-        let Some(src) = s.image.source.clone() else { return };
         let opts = s.image.opts.clone();
-        let task = cx.background_executor().spawn(async move { mandara_ui::backdrop::widgets::render_image(image::preview(&src, &opts, IMAGE_PREVIEW)) });
+        let (w, h) = IMAGE_PREVIEW;
+        let task = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { client::image_preview(&path, &opts, w, h).map(mandara_ui::backdrop::widgets::render_image) }
+        });
         cx.spawn(async move |this, cx| {
             let preview = task.await;
             let _ = this.update(cx, |_, cx| {
                 let s = st(cx);
-                if s.image.generation != generation || s.image.source.is_none() {
+                let preview = match preview {
+                    Ok(preview) => preview,
+                    Err(e) => {
+                        if s.image.generation == generation {
+                            s.image.error = Some(e);
+                        }
+                        cx.notify();
+                        return;
+                    }
+                };
+                // Changed again meanwhile, or the tab was left.
+                if s.image.generation != generation {
                     cx.drop_image(preview, None);
                     return;
                 }
+                if picked {
+                    stage::remember_image(&stage::Env::current(), &path);
+                }
+                s.image.path = Some(path);
+                s.image.error = None;
                 if let Some(old) = s.image.preview.replace(preview) {
                     cx.drop_image(old, None);
                 }
@@ -1083,11 +1132,7 @@ impl StudioView {
         let filter = t("Images");
         let task = cx.background_executor().spawn(async move {
             let filters = [mandara_services::file_chooser::Filter { name: filter, mime_types: &["image/svg+xml", "image/png", "image/jpeg", "image/webp"] }];
-            match mandara_services::file_chooser::open_file(title, &filters, dirs::picture_dir()) {
-                Ok(Some(path)) => image::load(&path).map(|src| Some((path, src))),
-                Ok(None) => Ok(None),
-                Err(e) => Err(e),
-            }
+            mandara_services::file_chooser::open_file(title, &filters, dirs::picture_dir())
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -1095,13 +1140,7 @@ impl StudioView {
                 let s = st(cx);
                 s.image.busy = false;
                 match result {
-                    Ok(Some((path, src))) => {
-                        stage::remember_image(&stage::Env::current(), &path);
-                        s.image.path = Some(path);
-                        s.image.source = Some(Arc::new(src));
-                        s.image.error = None;
-                        this.boot_image_preview(cx);
-                    }
+                    Ok(Some(path)) => this.boot_image_load(path, true, cx),
                     Ok(None) => {}
                     Err(e) => s.image.error = Some(e),
                 }
@@ -1121,7 +1160,7 @@ impl StudioView {
         let limine = det.menu_target() == Some(Loader::Limine);
         let palette = p.clone();
         st(cx).image.busy = true;
-        let task = cx.background_executor().spawn(async move { stage::from_image(&path, &opts, screen, menu, &stage::Env::current()) });
+        let task = cx.background_executor().spawn(async move { client::from_image(&path, &opts, screen, menu) });
         cx.spawn(async move |this, cx| {
             let made: Result<FromImage, String> = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -1154,7 +1193,7 @@ impl StudioView {
         let fonts = mandara_ui::fonts::fonts(cx);
         let (has, busy, error, opts) = {
             let s = &st(cx).image;
-            (s.source.is_some(), s.busy, s.error.clone(), s.opts.clone())
+            (s.path.is_some(), s.busy, s.error.clone(), s.opts.clone())
         };
         let preview = st(cx).image.preview.clone();
         let split = self.page.column_w >= SPLIT_FROM_PX && !self.stack_rows;
@@ -1453,8 +1492,8 @@ mod tests {
         assert!(!active(&det, Kind::Grub, "mandara-vimix-2k"));
         det.plymouth = None;
         assert!(!active(&det, Kind::Plymouth, "rings"));
-        assert!(IMAGE_SCALES.iter().all(|(s, _)| (image::SCALE_RANGE.0..=image::SCALE_RANGE.1).contains(s)));
-        assert!(MENU_SIZES.iter().all(|(w, h)| plan::resolution_ok(&format!("{w}x{h}"))));
+        assert!(IMAGE_SCALES.iter().all(|(s, _)| (mandara_services::boot::image::SCALE_RANGE.0..=mandara_services::boot::image::SCALE_RANGE.1).contains(s)));
+        assert!(MENU_SIZES.iter().all(|(w, h)| mandara_services::boot::plan::resolution_ok(&format!("{w}x{h}"))));
     }
 
     /// The splash in effect is previewed from where it is installed when

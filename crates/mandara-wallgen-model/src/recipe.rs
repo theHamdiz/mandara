@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::noise::Rng;
+use crate::rng::Rng;
 use crate::palette::{PALETTES, PaletteSpec};
 use crate::params::{COMMON_PARAMS, ParamSpec};
 use crate::style::Style;

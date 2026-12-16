@@ -2,6 +2,10 @@
 //! words → request → job runner → files on disk, then the `list` /
 //! `remix` / prune paths and the picker's listing, all against a temporary
 //! wallpaper folder. Sizes stay tiny so the suite runs in seconds.
+//!
+//! The pixels come from the real `mandara-wallgen` companion, built beside
+//! this test (`cargo test --workspace` builds it; alone, run
+//! `cargo build -p mandara-wallgen` first).
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -9,12 +13,27 @@ use std::time::Duration;
 
 use mandara_config::wallgen::{WallgenKind, WallgenSettings};
 use mandara_ui::plugins::wallpaper_generator::{self as wg, Inputs, cli, jobs, model};
-use mandara_wallgen::{PaletteSpec, Recipe, Style};
+use mandara_wallgen_model::{PaletteSpec, Recipe, Style};
 
 /// Longest a tiny job may take before the test gives up.
 const JOB_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Points the shell at the companion built in this target folder.
+fn companion() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // This test runs from below target/<profile>, where the binary is.
+        let exe = std::env::current_exe().unwrap();
+        let binary = mandara_services::self_update::companions::WALLGEN.binary;
+        let dir = exe.ancestors().skip(1).find(|d| d.join(binary).is_file()).unwrap_or_else(|| panic!("{binary} is not built beside {}: run `cargo build -p mandara-wallgen` (or test the workspace)", exe.display())).to_path_buf();
+        // SAFETY: every test calls this first and waits on the Once, so no
+        // test thread reads the environment while it is written.
+        unsafe { std::env::set_var(mandara_services::self_update::companions::DIR_ENV, &dir) };
+    });
+}
+
 fn inputs(wallpapers: &Path) -> Inputs {
+    companion();
     let mut settings = WallgenSettings::default();
     // A recipe of our own, so "the current recipe" is recognisable.
     model::store_recipe(&mut settings, &Recipe::random(Some(Style::Corniche), 11));
@@ -59,7 +78,7 @@ fn a_still_is_written_with_its_sidecar_size_and_format() {
     assert_eq!(done.file.bytes, std::fs::metadata(&done.file.path).unwrap().len());
     assert!(!f.request.apply, "--no-apply");
     // The sidecar carries the exact recipe: the settings' current one.
-    let recipe = mandara_wallgen::recipe_for(&done.file.path).unwrap();
+    let recipe = mandara_wallgen_model::recipe_for(&done.file.path).unwrap();
     assert_eq!(recipe, model::recipe(&i.settings, true));
     // JSON for the command reply.
     let json = done.json();
@@ -84,7 +103,7 @@ fn every_format_and_flag_reaches_the_file() {
         assert_eq!(done.file.path.extension().unwrap(), ext);
         let decoded = image::open(&done.file.path).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (64, 36));
-        let r = mandara_wallgen::recipe_for(&done.file.path).unwrap();
+        let r = mandara_wallgen_model::recipe_for(&done.file.path).unwrap();
         assert_eq!((r.style, r.seed, r.light, r.palette.clone()), (Style::Aurora, 42, true, PaletteSpec::Named("nord".into())));
     }
     // Lossless (the default) writes whichever exact file is smaller, named by
@@ -98,7 +117,7 @@ fn every_format_and_flag_reaches_the_file() {
     assert_eq!(image::open(&done.file.path).unwrap().to_rgb8(), image::open(&fresh.file.path).unwrap().to_rgb8());
     // The live theme as a palette.
     let f = generate(&runner, &i, "random --size 48x27 --palette theme", jobs::Origin::Manual);
-    assert_eq!(mandara_wallgen::recipe_for(&f.result.unwrap().file.path).unwrap().palette, i.theme_palette);
+    assert_eq!(mandara_wallgen_model::recipe_for(&f.result.unwrap().file.path).unwrap().palette, i.theme_palette);
     // Size classes resolve like the setting (the display is 16:9 here).
     let g = cli::parse_generate(&words("--size display")).unwrap();
     let jobs::Output::Still(o) = wg::build_request(&i, &g, jobs::Origin::Manual).unwrap().output else { panic!() };
@@ -141,12 +160,15 @@ fn cancel_stops_a_loop_and_leaves_nothing() {
     assert!(runner.start(request, |_| {}).is_err(), "one job at a time");
     assert!(runner.status().running.is_some());
     assert!(runner.cancel());
+    let cancelled = std::time::Instant::now();
     let f = rx.recv_timeout(JOB_TIMEOUT).unwrap();
     assert!(f.result.is_err(), "cancelled");
+    assert!(cancelled.elapsed() < Duration::from_secs(10), "the companion is killed, not waited for");
     assert!(!runner.busy());
     assert!(!runner.cancel(), "nothing left to cancel");
+    // The companion was stopped at once and its partial file swept.
     let left: Vec<_> = std::fs::read_dir(dir.path().join("Generated")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-    assert!(left.iter().all(|p| !mandara_media::is_video(p)), "no partial loop: {left:?}");
+    assert!(left.is_empty(), "no partial loop: {left:?}");
 }
 
 #[test]

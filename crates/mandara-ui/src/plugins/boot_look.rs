@@ -4,20 +4,22 @@
 //! restore`, registered with `system_admin`). Opt-in: switched off,
 //! Mandara reads and changes nothing about how the machine boots.
 //!
-//! Every change goes through `mandara_services::boot`: a plan you see
-//! first (`--dry-run`), your approval, backups, the tools' own checkers
-//! and one-step Restore.
+//! Every change goes through the `mandara-boot-look` companion
+//! (`mandara_services::boot::client`): a plan you see first (`--dry-run`),
+//! your approval, backups, the tools' own checkers and one-step Restore.
+//! The shell links none of that engine; without the companion every
+//! command says how to install it.
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use mandara_i18n::{tf, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry};
-use mandara_services::boot::detect::{self, Detection, Loader};
+use mandara_services::boot::detect::{Detection, Loader};
 use mandara_services::boot::image::{Options, Position, Spinner};
 use mandara_services::boot::plan::{self, Approved, LimineStyle, Request, SplashChoice, Staged};
 use mandara_services::boot::theme::Kind;
-use mandara_services::boot::{catalog, helper, stage};
+use mandara_services::boot::{catalog, client, helper, stage};
 use serde_json::{Value, json};
 
 pub const ID: &str = "boot-look";
@@ -196,8 +198,8 @@ pub fn register_commands(r: &mut PluginRegistry) {
         ID,
         CommandSpec::new_output("boot status", tk("Which bootloader and splash this machine uses, where their files are, and the backups Boot look kept"), |_, _| {
             Ok(job(|| {
-                let det = detect::detect_now();
-                let backups: Vec<Value> = helper::records(&mandara_services::boot::Sys::real()).iter().map(|r| json!({ "id": r.id, "what": r.what, "state": r.state })).collect();
+                let (det, records) = client::status()?;
+                let backups: Vec<Value> = records.iter().map(|r| json!({ "id": r.id, "what": r.what, "state": r.state })).collect();
                 Ok(json!({ "detected": det, "backups": backups }))
             }))
         }),
@@ -208,7 +210,7 @@ pub fn register_commands(r: &mut PluginRegistry) {
             let only = a.get(0).map(str::to_string);
             Ok(job(move || {
                 let env = stage::Env::current();
-                let det = detect::detect_now();
+                let (det, _) = client::status()?;
                 let kinds: &[Kind] = match only.as_deref() {
                     Some("menu") => &[Kind::Grub, Kind::Refind],
                     Some("splash") => &[Kind::Plymouth],
@@ -233,7 +235,7 @@ pub fn register_commands(r: &mut PluginRegistry) {
             let spec = a.get(0).ok_or("expected a theme id, e.g. vimix/2k (see `boot list`)")?.to_string();
             let (theme, variant) = catalog::resolve(&spec).ok_or_else(|| format!("unknown boot theme {spec:?} (see `boot list`)"))?;
             Ok(job(move || {
-                let s = stage::stage_catalog(theme, variant, &stage::Env::current(), &|_| {}, &AtomicBool::new(false))?;
+                let s = client::stage_catalog(theme.id, variant.id, &|_| {}, &AtomicBool::new(false))?;
                 Ok(json!({ "staged": s.name, "dir": s.dir, "apply": format!("mandara msg boot apply {} {spec}", if theme.kind == Kind::Plymouth { "splash" } else { "menu" }) }))
             }))
         })
@@ -252,12 +254,12 @@ pub fn register_commands(r: &mut PluginRegistry) {
                 let screen = f.get("--screen").map(size).transpose()?.unwrap_or(DEFAULT_SCREEN);
                 let menu = f.get("--menu").map(size).transpose()?.unwrap_or(DEFAULT_SCREEN);
                 return Ok(job(move || {
-                    let made = stage::from_image(std::path::Path::new(&source), &opts, screen, menu, &stage::Env::current())?;
+                    let made = client::from_image(std::path::Path::new(&source), &opts, screen, menu)?;
                     Ok(json!({ "splash": made.splash.name, "grub": made.grub.name, "limine_wallpaper": made.wallpaper, "apply": ["mandara msg boot apply splash mandara-splash", "mandara msg boot apply menu mandara-image", "mandara msg boot apply limine <theme> --wallpaper image"] }))
                 }));
             }
             Ok(job(move || {
-                let got = stage::import(&source, &stage::Env::current(), yes, &AtomicBool::new(false))?;
+                let got = client::import(&source, yes, &AtomicBool::new(false))?;
                 Ok(json!({ "staged": got.staged.name, "for": got.kind, "dir": got.staged.dir }))
             }))
         })
@@ -271,17 +273,13 @@ pub fn register_commands(r: &mut PluginRegistry) {
             let f = flags(&a.rest(1))?;
             Ok(job(move || {
                 let env = stage::Env::current();
-                let det = detect::detect_now();
+                let (det, _) = client::status()?;
                 let req = request(&target, &f, &det, &env, |id| mandara_theme::catalog::find(id).map(|t| t.palette(true)))?;
-                let plan = plan::build(&det, &req, None)?;
+                let (det, plan) = client::plan(&req)?;
                 if f.has("--dry-run") {
                     return Ok(plan_json(&det, &plan));
                 }
-                let approved = Approved { digest: plan.digest(), request: req };
-                let path = stage::write_request(&env, &approved)?;
-                let out = stage::run_admin(&["apply", &path.display().to_string()]);
-                let _ = std::fs::remove_file(&path);
-                let out = out?;
+                let out = client::apply(&Approved { digest: plan.digest(), request: req })?;
                 if out.ok { Ok(json!({ "applied": true, "backup": out.backup, "message": out.message })) } else { Err(out.message) }
             }))
         })
@@ -303,7 +301,7 @@ pub fn register_commands(r: &mut PluginRegistry) {
                 if f.has("--dry-run") {
                     return Ok(json!({ "backup": record.id, "what": record.what, "files": record.files.iter().map(|f| &f.path).collect::<Vec<_>>(), "folders_removed": record.dirs.iter().map(|d| &d.path).collect::<Vec<_>>(), "rebuilt": record.regenerate.iter().map(|s| s.detail()).collect::<Vec<_>>() }));
                 }
-                let out = stage::run_admin(&["restore", &record.id])?;
+                let out = client::restore(&record.id)?;
                 if out.ok { Ok(json!({ "restored": out.backup, "message": out.message })) } else { Err(out.message) }
             }))
         })

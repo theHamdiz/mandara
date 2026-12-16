@@ -1630,6 +1630,7 @@ Community plugins
 Compact
 Compact height
 Compact rows
+Companion program
 Compare with {n}
 Comparing generations…
 Compile a local shell command without executing it
@@ -2147,6 +2148,7 @@ Detect automatically
 Detected compositor and drop-in state
 Detected package sources, their checkers and update commands
 Detecting login managers…
+Detection, theme downloads, your image and every change to how this machine boots are handled by mandara-boot-look, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 Develop
 Developer tools
 Development
@@ -5953,6 +5955,7 @@ Picture shape
 Picture-in-picture floats on every workspace
 Picture: {alt}
 Pictures
+Pictures and video loops are made by mandara-wallgen, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 Pictures from a folder, a new one every so often
 Pictures, text and data kept by closed shelves are removed oldest first beyond this; what open shelves hold is never removed without asking
 Pill
@@ -8621,6 +8624,7 @@ Theme, bar, motion, typography, wallpaper, sidebar and window look
 Theme: {name}
 Themes
 Themes & looks…
+Themes → Boot
 Themes, session actions, plugins, Studio pages, commands and skills
 Then {collection}
 There is already a collection called {name}
@@ -9441,6 +9445,7 @@ Wallpaper generator
 Wallpaper picker
 Wallpaper picker and desktop background
 Wallpaper scheme
+Wallpaper → Generator
 Wallpapers
 Wallpapers from
 Wallpapers in plain searches
@@ -10531,6 +10536,10 @@ your default
 {app} · minimized
 {app}: daily limit reached
 {author}, {work}
+{binary} answered with more than expected
+{binary} failed ({status})
+{binary} stopped in the middle of its answer
+{binary} took too long and was stopped
 {bytes} / 8192 bytes
 {call} ms per call, {init} ms for init
 {changed} of {count} changed
@@ -10940,6 +10949,7 @@ your default
 {theme}: {error}
 {time} left
 {time} today
+{title} needs its companion program, {binary}, which isn't installed. Install it in Studio → {page}, or with `mandara companion install {id}`.
 {tool} couldn't add the packages. Add them later with: {command}
 {tool} isn't installed, so Mandara can't add system packages. Add these with your system's own tools: {packages}
 {tool} rejected the result, so nothing was changed: {report}

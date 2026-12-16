@@ -1,5 +1,5 @@
 //! Seamless video loops: frames at loop phases `t = i / n` encoded to AV1
-//! WebM through the screen recorder's [`VideoSink`]. Every style's motion
+//! WebM through the shared AV1 [`VideoSink`] (also the screen recorder's). Every style's motion
 //! is periodic in `t` (orbits, whole cycles of sines, noise lattices that
 //! wrap in depth), so the frame after the last is the first and the clip
 //! loops without a seam. Rendering of the next frame overlaps encoding of
@@ -9,26 +9,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use mandara_av1::{SinkOptions, VideoSink};
 use mandara_i18n::t;
-use mandara_services::recording::{SinkOptions, VideoSink};
+use mandara_wallgen_model::output::{self, Generated};
+use mandara_wallgen_model::video::{MAX_FPS, MIN_FPS, VideoOptions};
+use mandara_wallgen_model::Recipe;
 
-use crate::output::{self, Generated};
-use crate::recipe::Recipe;
 use crate::render;
-use crate::resolution::Resolution;
 
-/// Loop length limits (seconds) and frame-rate limits.
-const MIN_SECONDS: f32 = 1.0;
-const MAX_SECONDS: f32 = 60.0;
-const MIN_FPS: u32 = 1;
-const MAX_FPS: u32 = 60;
-/// Default loop: 10 s at 24 fps, 1080p, 10-bit.
-const DEFAULT_SECONDS: f32 = 10.0;
-const DEFAULT_FPS: u32 = 24;
-const DEFAULT_QUALITY: u8 = 70;
-/// rav1e's fastest preset: pure-Rust rav1e is slow, and slow, calm motion
-/// gains little from the slower presets.
-const DEFAULT_SPEED: u8 = 10;
 /// Quantizer at quality 0 and 100 (rav1e's 0–255 scale, lower is better).
 const QUANTIZER_WORST: f32 = 200.0;
 const QUANTIZER_BEST: f32 = 40.0;
@@ -36,38 +24,6 @@ const QUANTIZER_BEST: f32 = 40.0;
 const MIN_QUANTIZER_SHARE: f32 = 0.6;
 /// Frames rendered ahead of the encoder.
 const RENDER_AHEAD: usize = 2;
-
-/// How [`render_video`] encodes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct VideoOptions {
-    /// Loop length in seconds (1–60).
-    pub seconds: f32,
-    /// Frames per second (1–60).
-    pub fps: u32,
-    pub resolution: Resolution,
-    /// 0 (smallest file) – 100 (best picture).
-    pub quality: u8,
-    /// rav1e speed preset: 0 (slowest, smallest) – 10 (fastest).
-    pub speed: u8,
-    /// 10-bit AV1: smoother dark gradients for a little more decode work.
-    pub ten_bit: bool,
-    /// File stem; default `<style>-<short seed>-<W>x<H>-loop`.
-    pub name: Option<String>,
-}
-
-impl Default for VideoOptions {
-    fn default() -> Self {
-        VideoOptions { seconds: DEFAULT_SECONDS, fps: DEFAULT_FPS, resolution: Resolution::Fhd1080, quality: DEFAULT_QUALITY, speed: DEFAULT_SPEED, ten_bit: true, name: None }
-    }
-}
-
-impl VideoOptions {
-    /// Frames in the loop.
-    pub fn frames(&self) -> u32 {
-        let s = if self.seconds.is_finite() { self.seconds.clamp(MIN_SECONDS, MAX_SECONDS) } else { DEFAULT_SECONDS };
-        ((s * self.fps.clamp(MIN_FPS, MAX_FPS) as f32).round() as u32).max(1)
-    }
-}
 
 /// Renders the recipe's seamless loop to `dir` as AV1 WebM (atomically,
 /// with a recipe sidecar). `progress` gets 0–1 as frames are encoded;
@@ -135,6 +91,6 @@ pub fn render_video(recipe: &Recipe, opts: &VideoOptions, dir: &Path, progress: 
         return Err(t("Cancelled").into());
     }
     std::fs::rename(&tmp, &path).map_err(|e| output::io_error(&path, &e))?;
-    let recipe_path = output::write_sidecar(&path, recipe, w, h, "video")?;
+    let recipe_path = output::write_sidecar(&path, recipe, w, h, "video", crate::ENGINE)?;
     Ok(Generated { path, recipe_path, width: w, height: h, bytes })
 }

@@ -18,7 +18,8 @@
 //!   compositor integration and login screen; remove it again.
 //! * `mandara companion [list|status|install|remove]` — the optional
 //!   first-party executables beside `mandara` (`mandara-agent`, the
-//!   on-device AI agent), always the same version as the shell.
+//!   on-device AI agent; `mandara-wallgen`, the wallpaper generator;
+//!   `mandara-boot-look`, Boot look), always the same version as the shell.
 
 mod alloc;
 mod changelog_cli;
@@ -69,14 +70,6 @@ enum Cmd {
     /// fixed actions (`apply`, `nixos …`, `--protocol`).
     #[command(hide = true)]
     SystemUpdate {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    /// Private: the root side of Boot look (boot menu and splash themes),
-    /// started through pkexec with the root-owned admin helper. Accepts
-    /// only `apply <request.json>` and `restore <latest|ID>`.
-    #[command(hide = true)]
-    BootAdmin {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -199,7 +192,8 @@ enum Cmd {
     Uninstall(mandara_install::UninstallArgs),
     /// Optional first-party executables beside `mandara`, always the same
     /// version as the shell: `mandara companion install agent` adds the
-    /// on-device AI agent (`mandara-agent`); `list`, `status`, `remove`.
+    /// on-device AI agent (`mandara-agent`), `wallgen` the wallpaper
+    /// generator, `boot-look` Boot look; `list`, `status`, `remove`.
     Companion(companion_cli::CompanionArgs),
     /// Internal: owns a live renderer and cleans up after its controller.
     #[command(hide = true)]
@@ -278,9 +272,6 @@ fn run() -> Result<()> {
         Some(Cmd::PanelCaptureWorker) => mandara_services::screencopy::panel::worker_main(),
         Some(Cmd::SystemUpdate { args }) => {
             std::process::exit(mandara_services::sysupdate::helper::main(&args))
-        }
-        Some(Cmd::BootAdmin { args }) => {
-            std::process::exit(mandara_services::boot::helper::main(&args))
         }
         Some(Cmd::FontsAdmin { args }) => {
             std::process::exit(mandara_services::font_sync::admin::main(&args))
@@ -927,15 +918,11 @@ mod tests {
         }
     }
 
-    /// Boot look's root side gets its words untouched too (it accepts only
-    /// its fixed actions itself).
+    /// Boot look's root side moved to its companion
+    /// (`mandara-boot-look admin`): the shell no longer accepts it.
     #[test]
-    fn boot_admin_passes_its_words_through() {
-        for words in [vec!["apply", "/home/u/.cache/mandara/boot/requests/ab.json"], vec!["restore", "latest"], vec!["--evil"]] {
-            let argv = ["mandara", "boot-admin"].into_iter().chain(words.iter().copied());
-            let Some(Cmd::BootAdmin { args }) = Cli::try_parse_from(argv).unwrap().command else { panic!("not boot-admin") };
-            assert_eq!(args, words);
-        }
+    fn boot_admin_is_the_companions_now() {
+        assert!(Cli::try_parse_from(["mandara", "boot-admin", "restore", "latest"]).is_err());
     }
 
     #[test]

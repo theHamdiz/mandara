@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use mandara_config::wallgen::WallgenFormat;
 use mandara_i18n::tk;
-use mandara_wallgen::{COMMON_PARAMS, ParamSpec, Recipe};
+use mandara_wallgen_model::{COMMON_PARAMS, ParamSpec, Recipe};
 
 /// The large preview waits for this much quiet after the last change…
 pub const PREVIEW_QUIET: Duration = Duration::from_millis(40);
@@ -207,7 +207,7 @@ pub const KEEP_CHOICES: [u32; 5] = [10, 30, 100, 500, 0];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mandara_wallgen::Style;
+    use mandara_wallgen_model::Style;
 
     fn spec(key: &str) -> &'static ParamSpec {
         Style::Mesh.spec(key).unwrap()

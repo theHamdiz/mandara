@@ -35,7 +35,7 @@ use mandara_delta::{MANIFEST_FILE, Manifest, Target};
 use mandara_i18n::{t, tf, tr};
 pub(crate) use mandara_version::companions::identity;
 use mandara_version::companions::{Backup, Handshake, LOCK_TIMEOUT, LockError, Malformed, ShellLock, backup_of, drop_backup, pair, pair_path};
-pub use mandara_version::companions::{AGENT, ALL, Companion, INFO_FLAG, find};
+pub use mandara_version::companions::{AGENT, ALL, BOOT_LOOK, Companion, INFO_FLAG, WALLGEN, find};
 use serde::{Deserialize, Serialize};
 
 use super::install::{self, Install};

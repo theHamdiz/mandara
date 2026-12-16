@@ -281,7 +281,6 @@ fn parsers() {
     assert_eq!(boot_current("Timeout: 1\n"), None);
     assert_eq!(Loader::classify("\\EFI\\opensuse\\shim.efi"), Some(Loader::Grub));
     assert_eq!(Loader::classify("Windows Boot Manager"), None);
-    assert_eq!(unescape_mount("/mnt/my\\040disk"), "/mnt/my disk");
     assert_eq!(ini_get("[Daemon]\nTheme=bgrt\n[Other]\nTheme=x\n", "daemon", "theme").as_deref(), Some("bgrt"));
     let c = limine_candidates(Path::new("/boot"), Some("\\EFI\\limine\\limine_x64.efi"));
     assert_eq!(c.first().map(PathBuf::as_path), Some(Path::new("/boot/EFI/limine/limine.conf")));

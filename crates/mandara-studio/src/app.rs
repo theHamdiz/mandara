@@ -20,6 +20,7 @@ use mandara_ui::state::{config, update_config};
 use serde_json::Value;
 
 mod agent_page;
+mod companion_card;
 pub(crate) mod auth_page;
 mod depth_model_row;
 mod maint_page;

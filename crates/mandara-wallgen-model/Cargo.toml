@@ -1,0 +1,19 @@
+[package]
+name = "mandara-wallgen-model"
+description = "Wallpaper generator recipes, styles, palettes, sizes, schedules and generated-file bookkeeping for Mandara Shell, without the rendering engine"
+version = "0.53.1"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+mandara-i18n.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml = { workspace = true, features = ["display"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

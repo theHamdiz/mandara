@@ -6,9 +6,9 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use super::*;
-use crate::boot::detect::tests::{ARCH_GRUB, DEBIAN_GRUB, LIMINE_CONF, arch_grub, cachyos_limine, debian_grub, file, refind};
-use crate::boot::plan::tests::{grub_stage, plymouth_stage};
-use crate::boot::plan::{LimineStyle, SplashChoice, Staged, build};
+use crate::detect::tests::{ARCH_GRUB, DEBIAN_GRUB, LIMINE_CONF, arch_grub, cachyos_limine, debian_grub, file, refind};
+use crate::plan::tests::{grub_stage, plymouth_stage};
+use crate::plan::{LimineStyle, SplashChoice, Staged, build};
 
 /// Plays the system tools on a fixture root.
 struct Fake<'a> {
@@ -112,7 +112,7 @@ fn grub_on_arch_applies_backs_up_and_restores_byte_for_byte() {
     let record = latest(&sys).unwrap();
     assert_eq!(record.id, out.backup.clone().unwrap());
     assert_eq!(record.dirs[0].path, Path::new("/boot/grub/themes/mandara-vimix-1080p"));
-    assert!(Installed::load(&sys).dirs.contains(&record.dirs[0].path));
+    assert!(load_installed(&sys).dirs.contains(&record.dirs[0].path));
     // The record is readable by everyone; the copies by root only.
     use std::os::unix::fs::PermissionsExt as _;
     let bdir = sys.path(BACKUP_DIR).join(&record.id);
@@ -166,7 +166,7 @@ fn a_failed_check_puts_everything_back() {
     assert!(!sys.path("/boot/grub/themes/mandara-x").exists());
     assert!(!sys.path("/boot/grub/.grub.cfg.mandara-new").exists());
     assert!(records(&sys).iter().all(|r| r.state == State::RolledBack));
-    assert!(Installed::load(&sys).dirs.is_empty());
+    assert!(load_installed(&sys).dirs.is_empty());
     // A system whose menu can't be rebuilt at all: the preflight stops it
     // before anything changes.
     let fake = Fake { fail: Some(("grub-mkconfig", 0)), ..Fake::new(&sys) };
@@ -373,6 +373,6 @@ fn a_staged_theme_must_belong_to_the_account_that_asked() {
     let (code, out) = super::apply(&sys, &detect::detect(&sys), &approved, &Fake::new(&sys), Some(me + 1)).unwrap_err();
     assert_eq!(code, EXIT_FAILED);
     assert!(out.message.contains("doesn't belong"), "{}", out.message);
-    assert!(Installed::load(&sys).dirs.is_empty(), "nothing was installed");
+    assert!(load_installed(&sys).dirs.is_empty(), "nothing was installed");
     assert!(super::apply(&sys, &detect::detect(&sys), &approved, &Fake::new(&sys), Some(me)).unwrap().ok);
 }

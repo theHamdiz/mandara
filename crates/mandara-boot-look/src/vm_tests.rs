@@ -1,7 +1,7 @@
 //! The user side of an end-to-end run in a disposable virtual machine
 //! (never on a real system): stages a theme or an image, detects the
-//! machine, plans and writes the approved request that `mandara
-//! boot-admin apply` then applies as root. Run inside the VM with
+//! machine, plans and writes the approved request that `mandara-boot-look
+//! admin apply` then applies as root. Run inside the VM with
 //! `--ignored`:
 //!
 //! ```text
