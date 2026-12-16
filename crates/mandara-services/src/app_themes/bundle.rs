@@ -33,13 +33,13 @@ pub fn open() -> Result<Bundle<'static>> {
 }
 
 /// The snapshot catalog a built-in source reads.
-pub fn catalog<'b>(bundle: &'b Bundle<'static>, source: &CatalogSource) -> Result<&'b Catalog<'static>> {
+pub fn catalog<'b, 'a>(bundle: &'b Bundle<'a>, source: &CatalogSource) -> Result<&'b Catalog<'a>> {
     let id = source.builtin_catalog().ok_or_else(|| anyhow!("{} is not a built-in catalog", source.id))?;
     bundle.catalog(id).ok_or_else(|| anyhow!("this version of Mandara has no built-in catalog {id}"))
 }
 
 /// A catalog's shared document (the official manifest), unpacked.
-pub fn document(bundle: &Bundle<'static>, catalog: &Catalog<'static>) -> Result<Option<String>> {
+pub fn document(bundle: &Bundle<'_>, catalog: &Catalog<'_>) -> Result<Option<String>> {
     catalog
         .document
         .map(|frame| {

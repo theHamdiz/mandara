@@ -260,7 +260,12 @@ can switch off in Studio → Plugins without losing a setting.
   and licences noted. Templates you already enabled keep working as
   installed. Nothing is approved for you: the first time you update one
   from the built-in catalog, it asks for a fresh review. Catalogs you
-  added yourself keep downloading as before. (#337)
+  added yourself keep downloading as before, and so does a catalog you
+  pinned to another commit or pointed at another address. Your config
+  file keeps the two built-in catalogs in the form older versions read,
+  so going back to one keeps your catalogs, enabled templates and
+  approvals. Only templates that can be installed are listed, and
+  cancelling an install leaves the previous one in place. (#337)
 
 ### Under the hood
 
@@ -268,9 +273,14 @@ can switch off in Studio → Plugins without losing a setting.
   reproducible bundle (`--check` reports whether they moved, `--pinned`
   rebuilds the recorded commits). Every shell release refreshes it in the
   release commit, and the snapshot alone never starts a release; a
-  template that can't be bundled is left out with a warning, and if
+  template that can't be bundled (a file too large included) is left out
+  with a warning, along with its entry in the official list, and if
   GitHub can't be reached or the catalog can't be built, the last
-  snapshot ships. (#337)
+  snapshot ships. The snapshot is read back with Mandara's own template
+  reader before it's kept, and `--check` reads the official list too, so
+  a release never ships a catalog Mandara would refuse. A write that
+  fails halfway puts the previous files back, and fails the release if it
+  can't. (#337)
 
 ### Fixed
 

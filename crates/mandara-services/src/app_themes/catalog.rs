@@ -3,7 +3,6 @@
 mod files;
 mod apps;
 
-use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -14,14 +13,13 @@ use mandara_config::app_themes::{CatalogKind, CatalogSource};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::manifest::{Manifest, valid_id};
+use super::manifest::{MAX_APPS, Manifest, valid_id};
 
 /// Bound discovery and downloads independently of remote Content-Length.
 const MAX_CATALOG_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_PACKAGE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_FILES: usize = 256;
-const MAX_APPS: usize = 512;
 const REQUEST_TIMEOUT_SECONDS: u64 = 30;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(REQUEST_TIMEOUT_SECONDS);
 const MANIFEST_FILE: &str = "template.toml";
@@ -85,6 +83,17 @@ fn same_source(a: &CatalogSource, b: &CatalogSource) -> bool {
 
 pub trait Transport {
     fn get(&self, url: &str, limit: u64) -> Result<Vec<u8>>;
+    /// Whether the caller gave up. Installing checks it between steps that
+    /// make no request too (the built-in catalogs make none) and once more
+    /// before it publishes a revision.
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+fn running(transport: &impl Transport) -> Result<()> {
+    ensure!(!transport.cancelled(), "catalog request was cancelled");
+    Ok(())
 }
 
 pub struct Http(ureq::Agent);
@@ -211,10 +220,20 @@ fn decode(source: &CatalogSource, bytes: &[u8]) -> Result<Vec<Entry>> {
 /// The built-in snapshot's catalog for `source`: the official one from its
 /// shared manifest, the community one from its folders.
 fn builtin(source: &CatalogSource) -> Result<Vec<Entry>> {
-    let bundle = super::bundle::open()?;
-    let catalog = super::bundle::catalog(&bundle, source)?;
-    let entries = match super::bundle::document(&bundle, catalog)? {
-        Some(document) => manifest_entries(source, &document)?,
+    builtin_from(&super::bundle::open()?, source)
+}
+
+fn builtin_from(bundle: &super::bundle::Bundle<'_>, source: &CatalogSource) -> Result<Vec<Entry>> {
+    let catalog = super::bundle::catalog(bundle, source)?;
+    let entries = match super::bundle::document(bundle, catalog)? {
+        Some(document) => {
+            let mut entries = manifest_entries(source, &document)?;
+            // An app whose folder the snapshot left out could be reviewed
+            // but never installed: it isn't listed. Apps sharing a bundled
+            // folder (GTK 3 and 4) all stay.
+            entries.retain(|entry| catalog.package(&entry.folder).is_some());
+            entries
+        }
         None => catalog
             .packages
             .iter()
@@ -236,47 +255,22 @@ fn builtin(source: &CatalogSource) -> Result<Vec<Entry>> {
 }
 
 /// One entry per `[catalog.<id>]` of a shared manifest, each with its own
-/// slice of the manifest's templates.
+/// slice of the manifest's templates ([`Manifest::apps`]).
 fn manifest_entries(source: &CatalogSource, text: &str) -> Result<Vec<Entry>> {
-    let all = Manifest::parse(text)?;
-    Ok(all
-        .catalog
-        .iter()
-        .map(|(id, meta)| {
-            let templates = all
-                .templates
-                .iter()
-                .filter(|(key, _)| *key == id || key.starts_with(&format!("{id}_")))
-                .map(|(id, entry)| (id.clone(), entry.clone()))
-                .collect();
-            let selected = Manifest {
-                config: all.config.clone(),
-                catalog: BTreeMap::from([(id.clone(), meta.clone())]),
-                templates,
-            };
-            let folder = selected
-                .templates
-                .values()
-                .find_map(|t| {
-                    t.input_path.components().find_map(|c| match c {
-                        std::path::Component::Normal(s) => s.to_str().map(str::to_string),
-                        _ => None,
-                    })
-                })
-                .unwrap_or_else(|| id.clone());
-            Entry {
-                id: id.clone(),
-                source: source.id.clone(),
-                name: meta.name.clone(),
-                aliases: Vec::new(),
-                category: meta.category.clone(),
-                documentation_url: meta.documentation_url.clone(),
-                files: Vec::new(),
-                manifest: Some(selected),
-                folder,
-            }
+    Ok(Manifest::parse(text)?
+        .apps()
+        .map(|app| Entry {
+            id: app.id,
+            source: source.id.clone(),
+            name: app.metadata.name,
+            aliases: Vec::new(),
+            category: app.metadata.category,
+            documentation_url: app.metadata.documentation_url,
+            files: Vec::new(),
+            manifest: Some(app.manifest),
+            folder: app.folder,
         })
-        .collect::<Vec<_>>())
+        .collect())
 }
 
 fn validate_entries(source: &CatalogSource, entries: &[Entry]) -> Result<()> {
@@ -394,6 +388,7 @@ pub fn install_with(
         hash: Sha256::new(),
     };
     if source.kind == CatalogKind::Builtin {
+        running(transport)?;
         let bundle = super::bundle::open()?;
         let catalog = super::bundle::catalog(&bundle, source)?;
         let folder = catalog
@@ -403,6 +398,7 @@ pub fn install_with(
         // Unpacked once, written and dropped: nothing stays in memory.
         let unpacked = super::bundle::unpack(&bundle, folder)?;
         for (name, mode, bytes) in unpacked.files().filter(|(name, _, _)| !screenshot(name)) {
+            running(transport)?;
             ensure!(safe_file(name), "unsafe path in theme package");
             package.put(name, bytes, Some(u32::from(mode)))?;
         }
@@ -457,6 +453,9 @@ pub fn install_with(
     hash.update(serde_json::to_vec(&manifest)?);
     let revision = format!("{:x}", hash.finalize());
     let destination = directory.join(&revision);
+    // The last point a cancelled install leaves no trace: the scratch
+    // folder goes with it, and the installed revision stays as it was.
+    running(transport)?;
     let _guard = lock(&directory)?;
     if !destination.exists() {
         std::fs::rename(scratch.path(), &destination)?;
@@ -699,6 +698,94 @@ mod tests {
         let installed = install_with(&sources[1], gtk, dir.path(), &Offline).unwrap();
         let input = &installed.manifest.templates.values().next().unwrap().input_path;
         assert!(installed.root.join(input).is_file(), "{} resolves inside the package", input.display());
+    }
+
+    /// The committed snapshot as the shell reads it: every official app its
+    /// manifest names is listed (none was left out), and every community
+    /// template's own manifest parses, so each listed template installs.
+    #[test]
+    fn the_shipped_catalogs_list_only_templates_that_install() {
+        let bundle = super::super::bundle::open().unwrap();
+        let official = bundle.catalog("official").unwrap();
+        let document = super::super::bundle::document(&bundle, official).unwrap().unwrap();
+        let named = Manifest::parse(&document).unwrap().apps().count();
+        let listed = builtin_from(&bundle, &defaults()[1]).unwrap();
+        assert_eq!(listed.len(), named, "every official app has its folder");
+        let community = bundle.catalog("community").unwrap();
+        assert!(community.packages.len() <= MAX_APPS);
+        for package in &community.packages {
+            let unpacked = super::super::bundle::unpack(&bundle, package).unwrap();
+            let manifest = unpacked.get(MANIFEST_FILE).unwrap_or_else(|| panic!("{} has no {MANIFEST_FILE}", package.folder));
+            Manifest::parse(std::str::from_utf8(manifest).unwrap()).unwrap_or_else(|error| panic!("{}: {error:#}", package.folder));
+        }
+    }
+
+    /// A snapshot whose builder left a folder out (too large, too many
+    /// files) must not list the official apps living there: they could be
+    /// reviewed but never installed. Apps sharing a bundled folder stay.
+    #[test]
+    fn official_apps_whose_folder_is_not_bundled_are_not_listed() {
+        let document = "[catalog.gtk3]\nname = 'GTK 3'\n[catalog.gtk4]\nname = 'GTK 4'\n[catalog.term]\nname = 'Term'\n[catalog.gone]\nname = 'Gone'\n\
+            [templates.gtk3]\ninput_path = 'gtk/gtk3.css'\noutput_path = '~/.config/gtk-3.0/mandara.css'\n\
+            [templates.gtk4]\ninput_path = 'gtk/gtk4.css'\noutput_path = '~/.config/gtk-4.0/mandara.css'\n\
+            [templates.term]\ninput_path = 'term/term.conf'\noutput_path = '~/.config/term/mandara.conf'\n\
+            [templates.gone]\ninput_path = 'gone/gone.conf'\noutput_path = '~/.config/gone/mandara.conf'\n";
+        let bytes = super::super::bundle::tests::build(&[(
+            "official",
+            Some(document),
+            &[
+                ("gtk", "", "", &[("gtk3.css", 0o644, b"a {}\n"), ("gtk4.css", 0o644, b"b {}\n")]),
+                ("term", "", "", &[("term.conf", 0o644, b"bg = 1\n")]),
+            ],
+        )]);
+        let bundle = super::super::bundle::Bundle::parse(&bytes).unwrap();
+        let source = CatalogSource::builtin("official", "Official templates", "official");
+        let listed = builtin_from(&bundle, &source).unwrap();
+        assert_eq!(listed.iter().map(|entry| (entry.id.as_str(), entry.folder.as_str())).collect::<Vec<_>>(), [("gtk3", "gtk"), ("gtk4", "gtk"), ("term", "term")]);
+        // Everything listed resolves to a bundled folder.
+        let catalog = bundle.catalog("official").unwrap();
+        assert!(listed.iter().all(|entry| catalog.package(&entry.folder).is_some()));
+    }
+
+    /// Cancels at its `at`-th check (counting from zero); never requests.
+    struct CancelAt {
+        checks: Cell<usize>,
+        at: usize,
+    }
+    impl Transport for CancelAt {
+        fn get(&self, url: &str, _: u64) -> Result<Vec<u8>> {
+            panic!("a built-in catalog made a network request: {url}")
+        }
+        fn cancelled(&self) -> bool {
+            let check = self.checks.get();
+            self.checks.set(check + 1);
+            check >= self.at
+        }
+    }
+
+    /// Installing from the snapshot makes no request, so the cancellation a
+    /// request used to check is checked on its own: before unpacking, per
+    /// file and before the revision is published. A cancelled install
+    /// leaves no revision and no `installed.json` behind.
+    #[test]
+    fn a_cancelled_built_in_install_publishes_nothing() {
+        let sources = defaults();
+        let listing = tempfile::tempdir().unwrap();
+        let community = list_with(&sources[0], listing.path(), false, &Offline).unwrap();
+        let bat = community.iter().find(|entry| entry.id == "bat").unwrap();
+        let complete = CancelAt { checks: Cell::new(0), at: usize::MAX };
+        let dir = tempfile::tempdir().unwrap();
+        install_with(&sources[0], bat, dir.path(), &complete).unwrap();
+        let checks = complete.checks.get();
+        assert!(checks >= 3, "{checks} checks: before unpacking, per file, before publishing");
+        for at in 0..checks {
+            let dir = tempfile::tempdir().unwrap();
+            let error = install_with(&sources[0], bat, dir.path(), &CancelAt { checks: Cell::new(0), at }).unwrap_err();
+            assert!(error.to_string().contains("cancelled"), "{at}: {error:#}");
+            assert!(installed(dir.path(), "community:bat").is_err(), "{at}: nothing was published");
+            let left: Vec<_> = std::fs::read_dir(dir.path().join("community/bat")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+            assert!(left.iter().all(|name| name.len() != 64 && !name.to_string_lossy().starts_with("download-")), "{at}: {left:?}");
+        }
     }
 
     #[test]

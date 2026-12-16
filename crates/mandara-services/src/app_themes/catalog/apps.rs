@@ -11,8 +11,9 @@ const MAX_ALIAS_BYTES: usize = 128;
 const CHROMIUM_APPS: &[&str] = &["Helium", "Chromium", "Chrome", "Brave"];
 
 pub(super) fn annotate(source: &CatalogSource, entries: &mut [Entry]) {
-    // The community catalog: built in, or (for a source an upgrade could
-    // not move) still at its old address.
+    // The community catalog: built in, or fetched from its old address by
+    // a source that is not exactly the old default (so not read as the
+    // built-in one), such as one with a directory URL of its own.
     let canonical = source.builtin_catalog() == Some("community")
         || (source.kind == CatalogKind::Index
             && source.index_url == LEGACY_COMMUNITY_INDEX_URL
