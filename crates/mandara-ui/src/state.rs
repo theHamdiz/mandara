@@ -507,7 +507,7 @@ pub fn announce_repaired_config(repaired: &mandara_config::Repaired, cx: &mut Ap
     let file = repaired.backup.display().to_string();
     notify_with_studio(
         t("Some of your settings were reset"),
-        &tf("{settings} fell back to their defaults. Your original file is kept as {file}.", &[("settings", &repaired.dropped.join(", ")), ("file", &file)]),
+        &tf("{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}.", &[("settings", &repaired.dropped.join(", ")), ("file", &file)]),
         cx,
     );
 }

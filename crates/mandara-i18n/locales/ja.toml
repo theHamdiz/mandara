@@ -6655,7 +6655,7 @@
 "Your settings couldn't be saved" = "設定を保存できませんでした"
 "Your latest changes are not saved yet ({error})." = "最新の変更はまだ保存されていません（{error}）。"
 "Some of your settings were reset" = "一部の設定がリセットされました"
-"{settings} fell back to their defaults. Your original file is kept as {file}." = "{settings} は既定値に戻りました。元のファイルは {file} として保管されています。"
+"{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}." = "{settings} は当面既定値を使い、ファイルには書かれたまま残ります。ファイルのコピーは {file} として保管されています。"
 "Open Studio" = "Studio を開く"
 "the file doesn't match its checksum" = "ファイルがチェックサムと一致しません"
 "Open in editor" = "エディターで開く"

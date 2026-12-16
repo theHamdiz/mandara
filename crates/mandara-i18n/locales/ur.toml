@@ -3602,7 +3602,7 @@
 "Your settings couldn't be saved" = "آپ کی ترتیبات محفوظ نہیں ہو سکیں"
 "Your latest changes are not saved yet ({error})." = "آپ کی تازہ ترین تبدیلیاں ابھی محفوظ نہیں ہوئیں ({error})۔"
 "Some of your settings were reset" = "آپ کی کچھ ترتیبات ری سیٹ کر دی گئیں"
-"{settings} fell back to their defaults. Your original file is kept as {file}." = "{settings} اپنی ڈیفالٹ قدروں پر واپس آ گئیں۔ آپ کی اصل فائل {file} کے نام سے رکھی گئی ہے۔"
+"{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}." = "{settings} فی الحال اپنی ڈیفالٹ قدریں استعمال کرتی ہیں اور آپ کی فائل میں جیسی لکھی ہیں ویسی ہی رہتی ہیں۔ فائل کی ایک کاپی {file} کے نام سے رکھی گئی ہے۔"
 "Open Studio" = "Studio کھولیں"
 "the file doesn't match its checksum" = "فائل اپنے چیک سم سے میل نہیں کھاتی"
 "Open KeePassXC" = "KeePassXC کھولیں"

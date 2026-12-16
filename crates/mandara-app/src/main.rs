@@ -508,7 +508,8 @@ fn run_shell() -> Result<()> {
     let outputs = std::thread::Builder::new().name("mandara-outputs".into()).spawn(mandara_core::query_outputs).context("spawning the output query")?;
     let store = ConfigStore::open_default().context("opening config")?;
     tracing::info!("config: {} (allocator: {})", store.path().display(), alloc::NAME);
-    let repaired = store.repaired().cloned();
+    // Announced when first met: a value kept in the file is met on every start.
+    let repaired = store.repaired().filter(|repaired| repaired.new).cloned();
     alloc::start_upkeep();
     // A new Studio icon reaches installs the updater only swapped the binary of.
     let _ = std::thread::Builder::new().name("mandara-icon".into()).spawn(|| {

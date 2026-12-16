@@ -19,7 +19,8 @@ longer costs you settings.
   newer value stays in your config file, along with any settings the older
   version doesn't recognise, so updating again brings it back. Studio tells
   you when the running shell couldn't apply something yet and offers to
-  restart it. (#364)
+  restart it, and the shell names such a setting once instead of on every
+  start. (#364)
 
 ## 0.53.1 — 2026-12-16
 

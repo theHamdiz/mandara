@@ -3602,7 +3602,7 @@
 "Your settings couldn't be saved" = "আপনার সেটিংস সংরক্ষণ করা যায়নি"
 "Your latest changes are not saved yet ({error})." = "আপনার সাম্প্রতিক পরিবর্তনগুলো এখনো সংরক্ষিত হয়নি ({error})।"
 "Some of your settings were reset" = "আপনার কিছু সেটিংস রিসেট করা হয়েছে"
-"{settings} fell back to their defaults. Your original file is kept as {file}." = "{settings} ডিফল্টে ফিরে গেছে। আপনার আসল ফাইলটি {file} নামে রাখা আছে।"
+"{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}." = "{settings} আপাতত ডিফল্ট ব্যবহার করছে এবং আপনার ফাইলে যেমন লেখা ছিল তেমনই থাকছে। ফাইলটির একটি কপি {file} নামে রাখা আছে।"
 "Open Studio" = "Studio খুলুন"
 "the file doesn't match its checksum" = "ফাইলটি তার চেকসামের সঙ্গে মেলে না"
 "Open KeePassXC" = "KeePassXC খুলুন"

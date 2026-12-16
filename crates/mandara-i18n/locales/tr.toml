@@ -6654,7 +6654,7 @@
 "Your settings couldn't be saved" = "Ayarlarınız kaydedilemedi"
 "Your latest changes are not saved yet ({error})." = "Son değişiklikleriniz henüz kaydedilmedi ({error})."
 "Some of your settings were reset" = "Bazı ayarlarınız sıfırlandı"
-"{settings} fell back to their defaults. Your original file is kept as {file}." = "{settings} varsayılan değerlerine döndü. Özgün dosyanız {file} adıyla saklandı."
+"{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}." = "{settings} şimdilik varsayılan değerlerini kullanıyor ve dosyanızda yazıldığı gibi kalıyor. Dosyanın bir kopyası {file} adıyla saklandı."
 "Open Studio" = "Studio'yu aç"
 "the file doesn't match its checksum" = "dosya sağlama toplamıyla eşleşmiyor"
 "Open in editor" = "Düzenleyicide aç"

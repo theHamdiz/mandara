@@ -3601,7 +3601,7 @@
 "Your settings couldn't be saved" = "Pengaturan Anda tidak dapat disimpan"
 "Your latest changes are not saved yet ({error})." = "Perubahan terbaru Anda belum tersimpan ({error})."
 "Some of your settings were reset" = "Sebagian pengaturan Anda direset"
-"{settings} fell back to their defaults. Your original file is kept as {file}." = "{settings} kembali ke nilai bawaan. File asli Anda disimpan sebagai {file}."
+"{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}." = "{settings} memakai nilai bawaan untuk sementara dan tetap ada di file Anda seperti yang tertulis. Salinan file disimpan sebagai {file}."
 "Open Studio" = "Buka Studio"
 "the file doesn't match its checksum" = "file tidak cocok dengan checksum-nya"
 "Open KeePassXC" = "Buka KeePassXC"

@@ -50,13 +50,15 @@ layout, one desktop widget's style). Every other value still loads. At
 start the setting takes its default; when the file changes while Mandara
 runs, it keeps the value already in use. A list entry this version can't
 read at all (a desktop widget of a newer kind) is left out of the running
-shell. Mandara writes each such value once to its log, and at start shows a
-notification naming them and keeps the file as it was beside it as
-`config.toml.invalid-<hash>` (the three newest copies are kept). The value
-itself stays in the file as written: saving carries its text over for as
-long as you leave that setting alone, so upgrading again finds it there.
-Pick something for that setting yourself and your choice replaces it.
-Studio → Maintenance → Config names these values too, and its Repair
+shell. Mandara writes each such value once to its log. The first start
+that meets a set of such values shows a notification naming them and keeps
+the file as it was beside it as `config.toml.invalid-<hash>` (the first
+such copy and the two newest are kept); later starts with the same values
+stay quiet. The value itself stays in the file as written: saving carries its
+text over for as long as you leave that setting alone, so upgrading again
+finds it there. Pick a different value for that setting yourself and your
+choice replaces it; picking the value Mandara already shows for it leaves
+the file as it is. Studio → Maintenance → Config names these values too, and its Repair
 rewrites the file without them. A file that isn't TOML at all is not
 loaded: defaults run in memory and nothing is saved over the file until it
 is fixed (Studio → Maintenance → Config can rewrite it). Keys a newer

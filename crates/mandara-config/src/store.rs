@@ -45,6 +45,11 @@ pub struct ConfigStore {
     load_error: Option<String>,
     /// What [`ConfigStore::open`] had to drop to make a damaged file usable.
     repaired: Option<Repaired>,
+    /// What a save carries over from the file at `disk_hash`, worked out
+    /// when it was read, when that file needed repairs: so a file kept
+    /// damaged (a newer value preserved in it) isn't read value by value
+    /// again on every save.
+    carried: Option<Arc<Carried>>,
 }
 
 /// A config file with values this version can't read (a bad edit, or a
@@ -55,8 +60,12 @@ pub struct ConfigStore {
 pub struct Repaired {
     /// Dotted paths of the values that fell back to their defaults.
     pub dropped: Vec<String>,
-    /// The untouched copy of the damaged file.
+    /// The untouched copy of the file as it was when these values were
+    /// first met.
     pub backup: PathBuf,
+    /// Whether these values are new: false when an earlier start met the
+    /// same ones (they stay in the file) and already kept its copy.
+    pub new: bool,
 }
 
 /// A shared snapshot for a serialized background save.
@@ -146,6 +155,7 @@ impl ConfigStore {
             disk_hash: None,
             load_error: None,
             repaired: None,
+            carried: None,
         };
         // No `exists()` first: one read tells a missing file from a failing one.
         let bytes = match fs::read(&store.path) {
@@ -158,18 +168,21 @@ impl ConfigStore {
         if let Some(bytes) = bytes {
             store.disk_hash = Some(hash_bytes(&bytes));
             match parse_contained(&bytes, None) {
-                Ok((cfg, repairs)) if repairs.is_empty() => {
-                    store.current = Arc::new(cfg);
+                Ok(read) if read.repairs.is_empty() => {
+                    store.current = Arc::new(read.config);
                     store.saved = store.current.clone();
                 }
-                Ok((cfg, repairs)) => match store.keep_damaged_copy(&bytes) {
-                    Ok(backup) => {
+                Ok(read) => match store.keep_damaged_copy(&bytes, &read.repairs) {
+                    Ok((backup, new)) => {
+                        let repairs = read.repairs;
                         report_repairs(&store.path, &repairs);
-                        store.current = Arc::new(cfg);
+                        store.current = Arc::new(read.config);
                         store.saved = store.current.clone();
+                        store.carried = read.carried;
                         store.repaired = Some(Repaired {
                             dropped: repairs.iter().map(crate::salvage::Repair::path).collect(),
                             backup,
+                            new,
                         });
                     }
                     Err(error) => {
@@ -199,17 +212,30 @@ impl ConfigStore {
     }
 
     /// Copies a damaged file next to the config (`config.toml.invalid-<hash>`,
-    /// private like the config; one copy per distinct content).
-    fn keep_damaged_copy(&self, bytes: &[u8]) -> Result<PathBuf> {
+    /// private like the config): one copy per distinct set of unreadable
+    /// values, so a value kept in the file isn't copied (and announced) again
+    /// on every start after an edit. Also says whether the copy is new.
+    fn keep_damaged_copy(
+        &self,
+        bytes: &[u8],
+        repairs: &[crate::salvage::Repair],
+    ) -> Result<(PathBuf, bool)> {
         use std::os::unix::fs::OpenOptionsExt as _;
         let name = self
             .path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("config.toml");
+        let mut key = String::new();
+        for repair in repairs {
+            key.push_str(&repair.path());
+            key.push('\0');
+            key.push_str(&repair.raw().to_string());
+            key.push('\0');
+        }
         let copy = self
             .path
-            .with_file_name(format!("{name}.invalid-{:016x}", hash_bytes(bytes)));
+            .with_file_name(format!("{name}.invalid-{:016x}", hash_bytes(key.as_bytes())));
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -220,13 +246,11 @@ impl ConfigStore {
                 file.write_all(bytes)?;
                 file.sync_all()?;
                 remove_old_damaged_copies(&self.path, name, &copy);
+                Ok((copy, true))
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                return Err(error).with_context(|| format!("creating {}", copy.display()));
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok((copy, false)),
+            Err(error) => Err(error).with_context(|| format!("creating {}", copy.display())),
         }
-        Ok(copy)
     }
 
     /// What loading dropped from a damaged file, when it had to
@@ -275,6 +299,7 @@ impl ConfigStore {
             merged
         };
         self.disk_hash = loaded.store.disk_hash;
+        self.carried = loaded.store.carried;
         self.load_error = loaded.store.load_error;
         // A reload can predate a save whose rename succeeded but whose sync failed.
         // Only a completed save acknowledges local writes.
@@ -310,6 +335,7 @@ impl ConfigStore {
         };
         self.dirty = self.current != self.saved;
         self.disk_hash = saved.store.disk_hash;
+        self.carried = saved.store.carried;
         Ok(changed)
     }
 
@@ -409,11 +435,14 @@ impl ConfigStore {
         if !self.dirty {
             return Ok(());
         }
-        let body = self.serialize(on_disk.as_deref())?;
+        let (body, kept) = self.serialize(on_disk.as_deref())?;
         let contents = format!("{HEADER}{body}");
         before_publish()?;
         write_atomic_checked_using(&directory, before, contents.as_bytes(), sync_directory)?;
-        self.disk_hash = Some(hash_bytes(contents.as_bytes()));
+        let hash = hash_bytes(contents.as_bytes());
+        self.disk_hash = Some(hash);
+        // The file just written holds the values carried back into it.
+        self.carried = kept.map(|kept| Arc::new(Carried { hash, ..kept }));
         self.saved = self.current.clone();
         self.dirty = false;
         Ok(())
@@ -424,22 +453,40 @@ impl ConfigStore {
     /// over instead of being dropped by the save, and so is the file's text
     /// of each value this version couldn't read, while that setting is
     /// still as it was read.
-    fn serialize(&self, on_disk: Option<&[u8]>) -> Result<String> {
-        let carried = on_disk
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .and_then(|text| carried_over(text, &self.saved));
+    ///
+    /// Also returns what the written file still carries over for a later
+    /// save, when it holds repaired values.
+    fn serialize(&self, on_disk: Option<&[u8]>) -> Result<(String, Option<Carried>)> {
+        // `flush` read `on_disk` first, so `disk_hash` is its hash.
+        let carried = match &self.carried {
+            Some(carried) if Some(carried.hash) == self.disk_hash => Some(carried.clone()),
+            _ => on_disk
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .and_then(|text| carried_over(text, &self.saved))
+                .map(Arc::new),
+        };
         let Some(carried) = carried else {
-            return toml::to_string_pretty(&*self.current).context("serializing config");
+            let body = toml::to_string_pretty(&*self.current).context("serializing config")?;
+            return Ok((body, None));
         };
         let mut table = crate::profiles::to_table(&self.current)?;
-        if !carried.repairs.is_empty() {
+        let mut kept = None;
+        if !carried.units.is_empty() {
             let saved = crate::profiles::to_table(&self.saved)?;
-            crate::salvage::restore(&mut table, &saved, &carried.file, &carried.repairs);
+            let units = crate::salvage::restore(&mut table, &saved, &carried.units);
+            if !units.is_empty() {
+                kept = Some(Carried {
+                    hash: 0,
+                    unknown: carried.unknown.clone(),
+                    units,
+                });
+            }
         }
-        if let Some(unknown) = carried.unknown {
-            merge_unknown(&mut table, unknown);
+        if let Some(unknown) = &carried.unknown {
+            merge_unknown(&mut table, unknown.clone());
         }
-        toml::to_string_pretty(&table).context("serializing config")
+        let body = toml::to_string_pretty(&table).context("serializing config")?;
+        Ok((body, kept))
     }
 
     /// Re-reads the file. Our own writes (same hash) are reported as
@@ -476,9 +523,9 @@ impl ConfigStore {
             return Ok(ReloadOutcome::Unchanged);
         }
         // A value this version can't read keeps the value in use.
-        let (cfg, repairs) = parse_contained(bytes, Some(&self.saved))?;
-        report_repairs(&self.path, &repairs);
-        let cfg = Arc::new(cfg);
+        let read = parse_contained(bytes, Some(&self.saved))?;
+        report_repairs(&self.path, &read.repairs);
+        let cfg = Arc::new(read.config);
         let mut next = if self.dirty && self.load_error.is_none() {
             Arc::new(crate::patch::ConfigPatch::between(&self.saved, &self.current)?.apply(&cfg)?)
         } else {
@@ -496,6 +543,7 @@ impl ConfigStore {
         }
         self.load_error = None;
         self.disk_hash = Some(hash);
+        self.carried = read.carried;
         self.dirty = next != cfg;
         self.saved = cfg;
         if next == self.current {
@@ -525,8 +573,9 @@ pub fn parse_text(text: &str) -> Result<ShellConfig> {
 /// (its default here). Returns the config and the dotted paths of those
 /// settings; only text that isn't TOML fails.
 pub fn parse_text_contained(text: &str) -> Result<(ShellConfig, Vec<String>)> {
-    let (config, repairs) = parse_contained(text.as_bytes(), None)?;
-    Ok((config, repairs.iter().map(crate::salvage::Repair::path).collect()))
+    let read = parse_contained(text.as_bytes(), None)?;
+    let dropped = read.repairs.iter().map(crate::salvage::Repair::path).collect();
+    Ok((read.config, dropped))
 }
 
 /// Replaces the config file at `path` with `config` as a whole (factory
@@ -552,13 +601,14 @@ pub fn replace_file(path: &Path, config: &ShellConfig) -> Result<()> {
 }
 
 /// What a save carries over from the file on disk.
-struct CarriedOver {
-    /// The file as a table.
-    file: toml::Table,
+struct Carried {
+    /// Hash of the file's bytes.
+    hash: u64,
     /// The values in it that no [`ShellConfig`] field holds.
     unknown: Option<toml::Table>,
-    /// The values in it this version couldn't read.
-    repairs: Vec<crate::salvage::Repair>,
+    /// The values in it this version couldn't read
+    /// ([`crate::salvage::preserved`]).
+    units: Vec<crate::salvage::Repair>,
 }
 
 /// What `text` has that the config read from it doesn't: the values no
@@ -567,7 +617,26 @@ struct CarriedOver {
 /// its own empty ones out), and the values this version couldn't read.
 /// `base` is the config as read from `text`. A file that reads as a whole
 /// costs what it always did; only a damaged one is read value by value.
-fn carried_over(text: &str, base: &ShellConfig) -> Option<CarriedOver> {
+fn carried_over(text: &str, base: &ShellConfig) -> Option<Carried> {
+    let file: toml::Table = toml::from_str(text).ok()?;
+    let (config, repairs) = match toml::from_str::<ShellConfig>(text) {
+        Ok(config) => (config, Vec::new()),
+        Err(_) => {
+            let salvaged = crate::salvage::contain(file.clone(), Some(base)).ok()?;
+            (salvaged.config, salvaged.repairs)
+        }
+    };
+    carried_from(&file, &config, &repairs, hash_bytes(text.as_bytes()))
+}
+
+/// [`carried_over`] of `file`, read (before migrations) as `config` with
+/// `repairs`.
+fn carried_from(
+    file: &toml::Table,
+    config: &ShellConfig,
+    repairs: &[crate::salvage::Repair],
+    hash: u64,
+) -> Option<Carried> {
     use toml::Value;
     fn collect(file: &toml::Table, known: &toml::Table, out: &mut toml::Table) {
         for (key, value) in file {
@@ -588,26 +657,19 @@ fn carried_over(text: &str, base: &ShellConfig) -> Option<CarriedOver> {
             }
         }
     }
-    let file: toml::Table = toml::from_str(text).ok()?;
-    let (config, repairs) = match toml::from_str::<ShellConfig>(text) {
-        Ok(config) => (config, Vec::new()),
-        Err(_) => {
-            let salvaged = crate::salvage::contain(file.clone(), Some(base));
-            (salvaged.config, salvaged.repairs)
-        }
-    };
-    let mut known = crate::profiles::to_table(&config).ok()?;
+    let mut known = crate::profiles::to_table(config).ok()?;
     // Read but never written: the single `[bar]` of older versions moves
     // into `[bars]` on load, and carrying it over would bring it back.
     if config.legacy_bar.is_some() {
         known.insert("bar".into(), Value::Boolean(true));
     }
     let mut unknown = toml::Table::new();
-    collect(&file, &known, &mut unknown);
-    (!unknown.is_empty() || !repairs.is_empty()).then(|| CarriedOver {
-        file,
+    collect(file, &known, &mut unknown);
+    let units = crate::salvage::preserved(file, repairs);
+    (!unknown.is_empty() || !units.is_empty()).then(|| Carried {
+        hash,
         unknown: (!unknown.is_empty()).then_some(unknown),
-        repairs,
+        units,
     })
 }
 
@@ -635,22 +697,36 @@ fn parse(bytes: &[u8]) -> Result<ShellConfig> {
     Ok(cfg)
 }
 
+/// A config file as the store reads it ([`parse_contained`]).
+struct Read {
+    config: ShellConfig,
+    /// The values this version couldn't read.
+    repairs: Vec<crate::salvage::Repair>,
+    /// What saving over the file carries over, when it needed repairs.
+    carried: Option<Arc<Carried>>,
+}
+
 /// Reads config bytes as the store does: like [`parse`], but each value
 /// this version can't read is contained to its own setting, which takes its
 /// value in `base` (the config in use) or its default. Only text that isn't
 /// TOML, or app-theme settings that don't validate, fail as a whole.
-fn parse_contained(
-    bytes: &[u8],
-    base: Option<&ShellConfig>,
-) -> Result<(ShellConfig, Vec<crate::salvage::Repair>)> {
+fn parse_contained(bytes: &[u8], base: Option<&ShellConfig>) -> Result<Read> {
     let text = std::str::from_utf8(bytes).context("config is not valid UTF-8")?;
     let salvaged = crate::salvage::salvage(text, base).context("parsing config TOML")?;
+    // Worked out here, from the table already read, rather than on each save.
+    let carried = salvaged.file.as_ref().and_then(|file| {
+        carried_from(file, &salvaged.config, &salvaged.repairs, hash_bytes(bytes)).map(Arc::new)
+    });
     let mut cfg = salvaged.config;
     cfg.migrate_legacy();
     crate::desktop_widgets::migrate(&mut cfg);
     crate::upgrade::upgrade(&mut cfg);
     cfg.integrations.app_themes.validate()?;
-    Ok((cfg, salvaged.repairs))
+    Ok(Read {
+        config: cfg,
+        repairs: salvaged.repairs,
+        carried,
+    })
 }
 
 /// Logs each value of `path` this version couldn't read, once per process
@@ -807,13 +883,13 @@ fn remove_stale_temporaries(dir: &Path, file_name: &str, current: &Path) {
     }
 }
 
-/// How many copies of damaged files are kept beside the config. A value a
-/// newer version wrote stays in the file (see [`ConfigStore::open`]), so
-/// every start after an edit meets a damaged file with new content.
+/// How many copies of damaged files are kept beside the config: the first
+/// (the file as it was before anything of it was repaired) and the newest.
 const DAMAGED_COPIES: usize = 3;
 
-/// Deletes all but the newest [`DAMAGED_COPIES`] copies of damaged files
-/// (`{file_name}.invalid-<hash>`), never `keep`.
+/// Deletes the copies of damaged files (`{file_name}.invalid-<hash>`) but
+/// the oldest and the newest, [`DAMAGED_COPIES`] in all with `keep`, the
+/// one just written.
 fn remove_old_damaged_copies(config: &Path, file_name: &str, keep: &Path) {
     let Some(dir) = config.parent() else {
         return;
@@ -828,10 +904,15 @@ fn remove_old_damaged_copies(config: &Path, file_name: &str, keep: &Path) {
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .filter(|(_, path)| path != keep)
         .collect();
-    // Newest first; the one just written counts as the newest.
-    copies.sort_by_key(|copy| std::cmp::Reverse(copy.0));
-    for (_, path) in copies.into_iter().skip(DAMAGED_COPIES.saturating_sub(1)) {
-        if let Err(error) = fs::remove_file(&path) {
+    // Oldest first: the first stays, then the newest that still fit.
+    copies.sort_by_key(|copy| copy.0);
+    let others = DAMAGED_COPIES.saturating_sub(1);
+    if copies.len() <= others {
+        return;
+    }
+    let end = copies.len() - others.saturating_sub(1);
+    for (_, path) in &copies[1..end] {
+        if let Err(error) = fs::remove_file(path) {
             tracing::debug!("removing old copy {}: {error}", path.display());
         }
     }
@@ -1118,7 +1199,7 @@ mod tests {
                 .insert("mass".into(), 2.0.into());
         });
         let mut store = ConfigStore::open(&path).unwrap();
-        let repaired = store.repaired().expect("the store says what it repaired");
+        let repaired = store.repaired().expect("the store says what it repaired").clone();
         assert_eq!(repaired.dropped, ["bars.main.layout"]);
         assert_eq!(store.get().bar().layout, BarLayout::default());
         assert_eq!(store.get().motion.mass, 2.0, "the rest of the file applies");
@@ -1133,9 +1214,23 @@ mod tests {
         assert_eq!(after["bars"]["main"]["future_option"].as_str(), Some("kept"));
         assert_eq!(after["holograms"]["brightness"].as_integer(), Some(7));
         assert_eq!(after["general"]["clock_24h"].as_bool(), Some(false));
+        // The next save over the file it just wrote reuses what it worked
+        // out, and still carries the value over.
+        assert!(store.carried.as_ref().is_some_and(|carried| Some(carried.hash) == store.disk_hash));
+        store.update(|c| c.motion.stiffness = 300.0);
+        store.flush().unwrap();
+        let after = file_table(&path);
+        assert_eq!(after["bars"]["main"]["layout"].as_str(), Some(FUTURE_LAYOUT));
+        assert_eq!(after["holograms"]["brightness"].as_integer(), Some(7));
+        assert_eq!(after["motion"]["stiffness"].as_float(), Some(300.0));
         // A second save, after the file was read back, keeps them too.
         let mut again = ConfigStore::open(&path).unwrap();
         assert_eq!(again.repaired().unwrap().dropped, ["bars.main.layout"]);
+        assert!(repaired.new);
+        assert!(
+            !again.repaired().unwrap().new,
+            "the same value met again is neither copied nor announced again"
+        );
         assert_eq!(again.get().bar().height, 33.0);
         again.update(|c| c.motion.mass = 3.0);
         again.flush().unwrap();
@@ -1150,10 +1245,9 @@ mod tests {
         assert!(ConfigStore::open(&path).unwrap().repaired().is_none());
     }
 
-    /// A newer value stays in the file, so each start after an edit backs up
-    /// a new damaged file; only the newest few copies are kept.
+    /// A copy per set of unreadable values: the first and the newest are kept.
     #[test]
-    fn only_the_newest_copies_of_damaged_files_are_kept() {
+    fn only_the_first_and_newest_copies_of_damaged_files_are_kept() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("config.toml");
         let unrelated = root.path().join("notes.toml.invalid-1");
@@ -1162,10 +1256,11 @@ mod tests {
         for height in 30..36 {
             fs::write(
                 &path,
-                format!("[bars.main]\nheight = {height}.0\nlayout = \"{FUTURE_LAYOUT}\"\n"),
+                format!("[bars.main]\nlayout = \"{FUTURE_LAYOUT}-{height}\"\n"),
             )
             .unwrap();
             let store = ConfigStore::open(&path).unwrap();
+            assert!(store.repaired().unwrap().new);
             backups.push(store.repaired().unwrap().backup.clone());
             // Distinct modification times, oldest first.
             let at = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000 + height);
@@ -1177,7 +1272,7 @@ mod tests {
                 .unwrap();
         }
         let left: Vec<bool> = backups.iter().map(|backup| backup.exists()).collect();
-        assert_eq!(left, [false, false, false, true, true, true]);
+        assert_eq!(left, [true, false, false, false, true, true]);
         assert!(unrelated.exists(), "other files are not ours");
     }
 

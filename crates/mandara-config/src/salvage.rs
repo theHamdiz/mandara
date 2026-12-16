@@ -79,6 +79,8 @@ impl Repair {
 pub struct Salvaged {
     pub config: ShellConfig,
     pub repairs: Vec<Repair>,
+    /// The file as a table, when anything was repaired.
+    pub(crate) file: Option<Table>,
 }
 
 /// Reads `text` as a config, containing every value this version can't
@@ -90,14 +92,24 @@ pub fn salvage(text: &str, base: Option<&ShellConfig>) -> Result<Salvaged, toml:
         return Ok(Salvaged {
             config,
             repairs: Vec::new(),
+            file: None,
         });
     }
     let found: Table = toml::from_str(text)?;
-    Ok(contain(found, base))
+    let mut salvaged = contain(found.clone(), base)?;
+    if !salvaged.repairs.is_empty() {
+        salvaged.file = Some(found);
+    }
+    Ok(salvaged)
 }
 
-/// [`salvage`] of a file already read as a TOML table.
-pub(crate) fn contain(found: Table, base: Option<&ShellConfig>) -> Salvaged {
+/// [`salvage`] of a file already read as a TOML table. An error when the
+/// sections that read alone don't read together: then nothing is claimed
+/// to be contained, and the file is refused as a whole.
+pub(crate) fn contain(
+    found: Table,
+    base: Option<&ShellConfig>,
+) -> Result<Salvaged, toml::de::Error> {
     let base = base.and_then(|base| crate::profiles::to_table(base).ok());
     let mut work = Work {
         section: String::new(),
@@ -124,12 +136,15 @@ pub(crate) fn contain(found: Table, base: Option<&ShellConfig>) -> Salvaged {
             out.insert(section, value);
         }
     }
-    // Sections are independent fields, so sections that fit alone fit together.
-    let config = Value::Table(out).try_into().unwrap_or_default();
-    Salvaged {
+    // Sections are independent fields, so sections that fit alone fit
+    // together; if that ever stops being true the file must not read as
+    // the defaults.
+    let config = Value::Table(out).try_into()?;
+    Ok(Salvaged {
         config,
         repairs: work.repairs,
-    }
+        file: None,
+    })
 }
 
 /// Whether `value` reads as the config's `section`. A trial holds just that
@@ -205,7 +220,7 @@ impl Work<'_> {
         raw: &mut Vec<Step>,
         table: Table,
     ) -> bool {
-        // Every key at its fallback, then the file's values back one by one.
+        // Every key at its fallback first.
         let fallbacks: Vec<Option<Value>> = table
             .keys()
             .map(|key| {
@@ -220,55 +235,53 @@ impl Work<'_> {
             .zip(&fallbacks)
             .filter_map(|(key, value)| Some((key.clone(), value.clone()?)))
             .collect();
-        set(root, nav, Value::Table(stripped));
-        if self.fits(root) {
-            for ((key, value), fallback) in table.into_iter().zip(fallbacks) {
-                put(root, nav, &key, Some(value.clone()));
-                if self.fits(root) {
-                    continue;
-                }
-                nav.push(Step::Key(key.clone()));
-                raw.push(Step::Key(key.clone()));
-                let contained = self.refine(root, nav, raw);
-                if !contained {
-                    self.record(raw, value, fallback.is_none());
-                }
-                nav.pop();
-                raw.pop();
-                if !contained {
-                    put(root, nav, &key, fallback);
+        // The file's keys the entry needs before it reads at all (a kind
+        // tag, a required field): none, one or two of them, each kept as
+        // the file has it. Everything else is then contained key by key.
+        let count = table.len();
+        let candidates = std::iter::once(Vec::new())
+            .chain((0..count).map(|one| vec![one]))
+            .chain((0..count).flat_map(|one| (one + 1..count).map(move |two| vec![one, two])));
+        let mut skeleton = None;
+        for picked in candidates {
+            let mut trial = stripped.clone();
+            for (index, (key, value)) in table.iter().enumerate() {
+                if picked.contains(&index) {
+                    trial.insert(key.clone(), value.clone());
                 }
             }
-            return true;
+            set(root, nav, Value::Table(trial));
+            if self.fits(root) {
+                skeleton = Some(picked);
+                break;
+            }
         }
-        // An entry that can't be built up (a required field, a kind tag):
-        // find the one key that keeps it from loading.
-        for ((key, value), fallback) in table.iter().zip(&fallbacks) {
-            let mut trial = table.clone();
-            match fallback {
-                Some(value) => trial.insert(key.clone(), value.clone()),
-                None => trial.remove(key),
-            };
-            set(root, nav, Value::Table(trial.clone()));
-            if !self.fits(root) {
+        let Some(skeleton) = skeleton else {
+            set(root, nav, Value::Table(table));
+            return false;
+        };
+        // Then the file's other values back one by one.
+        for (index, ((key, value), fallback)) in table.into_iter().zip(fallbacks).enumerate() {
+            if skeleton.contains(&index) {
                 continue;
             }
-            set(root, nav, Value::Table(table.clone()));
+            put(root, nav, &key, Some(value.clone()));
+            if self.fits(root) {
+                continue;
+            }
             nav.push(Step::Key(key.clone()));
             raw.push(Step::Key(key.clone()));
             let contained = self.refine(root, nav, raw);
             if !contained {
-                self.record(raw, value.clone(), fallback.is_none());
+                self.record(raw, value, fallback.is_none());
             }
             nav.pop();
             raw.pop();
             if !contained {
-                set(root, nav, Value::Table(trial));
+                put(root, nav, &key, fallback);
             }
-            return true;
         }
-        set(root, nav, Value::Table(table));
-        false
+        true
     }
 
     fn refine_array(
@@ -391,67 +404,86 @@ fn pop(root: &mut Value, nav: &[Step]) {
     }
 }
 
-/// Writes the file's text of each repaired value back into `out` (the
-/// config being saved) where you haven't changed that setting: where `out`
-/// still equals `saved`, the config as read from the file. `file` is the
-/// file as a table.
-///
-/// An entry of a list without identities can't be told apart from its
-/// neighbours, so the whole list is carried over while the list is
-/// unchanged.
-pub(crate) fn restore(out: &mut Table, saved: &Table, file: &Table, repairs: &[Repair]) {
-    let mut done: Vec<&[Step]> = Vec::new();
+/// The repaired values a save carries over, from `repairs` of `file`: an
+/// entry of a list without identities can't be told apart from its
+/// neighbours, so such a list is carried over whole (while it is
+/// unchanged), as the file has it.
+pub(crate) fn preserved(file: &Table, repairs: &[Repair]) -> Vec<Repair> {
+    let mut units: Vec<Repair> = Vec::with_capacity(repairs.len());
     for repair in repairs {
         let anonymous = repair
             .steps
             .iter()
             .position(|step| matches!(step, Step::Item { id: None, .. }));
-        let (steps, raw, removed) = match anonymous {
+        let unit = match anonymous {
             Some(list) => {
                 let steps = &repair.steps[..list];
                 let Some(raw) = lookup(file, steps) else {
                     continue;
                 };
-                (steps, raw, false)
-            }
-            None => (repair.steps.as_slice(), &repair.raw, repair.removed),
-        };
-        if done.contains(&steps) {
-            continue;
-        }
-        done.push(steps);
-        let Some((last, parent)) = steps.split_last() else {
-            continue;
-        };
-        let before = lookup_table(saved, parent);
-        match last {
-            Step::Key(key) => {
-                let Some(target) = table_mut(out, parent) else {
-                    continue;
-                };
-                if target.get(key) == before.and_then(|table| table.get(key)) {
-                    target.insert(key.clone(), raw.clone());
+                Repair {
+                    steps: steps.to_vec(),
+                    raw: raw.clone(),
+                    removed: false,
                 }
             }
+            None => repair.clone(),
+        };
+        if !units.iter().any(|known| known.steps == unit.steps) {
+            units.push(unit);
+        }
+    }
+    units
+}
+
+/// Writes the file's text of each repaired value ([`preserved`]) back into
+/// `out` (the config being saved) where you haven't changed that setting:
+/// where `out` still equals `saved`, the config as read from the file.
+/// Returns the values it wrote back, which the saved file holds again.
+pub(crate) fn restore(out: &mut Table, saved: &Table, units: &[Repair]) -> Vec<Repair> {
+    let mut written = Vec::new();
+    for unit in units {
+        let Some((last, parent)) = unit.steps.split_last() else {
+            continue;
+        };
+        let (raw, removed) = (&unit.raw, unit.removed);
+        let before = lookup_table(saved, parent);
+        let wrote = match last {
+            Step::Key(key) => match table_mut(out, parent) {
+                Some(target) if target.get(key) == before.and_then(|table| table.get(key)) => {
+                    target.insert(key.clone(), raw.clone());
+                    true
+                }
+                _ => false,
+            },
             Step::Item { index, id: Some(id) } => {
                 let Some(items) = list_mut(out, parent) else {
                     continue;
                 };
                 match find_index(items, id) {
                     // Left out when read: it goes back where it was.
-                    None if removed => items.insert((*index).min(items.len()), raw.clone()),
+                    None if removed => {
+                        items.insert((*index).min(items.len()), raw.clone());
+                        true
+                    }
                     Some(at) if !removed => {
                         let previous = lookup_list(saved, parent).and_then(|list| find(list, id));
-                        if previous == Some(&items[at]) {
+                        let unchanged = previous == Some(&items[at]);
+                        if unchanged {
                             items[at] = raw.clone();
                         }
+                        unchanged
                     }
-                    _ => {}
+                    _ => false,
                 }
             }
-            Step::Item { id: None, .. } => {}
+            Step::Item { id: None, .. } => false,
+        };
+        if wrote {
+            written.push(unit.clone());
         }
     }
+    written
 }
 
 /// The value at `steps` in a table shaped like the file (entries by identity).
@@ -693,7 +725,7 @@ mod tests {
             }
             // Saved untouched, the newer value is written back.
             let mut out = after.clone();
-            restore(&mut out, &after, &file, &salvaged.repairs);
+            restore(&mut out, &after, &preserved(&file, &salvaged.repairs));
             assert_eq!(out, file, "{where_}: not written back as it was");
         }
         assert!(enums >= 150, "only {enums} enum settings were found");
@@ -731,6 +763,35 @@ mod tests {
         assert_eq!(config.desktop.widgets.items[0].place.x, 0.25);
     }
 
+    /// At start nothing is in use to fall back on, and a widget can't be
+    /// built up from nothing (its kind tag is needed first): two unknown
+    /// values in one widget still each go back alone, and the widget stays.
+    #[test]
+    fn two_unknown_values_in_one_tagged_entry_are_each_contained() {
+        let text = format!(
+            "[[desktop.widgets.items]]\nid = \"monitor-1\"\nkind = \"monitor\"\n\
+             [desktop.widgets.items.place]\nanchor = \"{FUTURE}\"\nx = 0.25\n\
+             [desktop.widgets.items.look]\nplate = \"{FUTURE}\"\n"
+        );
+        let salvaged = salvage(&text, None).unwrap();
+        let paths: Vec<String> = salvaged.repairs.iter().map(Repair::path).collect();
+        assert_eq!(
+            paths,
+            [
+                "desktop.widgets.items[monitor-1].look.plate",
+                "desktop.widgets.items[monitor-1].place.anchor",
+            ]
+        );
+        let items = &salvaged.config.desktop.widgets.items;
+        assert_eq!(items.len(), 1, "the widget stays");
+        assert_eq!(items[0].id, "monitor-1");
+        assert_eq!(items[0].place.x, 0.25);
+        assert!(matches!(
+            items[0].kind,
+            crate::desktop_widgets::WidgetKind::Monitor(_)
+        ));
+    }
+
     #[test]
     fn a_repaired_value_keeps_the_value_in_use() {
         let mut base = ShellConfig::default();
@@ -758,7 +819,7 @@ mod tests {
         let picked = changed["bars"]["main"]["layout"].clone();
         put_at(&mut changed, &[Step::Key("bars".into()), Step::Key("main".into()), Step::Key("layout".into())], Value::String("x".into()));
         let mut out = changed.clone();
-        restore(&mut out, &saved, &file, &salvaged.repairs);
+        restore(&mut out, &saved, &preserved(&file, &salvaged.repairs));
         assert_eq!(out["bars"]["main"]["layout"].as_str(), Some("x"), "your own pick stays");
         assert_ne!(picked.as_str(), Some("x"));
         // An entry this version left out goes back where it was.

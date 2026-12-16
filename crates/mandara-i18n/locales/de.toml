@@ -6653,7 +6653,7 @@
 "Your settings couldn't be saved" = "Deine Einstellungen konnten nicht gespeichert werden"
 "Your latest changes are not saved yet ({error})." = "Deine letzten Änderungen sind noch nicht gespeichert ({error})."
 "Some of your settings were reset" = "Einige deiner Einstellungen wurden zurückgesetzt"
-"{settings} fell back to their defaults. Your original file is kept as {file}." = "{settings} wurden auf die Standardwerte zurückgesetzt. Deine ursprüngliche Datei bleibt als {file} erhalten."
+"{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}." = "{settings} nutzen vorerst ihre Standardwerte und bleiben so in deiner Datei, wie sie dort stehen. Eine Kopie der Datei bleibt als {file} erhalten."
 "Open Studio" = "Studio öffnen"
 "the file doesn't match its checksum" = "die Datei stimmt nicht mit ihrer Prüfsumme überein"
 "Open in editor" = "Im Editor öffnen"

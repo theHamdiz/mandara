@@ -6577,7 +6577,7 @@
 "Your settings couldn't be saved" = "మీ సెట్టింగ్‌లను సేవ్ చేయడం సాధ్యం కాలేదు"
 "Your latest changes are not saved yet ({error})." = "మీ తాజా మార్పులు ఇంకా సేవ్ కాలేదు ({error})."
 "Some of your settings were reset" = "మీ కొన్ని సెట్టింగ్‌లు రీసెట్ అయ్యాయి"
-"{settings} fell back to their defaults. Your original file is kept as {file}." = "{settings} డిఫాల్ట్ విలువలకు తిరిగి వెళ్లాయి. మీ అసలు ఫైల్ {file} పేరుతో ఉంచబడింది."
+"{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}." = "{settings} ప్రస్తుతానికి డిఫాల్ట్ విలువలను ఉపయోగిస్తాయి, మీ ఫైల్‌లో రాసినట్లే ఉంటాయి. ఫైల్ కాపీ {file} పేరుతో ఉంచబడింది."
 "Open Studio" = "Studio తెరవండి"
 "the file doesn't match its checksum" = "ఫైల్ దాని చెక్‌సమ్‌తో సరిపోలడం లేదు"
 "Open in editor" = "ఎడిటర్‌లో తెరవండి"

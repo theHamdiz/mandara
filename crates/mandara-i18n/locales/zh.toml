@@ -6649,7 +6649,7 @@
 "Your settings couldn't be saved" = "无法保存你的设置"
 "Your latest changes are not saved yet ({error})." = "你最近的更改尚未保存（{error}）。"
 "Some of your settings were reset" = "你的部分设置已被重置"
-"{settings} fell back to their defaults. Your original file is kept as {file}." = "{settings} 已恢复为默认值。你的原始文件保存为 {file}。"
+"{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}." = "{settings} 暂时使用默认值，并按原样保留在你的文件中。文件的副本保存为 {file}。"
 "Open Studio" = "打开 Studio"
 "the file doesn't match its checksum" = "文件与其校验和不匹配"
 "Open in editor" = "在编辑器中打开"

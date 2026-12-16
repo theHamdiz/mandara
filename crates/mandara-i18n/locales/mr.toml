@@ -6577,7 +6577,7 @@
 "Your settings couldn't be saved" = "तुमच्या सेटिंग्ज जतन करता आल्या नाहीत"
 "Your latest changes are not saved yet ({error})." = "तुमचे ताजे बदल अजून जतन झालेले नाहीत ({error})."
 "Some of your settings were reset" = "तुमच्या काही सेटिंग्ज रीसेट झाल्या"
-"{settings} fell back to their defaults. Your original file is kept as {file}." = "{settings} त्यांच्या डीफॉल्ट मूल्यांवर परतल्या. तुमची मूळ फाइल {file} या नावाने ठेवली आहे."
+"{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}." = "{settings} सध्या त्यांची डीफॉल्ट मूल्ये वापरतात आणि तुमच्या फाइलमध्ये लिहिल्याप्रमाणेच राहतात. फाइलची एक प्रत {file} या नावाने ठेवली आहे."
 "Open Studio" = "Studio उघडा"
 "the file doesn't match its checksum" = "फाइल तिच्या चेकसमशी जुळत नाही"
 "Open in editor" = "संपादकात उघडा"

@@ -6577,7 +6577,7 @@
 "Your settings couldn't be saved" = "Mipangilio yako haikuweza kuhifadhiwa"
 "Your latest changes are not saved yet ({error})." = "Mabadiliko yako ya hivi karibuni bado hayajahifadhiwa ({error})."
 "Some of your settings were reset" = "Baadhi ya mipangilio yako imewekwa upya"
-"{settings} fell back to their defaults. Your original file is kept as {file}." = "{settings} imerudi kwenye thamani chaguomsingi. Faili yako ya awali imehifadhiwa kama {file}."
+"{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}." = "{settings} inatumia thamani chaguomsingi kwa sasa na inabaki kwenye faili yako kama ilivyoandikwa. Nakala ya faili imehifadhiwa kama {file}."
 "Open Studio" = "Fungua Studio"
 "the file doesn't match its checksum" = "faili hailingani na checksum yake"
 "Open in editor" = "Fungua katika kihariri"

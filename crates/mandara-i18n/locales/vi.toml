@@ -6577,7 +6577,7 @@
 "Your settings couldn't be saved" = "Không thể lưu các cài đặt của bạn"
 "Your latest changes are not saved yet ({error})." = "Các thay đổi mới nhất của bạn chưa được lưu ({error})."
 "Some of your settings were reset" = "Một số cài đặt của bạn đã được đặt lại"
-"{settings} fell back to their defaults. Your original file is kept as {file}." = "{settings} đã trở về giá trị mặc định. Tệp gốc của bạn được giữ lại với tên {file}."
+"{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}." = "{settings} tạm dùng giá trị mặc định và vẫn nằm trong tệp của bạn đúng như đã ghi. Một bản sao của tệp được giữ lại với tên {file}."
 "Open Studio" = "Mở Studio"
 "the file doesn't match its checksum" = "tệp không khớp với giá trị checksum của nó"
 "Open in editor" = "Mở trong trình soạn"

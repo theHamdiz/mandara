@@ -6657,7 +6657,7 @@
 "Your settings couldn't be saved" = "تعذّر حفظ إعداداتك"
 "Your latest changes are not saved yet ({error})." = "لم تُحفظ أحدث تغييراتك بعد ({error})."
 "Some of your settings were reset" = "أُعيد ضبط بعض إعداداتك"
-"{settings} fell back to their defaults. Your original file is kept as {file}." = "عادت {settings} إلى قيمها الافتراضية. نسخة ملفك الأصلي محفوظة باسم {file}."
+"{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}." = "تستخدم {settings} قيمها الافتراضية مؤقتًا وتبقى في ملفك كما كُتبت. نسخة من الملف محفوظة باسم {file}."
 "Open Studio" = "فتح Studio"
 "the file doesn't match its checksum" = "الملف لا يطابق المجموع الاختباري الخاص به"
 "Open in editor" = "فتح في المحرر"
