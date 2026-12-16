@@ -487,6 +487,13 @@ sides, the one just inside nearly solid, the next one out clear). New test `turn
 out of its line's layer shows where the mask lets it (although its upright
 box is mostly outside the mask), not where it stood upright, and a quad
 painted after the line over its turned end is drawn over it.
+`turned_glyphs_go_over_earlier_images_sharing_their_order` (headless): a
+glyph turned out of its line onto an image painted earlier with the same
+order is drawn over it, and an image the line paints later over the glyph.
+`turned_text_is_drawn_where_its_baseline_turns` goes through the whole
+pipeline (`HeadlessAppContext`, cosmic-text shaping of IBM Plex Sans, the
+line painter, the atlas, the GPU): a line 80 px tall turned half around is
+drawn in a mask its turned top misses, and nowhere else.
 `webgl_record_sizes_match_shader_word_strides` checks the
 new 42-word record, and both shader variants still validate with naga.
 

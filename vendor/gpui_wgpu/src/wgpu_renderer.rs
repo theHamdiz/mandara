@@ -3760,6 +3760,107 @@ mod tests {
         Ok(())
     }
 
+    /// Mandara patch 22 (with `gpui` patch 16's ordering): a layer and an
+    /// image painted before it share an order when their bounds don't meet.
+    /// A glyph turned out of the layer onto the image is drawn over it, and
+    /// an image the layer paints after the glyph is drawn over the glyph.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn turned_glyphs_go_over_earlier_images_sharing_their_order() -> anyhow::Result<()> {
+        use gpui::{AtlasKey, FontId, GlyphId, ImageId, PlatformAtlas, Radians, RenderGlyphParams, RenderImageParams, ScaledPixels, TransformationMatrix, px};
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let params = RenderGlyphParams { font_id: FontId(7), glyph_id: GlyphId(4), font_size: px(16.0), subpixel_variant: Default::default(), scale_factor: 1.0, is_emoji: false, subpixel_rendering: false, dilation: 0 };
+        let coverage = [255u8].repeat(40 * 8);
+        let glyph = renderer.core.atlas.get_or_insert_with(AtlasKey::Glyph(params), &mut || Ok(Some((device_size(40, 8), std::borrow::Cow::Borrowed(&coverage)))))?.unwrap();
+        // Solid red and solid green images (BGRA).
+        let image = |id: usize, bgra: [u8; 4], renderer: &mut WgpuHeadlessRenderer| -> anyhow::Result<gpui::AtlasTile> {
+            let bytes = bgra.repeat(16 * 16);
+            Ok(renderer.core.atlas.get_or_insert_with(AtlasKey::Image(RenderImageParams { image_id: ImageId(id), frame_index: 0 }), &mut || Ok(Some((device_size(16, 16), std::borrow::Cow::Borrowed(&bytes)))))?.unwrap())
+        };
+        let red = image(21, [0, 0, 255, 255], &mut renderer)?;
+        let green = image(22, [0, 255, 0, 255], &mut renderer)?;
+        let bounds = |x: f32, y: f32, w: f32, h: f32| solid_quad(x, y, w, h, gpui::black()).bounds;
+        let screen = bounds(0.0, 0.0, 64.0, 64.0);
+        let picture = |tile, b| PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds: b, content_mask: ContentMask::rect(screen), corner_radii: Corners::default(), transformation: TransformationMatrix::unit(), clip_planes: Default::default() };
+        let line = bounds(12.0, 28.0, 40.0, 8.0);
+        let turn = TransformationMatrix::unit().translate(Point { x: ScaledPixels(32.0), y: ScaledPixels(32.0) }).rotate(Radians(std::f32::consts::FRAC_PI_2)).translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
+        let mut scene = Scene::default();
+        // The red image (y 4–16) is clear of the line (y 28–36).
+        scene.insert_primitive(picture(red, bounds(24.0, 4.0, 16.0, 12.0)));
+        scene.push_layer(line);
+        // The blue glyph turned a quarter around (32, 32) runs from y 12
+        // to y 52, over the red image.
+        scene.insert_primitive(MonochromeSprite { order: 0, pad: 0, tile: glyph, bounds: line, content_mask: ContentMask::rect(screen), color: gpui::blue(), transformation: turn });
+        // Painted later in the line: a green image over the glyph's lower end.
+        scene.insert_primitive(picture(green, bounds(28.0, 44.0, 8.0, 8.0)));
+        scene.pop_layer();
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        assert_pixel(&image, 32, 14, BLUE);
+        assert_pixel(&image, 26, 8, RED);
+        assert_pixel(&image, 32, 48, [0, 255, 0, 255]);
+        assert_pixel(&image, 32, 30, BLUE);
+        Ok(())
+    }
+
+    /// Mandara patch 22 (with `gpui` patch 16's text cull), through the
+    /// whole pipeline (real shaping, the line painter, the atlas, the GPU):
+    /// in a line 80 px tall the baseline sits ~46 px below its top. Half a
+    /// turn around (60, 40) carries the glyphs into a mask (x 80–128,
+    /// y 0–50) that the turned line top (y 59–80) misses; they are drawn
+    /// there, and nowhere else.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn turned_text_is_drawn_where_its_baseline_turns() -> anyhow::Result<()> {
+        use gpui::{AppContext as _, ContentMask, IntoElement, PlatformTextSystem as _, Radians, Render, SharedString, SpriteGeometry, Styled as _, TextAlign, TextRun, canvas, fill, font, point, px, size};
+        const IBM_PLEX: &[u8] = include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf");
+        struct Turned;
+        impl Render for Turned {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                canvas(|_, _, _| {}, |_, _, window, cx| {
+                    let rect = |x: f32, y: f32, w: f32, h: f32| Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
+                    window.paint_quad(fill(rect(0.0, 0.0, 128.0, 96.0), gpui::black()));
+                    let line = window.text_system().shape_line(SharedString::new("HH"), px(16.), &[TextRun { len: 2, font: font("IBM Plex Sans"), color: gpui::red(), ..TextRun::default() }], None);
+                    window.with_content_mask(Some(ContentMask::rect(rect(80.0, 0.0, 48.0, 50.0))), |window| {
+                        window.with_sprite_geometry(SpriteGeometry::rotated(Radians(std::f32::consts::PI), point(px(60.0), px(40.0))), |window| line.paint(point(px(20.0), px(0.0)), px(80.), TextAlign::Left, None, window, cx))
+                    })
+                    .unwrap();
+                })
+                .size_full()
+            }
+        }
+        let text_system = crate::CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
+        text_system.add_fonts(vec![std::borrow::Cow::Borrowed(IBM_PLEX)])?;
+        let mut cx = gpui::HeadlessAppContext::with_platform(std::sync::Arc::new(text_system), std::sync::Arc::new(()), || Ok(Some(Box::new(WgpuHeadlessRenderer::new()?) as Box<dyn PlatformHeadlessRenderer>)));
+        let window = cx.open_window(size(px(128.0), px(96.0)), |_, cx| cx.new(|_| Turned))?;
+        let scale = cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.scale_factor()
+        })?;
+        let image = cx.capture_screenshot(window.into())?;
+        let red = |x: f32, y: f32| {
+            let [r, g, b, _] = image.get_pixel((x * scale) as u32, (y * scale) as u32).0;
+            r > 128 && g < 96 && b < 96
+        };
+        let count = |x0: f32, x1: f32, y0: f32, y1: f32| {
+            let mut n = 0;
+            let mut y = y0;
+            while y < y1 {
+                let mut x = x0;
+                while x < x1 {
+                    n += usize::from(red(x, y));
+                    x += 0.5;
+                }
+                y += 0.5;
+            }
+            n
+        };
+        assert!(count(80.0, 104.0, 28.0, 50.0) > 40, "the turned glyphs are drawn in the mask");
+        assert_eq!(count(0.0, 80.0, 0.0, 96.0), 0, "nothing left of the mask (the upright line)");
+        assert_eq!(count(80.0, 128.0, 50.0, 96.0), 0, "nothing below the mask");
+        Ok(())
+    }
+
     /// Mandara patch 22: an image cut along two lines (a wedge) keeps only
     /// the pixels between them, and a turned image is drawn turned, its
     /// rounded corners measured in its own frame.

@@ -225,20 +225,35 @@ size and angle, re-made every frame the fan turns. The GPU does it instead
   part outside them uncovered: a primitive painted later over only that
   part was ordered under the line, and one painted before it over only
   that part (ordered above the line's upright box) was drawn over the
-  glyph. `Scene` now keeps each active layer's bounds with its order. A
-  turned sprite whose footprint reaches past its layer's bounds takes the
-  layer's order, or one above whatever is ordered higher under its
-  footprint (`BoundsTree::max_order_under`), and adds that footprint to the
-  order tree at its order (`BoundsTree::insert_with_order`), so later
-  primitives over either the line or the turned glyph are ordered over
-  them. Upright primitives in a layer (decorations, upright text) never
-  add anything: they keep the layer's order and coverage, as upstream.
+  glyph, as was an image painted before it that shared the layer's order
+  (their bounds apart): within one order, images draw after glyphs.
+  `Scene` now keeps each active layer's bounds with its order. A turned
+  sprite whose footprint reaches past its layer's bounds is ordered one
+  above whatever lies under its footprint, the layer's own coverage
+  included (`BoundsTree::max_order_under`), and the layer goes on at that
+  order: what it paints afterwards, upright or turned, keeps its place
+  over the sprite (painted earlier, at the layer's first order, it stays
+  under). The footprint joins the order tree at that order
+  (`BoundsTree::insert_with_order`), and the layer's bounds do once, at the
+  order the layer ends at, when it is popped, so later primitives over
+  either the line or the turned glyph are ordered over them. A layer that
+  no sprite turns out of is untouched: its primitives keep its order and
+  coverage, as upstream. A turned glyph that leaves its line costs one
+  tree query and one insert, what upstream spends on every primitive
+  painted outside a layer; it takes a new order only when something at or
+  above the layer's current order lies under it (an earlier glyph's
+  footprint, or other content).
 * Text culls each glyph against the content mask before painting it
   (`text_system/line.rs`, the guard shared by glyphs and emoji). It tested
-  the glyph's upright box, so text turned into the mask from outside it was
-  skipped. It now tests `Window::sprite_footprint(bounds)`: the hull of the
-  box's corners under the current sprite geometry's turn, or the box itself
-  (no work) when nothing turns. The other paint paths need no change:
+  the glyph's upright box at the line's top, so text turned into the mask
+  from outside it was skipped. Upright, it still does (`Window::turns_sprites`
+  is false: no work added). Under a turn it tests
+  `Window::sprite_footprint` of a box around the point the glyph is painted
+  at (on its baseline, so tall lines are right too), reaching as far as the
+  font's largest glyph each way: wherever the glyph's ink lies, the box
+  holds it, whatever the text system's bounding-box convention. A glyph it
+  keeps that is still off the mask is culled exactly in
+  `Scene::insert_primitive`. The other paint paths need no change:
   quads, shadows, borders, paths, underlines and strikethroughs are never
   turned, so their upright culls are where they are drawn, and images, SVG
   icons and emoji are culled only in `Scene::insert_primitive`, by their
@@ -259,6 +274,14 @@ ordered over it, upright ones keep their bounds and order) and
 line over only its turned glyph's footprint is ordered over it, a card
 painted before it there is ordered under it, and upright the layer's order
 and coverage are unchanged),
+`scene::tests::a_turned_sprite_goes_over_earlier_content_sharing_its_order`
+(an image and a line apart share an order; the glyph turned onto the image
+draws over it, the glyph painted before the turn keeps the layer's order,
+the glyph and image the line paints afterwards draw over the turned one,
+and a glyph painted after the line over its upright part draws over all of
+it, checked down to the batches),
+`text_system::line::tests::turned_text_is_culled_around_its_baseline` (a
+40 px line turned into a mask its turned top misses: drawn),
 `text_system::line::tests::turned_glyphs_are_culled_where_they_are_drawn`
 (at five scales: a glyph box above the mask is skipped upright and kept
 turned into it, and an unturned scope returns its bounds exactly) and
@@ -301,7 +324,7 @@ replay.
 checks actual painted scene quads at 1×, 1.25×, 1.5× and 2×: precise bounds,
 unchanged legacy snapping, rounded clipping, opacity, radii and border widths.
 
-The library suite passes 423 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
+The library suite passes 425 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
 `assets/`, so run them from a copy laid out like Zed's tree (the vendored
 renderer's `[patch]` points at `../gpui`, so copy both):
 

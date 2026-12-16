@@ -728,22 +728,32 @@ fn paint_line(
                     size: max_glyph_size,
                 };
 
-                // Mandara patch 16: a glyph turned by the sprite geometry is
-                // drawn where its turn puts it; it is culled by that (the
-                // same bounds when nothing turns).
                 let content_mask = window.content_mask();
-                if window.sprite_footprint(max_glyph_bounds).intersects(&content_mask.bounds) {
-                    let vertical_offset = point(px(0.0), glyph.position.y);
+                let vertical_offset = point(px(0.0), glyph.position.y);
+                let paint_origin = glyph_origin + baseline_offset + vertical_offset;
+                // Mandara patch 16: a glyph turned by the sprite geometry is
+                // drawn where its turn puts it, so it is culled by where its
+                // ink can be after the turn: a box around the point it is
+                // painted at (on its baseline, not at the line's top), as far
+                // as the font's largest glyph reaches each way. Upright, the
+                // upstream test.
+                let shows = if window.turns_sprites() {
+                    let ink = Bounds { origin: paint_origin - point(max_glyph_size.width, max_glyph_size.height), size: size(max_glyph_size.width * 2.0, max_glyph_size.height * 2.0) };
+                    window.sprite_footprint(ink).intersects(&content_mask.bounds)
+                } else {
+                    max_glyph_bounds.intersects(&content_mask.bounds)
+                };
+                if shows {
                     if glyph.is_emoji {
                         window.paint_emoji(
-                            glyph_origin + baseline_offset + vertical_offset,
+                            paint_origin,
                             run.font_id,
                             glyph.id,
                             layout.font_size,
                         )?;
                     } else {
                         window.paint_glyph(
-                            glyph_origin + baseline_offset + vertical_offset,
+                            paint_origin,
                             run.font_id,
                             glyph.id,
                             layout.font_size,
@@ -1753,6 +1763,40 @@ mod tests {
         for &(upright, turned, unturned) in painted.iter() {
             assert_eq!((upright, unturned), (0, 0), "upright, the line is above the mask");
             assert_eq!(turned, 2, "turned into the mask: both glyphs drawn");
+        }
+    }
+
+    /// Mandara patch 16: a turned glyph is culled by where its ink is,
+    /// around the point it is painted at on its baseline, not around the
+    /// line's top. In a 40 px tall line the baseline sits ~20 px below the
+    /// top; half a turn around (60, 20) carries the glyphs into a mask
+    /// (x 80–100, y 0–30) that the turned line top misses.
+    #[test]
+    fn turned_text_is_culled_around_its_baseline() {
+        use crate::{ContentMask, Radians, SpriteGeometry, TestDispatcher};
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, std::sync::Arc::new(BoxGlyphs(crate::NoopTextSystem::new())));
+        let painted = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = painted.clone();
+        test_underline_handler_at_scales(&mut cx, move |window, cx| {
+            let rect = |x: f32, y: f32, w: f32, h: f32| Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
+            let line = window.text_system().shape_line(SharedString::new("ab"), px(4.), &[TextRun { len: 2, font: font(".ZedMono"), color: black(), ..TextRun::default() }], None);
+            let mut sprites = |turn: f32, window: &mut Window, cx: &mut App| {
+                window.next_frame.scene.clear();
+                window.with_content_mask(Some(ContentMask::rect(rect(80.0, 0.0, 20.0, 30.0))), |window| {
+                    window.with_sprite_geometry(SpriteGeometry::rotated(Radians(turn), point(px(60.0), px(20.0))), |window| line.paint(point(px(30.0), px(0.0)), px(40.), TextAlign::Left, None, window, cx))
+                })
+                .unwrap();
+                window.next_frame.scene.monochrome_sprites.len()
+            };
+            let counts = (sprites(0.0, window, cx), sprites(std::f32::consts::PI, window, cx));
+            window.next_frame.scene.clear();
+            seen.borrow_mut().push(counts);
+        });
+        let painted = painted.borrow();
+        assert!(!painted.is_empty(), "painted");
+        for &(upright, turned) in painted.iter() {
+            assert_eq!(upright, 0, "upright, the line is left of the mask");
+            assert_eq!(turned, 2, "turned into the mask around its baseline: both glyphs drawn");
         }
     }
 

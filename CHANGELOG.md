@@ -118,10 +118,14 @@ and MangoWM's overview settings in Studio now change the overview you open.
   card keeps its placeholder until its picture has loaded. A picture that
   could not be saved, for example because the disk was full, is tried again
   a few times, then again a minute later or when you reopen the picker,
-  instead of staying blank until Mandara restarts. (#325)
+  even while you leave the picker alone, instead of staying blank until
+  Mandara restarts. A slice no longer dims while its sharper picture fades
+  in, and a wallpaper whose file name holds a line break is named on one
+  line, so a click on its name never closes the picker. (#325)
 - **Turned text draws in full and in the right order.** Text turned into
-  view from just outside its box is no longer cut away, and it sits in
-  the right place between what is drawn before and after it. (#325)
+  view from just outside its box, also in a tall line, is no longer cut
+  away, and it sits in the right place between what is drawn before and
+  after it, pictures included. (#325)
 
 ### Under the hood
 

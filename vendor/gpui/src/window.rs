@@ -4499,6 +4499,12 @@ impl Window {
         }
     }
 
+    /// Mandara patch 16: whether the current [`SpriteGeometry`] turns the
+    /// glyphs, icons and images painted in it.
+    pub fn turns_sprites(&self) -> bool {
+        self.sprite_geometry.is_some_and(|geometry| geometry.rotation.0 != 0.0)
+    }
+
     /// Mandara patch 16: where a glyph, icon or image painted in `bounds`
     /// (window coordinates) lands under the current [`SpriteGeometry`]'s
     /// turn: the axis-aligned hull of its turned corners, or `bounds`

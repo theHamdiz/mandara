@@ -893,6 +893,23 @@ impl Thumbnails {
         self.ready.contains_key(job) || self.failed_job(job) || (!self.passing.is_empty() && self.passing.get(job).is_some_and(|&(_, at)| at.elapsed() < PASSING_RETRY_AFTER))
     }
 
+    /// When the earliest of `jobs` that failed for a passing reason may be
+    /// asked for again: [`PASSING_RETRY_AFTER`] after its last failure, or
+    /// [`PASSING_REST`] once its tries are used up. `None` when none waits.
+    pub fn next_retry(&self, jobs: &[Job]) -> Option<Instant> {
+        if self.passing.is_empty() {
+            return None;
+        }
+        // A wait already over needs no wake-up: the request it comes with
+        // asks for the job (and while that runs, nothing is to wake for).
+        let now = Instant::now();
+        jobs.iter()
+            .filter_map(|job| self.passing.get(job))
+            .map(|&(tries, at)| at + if tries >= MAX_PASSING_TRIES { PASSING_REST } else { PASSING_RETRY_AFTER })
+            .filter(|&when| when > now)
+            .min()
+    }
+
     /// Lets the jobs that failed for a passing reason be tried again (from
     /// the start of their tries): the picker opening asks for them anew.
     pub fn retry_passing(&mut self) {
@@ -2021,6 +2038,12 @@ pub struct PickerView {
     /// whether the worker finished something since (asked again then).
     jobs_key: Option<u64>,
     jobs_dirty: bool,
+    /// When a picture of the current window that failed for a passing
+    /// reason may be asked for again, and the timer that asks then (an idle
+    /// picker asks for nothing on its own). Dropped, with the timer, when
+    /// the window changes to one without such a picture, and when the
+    /// picker closes or goes.
+    retry_wake: Option<(Instant, Task<()>)>,
     /// Arc: the names under its cards, made once per wallpaper.
     captions: HashMap<PathBuf, gpui::SharedString>,
     /// Which wallpaper the last press was on, so a click picks only what
@@ -2142,6 +2165,7 @@ impl PickerView {
             evicting: Vec::new(),
             jobs_key: None,
             jobs_dirty: true,
+            retry_wake: None,
             captions: HashMap::new(),
             presses: Presses::default(),
             over_item: false,
@@ -2455,7 +2479,8 @@ impl PickerView {
                 }
             }
             _ => {
-                if let Some(ch) = k.key_char.as_ref().filter(|_| !k.modifiers.control && !k.modifiers.alt) {
+                // Typed text only: no line breaks (the search box is one line).
+                if let Some(ch) = k.key_char.as_ref().filter(|ch| !k.modifiers.control && !k.modifiers.alt && !ch.contains(breaks_line)) {
                     self.query.push_str(ch);
                     self.query_changed(cx);
                 }
@@ -2669,6 +2694,43 @@ struct PickerFrame<'a> {
     names: bool,
 }
 
+/// What becomes of the picker's retry wake-up, armed for `armed`, when the
+/// window's next retry is `next`: `None` to leave it (the same moment),
+/// else the moment to arm it for (`Some(None)`: cancel it).
+fn rearm(armed: Option<Instant>, next: Option<Instant>) -> Option<Option<Instant>> {
+    (armed != next).then_some(next)
+}
+
+/// How a sharper picture (`detail`, drawn once decoded) fades in at `e`
+/// (0–1) over the picture that stands in for it: whether the stand-in is
+/// still painted, and the sharper one's opacity. The stand-in stays opaque
+/// under it: two pictures each partly see-through let what lies behind them
+/// show through both (a quarter of it halfway), so a picture dimmed as its
+/// sharper copy loaded. It is left out once the sharper one covers it.
+fn crossfade(detail_drawn: bool, e: f32) -> (bool, f32) {
+    (!(detail_drawn && e >= 1.0), e)
+}
+
+/// Whether `c` breaks a line or a paragraph where text is laid out: the
+/// control characters (line feed, carriage return, the bidi paragraph
+/// separators, next line) and the line and paragraph separators.
+fn breaks_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// `text` on one line: every line or paragraph break a space. A label
+/// that is laid out on two lines paints past the box that takes its
+/// clicks. Borrowed back when there is nothing to replace.
+fn one_line(text: std::borrow::Cow<'_, str>) -> std::borrow::Cow<'_, str> {
+    if text.contains(breaks_line) { text.replace(breaks_line, " ").into() } else { text }
+}
+
+/// How a wallpaper is named in the picker: its file name without the
+/// extension, dashes and underscores spaced, on one line.
+fn wallpaper_name(path: &Path) -> String {
+    path.file_stem().map(|s| one_line(s.to_string_lossy()).replace(['-', '_'], " ")).unwrap_or_default()
+}
+
 /// The Arc caption of `path`: its name, made once (`captions`). It is cut
 /// short where it is drawn, to the width of its box: a count of characters
 /// says nothing of how wide they are.
@@ -2676,7 +2738,7 @@ fn caption(captions: &mut HashMap<PathBuf, gpui::SharedString>, path: &Path) -> 
     if let Some(c) = captions.get(path) {
         return c.clone();
     }
-    let name: gpui::SharedString = path.file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default().into();
+    let name: gpui::SharedString = wallpaper_name(path).into();
     captions.insert(path.to_path_buf(), name.clone());
     name
 }
@@ -2928,7 +2990,28 @@ impl PickerView {
             return;
         }
         let jobs = if idle { Vec::new() } else { jobs(self) };
+        let retry = self.thumbs.read(cx).next_retry(&jobs);
+        self.wake_for_retry(retry, cx);
         self.thumbs.update(cx, |t, cx| t.request_window(jobs, cx));
+    }
+
+    /// Asks for the window's jobs again at `at` (a picture that failed for
+    /// a passing reason may be tried then), replacing any earlier wake-up;
+    /// `None` cancels it.
+    fn wake_for_retry(&mut self, at: Option<Instant>, cx: &mut Context<Self>) {
+        let Some(at) = rearm(self.retry_wake.as_ref().map(|(when, _)| *when), at) else { return };
+        self.retry_wake = at.map(|at| {
+            let wait = at.saturating_duration_since(Instant::now());
+            let task = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.retry_wake = None;
+                    this.jobs_dirty = true;
+                    cx.notify();
+                });
+            });
+            (at, task)
+        });
     }
 
     /// Selects `slot`, or applies it when it is already selected.
@@ -3099,6 +3182,7 @@ impl PickerView {
                     );
                 }
                 if thumb.is_some() || detail.is_some() {
+                    let (under, over) = crossfade(detail_drawn, e);
                     let picture = div()
                         .absolute()
                         .left(px(x))
@@ -3106,8 +3190,8 @@ impl PickerView {
                         .w(px(w))
                         .h(px(h))
                         .opacity(alpha)
-                        .when_some(thumb, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(if detail_drawn { 1.0 - e } else { 1.0 })))
-                        .when_some(detail, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(e)));
+                        .when_some(thumb.filter(|_| under), |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
+                        .when_some(detail, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(over)));
                     out.push(fan::cut(picture, rays.cuts(span)).into_any_element());
                 }
                 marks.extend(self.marks(path, unreadable, e > 0.5, rays.anchor(span, RAYS_BADGE_AT), alpha, f.palette));
@@ -3529,6 +3613,7 @@ impl Render for PickerView {
                 let big_drawn = big_img.as_ref().is_some_and(|b| b.1);
                 let ready = big_drawn || slice_img.as_ref().is_some_and(|s| s.1);
                 let placeholder = palette.surface_container_high.with_alpha(0.7);
+                let (under, over) = crossfade(big_drawn, e);
                 cards.push(
                     div()
                         .absolute()
@@ -3537,8 +3622,8 @@ impl Render for PickerView {
                         .w(px(width))
                         .h(px(h))
                         .opacity(shown_alpha)
-                        .when_some(slice_img, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Fill).opacity(if big_drawn { 1.0 - e } else { 1.0 })))
-                        .when_some(big_img, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Fill).opacity(e)))
+                        .when_some(slice_img.filter(|_| under), |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Fill)))
+                        .when_some(big_img, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Fill).opacity(over)))
                         // Frame: dim when unfocused, light rim brightening with focus.
                         .child(
                             gpui::canvas(
@@ -3698,15 +3783,16 @@ impl Render for PickerView {
                 _ => self.shown.get(self.selected).and_then(|&i| self.online.walls.get(i)).map(|w| tf("Wallhaven · {resolution}", &[("resolution", &w.resolution)])).unwrap_or_default(),
             }
         } else {
-            self.shown.get(self.selected).and_then(|&i| self.all[i].file_stem()).map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default()
+            self.shown.get(self.selected).map(|&i| wallpaper_name(&self.all[i])).unwrap_or_default()
         };
         // The wallpaper generator's controls (local folder, plugin on).
         let generator = self.source == Source::Local && crate::plugins::wallpaper_generator::enabled(cx);
         let generating = self.gen_job.and(crate::plugins::wallpaper_generator::existing(cx)).and_then(|g| g.read(cx).progress()).map(|(p, _)| p);
         let remix = self.focused_generated().cloned();
+        // Errors too: the pill holds one line.
         let name = match (&self.gen_error, generating) {
-            (Some(e), None) if generator => e.clone(),
-            _ => name,
+            (Some(e), None) if generator => one_line(e.into()).into_owned(),
+            _ => one_line(name.into()).into_owned(),
         };
         let match_colors = cfg.wallpaper.match_colors;
         let glass = frame_color(&palette).with_alpha(0.92);
@@ -3768,7 +3854,7 @@ impl Render for PickerView {
                     .truncate()
                     .text_size(px(text::BODY_S))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(if online { name } else if self.all.is_empty() { tf("No images in {directory}", &[("directory", &cfg.wallpaper.directory)]) } else if cfg.wallpaper.picker_names { name } else { String::new() }),
+                    .child(if online { name } else if self.all.is_empty() { one_line(tf("No images in {directory}", &[("directory", &cfg.wallpaper.directory)]).into()).into_owned() } else if cfg.wallpaper.picker_names { name } else { String::new() }),
             )
             .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).font_features(crate::fonts::tabular_nums()).child(format!("{} / {}", (self.selected + 1).min(self.shown.len()), self.shown.len())))
             .child(div().w(px(1.0)).h(px(18.0)).mx(px(6.0)).bg(palette.on_surface.with_alpha(0.12).hsla()))
@@ -3893,6 +3979,81 @@ mod tests {
         // The thumbnail serves crops it has the pixels for.
         assert!(thumbnail_covers(THUMB_W, THUMB_H) && thumbnail_covers(300, 400) && thumbnail_covers(720, 200));
         assert!(!thumbnail_covers(300, 600) && !thumbnail_covers(1000, 400));
+    }
+
+    /// An idle picker is woken when a picture of its window that failed for
+    /// a passing reason may be tried again: the earliest such moment among
+    /// the window's jobs, after the short wait or after the rest; none for
+    /// jobs outside the window, nor once the wait is over (the request
+    /// that comes with it asks for the job).
+    #[test]
+    fn the_picker_wakes_when_a_window_job_may_be_retried() {
+        let mut t = Thumbnails::default();
+        let (a, b, gone): (Job, Job, Job) = ((PathBuf::from("/walls/a.png"), 0, 0), (PathBuf::from("/walls/b.png"), 0, 0), (PathBuf::from("/walls/c.png"), 0, 0));
+        assert_eq!(t.next_retry(&[a.clone(), b.clone()]), None, "nothing failed");
+        let now = Instant::now();
+        t.passing.insert(a.clone(), (1, now - Duration::from_millis(500)));
+        t.passing.insert(b.clone(), (MAX_PASSING_TRIES, now - Duration::from_secs(10)));
+        t.passing.insert(gone.clone(), (1, now));
+        let window = [a.clone(), b.clone()];
+        let at = t.next_retry(&window).expect("a waits");
+        let expect = now - Duration::from_millis(500) + PASSING_RETRY_AFTER;
+        assert!(at.saturating_duration_since(expect) < Duration::from_millis(1) && expect.saturating_duration_since(at) < Duration::from_millis(1), "the short wait of a");
+        // Without a, b's rest is next.
+        let rest = t.next_retry(std::slice::from_ref(&b)).expect("b rests");
+        assert!(rest > now + Duration::from_secs(45), "after its rest");
+        // A job outside the window does not wake it.
+        assert_eq!(t.next_retry(&[]), None);
+        // A wait that is over needs no wake-up; the job is asked for.
+        t.passing.insert(a.clone(), (1, now - PASSING_RETRY_AFTER - Duration::from_millis(1)));
+        assert_eq!(t.next_retry(std::slice::from_ref(&a)), None);
+        t.enqueue([a.clone()], true);
+        assert!(t.requested.contains(&a), "asked for once its wait is over");
+
+        // The wake-up: armed for a new moment, kept for the same one,
+        // cancelled when the window has nothing to retry (it closed, or
+        // moved on), armed again after it fired (it clears itself).
+        let soon = now + PASSING_RETRY_AFTER;
+        assert_eq!(rearm(None, Some(soon)), Some(Some(soon)));
+        assert_eq!(rearm(Some(soon), Some(soon)), None, "no new timer every frame");
+        assert_eq!(rearm(Some(soon), Some(soon + PASSING_REST)), Some(Some(soon + PASSING_REST)));
+        assert_eq!(rearm(Some(soon), None), Some(None), "cancelled");
+        assert_eq!(rearm(None, None), None);
+    }
+
+    /// A sharper picture fades in over an opaque stand-in: the two together
+    /// cover the whole picture at every step (two pictures each partly
+    /// see-through let the backdrop show through both), and the stand-in is
+    /// left out only once it is covered.
+    #[test]
+    fn crossfades_keep_the_picture_covered() {
+        for detail_drawn in [false, true] {
+            for step in 0..=20 {
+                let e = step as f32 / 20.0;
+                let (under, over) = crossfade(detail_drawn, e);
+                let over = if detail_drawn { over } else { 0.0 };
+                // Source-over: what the two leave of the backdrop.
+                let through = (1.0 - over) * if under { 0.0 } else { 1.0 };
+                assert!(through.abs() < 1e-6, "the backdrop shows through ({through}) at e {e}, detail drawn {detail_drawn}");
+            }
+        }
+        assert!(!crossfade(true, 1.0).0 && crossfade(false, 1.0).0 && crossfade(true, 0.99).0);
+    }
+
+    /// A wallpaper named across lines is named on one line (an Arc caption
+    /// laid out on two lines painted past the box that takes its clicks),
+    /// whichever break it holds; names without one are borrowed back.
+    #[test]
+    fn wallpaper_names_and_captions_stay_on_one_line() {
+        for brk in ['\n', '\r', '\u{0b}', '\u{0c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}', '\u{2029}'] {
+            let path = PathBuf::from(format!("/walls/sea{brk}side_at-dusk.png"));
+            assert_eq!(wallpaper_name(&path), "sea side at dusk", "{:?}", brk);
+            let mut captions = HashMap::new();
+            assert_eq!(caption(&mut captions, &path).as_ref(), "sea side at dusk");
+        }
+        assert_eq!(wallpaper_name(Path::new("/walls/Ras El Tin.jpg")), "Ras El Tin");
+        assert!(matches!(one_line("no breaks".into()), std::borrow::Cow::Borrowed(_)));
+        assert_eq!(one_line("disk\nfull".into()), "disk full");
     }
 
     /// A picture that could not be made because its cache file could not
