@@ -310,6 +310,9 @@ assets/plugins/translator/icon.svg
 assets/plugins/tray/cover.png
 assets/plugins/tray/icon.png
 assets/plugins/tray/icon.svg
+assets/plugins/typography/cover.png
+assets/plugins/typography/icon.png
+assets/plugins/typography/icon.svg
 assets/plugins/updates/cover.png
 assets/plugins/updates/icon.png
 assets/plugins/updates/icon.svg
