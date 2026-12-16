@@ -59,9 +59,22 @@ impl Rays {
         if k == 0 {
             return (-self.focus / 2.0, self.focus / 2.0);
         }
-        let n = k.unsigned_abs() as i32 - 1;
-        let lo = self.focus / 2.0 + self.side * (1.0 - RAYS_DECAY.powi(n)) / (1.0 - RAYS_DECAY);
-        let hi = lo + self.side * RAYS_DECAY.powi(n);
+        let edge = |n: i32| self.focus / 2.0 + self.side * (1.0 - RAYS_DECAY.powi(n)) / (1.0 - RAYS_DECAY);
+        let last = RAYS_MAX_REACH as i32;
+        let n = k.abs() - 1;
+        // Small rays would need more than [`RAYS_MAX_REACH`] to reach the
+        // limit: the last one drawn stretches to it, so the fan has no gap
+        // at its sides, and those past it start beyond it (never drawn).
+        let end = edge(last).max(RAYS_LIMIT_DEG.to_radians());
+        let (lo, hi) = match n + 1 {
+            m if m < last => (edge(n), edge(n + 1)),
+            m if m == last => (edge(n), end),
+            m => {
+                let step = self.side * RAYS_DECAY.powi(last);
+                let lo = end + step * (m - last - 1) as f32;
+                (lo, lo + step)
+            }
+        };
         if k > 0 { (lo, hi) } else { (-hi, -lo) }
     }
 
@@ -247,7 +260,7 @@ const ARC_RADIUS: f32 = 1.5;
 /// Room under the focused card, its caption included.
 pub(super) const ARC_BOTTOM: f32 = 64.0;
 /// Most cards drawn on either side of the focused one.
-const ARC_MAX_REACH: isize = 14;
+const ARC_MAX_REACH: isize = 32;
 /// The smallest picker size [`ArcLayout::fit_size`] shrinks the cards to.
 const ARC_MIN_SIZE: f32 = 0.5;
 
@@ -281,7 +294,7 @@ impl Card {
 
     /// A point of the card's own frame on the output: turned by its angle
     /// around its centre (the inverse of [`Self::local`]).
-    fn world(&self, (x, y): (f32, f32)) -> (f32, f32) {
+    pub(super) fn world(&self, (x, y): (f32, f32)) -> (f32, f32) {
         let (s, c) = self.angle.sin_cos();
         (self.centre.0 + c * x - s * y, self.centre.1 + s * x + c * y)
     }

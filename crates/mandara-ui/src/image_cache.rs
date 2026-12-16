@@ -10,10 +10,21 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{App, ImgResourceLoader, Resource, Window};
+use gpui::{App, ImageSource, ImgResourceLoader, Resource, Window};
 
 fn resource(path: &Path) -> Resource {
     Resource::Path(Arc::from(path))
+}
+
+/// `path` as the source of an `img`, and whether GPUI has it decoded, so
+/// that an `img` of it paints this frame: until its load finishes an `img`
+/// paints nothing, and a failed load never paints. Views that stand
+/// something in for a picture until it shows ask this, not whether its
+/// file exists. Never starts a decode (the `img` does).
+pub fn picture(path: &Path, cx: &App) -> (ImageSource, bool) {
+    let resource = resource(path);
+    let loaded = matches!(cx.loaded_asset::<ImgResourceLoader>(&resource), Some(Ok(_)));
+    (ImageSource::Resource(resource), loaded)
 }
 
 /// Drops `path`'s decoded image from GPUI's asset cache and its texture

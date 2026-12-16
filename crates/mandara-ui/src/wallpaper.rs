@@ -1951,7 +1951,7 @@ pub struct PickerView {
     /// whether the worker finished something since (asked again then).
     jobs_key: Option<u64>,
     jobs_dirty: bool,
-    /// Arc: the shortened names under its cards, made once per wallpaper.
+    /// Arc: the names under its cards, made once per wallpaper.
     captions: HashMap<PathBuf, gpui::SharedString>,
     /// Which wallpaper the last press was on, so a click picks only what
     /// its press and release were both on as they were drawn.
@@ -2400,6 +2400,11 @@ fn slot_center(rel: f32, big: f32, small: f32, gap: f32) -> f32 {
     rel.signum() * (rel.abs() * (small + gap) + (big - small) / 2.0 * rel.abs().min(1.0))
 }
 
+/// How many carousel cards fit on either side of the focused one.
+fn carousel_reach(sw: f32, small: f32, gap: f32) -> isize {
+    ((sw / 2.0) / (small + gap)).ceil() as isize + 1
+}
+
 fn slot_width(rel: f32, big: f32, small: f32) -> f32 {
     small + (big - small) * (1.0 - rel.abs()).clamp(0.0, 1.0)
 }
@@ -2425,6 +2430,11 @@ impl Slices {
 
     fn step(&self) -> f32 {
         self.slice.0 + self.spacing
+    }
+
+    /// How many slices fit on either side of the preview.
+    fn reach(&self) -> isize {
+        ((self.preview_x / self.step()).ceil() as isize).clamp(1, 6) + 1
     }
 
     /// Box `(x, y, w, h)` of the item `rel` (integer) places from the focus.
@@ -2535,10 +2545,12 @@ const ARC_PREVIEW_DETAIL: f32 = 0.9;
 /// Arc: the least height its preview keeps; on a short output at a large
 /// picker size the cards shrink to leave it.
 const ARC_PREVIEW_MIN_H: f32 = 140.0;
-/// Arc: card corners, the caption's gap below a card and its longest name.
+/// Arc: card corners and the caption's gap below a card (a caption is cut
+/// short to its box's width, as measured when it is laid out).
 const ARC_CARD_RADIUS: f32 = 12.0;
+/// Arc without its preview: a card this focused names its badges.
+const ARC_BADGE_LABEL_FOCUS: f32 = 0.9;
 const ARC_CAPTION_GAP: f32 = 8.0;
-const ARC_CAPTION_CHARS: usize = 20;
 /// Carousel: its cards' element id (presses on them are remembered by it).
 const CAROUSEL_ID: &str = "wall";
 /// Slices: they rise this far while the picker appears.
@@ -2584,15 +2596,16 @@ struct PickerFrame<'a> {
     names: bool,
 }
 
-/// The Arc caption of `path`: its name, shortened, made once (`captions`).
+/// The Arc caption of `path`: its name, made once (`captions`). It is cut
+/// short where it is drawn, to the width of its box: a count of characters
+/// says nothing of how wide they are.
 fn caption(captions: &mut HashMap<PathBuf, gpui::SharedString>, path: &Path) -> gpui::SharedString {
     if let Some(c) = captions.get(path) {
         return c.clone();
     }
-    let name = path.file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default();
-    let short: gpui::SharedString = if name.chars().count() > ARC_CAPTION_CHARS { format!("{}…", name.chars().take(ARC_CAPTION_CHARS - 1).collect::<String>().trim_end()).into() } else { name.into() };
-    captions.insert(path.to_path_buf(), short.clone());
-    short
+    let name: gpui::SharedString = path.file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default().into();
+    captions.insert(path.to_path_buf(), name.clone());
+    name
 }
 
 /// The slots from `reach` before `selected` to `reach` after it, of `n`.
@@ -2766,12 +2779,26 @@ struct Drawn {
     near: usize,
     lo: usize,
     hi: usize,
+    /// How far either side of `near` the slots drawn reach.
+    reach: isize,
+}
+
+/// The slots a layout draws at spring `offset` (of `n`), `reach` being how
+/// many fit either side of the focused one at rest: the one the spring is
+/// nearest and `reach + 1` either side of it. Between two slots the one
+/// past `reach` already turns in on one side; a window of `reach` around
+/// the rounded offset would leave it out until the offset crosses the
+/// half-way point, and it would pop in. Slots off screen are culled where
+/// they are drawn.
+fn drawn_window(offset: f32, n: usize, reach: isize) -> Drawn {
+    let near = nearest_slot(offset, n);
+    let (lo, hi) = slot_window(near, n, reach + 1);
+    Drawn { offset, near, lo, hi, reach: reach + 1 }
 }
 
 impl PickerView {
     /// The offset spring brought to within `reach` slots of the selection
-    /// ([`within_reach`]), and the slots then drawn: `reach` either side of
-    /// the one it is nearest. A long jump (End, Home, a page) glides over
+    /// ([`within_reach`]), and the slots then drawn ([`drawn_window`]). A long jump (End, Home, a page) glides over
     /// the last `reach` slots rather than over slots far from them, or past
     /// a window that is not on screen at all.
     fn offset_within(&mut self, offset: f32, reach: isize) -> Drawn {
@@ -2782,10 +2809,7 @@ impl PickerView {
             self.offset.set_target(target);
             self.offset.add_velocity([velocity, 0.0, 0.0, 0.0]);
         }
-        let n = self.shown.len();
-        let near = nearest_slot(pulled, n);
-        let (lo, hi) = slot_window(near, n, reach);
-        Drawn { offset: pulled, near, lo, hi }
+        drawn_window(pulled, self.shown.len(), reach)
     }
 
     /// Applies the wallpaper in `slot` (the one a preview shows), selecting it.
@@ -2885,10 +2909,15 @@ impl PickerView {
                     }
                 }))
             })
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+            // Presses of any button on what is painted stay inside the
+            // picker (a right press on an item must not dismiss it, see
+            // [`crate::dismiss::KeepInside`]); only the left one is a click.
+            .on_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                 let p = at(e.position);
                 let slot = hit(p);
-                this.press(id, drawn, slot);
+                if e.button == MouseButton::Left {
+                    this.press(id, drawn, slot);
+                }
                 if slot.is_some() || inside(p) {
                     cx.stop_propagation();
                 }
@@ -2943,7 +2972,7 @@ impl PickerView {
             // neighbours.
             let d = self.offset_within(f.offset, reach);
             let (offset, lo, hi) = (d.offset, d.lo, d.hi);
-            self.want_jobs(self.jobs_key(1, [bw, bh, 0, 0], d.near, reach, 0), |this| rays_jobs(this.job_list(), this.selected, d.near, reach, (bw, detail_job)), cx);
+            self.want_jobs(self.jobs_key(1, [bw, bh, 0, 0], d.near, d.reach, 0), |this| rays_jobs(this.job_list(), this.selected, d.near, d.reach, (bw, detail_job)), cx);
             let thumbs = self.thumbs.read(cx);
             let mut marks = Vec::new();
             for slot in lo..=hi {
@@ -2964,11 +2993,16 @@ impl PickerView {
                 for p in thumb.into_iter().chain(detail) {
                     self.retained.mark(p);
                 }
-                let (thumb, detail) = (thumb.cloned(), detail.cloned());
-                let alpha = side_alpha(rel, RAYS_SIDE_ALPHA, RAYS_FADE, RAYS_MIN_ALPHA) * f.alpha;
                 let unreadable = thumb.is_none() && detail.is_none() && thumbs.failed(path);
-                if thumb.is_none() && detail.is_none() {
-                    // Not ready: the ray's own outline (the output cut by
+                // A picture shows once GPUI has decoded it, not when its file
+                // is made: until then the thumbnail stays under the large one,
+                // and the placeholder under both.
+                let (thumb, detail) = (thumb.map(|p| crate::image_cache::picture(p, cx)), detail.map(|p| crate::image_cache::picture(p, cx)));
+                let detail_drawn = detail.as_ref().is_some_and(|d| d.1);
+                let drawn = detail_drawn || thumb.as_ref().is_some_and(|t| t.1);
+                let alpha = side_alpha(rel, RAYS_SIDE_ALPHA, RAYS_FADE, RAYS_MIN_ALPHA) * f.alpha;
+                if !drawn {
+                    // Not drawn yet: the ray's own outline (the output cut by
                     // the same two lines its picture is cut by), filled.
                     let outline = rays.outline(span);
                     let fill = f.palette.surface_container_high.with_alpha(LOADING_ALPHA * alpha).hsla();
@@ -2990,7 +3024,8 @@ impl PickerView {
                         .inset_0()
                         .into_any_element(),
                     );
-                } else {
+                }
+                if thumb.is_some() || detail.is_some() {
                     let picture = div()
                         .absolute()
                         .left(px(x))
@@ -2998,8 +3033,8 @@ impl PickerView {
                         .w(px(w))
                         .h(px(h))
                         .opacity(alpha)
-                        .when_some(thumb, |el, p| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(if detail.is_some() { 1.0 - e } else { 1.0 })))
-                        .when_some(detail, |el, p| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(e)));
+                        .when_some(thumb, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(if detail_drawn { 1.0 - e } else { 1.0 })))
+                        .when_some(detail, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(e)));
                     out.push(fan::cut(picture, rays.cuts(span)).into_any_element());
                 }
                 marks.extend(self.marks(path, unreadable, e > 0.5, rays.anchor(span, RAYS_BADGE_AT), alpha, f.palette));
@@ -3038,6 +3073,9 @@ impl PickerView {
                 .items_center()
                 .justify_center()
                 .font_features(crate::fonts::tabular_nums())
+                // Over the rays: the pointer is on the hub, not on the ray
+                // under it, so a release here applies nothing.
+                .block_mouse_except_scroll()
                 .keep_inside()
                 .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).line_height(px(text::TITLE)).child(format!("{}", (self.selected + 1).min(total))))
                 .child(div().text_size(px(text::CAPTION)).line_height(px(text::CAPTION)).text_color(f.palette.on_surface_variant.hsla()).child(format!("/ {total}")))
@@ -3077,7 +3115,7 @@ impl PickerView {
         // thumbnails standing in for the preview; before them, the cards
         // around the selection and its (and its neighbours') large pictures.
         let sizes = ArcSizes { card: (cjw, card_job), preview: preview.map(|_| (pjw, preview_job)) };
-        self.want_jobs(self.jobs_key(2, [cjw, cjh, pjw, pjh], d.near, reach, base * 2 + usize::from(next.is_some())), |this| arc_jobs(this.job_list(), this.selected, d.near, reach, sizes, base, next), cx);
+        self.want_jobs(self.jobs_key(2, [cjw, cjh, pjw, pjh], d.near, d.reach, base * 2 + usize::from(next.is_some())), |this| arc_jobs(this.job_list(), this.selected, d.near, d.reach, sizes, base, next), cx);
         let thumbs = self.thumbs.read(cx);
         let rise = (1.0 - f.alpha) * ARC_RISE;
         let layers = [(Some(base), 1.0), (next, t)];
@@ -3102,17 +3140,26 @@ impl PickerView {
                 self.retained.mark(blur);
                 out.push(img(blur.clone()).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(alpha * f.alpha).into_any_element());
             }
-            // The preview's own picture, else the thumbnail (framed alike).
-            let Some(el) = preview_el.take() else { continue };
-            let picture = thumbs.get_at(path, pjw, preview_job).or_else(|| thumbs.get(path));
-            drawn[i] = picture.is_some();
-            preview_el = Some(match picture {
-                Some(p) => {
-                    self.retained.mark(p);
-                    el.child(img(p.clone()).absolute().inset_0().size_full().rounded(px(crate::style::radius(ARC_PREVIEW_RADIUS))).object_fit(ObjectFit::Cover).opacity(alpha))
-                }
-                None => el,
-            });
+            // The preview's own picture over the thumbnail (framed alike),
+            // which shows until GPUI has decoded the picture; what the
+            // preview has drawn is what shows, not which files exist.
+            let Some(mut el) = preview_el.take() else { continue };
+            let detail = thumbs.get_at(path, pjw, preview_job);
+            let thumb = thumbs.get(path);
+            for p in detail.into_iter().chain(thumb) {
+                self.retained.mark(p);
+            }
+            let detail = detail.map(|p| crate::image_cache::picture(p, cx));
+            let thumb = thumb.map(|p| crate::image_cache::picture(p, cx));
+            let detail_drawn = detail.as_ref().is_some_and(|d| d.1);
+            drawn[i] = detail_drawn || thumb.as_ref().is_some_and(|t| t.1);
+            let rounded = px(crate::style::radius(ARC_PREVIEW_RADIUS));
+            // Under a drawn picture the thumbnail would only add to its
+            // opacity: it is left out then.
+            for (src, _) in thumb.filter(|_| !detail_drawn).into_iter().chain(detail) {
+                el = el.child(img(src).absolute().inset_0().size_full().rounded(rounded).object_fit(ObjectFit::Cover).opacity(alpha));
+            }
+            preview_el = Some(el);
         }
         // The focus's and its neighbours' backdrops and previews stay ready.
         for slot in self.by_distance(1) {
@@ -3166,8 +3213,9 @@ impl PickerView {
         let caption_h = text::LABEL * ARC_CAPTION_LINE;
         let shape = fan::CardShape { radius, caption: f.names.then_some((ARC_CAPTION_GAP, ARC_CAPTION_GAP, caption_h)) };
         let loading = f.palette.surface_container_high;
-        let mut order: smallvec::SmallVec<[usize; 32]> = (lo..=hi).collect();
+        let mut order: smallvec::SmallVec<[usize; 72]> = (lo..=hi).collect();
         order.sort_by(|a, b| (*b as f32 - offset).abs().total_cmp(&(*a as f32 - offset).abs()));
+        let mut card_marks = Vec::new();
         for slot in order {
             let path = &self.all[self.shown[slot]];
             let rel = slot as f32 - offset;
@@ -3186,23 +3234,30 @@ impl PickerView {
             if let Some(p) = picture {
                 self.retained.mark(p);
             }
-            let picture = picture.cloned();
+            let picture = picture.map(|p| crate::image_cache::picture(p, cx));
+            let drawn = picture.as_ref().is_some_and(|p| p.1);
             let alpha = side_alpha(rel, ARC_SIDE_ALPHA, ARC_FADE, ARC_MIN_ALPHA) * f.alpha;
             let outline = ((card.focus - ARC_OUTLINE_FROM) / (1.0 - ARC_OUTLINE_FROM)).clamp(0.0, 1.0);
             let caption = f.names.then(|| caption(&mut self.captions, path));
-            // The preview carries the badges: an upright badge on a turned
-            // card would not follow its turn.
+            // The preview carries the focused wallpaper's badges; without
+            // one, each card carries its own, upright (round, so a turn does
+            // not show) at the spot of the card they mark, which follows its
+            // turn. A badge drawn inside the card would be split: its glyph
+            // turned with the card, its round backdrop not.
+            let raised = fan::Card { centre: (card.centre.0, card.centre.1 + rise), ..card };
+            if preview.is_none() {
+                card_marks.extend(self.marks(path, false, card.focus > ARC_BADGE_LABEL_FOCUS, raised.world((0.0, BADGE_INSET + BADGE_H - h / 2.0)), alpha, f.palette));
+            }
             let marks = unreadable.then(|| div().absolute().inset_0().flex().items_center().justify_center().child(icon("close", UNREADABLE_GLYPH, f.palette.on_surface_variant.with_alpha(UNREADABLE_ALPHA))));
             // Until its picture is ready, the card's turned outline is
             // filled where the picture will be (fills are not turned with
             // the card; this is painted turned).
-            let placeholder = picture.is_none().then(|| {
+            let placeholder = (!drawn).then(|| {
                 let fill = loading.with_alpha(LOADING_ALPHA).hsla();
-                let card = fan::Card { centre: (card.centre.0, card.centre.1 + rise), ..card };
                 gpui::canvas(
                     |_, _, _| {},
                     move |_, _, window, _| {
-                        if let Some(path) = card.path(shape) {
+                        if let Some(path) = raised.path(shape) {
                             window.paint_path(path, fill);
                         }
                     },
@@ -3225,7 +3280,7 @@ impl PickerView {
                 .opacity(alpha)
                 .shadow(vec![BoxShadow { color: gpui::black().opacity(0.3), offset: point(px(0.0), px(crate::kit::tokens::SM)), blur_radius: px(crate::kit::tokens::XL), spread_radius: px(-crate::kit::tokens::XS), inset: false }])
                 .when_some(placeholder, |el, p| el.child(p))
-                .when_some(picture, |el, p| el.child(img(p).size_full().rounded(px(radius)).object_fit(ObjectFit::Cover)))
+                .when_some(picture, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().rounded(px(radius)).object_fit(ObjectFit::Cover)))
                 .when_some(marks, |el, m| el.child(m))
                 .when_some(caption, |el, c| {
                     el.child(
@@ -3235,10 +3290,16 @@ impl PickerView {
                             .left(px(-ARC_CAPTION_GAP))
                             .w(px(w + 2.0 * ARC_CAPTION_GAP))
                             .h(px(caption_h))
-                            .flex()
-                            .items_center()
-                            .justify_center()
+                            // Cut short (…) to the box that takes its clicks,
+                            // by measured width; nothing is drawn past it.
+                            // Laid out as a block, not a flex row: a flex
+                            // item would be as wide as its whole name and
+                            // never be cut. No overflow clip: a clip is
+                            // upright, the caption turns with its card.
+                            .text_center()
+                            .line_height(px(caption_h))
                             .whitespace_nowrap()
+                            .text_ellipsis()
                             .text_size(px(text::LABEL))
                             .font_weight(if card.focus > 0.5 { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                             .text_color(f.palette.on_surface.with_alpha(ARC_SIDE_ALPHA + (1.0 - ARC_SIDE_ALPHA) * card.focus).hsla())
@@ -3250,6 +3311,7 @@ impl PickerView {
         // One layer over the cards takes their clicks, finding the card
         // under the pointer as it is painted, the nearest first; a press
         // elsewhere reaches the preview or dismisses the picker.
+        out.extend(card_marks);
         let card_at = move |p: (f32, f32)| arc.card_at(p, offset, rise, lo, hi, shape);
         out.push(self.click_layer("arc-cards", card_at, |_| false, true, cx));
         out
@@ -3308,8 +3370,8 @@ impl Render for PickerView {
         // Slices metrics.
         let slices = Slices::new(sw, sh, size, cy0);
         let reach = match style {
-            mandara_config::PickerStyle::Carousel => ((sw / 2.0) / (small + gap)).ceil() as isize + 1,
-            mandara_config::PickerStyle::Slices => ((slices.preview_x / slices.step()).ceil() as isize).clamp(1, 6) + 1,
+            mandara_config::PickerStyle::Carousel => carousel_reach(sw, small, gap),
+            mandara_config::PickerStyle::Slices => slices.reach(),
             // Rays and Arc work out their own.
             mandara_config::PickerStyle::Rays | mandara_config::PickerStyle::Arc => 0,
         };
@@ -3339,11 +3401,11 @@ impl Render for PickerView {
             let d = self.offset_within(offset, reach);
             let (offset, lo, hi) = (d.offset, d.lo, d.hi);
             self.want_jobs(
-                self.jobs_key(3, [sjw, sjh, bjw, bjh], d.near, reach, 0),
+                self.jobs_key(3, [sjw, sjh, bjw, bjh], d.near, d.reach, 0),
                 |this| {
                     let (list, mut jobs) = (this.job_list(), Vec::new());
                     list.around(&mut jobs, this.selected, reach, sjw, sjh);
-                    list.around(&mut jobs, d.near, reach, sjw, sjh);
+                    list.around(&mut jobs, d.near, d.reach, sjw, sjh);
                     list.around(&mut jobs, this.selected, 1, bjw, bjh);
                     jobs
                 },
@@ -3352,7 +3414,7 @@ impl Render for PickerView {
             let thumbs = self.thumbs.read(cx);
             let rise = (1.0 - shown_alpha) * SLICES_RISE;
             // Far slices first so nearer ones overlap them.
-            let mut order: smallvec::SmallVec<[usize; 16]> = (lo..=hi).collect();
+            let mut order: smallvec::SmallVec<[usize; 24]> = (lo..=hi).collect();
             order.sort_by(|a, b| (*b as f32 - offset).abs().total_cmp(&(*a as f32 - offset).abs()));
             // The focus's and its neighbours' large slices stay ready.
             for slot in self.by_distance(1) {
@@ -3383,11 +3445,16 @@ impl Render for PickerView {
                 for p in slice_img.into_iter().chain(big_img.filter(|_| e > 0.0)) {
                     self.retained.mark(p);
                 }
-                let (slice_img, big_img) = (slice_img.cloned(), big_img.cloned());
-                let ready = slice_img.is_some() || big_img.is_some();
                 // An unreadable file (corrupt, or not an image despite its
                 // name) says so instead of looking forever like it loads.
-                let unreadable = !ready && thumbs.failed_at(path, sjw, sjh);
+                let unreadable = slice_img.is_none() && big_img.is_none() && thumbs.failed_at(path, sjw, sjh);
+                // Ready once GPUI has decoded a picture, not when its file is
+                // made: until then the placeholder shows, and the slice stays
+                // under the large one until that one shows.
+                let big_img = big_img.filter(|_| e > 0.0).map(|p| crate::image_cache::picture(p, cx));
+                let slice_img = slice_img.map(|p| crate::image_cache::picture(p, cx));
+                let big_drawn = big_img.as_ref().is_some_and(|b| b.1);
+                let ready = big_drawn || slice_img.as_ref().is_some_and(|s| s.1);
                 let placeholder = palette.surface_container_high.with_alpha(0.7);
                 cards.push(
                     div()
@@ -3397,8 +3464,8 @@ impl Render for PickerView {
                         .w(px(width))
                         .h(px(h))
                         .opacity(shown_alpha)
-                        .when_some(slice_img, |el, p| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Fill).opacity(if big_img.is_some() { 1.0 - e } else { 1.0 })))
-                        .when_some(big_img.filter(|_| e > 0.0), |el, p| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Fill).opacity(e)))
+                        .when_some(slice_img, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Fill).opacity(if big_drawn { 1.0 - e } else { 1.0 })))
+                        .when_some(big_img, |el, (p, _)| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Fill).opacity(e)))
                         // Frame: dim when unfocused, light rim brightening with focus.
                         .child(
                             gpui::canvas(
@@ -3450,7 +3517,7 @@ impl Render for PickerView {
                 |this| {
                     let (list, mut jobs) = (this.job_list(), Vec::new());
                     list.around(&mut jobs, this.selected, reach + 4, 0, 0);
-                    list.around(&mut jobs, d.near, reach, 0, 0);
+                    list.around(&mut jobs, d.near, d.reach, 0, 0);
                     jobs
                 },
                 cx,
@@ -3481,7 +3548,9 @@ impl Render for PickerView {
                 if let Some(p) = thumb {
                     self.retained.mark(p);
                 }
-                let thumb = thumb.cloned();
+                // Shown once GPUI has decoded it; the placeholder until then.
+                let thumb = thumb.map(|p| crate::image_cache::picture(p, cx));
+                let drawn = thumb.as_ref().is_some_and(|t| t.1);
                 let failed = thumbs.failed(path);
                 cards.push(
                     div()
@@ -3504,16 +3573,18 @@ impl Render for PickerView {
                             inset: false,
                         }])
                         .when(focus > 0.6, |el| el.border_2().border_color(gpui::white().opacity(0.85)))
-                        .child(match thumb {
-                            Some(t) => img(t).size_full().rounded(px(crate::style::radius(radius))).object_fit(ObjectFit::Cover).into_any_element(),
-                            None => div()
-                                .size_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon(if failed { "close" } else { "image" }, UNREADABLE_GLYPH, palette.on_surface_variant.with_alpha(UNREADABLE_ALPHA)))
-                                .into_any_element(),
+                        .when(!drawn, |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon(if failed { "close" } else { "image" }, UNREADABLE_GLYPH, palette.on_surface_variant.with_alpha(UNREADABLE_ALPHA))),
+                            )
                         })
+                        .when_some(thumb, |el, (t, _)| el.child(img(t).absolute().inset_0().size_full().rounded(px(crate::style::radius(radius))).object_fit(ObjectFit::Cover)))
                         .when(is_video, |el| el.child(video_badge(&palette, true).left(px(BADGE_INSET))))
                         .when(is_generated, |el| el.child(generated_badge(&palette, true)))
                         .when(is_current, |el| {
@@ -3596,6 +3667,10 @@ impl Render for PickerView {
             .rounded_full()
             .bg(glass.hsla())
             .shadow(vec![BoxShadow { color: gpui::black().opacity(0.2), offset: point(px(0.0), px(6.0)), blur_radius: px(18.0), spread_radius: px(0.0), inset: false }])
+            // Over the wallpapers in every layout: the pointer is on the
+            // controls, not on what is under them, so a release here applies
+            // nothing (the wheel still steps through them).
+            .block_mouse_except_scroll()
             .keep_inside()
             .child(
                 div()
@@ -3926,6 +4001,15 @@ mod tests {
             let (arc, preview) = arc_geometry(sw, sh, 1.6, false);
             assert!(preview.is_none(), "{sw}×{sh}: no room, no preview");
             assert!(arc.top() >= CONTROLS_EDGE + CONTROLS_H, "{sw}×{sh}: the cards stay under the controls: {}", arc.top());
+            // Without the preview, each card carries its badges: their
+            // column starts inside the card, at its turned top, whatever
+            // its turn.
+            for rel in [-2.0, -0.6, 0.0, 0.4, 1.0, 2.5] {
+                let card = arc.card(rel);
+                let at = card.world((0.0, BADGE_INSET + BADGE_H - card.size.1 / 2.0));
+                let top = (at.0, at.1 - BADGE_H / 2.0);
+                assert!(card.contains(top, fan::CardShape::default()), "{sw}×{sh}: the badge of the card at {rel} is on it");
+            }
         }
     }
 
@@ -3994,6 +4078,51 @@ mod tests {
     }
 
     const DEFAULT_FOCUS: f32 = mandara_config::defaults::WALLPAPER_PICKER_FOCUS;
+
+    /// Every slot any of a layout's items shows on the output at any
+    /// offset of the spring, mid-glide included, is in the window it draws,
+    /// asks pictures for and hits: none pops in at a half-way point.
+    #[test]
+    fn every_item_on_screen_is_in_the_drawn_window() {
+        let n = 40usize;
+        let offsets = (0..=(n - 1) * 20).map(|i| i as f32 / 20.0);
+        for (sw, sh) in [(400.0, 300.0), (640.0, 360.0), (1024.0, 600.0), (1920.0, 1080.0), (2560.0, 1440.0), (3840.0, 1080.0), (5120.0, 1440.0)] {
+            for size in [0.5, 0.6, 0.8, 1.0, 1.3, 1.6] {
+                for rtl in [false, true] {
+                    let rays = fan::Rays::new(sw, sh, size, 1.0, rtl);
+                    let (arc, _) = arc_geometry(sw, sh, size, rtl);
+                    let slices = Slices::new(sw, sh, size, carousel_centre(sh));
+                    let (small, big, gap) = carousel_metrics(sw, sh, size, DEFAULT_FOCUS);
+                    for offset in offsets.clone() {
+                        let check = |layout: &str, reach: isize, shows: &dyn Fn(f32) -> bool| {
+                            let d = drawn_window(offset, n, reach);
+                            for slot in 0..n {
+                                if shows(slot as f32 - offset) {
+                                    assert!((d.lo..=d.hi).contains(&slot), "{layout} {sw}×{sh} at {size} (rtl {rtl}), offset {offset}: slot {slot} shows outside {}..={}", d.lo, d.hi);
+                                }
+                            }
+                        };
+                        check("Rays", rays.reach(), &|rel| rays.visible(rays.span(rel)));
+                        check("Arc", arc.reach(), &|rel| {
+                            let c = arc.card(rel);
+                            let r = (c.size.0.hypot(c.size.1)) / 2.0;
+                            c.centre.0 + r > 0.0 && c.centre.0 - r < sw && c.centre.1 - r < sh
+                        });
+                        if !rtl {
+                            check("Slices", slices.reach(), &|rel| {
+                                let pts = slices.outline(rel, 0.0);
+                                pts[1].0 > 0.0 && pts[3].0 < sw
+                            });
+                            check("Carousel", carousel_reach(sw, small, gap), &|rel| {
+                                let (w, x) = (slot_width(rel, big, small), sw / 2.0 + slot_center(rel, big, small, gap));
+                                x + w / 2.0 > 0.0 && x - w / 2.0 < sw
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     /// Slices are hit where they are painted: slanted, the nearer one over
     /// the farther where they overlap, and not in the corners their boxes

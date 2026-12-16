@@ -26,8 +26,13 @@ and MangoWM's overview settings in Studio now change the overview you open.
   focused card is the one you click. The thin dark lines between rays
   aren't part of either ray, a ray or card still loading shows its shape,
   and Arc's preview applies the wallpaper it is showing, nothing before
-  its picture appears. Pick one in Studio → Wallpaper → Picker → Layout.
-  (#325)
+  its picture appears; its thumbnail stays until the sharper picture has
+  loaded. Without the preview, Arc's cards show their video and generated
+  badges. Long names under Arc's cards are cut short to fit, the rays at
+  the edges glide in instead of popping up, and at small sizes the fan
+  reaches all the way to its sides, as Arc's cards do on very wide
+  screens. Pick one in Studio → Wallpaper →
+  Picker → Layout. (#325)
 
 ### Improved
 
@@ -107,7 +112,10 @@ and MangoWM's overview settings in Studio now change the overview you open.
   wallpapers instead of showing an empty screen on the way, slices keep the
   framing of the wallpaper whatever their size, and on a small screen at a
   large size the Carousel's side cards are no longer bigger than the
-  focused one and its controls stay on screen. (#325)
+  focused one and its controls stay on screen. In every picker layout a
+  right-click on a wallpaper no longer closes the picker, letting go of the
+  mouse over the controls never applies the wallpaper behind them, and a
+  card keeps its placeholder until its picture has loaded. (#325)
 
 ### Under the hood
 
