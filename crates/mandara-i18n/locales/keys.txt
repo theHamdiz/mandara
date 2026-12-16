@@ -10779,6 +10779,7 @@ your default
 {plugin} settings
 {plugin} was removed. Restore it in Studio → Plugins or with `mandara msg plugins restore {id}`
 {plugin} {version} is available
+{plugin} › {page}
 {plugin}: turn on in Plugins
 {prayer} in {minutes} min
 {prayer} in {span}

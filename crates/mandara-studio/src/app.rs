@@ -409,9 +409,7 @@ impl StudioView {
     /// (the content scroller is shared: a page must not inherit the last
     /// one's offset, which left short pages "stuck" at their bottom).
     pub fn show(&mut self, section: Section, cx: &mut Context<Self>) {
-        if self.plugin_page.take().is_some() {
-            self.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-        }
+        self.leave_plugin_page();
         let (section, tab) = auth_page::navigation(section, self.auth_tab);
         if self.auth_tab != tab && section == Section::LoginScreen {
             self.content_scroll
@@ -525,7 +523,7 @@ impl StudioView {
                 mandara_services::memory::request_trim();
             });
         }
-        self.section = section;
+        self.set_section(section);
         self.query.clear();
         self.search.update(cx, |f, _| f.value.clear());
         // Choosing a page normally resets the Displays target; the Bars
@@ -534,11 +532,27 @@ impl StudioView {
         cx.notify();
     }
 
+    /// Leaves a plugin's page for Studio's own, at the top. Every way to a
+    /// section goes through here: [`Self::show`] and [`Self::set_section`].
+    fn leave_plugin_page(&mut self) {
+        if self.plugin_page.take().is_some() {
+            self.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        }
+    }
+
+    /// Sets the section for deep links that keep the page's own state
+    /// (a Plugins tab, a Power part), leaving a plugin's page first. Never
+    /// assign `section` elsewhere (a test checks it).
+    pub(crate) fn set_section(&mut self, section: Section) {
+        self.leave_plugin_page();
+        self.section = section;
+    }
+
     /// Shows plugin `plugin`'s Studio page `page`
     /// (`mandara studio plugin-page/<plugin>/<page>`, or its sidebar row).
     /// Leaving for Home first releases what the current page held.
     pub fn show_plugin_page(&mut self, plugin: &str, page: &str, cx: &mut Context<Self>) {
-        let offered = mandara_ui::plugins::external::studio_pages(cx).iter().any(|(p, _, pg)| p == plugin && pg.id == page);
+        let offered = mandara_ui::plugins::external::studio_pages(cx).iter().any(|pg| pg.plugin == plugin && pg.id == page);
         if !offered {
             return;
         }
@@ -553,25 +567,23 @@ impl StudioView {
     }
 
     /// The plugin page being shown, while its plugin still offers it:
-    /// `(title, attribution and the plugin's view)`. A page whose plugin was
-    /// switched off or removed is left for the section's own page.
-    fn plugin_page_body(&mut self, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> Option<(String, AnyElement)> {
-        let (plugin, page) = self.plugin_page.clone()?;
-        let Some((_, name, page)) = mandara_ui::plugins::external::studio_pages(cx).into_iter().find(|(id, _, pg)| *id == plugin && pg.id == page) else {
+    /// `(title, subtitle, the plugin's view)`. The title names the plugin
+    /// before the page ("Moon Phase › Sky") and the subtitle says who
+    /// added it, so a plugin's page never passes for one of Studio's. A
+    /// page whose plugin was switched off or removed is left for the
+    /// section's own page.
+    fn plugin_page_body(&mut self, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> Option<(String, SharedString, AnyElement)> {
+        let (plugin, page) = self.plugin_page.as_ref()?;
+        let pages = mandara_ui::plugins::external::studio_pages(cx);
+        let Some(page) = pages.iter().find(|pg| pg.plugin == plugin.as_str() && pg.id == page.as_str()) else {
             self.plugin_page = None;
             return None;
         };
         let width = grid::PageMetrics::of(window, cx).column_w;
-        let by = div()
-            .row()
-            .items_center()
-            .gap(px(SPACE_6_PX))
-            .text_size(px(TEXT_12_PX))
-            .text_color(p.on_surface_variant.hsla())
-            .child(icon("plug", ICON_12_PX, p.on_surface_variant))
-            .child(tf("Added by the {plugin} plugin", &[("plugin", &name)]));
-        let view = mandara_ui::plugins::external::studio_tab_view(&plugin, &page.id, width, p, window, cx);
-        Some((page.title, div().row().flex_col().gap(px(SPACE_14_PX)).child(by).child(view).into_any_element()))
+        let title = tf("{plugin} › {page}", &[("plugin", &page.plugin_name), ("page", &page.title)]);
+        let by = SharedString::from(tf("Added by the {plugin} plugin", &[("plugin", &page.plugin_name)]));
+        let view = mandara_ui::plugins::external::studio_tab_view(&page.plugin, &page.id, width, p, window, cx);
+        Some((title, by, view))
     }
 
     /// Opens the search results for `query` (`mandara studio search/<text>`,
@@ -2850,6 +2862,8 @@ impl Render for StudioView {
 
         // The folds of this frame's page, counted as the body builds them.
         self.fold_keys.clear();
+        // A plugin's page says who added it where Studio's say what they are for.
+        let mut plugin_subtitle: Option<SharedString> = None;
         let (title, body) = if !self.query.is_empty() {
             let q = self.query.clone();
             let all = registry::settings();
@@ -2876,8 +2890,9 @@ impl Render for StudioView {
                     .into_any_element()
             };
             (tf("Results for “{query}”", &[("query", &q)]), body)
-        } else if let Some(page) = self.plugin_page_body(&p, window, cx) {
-            page
+        } else if let Some((title, by, body)) = self.plugin_page_body(&p, window, cx) {
+            plugin_subtitle = Some(by);
+            (title, body)
         } else {
             let body = match self.section {
                 Section::AiShellAgent => self.agent_page(&cfg, &p, cx),
@@ -2963,8 +2978,10 @@ impl Render for StudioView {
             (self.section.label(), body)
         };
 
-        let subtitle = (self.query.is_empty() && self.plugin_page.is_none())
-            .then(|| SharedString::from(tr(self.section.subtitle())));
+        let subtitle = self
+            .query
+            .is_empty()
+            .then(|| plugin_subtitle.unwrap_or_else(|| SharedString::from(tr(self.section.subtitle()))));
         let titlebar = client_controls.then(|| {
             studio_frame::titlebar(
                 studio_frame.as_ref(),

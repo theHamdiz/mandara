@@ -11384,3 +11384,4 @@
 "Read and change {setting}" = "{setting} 읽기 및 변경"
 "{count} settings on the {page} page" = "{page} 페이지의 설정 {count}개"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "설정 권한은 모양에만 닿습니다: 앱, 명령, 파일, 웹 주소, 플러그인, 단축키, 보안 설정에는 절대 닿지 않습니다. 바꾸려면 플러그인에서 한 번 클릭해야 합니다."
+"{plugin} › {page}" = "{plugin} › {page}"

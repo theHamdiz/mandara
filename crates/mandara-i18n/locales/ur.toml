@@ -11385,3 +11385,4 @@
 "Read and change {setting}" = "{setting} پڑھنا اور بدلنا"
 "{count} settings on the {page} page" = "{page} صفحے کی {count} ترتیبات"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "ترتیبات کی اجازتیں صرف ظاہری شکل تک پہنچتی ہیں: کبھی ایپس، کمانڈز، فائلوں، ویب پتوں، پلگ اِنز، شارٹ کٹس یا سیکیورٹی ترتیبات تک نہیں۔ کسی کو بدلنے کے لیے پلگ اِن میں ایک کلک درکار ہے۔"
+"{plugin} › {page}" = "{plugin} › {page}"

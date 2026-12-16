@@ -11385,3 +11385,4 @@
 "Read and change {setting}" = "خواندن و تغییر {setting}"
 "{count} settings on the {page} page" = "{count} تنظیم در صفحهٔ {page}"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "مجوزهای تنظیمات فقط به ظاهر می‌رسند: هرگز به برنامه‌ها، فرمان‌ها، فایل‌ها، نشانی‌های وب، افزونه‌ها، میان‌برها یا تنظیمات امنیتی نمی‌رسند. تغییر هر کدام به یک کلیک در افزونه نیاز دارد."
+"{plugin} › {page}" = "{plugin} › {page}"

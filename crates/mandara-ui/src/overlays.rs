@@ -984,15 +984,15 @@ fn build_index_with(
             line(&format!("studio plugins/{}/settings", m.id)),
         ));
         // Its whole Studio pages (`[[studio-pages]]`).
-        for page in crate::plugins::external::studio_pages_of(&m.id) {
-            let icon = crate::icons::ICON_NAMES.iter().copied().find(|i| *i == page.icon).unwrap_or("plug");
+        // Named with the plugin, like its sidebar row and header in Studio.
+        for (page, icon, title) in crate::plugins::external::studio_pages_of(&m.id) {
             out.push(entry(
-                tf("Settings: {title}", &[("title", &page.title)]),
+                tf("{plugin} › {page}", &[("plugin", &m.display_name()), ("page", &title)]),
                 t("Open in Mandara Studio"),
                 icon,
                 tk("Studio"),
-                &format!("settings preferences studio {keywords} {}", page.id),
-                line(&format!("studio plugin-page/{}/{}", m.id, page.id)),
+                &format!("settings preferences studio {keywords} {page}"),
+                line(&format!("studio plugin-page/{}/{page}", m.id)),
             ));
         }
     }

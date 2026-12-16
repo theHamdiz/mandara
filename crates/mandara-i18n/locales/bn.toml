@@ -11386,3 +11386,4 @@
 "Read and change {setting}" = "{setting} পড়া ও পরিবর্তন করা"
 "{count} settings on the {page} page" = "{page} পৃষ্ঠার {count}টি সেটিং"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "সেটিংসের অনুমতি শুধু চেহারা পর্যন্ত পৌঁছায়: কখনো অ্যাপ, কমান্ড, ফাইল, ওয়েব ঠিকানা, প্লাগইন, শর্টকাট বা নিরাপত্তা সেটিংস নয়। কোনোটি বদলাতে প্লাগইনে একটি ক্লিক লাগে।"
+"{plugin} › {page}" = "{plugin} › {page}"

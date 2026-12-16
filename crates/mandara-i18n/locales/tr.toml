@@ -11625,3 +11625,4 @@
 "Read and change {setting}" = "{setting} ayarını okumak ve değiştirmek"
 "{count} settings on the {page} page" = "{page} sayfasında {count} ayar"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "Ayar izinleri yalnızca görünüme ulaşır: asla uygulamalara, komutlara, dosyalara, web adreslerine, eklentilere, kısayollara veya güvenlik ayarlarına değil. Birini değiştirmek eklentide bir tıklama gerektirir."
+"{plugin} › {page}" = "{plugin} › {page}"

@@ -11284,3 +11284,4 @@
 "Read and change {setting}" = "Đọc và thay đổi {setting}"
 "{count} settings on the {page} page" = "{count} cài đặt trên trang {page}"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "Quyền cài đặt chỉ chạm tới giao diện: không bao giờ tới ứng dụng, lệnh, tệp, địa chỉ web, plugin, phím tắt hay cài đặt bảo mật. Mỗi thay đổi cần một cú nhấp trong plugin."
+"{plugin} › {page}" = "{plugin} › {page}"

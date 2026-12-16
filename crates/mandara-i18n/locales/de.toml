@@ -11624,3 +11624,4 @@
 "Read and change {setting}" = "{setting} lesen und ändern"
 "{count} settings on the {page} page" = "{count} Einstellungen der Seite {page}"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "Einstellungsberechtigungen reichen nur bis zum Erscheinungsbild: nie Apps, Befehle, Dateien, Webadressen, Plugins, Tastenkürzel oder Sicherheitseinstellungen. Jede Änderung braucht einen Klick im Plugin."
+"{plugin} › {page}" = "{plugin} › {page}"

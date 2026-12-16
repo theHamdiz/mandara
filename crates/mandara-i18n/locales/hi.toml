@@ -11628,3 +11628,4 @@
 "Read and change {setting}" = "{setting} पढ़ना और बदलना"
 "{count} settings on the {page} page" = "{page} पेज की {count} सेटिंग्स"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "सेटिंग्स की अनुमति केवल रूप-रंग तक पहुँचती है: कभी ऐप, कमांड, फ़ाइलें, वेब पते, प्लगइन, शॉर्टकट या सुरक्षा सेटिंग्स तक नहीं। किसी को बदलने के लिए प्लगइन में एक क्लिक चाहिए।"
+"{plugin} › {page}" = "{plugin} › {page}"

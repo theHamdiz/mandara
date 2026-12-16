@@ -697,8 +697,8 @@ pub fn split_studio_pages(items: Vec<ManifestStudioPage>, tabs: &[ManifestStudio
             problems.push(format!("Studio page `{}` has the id of one of its Studio tabs", page.id));
         } else if valid.len() >= MAX_STUDIO_PAGES {
             problems.push(format!("Studio page `{}` ignored: at most {MAX_STUDIO_PAGES}", page.id));
-        } else if page.title.trim().is_empty() || page.title.chars().count() > MAX_PAGE_TITLE_CHARS {
-            problems.push(format!("Studio page `{}` needs a title of at most {MAX_PAGE_TITLE_CHARS} characters", page.id));
+        } else if let Err(why) = check_page_title(&page.title) {
+            problems.push(format!("Studio page `{}`: {why}", page.id));
         } else {
             valid.push(page);
         }
@@ -708,6 +708,46 @@ pub fn split_studio_pages(items: Vec<ManifestStudioPage>, tabs: &[ManifestStudio
 
 /// Longest Studio page title (it sits in the sidebar).
 pub const MAX_PAGE_TITLE_CHARS: usize = 40;
+
+/// Studio's own page and group names, and its name: a plugin page may not
+/// take one (in any letter case, in English or translated), so it can't
+/// pass for a page of Studio's. A Studio test keeps this in step with its
+/// sidebar.
+pub const RESERVED_PAGE_TITLES: &[&str] = &[
+    "AI Shell Agent", "Home", "Themes", "Templates", "Bars", "Launcher", "Dock", "Window Switcher", "Notifications", "On-Screen Displays", "Privacy", "Wallpaper", "Desktop", "Displays", "Audio & Media", "Network & Bluetooth", "Input", "Applications", "Profiles & Backups", "Power & Idle",
+    "Login & Lock Screens", "Lock Appearance", "Date, Time & Location", "Users", "Keyboard Shortcuts", "Motion", "General", "Typography", "Plugins", "GPUI Universe", "Compositor", "Performance", "Maintenance", "About",
+    "Look & Feel", "System", "Security & Accounts", "Extend", "Mandara", "Mandara Studio", "Studio", "Settings", "Search",
+];
+
+/// Whether `c` could hide or reorder what a title shows: a control
+/// character, a bidirectional override, embedding, isolate or mark, or an
+/// invisible space (joiners stay: some scripts need them).
+pub fn hidden_char(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
+/// Whether `title` is one of [`RESERVED_PAGE_TITLES`] (`translated`: in
+/// the interface language too), ignoring letter case and outer spaces.
+pub fn reserved_page_title(title: &str, translated: impl Fn(&str) -> String) -> bool {
+    let title = title.trim().to_lowercase();
+    RESERVED_PAGE_TITLES.iter().any(|r| r.to_lowercase() == title || translated(r).trim().to_lowercase() == title)
+}
+
+/// A Studio page title a plugin may use: some text, at most
+/// [`MAX_PAGE_TITLE_CHARS`], nothing hidden ([`hidden_char`]), and not one
+/// of Studio's own names.
+pub fn check_page_title(title: &str) -> Result<(), String> {
+    if title.trim().is_empty() || title.chars().count() > MAX_PAGE_TITLE_CHARS {
+        return Err(format!("needs a title of at most {MAX_PAGE_TITLE_CHARS} characters"));
+    }
+    if title.chars().any(hidden_char) {
+        return Err("its title has control or text-direction characters".into());
+    }
+    if reserved_page_title(title, |r| r.to_string()) {
+        return Err(format!("`{}` is the name of one of Studio's own pages", title.trim()));
+    }
+    Ok(())
+}
 
 /// Valid served operations and problems with the rest.
 pub fn split_serves(items: Vec<String>) -> (Vec<String>, Vec<String>) {
@@ -940,10 +980,20 @@ mod tests {
     fn studio_pages_are_validated() {
         let page = |id: &str, title: &str| ManifestStudioPage { id: id.into(), title: title.into(), icon: "moon".into() };
         let tabs = [ManifestStudioTab { page: "desktop".into(), id: "moon".into(), title: "Moon".into(), icon: "moon".into() }];
-        let (ok, problems) = split_studio_pages(vec![page("sky", "Sky"), page("sky", "Again"), page("moon", "Tab id"), page("Bad", "x"), page("empty", " "), page("long", &"x".repeat(MAX_PAGE_TITLE_CHARS + 1)), page("stars", "Stars"), page("third", "Third")], &tabs);
+        let (ok, problems) = split_studio_pages(
+            vec![
+                page("sky", "Sky"), page("sky", "Again"), page("moon", "Tab id"), page("Bad", "x"), page("empty", " "), page("long", &"x".repeat(MAX_PAGE_TITLE_CHARS + 1)), page("fake", " plugins "), page("spoof", "PRIVACY"), page("rlo", "Bars\u{202e}"),
+                page("nul", "Sky\u{0}"), page("zwsp", "Ba\u{200b}rs"), page("stars", "Stars"), page("third", "Third"),
+            ],
+            &tabs,
+        );
         assert_eq!(ok.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["sky", "stars"]);
-        assert_eq!(problems.len(), 6, "{problems:?}");
+        assert_eq!(problems.len(), 11, "{problems:?}");
         assert!(problems.iter().any(|p| p.contains("at most 2")));
+        assert!(problems.iter().filter(|p| p.contains("Studio's own pages")).count() == 2 && problems.iter().filter(|p| p.contains("text-direction")).count() == 3, "{problems:?}");
+        // Joiners stay: Persian and Indic titles need them.
+        assert!(check_page_title("می\u{200c}خواهم").is_ok());
+        assert!(reserved_page_title("Barras", |r| if r == "Bars" { "Barras".into() } else { r.to_string() }), "translated names are Studio's too");
     }
 
     #[test]

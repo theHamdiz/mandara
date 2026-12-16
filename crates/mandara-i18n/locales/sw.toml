@@ -11284,3 +11284,4 @@
 "Read and change {setting}" = "Kusoma na kubadilisha {setting}"
 "{count} settings on the {page} page" = "Mipangilio {count} kwenye ukurasa wa {page}"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "Ruhusa za mipangilio hufikia mwonekano pekee: kamwe si programu, amri, faili, anwani za wavuti, programu-jalizi, njia za mkato wala mipangilio ya usalama. Kubadilisha mmoja kunahitaji kubofya ndani ya programu-jalizi."
+"{plugin} › {page}" = "{plugin} › {page}"

@@ -11627,3 +11627,4 @@
 "Read and change {setting}" = "{setting}の読み取りと変更"
 "{count} settings on the {page} page" = "{page} ページの {count} 件の設定"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "設定の権限が届くのは外観だけです: アプリ、コマンド、ファイル、ウェブアドレス、プラグイン、ショートカット、セキュリティ設定には決して届きません。変更にはプラグイン内でのクリックが必要です。"
+"{plugin} › {page}" = "{plugin} › {page}"

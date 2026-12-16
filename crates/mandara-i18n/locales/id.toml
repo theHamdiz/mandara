@@ -11385,3 +11385,4 @@
 "Read and change {setting}" = "Membaca dan mengubah {setting}"
 "{count} settings on the {page} page" = "{count} pengaturan di halaman {page}"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "Izin pengaturan hanya menjangkau tampilan: tidak pernah aplikasi, perintah, berkas, alamat web, plugin, pintasan, atau pengaturan keamanan. Mengubahnya perlu satu klik di plugin."
+"{plugin} › {page}" = "{plugin} › {page}"

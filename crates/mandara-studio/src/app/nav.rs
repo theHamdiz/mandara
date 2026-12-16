@@ -32,6 +32,7 @@ use mandara_i18n::{t, tf, tr};
 use mandara_plugins::PluginRegistry;
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
+use mandara_ui::plugins::external::StudioPage;
 use mandara_ui::state::update_config;
 
 use super::compositor_page::{badge, button, card};
@@ -93,6 +94,31 @@ const HOME_PROFILES_SHOWN: usize = 3;
 /// since the Arabic UI font has no semibold cut (synthesized bold smears
 /// small Arabic text).
 const NAV_STRONG: FontWeight = FontWeight::MEDIUM;
+/// The widest share of a plugin page's sidebar row its plugin's name takes
+/// (the page's title keeps the rest).
+const PLUGIN_NAME_MAX_SHARE: f32 = 0.45;
+
+/// One stop of the sidebar's keyboard walk: a Studio page, or a plugin's
+/// page (plugin id, page id) where the sidebar lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum NavStop {
+    Section(Section),
+    Page(SharedString, SharedString),
+}
+
+/// The sidebar's order: Home, each group's pages, and after Extend's own
+/// pages the plugins' `pages`.
+pub(super) fn nav_stops(pages: &[StudioPage]) -> Vec<NavStop> {
+    let mut out = vec![NavStop::Section(Section::Home)];
+    for group in NavGroup::ALL {
+        out.extend(group.sections().iter().copied().map(NavStop::Section));
+        if group == NavGroup::Extend {
+            out.extend(pages.iter().map(|p| NavStop::Page(p.plugin.clone(), p.id.clone())));
+        }
+    }
+    out
+}
+
 /// The settings Home offers directly (config paths in the registry).
 pub(super) const QUICK_SETTINGS: &[&str] = &["/theme/mode", "/bar/layout", "/night_light/enabled", "/motion/reduce_motion", "/theme/adjustments/high_contrast"];
 
@@ -125,36 +151,52 @@ impl StudioView {
         }
     }
 
-    /// Moves `delta` sections along the sidebar order (wrapping).
+    /// Moves `delta` pages along the sidebar order (wrapping), plugins'
+    /// pages included where the sidebar lists them.
     fn step_section(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let order: Vec<Section> = registry::nav_order().collect();
-        let at = order.iter().position(|s| *s == self.section).unwrap_or(0) as isize;
-        let next = (at + delta).rem_euclid(order.len() as isize) as usize;
-        self.show(order[next], cx);
-        self.nav_scroll.scroll_to_item(self.nav_row_index(order[next]));
+        let pages = mandara_ui::plugins::external::studio_pages(cx);
+        let order = nav_stops(&pages);
+        let here = match &self.plugin_page {
+            Some((plugin, page)) => NavStop::Page(plugin.as_str().into(), page.as_str().into()),
+            None => NavStop::Section(self.section),
+        };
+        let at = order.iter().position(|s| *s == here).unwrap_or(0) as isize;
+        let next = &order[(at + delta).rem_euclid(order.len() as isize) as usize];
+        match next {
+            NavStop::Section(section) => self.show(*section, cx),
+            NavStop::Page(plugin, page) => self.show_plugin_page(plugin, page, cx),
+        }
+        self.nav_scroll.scroll_to_item(self.nav_row_index(next, &pages));
     }
 
-    /// Index of `section`'s row among the scroller's children (for
+    /// Index of `target`'s row among the scroller's children (for
     /// scroll-into-view): the spacer, the search, Home, then a header
-    /// per group followed by its visible rows.
-    fn nav_row_index(&self, section: Section) -> usize {
+    /// per group followed by its visible rows (Extend's own, then the
+    /// plugins' `pages`).
+    fn nav_row_index(&self, target: &NavStop, pages: &[StudioPage]) -> usize {
         // Top spacer, search field, Home.
         const LEADING_ROWS: usize = 3;
         let mut i = LEADING_ROWS;
-        if section == Section::Home {
+        if *target == NavStop::Section(Section::Home) {
             return i - 1;
         }
         for g in NavGroup::ALL {
             i += 1;
             for s in g.sections() {
-                if !self.ui.is_collapsed(g) || *s == self.section || *s == section {
-                    if *s == section {
+                let this = NavStop::Section(*s) == *target;
+                if !self.ui.is_collapsed(g) || *s == self.section || this {
+                    if this {
                         return i;
                     }
                     i += 1;
                 }
             }
             if g == NavGroup::Extend {
+                if let NavStop::Page(plugin, page) = target {
+                    // A collapsed group shows only the page you're on.
+                    let at = pages.iter().position(|p| p.plugin == *plugin && p.id == *page).unwrap_or(0);
+                    return i + if self.ui.is_collapsed(g) { 0 } else { at };
+                }
                 i += self.plugin_nav_rows;
             }
         }
@@ -197,7 +239,7 @@ impl StudioView {
             "end" => {
                 let last = registry::nav_order().last().unwrap_or(Section::Home);
                 self.show(last, cx);
-                self.nav_scroll.scroll_to_item(self.nav_row_index(last));
+                self.nav_scroll.scroll_to_item(self.nav_row_index(&NavStop::Section(last), &[]));
             }
             "left" | "right" | "enter" | "space" => {
                 let Some(group) = self.section.group() else { return false };
@@ -272,16 +314,17 @@ impl StudioView {
     }
 
     /// A plugin's whole Studio page in the sidebar (after Extend's own
-    /// pages): its icon and title, like a page of Studio's.
-    fn plugin_nav_item(&self, plugin: &str, page: &mandara_plugins::extension::ManifestStudioPage, rail: bool, frame: Option<&mandara_config::studio::StudioFrame>, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    /// pages): its icon and title like a page of Studio's, and the plugin's
+    /// name after it in a quiet caption (in the rail, a small plug on the
+    /// icon), so it never passes for one of Studio's pages.
+    fn plugin_nav_item(&self, page: &StudioPage, rail: bool, frame: Option<&mandara_config::studio::StudioFrame>, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let item_h = frame.map_or(NAV_ITEM_H_PX, |f| f.nav_height);
         let item_radius = frame.map_or(RADIUS_9_PX, |f| f.nav_radius);
-        let active = self.query.is_empty() && self.plugin_page.as_ref().is_some_and(|(pl, pg)| pl == plugin && *pg == page.id);
+        let active = self.query.is_empty() && self.plugin_page.as_ref().is_some_and(|(pl, pg)| page.plugin == pl.as_str() && page.id == pg.as_str());
         let rtl = mandara_i18n::language().is_rtl();
-        let icon_name = mandara_ui::icons::ICON_NAMES.iter().copied().find(|i| *i == page.icon).unwrap_or("plug");
-        let (plugin_id, page_id) = (plugin.to_string(), page.id.clone());
+        let (plugin_id, page_id) = (page.plugin.clone(), page.id.clone());
         div()
-            .id(SharedString::from(format!("nav-plugin-{plugin}-{}", page.id)))
+            .id(SharedString::from(format!("nav-plugin-{}-{}", page.plugin, page.id)))
             .relative()
             .h(px(item_h))
             .flex_none()
@@ -294,7 +337,8 @@ impl StudioView {
             .cursor_pointer()
             .when(active, |el| el.bg(p.primary_container.hsla()).text_color(p.primary.lighten(if p.is_dark { NAV_ACTIVE_LIGHTEN_DARK } else { NAV_ACTIVE_LIGHTEN_LIGHT }).hsla()))
             .when(!active, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla())))
-            .child(icon(icon_name, NAV_ICON_PX, if active { p.primary } else { p.on_surface_variant }))
+            .child(icon(page.icon, NAV_ICON_PX, if active { p.primary } else { p.on_surface_variant }))
+            .when(rail, |el| el.child(div().absolute().right(px(SPACE_4_PX)).bottom(px(SPACE_4_PX)).child(icon("plug", ICON_10_PX, p.on_surface_variant))))
             .when(!rail, |el| {
                 el.child(
                     div()
@@ -305,6 +349,7 @@ impl StudioView {
                         .font_weight(if active { NAV_STRONG } else { FontWeight::NORMAL })
                         .child(page.title.clone()),
                 )
+                .child(div().min_w(px(0.0)).max_w(gpui::relative(PLUGIN_NAME_MAX_SHARE)).truncate().text_size(px(TEXT_11_PX)).text_color(p.on_surface_variant.hsla()).child(page.plugin_name.clone()))
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.nav_focus.focus(window, cx);
@@ -376,10 +421,10 @@ impl StudioView {
             // while searching: search covers Studio's settings).
             if group == NavGroup::Extend {
                 self.plugin_nav_rows = 0;
-                for (plugin, _, page) in mandara_ui::plugins::external::studio_pages(cx) {
-                    let shown = self.plugin_page.as_ref().is_some_and(|(pl, pg)| *pl == plugin && *pg == page.id);
+                for page in mandara_ui::plugins::external::studio_pages(cx).iter() {
+                    let shown = self.plugin_page.as_ref().is_some_and(|(pl, pg)| page.plugin == pl.as_str() && page.id == pg.as_str());
                     if !searching && (open || shown) {
-                        nav = nav.child(self.plugin_nav_item(&plugin, &page, rail, frame, p, cx));
+                        nav = nav.child(self.plugin_nav_item(page, rail, frame, p, cx));
                         self.plugin_nav_rows += 1;
                     }
                 }
@@ -869,5 +914,67 @@ fn quick_icon(path: &str) -> &'static str {
         "/motion/reduce_motion" => "waves",
         "/theme/adjustments/high_contrast" => "eye",
         _ => "sliders",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(plugin: &str, id: &str) -> StudioPage {
+        StudioPage { plugin: plugin.to_string().into(), plugin_name: "Moon Phase".into(), id: id.to_string().into(), icon: "moon", title: "Sky".into() }
+    }
+
+    /// The keyboard walk reaches plugins' pages where the sidebar lists
+    /// them (after Extend's own pages) and moves on from them in order.
+    #[test]
+    fn the_keyboard_walk_includes_plugin_pages_after_extend() {
+        let pages = [page("moon-phase", "sky"), page("moon-phase", "stars")];
+        let order = nav_stops(&pages);
+        assert_eq!(order.len(), registry::nav_order().count() + pages.len());
+        let last_extend = *NavGroup::Extend.sections().last().unwrap();
+        let at = order.iter().position(|s| *s == NavStop::Section(last_extend)).unwrap();
+        assert_eq!(order[at + 1], NavStop::Page("moon-phase".into(), "sky".into()));
+        assert_eq!(order[at + 2], NavStop::Page("moon-phase".into(), "stars".into()));
+        assert_eq!(order[at + 3], NavStop::Section(NavGroup::Mandara.sections()[0]), "then on to the next group");
+        assert_eq!(nav_stops(&[]).iter().filter_map(|s| match s { NavStop::Section(s) => Some(*s), NavStop::Page(..) => None }).collect::<Vec<_>>(), registry::nav_order().collect::<Vec<_>>());
+    }
+
+    /// A plugin page can't take the name of a page or group of Studio's:
+    /// the plugins' list of reserved names covers the sidebar.
+    #[test]
+    fn plugin_pages_cannot_take_a_studio_page_name() {
+        use mandara_plugins::extension::{RESERVED_PAGE_TITLES, check_page_title};
+        for name in Section::ALL.iter().map(|s| s.title()).chain(NavGroup::ALL.iter().map(|g| g.title())) {
+            assert!(RESERVED_PAGE_TITLES.contains(&name), "`{name}` must be reserved for Studio");
+            assert!(check_page_title(&name.to_uppercase()).is_err());
+        }
+    }
+
+    /// Every way to a Studio page leaves a plugin's page: the section is
+    /// assigned only in `set_section` (which leaves it first), so a deep
+    /// link can't leave a plugin page on screen under another page's name.
+    #[test]
+    fn the_section_changes_only_through_the_helper_that_leaves_plugin_pages() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![root.join("app.rs")];
+        files.extend(std::fs::read_dir(root.join("app")).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "rs")));
+        // Spelled in two parts so this test doesn't find itself.
+        let needle = [".section", " = "].concat();
+        let mut assignments = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                if code.contains(&needle) {
+                    assignments.push(format!("{}:{}", file.file_name().unwrap().to_string_lossy(), n + 1));
+                }
+            }
+        }
+        assert_eq!(assignments.len(), 1, "only set_section assigns the section: {assignments:?}");
+        let app = std::fs::read_to_string(root.join("app.rs")).unwrap();
+        let helper = &app[app.find("pub(crate) fn set_section").unwrap()..];
+        let body = &helper[..helper.find("\n    }\n").unwrap()];
+        assert!(body.contains("self.leave_plugin_page();") && body.contains(&format!("self{needle}section;")));
     }
 }

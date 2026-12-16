@@ -11621,3 +11621,4 @@
 "Read and change {setting}" = "读取和更改{setting}"
 "{count} settings on the {page} page" = "{page}页面的 {count} 项设置"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "设置权限只涉及外观：绝不包括应用、命令、文件、网址、插件、快捷键或安全设置。每次更改都需要在插件中点击一次。"
+"{plugin} › {page}" = "{plugin} › {page}"

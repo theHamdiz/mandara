@@ -455,6 +455,7 @@ fn release_card(id: &str, cx: &mut App) {
 fn forget(id: &str, cx: &mut App) {
     LOADED.with(|l| l.borrow_mut().remove(id));
     CATALOGS.with(|c| c.borrow_mut().remove(id));
+    plugins_changed();
     LOAD_ERRORS.with(|e| e.borrow_mut().remove(id));
     brokers::forget(id, cx);
     // A removed or rebuilt plugin's live wallpapers end with it.
@@ -709,6 +710,7 @@ fn register_one(r: &mut PluginRegistry, d: Discovered) {
         settings: d.settings.clone(),
     };
     DISCOVERED.with(|m| m.borrow_mut().insert(d.id.clone(), d.clone()));
+    plugins_changed();
     let widgets = d.widgets.clone();
     let plugin_id = d.id.clone();
     r.register(manifest, move |window, cx, panel_cx| {
@@ -828,34 +830,122 @@ pub fn studio_tabs(page: &str, cx: &App) -> Vec<(String, String, mandara_plugins
     out
 }
 
-/// The whole Studio pages switched-on third-party plugins add
-/// (`[[studio-pages]]`): `(plugin id, plugin name, page)`, ordered by
-/// plugin then declaration. A page goes away with its plugin.
-pub fn studio_pages(cx: &App) -> Vec<(String, String, mandara_plugins::extension::ManifestStudioPage)> {
-    let cfg = config(cx).read(cx).get();
-    let registry = cx.global::<PluginRegistry>();
-    let mut out: Vec<_> = DISCOVERED.with(|m| {
-        m.borrow()
-            .values()
-            .filter(|d| !d.studio_pages.is_empty() && registry.is_enabled(&d.id, &cfg.plugins))
-            .flat_map(|d| {
-                d.studio_pages.iter().map(|page| {
-                    let mut page = page.clone();
-                    page.title = translated(d, &page.title);
-                    (d.id.clone(), registry.get(&d.id).map(|f| f.manifest.display_name()).unwrap_or_else(|| d.name.clone()), page)
-                })
-            })
-            .collect()
-    });
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
+/// One whole Studio page a switched-on plugin adds (`[[studio-pages]]`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StudioPage {
+    /// The plugin's id and its name as shown (hidden characters removed).
+    pub plugin: gpui::SharedString,
+    pub plugin_name: gpui::SharedString,
+    /// The page's id, icon and title (translated when the translation is a
+    /// safe title, else as declared).
+    pub id: gpui::SharedString,
+    pub icon: &'static str,
+    pub title: gpui::SharedString,
 }
 
-/// Plugin `id`'s Studio pages with translated titles (on or off).
-pub(crate) fn studio_pages_of(id: &str) -> Vec<mandara_plugins::extension::ManifestStudioPage> {
+/// What the cached page list was made from: the plugins' generation, the
+/// language and which plugins with pages were switched on.
+struct PagesKey {
+    generation: u64,
+    language: mandara_i18n::Lang,
+    enabled: Vec<String>,
+}
+
+thread_local! {
+    /// Bumped whenever a plugin is registered, reloaded or removed.
+    static PLUGINS_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The pages Studio's sidebar lists, made once per change.
+    static STUDIO_PAGES: RefCell<Option<(PagesKey, Rc<[StudioPage]>)>> = const { RefCell::new(None) };
+}
+
+fn plugins_changed() {
+    PLUGINS_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+}
+
+/// `page`'s title to show: its translation when that is a safe title,
+/// else the declared one; `None` when either takes a name of Studio's own
+/// pages (in English or the interface language), which hides the page.
+fn page_title(d: &Discovered, page: &mandara_plugins::extension::ManifestStudioPage) -> Option<String> {
+    let title = shown_page_title(&page.title, translated(d, &page.title), |r| mandara_i18n::tr(r).to_string());
+    if title.is_none() {
+        tracing::warn!(target: "mandara::plugin", "plugin `{}`: Studio page `{}` is hidden: its title is the name of one of Studio's own pages", d.id, page.id);
+    }
+    title
+}
+
+/// [`page_title`] for a page declared as `declared`, translated by its
+/// plugin to `translated`, with Studio's names in the interface language
+/// from `interface`.
+fn shown_page_title(declared: &str, translated: String, interface: impl Fn(&str) -> String) -> Option<String> {
+    use mandara_plugins::extension::{check_page_title, reserved_page_title};
+    if reserved_page_title(declared, &interface) || reserved_page_title(&translated, &interface) {
+        return None;
+    }
+    Some(if check_page_title(&translated).is_ok() { translated } else { declared.to_string() })
+}
+
+/// Whether the plugins with Studio pages switched on now (`current`: each
+/// one's id and whether it is on) are the cached list's `enabled`, without
+/// allocating (this runs on every render of Studio's sidebar).
+fn same_enabled<'a>(enabled: &[String], current: impl Iterator<Item = (&'a str, bool)>) -> bool {
+    let mut on = 0;
+    current.into_iter().all(|(id, is_on)| {
+        on += usize::from(is_on);
+        is_on == enabled.iter().any(|e| e == id)
+    }) && on == enabled.len()
+}
+
+/// The whole Studio pages switched-on third-party plugins add
+/// (`[[studio-pages]]`), ordered by plugin then declaration. A page goes
+/// away with its plugin. Made once and shared until a plugin is
+/// registered, reloaded, removed, switched on or off, or the language
+/// changes (a render only compares).
+pub fn studio_pages(cx: &App) -> Rc<[StudioPage]> {
+    let cfg = config(cx).read(cx).get();
+    let registry = cx.global::<PluginRegistry>();
+    let generation = PLUGINS_GENERATION.with(std::cell::Cell::get);
+    let language = mandara_i18n::language();
+    let cached = STUDIO_PAGES.with(|c| {
+        let c = c.borrow();
+        let (key, pages) = c.as_ref()?;
+        let same = key.generation == generation
+            && key.language == language
+            && DISCOVERED.with(|m| same_enabled(&key.enabled, m.borrow().values().filter(|d| !d.studio_pages.is_empty()).map(|d| (d.id.as_str(), registry.is_enabled(&d.id, &cfg.plugins)))));
+        same.then(|| pages.clone())
+    });
+    if let Some(pages) = cached {
+        return pages;
+    }
+    let mut enabled: Vec<String> = Vec::new();
+    let mut pages: Vec<StudioPage> = DISCOVERED.with(|m| {
+        let m = m.borrow();
+        let mut on: Vec<&Discovered> = m.values().filter(|d| !d.studio_pages.is_empty() && registry.is_enabled(&d.id, &cfg.plugins)).collect();
+        on.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut out = Vec::new();
+        for d in on {
+            enabled.push(d.id.clone());
+            let name: String = registry.get(&d.id).map(|f| f.manifest.display_name()).unwrap_or_else(|| d.name.clone()).chars().filter(|c| !mandara_plugins::extension::hidden_char(*c)).collect();
+            let name = gpui::SharedString::from(name);
+            let plugin = gpui::SharedString::from(d.id.clone());
+            for page in &d.studio_pages {
+                let Some(title) = page_title(d, page) else { continue };
+                let icon = crate::icons::ICON_NAMES.iter().copied().find(|i| *i == page.icon).unwrap_or("plug");
+                out.push(StudioPage { plugin: plugin.clone(), plugin_name: name.clone(), id: page.id.clone().into(), icon, title: title.into() });
+            }
+        }
+        out
+    });
+    pages.shrink_to_fit();
+    let pages: Rc<[StudioPage]> = pages.into();
+    STUDIO_PAGES.with(|c| *c.borrow_mut() = Some((PagesKey { generation, language, enabled }, pages.clone())));
+    pages
+}
+
+/// Plugin `id`'s Studio pages as shown (on or off): `(id, icon, title)`.
+pub(crate) fn studio_pages_of(id: &str) -> Vec<(String, &'static str, String)> {
     DISCOVERED.with(|m| {
         m.borrow().get(id).map_or_else(Vec::new, |d| {
-            d.studio_pages.iter().map(|page| mandara_plugins::extension::ManifestStudioPage { title: translated(d, &page.title), ..page.clone() }).collect()
+            d.studio_pages.iter().filter_map(|page| Some((page.id.clone(), crate::icons::ICON_NAMES.iter().copied().find(|i| *i == page.icon).unwrap_or("plug"), page_title(d, page)?))).collect()
         })
     })
 }
@@ -1164,6 +1254,30 @@ pub fn watch(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    /// A plugin page never shows under a name of Studio's, in English or
+    /// translated, and a bad translation falls back to the declared title.
+    #[test]
+    fn plugin_page_titles_never_take_studio_names() {
+        let spanish = |r: &str| if r == "Bars" { "Barras".to_string() } else { r.to_string() };
+        assert_eq!(super::shown_page_title("Sky", "Cielo".into(), spanish).as_deref(), Some("Cielo"));
+        assert_eq!(super::shown_page_title("Sky", "barras".into(), spanish), None, "its translation takes a translated Studio name");
+        assert_eq!(super::shown_page_title("Barras", "Barras".into(), spanish), None);
+        assert_eq!(super::shown_page_title("Sky", "Themes".into(), spanish), None);
+        assert_eq!(super::shown_page_title("Sky", "Ci\u{202e}elo".into(), spanish).as_deref(), Some("Sky"), "a hidden character in a translation falls back");
+    }
+
+    /// The cached Studio page list is reused only while the same plugins
+    /// with pages are switched on.
+    #[test]
+    fn the_studio_page_cache_follows_switching_plugins() {
+        let enabled = vec!["moon".to_string()];
+        assert!(super::same_enabled(&enabled, [("moon", true), ("sun", false)].into_iter()));
+        assert!(!super::same_enabled(&enabled, [("moon", true), ("sun", true)].into_iter()));
+        assert!(!super::same_enabled(&enabled, [("moon", false)].into_iter()));
+        assert!(!super::same_enabled(&enabled, std::iter::empty()), "a removed plugin's pages go");
+        assert!(super::same_enabled(&[], [("sun", false)].into_iter()));
+    }
+
     use mandara_plugins::wasm::{PLUGIN_COMMANDS, plugin_may_run};
 
     #[test]

@@ -11625,3 +11625,4 @@
 "Read and change {setting}" = "Читать и изменять {setting}"
 "{count} settings on the {page} page" = "Настроек на странице {page}: {count}"
 "Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "Разрешения на настройки касаются только внешнего вида: никогда приложений, команд, файлов, веб-адресов, плагинов, сочетаний клавиш или настроек безопасности. Для изменения нужен щелчок в плагине."
+"{plugin} › {page}" = "{plugin} › {page}"
