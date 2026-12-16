@@ -451,7 +451,30 @@ over and over. It no longer touches them; `release_transitions` clears them
 where they really go stale: a replaced surface, a GPU error that clears the
 atlas, and the idle release.
 
-## Tests
+## 22. Primary fonts load only the faces they match (`cosmic_text_system.rs`)
+
+Patch 11 stopped the default chain from loading whole families; primary
+fonts still did. `font_id` called `load_family`, which loaded every face
+of the requested family (each weight, slant and width: a
+`cosmic_text::Font` with its shaper data, cached by cosmic-text for the
+life of the process, and the face's file mapped and partly paged in) and
+then picked one with `find_best_match`. An interface in Inter asks for a
+few weights, but `Inter.ttc` holds 18 faces of the family; a Nerd Font
+monospace family is a dozen files, each mapped.
+
+`load_primary_face` now ranks the family's faces from the font database
+alone (`find_best_match` takes database ids), loads the best one, and if
+it can't be primary (no measurement glyph `m`, see patch 11) drops it and
+takes the next best, so the pick is the one loading the whole family gave.
+Ties keep database order. The family's face list is cached per requested
+name (cleared by `add_fonts`); a font's own `Font::fallbacks` families
+still load through `load_family`.
+
+`a_primary_font_loads_only_the_faces_it_matches` loads the four Lilex
+faces into an empty database: regular loads one face, bold a second,
+semibold reuses bold (its nearest), italic a third, and bold italic, never
+asked for, stays unloaded. Release measurements are in #323.
+
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid
   and a gradient path away from the origin land on the right pixels, the

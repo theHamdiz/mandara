@@ -231,7 +231,9 @@ can switch off in Studio → Plugins without losing a setting.
   coming back shows the same tab and tag. Studio → GPUI Universe hands
   back its pictures, catalog and their storage the moment you leave, and
   its picture cache on disk now keeps at most 48 MiB, dropping the
-  pictures used longest ago. (#323)
+  pictures used longest ago. Fonts load only the weights and styles on
+  screen instead of every face of a family, so fewer font files are read
+  into memory. (#323)
 
 ### Under the hood
 
