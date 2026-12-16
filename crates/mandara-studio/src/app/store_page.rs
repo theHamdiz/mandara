@@ -1801,11 +1801,7 @@ impl StudioView {
                         // no switch.
                         locked.chip(p)
                     } else {
-                        div()
-                            .id(SharedString::from(format!("plugin-{id}")))
-                            .flex_none()
-                            .cursor_pointer()
-                            .child(mandara_ui::plugins::network::switch(enabled, p))
+                        super::keyboard::switch(SharedString::from(format!("plugin-{id}")), enabled, p)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 let action = if enabled { Action::Disable } else { Action::Enable };

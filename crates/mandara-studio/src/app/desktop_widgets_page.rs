@@ -726,9 +726,7 @@ impl StudioView {
                     })
                     .when(!enabled || plugin_off, |el| el.opacity(DISABLED_OPACITY))
                     .child(
-                        div()
-                            .id(SharedString::from(format!("dw-on-{}", w.id)))
-                            .child(mandara_ui::plugins::network::switch(enabled, p))
+                        super::keyboard::switch(SharedString::from(format!("dw-on-{}", w.id)), enabled, p)
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                 edit(cx, &tog, |w| w.enabled = !w.enabled);
                                 cx.stop_propagation();
@@ -2042,10 +2040,7 @@ fn row(p: &MandaraPalette, label: &str, control: AnyElement) -> AnyElement {
 
 fn toggle(id: &str, what: &str, on: bool, set: Set<bool>, p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
     let id = id.to_string();
-    div()
-        .id(SharedString::from(format!("dw-t-{what}-{id}")))
-        .cursor_pointer()
-        .child(mandara_ui::plugins::network::switch(on, p))
+    super::keyboard::switch(SharedString::from(format!("dw-t-{what}-{id}")), on, p)
         .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
             let set = set.clone();
             edit(cx, &id, move |w| set(w, !on));

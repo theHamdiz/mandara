@@ -267,8 +267,10 @@ impl StudioView {
                 .rounded(px(RADIUS_12_PX))
                 .bg(if expanded { p.warning_amber.with_alpha(WASH_ALPHA).hsla() } else { p.surface_container.with_alpha(0.0).hsla() })
                 .child(
-                    div()
-                        .id(SharedString::from(format!("stash-edge-{}", edge.id())))
+                    super::keyboard::key_row(div().id(SharedString::from(format!("stash-edge-{}", edge.id()))), p)
+                        .rounded(px(RADIUS_9_PX))
+                        .role(gpui::Role::Switch)
+                        .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
                         .row()
                         .items_center()
                         .gap(px(SPACE_10_PX))

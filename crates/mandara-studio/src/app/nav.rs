@@ -40,6 +40,10 @@ use super::{StudioView, grid};
 use crate::registry::{self, Control, NavGroup, Section, Setting};
 use crate::tokens::*;
 
+/// Frames Tab waits for the focused control's place before giving up on
+/// scrolling to it (one to draw it, a spare for a page still settling).
+pub(super) const REVEAL_FRAMES: u8 = 3;
+
 /// The active section's label is lifted off its container (darker in light mode).
 const NAV_ACTIVE_LIGHTEN_DARK: f32 = 0.1;
 const NAV_ACTIVE_LIGHTEN_LIGHT: f32 = -0.05;
@@ -158,6 +162,48 @@ impl StudioView {
         i
     }
 
+    /// After Tab: scrolls the page so the control it reached shows, once a
+    /// drawn frame says where that is. Controls outside the page (title
+    /// bar, sidebar) leave it where it is.
+    pub(super) fn reveal_focused(&mut self, window: &mut Window) {
+        if self.reveal_focus == 0 {
+            return;
+        }
+        self.reveal_focus -= 1;
+        let Some((target, clip)) = window.focused_bounds() else {
+            if self.reveal_focus > 0 {
+                window.request_animation_frame();
+            }
+            return;
+        };
+        self.reveal_focus = 0;
+        let viewport = self.content_scroll.bounds();
+        // Inside the page its parents clip it to the page's viewport (to
+        // nothing when a clipping card is scrolled right out of it).
+        let within = |inner: gpui::Bounds<gpui::Pixels>| {
+            inner.origin.x >= viewport.origin.x - px(1.0)
+                && inner.bottom_right().x <= viewport.bottom_right().x + px(1.0)
+        };
+        let clipped_out = clip.size.width <= px(0.0) || clip.size.height <= px(0.0);
+        let in_page = within(target)
+            && (clipped_out
+                || (within(clip)
+                    && clip.origin.y >= viewport.origin.y - px(1.0)
+                    && clip.bottom_right().y <= viewport.bottom_right().y + px(1.0)));
+        if !in_page {
+            return;
+        }
+        let offset = self.content_scroll.offset();
+        if let Some(y) = super::keyboard::reveal_offset(
+            offset.y.into(),
+            self.content_scroll.max_offset().y.into(),
+            (viewport.top().into(), viewport.bottom().into()),
+            (target.top().into(), target.bottom().into()),
+        ) {
+            self.content_scroll.set_offset(gpui::point(offset.x, px(y)));
+        }
+    }
+
     /// Studio-wide keys (bubbled from wherever focus is); returns whether
     /// the key was used.
     pub(super) fn nav_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -186,6 +232,8 @@ impl StudioView {
                 } else {
                     window.focus_next(cx);
                 }
+                // Scrolled into view once a frame shows where it landed.
+                self.reveal_focus = REVEAL_FRAMES;
             }
             _ if !nav_focused || m.control || m.alt || m.platform => return false,
             "down" => self.step_section(1, cx),

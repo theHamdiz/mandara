@@ -153,6 +153,10 @@ how many of its settings match, and pages without matches fade.
 | ← / → (sidebar focused; mirrored in RTL) | Collapse / expand the current group |
 | Enter · Space (sidebar focused) | Toggle the current group |
 | Esc (sidebar focused) | Leave the sidebar |
+| Tab · Shift+Tab | Next / previous switch, choice, button, slider or section header on the page (a ring shows which; the page scrolls to it) |
+| Space · Enter (a switch, choice, button or section header focused) | Flip or press it, or open / close the section |
+| ← / → · ↑ / ↓ (a slider focused; ← / → mirrored in RTL) | Step the slider |
+| PgUp / PgDn · Home / End (a slider focused) | A tenth of its range · its ends |
 
 <img src="screenshots/studio-nav.webp" alt="Collapsed groups and the Dock page"/>
 
