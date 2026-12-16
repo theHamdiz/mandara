@@ -6,6 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
+More of Studio's pages are now built-in plugins, on by default, that you
+can switch off in Studio → Plugins without losing a setting.
+
 ### New
 
 - **Privacy center is a plugin.** Studio → Privacy now belongs to the
