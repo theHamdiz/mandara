@@ -386,6 +386,9 @@ mod tests {
             format!("{} MiB (the least recently fetched go first)", mandara_services::plugin_net::images::MAX_CACHE_BYTES / MIB as u64),
             format!("at most {} settings permissions", crate::settings_scope::MAX_SCOPES),
             format!("text longer than {} bytes", crate::settings_scope::MAX_TEXT_BYTES),
+            format!("(up to {}, all or none)", crate::settings_scope::MAX_BATCH),
+            format!("No opacity a plugin sets\ngoes below {}", crate::settings_scope::MIN_PLUGIN_OPACITY),
+            format!("answered with\nthe error `{}`", crate::wasm::DROPPED_REPLY),
             format!("under Extend (at most {})", x::MAX_STUDIO_PAGES),
         ] {
             assert!(guide.contains(&phrase), "PLUGINS.md must say {phrase:?}");

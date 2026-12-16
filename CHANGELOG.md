@@ -16,12 +16,28 @@ permission you grant.
   appearance settings (such as "Read and change Bars › Height"), and the
   change shows at once, like moving a slider in Studio. It reaches
   appearance only: never apps, commands, files, web addresses, plugins,
-  shortcuts or security settings, and changing one needs a click in the
-  plugin. Plugins can also add up to two whole pages to Studio, listed under
-  Extend while they are on, and load pictures from any public website once
-  you allow it. Downloads may be larger (text up to 1 MiB, files up to
-  2 MiB, pictures up to 4 MiB), and the picture cache keeps the ones used
-  most recently. Every plugin that already works keeps working. (#322)
+  shortcuts or security settings, nor look-alikes that download, capture
+  your screen or sound, or undo your accessibility choices. Values stay
+  inside what Studio's own sliders offer, nothing a plugin sets can fade
+  notifications or panels out of sight, a bar setting changes every bar,
+  and one click can change several settings together, all or none.
+  Changing one needs a click in the plugin. Plugins can also add up to two
+  whole pages to Studio, listed under Extend while they are on with the
+  plugin's name beside them and in the page's header ("Moon Phase › Sky"),
+  and never under the name of one of Studio's own pages; the keyboard's
+  page-to-page keys reach them too. They can load pictures from any public
+  website once you allow it. Downloads may be larger (text up to 1 MiB,
+  files up to 2 MiB, pictures up to 4 MiB), and the picture cache keeps the
+  ones used most recently. Every plugin that already works keeps working.
+  (#322)
+
+### Under the hood
+
+- **Pictures decode within a fixed memory budget.** Wallpaper thumbnails
+  and plugin pictures now ask the decoder itself to refuse anything that
+  would need more than the largest picture Mandara shows, instead of
+  relying on the size a file claims, and a plugin waiting on many large
+  replies now gets an answer for each one rather than silence. (#322)
 
 ## 0.53.1 — 2026-12-16
 

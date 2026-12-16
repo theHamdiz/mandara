@@ -390,9 +390,15 @@ summary = "Post a reminder of the next full moon"
 Studio tabs appear after a page's own tabs with an "Added by …" line above
 your view, so people always know what is yours. Studio pages are listed in
 the sidebar's Extend group after Studio's own pages, only while your plugin
-is on, with the same "Added by …" line at the top; Studio's own pages never
-change. `mandara msg studio plugin-page/<plugin>/<page>` opens one, and the
-launcher finds it by its title. Launcher results run
+is on, with your plugin's name beside the title; the page's header reads
+"Your Plugin › Your Page" with the "Added by …" line under it, and the
+keyboard's page-to-page keys reach it in that order. Studio's own pages
+never change. A page title has at most 40 characters, no control or
+text-direction characters, and can't be the name of one of Studio's own
+pages or groups (in any letter case; a translation that takes one hides
+the page, and one with hidden characters falls back to your English
+title). `mandara msg studio plugin-page/<plugin>/<page>` opens one, and the
+launcher finds it as "Your Plugin › Your Page". Launcher results run
 `mandara msg plugins launch <plugin> <provider> <id>` when chosen, and you
 get a `launch` event; a command arrives as a `command` event with its name
 and words.
@@ -427,12 +433,12 @@ the grant stop drawing. Ask only for what you use.
 | `open.web` | `open {url}`: https only, no user name or password (needs a user gesture). |
 | `osd.show` | `show {title, icon, level 0–100}`. |
 | `theme.control` | `mode {mode: "light" or "dark"}`. |
-| `settings:<pointer>` | Appearance settings at or inside a config path, such as `settings:/style`, `settings:/bar/height` (that key on every bar) or `settings:/wallpaper`: `get {pointer}` → `{pointer, value}`; `set {pointer, value}` → `{pointer, value}` as stored (needs a user gesture). `pointer` is a JSON pointer like `mandara msg config set` takes, inside the one you declared. See **Settings** below for what it can reach. |
+| `settings:<pointer>` | Appearance settings at or inside a config path, such as `settings:/style`, `settings:/bar/height` (that key on every bar) or `settings:/wallpaper`: `get {pointer}` → `{pointer, value}`; `set {pointer, value}` → `{pointer, value}` as stored, or `set {changes: [{pointer, value}, …]}` (up to 16, all or none) → `{changes: [{pointer, value}, …]}` (needs a user gesture). `pointer` is a JSON pointer like `mandara msg config set` takes, inside the one you declared. See **Settings** below for what it can reach. |
 | `events` | `subscribe {topic}`: `theme`, `wallpaper`, and with their read capability `windows`, `workspaces` and `power`, and with `wallpaper.live` `live-wallpaper` (the `outputs` of `status`). Each change arrives as `{topic, value}`. |
 | `timers` | `after {ms}` (5 s to 1 day) or `every {ms}` (at least a minute): wake-ups arrive as replies. Needs no grant. |
 | `launcher.global` | Not a service: lets your `global` launcher providers see plain searches and add results to them (at most 2 plugins are asked per search). |
 | `net:<host>` | `fetch {url, method GET or POST, body}` returns text (up to 1 MiB); `fetch-binary` returns up to 2 MiB as `{status, encoding: "base64", body}`; `fetch-image {url}` uses GET and returns `{status, image}` for a PNG, JPEG or WebP picture (4 MiB encoded, at most 4096 px per side). All use the exact approved HTTPS host on port 443, no redirects/proxy/private addresses, and the existing 10 s network budget. Request bodies stay under 16 KiB. Two requests run at a time, with at most 32 waiting across plugins. |
-| `net.images` | `fetch-image {url}` from any public HTTPS website, for plugins that show pictures from many sites (album covers, previews, avatars). The same rules as `net:<host>`: https on port 443, a public DNS name (never an IP address, `localhost` or a local-network name such as `.local`, `.lan` or `.internal`), addresses checked and pinned, no redirects, proxy, user name or password. Only pictures come back, as image handles; Studio tells the person those sites see which pictures you ask for. |
+| `net.images` | `fetch-image {url}` from any public HTTPS website, for plugins that show pictures from many sites (album covers, previews, avatars). The same rules as `net:<host>`: https on port 443, a public DNS name (never an IP address, `localhost` or a local-network name such as `.local`, `.lan` or `.internal`), addresses checked and pinned, no redirects, proxy, user name or password. Only pictures come back, as image handles; any failure to fetch one is the same error, `the picture couldn't be loaded`, so a plugin can't map which names lead into your network. Studio tells the person those sites see which pictures you ask for. |
 | `plugins.call:<id>` | Any operation plugin `<id>` lists in `serves`, with a JSON payload; answered on the next tick (calls never nest). |
 
 **User gestures.** Reading the clipboard, opening a page, setting a
@@ -440,7 +446,10 @@ wallpaper, starting a live wallpaper, closing a window, changing a
 setting and opening the folder chooser only work while
 your plugin handles a click, key press, typed text, launcher choice or
 command: never from a render, a timer or a reply. One gesture allows one
-such request; a request made at another time fails at once.
+such request; a request made at another time fails at once. For settings,
+that one request may be a batch: a "Coastal preset" button changes its
+radius, opacity and font together with one `set {changes: […]}`, which
+lands whole or not at all (a second `set` from the same click fails).
 
 **Results arrive on the next tick.** Replies are delivered a frame after
 the call that caused them, never inside it, so answering a reply with a new
@@ -467,18 +476,20 @@ handle in a view or launcher hit. With `net:<host>`, API and picture CDN hosts
 each need their own permission; `net.images` covers pictures from any public
 host. Images share a content-addressed disk cache, bounded to 256 files and
 64 MiB (the least recently fetched go first), and decode through the existing
-thumbnail worker at the size they are drawn, never at full size. Evicted
+thumbnail worker at the size they are drawn; the one transient full decode
+behind that is bounded by the decoder's own allocation limit. Evicted
 handles may need fetching again; GIF animation is not supported.
 
 **Settings.** `settings:<pointer>` lets a theme switcher, a bar tuner or a
 wallpaper clock change how Mandara looks, the way Studio does: a change
 lands at once on every surface and is saved after the usual short pause.
 What it can reach is the part of your pointer inside Mandara's appearance
-settings: the theme and its colours, style, typography, motion, grain,
-panels, the bars' and side bars' look, the dock's look, the sidebar,
-the launcher's look, notifications' and OSDs' placement and look, screen
-corners, the window switcher's and session menu's look, the wallpaper's
-fill, transition and desktop clock, the desktop menu's look and visualizers.
+settings: the theme and its colours, style, typography, motion's springs
+and speed, grain, panels' look, the bars' and side bars' look, the dock's
+look, the sidebar, the launcher's look, notifications' and OSDs'
+placement and look, screen corners, the window switcher's and session
+menu's look, the wallpaper's fill, transition, desktop clock and depth
+split, and the desktop menu's look.
 It can never reach (Mandara refuses them whatever you declare, and checks
 again on every request): what runs or opens something (apps, commands,
 hooks, scripts, launcher commands, skills and providers, startup apps,
@@ -486,22 +497,40 @@ click actions, bar contents), files, folders, paths and web addresses,
 plugins, grants and the lists of plugins switched on or removed, shortcuts
 and keybinds, the compositor's rules, binds and include lines, the
 greeter, lock screen, updates, network, power and privacy, and anything
-that holds a password, key or token. A value is refused when it is the
-wrong type for the setting (nothing changes), when it holds text that
-looks like a path, a web address or a command line, or when it is larger
-than 512 items or text longer than 256 bytes. Changes wait for a short
-write tick, so dragging a slider writes at most once a tick: a newer change
-to the same setting replaces the waiting one (that request is answered
-with `{pointer, replaced: true}`), and at most 32 changes wait across
-plugins. A plugin may declare at most 16 settings permissions.
+that holds a password, key or token. Settings that look like appearance
+but do something else are refused by name too, each for its reason: the
+wallpaper depth mode (it downloads a model and runs it), the depth effect
+switch, the weather and audio ring on the desktop clock, visualizers (they
+capture sound), window previews in the switcher (they capture windows),
+the app name on notifications and the source badges in the launcher (a
+plugin could hide who it is), what the launcher remembers or catches,
+high contrast and reduced motion (your accessibility choices), motion
+presets for the compositor's windows, and where floating panels sit.
+A `/bar/…` pointer changes every bar at once (reading it reads the primary
+bar); `/bars/<id>/…` names one bar, and a scope naming one bar never
+reaches `/bar/…`.
+
+A value is refused when it is the wrong type for the setting (nothing
+changes), when it holds text that looks like a path, a web address or a
+command line, when it is larger than 512 items or
+text longer than 256 bytes, or when a number it changes is outside what
+Studio offers for that setting: a slider's range or a choice's values (a
+number left as it is passes, so you can write back what you read). No opacity a plugin sets
+goes below 0.3, so notifications, panels and the rest stay visible. Changes
+wait for a short write tick, so dragging a slider writes at most once a
+tick: a newer change to the same settings replaces the waiting one (that
+request is answered with `{pointer, replaced: true}`), and at most 32
+changes wait across plugins. A plugin may declare at most 16 settings permissions.
 
 **Limits.** At most 8 requests wait or run per plugin and 8 subscriptions
 stay open; a request payload is at most 16384 bytes (16 KiB) of JSON and a
 reply at most 4 MiB (an answer from another plugin's `serves` at most
-256 KiB); 32 replies, and at most 8 MiB of them, wait for you (the oldest
-go first; a subscription's older update is replaced by its newest); 256
-image handles per instance. A reply too large for these is an error, never
-cut short.
+256 KiB); 32 replies, and at most 8 MiB of them, wait for you (past 32
+the oldest goes; past 8 MiB the oldest large replies are answered with
+the error `reply dropped: too many large replies waiting` instead, so every
+request still gets an answer; a subscription's older update is replaced by
+its newest); 256 image handles per instance. A reply too large for these is
+an error, never cut short.
 
 | Limit | Size |
 |---|---|
@@ -512,7 +541,7 @@ cut short.
 | Request body | 16 KiB |
 | Network requests | 2 running, 32 waiting across plugins |
 | Broker reply | 4 MiB; 8 MiB waiting per plugin |
-| Settings changes | 32 waiting across plugins; text up to 256 bytes |
+| Settings changes | 32 waiting across plugins; up to 16 in one `set`; text up to 256 bytes; opacity at least 0.3 |
 
 ## Security model
 
@@ -566,11 +595,14 @@ cut short.
   addresses and local-network names before looking anything up, and only
   ever answers with an image handle.
 - Settings: a `settings:` permission reaches appearance settings only,
-  through an allow-list kept by Mandara and a deny-list of anything that
+  through an allow-list kept by Mandara, a deny-list of anything that
   names a program, command, file, address, plugin, grant, shortcut or
-  security setting. Mandara checks the pointer, the scope, both lists and
-  the value when you submit, again against the live config before it
-  writes, and writes the way `mandara msg config set` does (a value of the
+  security setting, and a list of look-alike settings that download,
+  capture, go online, keep your data or undo an accessibility choice.
+  Mandara checks the pointer, the scope, the lists and the value when you
+  submit, again against the live config before it writes, keeps every
+  number inside Studio's own range for it (and every opacity at 0.3 or
+  more), and writes the way `mandara msg config set` does (a value of the
   wrong type changes nothing). The interface commands `commands` allows
   never change a setting on their own: `theme mode` needs `theme.control`,
   and `switcher bind` (which would write a shortcut) is refused.
