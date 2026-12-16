@@ -5,6 +5,7 @@
 //! shell killing this process; it then sweeps this process's unpack
 //! folders and half-downloaded archive.
 
+use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -28,7 +29,7 @@ pub fn serve(input: impl Read, output: impl Write) -> Result<(), String> {
 pub struct Host {
     sys: Sys,
     /// Runs `admin <args>` as root.
-    admin: Box<dyn Fn(&[&str]) -> Result<helper::Outcome, String>>,
+    admin: Box<dyn Fn(&[&OsStr]) -> Result<helper::Outcome, String>>,
 }
 
 impl Host {
@@ -42,7 +43,12 @@ impl Host {
 }
 
 fn serve_with(input: impl Read, mut output: impl Write, env: &Env, host: &Host) -> Result<(), String> {
-    let result = read(input).and_then(|envelope| answer(envelope.request, &mut output, env, host));
+    let result = read(input).and_then(|envelope| {
+        // Messages in the caller's language (its pack is found like the
+        // shell's: the companion is always the same version).
+        let _lang = mandara_i18n::scoped(envelope.lang.as_deref().and_then(mandara_i18n::Lang::from_code));
+        answer(envelope.request, &mut output, env, host)
+    });
     if let Err(message) = &result {
         line(&mut output, &Event::Error { message: message.clone() }).map_err(|e| e.to_string())?;
     }
@@ -70,10 +76,16 @@ fn line(output: &mut impl Write, event: &Event) -> std::io::Result<()> {
 
 fn answer(request: Request, output: &mut impl Write, env: &Env, host: &Host) -> Result<(), String> {
     let io = |e: std::io::Error| e.to_string();
+    // A stage replacement an earlier companion was stopped in the middle of
+    // is finished first, so what the caller reads next is whole. A failure
+    // is said here, and again (as the error) by the next stage change.
+    if let Err(e) = stage::recover_interrupted(env) {
+        eprintln!("{}: {e}", BOOT_LOOK.binary);
+    }
     // Never cancelled from here: the shell stops this process.
     let never = AtomicBool::new(false);
     let event = match request {
-        Request::Status => Event::Status { detection: host.detection(), records: helper::records(&host.sys) },
+        Request::Status => Event::Status { detection: host.detection(), latest: helper::latest(&host.sys) },
         Request::StageCatalog { theme, variant } => {
             let (t, v) = catalog::find(&theme).and_then(|t| Some((t, t.variants.iter().find(|v| v.id == variant)?))).ok_or_else(|| format!("unknown boot theme {theme}/{variant}"))?;
             let failed = std::cell::Cell::new(None);
@@ -101,26 +113,28 @@ fn answer(request: Request, output: &mut impl Write, env: &Env, host: &Host) -> 
             let plan = crate::plan::build(&detection, &request, None)?;
             Event::Planned { detection, plan }
         }
-        Request::Apply { approved } => Event::Outcome { outcome: apply(&approved, env, host)? },
-        Request::Restore { id } => {
+        Request::Apply { approved, operation } => Event::Outcome { outcome: apply(&approved, operation.as_deref(), env, host)? },
+        Request::Restore { id, operation } => {
             if !(id == "latest" || helper::valid_id(&id)) {
                 return Err(format!("{id:?} isn't a backup"));
             }
-            Event::Outcome { outcome: (host.admin)(&["restore", &id])? }
+            let mut args = vec![OsStr::new("restore"), OsStr::new(&id)];
+            args.extend(op_args(operation.as_deref())?);
+            Event::Outcome { outcome: (host.admin)(&args)? }
         }
         Request::ImagePreview { path, options, width, height } => {
             if !picture_size_ok(width, height) {
                 return Err(format!("picture size {width}×{height} is out of range"));
             }
             let src = image::load(&path)?;
-            return picture(output, &image::preview(&src, &options, (width, height)));
+            return picture(output, &image::preview(&src, &options, (width, height)), (width, height));
         }
         Request::ThemePreview { kind, dir, width, height } => {
             if !picture_size_ok(width, height) {
                 return Err(format!("picture size {width}×{height} is out of range"));
             }
             return match theme_picture(kind, &dir, (width, height)) {
-                Some(img) => picture(output, &img),
+                Some(img) => picture(output, &img, (width, height)),
                 None => line(output, &Event::NoPicture).map_err(io),
             };
         }
@@ -128,17 +142,36 @@ fn answer(request: Request, output: &mut impl Write, env: &Env, host: &Host) -> 
     line(output, &event).map_err(io)
 }
 
+/// The root side's `--op <op>`, for an operation id the caller made.
+fn op_args(op: Option<&str>) -> Result<Vec<&OsStr>, String> {
+    match op {
+        None => Ok(Vec::new()),
+        Some(op) if helper::valid_op(op) => Ok(vec![OsStr::new("--op"), OsStr::new(op)]),
+        Some(op) => Err(format!("{op:?} isn't an operation id")),
+    }
+}
+
 /// Writes the approved request for the root side, runs it and removes it.
-fn apply(approved: &Approved, env: &Env, host: &Host) -> Result<helper::Outcome, String> {
+/// Its path goes to the root side as it is (a home folder that isn't
+/// UTF-8 included).
+fn apply(approved: &Approved, op: Option<&str>, env: &Env, host: &Host) -> Result<helper::Outcome, String> {
     approved.request.validate()?;
+    let op = op_args(op)?;
     let path = stage::write_request(env, approved)?;
-    let out = (host.admin)(&["apply", &path.display().to_string()]);
+    let mut args = vec![OsStr::new("apply"), path.as_os_str()];
+    args.extend(op);
+    let out = (host.admin)(&args);
     let _ = std::fs::remove_file(&path);
     out
 }
 
-fn picture(output: &mut impl Write, img: &::image::RgbaImage) -> Result<(), String> {
+/// Answers with `img`, which must be exactly `size` (checked before it is
+/// reported: a picture drawn at another size is an error, never a frame).
+fn picture(output: &mut impl Write, img: &::image::RgbaImage, size: (u32, u32)) -> Result<(), String> {
     let io = |e: std::io::Error| e.to_string();
+    if img.dimensions() != size {
+        return Err(format!("drew a {}×{} picture instead of {}×{}", img.width(), img.height(), size.0, size.1));
+    }
     line(output, &Event::Image { width: img.width(), height: img.height() }).map_err(io)?;
     output.write_all(img.as_raw()).map_err(io)
 }
@@ -171,7 +204,11 @@ mod tests {
     use crate::plan::{Request as PlanRequest, SplashChoice, Staged};
 
     fn ask(request: Request, env: &Env, host: &Host) -> (Result<(), String>, Vec<u8>) {
-        let body = serde_json::to_vec(&Envelope { protocol: BOOT_LOOK.protocol, request }).unwrap();
+        ask_in(request, None, env, host)
+    }
+
+    fn ask_in(request: Request, lang: Option<&str>, env: &Env, host: &Host) -> (Result<(), String>, Vec<u8>) {
+        let body = serde_json::to_vec(&Envelope { protocol: BOOT_LOOK.protocol, lang: lang.map(String::from), request }).unwrap();
         let mut out = Vec::new();
         let result = serve_with(body.as_slice(), &mut out, env, host);
         (result, out)
@@ -182,7 +219,7 @@ mod tests {
     }
 
     fn fixture_host(root: &Path) -> Host {
-        Host { sys: Sys::under(root), admin: Box::new(|args| Ok(helper::Outcome { ok: true, backup: None, message: args.join(" "), plan: None })) }
+        Host { sys: Sys::under(root), admin: Box::new(|args| Ok(helper::Outcome { ok: true, backup: None, message: args.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" "), plan: None })) }
     }
 
     #[test]
@@ -193,14 +230,73 @@ mod tests {
         let host = fixture_host(dir.path());
         let (result, out) = ask(Request::Status, &env, &host);
         result.unwrap();
-        let [Event::Status { detection, records }] = &events(&out)[..] else { panic!("{}", String::from_utf8_lossy(&out)) };
-        assert_eq!((detection.clone(), records.len()), (detect::detect(&host.sys), 0));
+        let [Event::Status { detection, latest }] = &events(&out)[..] else { panic!("{}", String::from_utf8_lossy(&out)) };
+        assert_eq!((detection.clone(), latest.clone()), (detect::detect(&host.sys), None));
         // A plan for a theme that was never staged is refused with a reason.
-        let staged = Staged { name: "mandara-missing".into(), dir: env.stage(Kind::Plymouth).join("mandara-missing"), include: None };
-        let (result, out) = ask(Request::Plan { request: PlanRequest::Splash { theme: SplashChoice::Staged(staged) } }, &env, &host);
-        let events = events(&out);
-        assert!(matches!(&events[..], [Event::Planned { .. }] | [Event::Error { .. }]), "{events:?}");
-        assert_eq!(result.is_ok(), matches!(events[0], Event::Planned { .. }));
+        let missing = Staged { name: "mandara-missing".into(), dir: env.stage(Kind::Grub).join("mandara-missing"), include: None };
+        let (result, out) = ask(Request::Plan { request: PlanRequest::MenuTheme { theme: missing, gfxmode: None } }, &env, &host);
+        let [Event::Error { message }] = &events(&out)[..] else { panic!("{}", String::from_utf8_lossy(&out)) };
+        assert_eq!(result.unwrap_err(), *message);
+        // A staged one is planned.
+        let dir = env.stage(Kind::Grub).join("mandara-vimix-1080p");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("theme.txt"), "desktop-image: \"bg.png\"\n").unwrap();
+        std::fs::write(dir.join("bg.png"), b"p").unwrap();
+        let staged = Staged { name: "mandara-vimix-1080p".into(), dir, include: None };
+        let (result, out) = ask(Request::Plan { request: PlanRequest::MenuTheme { theme: staged, gfxmode: None } }, &env, &host);
+        result.unwrap();
+        let [Event::Planned { detection, plan }] = &events(&out)[..] else { panic!("{}", String::from_utf8_lossy(&out)) };
+        assert_eq!(*detection, detect::detect(&host.sys));
+        assert!(!plan.steps.is_empty());
+    }
+
+    /// Status names the newest apply Restore undoes, never the whole
+    /// history.
+    #[test]
+    fn status_names_only_the_newest_apply_restore_undoes() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::under(&dir.path().join("cache"));
+        let host = fixture_host(dir.path());
+        let backups = host.sys.path(mandara_services::boot::BACKUP_DIR);
+        for (n, state) in [(1, "applied"), (2, "applied"), (3, "restored")] {
+            let id = format!("2026121{n}-101010-splash");
+            std::fs::create_dir_all(backups.join(&id)).unwrap();
+            let record = format!(r#"{{"id":"{id}","created":{n},"kind":"splash","what":"t{n}","state":"{state}","files":[],"dirs":[],"regenerate":[]}}"#);
+            std::fs::write(backups.join(&id).join("record.json"), record).unwrap();
+        }
+        let (result, out) = ask(Request::Status, &env, &host);
+        result.unwrap();
+        let [Event::Status { latest: Some(latest), .. }] = &events(&out)[..] else { panic!("{}", String::from_utf8_lossy(&out)) };
+        assert_eq!(latest.id, "20261212-101010-splash");
+    }
+
+    /// The companion answers in the caller's language.
+    #[test]
+    fn errors_come_in_the_callers_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::under(dir.path());
+        let host = fixture_host(dir.path());
+        let request = || Request::ImagePreview { path: dir.path().to_path_buf(), options: Options::default(), width: 64, height: 36 };
+        let english = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || mandara_i18n::tf("{path} isn't a file", &[("path", &dir.path().display())]));
+        let french = mandara_i18n::with_language(Some(mandara_i18n::Lang::Fr), || mandara_i18n::tf("{path} isn't a file", &[("path", &dir.path().display())]));
+        assert_eq!(ask_in(request(), Some("en"), &env, &host).0.unwrap_err(), english);
+        assert_eq!(ask_in(request(), Some("fr"), &env, &host).0.unwrap_err(), french);
+        assert_eq!(ask_in(request(), None, &env, &host).0.unwrap_err(), english, "no language: English");
+    }
+
+    /// A picture whose name isn't UTF-8 is drawn like any other.
+    #[test]
+    fn a_picture_named_in_another_encoding_is_drawn() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::under(dir.path());
+        let host = fixture_host(dir.path());
+        let logo = dir.path().join(std::ffi::OsStr::from_bytes(b"logo\xff.png"));
+        ::image::RgbaImage::from_pixel(64, 32, ::image::Rgba([200, 30, 30, 255])).save_with_format(&logo, ::image::ImageFormat::Png).unwrap();
+        let (result, out) = ask(Request::ImagePreview { path: logo, options: Options::default(), width: 96, height: 54 }, &env, &host);
+        result.unwrap();
+        let at = out.iter().position(|b| *b == b'\n').unwrap();
+        assert!(matches!(serde_json::from_slice(&out[..at]).unwrap(), Event::Image { width: 96, height: 54 }));
     }
 
     #[test]
@@ -213,25 +309,30 @@ mod tests {
         let log = seen.clone();
         let host = Host { sys: Sys::under(dir.path()), admin: Box::new(move |args| {
             let file = std::path::PathBuf::from(args[1]);
-            log.borrow_mut().push((args[0].to_string(), serde_json::from_slice::<Approved>(&std::fs::read(&file).unwrap()).unwrap(), file));
+            let rest: Vec<String> = args[2..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            log.borrow_mut().push((args[0].to_string_lossy().into_owned(), serde_json::from_slice::<Approved>(&std::fs::read(&file).unwrap()).unwrap(), file, rest));
             Ok(helper::Outcome { ok: true, backup: Some("20261216-101010-splash".into()), message: "done".into(), plan: None })
         }) };
-        let (result, out) = ask(Request::Apply { approved: approved.clone() }, &env, &host);
+        let (result, out) = ask(Request::Apply { approved: approved.clone(), operation: Some("19a2b3c4-7f".into()) }, &env, &host);
         result.unwrap();
         let [Event::Outcome { outcome }] = &events(&out)[..] else { panic!() };
         assert!(outcome.ok);
         {
             let seen = seen.borrow();
             assert_eq!((seen[0].0.as_str(), &seen[0].1), ("apply", &approved));
+            assert_eq!(seen[0].3, ["--op", "19a2b3c4-7f"], "the operation id reaches the root side");
             assert!(!seen[0].2.exists(), "the request is removed after the root side ran");
         }
-        let (result, out) = ask(Request::Restore { id: "../etc".into() }, &env, &host);
+        let (result, out) = ask(Request::Restore { id: "../etc".into(), operation: None }, &env, &host);
         assert!(result.is_err() && matches!(events(&out)[..], [Event::Error { .. }]));
+        // An operation id that isn't one never reaches the root side.
+        let (result, _) = ask(Request::Apply { approved: approved.clone(), operation: Some("../../x".into()) }, &env, &host);
+        assert!(result.is_err());
         // A digest that isn't a SHA-256 never names a file, and the root
         // side isn't asked.
         for digest in ["", "ab", "../../../../etc/passwd", "é".repeat(32).as_str(), "0123456789ABCDEF".repeat(4).as_str(), "0123456789abcdef".repeat(5).as_str()] {
             let bad = Approved { digest: digest.into(), request: approved.request.clone() };
-            let (result, out) = ask(Request::Apply { approved: bad }, &env, &host);
+            let (result, out) = ask(Request::Apply { approved: bad, operation: None }, &env, &host);
             assert!(result.is_err() && matches!(events(&out)[..], [Event::Error { .. }]), "{digest:?}");
         }
         assert_eq!(seen.borrow().len(), 1, "the root side was never started again");

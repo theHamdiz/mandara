@@ -83,13 +83,29 @@ impl Source {
         self.draw((w * k).round().max(1.0) as u32, (h * k).round().max(1.0) as u32)
     }
 
-    /// Covering `w × h` (cropped to the middle), aspect kept.
+    /// Covering `w × h` (cropped to the middle), aspect kept. The middle is
+    /// cut out of the source first and only that is drawn, at exactly
+    /// `w × h`: a very wide or tall picture never needs a drawing larger
+    /// than the screen (which [`Source::draw`] would have to clamp).
     pub fn cover(&self, w: u32, h: u32) -> RgbaImage {
+        let (w, h) = (w.clamp(1, MAX_SIDE), h.clamp(1, MAX_SIDE));
         let (sw, sh) = self.size();
         let k = (w as f32 / sw).max(h as f32 / sh);
-        let (dw, dh) = (((sw * k).ceil() as u32).max(w), ((sh * k).ceil() as u32).max(h));
-        let big = self.draw(dw, dh);
-        image::imageops::crop_imm(&big, (dw - w) / 2, (dh - h) / 2, w, h).to_image()
+        match self {
+            Source::Raster(i) => {
+                // The part of the source that shows, in source pixels.
+                let cw = ((w as f32 / k).round() as u32).clamp(1, i.width());
+                let ch = ((h as f32 / k).round() as u32).clamp(1, i.height());
+                let middle = image::imageops::crop_imm(i, (i.width() - cw) / 2, (i.height() - ch) / 2, cw, ch);
+                image::imageops::resize(&*middle, w, h, image::imageops::FilterType::Lanczos3)
+            }
+            Source::Svg(tree) => {
+                let Some(mut pixmap) = Pixmap::new(w, h) else { return RgbaImage::new(w, h) };
+                let (dx, dy) = ((w as f32 - sw * k) / 2.0, (h as f32 - sh * k) / 2.0);
+                resvg::render(tree, Transform::from_scale(k, k).post_translate(dx, dy), &mut pixmap.as_mut());
+                unpremultiply(pixmap)
+            }
+        }
     }
 }
 
@@ -543,5 +559,37 @@ mod tests {
         let w = image::open(&wall).unwrap().into_rgba8();
         assert_eq!(w.dimensions(), (1280, 720));
         assert_eq!(w.get_pixel(2, 2).0, [0x0b, 0x10, 0x1a, 255], "a logo sits on the background colour");
+    }
+
+    /// A very wide or tall photo fills the screen with its middle: the
+    /// drawing is exactly the screen's size and shows the source's centre,
+    /// whatever the aspect (a 4000×100 strip once cropped to nothing).
+    #[test]
+    fn a_very_wide_or_tall_photo_covers_the_screen_with_its_middle() {
+        // Left half red, right half blue: the middle column is where they meet.
+        let strip = |w: u32, h: u32, wide: bool| Source::Raster(RgbaImage::from_fn(w, h, |x, y| {
+            let first = if wide { x < w / 2 } else { y < h / 2 };
+            if first { Rgba([255, 0, 0, 255]) } else { Rgba([0, 0, 255, 255]) }
+        }));
+        for (src, wide) in [(strip(4000, 100, true), true), (strip(100, 4000, false), false)] {
+            assert!(src.is_photo());
+            let out = preview(&src, &Options::default(), (960, 540));
+            assert_eq!(out.dimensions(), (960, 540));
+            let (a, b) = if wide { (out.get_pixel(10, 270), out.get_pixel(950, 270)) } else { (out.get_pixel(10, 5), out.get_pixel(10, 535)) };
+            assert!(red(a.0) && blue(b.0), "both halves of the middle show: {a:?} {b:?}");
+        }
+        // An SVG covers the same way.
+        let svg = svg_source(r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="10"><rect width="200" height="10" fill="#ff0000"/><rect x="200" width="200" height="10" fill="#0000ff"/></svg>"##).unwrap();
+        let out = svg.cover(96, 54);
+        assert_eq!(out.dimensions(), (96, 54));
+        assert!(red(out.get_pixel(2, 27).0) && blue(out.get_pixel(93, 27).0));
+    }
+
+    fn red(p: [u8; 4]) -> bool {
+        p[0] > 200 && p[2] < 50 && p[3] == 255
+    }
+
+    fn blue(p: [u8; 4]) -> bool {
+        p[2] > 200 && p[0] < 50 && p[3] == 255
     }
 }

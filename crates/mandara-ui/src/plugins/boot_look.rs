@@ -19,6 +19,7 @@ use mandara_services::boot::detect::{Detection, Loader};
 use mandara_services::boot::image::{Options, Position, Spinner};
 use mandara_services::boot::plan::{self, Approved, LimineStyle, Request, SplashChoice, Staged};
 use mandara_services::boot::theme::Kind;
+use mandara_services::boot::helper::OpState;
 use mandara_services::boot::{catalog, client, helper, stage};
 use serde_json::{Value, json};
 
@@ -192,15 +193,48 @@ fn plan_json(det: &Detection, plan: &plan::Plan) -> Value {
     })
 }
 
+/// An apply or a restore as `boot status` lists it.
+fn operation_json(op: &str, state: &OpState) -> Value {
+    match state {
+        OpState::Finished(o) => json!({ "id": op, "state": state.name(), "ok": o.ok, "backup": o.backup, "message": o.message }),
+        _ => json!({ "id": op, "state": state.name(), "message": client::unknown_message(state) }),
+    }
+}
+
+/// An apply or a restore the shell stopped waiting for, as it stands
+/// now: still running is not a failure and not done (with the id `boot
+/// status` lists it under); one that ended answers like one that didn't
+/// keep anyone waiting (`done` builds the success), and one that failed or
+/// was cut short is an error.
+fn unknown(op: &str, state: OpState, done: impl FnOnce(helper::Outcome) -> Value) -> Result<Value, String> {
+    match state {
+        OpState::Running => {
+            let mut out = operation_json(op, &OpState::Running);
+            out["finished"] = json!(false);
+            out["check"] = json!("mandara msg boot status");
+            Ok(out)
+        }
+        OpState::Finished(o) if o.ok => Ok(done(o)),
+        OpState::Finished(o) => Err(o.message),
+        other => Err(client::unknown_message(&other)),
+    }
+}
+
 /// `boot status|list|install|import|apply|restore`.
 pub fn register_commands(r: &mut PluginRegistry) {
     r.command(
         ID,
         CommandSpec::new_output("boot status", tk("Which bootloader and splash this machine uses, where their files are, and the backups Boot look kept"), |_, _| {
             Ok(job(|| {
-                let (det, records) = client::status()?;
+                let (det, _) = client::status()?;
+                // The whole history, from the backup folder itself: the
+                // companion's answer stays small however long it grows.
+                let records = helper::records(&mandara_services::boot::Sys::real());
                 let backups: Vec<Value> = records.iter().map(|r| json!({ "id": r.id, "what": r.what, "state": r.state })).collect();
-                Ok(json!({ "detected": det, "backups": backups }))
+                // Applies and restores, newest first, so one the shell
+                // stopped waiting for can be looked up by its id.
+                let operations: Vec<Value> = helper::operations(&mandara_services::boot::Sys::real()).into_iter().map(|(op, state)| operation_json(&op, &state)).collect();
+                Ok(json!({ "detected": det, "backups": backups, "operations": operations }))
             }))
         }),
     );
@@ -279,8 +313,11 @@ pub fn register_commands(r: &mut PluginRegistry) {
                 if f.has("--dry-run") {
                     return Ok(plan_json(&det, &plan));
                 }
-                let out = client::apply(&Approved { digest: plan.digest(), request: req })?;
-                if out.ok { Ok(json!({ "applied": true, "backup": out.backup, "message": out.message })) } else { Err(out.message) }
+                match client::apply(&Approved { digest: plan.digest(), request: req })? {
+                    client::Ran::Finished(out) if out.ok => Ok(json!({ "applied": true, "backup": out.backup, "message": out.message })),
+                    client::Ran::Finished(out) => Err(out.message),
+                    client::Ran::Unknown { op } => unknown(&op, client::operation(&op), |out| json!({ "applied": true, "backup": out.backup, "message": out.message })),
+                }
             }))
         })
         .arg(ArgSpec::required("target", ArgKind::Enum, tk("menu, splash or limine")).choices(&["menu", "splash", "limine"]))
@@ -301,8 +338,11 @@ pub fn register_commands(r: &mut PluginRegistry) {
                 if f.has("--dry-run") {
                     return Ok(json!({ "backup": record.id, "what": record.what, "files": record.files.iter().map(|f| &f.path).collect::<Vec<_>>(), "folders_removed": record.dirs.iter().map(|d| &d.path).collect::<Vec<_>>(), "rebuilt": record.regenerate.iter().map(|s| s.detail()).collect::<Vec<_>>() }));
                 }
-                let out = client::restore(&record.id)?;
-                if out.ok { Ok(json!({ "restored": out.backup, "message": out.message })) } else { Err(out.message) }
+                match client::restore(&record.id)? {
+                    client::Ran::Finished(out) if out.ok => Ok(json!({ "restored": out.backup, "message": out.message })),
+                    client::Ran::Finished(out) => Err(out.message),
+                    client::Ran::Unknown { op } => unknown(&op, client::operation(&op), |out| json!({ "restored": out.backup, "message": out.message })),
+                }
             }))
         })
         .arg(ArgSpec::optional("backup", ArgKind::String, tk("latest (default) or a backup id from `boot status`, then --dry-run")))
@@ -313,6 +353,33 @@ pub fn register_commands(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `boot status` says how each apply or restore ended, or that it is
+    /// still under way, with the words Studio shows.
+    #[test]
+    fn operations_are_listed_with_what_is_known() {
+        let done = helper::Outcome { ok: true, backup: Some("20261216-101010-menu".into()), message: "done".into(), plan: None };
+        assert_eq!(operation_json("19a2b3c4-01", &OpState::Finished(done)), json!({ "id": "19a2b3c4-01", "state": "finished", "ok": true, "backup": "20261216-101010-menu", "message": "done" }));
+        for state in [OpState::NotStarted, OpState::Running, OpState::Interrupted] {
+            assert_eq!(operation_json("19a2b3c4-02", &state), json!({ "id": "19a2b3c4-02", "state": state.name(), "message": client::unknown_message(&state) }));
+        }
+    }
+
+    /// A change the shell stopped waiting for is an error once it failed
+    /// or was cut short, a success once it worked, and otherwise says it
+    /// still runs (never a success a script would trust).
+    #[test]
+    fn a_change_still_running_is_neither_success_nor_failure() {
+        let done = |o: helper::Outcome| json!({ "applied": true, "backup": o.backup });
+        let running = unknown("19a2b3c4-03", OpState::Running, done).unwrap();
+        assert_eq!((running["finished"].clone(), running["state"].clone()), (json!(false), json!("running")));
+        let ok = helper::Outcome { ok: true, backup: Some("20261216-101010-menu".into()), message: "done".into(), plan: None };
+        assert_eq!(unknown("19a2b3c4-03", OpState::Finished(ok), done).unwrap(), json!({ "applied": true, "backup": "20261216-101010-menu" }));
+        let failed = helper::Outcome { ok: false, backup: None, message: "grub-mkconfig failed".into(), plan: None };
+        assert_eq!(unknown("19a2b3c4-03", OpState::Finished(failed), done).unwrap_err(), "grub-mkconfig failed");
+        assert_eq!(unknown("19a2b3c4-03", OpState::Interrupted, done).unwrap_err(), client::unknown_message(&OpState::Interrupted));
+        assert!(unknown("19a2b3c4-03", OpState::NotStarted, done).is_err());
+    }
 
     #[test]
     fn flags_split_words_values_and_switches() {

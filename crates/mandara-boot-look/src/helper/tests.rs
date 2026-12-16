@@ -307,12 +307,18 @@ fn applying_again_keeps_the_older_version_for_restore() {
 
 #[test]
 fn only_fixed_actions_parse() {
-    assert_eq!(Action::parse(&["apply".into(), "/home/u/r.json".into()]), Ok(Action::Apply("/home/u/r.json".into())));
-    assert_eq!(Action::parse(&["restore".into(), "latest".into()]), Ok(Action::Restore("latest".into())));
-    assert_eq!(Action::parse(&["restore".into(), "20261111-101010-menu".into()]), Ok(Action::Restore("20261111-101010-menu".into())));
-    for bad in [vec!["apply", "relative.json"], vec!["restore", "../x"], vec!["run", "id"], vec!["apply"], vec!["apply", "/a", "/b"], vec![]] {
-        assert!(Action::parse(&bad.iter().map(|s| s.to_string()).collect::<Vec<_>>()).is_err(), "{bad:?}");
+    use std::os::unix::ffi::OsStringExt as _;
+    let args = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
+    assert_eq!(Action::parse(&args(&["apply", "/home/u/r.json"])), Ok((Action::Apply("/home/u/r.json".into()), None)));
+    assert_eq!(Action::parse(&args(&["restore", "latest"])), Ok((Action::Restore("latest".into()), None)));
+    assert_eq!(Action::parse(&args(&["restore", "20261111-101010-menu", "--op", "19a2b3c4-7f"])), Ok((Action::Restore("20261111-101010-menu".into()), Some("19a2b3c4-7f".into()))));
+    // A request file named in another encoding.
+    let odd = OsString::from_vec(b"/home/\xe9l\xe8ve/r.json".to_vec());
+    assert_eq!(Action::parse(&[OsString::from("apply"), odd.clone(), OsString::from("--op"), OsString::from("19a2b3c4-7f")]), Ok((Action::Apply(PathBuf::from(odd)), Some("19a2b3c4-7f".into()))));
+    for bad in [&["apply", "relative.json"][..], &["restore", "../x"], &["run", "id"], &["apply"], &["apply", "/a", "/b"], &[], &["restore", "latest", "--op", "../../x"], &["restore", "latest", "--op"], &["restore", "latest", "--op", "short"], &["--op", "19a2b3c4-7f"]] {
+        assert!(Action::parse(&args(bad)).is_err(), "{bad:?}");
     }
+    assert!(Action::parse(&[OsString::from("restore"), OsString::from_vec(b"\xff".to_vec())]).is_err());
     assert_eq!(stamp(0), "19700101-000000");
     assert_eq!(stamp(1_794_355_200), "20261111-000000");
     assert_eq!(stamp(951_782_400 + 3_661), "20000229-010101");
@@ -378,28 +384,30 @@ fn a_staged_theme_must_belong_to_the_account_that_asked() {
 }
 
 /// The request file is read with its bound whatever it claims, and only
-/// when it is a regular file.
+/// when it is a regular file the account that asked owns. Nothing about
+/// it can make the root side wait.
 #[test]
-fn request_files_are_bounded_and_regular() {
+fn request_files_are_bounded_regular_and_never_wait() {
     let dir = tempfile::tempdir().unwrap();
+    let me = rustix::process::getuid().as_raw();
     let approved = Approved { request: Request::LimineStyle { style: LimineStyle { backdrop: Some("101010".into()), ..Default::default() } }, digest: "ab".repeat(32) };
     let good = dir.path().join("good.json");
     std::fs::write(&good, serde_json::to_vec(&approved).unwrap()).unwrap();
-    assert_eq!(read_request(&good).unwrap(), approved);
+    assert_eq!(read_request(&good, Some(me)).unwrap(), approved);
+    assert!(read_request(&good, Some(me + 1)).unwrap_err().contains("doesn't belong"), "someone else's file");
     let big = dir.path().join("big.json");
     std::fs::write(&big, vec![b' '; REQUEST_MAX as usize + 1]).unwrap();
-    assert!(read_request(&big).unwrap_err().contains("too large"));
-    // A folder, and a FIFO (which would block a plain read forever).
-    assert!(read_request(dir.path()).unwrap_err().contains("regular"));
+    assert!(read_request(&big, Some(me)).is_err());
+    // A folder, and a FIFO nobody writes to (opening it to read would
+    // wait forever): both refused at once.
     let fifo = dir.path().join("fifo");
     rustix::fs::mknodat(rustix::fs::CWD, &fifo, rustix::fs::FileType::Fifo, rustix::fs::Mode::from_raw_mode(0o600), 0).unwrap();
-    let opener = std::thread::spawn({
-        let fifo = fifo.clone();
-        // Opening a FIFO for reading waits for a writer.
-        move || drop(std::fs::OpenOptions::new().write(true).open(fifo))
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (folder, pipe) = (dir.path().to_path_buf(), fifo.clone());
+    std::thread::spawn(move || {
+        let _ = tx.send((read_request(&folder, Some(me)).is_err(), read_request(&pipe, Some(me)).is_err()));
     });
-    assert!(read_request(&fifo).unwrap_err().contains("regular"));
-    opener.join().unwrap();
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("reading the request waited"), (true, true));
 }
 
 /// Only one apply or restore runs at a time: a second is refused while
@@ -412,4 +420,103 @@ fn changes_run_one_at_a_time() {
     assert!(exclusive(&sys).unwrap_err().contains("still running"));
     drop(first);
     assert!(exclusive(&sys).is_ok());
+}
+
+/// The lock is a file only its owner (root, for real) can open: the state
+/// folder everyone may read is never what is locked, an existing lock file
+/// is made private again, and a link in its place is refused.
+#[test]
+fn the_lock_is_private_to_the_root_side() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().unwrap();
+    let sys = Sys::under(root.path());
+    let state = sys.path(STATE_DIR);
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Someone holding the readable state folder holds up nothing.
+    let folder = std::fs::File::open(&state).unwrap();
+    folder.try_lock().unwrap();
+    let lock = exclusive(&sys).unwrap();
+    let meta = std::fs::metadata(state.join(LOCK_NAME)).unwrap();
+    assert!(meta.is_file() && meta.permissions().mode() & 0o777 == 0o600, "{:o}", meta.permissions().mode());
+    drop(lock);
+    std::fs::set_permissions(state.join(LOCK_NAME), std::fs::Permissions::from_mode(0o644)).unwrap();
+    drop(exclusive(&sys).unwrap());
+    assert_eq!(std::fs::metadata(state.join(LOCK_NAME)).unwrap().permissions().mode() & 0o777, 0o600);
+    std::fs::remove_file(state.join(LOCK_NAME)).unwrap();
+    std::os::unix::fs::symlink(root.path().join("elsewhere"), state.join(LOCK_NAME)).unwrap();
+    assert!(exclusive(&sys).is_err(), "a link is never followed");
+    assert!(!root.path().join("elsewhere").exists());
+}
+
+/// Every operation that names an id is noted: running while it holds the
+/// lock, then its outcome, a refusal included; a caller that stopped
+/// waiting reads how it ended.
+#[test]
+fn operations_are_noted_from_start_to_outcome() {
+    let root = tempfile::tempdir().unwrap();
+    arch_grub(root.path(), false);
+    let sys = Sys::under(root.path());
+    let me = rustix::process::getuid().as_raw();
+    let stage = tempfile::tempdir().unwrap();
+    let approved = approve(&sys, plan::Request::MenuTheme { theme: grub_stage(stage.path(), "mandara-image"), gfxmode: None });
+    let file = stage.path().join("request.json");
+    std::fs::write(&file, serde_json::to_vec(&approved).unwrap()).unwrap();
+    let finished = |op: &str| match operation(&sys, op) {
+        OpState::Finished(o) => o,
+        other => panic!("{op}: {other:?}"),
+    };
+    // While it runs (the lock held), the note says so.
+    let peek = Peek { inner: Fake::new(&sys), op: "19a2b3c4-01", seen: RefCell::new(Vec::new()) };
+    let (code, outcome) = run(&sys, Action::Apply(file.clone()), Some("19a2b3c4-01"), me, &peek);
+    assert_eq!(code, EXIT_OK, "{}", outcome.message);
+    let seen = peek.seen.borrow();
+    assert!(!seen.is_empty() && seen.iter().all(|s| *s == "running"), "{seen:?}");
+    let noted = finished("19a2b3c4-01");
+    assert!(noted.ok && noted.backup.is_some() && noted.backup == outcome.backup);
+    // Refused while another change runs: noted, never left "running".
+    let lock = exclusive(&sys).unwrap();
+    let (code, _) = run(&sys, Action::Restore("latest".into()), Some("19a2b3c4-02"), me, &Fake::new(&sys));
+    assert_eq!(code, EXIT_FAILED);
+    assert!(finished("19a2b3c4-02").message.contains("still running"));
+    drop(lock);
+    // A request that can't be read: noted as well.
+    let (code, _) = run(&sys, Action::Apply(stage.path().join("absent.json")), Some("19a2b3c4-03"), me, &Fake::new(&sys));
+    assert_eq!(code, EXIT_USAGE);
+    assert!(!finished("19a2b3c4-03").ok);
+    // The restore runs, and its note says so; no id, no note.
+    let (code, _) = run(&sys, Action::Restore("latest".into()), Some("19a2b3c4-04"), me, &Fake::new(&sys));
+    assert_eq!(code, EXIT_OK);
+    assert!(finished("19a2b3c4-04").ok);
+    assert_eq!(run(&sys, Action::Restore("latest".into()), None, me, &Fake::new(&sys)).0, EXIT_FAILED, "nothing left to restore");
+    assert_eq!(operations(&sys).len(), 4);
+}
+
+/// Runs the tools like [`Fake`] and reads the operation's note at each.
+struct Peek<'a> {
+    inner: Fake<'a>,
+    op: &'static str,
+    seen: RefCell<Vec<&'static str>>,
+}
+
+impl Runner for Peek<'_> {
+    fn run(&self, argv: &[String]) -> Result<String, String> {
+        self.seen.borrow_mut().push(operation(self.inner.sys, self.op).name());
+        self.inner.run(argv)
+    }
+}
+
+/// Only the newest notes are kept.
+#[test]
+fn operation_notes_are_bounded() {
+    let root = tempfile::tempdir().unwrap();
+    let sys = Sys::under(root.path());
+    let outcome = Outcome { ok: true, backup: None, message: String::new(), plan: None };
+    for n in 0..OPERATIONS_KEPT + 3 {
+        note(&sys, &format!("19a2b3c4-{n:03}"), &Note::Finished { outcome: outcome.clone() });
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let kept = operations(&sys);
+    assert_eq!(kept.len(), OPERATIONS_KEPT);
+    assert_eq!(kept[0].0, format!("19a2b3c4-{:03}", OPERATIONS_KEPT + 2), "the newest stays");
 }

@@ -4619,6 +4619,7 @@ dependencies = [
 name = "mandara-version"
 version = "0.4.4"
 dependencies = [
+ "serde",
  "serde_json",
  "sha2",
  "toml 1.2.0+spec-1.1.0",
@@ -4646,6 +4647,7 @@ name = "mandara-wallgen-model"
 version = "0.53.1"
 dependencies = [
  "mandara-i18n",
+ "mandara-version",
  "serde",
  "serde_json",
  "tempfile",

@@ -4,6 +4,7 @@
 " +{count} more" = " +{count} lagi"
 "Below the hardware floor, dimming is software-based" = "Di bawah batas perangkat keras, peredupan berbasis perangkat lunak"
 "Hyprland has no workspace for this place" = "Hyprland tidak memiliki ruang kerja untuk tempat ini"
+"Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed." = "Mandara berhenti menunggu setelah {minutes} menit, sebelum perubahan disetujui, jadi tidak ada yang diubah."
 "Refresh a task's activity without changing its progress" = "Segarkan aktivitas tugas tanpa mengubah progresnya"
 "Software dimming" = "Peredupan perangkat lunak"
 "\"English\" = \"Translation\" pairs, one file per language" = "Pasangan \"English\" = \"Terjemahan\", satu file per bahasa"
@@ -3072,6 +3073,9 @@
 "NetworkManager's OpenVPN plugin isn't installed (networkmanager-openvpn)" = "Plugin OpenVPN NetworkManager belum terpasang (networkmanager-openvpn)"
 "Networking isn't available" = "Jaringan tidak tersedia"
 "Networks shown" = "Jaringan yang ditampilkan"
+"The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then." = "Perubahan masih diselesaikan dengan hak administrator. Hasilnya muncul begitu diketahui; jangan mulai perubahan lain sebelum itu."
+"The change stopped before it finished, so how this machine boots isn't known: look at the Boot tab before trying again." = "Perubahan berhenti sebelum selesai, jadi cara mesin ini melakukan boot tidak diketahui: lihat tab Boot sebelum mencoba lagi."
+"This request is too large for {binary}" = "Permintaan ini terlalu besar untuk {binary}"
 "VPNs shown" = "VPN yang ditampilkan"
 
 # ── Bar chips (live bar items) ──

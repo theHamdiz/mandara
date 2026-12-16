@@ -30,7 +30,9 @@ pub const GRUB_NEW_SUFFIX: &str = "mandara-new";
 pub struct Staged {
     /// The folder name it installs as.
     pub name: String,
-    /// Where it was prepared (absolute).
+    /// Where it was prepared (absolute; any bytes, see
+    /// [`mandara_version::wire_path`]).
+    #[serde(with = "mandara_version::wire_path")]
     pub dir: PathBuf,
     /// rEFInd: the theme file `refind.conf` includes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,7 +51,7 @@ pub enum SplashChoice {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LimineStyle {
     /// A prepared PNG copied next to the config.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "mandara_version::wire_path::option")]
     pub wallpaper: Option<PathBuf>,
     /// `stretched`, `centered` or `tiled`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,7 +255,12 @@ pub enum Step {
     /// Copy the file into this apply's backup folder (or note it didn't exist).
     Backup { path: PathBuf },
     /// Install a staged theme folder (replacing only Mandara's own).
-    InstallTheme { from: PathBuf, to: PathBuf, kind: Kind },
+    InstallTheme {
+        #[serde(with = "mandara_version::wire_path")]
+        from: PathBuf,
+        to: PathBuf,
+        kind: Kind,
+    },
     /// `grub-mkfont -s <size> -o <out> <font>` for a theme that ships only
     /// a TrueType / OpenType font.
     MakeFont { tool: PathBuf, size: u32, font: PathBuf, out: PathBuf },
@@ -265,7 +272,11 @@ pub enum Step {
     /// move it over `cfg`.
     GrubConfig { mkconfig: PathBuf, check: Option<PathBuf>, cfg: PathBuf },
     LimineOptions { file: PathBuf, options: Vec<(String, String)> },
-    CopyFile { from: PathBuf, to: PathBuf },
+    CopyFile {
+        #[serde(with = "mandara_version::wire_path")]
+        from: PathBuf,
+        to: PathBuf,
+    },
     /// `limine-enroll-config`: enrol the changed config's hash.
     LimineEnroll { tool: PathBuf },
     RefindInclude { file: PathBuf, include: String },

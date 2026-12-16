@@ -29,6 +29,12 @@ const RENDER_AHEAD: usize = 2;
 /// with a recipe sidecar). `progress` gets 0–1 as frames are encoded;
 /// setting `cancel` stops early and removes the partial file.
 pub fn render_video(recipe: &Recipe, opts: &VideoOptions, dir: &Path, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<Generated, String> {
+    render_video_announced(recipe, opts, dir, progress, cancel, &|_, _| Ok(()))
+}
+
+/// [`render_video`], calling `announce` with the loop's and its sidecar's
+/// paths just before either is put in place (an error stops it there).
+pub fn render_video_announced(recipe: &Recipe, opts: &VideoOptions, dir: &Path, progress: &dyn Fn(f32), cancel: &AtomicBool, announce: &dyn Fn(&Path, &Path) -> Result<(), String>) -> Result<Generated, String> {
     let (w, h) = opts.resolution.size();
     let (w, h) = ((w & !1).max(2), (h & !1).max(2));
     let fps = opts.fps.clamp(MIN_FPS, MAX_FPS);
@@ -89,6 +95,10 @@ pub fn render_video(recipe: &Recipe, opts: &VideoOptions, dir: &Path, progress: 
     if cancel.load(Ordering::Relaxed) {
         let _ = std::fs::remove_file(&tmp);
         return Err(t("Cancelled").into());
+    }
+    if let Err(e) = announce(&path, &output::sidecar_path(&path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     std::fs::rename(&tmp, &path).map_err(|e| output::io_error(&path, &e))?;
     let recipe_path = output::write_sidecar(&path, recipe, w, h, "video", crate::ENGINE)?;

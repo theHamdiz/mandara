@@ -37,7 +37,7 @@ use mandara_wallgen_model::{params, recipe, style};
 
 pub use mandara_wallgen_model::{COMMON_PARAMS, DEFAULT_JPEG_QUALITY, DEFAULT_PALETTE, Format, Generated, MAX_PIXELS, MAX_STOPS, MIN_STOPS, NamedPalette, OutputOptions, PALETTES, PaletteSpec, ParamSpec, RECIPE_VERSION, Recipe, Resolution, Style, VideoOptions, is_due, is_generated, named_palette, next_due, palettes, parse_hex, protocol, prune, recipe_for, sidecar_path};
 pub use output::{encode, encode_resolved};
-pub use video::render_video;
+pub use video::{render_video, render_video_announced};
 
 /// Identifies this engine in recipe sidecars.
 pub const ENGINE: &str = concat!("mandara-wallgen ", env!("CARGO_PKG_VERSION"));
@@ -63,6 +63,12 @@ pub fn render_frame(recipe: &Recipe, width: u32, height: u32, t: f32) -> RgbImag
 /// Renders `recipe` at `options.resolution` and writes it to
 /// `options.dir` (atomically), with its recipe sidecar.
 pub fn save(recipe: &Recipe, options: &OutputOptions) -> Result<Generated, String> {
+    save_announced(recipe, options, &|_, _| Ok(()))
+}
+
+/// [`save`], calling `announce` with the file's and its sidecar's paths
+/// just before either is put in place (an error stops it there).
+pub fn save_announced(recipe: &Recipe, options: &OutputOptions, announce: &dyn Fn(&std::path::Path, &std::path::Path) -> Result<(), String>) -> Result<Generated, String> {
     let (width, height) = options.resolution.size();
     let img = render(recipe, width, height);
     // `Lossless` resolves to WebP or PNG here, and names the file by it.
@@ -70,6 +76,7 @@ pub fn save(recipe: &Recipe, options: &OutputOptions) -> Result<Generated, Strin
     drop(img);
     let stem = options.name.clone().unwrap_or_else(|| files::default_stem(recipe, width, height));
     let path = files::unique_path(&options.dir, &stem, format.extension());
+    announce(&path, &files::sidecar_path(&path))?;
     files::write_atomic(&path, &bytes).map_err(|e| files::io_error(&path, &e))?;
     let recipe_path = files::write_sidecar(&path, recipe, width, height, "image", ENGINE)?;
     Ok(Generated { path, recipe_path, width, height, bytes: bytes.len() as u64 })

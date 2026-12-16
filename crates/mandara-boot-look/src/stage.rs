@@ -69,48 +69,134 @@ pub fn check(kind: Kind, dir: &Path, name: &str, include: Option<&str>) -> Resul
     }
 }
 
-/// Moves finished folders (and files) into the stage together, each
-/// replacing an older staging at its `dest`. Older versions are parked in
-/// `aside` first and put back if anything fails, so the stage never holds
-/// a mix of new and old, or loses what was staged before.
-fn replace_all(items: &[(&Path, &Path)], aside: &Path) -> Result<(), String> {
-    let mut parked: Vec<(&Path, PathBuf)> = Vec::new();
-    let mut placed: Vec<&Path> = Vec::new();
-    let result = place_all(items, aside, &mut parked, &mut placed);
-    if result.is_err() {
-        for dest in placed.iter().rev() {
-            let _ = if dest.is_dir() { std::fs::remove_dir_all(dest) } else { std::fs::remove_file(dest) };
-        }
-        let mut restore_err: Option<String> = None;
-        for (dest, old) in parked.iter().rev() {
-            if let Err(e) = std::fs::rename(old, dest) {
-                // Keep the parked theme outside `aside` (often under Scratch)
-                // so Drop cannot delete the only remaining previous stage.
-                let keep = aside.with_extension(format!("recover-{}", old.file_name().and_then(|n| n.to_str()).unwrap_or("stage")));
-                let kept = std::fs::rename(old, &keep).is_ok();
-                restore_err = Some(if kept {
-                    format!("{}: could not restore previous stage ({e}); kept at {}", dest.display(), keep.display())
-                } else {
-                    format!("{}: could not restore previous stage from {}: {e}", dest.display(), old.display())
-                });
-                break;
-            }
-        }
-        if let Some(e) = restore_err {
-            return Err(e);
-        }
-    }
-    result
+/// The stage's lock file, inside [`Env::root`]: one replacement at a time,
+/// and recovery only while no one is replacing.
+const STAGE_LOCK: &str = "stage.lock";
+/// The journal of the replacement in progress, inside [`Env::root`]. Its
+/// name never matches the scratch folders swept after a stopped companion
+/// (`unpack-<pid>-…`), so what it holds survives the stop.
+const TRANSACTION: &str = "transaction";
+/// The journal's list of what it replaces.
+const MANIFEST: &str = "manifest.json";
+/// Written once everything is in place: the older versions can go.
+const COMMITTED: &str = "committed";
+
+/// One place a replacement puts something.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Entry {
+    #[serde(with = "mandara_version::wire_path")]
+    dest: PathBuf,
+    /// Something was there before: it is parked in the journal as `<n>`
+    /// until the replacement is committed.
+    existed: bool,
 }
 
-fn place_all<'a>(items: &[(&'a Path, &Path)], aside: &Path, parked: &mut Vec<(&'a Path, PathBuf)>, placed: &mut Vec<&'a Path>) -> Result<(), String> {
+/// Holds the stage's lock: other companions (another download, an import,
+/// "Use my image") wait for it. Released when dropped or when this process
+/// is stopped.
+fn lock_stage(env: &Env) -> Result<std::fs::File, String> {
+    std::fs::create_dir_all(&env.root).map_err(|e| format!("{}: {e}", env.root.display()))?;
+    let path = env.root.join(STAGE_LOCK);
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    lock.lock().map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(lock)
+}
+
+/// Finishes a replacement a stopped companion left half done, with the
+/// stage's lock held: one that was committed keeps what it placed, any
+/// other is rolled back, so the stage again holds exactly what it held
+/// before. When putting something back fails, every problem is reported
+/// and the journal (with the older versions in it) is kept and named.
+fn recover(env: &Env) -> Result<(), String> {
+    let txn = env.root.join(TRANSACTION);
+    if std::fs::symlink_metadata(&txn).is_err() {
+        return Ok(());
+    }
+    let entries: Option<Vec<Entry>> = std::fs::read(txn.join(MANIFEST)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    match entries {
+        // Committed, or stopped before anything was parked.
+        _ if txn.join(COMMITTED).exists() => remove_journal(&txn),
+        None => remove_journal(&txn),
+        Some(entries) => roll_back(&txn, &entries),
+    }
+}
+
+fn remove_journal(txn: &Path) -> Result<(), String> {
+    std::fs::remove_dir_all(txn).map_err(|e| format!("{}: {e}", txn.display()))
+}
+
+/// Takes out what a replacement placed and puts back what it parked.
+fn roll_back(txn: &Path, entries: &[Entry]) -> Result<(), String> {
+    let mut problems = Vec::new();
+    let remove = |dest: &Path| match std::fs::symlink_metadata(dest) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(dest),
+        Ok(_) => std::fs::remove_file(dest),
+        Err(_) => Ok(()),
+    };
+    for (n, e) in entries.iter().enumerate().rev() {
+        let parked = txn.join(n.to_string());
+        let is_parked = std::fs::symlink_metadata(&parked).is_ok();
+        // Not parked yet: what is there is still the older version.
+        if e.existed && !is_parked {
+            continue;
+        }
+        // Whatever is at `dest` now is what this replacement placed.
+        if let Err(err) = remove(&e.dest) {
+            problems.push(format!("{}: {err}", e.dest.display()));
+            continue;
+        }
+        if is_parked && let Err(err) = std::fs::rename(&parked, &e.dest) {
+            problems.push(format!("{}: could not put the previous stage back from {} ({err})", e.dest.display(), parked.display()));
+        }
+    }
+    if problems.is_empty() {
+        return remove_journal(txn);
+    }
+    problems.push(format!("the previous stage is kept in {}", txn.display()));
+    Err(problems.join("\n"))
+}
+
+/// Moves finished folders (and files) into the stage together, each
+/// replacing an older staging at its `dest`. Older versions are parked in
+/// a journal first ([`TRANSACTION`]) and put back if anything fails, so
+/// the stage never holds a mix of new and old, or loses what was staged
+/// before: not even when this companion is stopped half way, because the
+/// journal is outside every folder the caller sweeps then, and the next
+/// replacement (or request) finishes it first ([`recover`]).
+fn replace_all(env: &Env, items: &[(&Path, &Path)]) -> Result<(), String> {
+    let _lock = lock_stage(env)?;
+    recover(env)?;
+    let txn = env.root.join(TRANSACTION);
+    std::fs::create_dir_all(&txn).map_err(|e| format!("{}: {e}", txn.display()))?;
+    let entries: Vec<Entry> = items.iter().map(|(dest, _)| Entry { dest: dest.to_path_buf(), existed: std::fs::symlink_metadata(dest).is_ok() }).collect();
+    let manifest = serde_json::to_vec(&entries).map_err(|e| e.to_string())?;
+    // Complete or absent: written aside, then renamed into place.
+    let partial = txn.join(format!("{MANIFEST}.partial"));
+    std::fs::write(&partial, manifest).and_then(|()| std::fs::rename(&partial, txn.join(MANIFEST))).map_err(|e| format!("{}: {e}", txn.display()))?;
+    if let Err(e) = park_and_place(&txn, &entries, items) {
+        return match roll_back(&txn, &entries) {
+            Ok(()) => Err(e),
+            Err(problems) => Err(format!("{e}\n{problems}")),
+        };
+    }
+    // Not committed: everything goes back, as for a failure while placing.
+    if let Err(e) = std::fs::write(txn.join(COMMITTED), b"") {
+        let e = format!("{}: {e}", txn.display());
+        return match roll_back(&txn, &entries) {
+            Ok(()) => Err(e),
+            Err(problems) => Err(format!("{e}\n{problems}")),
+        };
+    }
+    // Committed: a journal left behind is cleared by the next one.
+    let _ = remove_journal(&txn);
+    Ok(())
+}
+
+fn park_and_place(txn: &Path, entries: &[Entry], items: &[(&Path, &Path)]) -> Result<(), String> {
     let io = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
-    std::fs::create_dir_all(aside).map_err(|e| io(aside, e))?;
-    for (n, (dest, _)) in items.iter().enumerate() {
-        if std::fs::symlink_metadata(dest).is_ok() {
-            let old = aside.join(n.to_string());
-            std::fs::rename(dest, &old).map_err(|e| io(dest, e))?;
-            parked.push((dest, old));
+    for (n, e) in entries.iter().enumerate() {
+        if e.existed {
+            std::fs::rename(&e.dest, txn.join(n.to_string())).map_err(|err| io(&e.dest, err))?;
         }
     }
     for (dest, built) in items {
@@ -118,15 +204,25 @@ fn place_all<'a>(items: &[(&'a Path, &Path)], aside: &Path, parked: &mut Vec<(&'
             std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
         }
         std::fs::rename(built, dest).map_err(|e| io(dest, e))?;
-        placed.push(dest);
     }
     Ok(())
+}
+
+/// Finishes what a stopped companion left half replaced, if anything (a
+/// look before reading the stage; [`replace_all`] does it under the lock
+/// anyway).
+pub fn recover_interrupted(env: &Env) -> Result<(), String> {
+    if std::fs::symlink_metadata(env.root.join(TRANSACTION)).is_err() {
+        return Ok(());
+    }
+    let _lock = lock_stage(env)?;
+    recover(env)
 }
 
 /// Moves a finished folder into the stage, replacing an older staging.
 fn commit(env: &Env, kind: Kind, name: &str, built: &Path) -> Result<PathBuf, String> {
     let dest = env.stage(kind).join(name);
-    replace_all(&[(&dest, built)], &built.with_extension("previous"))?;
+    replace_all(env, &[(&dest, built)])?;
     Ok(dest)
 }
 
@@ -305,7 +401,7 @@ pub fn from_image(path: &Path, opts: &Options, screen: (u32, u32), menu: (u32, u
     let splash = env.stage(Kind::Plymouth).join(super::SPLASH_NAME);
     let grub = env.stage(Kind::Grub).join(super::GRUB_IMAGE_NAME);
     let wallpaper = env.wallpaper();
-    replace_all(&[(&splash, &splash_dir), (&grub, &grub_dir), (&wallpaper, &wall)], &scratch.0.join("previous"))?;
+    replace_all(env, &[(&splash, &splash_dir), (&grub, &grub_dir), (&wallpaper, &wall)])?;
     Ok(FromImage { splash: Staged { name: super::SPLASH_NAME.into(), dir: splash, include: None }, grub: Staged { name: super::GRUB_IMAGE_NAME.into(), dir: grub, include: None }, wallpaper })
 }
 
@@ -335,7 +431,7 @@ pub fn write_request(env: &Env, approved: &Approved) -> Result<PathBuf, String> 
 /// from the root-owned copy when it is this very build (or a package's
 /// root-owned companion), else one approval installs the running
 /// companion's own inode as that copy and runs it. Blocking.
-pub fn run_admin(args: &[&str]) -> Result<helper::Outcome, String> {
+pub fn run_admin(args: &[&std::ffi::OsStr]) -> Result<helper::Outcome, String> {
     use mandara_config::admin::{self, RootCopy};
     let args: Vec<OsString> = std::iter::once(OsString::from(mandara_services::boot::protocol::ADMIN)).chain(args.iter().map(OsString::from)).collect();
     let (prog, argv) = match admin::current_copy_exe(RootCopy::BootLook) {
@@ -422,6 +518,98 @@ mod tests {
         assert_eq!(archive::files(&out), ["background.jpg", "icons/arch.png", "info.png", "select_c.png", "terminus-16.pf2", "theme.txt"].map(PathBuf::from));
         theme::check_grub(&out).unwrap();
         assert!(copy_part(&src, &Copy { from: "r/missing.txt", to: "x" }, &out).is_err());
+    }
+
+    fn theme(dir: &Path, body: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("theme.txt"), body).unwrap();
+        dir.to_path_buf()
+    }
+
+    fn body(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join("theme.txt")).unwrap()
+    }
+
+    /// A replacement stopped half way (the companion killed after it parked
+    /// the older stage, before or after placing some of the new one) is
+    /// rolled back by the next stage operation: the older stage is whole
+    /// again, and nothing the caller sweeps after a stop held it.
+    #[test]
+    fn a_stopped_replacement_is_rolled_back_by_the_next_one() {
+        for placed in [0, 1, 2, 3] {
+            let dir = tempfile::tempdir().unwrap();
+            let env = Env::under(dir.path());
+            let (a, b, c) = (env.stage(Kind::Plymouth).join("one"), env.stage(Kind::Grub).join("two"), env.stage(Kind::Grub).join("new"));
+            theme(&a, "old one");
+            theme(&b, "old two");
+            // What a stopped companion leaves: the journal, the older
+            // versions parked in it, `placed` of the new ones in place.
+            let scratch = env.scratch();
+            let built = [theme(&scratch.join("one"), "new one"), theme(&scratch.join("two"), "new two"), theme(&scratch.join("new"), "brand new")];
+            let items = [(a.as_path(), built[0].as_path()), (b.as_path(), built[1].as_path()), (c.as_path(), built[2].as_path())];
+            let txn = env.root.join(TRANSACTION);
+            std::fs::create_dir_all(&txn).unwrap();
+            let entries: Vec<Entry> = items.iter().map(|(d, _)| Entry { dest: d.to_path_buf(), existed: d.exists() }).collect();
+            std::fs::write(txn.join(MANIFEST), serde_json::to_vec(&entries).unwrap()).unwrap();
+            for (n, e) in entries.iter().enumerate().filter(|(_, e)| e.existed) {
+                std::fs::rename(&e.dest, txn.join(n.to_string())).unwrap();
+            }
+            for (dest, from) in &items[..placed] {
+                std::fs::rename(from, dest).unwrap();
+            }
+            // The caller sweeps the stopped companion's scratch folder.
+            std::fs::remove_dir_all(&scratch).unwrap();
+            // The next operation finishes the old one first.
+            let next = theme(&dir.path().join("built-other"), "other");
+            commit(&env, Kind::Grub, "other", &next).unwrap();
+            assert_eq!((body(&a), body(&b)), ("old one".into(), "old two".into()), "placed {placed}");
+            assert!(!c.exists(), "what the stopped one placed is gone (placed {placed})");
+            assert_eq!(body(&env.stage(Kind::Grub).join("other")), "other");
+            assert!(!txn.exists(), "the journal is cleared");
+        }
+    }
+
+    /// A replacement stopped after it committed keeps the new stage; one
+    /// stopped before parking anything leaves the old stage as it was.
+    #[test]
+    fn a_committed_or_unstarted_replacement_keeps_what_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::under(dir.path());
+        let a = env.stage(Kind::Grub).join("one");
+        theme(&a, "new one");
+        let txn = env.root.join(TRANSACTION);
+        std::fs::create_dir_all(txn.join("0")).unwrap();
+        std::fs::write(txn.join(MANIFEST), serde_json::to_vec(&[Entry { dest: a.clone(), existed: true }]).unwrap()).unwrap();
+        std::fs::write(txn.join(COMMITTED), b"").unwrap();
+        recover_interrupted(&env).unwrap();
+        assert_eq!(body(&a), "new one");
+        assert!(!txn.exists());
+        // No manifest yet: nothing was parked.
+        std::fs::create_dir_all(&txn).unwrap();
+        recover_interrupted(&env).unwrap();
+        assert_eq!(body(&a), "new one");
+        assert!(!txn.exists());
+    }
+
+    /// A failure while placing puts every older version back at once, and
+    /// a replacement that worked leaves no journal.
+    #[test]
+    fn a_failed_replacement_puts_the_older_stage_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::under(dir.path());
+        let a = env.stage(Kind::Plymouth).join("one");
+        theme(&a, "old one");
+        let built = theme(&dir.path().join("built"), "new one");
+        // The second item's source doesn't exist: placing it fails.
+        let missing = dir.path().join("missing");
+        let b = env.stage(Kind::Grub).join("two");
+        assert!(replace_all(&env, &[(&a, &built), (&b, &missing)]).is_err());
+        assert_eq!(body(&a), "old one");
+        assert!(!b.exists() && !env.root.join(TRANSACTION).exists());
+        let built = theme(&dir.path().join("built"), "new one");
+        replace_all(&env, &[(&a, &built)]).unwrap();
+        assert_eq!(body(&a), "new one");
+        assert!(!env.root.join(TRANSACTION).exists());
     }
 
     /// Downloads every catalog entry from its pinned URL, checks the

@@ -36,11 +36,21 @@ fn tune_allocator() {
     }
 }
 
-const USAGE: &str = "mandara-boot-look: Mandara's Boot look engine, started by the shell.\n\nUsage:\n  mandara-boot-look --companion-info                     print {\"id\",\"version\",\"protocol\"}\n  mandara-boot-look --version                            print the version\n  mandara-boot-look serve                                serve one request on stdin\n  mandara-boot-look admin apply <request.json>           the root side (through pkexec)\n  mandara-boot-look admin restore <latest|ID>            the root side (through pkexec)\n\nInstall or update it in Mandara Studio → Themes → Boot, or with `mandara companion install boot-look`.";
+const USAGE: &str = "mandara-boot-look: Mandara's Boot look engine, started by the shell.\n\nUsage:\n  mandara-boot-look --companion-info                     print {\"id\",\"version\",\"protocol\"}\n  mandara-boot-look --version                            print the version\n  mandara-boot-look serve                                serve one request on stdin\n  mandara-boot-look admin apply <request.json> [--op ID] the root side (through pkexec)\n  mandara-boot-look admin restore <latest|ID> [--op ID]  the root side (through pkexec)\n\nInstall or update it in Mandara Studio → Themes → Boot, or with `mandara companion install boot-look`.";
 
 fn main() -> std::process::ExitCode {
     tune_allocator();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    // The root side's arguments name a file, in whatever encoding its
+    // folder has.
+    if args.first().is_some_and(|a| a == ADMIN) {
+        let code = mandara_boot_look::helper::main(&args[1..]);
+        return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
+    let Ok(args) = args.into_iter().map(std::ffi::OsString::into_string).collect::<Result<Vec<String>, _>>() else {
+        eprintln!("{USAGE}");
+        return std::process::ExitCode::from(2);
+    };
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [flag] if flag == INFO_FLAG => {
             println!("{}", BOOT_LOOK.info_json(mandara_version::version()));
@@ -59,10 +69,6 @@ fn main() -> std::process::ExitCode {
                     std::process::ExitCode::FAILURE
                 }
             }
-        }
-        [command, ..] if command == ADMIN => {
-            let code = mandara_boot_look::helper::main(&args[1..]);
-            std::process::ExitCode::from(u8::try_from(code).unwrap_or(1))
         }
         ["--help" | "-h"] => {
             println!("{USAGE}");

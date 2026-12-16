@@ -4,6 +4,7 @@
 " +{count} more" = " +{count} مورد دیگر"
 "Below the hardware floor, dimming is software-based" = "پایین‌تر از حد سخت‌افزاری، کاهش نور نرم‌افزاری است"
 "Hyprland has no workspace for this place" = "Hyprland برای این مکان فضای کاری ندارد"
+"Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed." = "Mandara پس از {minutes} دقیقه، پیش از تأیید تغییر، دیگر منتظر نماند، پس چیزی تغییر نکرد."
 "Refresh a task's activity without changing its progress" = "تازه کردن فعالیت یک وظیفه بدون تغییر پیشرفت آن"
 "Software dimming" = "کاهش نور نرم‌افزاری"
 "\"English\" = \"Translation\" pairs, one file per language" = "جفت‌های \"English\" = \"Translation\"، یک فایل برای هر زبان"
@@ -3073,6 +3074,9 @@
 "NetworkManager's OpenVPN plugin isn't installed (networkmanager-openvpn)" = "افزونهٔ OpenVPN برای NetworkManager نصب نیست (networkmanager-openvpn)"
 "Networking isn't available" = "شبکه در دسترس نیست"
 "Networks shown" = "تعداد شبکه‌های نمایش‌داده‌شده"
+"The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then." = "تغییر هنوز با دسترسی مدیر در حال پایان است. نتیجه‌اش به محض مشخص شدن نمایش داده می‌شود؛ تا آن زمان تغییر دیگری را شروع نکنید."
+"The change stopped before it finished, so how this machine boots isn't known: look at the Boot tab before trying again." = "تغییر پیش از پایان متوقف شد، پس مشخص نیست این دستگاه چگونه راه‌اندازی می‌شود: پیش از تلاش دوباره، زبانهٔ راه‌اندازی را ببینید."
+"This request is too large for {binary}" = "این درخواست برای {binary} بیش از حد بزرگ است"
 "VPNs shown" = "VPNهای نمایش‌داده‌شده"
 
 # ── Bar chips (live bar items) ──

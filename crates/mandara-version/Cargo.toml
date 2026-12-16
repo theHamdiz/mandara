@@ -12,6 +12,8 @@ sha2.workspace = true
 toml.workspace = true
 # Companion handshakes (`--companion-info`), read alike by the shell and the installer.
 serde_json.workspace = true
+# Paths in companion requests, byte for byte (`wire_path`).
+serde.workspace = true
 
 [build-dependencies]
 sha2.workspace = true

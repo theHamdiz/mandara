@@ -124,6 +124,14 @@ impl Recipe {
         }
     }
 
+    /// This recipe with only the parameters its style has: what the
+    /// renderer reads. Keys from a newer version stay in the stored recipe
+    /// and in saved sidecars; previews and estimates don't need them.
+    pub fn for_rendering(&self) -> Recipe {
+        let style = self.style;
+        Recipe { params: self.params.iter().filter(|(k, _)| style.spec(k).is_some()).map(|(k, v)| (k.clone(), *v)).collect(), palette: self.palette.clone(), ..*self }
+    }
+
     pub fn to_toml(&self) -> String {
         toml::to_string_pretty(self).unwrap_or_default()
     }
@@ -219,6 +227,22 @@ mod tests {
         // Hex seeds with a prefix parse too.
         assert_eq!(Recipe::from_toml("style = \"mesh\"\nseed = \"0x1f\"").unwrap().seed, 31);
         assert!(Recipe::from_toml("style = \"nope\"\nseed = 1").is_err());
+    }
+
+    /// What the renderer reads is kept whole; keys a newer version stored
+    /// are left out (the stored recipe itself keeps them).
+    #[test]
+    fn rendering_reads_only_the_styles_parameters() {
+        let mut r = Recipe::random(Some(Style::Mesh), 9);
+        let known = r.clone();
+        r.params.insert("from-a-newer-version".into(), 0.5);
+        r.params.insert(COMMON_PARAMS[0].key.into(), 0.25);
+        let rendered = r.for_rendering();
+        assert!(!rendered.params.contains_key("from-a-newer-version"));
+        assert_eq!(rendered.params.get(COMMON_PARAMS[0].key), Some(&0.25));
+        assert_eq!((rendered.style, rendered.seed, rendered.light, &rendered.palette), (r.style, r.seed, r.light, &r.palette));
+        assert_eq!(known.for_rendering().params, known.params.iter().filter(|(k, _)| known.style.spec(k).is_some()).map(|(k, v)| (k.clone(), *v)).collect());
+        assert!(r.params.contains_key("from-a-newer-version"), "the stored recipe keeps it");
     }
 
     #[test]

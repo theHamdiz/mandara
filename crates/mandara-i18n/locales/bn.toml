@@ -4,6 +4,7 @@
 " +{count} more" = " আরও +{count}টি"
 "Below the hardware floor, dimming is software-based" = "হার্ডওয়্যারের নিচে, ডিমিং সফটওয়্যার-ভিত্তিক"
 "Hyprland has no workspace for this place" = "এই জায়গার জন্য Hyprland-এ কোনো কর্মক্ষেত্র নেই"
+"Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed." = "Mandara {minutes} মিনিট পরে, পরিবর্তনটি অনুমোদিত হওয়ার আগেই, অপেক্ষা থামিয়েছে, তাই কিছুই বদলায়নি।"
 "Refresh a task's activity without changing its progress" = "অগ্রগতি না বদলে কাজের কার্যকলাপ রিফ্রেশ করুন"
 "Software dimming" = "সফটওয়্যার ডিমিং"
 "\"English\" = \"Translation\" pairs, one file per language" = "\"English\" = \"অনুবাদ\" জোড়া, প্রতিটি ভাষার জন্য একটি ফাইল"
@@ -3073,6 +3074,9 @@
 "NetworkManager's OpenVPN plugin isn't installed (networkmanager-openvpn)" = "NetworkManager-এর OpenVPN প্লাগইন ইনস্টল করা নেই (networkmanager-openvpn)"
 "Networking isn't available" = "নেটওয়ার্কিং উপলভ্য নয়"
 "Networks shown" = "দেখানো নেটওয়ার্ক"
+"The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then." = "পরিবর্তনটি এখনও অ্যাডমিনিস্ট্রেটর অধিকারে শেষ হচ্ছে। ফলাফল জানা গেলেই দেখা যাবে; তার আগে অন্য কোনো পরিবর্তন শুরু করবেন না।"
+"The change stopped before it finished, so how this machine boots isn't known: look at the Boot tab before trying again." = "পরিবর্তনটি শেষ হওয়ার আগেই থেমে গেছে, তাই এই যন্ত্রটি কীভাবে বুট হয় তা জানা নেই: আবার চেষ্টা করার আগে বুট ট্যাবটি দেখুন।"
+"This request is too large for {binary}" = "{binary}-এর জন্য এই অনুরোধটি খুব বড়"
 "VPNs shown" = "দেখানো VPN"
 
 # ── Bar chips (live bar items) ──

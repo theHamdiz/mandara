@@ -95,6 +95,7 @@ impl Format {
 pub struct OutputOptions {
     pub resolution: Resolution,
     pub format: Format,
+    #[serde(with = "mandara_version::wire_path")]
     pub dir: PathBuf,
     /// File stem; default `<style>-<short seed>-<W>x<H>`. A clash gets
     /// `-2`, `-3`, … appended.
@@ -104,8 +105,10 @@ pub struct OutputOptions {
 /// A written wallpaper (image or video).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Generated {
+    #[serde(with = "mandara_version::wire_path")]
     pub path: PathBuf,
     /// The recipe sidecar.
+    #[serde(with = "mandara_version::wire_path")]
     pub recipe_path: PathBuf,
     pub width: u32,
     pub height: u32,

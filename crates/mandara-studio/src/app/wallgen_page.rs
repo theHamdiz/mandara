@@ -48,7 +48,7 @@ use mandara_wallgen_model::{PaletteSpec, ParamSpec, Recipe, Style};
 use super::companion_card::CompanionCard;
 use super::compositor_page::{button, chip};
 use super::themes_page::section_head;
-use super::wallgen_logic::{self as logic, Next, PreviewQueue};
+use super::wallgen_logic::{self as logic, Failures, Next, PreviewQueue, Work};
 use super::{StudioView, form, grid};
 use crate::text_field::TextField;
 use crate::tokens::*;
@@ -149,9 +149,11 @@ struct Gen {
     /// changes (installed, updated).
     companion: Option<Entity<CompanionCard>>,
     companion_watch: Option<gpui::Subscription>,
-    /// Why the last render failed (the companion is missing, …): rendering
-    /// waits until the companion changes.
-    failed: Option<String>,
+    /// Renders that failed: each waits for Try again ([`Failures`]).
+    failures: Failures,
+    /// Why the companion can't run (missing, …), once its card checked:
+    /// nothing is rendered until it can.
+    unusable: Option<String>,
 }
 impl gpui::Global for Gen {}
 
@@ -350,9 +352,21 @@ impl StudioView {
         let schedule = self.wallgen_schedule(&s, p, cx);
         // The companion's card leads while it needs attention (missing,
         // outdated, a render failed), and closes the page once settled.
-        let failed = st(cx).failed.clone();
+        let g = st(cx);
+        let failed = g.unusable.clone().or_else(|| g.failures.message().map(String::from));
+        // A render that failed while the companion can run is asked again
+        // only from here.
+        let retry = (g.unusable.is_none() && failed.is_some()).then(|| {
+            pill("wallgen-retry", "refresh", t("Try again"), false, p).on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                let g = st(cx);
+                g.failures.retry();
+                g.queue = PreviewQueue::default();
+                view.wallgen_pump(cx);
+                cx.notify();
+            }))
+        });
         let lead = failed.is_some() || !companion.read(cx).settled();
-        let card = div().row().flex_col().gap(px(SPACE_8_PX)).child(companion).children(failed.map(|e| div().px(px(SPACE_4_PX)).text_size(px(TEXT_12_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(e))));
+        let card = div().row().flex_col().gap(px(SPACE_8_PX)).child(companion).children(failed.map(|e| div().px(px(SPACE_4_PX)).text_size(px(TEXT_12_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(e)))).children(retry.map(|r| div().row().child(r)));
         let (first, last) = if lead { (Some(card), None) } else { (None, Some(card)) };
         div().row().flex_col().gap(px(SPACE_26_PX)).children(first).child(hero).child(styles).child(palette).child(params).child(recent).child(schedule).children(last).into_any_element()
     }
@@ -364,11 +378,19 @@ impl StudioView {
             return card;
         }
         let card = cx.new(|cx| CompanionCard::new(&mandara_services::self_update::companions::WALLGEN, t("Pictures and video loops are made by mandara-wallgen, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.").into(), cx));
-        let watch = cx.observe(&card, |_, _, cx| {
+        let watch = cx.observe(&card, |_, card, cx| {
+            // Only a finished check or change counts (not its progress).
+            let Some(availability) = card.read(cx).availability() else { return };
             let g = st(cx);
-            if g.failed.take().is_some() {
-                // Render the main preview again on the next frame.
-                g.queue = PreviewQueue::default();
+            match availability {
+                Err(why) => g.unusable = Some(why),
+                Ok(()) => {
+                    if g.unusable.take().is_some() || g.failures.message().is_some() {
+                        // Installed or updated: everything is tried again.
+                        g.failures.retry();
+                        g.queue = PreviewQueue::default();
+                    }
+                }
             }
             cx.notify();
         });
@@ -464,10 +486,13 @@ impl StudioView {
         if self.section != crate::registry::Section::Wallpaper || !self.query.is_empty() || !super::wallpaper_page::generator_visible(cx) { return; }
         let now = Instant::now();
         let g = st(cx);
-        if g.busy || g.failed.is_some() {
+        if g.busy || g.unusable.is_some() {
             return;
         }
         match g.queue.poll(now) {
+            // Failed before: shown as failed until Try again, while the
+            // smaller jobs below go on.
+            Next::Render(key) if g.failures.blocks(Work::Main, key) => g.queue.done(key, now),
             Next::Render(key) => {
                 let Some((_, recipe)) = g.wanted.clone().filter(|(k, _)| *k == key) else { return;
                 };
@@ -482,8 +507,9 @@ impl StudioView {
                         Ok(rgb) => {
                             g.main = Some((key, to_image(&rgb)));
                             g.sampled = Some((key, shown));
+                            g.failures.succeeded(Work::Main);
                         }
-                        Err(e) => g.failed = Some(e),
+                        Err(e) => g.failures.fail(Work::Main, key, e),
                     }
                     g.queue.done(key, Instant::now());
                     view.wallgen_pump(cx);
@@ -512,7 +538,7 @@ impl StudioView {
         if let Some((key, recipe)) = g.sampled.clone().filter(|(k, _)| Some(*k) == g.queue.shown() && !g.queue.stale()) {
             // Lossless is estimated from the WebP and PNG samples, not encoded.
             let missing: Vec<WallgenFormat> = WallgenFormat::ALL.into_iter().filter(|f| *f != WallgenFormat::Lossless && !g.samples.contains_key(&(key, *f))).collect();
-            if !missing.is_empty() {
+            if !missing.is_empty() && !g.failures.blocks(Work::Sizes, key) {
                 g.busy = true;
                 let visit = g.visit.clone();
                 form::job(
@@ -546,8 +572,9 @@ impl StudioView {
                                 for (f, bytes) in sizes {
                                     g.samples.insert((key, f), bytes);
                                 }
+                                g.failures.succeeded(Work::Sizes);
                             }
-                            Err(e) => g.failed = Some(e),
+                            Err(e) => g.failures.fail(Work::Sizes, key, e),
                         }
                         view.wallgen_pump(cx);
                     },
@@ -555,7 +582,7 @@ impl StudioView {
                 return;
             }
         }
-        let next = g.thumbs.iter().find(|(k, _)| !g.images.contains_key(k)).cloned();
+        let next = g.thumbs.iter().find(|(k, _)| !g.images.contains_key(k) && !g.failures.blocks(Work::Thumb, *k)).cloned();
         if let Some((key, recipe)) = next {
             g.busy = true;
             let visit = g.visit.clone();
@@ -566,8 +593,9 @@ impl StudioView {
                 match res {
                     Ok(rgb) => {
                         g.images.insert(key, to_image(&rgb));
+                        g.failures.succeeded(Work::Thumb);
                     }
-                    Err(e) => g.failed = Some(e),
+                    Err(e) => g.failures.fail(Work::Thumb, key, e),
                 }
                 view.wallgen_pump(cx);
             });

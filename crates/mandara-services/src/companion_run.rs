@@ -5,13 +5,19 @@
 //! picture's pixels, so nothing is encoded twice). Its output is bounded
 //! before anything is allocated for it, and the end of its error output is
 //! kept for the failure message (a panic's own words, not just a signal).
+//! The request is written in the same loop that reads the answer, a piece
+//! at a time, so a companion that never reads it can't hold the caller past
+//! a cancel or the deadline.
 //!
 //! The companion runs in its own process group and dies with the thread
 //! that started it. However a run ends (done, cancelled, the deadline, a
 //! malformed or oversized answer, an error in the caller's handler, the
 //! caller going away), the whole group is killed and the companion reaped,
 //! and unless it finished, [`Run::leftovers`] then sweeps what it left
-//! half-written (its temporary names carry its pid). Whatever a companion
+//! half-written (its temporary names carry its pid). A cancelled or late
+//! run still hands the caller every whole event the companion wrote before
+//! it was stopped, so an event announcing a file before it is committed is
+//! never lost to the race with the stop. Whatever a companion
 //! starts runs in that group too: Boot look's pkexec is stopped with it
 //! while it still waits for your approval. Once you approved, the root side
 //! runs as root, out of the user's reach, and finishes on its own (it never
@@ -66,6 +72,16 @@ pub enum Finish {
     /// Cancelled: the companion was stopped and reaped, and
     /// [`Run::leftovers`] swept what it was writing.
     Cancelled,
+    /// The deadline passed: stopped, reaped and swept like a cancel. What
+    /// the companion started outside the user's reach (Boot look's root
+    /// side once approved) may still be running: [`late_message`] is the
+    /// usual way to say so.
+    OutOfTime,
+}
+
+/// The message for a run that ended in [`Finish::OutOfTime`] (translated).
+pub fn late_message(companion: &Companion) -> String {
+    tf("{binary} took too long and was stopped", &[("binary", &companion.binary)])
 }
 
 /// One request to a companion.
@@ -221,6 +237,117 @@ fn nonblocking(fd: &impl AsFd) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The companion's answer as it arrives: events, and the payloads they
+/// announce, handed to the caller whole.
+struct Answer {
+    line: Vec<u8>,
+    payload: Option<(Vec<u8>, usize)>,
+    /// Bytes read so far, events and payloads together.
+    total: usize,
+}
+
+impl Answer {
+    /// Takes `bytes` just read and passes every finished message to `on`.
+    fn feed(&mut self, bytes: &[u8], r: &Run<'_>, on: &mut impl FnMut(Message<'_>) -> Result<Option<usize>, String>) -> Result<(), String> {
+        let n = bytes.len();
+        self.total += n;
+        if self.total > r.max_output {
+            return Err(tf("{binary} answered with more than expected", &[("binary", &r.companion.binary)]));
+        }
+        let mut used = 0;
+        while used < n {
+            let rest = &bytes[used..];
+            if let Some((buf, want)) = self.payload.as_mut() {
+                let take = (*want - buf.len()).min(rest.len());
+                buf.extend_from_slice(&rest[..take]);
+                used += take;
+                if buf.len() == *want {
+                    let (buf, _) = self.payload.take().unwrap_or_default();
+                    on(Message::Payload(buf))?;
+                }
+                continue;
+            }
+            match rest.iter().position(|&b| b == b'\n') {
+                Some(end) => {
+                    self.line.extend_from_slice(&rest[..end]);
+                    used += end + 1;
+                    if let Some(size) = on(Message::Line(&self.line))? {
+                        if size > r.max_output.saturating_sub(self.total.saturating_sub(n - used)) {
+                            return Err(tf("{binary} answered with more than expected", &[("binary", &r.companion.binary)]));
+                        }
+                        if size == 0 {
+                            on(Message::Payload(Vec::new()))?;
+                        } else {
+                            // Reserved once, filled straight from the pipe.
+                            self.payload = Some((Vec::with_capacity(size), size));
+                        }
+                    }
+                    self.line.clear();
+                }
+                None => {
+                    self.line.extend_from_slice(rest);
+                    used = n;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The request on its way to the companion's input, written as far as the
+/// pipe takes it each time round, then closed.
+struct Outgoing<'a> {
+    pipe: Option<std::process::ChildStdin>,
+    rest: &'a [u8],
+}
+
+impl Outgoing<'_> {
+    fn fd(&self) -> Option<BorrowedFd<'_>> {
+        self.pipe.as_ref().map(AsFd::as_fd)
+    }
+
+    /// Writes what the pipe takes now. A companion that refuses the request
+    /// closes its input early, which ends the sending.
+    fn send(&mut self) -> Result<(), String> {
+        let Some(pipe) = self.pipe.as_mut() else { return Ok(()) };
+        while !self.rest.is_empty() {
+            match pipe.write(self.rest) {
+                Ok(0) => break,
+                Ok(n) => self.rest = &self.rest[n..],
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => break,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        // All of it (or the companion stopped reading): closed.
+        self.pipe = None;
+        Ok(())
+    }
+}
+
+/// Stops a cancelled or late run: the group is killed and the companion
+/// reaped, then the whole events it wrote before it died are still handed
+/// to `on` (they are all in the pipe now; nothing that escaped the group
+/// can make this wait). The caller's errors no longer matter here.
+fn stop(group: &mut Group<'_>, output: &mut std::io::BufReader<std::process::ChildStdout>, answer: &mut Answer, r: &Run<'_>, on: &mut impl FnMut(Message<'_>) -> Result<Option<usize>, String>) {
+    let _ = group.reap();
+    loop {
+        let n = match output.fill_buf() {
+            Ok([]) => return,
+            Ok(bytes) => {
+                if answer.feed(bytes, r, on).is_err() {
+                    return;
+                }
+                bytes.len()
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return,
+        };
+        output.consume(n);
+    }
+}
+
 /// Starts the companion, hands it the request and passes every message to
 /// `on`. `on` returns `Some(n)` after a line that announces an `n`-byte
 /// payload. Blocking: call on a background thread; the companion dies with
@@ -229,7 +356,6 @@ pub fn run(r: Run<'_>, mut on: impl FnMut(Message<'_>) -> Result<Option<usize>, 
     let cancelled = || r.cancel.is_some_and(|c| c.load(Ordering::Acquire));
     let start = Instant::now();
     let late = || start.elapsed() >= r.deadline;
-    let too_long = || tf("{binary} took too long and was stopped", &[("binary", &r.companion.binary)]);
     let mut command = Command::new(r.program);
     // Its own group, so everything it starts is stopped with it.
     command.args(r.args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
@@ -239,84 +365,44 @@ pub fn run(r: Run<'_>, mut on: impl FnMut(Message<'_>) -> Result<Option<usize>, 
         command.pre_exec(move || crate::renderer_worker::parent_death_signal(libc::SIGKILL, parent));
     }
     let mut group = Group { child: command.spawn().map_err(|e| format!("{}: {e}", r.program.display()))?, reaped: false, done: false, leftovers: r.leftovers };
-    if let Some(mut input) = group.child.stdin.take() {
-        // A companion that refuses the request closes its input early.
-        if let Err(e) = input.write_all(r.request)
-            && e.kind() != std::io::ErrorKind::BrokenPipe
-        {
-            return Err(e.to_string());
-        }
+    let mut request = Outgoing { pipe: group.child.stdin.take(), rest: r.request };
+    if let Some(pipe) = &request.pipe {
+        nonblocking(pipe).map_err(|e| e.to_string())?;
     }
     let output = group.child.stdout.take().ok_or("missing companion output")?;
     nonblocking(&output).map_err(|e| e.to_string())?;
     let mut errors = Tail::new(group.child.stderr.take().ok_or("missing companion error output")?).map_err(|e| e.to_string())?;
     let mut output = std::io::BufReader::with_capacity(CHUNK, output);
-    let mut line = Vec::new();
-    let mut payload: Option<(Vec<u8>, usize)> = None;
-    let mut total = 0usize;
+    let mut answer = Answer { line: Vec::new(), payload: None, total: 0 };
     loop {
         if cancelled() {
+            stop(&mut group, &mut output, &mut answer, &r, &mut on);
             return Ok(Finish::Cancelled);
         }
         if late() {
-            return Err(too_long());
+            stop(&mut group, &mut output, &mut answer, &r, &mut on);
+            return Ok(Finish::OutOfTime);
         }
-        let bytes = match output.fill_buf() {
+        request.send()?;
+        let n = match output.fill_buf() {
             Ok([]) => break,
-            Ok(bytes) => bytes,
+            Ok(bytes) => {
+                answer.feed(bytes, &r, &mut on)?;
+                bytes.len()
+            }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                wait_readable(Some(output.get_ref().as_fd()), errors.fd());
+                wait(Some(output.get_ref().as_fd()), errors.fd(), request.fd());
                 errors.drain();
                 continue;
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e.to_string()),
         };
-        let n = bytes.len();
-        total += n;
-        if total > r.max_output {
-            return Err(tf("{binary} answered with more than expected", &[("binary", &r.companion.binary)]));
-        }
-        let mut used = 0;
-        while used < n {
-            let rest = &bytes[used..];
-            if let Some((buf, want)) = payload.as_mut() {
-                let take = (*want - buf.len()).min(rest.len());
-                buf.extend_from_slice(&rest[..take]);
-                used += take;
-                if buf.len() == *want {
-                    let (buf, _) = payload.take().unwrap_or_default();
-                    on(Message::Payload(buf))?;
-                }
-                continue;
-            }
-            match rest.iter().position(|&b| b == b'\n') {
-                Some(end) => {
-                    line.extend_from_slice(&rest[..end]);
-                    used += end + 1;
-                    if let Some(size) = on(Message::Line(&line))? {
-                        if size > r.max_output.saturating_sub(total.saturating_sub(n - used)) {
-                            return Err(tf("{binary} answered with more than expected", &[("binary", &r.companion.binary)]));
-                        }
-                        if size == 0 {
-                            on(Message::Payload(Vec::new()))?;
-                        } else {
-                            // Reserved once, filled straight from the pipe.
-                            payload = Some((Vec::with_capacity(size), size));
-                        }
-                    }
-                    line.clear();
-                }
-                None => {
-                    line.extend_from_slice(rest);
-                    used = n;
-                }
-            }
-        }
         output.consume(n);
     }
     // Its output ended: it is exiting. Waiting for that stays cancellable
     // and within the deadline.
+    drop(request);
     let status = loop {
         errors.drain();
         if group.exited().map_err(|e| e.to_string())? {
@@ -326,13 +412,13 @@ pub fn run(r: Run<'_>, mut on: impl FnMut(Message<'_>) -> Result<Option<usize>, 
             return Ok(Finish::Cancelled);
         }
         if late() {
-            return Err(too_long());
+            return Ok(Finish::OutOfTime);
         }
-        wait_readable(None, errors.fd());
+        wait(None, errors.fd(), None);
     };
     // What it wrote last (a panic's message).
     errors.drain();
-    if !line.is_empty() || payload.is_some() {
+    if !answer.line.is_empty() || answer.payload.is_some() {
         return Err(errors.explain(r.companion, tf("{binary} stopped in the middle of its answer", &[("binary", &r.companion.binary)])));
     }
     if !status.success() {
@@ -342,17 +428,25 @@ pub fn run(r: Run<'_>, mut on: impl FnMut(Message<'_>) -> Result<Option<usize>, 
     Ok(Finish::Done)
 }
 
-/// Waits until the companion's output or error output has something (or
-/// [`WAKE`] passes).
-fn wait_readable(output: Option<BorrowedFd<'_>>, errors: Option<BorrowedFd<'_>>) {
+/// Waits until the companion's output or error output has something, or
+/// its input takes more of the request (or [`WAKE`] passes).
+fn wait(output: Option<BorrowedFd<'_>>, errors: Option<BorrowedFd<'_>>, input: Option<BorrowedFd<'_>>) {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    let flags = PollFlags::IN | PollFlags::HUP | PollFlags::ERR;
-    let Some(first) = output.or(errors) else {
+    let readable = PollFlags::IN | PollFlags::HUP | PollFlags::ERR;
+    let Some(first) = output.or(errors).or(input) else {
         std::thread::sleep(WAKE);
         return;
     };
+    let first_flags = if output.or(errors).is_some() { readable } else { PollFlags::OUT | PollFlags::ERR };
     // Polling one descriptor twice is harmless and keeps this off the heap.
-    let mut fds = [PollFd::from_borrowed_fd(first, flags), PollFd::from_borrowed_fd(errors.unwrap_or(first), flags)];
+    let mut fds = [
+        PollFd::from_borrowed_fd(first, first_flags),
+        PollFd::from_borrowed_fd(errors.unwrap_or(first), first_flags),
+        match input {
+            Some(fd) => PollFd::from_borrowed_fd(fd, PollFlags::OUT | PollFlags::ERR),
+            None => PollFd::from_borrowed_fd(first, first_flags),
+        },
+    ];
     let timeout = Timespec { tv_sec: 0, tv_nsec: WAKE.as_nanos() as i64 };
     if poll(&mut fds, Some(&timeout)).is_err() {
         std::thread::sleep(WAKE);
@@ -431,15 +525,24 @@ mod tests {
     }
 
     fn collect(mode: &str, dir: Option<&Path>, max: usize, cancel: Option<&AtomicBool>, deadline: Duration, leftovers: Option<&dyn Fn(u32)>) -> Collected {
+        collect_with(mode, dir, b"{\"op\":\"x\"}", max, cancel, deadline, leftovers, &|| {})
+    }
+
+    /// [`collect`] with its own `request`; `on_ready` runs on the caller's
+    /// thread when the fixture said it is ready.
+    fn collect_with(mode: &str, dir: Option<&Path>, request: &[u8], max: usize, cancel: Option<&AtomicBool>, deadline: Duration, leftovers: Option<&dyn Fn(u32)>, on_ready: &dyn Fn()) -> Collected {
         let exe = std::env::current_exe().unwrap();
         let args = args(mode, dir);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let (mut lines, mut payloads, mut ready) = (Vec::new(), Vec::new(), false);
-        let result = run(Run { companion: &WALLGEN, program: &exe, args: &args, request: b"{\"op\":\"x\"}", deadline, max_output: max, cancel, leftovers }, |m| match m {
+        let result = run(Run { companion: &WALLGEN, program: &exe, args: &args, request, deadline, max_output: max, cancel, leftovers }, |m| match m {
             Message::Line(l) => {
                 let l = String::from_utf8_lossy(l).into_owned();
                 if !ready {
                     ready = l == READY;
+                    if ready {
+                        on_ready();
+                    }
                     return Ok(None);
                 }
                 let size = l.strip_prefix("payload ").and_then(|n| n.parse().ok());
@@ -478,7 +581,9 @@ mod tests {
         let Some(mode) = arg("fixture-mode=") else { return };
         let dir = arg("fixture-dir=").map(PathBuf::from);
         let mut request = String::new();
-        if mode != "sleeper" {
+        // A sleeper never reads its input, nor does a deaf companion.
+        let reads = !matches!(mode.as_str(), "sleeper" | "deaf");
+        if reads {
             std::io::stdin().read_to_string(&mut request).unwrap();
         }
         let mut out = std::io::stdout().lock();
@@ -486,7 +591,7 @@ mod tests {
             out.write_all(bytes).unwrap();
             out.flush().unwrap();
         };
-        if mode != "sleeper" {
+        if reads {
             say(format!("{READY}\n").as_bytes());
         }
         let nap = || std::thread::sleep(Duration::from_secs(30));
@@ -496,6 +601,18 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(50));
                 say(b"cde");
                 say(b"done\n");
+                0
+            }
+            "count" => {
+                say(format!("got {} bytes\n", request.len()).as_bytes());
+                0
+            }
+            "announce" => {
+                // Told the caller where it writes, after the caller saw
+                // it was ready, then stopped before saying more.
+                std::thread::sleep(Duration::from_millis(100));
+                say(b"committing a.webp\n");
+                nap();
                 0
             }
             "flood" => loop {
@@ -586,7 +703,47 @@ mod tests {
         });
         assert!(started.elapsed() < Duration::from_secs(10), "killed, not waited for");
         let c = collect("quiet", None, 4096, None, Duration::from_millis(500), None);
-        assert!(c.result.unwrap_err().contains("too long"));
+        assert_eq!(c.result.unwrap(), Finish::OutOfTime);
+    }
+
+    /// A request larger than the pipe holds, to a companion that never
+    /// reads it, still stops at a cancel or the deadline; one that reads it
+    /// gets all of it.
+    #[test]
+    fn a_companion_that_never_reads_its_request_cannot_hold_the_caller() {
+        let request = vec![b'x'; 1 << 20];
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                cancel.store(true, Ordering::Release);
+            });
+            let c = collect_with("deaf", None, &request, 4096, Some(&cancel), Duration::from_secs(60), None, &|| {});
+            assert_eq!(c.result.unwrap(), Finish::Cancelled);
+        });
+        assert!(started.elapsed() < Duration::from_secs(10), "cancelled while sending: {:?}", started.elapsed());
+        let started = Instant::now();
+        let c = collect_with("deaf", None, &request, 4096, None, Duration::from_millis(500), None, &|| {});
+        assert_eq!(c.result.unwrap(), Finish::OutOfTime);
+        assert!(started.elapsed() < Duration::from_secs(10), "stopped at the deadline while sending: {:?}", started.elapsed());
+        let c = collect_with("count", None, &request, 4096, None, Duration::from_secs(20), None, &|| {});
+        assert_eq!(c.result.unwrap(), Finish::Done);
+        assert_eq!(c.lines, [format!("got {} bytes", 1 << 20)]);
+    }
+
+    /// An event written just before a cancel landed reaches the caller,
+    /// even when the stop came before the caller read it.
+    #[test]
+    fn events_written_before_a_stop_still_reach_the_caller() {
+        let cancel = AtomicBool::new(false);
+        let c = collect_with("announce", None, b"{}", 4096, Some(&cancel), Duration::from_secs(60), None, &|| {
+            cancel.store(true, Ordering::Release);
+            // The fixture writes its announcement meanwhile.
+            std::thread::sleep(Duration::from_millis(400));
+        });
+        assert_eq!(c.result.unwrap(), Finish::Cancelled);
+        assert_eq!(c.lines, ["committing a.webp"]);
     }
 
     /// After its output closed, waiting for the companion to exit still
@@ -596,7 +753,7 @@ mod tests {
         let started = Instant::now();
         let c = collect("linger", None, 4096, None, Duration::from_millis(700), None);
         assert_eq!(c.lines, ["done"]);
-        assert!(c.result.unwrap_err().contains("too long"));
+        assert_eq!(c.result.unwrap(), Finish::OutOfTime);
         assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
         let cancel = AtomicBool::new(false);
         std::thread::scope(|s| {
@@ -652,7 +809,7 @@ mod tests {
             });
             match cancelled {
                 true => assert_eq!(result.unwrap(), Finish::Cancelled),
-                false => assert!(result.unwrap_err().contains("too long")),
+                false => assert_eq!(result.unwrap(), Finish::OutOfTime),
             }
             let helper: u32 = std::fs::read_to_string(&helper).unwrap().parse().unwrap();
             eventually("the companion's helper was stopped with it", || dead(helper));

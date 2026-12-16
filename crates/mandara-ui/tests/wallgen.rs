@@ -147,27 +147,66 @@ fn a_tiny_video_loop_encodes_through_the_runner() {
     assert_eq!((clip.width, clip.height), (64, 36));
 }
 
+/// What a generation left in `dir` (its output folder).
+fn left_in(dir: &Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(dir.join("Generated")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default()
+}
+
+/// A long loop: cancelling it waits for nothing.
+fn long_loop(i: &Inputs) -> jobs::Request {
+    let g = cli::parse_generate(&words("dunes --video --seconds 60 --fps 60 --size 640x360")).unwrap();
+    wg::build_request(i, &g, jobs::Origin::Manual).unwrap()
+}
+
+/// Cancelling a loop the companion is writing stops it at once and takes
+/// away the partial file it had started.
 #[test]
-fn cancel_stops_a_loop_and_leaves_nothing() {
+fn cancel_stops_a_running_loop_and_removes_its_partial_file() {
     let dir = tempfile::tempdir().unwrap();
     let i = inputs(dir.path());
     let runner = jobs::JobRunner::default();
-    let g = cli::parse_generate(&words("dunes --video --seconds 60 --fps 60 --size 640x360")).unwrap();
-    let request = wg::build_request(&i, &g, jobs::Origin::Manual).unwrap();
+    let request = long_loop(&i);
     let (tx, rx) = mpsc::channel();
     runner.start(request.clone(), move |f| tx.send(f).unwrap()).unwrap();
     assert!(runner.busy());
     assert!(runner.start(request, |_| {}).is_err(), "one job at a time");
-    assert!(runner.status().running.is_some());
-    assert!(runner.cancel());
+    // Started: its partial loop (`.<name>.tmp-<pid>`) is being written.
+    let started = std::time::Instant::now();
+    let partial = loop {
+        if let Some(p) = left_in(dir.path()).into_iter().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().contains(".tmp-"))) {
+            break p;
+        }
+        assert!(started.elapsed() < JOB_TIMEOUT, "the companion never started writing");
+        assert!(runner.busy(), "the loop ended before it was cancelled");
+        std::thread::sleep(Duration::from_millis(20));
+    };
     let cancelled = std::time::Instant::now();
+    assert!(runner.cancel());
     let f = rx.recv_timeout(JOB_TIMEOUT).unwrap();
-    assert!(f.result.is_err(), "cancelled");
     assert!(cancelled.elapsed() < Duration::from_secs(10), "the companion is killed, not waited for");
-    assert!(!runner.busy());
-    assert!(!runner.cancel(), "nothing left to cancel");
-    // The companion was stopped at once and its partial file swept.
-    let left: Vec<_> = std::fs::read_dir(dir.path().join("Generated")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    assert!(f.result.is_err(), "cancelled");
+    assert!(!runner.busy() && !runner.cancel(), "nothing left to cancel");
+    assert!(!partial.exists(), "the partial loop is removed: {partial:?}");
+    let left = left_in(dir.path());
+    assert!(left.is_empty(), "no partial loop: {left:?}");
+}
+
+/// Cancelling at once, before the companion wrote anything, leaves nothing.
+#[test]
+fn cancel_right_after_starting_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let i = inputs(dir.path());
+    let runner = jobs::JobRunner::default();
+    let (tx, rx) = mpsc::channel();
+    runner.start(long_loop(&i), move |f| tx.send(f).unwrap()).unwrap();
+    assert!(runner.status().running.is_some());
+    let cancelled = std::time::Instant::now();
+    assert!(runner.cancel());
+    let f = rx.recv_timeout(JOB_TIMEOUT).unwrap();
+    assert!(cancelled.elapsed() < Duration::from_secs(10), "the companion is killed, not waited for");
+    assert!(f.result.is_err(), "cancelled");
+    assert!(!runner.busy() && !runner.cancel());
+    let left = left_in(dir.path());
     assert!(left.is_empty(), "no partial loop: {left:?}");
 }
 

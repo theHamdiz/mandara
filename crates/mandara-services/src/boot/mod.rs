@@ -37,6 +37,11 @@ pub const STATE_DIR: &str = "/var/lib/mandara-boot";
 /// One folder per apply, each with a `record.json` (readable by everyone,
 /// so Studio can offer Restore) and the backed-up files (root only).
 pub const BACKUP_DIR: &str = "/var/lib/mandara-boot/backups";
+/// What the root side notes about each apply or restore it runs, one
+/// `<operation>.json` each (readable by everyone): a caller that stopped
+/// waiting learns from it whether the change is still running or how it
+/// ended ([`helper::operation`]).
+pub const OPERATIONS_DIR: &str = "/var/lib/mandara-boot/operations";
 /// Staged themes are copied here (root-owned) and checked again before use.
 pub const INCOMING_DIR: &str = "/var/lib/mandara-boot/incoming";
 /// The theme folders Mandara installed (the only ones it replaces or

@@ -4,6 +4,7 @@
 " +{count} more" = " +{count} مزید"
 "Below the hardware floor, dimming is software-based" = "ہارڈویئر کی کم سے کم حد سے نیچے، مدھم روشنی سافٹ ویئر پر مبنی ہے"
 "Hyprland has no workspace for this place" = "اس جگہ کے لیے Hyprland کے پاس کوئی ورک اسپیس نہیں"
+"Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed." = "Mandara نے تبدیلی کی منظوری سے پہلے ہی {minutes} منٹ بعد انتظار روک دیا، اس لیے کچھ نہیں بدلا۔"
 "Refresh a task's activity without changing its progress" = "پیش رفتی بدلے بغیر کسی کام کی سرگرمی تازہ کریں"
 "Software dimming" = "سافٹ ویئر مدھم روشنی"
 "\"English\" = \"Translation\" pairs, one file per language" = "\"English\" = \"Translation\" جوڑے، ہر زبان کے لیے ایک فائل"
@@ -3073,6 +3074,9 @@
 "NetworkManager's OpenVPN plugin isn't installed (networkmanager-openvpn)" = "NetworkManager کا OpenVPN پلگ اِن انسٹال نہیں (networkmanager-openvpn)"
 "Networking isn't available" = "نیٹ ورکنگ دستیاب نہیں"
 "Networks shown" = "دکھائے گئے نیٹ ورکس"
+"The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then." = "تبدیلی ابھی بھی منتظم کے حقوق کے ساتھ مکمل ہو رہی ہے۔ اس کا نتیجہ معلوم ہوتے ہی دکھائی دے گا؛ تب تک کوئی اور تبدیلی شروع نہ کریں۔"
+"The change stopped before it finished, so how this machine boots isn't known: look at the Boot tab before trying again." = "تبدیلی مکمل ہونے سے پہلے رک گئی، اس لیے معلوم نہیں کہ یہ مشین کیسے بوٹ ہوتی ہے: دوبارہ کوشش سے پہلے بوٹ ٹیب دیکھیں۔"
+"This request is too large for {binary}" = "یہ درخواست {binary} کے لیے بہت بڑی ہے"
 "VPNs shown" = "دکھائے گئے VPN"
 
 # ── Bar chips (live bar items) ──

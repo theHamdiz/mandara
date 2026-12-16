@@ -4,6 +4,7 @@
 " +{count} more" = " 외 {count}개"
 "Below the hardware floor, dimming is software-based" = "하드웨어 최저치 아래에서는 디밍이 소프트웨어 방식입니다"
 "Hyprland has no workspace for this place" = "이 위치에 대한 Hyprland 작업 공간이 없습니다"
+"Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed." = "변경이 승인되기 전에 Mandara가 {minutes}분 후 기다림을 멈춰서 아무것도 바뀌지 않았습니다."
 "Refresh a task's activity without changing its progress" = "진행률을 변경하지 않고 작업 활동 새로 고침"
 "Software dimming" = "소프트웨어 디밍"
 "\"English\" = \"Translation\" pairs, one file per language" = "\"English\" = \"번역\" 쌍, 언어마다 파일 하나"
@@ -3073,6 +3074,9 @@
 "NetworkManager's OpenVPN plugin isn't installed (networkmanager-openvpn)" = "NetworkManager의 OpenVPN 플러그인이 설치되어 있지 않습니다(networkmanager-openvpn)"
 "Networking isn't available" = "네트워크를 사용할 수 없습니다"
 "Networks shown" = "표시할 네트워크 수"
+"The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then." = "변경이 아직 관리자 권한으로 마무리되는 중입니다. 결과는 알게 되는 즉시 표시됩니다. 그 전에는 다른 변경을 시작하지 마세요."
+"The change stopped before it finished, so how this machine boots isn't known: look at the Boot tab before trying again." = "변경이 끝나기 전에 멈춰서 이 컴퓨터가 어떻게 부팅되는지 알 수 없습니다. 다시 시도하기 전에 부팅 탭을 확인하세요."
+"This request is too large for {binary}" = "이 요청은 {binary}에 너무 큽니다"
 "VPNs shown" = "표시할 VPN 수"
 
 # ── Bar chips (live bar items) ──

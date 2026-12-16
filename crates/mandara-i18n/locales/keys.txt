@@ -4502,6 +4502,7 @@ Mandara sends River its settings, but your init doesn't start Mandara yet. Add t
 Mandara shows what it is and what will happen before anything is installed.
 Mandara starts the enabled entries at your next login.
 Mandara starts these at login
+Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed.
 Mandara updates
 Mandara uses native Plasma protocols; KWin’s configuration stays unchanged
 Mandara writes for
@@ -8191,6 +8192,8 @@ The cache location overlaps personal data. Cleanup is unavailable for this locat
 The cards always open in the middle of the screen
 The carousel opened from the bar, the main menu or `mandara msg wallpaper picker toggle`
 The centre
+The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then.
+The change stopped before it finished, so how this machine boots isn't known: look at the Boot tab before trying again.
 The checker rejected the config without saying why.
 The cleanup age is invalid.
 The cleanup folder must belong to you.
@@ -8759,6 +8762,7 @@ This post's text is covered
 This recorder can't write that format here
 This recording has no microphone
 This request is too large
+This request is too large for {binary}
 This restarts the computer; repeat as `session reboot-to {target} confirm`
 This server manages model loading and memory use.
 This server sends its stream in a way Mandara can't play yet

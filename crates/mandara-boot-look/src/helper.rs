@@ -7,7 +7,10 @@
 //! with. The helper:
 //!
 //! * accepts only the fixed actions of [`Action::parse`]: `apply <file>`
-//!   (a [`super::plan::Approved`] request) and `restore <id|latest>`;
+//!   (a [`super::plan::Approved`] request) and `restore <id|latest>`,
+//!   each optionally `--op <id>`: the operation it notes, once it holds
+//!   the lock, in [`OPERATIONS_DIR`] (running, then its outcome), so a
+//!   caller that stopped waiting can still learn how it ended;
 //! * detects the system itself, with root's view, never from what the
 //!   caller says; copies the staged theme into a root-owned folder with
 //!   the archive rules (theme file types only, no links), checks it there,
@@ -24,6 +27,7 @@
 //!   you edited since get only Mandara's lines reverted, and the menu or
 //!   initramfs is rebuilt the same checked way.
 
+use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -33,7 +37,7 @@ use super::detect::{self, Detection};
 use super::edit;
 use super::plan::{self, Approved, GRUB_NEW_SUFFIX, Request, Step};
 use super::theme::{self, Kind};
-use mandara_services::boot::{BACKUP_DIR, INCOMING_DIR, INSTALLED_FILE, STATE_DIR, Sys};
+use mandara_services::boot::{BACKUP_DIR, INCOMING_DIR, INSTALLED_FILE, OPERATIONS_DIR, STATE_DIR, Sys};
 
 use crate::archive;
 
@@ -56,14 +60,28 @@ pub enum Action {
 }
 
 impl Action {
-    pub const USAGE: &str = "usage: mandara-boot-look admin apply <request.json> | restore <latest|ID>";
+    pub const USAGE: &str = "usage: mandara-boot-look admin apply <request.json> | restore <latest|ID> [--op <ID>]";
 
-    pub fn parse(args: &[String]) -> Result<Action, String> {
-        match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-            ["apply", file] if Path::new(file).is_absolute() => Ok(Action::Apply(PathBuf::from(file))),
-            ["restore", id] if *id == "latest" || valid_id(id) => Ok(Action::Restore(id.to_string())),
-            _ => Err(Self::USAGE.into()),
-        }
+    /// The action and its operation id. The request file may be named in
+    /// any encoding (a home folder that isn't UTF-8).
+    pub fn parse(args: &[OsString]) -> Result<(Action, Option<String>), String> {
+        let usage = || Self::USAGE.to_string();
+        let (args, op) = match args {
+            [rest @ .., flag, op] if flag == "--op" => {
+                let op = op.to_str().filter(|op| valid_op(op)).ok_or_else(usage)?;
+                (rest, Some(op.to_string()))
+            }
+            _ => (args, None),
+        };
+        let action = match args {
+            [verb, file] if verb == "apply" && Path::new(file).is_absolute() => Action::Apply(PathBuf::from(file)),
+            [verb, id] if verb == "restore" => match id.to_str() {
+                Some(id) if id == "latest" || valid_id(id) => Action::Restore(id.to_string()),
+                _ => return Err(usage()),
+            },
+            _ => return Err(usage()),
+        };
+        Ok((action, op))
     }
 }
 
@@ -578,6 +596,38 @@ pub fn restore(sys: &Sys, id: &str, runner: &dyn Runner) -> Result<Outcome, (i32
     Ok(Outcome { ok: true, backup: Some(record.id), message, plan: None })
 }
 
+/// Notes what became of operation `op` for a caller that stopped waiting
+/// (best effort: a note that can't be written never stops the change,
+/// and is said on the error output), keeping the newest
+/// [`OPERATIONS_KEPT`].
+fn note(sys: &Sys, op: &str, note: &Note) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = sys.path(OPERATIONS_DIR);
+    let written = std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))
+        .and_then(|()| {
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));
+            write_file(sys, &Path::new(OPERATIONS_DIR).join(format!("{op}.json")), &serde_json::to_vec_pretty(note).unwrap_or_default(), 0o644)
+        });
+    if let Err(e) = written {
+        say(&format!("the operation's note: {e}"));
+    }
+    let mut notes: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let meta = e.path().symlink_metadata().ok().filter(|m| m.is_file())?;
+            e.file_name().to_str()?.ends_with(".json").then_some(())?;
+            Some((meta.modified().ok()?, e.path()))
+        })
+        .collect();
+    notes.sort_by(|a, b| b.cmp(a));
+    for (_, old) in notes.into_iter().skip(OPERATIONS_KEPT) {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
 /// The account that asked for the change: pkexec and sudo name it in the
 /// environment they set up; from root's own shell it is root.
 fn requester() -> u32 {
@@ -601,40 +651,54 @@ fn say(line: &str) {
     let _ = writeln!(std::io::stderr().lock(), "{line}");
 }
 
-/// Reads the approved request at `file`: a regular file (never a FIFO or
-/// a device that would block or never end) of at most [`REQUEST_MAX`]
-/// bytes, read with that bound whatever its size claims.
-fn read_request(file: &Path) -> Result<Approved, String> {
-    use std::io::Read as _;
-    let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-    if !f.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err("the request isn't a regular file".into());
-    }
-    let mut text = String::new();
-    f.take(REQUEST_MAX + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
-    if text.len() as u64 > REQUEST_MAX {
-        return Err("the request is too large".into());
-    }
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+/// Reads the approved request at `file` as [`archive::read_file_as`] reads
+/// a staged wallpaper: opened without waiting (a FIFO with no writer, or a
+/// device, is refused at once rather than read), only a regular file of at
+/// most [`REQUEST_MAX`] bytes (read with that bound whatever its size
+/// claims) and, with `owner`, only one that account owns, checked on the
+/// open file: the request names a path, and root would otherwise read any
+/// file it can.
+fn read_request(file: &Path, owner: Option<u32>) -> Result<Approved, String> {
+    let bytes = archive::read_file_as(file, REQUEST_MAX, owner)?;
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
+
+/// The lock file inside [`STATE_DIR`].
+const LOCK_NAME: &str = ".lock";
 
 /// Held while an apply or a restore runs: a second one (Studio reopened
 /// while the first still ran as root) is refused instead of changing the
 /// same files at the same time. Released when the process ends.
+///
+/// The lock is a file only root can open (`0600`, root's own, never
+/// reached through a link). The state folder itself is readable by
+/// everyone, so Studio can list the backups, and a lock on it could be
+/// held by any account, which would block every apply and restore.
 pub fn exclusive(sys: &Sys) -> Result<std::fs::File, String> {
+    use rustix::fs::{FileType, Mode, OFlags, fchmod, fstat, open};
     let dir = sys.path(STATE_DIR);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let lock = std::fs::File::open(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(LOCK_NAME);
+    let shown = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let fd = open(&path, OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::from_raw_mode(0o600)).map_err(|e| shown(&e))?;
+    let stat = fstat(&fd).map_err(|e| shown(&e))?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile || stat.st_uid != rustix::process::geteuid().as_raw() {
+        return Err(shown(&"not Boot look's own lock file, so nothing was changed"));
+    }
+    if stat.st_mode & 0o077 != 0 {
+        fchmod(&fd, Mode::from_raw_mode(0o600)).map_err(|e| shown(&e))?;
+    }
+    let lock = std::fs::File::from(fd);
     match lock.try_lock() {
         Ok(()) => Ok(lock),
         Err(std::fs::TryLockError::WouldBlock) => Err("Another Boot look change is still running; nothing was changed. Try again when it has finished.".into()),
-        Err(std::fs::TryLockError::Error(e)) => Err(format!("{}: {e}", dir.display())),
+        Err(std::fs::TryLockError::Error(e)) => Err(shown(&e)),
     }
 }
 
 /// `mandara-boot-look admin …`.
-pub fn main(args: &[String]) -> i32 {
-    let action = match Action::parse(args) {
+pub fn main(args: &[OsString]) -> i32 {
+    let (action, op) = match Action::parse(args) {
         Ok(a) => a,
         Err(usage) => {
             say(&usage);
@@ -650,32 +714,52 @@ pub fn main(args: &[String]) -> i32 {
         print(&Outcome { ok: false, backup: None, message: "not running as root (Studio and `mandara msg boot apply` ask for approval); nothing was changed".into(), plan: None });
         return EXIT_NOT_ROOT;
     }
-    let sys = Sys::real();
-    let _changing = match exclusive(&sys) {
-        Ok(lock) => lock,
-        Err(message) => {
-            print(&Outcome { ok: false, backup: None, message, plan: None });
-            return EXIT_FAILED;
+    let (code, outcome) = run(&Sys::real(), action, op.as_deref(), requester(), &SystemRunner);
+    print(&outcome);
+    code
+}
+
+/// Runs `action` for the account `owner` and returns its exit code and
+/// outcome. With `op`, every outcome is noted (a refusal included), and
+/// while the change runs the note says so.
+fn run(sys: &Sys, action: Action, op: Option<&str>, owner: u32, runner: &dyn Runner) -> (i32, Outcome) {
+    let failed = |code: i32, message: String| (code, Outcome { ok: false, backup: None, message, plan: None });
+    let result = (|| {
+        // The request is read before the lock is taken: reading it can't
+        // wait, and a request that is refused never holds up anyone else.
+        let approved = match &action {
+            Action::Apply(file) => Some(read_request(file, Some(owner)).map_err(|e| failed(EXIT_USAGE, format!("{}: {e}", file.display())))?),
+            Action::Restore(_) => None,
+        };
+        let _changing = exclusive(sys).map_err(|message| failed(EXIT_FAILED, message))?;
+        if let Some(op) = op {
+            note(sys, op, &Note::Running { pid: std::process::id(), started: now(), boot: boot_id() });
         }
-    };
-    let result = match action {
-        Action::Apply(file) => {
-            let approved = read_request(&file);
-            match approved {
-                Ok(a) => apply(&sys, &detect::detect(&sys), &a, &SystemRunner, Some(requester())),
-                Err(e) => Err((EXIT_USAGE, Outcome { ok: false, backup: None, message: format!("{}: {e}", file.display()), plan: None })),
-            }
+        let done = match (action, approved) {
+            (Action::Apply(_), Some(a)) => apply(sys, &detect::detect(sys), &a, runner, Some(owner)),
+            (Action::Restore(id), _) => restore(sys, &id, runner),
+            (Action::Apply(_), None) => Err(failed(EXIT_USAGE, Action::USAGE.into())),
+        };
+        // Noted before the lock is released: a caller that sees the change
+        // ended sees how.
+        if let Some(op) = op {
+            let outcome = match &done {
+                Ok(o) | Err((_, o)) => o.clone(),
+            };
+            note(sys, op, &Note::Finished { outcome });
         }
-        Action::Restore(id) => restore(&sys, &id, &SystemRunner),
-    };
+        done
+    })();
     match result {
-        Ok(o) => {
-            print(&o);
-            EXIT_OK
-        }
+        Ok(o) => (EXIT_OK, o),
         Err((code, o)) => {
-            print(&o);
-            code
+            // Refused before it began: noted too, so a caller never waits.
+            if let Some(op) = op
+                && !matches!(operation(sys, op), OpState::Finished(_))
+            {
+                note(sys, op, &Note::Finished { outcome: o.clone() });
+            }
+            (code, o)
         }
     }
 }

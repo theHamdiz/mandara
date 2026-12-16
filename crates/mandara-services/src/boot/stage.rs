@@ -77,8 +77,10 @@ pub fn remember_image(env: &Env, path: &Path) {
 
 /// The picture "Use my image" last used, if it still exists.
 pub fn last_image(env: &Env) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt as _;
     let bytes = std::fs::read(env.root.join("last-image")).ok()?;
-    let path = PathBuf::from(String::from_utf8(bytes).ok()?);
+    // Written as the path's own bytes: any name comes back as it was.
+    let path = PathBuf::from(std::ffi::OsString::from_vec(bytes));
     (path.is_absolute() && path.is_file()).then_some(path)
 }
 
@@ -87,5 +89,6 @@ pub fn last_image(env: &Env) -> Option<PathBuf> {
 pub struct FromImage {
     pub splash: Staged,
     pub grub: Staged,
+    #[serde(with = "mandara_version::wire_path")]
     pub wallpaper: PathBuf,
 }

@@ -40,6 +40,16 @@ impl CompanionCard {
         self.step.is_none() && self.error.is_none() && self.status.as_ref().is_some_and(|s| matches!(s.state, State::Ready { current: true, .. }))
     }
 
+    /// Whether the companion can run, once a check or a change finished:
+    /// `None` while it is still checking, installing or removing; then
+    /// `Ok` when it is installed, or why it can't run.
+    pub(super) fn availability(&self) -> Option<Result<(), String>> {
+        if self.step.is_some() {
+            return None;
+        }
+        Some(availability(self.companion, self.status.as_ref()?))
+    }
+
     /// Asks the companion what it is, away from the UI thread.
     pub(super) fn probe(&mut self, cx: &mut Context<Self>) {
         if self.task.is_some() {
@@ -105,6 +115,16 @@ impl CompanionCard {
     }
 }
 
+/// Whether `companion` in `status` can run, or why not (the same words
+/// a request to it would fail with).
+fn availability(companion: &Companion, status: &Status) -> Result<(), String> {
+    match status.state {
+        State::Ready { .. } => Ok(()),
+        State::Missing => Err(mandara_services::companion_run::missing_message(companion)),
+        State::Incompatible { .. } | State::Broken { .. } => Err(status.describe()),
+    }
+}
+
 impl Render for CompanionCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = mandara_core::frame_palette(window, cx);
@@ -165,4 +185,23 @@ fn action(id: String, glyph: &'static str, label: impl Into<SharedString>, fille
             }
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mandara_services::self_update::companions::BOOT_LOOK;
+
+    /// Only an installed companion that speaks this shell's protocol is
+    /// usable; otherwise the page says why in the words a request would.
+    #[test]
+    fn availability_says_why_a_companion_cannot_run() {
+        let status = |state| Status { id: BOOT_LOOK.id, title: BOOT_LOOK.title, binary: BOOT_LOOK.binary, path: Default::default(), size: None, state, ownership: Ownership::SelfManaged, note: None };
+        assert_eq!(availability(&BOOT_LOOK, &status(State::Ready { version: "1".into(), current: false })), Ok(()));
+        assert_eq!(availability(&BOOT_LOOK, &status(State::Missing)), Err(mandara_services::companion_run::missing_message(&BOOT_LOOK)));
+        let broken = status(State::Broken { reason: "bad".into() });
+        assert_eq!(availability(&BOOT_LOOK, &broken), Err(broken.describe()));
+        let old = status(State::Incompatible { version: "1".into(), protocol: 0 });
+        assert_eq!(availability(&BOOT_LOOK, &old), Err(old.describe()));
+    }
 }

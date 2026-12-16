@@ -166,6 +166,57 @@ impl PreviewQueue {
     }
 }
 
+/// The kinds of work the panel asks the companion for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Work {
+    /// The large preview.
+    Main,
+    /// The large preview's file sizes.
+    Sizes,
+    /// A variation or style thumbnail.
+    Thumb,
+}
+
+/// Requests that failed. Each is not asked again on its own (it would
+/// fail the same way, over and over), while other work, a new recipe
+/// included, goes on. The message stays until Try again, or until the
+/// large preview succeeds again, which retries the rest once.
+#[derive(Clone, Debug, Default)]
+pub struct Failures {
+    message: Option<String>,
+    failed: std::collections::HashSet<(Work, u64)>,
+}
+
+impl Failures {
+    pub fn fail(&mut self, work: Work, key: u64, message: String) {
+        self.failed.insert((work, key));
+        self.message = Some(message);
+    }
+
+    /// Whether `work` on `key` failed and waits for Try again.
+    pub fn blocks(&self, work: Work, key: u64) -> bool {
+        self.failed.contains(&(work, key))
+    }
+
+    /// `work` on `key` succeeded: the large preview working again clears
+    /// everything.
+    pub fn succeeded(&mut self, work: Work) {
+        if work == Work::Main {
+            self.retry();
+        }
+    }
+
+    /// Try again: everything may be asked again.
+    pub fn retry(&mut self) {
+        self.message = None;
+        self.failed = Default::default();
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
+}
+
 /// How bytes grow with pixel count: `bytes ∝ pixels^exponent`, the mean
 /// measured over the twelve styles (random recipes) between 640 × 360 and
 /// 3840 × 2160: smooth gradients compress better the more pixels share them.
@@ -206,6 +257,25 @@ pub const KEEP_CHOICES: [u32; 5] = [10, 30, 100, 500, 0];
 
 #[cfg(test)]
 mod tests {
+    /// A failed request isn't asked again by itself, other work (a new
+    /// recipe) still runs, and Try again or a working preview clears it.
+    #[test]
+    fn failures_block_only_what_failed_until_retried() {
+        let mut f = Failures::default();
+        f.fail(Work::Thumb, 7, "broken".into());
+        assert!(f.blocks(Work::Thumb, 7) && !f.blocks(Work::Thumb, 8) && !f.blocks(Work::Main, 7));
+        assert_eq!(f.message(), Some("broken"));
+        f.succeeded(Work::Thumb);
+        assert!(f.blocks(Work::Thumb, 7), "another thumbnail working doesn't retry it");
+        f.fail(Work::Main, 1, "worse".into());
+        assert!(f.blocks(Work::Main, 1) && !f.blocks(Work::Main, 2), "a new recipe is tried");
+        f.succeeded(Work::Main);
+        assert!(!f.blocks(Work::Thumb, 7) && !f.blocks(Work::Main, 1) && f.message().is_none());
+        f.fail(Work::Sizes, 3, "x".into());
+        f.retry();
+        assert!(!f.blocks(Work::Sizes, 3) && f.message().is_none());
+    }
+
     use super::*;
     use mandara_wallgen_model::Style;
 
