@@ -1,0 +1,776 @@
+//! Reading a config file value by value.
+//!
+//! A value this version can't read (a typo, or a setting a newer version
+//! wrote before a rollback) is contained to its own setting: it takes the
+//! setting's previous value or its default, and everything else in the
+//! file still applies. Saving writes the file's own text of such a value
+//! back while you haven't changed that setting, so upgrading again finds
+//! it there.
+//!
+//! None of this runs for a file that reads as a whole: that takes one parse,
+//! as before.
+
+use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
+
+use toml::{Table, Value};
+
+use crate::ShellConfig;
+
+/// One step of a path into the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Step {
+    Key(String),
+    /// A list entry: its position, and its identity (an `id` or `name`
+    /// field, as preference patches address entries) when it has one.
+    Item {
+        index: usize,
+        id: Option<(&'static str, String)>,
+    },
+}
+
+/// A value in the file that this version couldn't read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Repair {
+    steps: Vec<Step>,
+    /// The value as the file has it.
+    raw: Value,
+    /// Nothing took its place: the setting reads as its default, or the
+    /// list entry was left out. Otherwise the previous value was kept.
+    removed: bool,
+}
+
+impl Repair {
+    /// The setting as a dotted path (`bars.main.layout`); list entries by
+    /// identity (`desktop.widgets.items[clock-1]`) or position (`[2]`).
+    pub fn path(&self) -> String {
+        let mut out = String::new();
+        for step in &self.steps {
+            match step {
+                Step::Key(key) => {
+                    if !out.is_empty() {
+                        out.push('.');
+                    }
+                    out.push_str(key);
+                }
+                Step::Item { id: Some((_, id)), .. } => {
+                    out.push('[');
+                    out.push_str(id);
+                    out.push(']');
+                }
+                Step::Item { index, id: None } => {
+                    out.push('[');
+                    out.push_str(&index.to_string());
+                    out.push(']');
+                }
+            }
+        }
+        out
+    }
+
+    /// The file's own text of the value.
+    pub fn raw(&self) -> &Value {
+        &self.raw
+    }
+}
+
+/// A file read value by value: the config (before migrations) and what
+/// had to be repaired to read it.
+pub struct Salvaged {
+    pub config: ShellConfig,
+    pub repairs: Vec<Repair>,
+}
+
+/// Reads `text` as a config, containing every value this version can't
+/// read to its own setting. A repaired value takes its value in `base` (the
+/// config in use) when that has the setting, else its default. Only text
+/// that isn't TOML at all is an error.
+pub fn salvage(text: &str, base: Option<&ShellConfig>) -> Result<Salvaged, toml::de::Error> {
+    if let Ok(config) = toml::from_str::<ShellConfig>(text) {
+        return Ok(Salvaged {
+            config,
+            repairs: Vec::new(),
+        });
+    }
+    let found: Table = toml::from_str(text)?;
+    Ok(contain(found, base))
+}
+
+/// [`salvage`] of a file already read as a TOML table.
+pub(crate) fn contain(found: Table, base: Option<&ShellConfig>) -> Salvaged {
+    let base = base.and_then(|base| crate::profiles::to_table(base).ok());
+    let mut work = Work {
+        section: String::new(),
+        base: base.as_ref(),
+        repairs: Vec::new(),
+    };
+    let mut out = Table::new();
+    for (section, value) in found {
+        if fits(&section, &value) {
+            out.insert(section, value);
+            continue;
+        }
+        work.section.clone_from(&section);
+        let mut root = value.clone();
+        let mut raw = vec![Step::Key(section.clone())];
+        if work.refine(&mut root, &mut Vec::new(), &mut raw) {
+            out.insert(section, root);
+            continue;
+        }
+        // Nothing smaller holds the problem: the whole section goes back.
+        let fallback = work.fallback(&raw).filter(|value| fits(&section, value));
+        work.record(&raw, value, fallback.is_none());
+        if let Some(value) = fallback {
+            out.insert(section, value);
+        }
+    }
+    // Sections are independent fields, so sections that fit alone fit together.
+    let config = Value::Table(out).try_into().unwrap_or_default();
+    Salvaged {
+        config,
+        repairs: work.repairs,
+    }
+}
+
+/// Whether `value` reads as the config's `section`. A trial holds just that
+/// section (every section has its own defaults), so it costs that section,
+/// not the whole config.
+fn fits(section: &str, value: &Value) -> bool {
+    Value::Table(Table::from_iter([(section.to_string(), value.clone())]))
+        .try_into::<ShellConfig>()
+        .is_ok()
+}
+
+struct Work<'a> {
+    /// The top-level section being repaired.
+    section: String,
+    /// The config in use, as a table: where repaired values come from.
+    base: Option<&'a Table>,
+    repairs: Vec<Repair>,
+}
+
+impl Work<'_> {
+    fn fits(&self, root: &Value) -> bool {
+        fits(&self.section, root)
+    }
+
+    /// The config in use's value at `raw`, a path into the file.
+    fn fallback(&self, raw: &[Step]) -> Option<Value> {
+        let (first, rest) = raw.split_first()?;
+        let Step::Key(section) = first else {
+            return None;
+        };
+        let mut value = self.base?.get(section)?;
+        for step in rest {
+            value = match step {
+                Step::Key(key) => value.as_table()?.get(key)?,
+                Step::Item { id: Some(id), .. } => find(value.as_array()?, id)?,
+                // An entry without identity may be any of the base's.
+                Step::Item { id: None, .. } => return None,
+            };
+        }
+        Some(value.clone())
+    }
+
+    fn record(&mut self, raw: &[Step], value: Value, removed: bool) {
+        self.repairs.push(Repair {
+            steps: raw.to_vec(),
+            raw: value,
+            removed,
+        });
+    }
+
+    /// Repairs as little under `nav` as makes the section fit. `nav` walks
+    /// the section being built; `raw` is the same place in the file.
+    ///
+    /// Called with the file's value at `nav` and a section that doesn't
+    /// fit. `false` when nothing below `nav` holds the problem (the value
+    /// itself has to go), with the file's value still in place.
+    fn refine(&mut self, root: &mut Value, nav: &mut Vec<Step>, raw: &mut Vec<Step>) -> bool {
+        match at(root, nav).cloned() {
+            Some(Value::Table(table)) if !table.is_empty() => {
+                self.refine_table(root, nav, raw, table)
+            }
+            Some(Value::Array(items)) if !items.is_empty() => {
+                self.refine_array(root, nav, raw, items)
+            }
+            _ => false,
+        }
+    }
+
+    fn refine_table(
+        &mut self,
+        root: &mut Value,
+        nav: &mut Vec<Step>,
+        raw: &mut Vec<Step>,
+        table: Table,
+    ) -> bool {
+        // Every key at its fallback, then the file's values back one by one.
+        let fallbacks: Vec<Option<Value>> = table
+            .keys()
+            .map(|key| {
+                raw.push(Step::Key(key.clone()));
+                let fallback = self.fallback(raw);
+                raw.pop();
+                fallback
+            })
+            .collect();
+        let stripped: Table = table
+            .keys()
+            .zip(&fallbacks)
+            .filter_map(|(key, value)| Some((key.clone(), value.clone()?)))
+            .collect();
+        set(root, nav, Value::Table(stripped));
+        if self.fits(root) {
+            for ((key, value), fallback) in table.into_iter().zip(fallbacks) {
+                put(root, nav, &key, Some(value.clone()));
+                if self.fits(root) {
+                    continue;
+                }
+                nav.push(Step::Key(key.clone()));
+                raw.push(Step::Key(key.clone()));
+                let contained = self.refine(root, nav, raw);
+                if !contained {
+                    self.record(raw, value, fallback.is_none());
+                }
+                nav.pop();
+                raw.pop();
+                if !contained {
+                    put(root, nav, &key, fallback);
+                }
+            }
+            return true;
+        }
+        // An entry that can't be built up (a required field, a kind tag):
+        // find the one key that keeps it from loading.
+        for ((key, value), fallback) in table.iter().zip(&fallbacks) {
+            let mut trial = table.clone();
+            match fallback {
+                Some(value) => trial.insert(key.clone(), value.clone()),
+                None => trial.remove(key),
+            };
+            set(root, nav, Value::Table(trial.clone()));
+            if !self.fits(root) {
+                continue;
+            }
+            set(root, nav, Value::Table(table.clone()));
+            nav.push(Step::Key(key.clone()));
+            raw.push(Step::Key(key.clone()));
+            let contained = self.refine(root, nav, raw);
+            if !contained {
+                self.record(raw, value.clone(), fallback.is_none());
+            }
+            nav.pop();
+            raw.pop();
+            if !contained {
+                set(root, nav, Value::Table(trial));
+            }
+            return true;
+        }
+        set(root, nav, Value::Table(table));
+        false
+    }
+
+    fn refine_array(
+        &mut self,
+        root: &mut Value,
+        nav: &mut Vec<Step>,
+        raw: &mut Vec<Step>,
+        items: Vec<Value>,
+    ) -> bool {
+        set(root, nav, Value::Array(Vec::new()));
+        if !self.fits(root) {
+            // A fixed-length list: it goes back as a whole.
+            set(root, nav, Value::Array(items));
+            return false;
+        }
+        for (index, item) in items.into_iter().enumerate() {
+            raw.push(Step::Item {
+                index,
+                id: identity(&item),
+            });
+            let position = push(root, nav, item.clone());
+            if !self.fits(root) {
+                nav.push(Step::Item {
+                    index: position,
+                    id: None,
+                });
+                let contained = self.refine(root, nav, raw);
+                nav.pop();
+                if !contained {
+                    pop(root, nav);
+                    // The entry the config in use has under the same identity.
+                    let mut replaced = false;
+                    if let Some(previous) = self.fallback(raw) {
+                        push(root, nav, previous);
+                        replaced = self.fits(root);
+                        if !replaced {
+                            pop(root, nav);
+                        }
+                    }
+                    self.record(raw, item, !replaced);
+                }
+            }
+            raw.pop();
+        }
+        true
+    }
+}
+
+/// A list entry's identity, as preference patches address entries.
+fn identity(item: &Value) -> Option<(&'static str, String)> {
+    let table = item.as_table()?;
+    ["id", "name"].into_iter().find_map(|field| {
+        let id = table.get(field)?.as_str().filter(|id| !id.is_empty())?;
+        Some((field, id.to_string()))
+    })
+}
+
+fn find<'v>(items: &'v [Value], (field, id): &(&'static str, String)) -> Option<&'v Value> {
+    items
+        .iter()
+        .find(|item| item.get(*field).and_then(Value::as_str) == Some(id.as_str()))
+}
+
+fn find_index(items: &[Value], (field, id): &(&'static str, String)) -> Option<usize> {
+    items
+        .iter()
+        .position(|item| item.get(*field).and_then(Value::as_str) == Some(id.as_str()))
+}
+
+/// The value at `nav` (positions are into the section being built).
+fn at<'v>(mut value: &'v Value, nav: &[Step]) -> Option<&'v Value> {
+    for step in nav {
+        value = match step {
+            Step::Key(key) => value.as_table()?.get(key)?,
+            Step::Item { index, .. } => value.as_array()?.get(*index)?,
+        };
+    }
+    Some(value)
+}
+
+fn at_mut<'v>(mut value: &'v mut Value, nav: &[Step]) -> Option<&'v mut Value> {
+    for step in nav {
+        value = match step {
+            Step::Key(key) => value.as_table_mut()?.get_mut(key)?,
+            Step::Item { index, .. } => value.as_array_mut()?.get_mut(*index)?,
+        };
+    }
+    Some(value)
+}
+
+fn set(root: &mut Value, nav: &[Step], value: Value) {
+    if let Some(slot) = at_mut(root, nav) {
+        *slot = value;
+    }
+}
+
+/// Sets (or, with `None`, removes) `key` of the table at `nav`.
+fn put(root: &mut Value, nav: &[Step], key: &str, value: Option<Value>) {
+    if let Some(table) = at_mut(root, nav).and_then(Value::as_table_mut) {
+        match value {
+            Some(value) => table.insert(key.to_string(), value),
+            None => table.remove(key),
+        };
+    }
+}
+
+/// Appends to the list at `nav`; returns the new entry's position.
+fn push(root: &mut Value, nav: &[Step], value: Value) -> usize {
+    at_mut(root, nav)
+        .and_then(Value::as_array_mut)
+        .map_or(0, |items| {
+            items.push(value);
+            items.len() - 1
+        })
+}
+
+fn pop(root: &mut Value, nav: &[Step]) {
+    if let Some(items) = at_mut(root, nav).and_then(Value::as_array_mut) {
+        items.pop();
+    }
+}
+
+/// Writes the file's text of each repaired value back into `out` (the
+/// config being saved) where you haven't changed that setting: where `out`
+/// still equals `saved`, the config as read from the file. `file` is the
+/// file as a table.
+///
+/// An entry of a list without identities can't be told apart from its
+/// neighbours, so the whole list is carried over while the list is
+/// unchanged.
+pub(crate) fn restore(out: &mut Table, saved: &Table, file: &Table, repairs: &[Repair]) {
+    let mut done: Vec<&[Step]> = Vec::new();
+    for repair in repairs {
+        let anonymous = repair
+            .steps
+            .iter()
+            .position(|step| matches!(step, Step::Item { id: None, .. }));
+        let (steps, raw, removed) = match anonymous {
+            Some(list) => {
+                let steps = &repair.steps[..list];
+                let Some(raw) = lookup(file, steps) else {
+                    continue;
+                };
+                (steps, raw, false)
+            }
+            None => (repair.steps.as_slice(), &repair.raw, repair.removed),
+        };
+        if done.contains(&steps) {
+            continue;
+        }
+        done.push(steps);
+        let Some((last, parent)) = steps.split_last() else {
+            continue;
+        };
+        let before = lookup_table(saved, parent);
+        match last {
+            Step::Key(key) => {
+                let Some(target) = table_mut(out, parent) else {
+                    continue;
+                };
+                if target.get(key) == before.and_then(|table| table.get(key)) {
+                    target.insert(key.clone(), raw.clone());
+                }
+            }
+            Step::Item { index, id: Some(id) } => {
+                let Some(items) = list_mut(out, parent) else {
+                    continue;
+                };
+                match find_index(items, id) {
+                    // Left out when read: it goes back where it was.
+                    None if removed => items.insert((*index).min(items.len()), raw.clone()),
+                    Some(at) if !removed => {
+                        let previous = lookup_list(saved, parent).and_then(|list| find(list, id));
+                        if previous == Some(&items[at]) {
+                            items[at] = raw.clone();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Step::Item { id: None, .. } => {}
+        }
+    }
+}
+
+/// The value at `steps` in a table shaped like the file (entries by identity).
+fn lookup<'v>(table: &'v Table, steps: &[Step]) -> Option<&'v Value> {
+    let (first, rest) = steps.split_first()?;
+    let Step::Key(key) = first else {
+        return None;
+    };
+    let mut value = table.get(key)?;
+    for step in rest {
+        value = match step {
+            Step::Key(key) => value.as_table()?.get(key)?,
+            Step::Item { id: Some(id), .. } => find(value.as_array()?, id)?,
+            Step::Item { id: None, .. } => return None,
+        };
+    }
+    Some(value)
+}
+
+fn lookup_table<'v>(table: &'v Table, steps: &[Step]) -> Option<&'v Table> {
+    if steps.is_empty() {
+        return Some(table);
+    }
+    lookup(table, steps)?.as_table()
+}
+
+fn lookup_list<'v>(table: &'v Table, steps: &[Step]) -> Option<&'v Vec<Value>> {
+    lookup(table, steps)?.as_array()
+}
+
+/// The table at `steps` in `out`. A table the config being saved doesn't
+/// have is never made up: a section only an older version wrote (the
+/// single `[bar]`, moved into `[bars]` on load) would come back to life.
+fn table_mut<'v>(out: &'v mut Table, steps: &[Step]) -> Option<&'v mut Table> {
+    if steps.is_empty() {
+        return Some(out);
+    }
+    let (last, parent) = steps.split_last()?;
+    let value = match last {
+        Step::Key(key) => table_mut(out, parent)?.get_mut(key)?,
+        Step::Item { id: Some(id), .. } => {
+            let items = list_mut(out, parent)?;
+            let at = find_index(items, id)?;
+            &mut items[at]
+        }
+        Step::Item { id: None, .. } => return None,
+    };
+    value.as_table_mut()
+}
+
+fn list_mut<'v>(out: &'v mut Table, steps: &[Step]) -> Option<&'v mut Vec<Value>> {
+    let (Step::Key(key), parent) = steps.split_last()? else {
+        return None;
+    };
+    table_mut(out, parent)?.get_mut(key)?.as_array_mut()
+}
+
+/// Most distinct values [`first_report`] remembers; later ones are always
+/// reported (a file is never that broken in practice).
+const REPORTED_LIMIT: usize = 512;
+
+/// Whether `what` (a setting and its value) is reported for the first time
+/// in this process. A value kept in the file is repaired on every read, and
+/// the log should say so once.
+pub fn first_report(what: &str) -> bool {
+    static REPORTED: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    what.hash(&mut hasher);
+    let key = hasher.finish();
+    let mut reported = REPORTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let reported = reported.get_or_insert_with(HashSet::new);
+    if reported.contains(&key) {
+        return false;
+    }
+    if reported.len() < REPORTED_LIMIT {
+        reported.insert(key);
+    }
+    true
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a newer Mandara might write for a choice this one doesn't have.
+    const FUTURE: &str = "from-a-newer-mandara";
+
+    fn path(steps: &[Step]) -> String {
+        Repair {
+            steps: steps.to_vec(),
+            raw: Value::Boolean(true),
+            removed: true,
+        }
+        .path()
+    }
+
+    /// Every string in `value`, by path; only the first entry of each list
+    /// (its entries share one type).
+    fn strings(value: &Value, steps: &mut Vec<Step>, out: &mut Vec<Vec<Step>>) {
+        match value {
+            Value::Table(table) => {
+                for (key, value) in table {
+                    steps.push(Step::Key(key.clone()));
+                    strings(value, steps, out);
+                    steps.pop();
+                }
+            }
+            Value::Array(items) => {
+                if let Some(item) = items.first() {
+                    steps.push(Step::Item {
+                        index: 0,
+                        id: identity(item),
+                    });
+                    strings(item, steps, out);
+                    steps.pop();
+                }
+            }
+            Value::String(_) => out.push(steps.clone()),
+            _ => {}
+        }
+    }
+
+    /// Every scalar in `value`, by path (lists by position).
+    fn scalars(value: &Value, steps: &mut Vec<Step>, out: &mut Vec<(Vec<Step>, Value)>) {
+        match value {
+            Value::Table(table) => {
+                for (key, value) in table {
+                    steps.push(Step::Key(key.clone()));
+                    scalars(value, steps, out);
+                    steps.pop();
+                }
+            }
+            Value::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    steps.push(Step::Item { index, id: None });
+                    scalars(item, steps, out);
+                    steps.pop();
+                }
+            }
+            value => out.push((steps.clone(), value.clone())),
+        }
+    }
+
+    fn put_at(table: &mut Table, steps: &[Step], value: Value) {
+        let (Step::Key(first), rest) = steps.split_first().unwrap() else {
+            unreachable!()
+        };
+        let mut slot = table.get_mut(first).unwrap();
+        for step in rest {
+            slot = match step {
+                Step::Key(key) => slot.as_table_mut().unwrap().get_mut(key).unwrap(),
+                Step::Item { index, .. } => &mut slot.as_array_mut().unwrap()[*index],
+            };
+        }
+        *slot = value;
+    }
+
+    /// `steps` with list entries by position, the way [`scalars`] names them.
+    fn positional(steps: &[Step]) -> Vec<Step> {
+        steps
+            .iter()
+            .map(|step| match step {
+                Step::Item { index, .. } => Step::Item {
+                    index: *index,
+                    id: None,
+                },
+                key => key.clone(),
+            })
+            .collect()
+    }
+
+    /// A config with entries in its lists, so their enums are covered too.
+    fn rich() -> ShellConfig {
+        use crate::desktop_widgets::{DesktopWidget, MonitorWidget, WidgetKind};
+        let mut config = ShellConfig::default();
+        config.desktop.widgets.items.push(DesktopWidget {
+            id: "monitor-1".into(),
+            kind: WidgetKind::Monitor(MonitorWidget::default()),
+            ..Default::default()
+        });
+        config.compositor.outputs.push(crate::outputs::OutputConfig {
+            name: "DP-1".into(),
+            scale: Some(1.25),
+            ..Default::default()
+        });
+        config
+    }
+
+    /// Property: every enum in the config, set to a value this version
+    /// doesn't know, is contained. The file still loads; nothing outside
+    /// the setting (or the list entry that holds it) changes; and saving
+    /// with the setting untouched writes the newer value back.
+    #[test]
+    fn every_enum_set_to_an_unknown_value_is_contained_and_kept() {
+        let original = crate::profiles::to_table(&rich()).unwrap();
+        let mut paths = Vec::new();
+        strings(&Value::Table(original.clone()), &mut Vec::new(), &mut paths);
+        let mut before = Vec::new();
+        scalars(&Value::Table(original.clone()), &mut Vec::new(), &mut before);
+        let mut enums = 0;
+        for steps in &paths {
+            let mut file = original.clone();
+            put_at(&mut file, steps, Value::String(FUTURE.into()));
+            let text = toml::to_string(&file).unwrap();
+            if toml::from_str::<ShellConfig>(&text).is_ok() {
+                continue; // Free text: any string reads.
+            }
+            enums += 1;
+            let where_ = path(steps);
+            let salvaged = salvage(&text, None).unwrap_or_else(|e| panic!("{where_}: {e}"));
+            assert!(!salvaged.repairs.is_empty(), "{where_}: nothing repaired");
+            for repair in &salvaged.repairs {
+                assert!(
+                    steps.starts_with(&repair.steps),
+                    "{where_}: repaired {} instead",
+                    repair.path()
+                );
+            }
+            // Outside the repaired setting (and a list whose entries moved up),
+            // every value reads as the file has it.
+            let after = crate::profiles::to_table(&salvaged.config).unwrap();
+            let mut read = Vec::new();
+            scalars(&Value::Table(after.clone()), &mut Vec::new(), &mut read);
+            for repair in &salvaged.repairs {
+                let unit = positional(&repair.steps);
+                let unit = match unit.iter().rposition(|step| matches!(step, Step::Item { .. })) {
+                    Some(list) if repair.removed => unit[..list].to_vec(),
+                    _ => unit,
+                };
+                for (at, value) in &before {
+                    if at.starts_with(&unit) || at == &positional(steps) {
+                        continue;
+                    }
+                    let now = read.iter().find(|(other, _)| other == at).map(|(_, v)| v);
+                    assert_eq!(now, Some(value), "{where_}: {} changed", path(at));
+                }
+            }
+            // Saved untouched, the newer value is written back.
+            let mut out = after.clone();
+            restore(&mut out, &after, &file, &salvaged.repairs);
+            assert_eq!(out, file, "{where_}: not written back as it was");
+        }
+        assert!(enums >= 150, "only {enums} enum settings were found");
+    }
+
+    #[test]
+    fn a_bad_value_deep_in_a_list_entry_is_contained_to_that_value() {
+        let text = format!(
+            "[bars]\norder = [\"main\"]\n[bars.main]\nheight = 37.0\nlayout = \"{FUTURE}\"\n\
+             [[desktop.widgets.items]]\nid = \"clock-1\"\nkind = \"clock\"\n\
+             [desktop.widgets.items.place]\nanchor = \"{FUTURE}\"\nx = 0.25\n\
+             [[desktop.widgets.items]]\nid = \"future-1\"\nkind = \"{FUTURE}\"\n\
+             [[desktop.widgets.items]]\nid = \"monitor-1\"\nkind = \"monitor\"\n"
+        );
+        let salvaged = salvage(&text, None).unwrap();
+        let paths: Vec<String> = salvaged.repairs.iter().map(Repair::path).collect();
+        assert_eq!(
+            paths,
+            [
+                "bars.main.layout",
+                "desktop.widgets.items[clock-1].place.anchor",
+                "desktop.widgets.items[future-1]",
+            ]
+        );
+        let config = salvaged.config;
+        assert_eq!(config.bars.bars["main"].height, 37.0);
+        let ids: Vec<&str> = config
+            .desktop
+            .widgets
+            .items
+            .iter()
+            .map(|widget| widget.id.as_str())
+            .collect();
+        assert_eq!(ids, ["clock-1", "monitor-1"], "only the unknown kind is left out");
+        assert_eq!(config.desktop.widgets.items[0].place.x, 0.25);
+    }
+
+    #[test]
+    fn a_repaired_value_keeps_the_value_in_use() {
+        let mut base = ShellConfig::default();
+        base.bars.bars.get_mut("main").unwrap().layout = crate::BarLayout::default();
+        let in_use = crate::profiles::to_table(&base).unwrap()["bars"]["main"]["layout"].clone();
+        let text = format!("[bars.main]\nheight = 41.0\nlayout = \"{FUTURE}\"\n");
+        let salvaged = salvage(&text, Some(&base)).unwrap();
+        assert_eq!(salvaged.repairs.len(), 1);
+        assert!(!salvaged.repairs[0].removed, "the value in use took its place");
+        let read = crate::profiles::to_table(&salvaged.config).unwrap();
+        assert_eq!(read["bars"]["main"]["layout"], in_use);
+        assert_eq!(salvaged.config.bars.bars["main"].height, 41.0);
+    }
+
+    #[test]
+    fn a_changed_setting_wins_over_the_newer_value() {
+        let text = format!("[bars.main]\nlayout = \"{FUTURE}\"\n[[desktop.widgets.items]]\nid = \"future-1\"\nkind = \"{FUTURE}\"\n");
+        let file: Table = toml::from_str(&text).unwrap();
+        let salvaged = salvage(&text, None).unwrap();
+        let saved = crate::profiles::to_table(&salvaged.config).unwrap();
+        let mut edited = salvaged.config.clone();
+        edited.bars.bars.get_mut("main").unwrap().height = 45.0;
+        edited.desktop.widgets.items.clear();
+        let mut changed = crate::profiles::to_table(&edited).unwrap();
+        let picked = changed["bars"]["main"]["layout"].clone();
+        put_at(&mut changed, &[Step::Key("bars".into()), Step::Key("main".into()), Step::Key("layout".into())], Value::String("x".into()));
+        let mut out = changed.clone();
+        restore(&mut out, &saved, &file, &salvaged.repairs);
+        assert_eq!(out["bars"]["main"]["layout"].as_str(), Some("x"), "your own pick stays");
+        assert_ne!(picked.as_str(), Some("x"));
+        // An entry this version left out goes back where it was.
+        let items = out["desktop"]["widgets"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"].as_str(), Some("future-1"));
+    }
+
+    #[test]
+    fn repairs_are_reported_once() {
+        let what = format!("{FUTURE}-report-test");
+        assert!(first_report(&what));
+        assert!(!first_report(&what));
+    }
+}

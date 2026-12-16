@@ -33,6 +33,102 @@ struct Edit {
     order: Option<Order>,
 }
 
+/// What [`ConfigPatch::apply_contained`] made of a patch.
+#[derive(Clone, Debug)]
+pub struct Applied {
+    pub config: ShellConfig,
+    /// The settings it left out, as dotted paths (`bars.main.layout`; list
+    /// entries by identity, `desktop.widgets.items[clock-1]`).
+    pub rejected: Vec<String>,
+}
+
+impl Edit {
+    fn apply(&self, root: &mut Value) -> Result<()> {
+        if let Some(order) = &self.order {
+            if let Some(array) = at(root, &self.path)?.and_then(Value::as_array_mut) {
+                array.sort_by_key(|item| {
+                    item.get(&order.field)
+                        .and_then(Value::as_str)
+                        .and_then(|id| order.ids.iter().position(|expected| expected == id))
+                        .unwrap_or(order.ids.len())
+                });
+            }
+            return Ok(());
+        }
+        let Some((part, parents)) = self.path.split_last() else {
+            anyhow::bail!("a preference edit must name a field");
+        };
+        let Some(parent) = at(root, parents)? else {
+            return Ok(());
+        };
+        match part {
+            Part::Key(key) => {
+                let object = parent
+                    .as_object_mut()
+                    .ok_or_else(|| anyhow::anyhow!("preference parent is not an object"))?;
+                if let Some(value) = &self.value {
+                    object.insert(key.clone(), value.clone());
+                } else {
+                    object.remove(key);
+                }
+            }
+            Part::Item { field, id } => {
+                let array = parent
+                    .as_array_mut()
+                    .ok_or_else(|| anyhow::anyhow!("preference parent is not a list"))?;
+                let index = array
+                    .iter()
+                    .position(|item| item.get(field).and_then(Value::as_str) == Some(id));
+                match (&self.value, index) {
+                    (Some(value), Some(index)) => {
+                        ensure!(
+                            value.get(field).and_then(Value::as_str) == Some(id),
+                            "preference item identity changed"
+                        );
+                        array[index] = value.clone();
+                    }
+                    (Some(value), None) => {
+                        ensure!(
+                            value.get(field).and_then(Value::as_str) == Some(id),
+                            "preference item identity changed"
+                        );
+                        array.push(value.clone());
+                    }
+                    (None, Some(index)) => {
+                        array.remove(index);
+                    }
+                    (None, None) => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The setting this edit changes, as a dotted path.
+    fn describe(&self) -> String {
+        let mut out = String::new();
+        for part in &self.path {
+            match part {
+                Part::Key(key) => {
+                    if !out.is_empty() {
+                        out.push('.');
+                    }
+                    out.push_str(key);
+                }
+                Part::Item { id, .. } => {
+                    out.push('[');
+                    out.push_str(id);
+                    out.push(']');
+                }
+            }
+        }
+        if self.order.is_some() {
+            out.push_str(" (order)");
+        }
+        out
+    }
+}
+
 fn identities<'a>(items: &'a [Value], field: &str) -> Option<Vec<&'a str>> {
     let ids = items
         .iter()
@@ -133,68 +229,50 @@ impl ConfigPatch {
     pub fn apply(&self, config: &ShellConfig) -> Result<ShellConfig> {
         let mut root = serde_json::to_value(config)?;
         for edit in &self.edits {
-            if let Some(order) = &edit.order {
-                if let Some(array) = at(&mut root, &edit.path)?.and_then(Value::as_array_mut) {
-                    array.sort_by_key(|item| {
-                        item.get(&order.field)
-                            .and_then(Value::as_str)
-                            .and_then(|id| order.ids.iter().position(|expected| expected == id))
-                            .unwrap_or(order.ids.len())
-                    });
-                }
-                continue;
-            }
-            let Some((part, parents)) = edit.path.split_last() else {
-                anyhow::bail!("a preference edit must name a field");
-            };
-            let Some(parent) = at(&mut root, parents)? else {
-                continue;
-            };
-            match part {
-                Part::Key(key) => {
-                    let object = parent
-                        .as_object_mut()
-                        .ok_or_else(|| anyhow::anyhow!("preference parent is not an object"))?;
-                    if let Some(value) = &edit.value {
-                        object.insert(key.clone(), value.clone());
-                    } else {
-                        object.remove(key);
-                    }
-                }
-                Part::Item { field, id } => {
-                    let array = parent
-                        .as_array_mut()
-                        .ok_or_else(|| anyhow::anyhow!("preference parent is not a list"))?;
-                    let index = array
-                        .iter()
-                        .position(|item| item.get(field).and_then(Value::as_str) == Some(id));
-                    match (&edit.value, index) {
-                        (Some(value), Some(index)) => {
-                            ensure!(
-                                value.get(field).and_then(Value::as_str) == Some(id),
-                                "preference item identity changed"
-                            );
-                            array[index] = value.clone();
-                        }
-                        (Some(value), None) => {
-                            ensure!(
-                                value.get(field).and_then(Value::as_str) == Some(id),
-                                "preference item identity changed"
-                            );
-                            array.push(value.clone());
-                        }
-                        (None, Some(index)) => {
-                            array.remove(index);
-                        }
-                        (None, None) => {}
-                    }
-                }
-            }
+            edit.apply(&mut root)?;
         }
         let mut next: ShellConfig = serde_json::from_value(root)?;
         crate::plugin_grants::reconcile(&config.plugins, &mut next.plugins);
         next.integrations.app_themes.validate()?;
         Ok(next)
+    }
+
+    /// Applies every edit this version can read and leaves the others out:
+    /// a value it doesn't know (a choice a newer Studio added), or one that
+    /// doesn't fit its setting, keeps that setting's current value. A patch
+    /// whose edits all read costs what [`ConfigPatch::apply`] does; only a
+    /// failing one is retried edit by edit.
+    pub fn apply_contained(&self, config: &ShellConfig) -> Result<Applied> {
+        if let Ok(config) = self.apply(config) {
+            return Ok(Applied {
+                config,
+                rejected: Vec::new(),
+            });
+        }
+        let mut root = serde_json::to_value(config)?;
+        let mut next = config.clone();
+        let mut take = |edit: &Edit| {
+            let mut trial = root.clone();
+            if edit.apply(&mut trial).is_err() {
+                return false;
+            }
+            let Ok(mut read) = serde_json::from_value::<ShellConfig>(trial.clone()) else {
+                return false;
+            };
+            crate::plugin_grants::reconcile(&config.plugins, &mut read.plugins);
+            if read.integrations.app_themes.validate().is_err() {
+                return false;
+            }
+            (root, next) = (trial, read);
+            true
+        };
+        let mut rejected: Vec<&Edit> = self.edits.iter().filter(|edit| !take(edit)).collect();
+        // One more try for an edit that only fits after a later one.
+        rejected.retain(|edit| !take(edit));
+        Ok(Applied {
+            config: next,
+            rejected: rejected.iter().map(|edit| edit.describe()).collect(),
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -413,6 +491,45 @@ mod tests {
                 .settings
                 .contains_key("notes")
         );
+    }
+
+    /// A newer Studio's batch: one choice this version doesn't have, next to
+    /// edits it reads. Those apply; the unknown one keeps its current value
+    /// and is named.
+    #[test]
+    fn a_batch_with_one_unknown_value_applies_the_rest() {
+        let mut current = ShellConfig::default();
+        current.bar_mut().layout = crate::BarLayout::Notch;
+        current.desktop.widgets.items.push(DesktopWidget {
+            id: "monitor-1".into(),
+            kind: WidgetKind::Monitor(MonitorWidget::default()),
+            ..Default::default()
+        });
+        let mut edited = current.clone();
+        edited.bar_mut().height = 41.0;
+        edited.theme.mode = crate::ThemeMode::Light;
+        edited.desktop.widgets.items[0].place.scale = 1.5;
+        let mut patch = serde_json::to_value(ConfigPatch::between(&current, &edited).unwrap()).unwrap();
+        let edits = patch["edits"].as_array_mut().unwrap();
+        edits.push(serde_json::json!({"path": ["bars", "main", "layout"], "value": "from-a-newer-mandara"}));
+        edits.push(serde_json::json!({"path": ["desktop", "widgets", "items", {"field": "id", "id": "monitor-1"}, "look", "plate"], "value": "from-a-newer-mandara"}));
+        let patch: ConfigPatch = serde_json::from_value(patch).unwrap();
+        assert!(patch.apply(&current).is_err(), "the whole batch doesn't read");
+        let applied = patch.apply_contained(&current).unwrap();
+        assert_eq!(
+            applied.rejected,
+            ["bars.main.layout", "desktop.widgets.items[monitor-1].look.plate"]
+        );
+        let mut expected = edited.clone();
+        expected.bar_mut().layout = crate::BarLayout::Notch;
+        assert_eq!(applied.config, expected, "every other edit applied");
+        // A batch that reads applies as a whole, with nothing left out.
+        let whole = ConfigPatch::between(&current, &edited)
+            .unwrap()
+            .apply_contained(&current)
+            .unwrap();
+        assert!(whole.rejected.is_empty());
+        assert_eq!(whole.config, edited);
     }
 
     #[test]

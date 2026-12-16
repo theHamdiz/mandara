@@ -11281,3 +11281,6 @@
 "Wi-Fi password" = "Wi-Fi పాస్‌వర్డ్"
 "{network} needs a password to connect." = "కలవడానికి {network} కు పాస్‌వర్డ్ కావాలి."
 "That's too long: at most {n} characters" = "చాలా పొడవుగా ఉంది: గరిష్టంగా {n} అక్షరాలు"
+"The running shell is older than Studio" = "నడుస్తున్న షెల్ Studio కంటే పాతది"
+"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "అది {settings} ను వర్తింపజేయలేకపోయింది, కాబట్టి ప్రస్తుతానికి వాటి ప్రస్తుత విలువలనే ఉంచుతుంది. Studio వాటిని సేవ్ చేసింది, షెల్ పునఃప్రారంభమైనప్పుడు అవి అమలులోకి వస్తాయి."
+"Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written." = "Mandara {settings} ను చదవలేదు ({error}). మిగతావన్నీ లోడ్ అవుతాయి, ఇవి ఫైల్‌లో రాసినట్లే ఉంటాయి."

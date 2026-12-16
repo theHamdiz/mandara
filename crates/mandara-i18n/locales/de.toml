@@ -11620,3 +11620,6 @@
 "Wi-Fi password" = "WLAN-Passwort"
 "{network} needs a password to connect." = "{network} benötigt ein Passwort zum Verbinden."
 "That's too long: at most {n} characters" = "Zu lang: höchstens {n} Zeichen"
+"The running shell is older than Studio" = "Die laufende Shell ist älter als Studio"
+"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "Sie konnte {settings} nicht übernehmen und behält vorerst die aktuellen Werte. Studio hat sie gespeichert; sie gelten, sobald die Shell neu startet."
+"Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written." = "Mandara kann {settings} nicht lesen ({error}). Alles andere wird geladen, und diese Werte bleiben so in der Datei, wie sie dort stehen."

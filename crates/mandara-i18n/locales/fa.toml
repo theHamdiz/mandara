@@ -11381,3 +11381,6 @@
 "Wi-Fi password" = "گذرواژهٔ Wi-Fi"
 "{network} needs a password to connect." = "{network} برای اتصال به گذرواژه نیاز دارد."
 "That's too long: at most {n} characters" = "خیلی طولانی است: حداکثر {n} نویسه"
+"The running shell is older than Studio" = "پوستهٔ در حال اجرا از Studio قدیمی‌تر است"
+"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "نتوانست {settings} را اعمال کند، پس فعلاً مقدارهای کنونی را نگه می‌دارد. Studio آن‌ها را ذخیره کرد و با راه‌اندازی دوبارهٔ پوسته اعمال می‌شوند."
+"Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written." = "Mandara نمی‌تواند {settings} را بخواند ({error}). بقیه بارگذاری می‌شود و این‌ها همان‌طور که نوشته شده‌اند در فایل می‌مانند."

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use mandara_config::{ShellConfig, patch::ConfigPatch};
+use mandara_ui::state::Delivery;
 
 /// One coalesced request waits while the previous delivery is in flight.
 const PENDING_CONFIGS: usize = 1;
@@ -16,7 +17,7 @@ type Pending = Arc<Mutex<Option<Request>>>;
 struct Request {
     before: Arc<ShellConfig>,
     after: Arc<ShellConfig>,
-    reply: async_channel::Sender<bool>,
+    reply: async_channel::Sender<Delivery>,
 }
 
 pub struct Mirror {
@@ -35,10 +36,12 @@ impl Mirror {
             .spawn(move || {
                 forward(receiver, &worker_pending, &worker_alive, |patch| {
                     let Ok(json) = serde_json::to_string(&patch) else {
-                        return false;
+                        return Delivery::Failed;
                     };
-                    crate::ipc::send(&socket, &["config".into(), "patch".into(), json])
-                        .is_ok_and(|reply| reply.ok)
+                    match crate::ipc::send(&socket, &["config".into(), "patch".into(), json]) {
+                        Ok(reply) if reply.ok => delivery(reply.data.as_ref()),
+                        _ => Delivery::Failed,
+                    }
                 });
             })?;
         Ok(Self {
@@ -54,7 +57,7 @@ impl Mirror {
         &self,
         mut before: Arc<ShellConfig>,
         after: Arc<ShellConfig>,
-    ) -> Option<async_channel::Receiver<bool>> {
+    ) -> Option<async_channel::Receiver<Delivery>> {
         let wait = self.alive.load(Ordering::Relaxed);
         let (reply, received) = async_channel::bounded(1);
         let mut slot = self.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -76,19 +79,40 @@ impl Mirror {
     }
 }
 
+/// What the shell's reply to `config patch` says: applied whole, or all
+/// but the settings it lists as rejected (an older shell can't read them).
+fn delivery(data: Option<&serde_json::Value>) -> Delivery {
+    let rejected: Vec<String> = data
+        .and_then(|data| data.get("rejected"))
+        .and_then(serde_json::Value::as_array)
+        .map(|settings| {
+            settings
+                .iter()
+                .filter_map(|setting| setting.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if rejected.is_empty() {
+        Delivery::Applied
+    } else {
+        Delivery::Partial(rejected)
+    }
+}
+
 fn forward(
     receiver: async_channel::Receiver<()>,
     pending: &Pending,
     alive: &AtomicBool,
-    mut deliver: impl FnMut(ConfigPatch) -> bool,
+    mut deliver: impl FnMut(ConfigPatch) -> Delivery,
 ) {
     while receiver.recv_blocking().is_ok() {
         let Some(request) = pending.lock().unwrap_or_else(|e| e.into_inner()).take() else {
             continue;
         };
-        let ok = ConfigPatch::between(&request.before, &request.after).is_ok_and(&mut deliver);
-        alive.store(ok, Ordering::Relaxed);
-        let _ = request.reply.try_send(ok);
+        let delivered = ConfigPatch::between(&request.before, &request.after)
+            .map_or(Delivery::Failed, &mut deliver);
+        alive.store(delivered != Delivery::Failed, Ordering::Relaxed);
+        let _ = request.reply.try_send(delivered);
     }
 }
 
@@ -100,7 +124,7 @@ mod tests {
         mirror: &Mirror,
         before: &ShellConfig,
         after: &ShellConfig,
-    ) -> Option<async_channel::Receiver<bool>> {
+    ) -> Option<async_channel::Receiver<Delivery>> {
         mirror.queue(Arc::new(before.clone()), Arc::new(after.clone()))
     }
 
@@ -125,10 +149,10 @@ mod tests {
             "queueing is not an acknowledgement"
         );
         mirror.requests.close();
-        forward(requests, &mirror.pending, &mirror.alive, |_| false);
+        forward(requests, &mirror.pending, &mirror.alive, |_| Delivery::Failed);
         assert_eq!(
             reply.recv_blocking(),
-            Ok(false),
+            Ok(Delivery::Failed),
             "Studio must persist this edit itself"
         );
         assert!(!mirror.alive.load(Ordering::Relaxed));
@@ -153,10 +177,10 @@ mod tests {
         let mut sent = Vec::new();
         forward(requests, &mirror.pending, &mirror.alive, |patch| {
             sent.push(patch.apply(&a).unwrap());
-            true
+            Delivery::Applied
         });
         assert_eq!(sent, [c]);
-        assert_eq!(latest.recv_blocking(), Ok(true));
+        assert_eq!(latest.recv_blocking(), Ok(Delivery::Applied));
     }
 
     #[test]
@@ -193,9 +217,9 @@ mod tests {
                 before.plugins.granted("workshop")
             );
             assert_eq!(delivered.plugins.grants["workshop"].generation, 3);
-            true
+            Delivery::Applied
         });
-        assert_eq!(reply.recv_blocking(), Ok(true));
+        assert_eq!(reply.recv_blocking(), Ok(Delivery::Applied));
     }
 
     #[test]
@@ -215,11 +239,37 @@ mod tests {
                 latest = queue(&mirror, &b, &c);
                 mirror.requests.close();
             }
-            true
+            Delivery::Applied
         });
         assert_eq!(delivered, c);
-        assert_eq!(first.recv_blocking(), Ok(true));
-        assert_eq!(latest.unwrap().recv_blocking(), Ok(true));
+        assert_eq!(first.recv_blocking(), Ok(Delivery::Applied));
+        assert_eq!(latest.unwrap().recv_blocking(), Ok(Delivery::Applied));
+    }
+
+    /// An older shell applies what it can read and names the rest; Studio
+    /// hears which settings, so it saves them itself and says so.
+    #[test]
+    fn a_partial_apply_names_the_settings_the_shell_left_out() {
+        let applied = serde_json::json!({"applied": true});
+        assert_eq!(delivery(Some(&applied)), Delivery::Applied);
+        assert_eq!(delivery(None), Delivery::Applied);
+        let partial = serde_json::json!({"applied": "partial", "rejected": ["bars.main.layout"]});
+        assert_eq!(
+            delivery(Some(&partial)),
+            Delivery::Partial(vec!["bars.main.layout".into()])
+        );
+        let (mirror, requests) = fixture(true);
+        let a = ShellConfig::default();
+        let mut b = a.clone();
+        b.bar_mut().height = 37.0;
+        let reply = queue(&mirror, &a, &b).unwrap();
+        mirror.requests.close();
+        forward(requests, &mirror.pending, &mirror.alive, |_| delivery(Some(&partial)));
+        assert_eq!(
+            reply.recv_blocking(),
+            Ok(Delivery::Partial(vec!["bars.main.layout".into()]))
+        );
+        assert!(mirror.alive.load(Ordering::Relaxed), "the shell is still there");
     }
 
     #[test]
@@ -227,7 +277,7 @@ mod tests {
         let (mirror, requests) = fixture(false);
         assert!(queue(&mirror, &ShellConfig::default(), &ShellConfig::default()).is_none());
         mirror.requests.close();
-        forward(requests, &mirror.pending, &mirror.alive, |_| true);
+        forward(requests, &mirror.pending, &mirror.alive, |_| Delivery::Applied);
         assert!(mirror.alive.load(Ordering::Relaxed));
     }
 

@@ -6,6 +6,21 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Going back to an older Mandara, or updating while the shell runs, no
+longer costs you settings.
+
+### Fixed
+
+- **Settings from a newer Mandara no longer get in the way.** After going
+  back to an older version, or while a freshly updated Studio talks to a
+  shell that hasn't restarted yet, a choice the older version doesn't know
+  (a new layout, design, look or bar preset) now affects only that one
+  setting. Every other change still applies, saves keep working, and the
+  newer value stays in your config file, along with any settings the older
+  version doesn't recognise, so updating again brings it back. Studio tells
+  you when the running shell couldn't apply something yet and offers to
+  restart it. (#364)
+
 ## 0.53.1 — 2026-12-16
 
 The network panel joins secured networks: Mandara now asks for Wi-Fi,

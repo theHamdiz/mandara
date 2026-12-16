@@ -11623,3 +11623,6 @@
 "Wi-Fi password" = "Wi-Fi パスワード"
 "{network} needs a password to connect." = "{network} に接続するにはパスワードが必要です。"
 "That's too long: at most {n} characters" = "長すぎます：最大 {n} 文字"
+"The running shell is older than Studio" = "実行中のシェルは Studio より古いバージョンです"
+"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "{settings} を適用できなかったため、今は現在の値のままです。Studio が保存したので、シェルを再起動すると反映されます。"
+"Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written." = "Mandara は {settings} を読み取れません（{error}）。それ以外はすべて読み込まれ、これらは書かれたままファイルに残ります。"

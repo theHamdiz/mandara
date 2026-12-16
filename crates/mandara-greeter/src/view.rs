@@ -1670,7 +1670,8 @@ fn owned_sources(b: &Background) -> (Vec<std::path::PathBuf>, Vec<std::path::Pat
 /// image from `~/.config/mandara/config.toml`, not a video.
 fn own_wallpaper() -> Option<std::path::PathBuf> {
     let text = std::fs::read_to_string(mandara_config::paths::config_file()).ok()?;
-    let cfg: mandara_config::ShellConfig = toml::from_str(&text).ok()?;
+    // A value elsewhere in the file this version can't read doesn't hide it.
+    let cfg = mandara_config::salvage::salvage(&text, None).ok()?.config;
     // The one the shell shows (and shares with the login screen): the
     // light / dark variant when there is one.
     let path = mandara_config::desktop::effective_wallpaper(cfg.wallpaper.path.as_ref(), &cfg.wallpaper.variants, None, cfg.theme.mode.is_dark()).filter(|p| p.is_file())?;

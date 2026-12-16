@@ -279,9 +279,52 @@ pub fn open_studio_at(section: Option<String>, cx: &mut App) {
 pub struct ConfigMirror(pub std::rc::Rc<dyn Fn(
             std::sync::Arc<ShellConfig>,
             std::sync::Arc<ShellConfig>,
-        ) -> Option<async_channel::Receiver<bool>>,
+        ) -> Option<async_channel::Receiver<Delivery>>,
     >);
 impl Global for ConfigMirror {}
+
+/// How the other process took a forwarded change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// Applied whole; that process saves it.
+    Applied,
+    /// Applied but for these settings (dotted paths), which it can't read
+    /// (a shell older than this Studio). They keep their current value
+    /// there, so this process saves the change itself.
+    Partial(Vec<String>),
+    /// Not delivered: this process saves the change itself.
+    Failed,
+}
+
+/// Settings the running shell couldn't apply this session (see
+/// [`Delivery::Partial`]), until it restarts from Studio. Studio shows them.
+#[derive(Clone, Default)]
+pub struct ShellDeclined(pub std::rc::Rc<[String]>);
+impl Global for ShellDeclined {}
+
+/// Adds `settings` to [`ShellDeclined`] (each once).
+fn shell_declined(settings: Vec<String>, cx: &mut App) {
+    let known = cx.try_global::<ShellDeclined>().map(|declined| declined.0.clone()).unwrap_or_default();
+    if settings.iter().all(|setting| known.contains(setting)) {
+        return;
+    }
+    let mut all = known.to_vec();
+    for setting in settings {
+        if !all.contains(&setting) {
+            tracing::warn!("the running shell couldn't apply {setting}; Studio saves it instead");
+            all.push(setting);
+        }
+    }
+    cx.set_global(ShellDeclined(all.into()));
+}
+
+/// Forgets [`ShellDeclined`]: the shell is restarting into this version,
+/// which reads them from the saved file.
+pub fn clear_shell_declined(cx: &mut App) {
+    if cx.try_global::<ShellDeclined>().is_some_and(|declined| !declined.0.is_empty()) {
+        cx.set_global(ShellDeclined::default());
+    }
+}
 
 #[derive(Clone)]
 pub struct GlobalShell(pub Entity<ShellState>);
@@ -365,10 +408,15 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut ShellConfig)) {
         // edit must not discard an earlier failed delivery's local save.
         // The mirror closes superseded pending replies, keeping at most
         // one in-flight and one pending delivery waiter.
-        cx.spawn(async move |cx| {
-            if delivery.recv().await == Ok(false) {
-                cx.update(schedule_flush);
-            }
+        cx.spawn(async move |cx| match delivery.recv().await {
+            Ok(Delivery::Applied) | Err(_) => {}
+            Ok(Delivery::Failed) => cx.update(schedule_flush),
+            // The shell kept its own values for these: save the change
+            // here, so the file has it for the shell's next start.
+            Ok(Delivery::Partial(settings)) => cx.update(|cx| {
+                shell_declined(settings, cx);
+                schedule_flush(cx);
+            }),
         })
         .detach();
     } else {

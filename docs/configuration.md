@@ -45,14 +45,31 @@ they are on this machine, and permissions are given in Studio → Plugins.
 
 **A file Mandara can only partly read.** When `config.toml` has a value this
 version can't read (a typo, or a setting from a newer version after a
-downgrade), Mandara keeps every other value, puts the unreadable ones back
-to their defaults and shows a notification naming them. Your original file
-is kept beside it as `config.toml.invalid-<hash>`; the repaired settings are
-written with the next change you make. A file that isn't TOML at all is not
+rollback), only that setting is affected, however deep it sits (a bar's
+layout, one desktop widget's style). Every other value still loads. At
+start the setting takes its default; when the file changes while Mandara
+runs, it keeps the value already in use. A list entry this version can't
+read at all (a desktop widget of a newer kind) is left out of the running
+shell. Mandara writes each such value once to its log, and at start shows a
+notification naming them and keeps the file as it was beside it as
+`config.toml.invalid-<hash>` (the three newest copies are kept). The value
+itself stays in the file as written: saving carries its text over for as
+long as you leave that setting alone, so upgrading again finds it there.
+Pick something for that setting yourself and your choice replaces it.
+Studio → Maintenance → Config names these values too, and its Repair
+rewrites the file without them. A file that isn't TOML at all is not
 loaded: defaults run in memory and nothing is saved over the file until it
 is fixed (Studio → Maintenance → Config can rewrite it). Keys a newer
-version added that this one doesn't know are carried along when it saves.
-Comments in the file are not kept: Mandara rewrites it on every save.
+version added that this one doesn't know are carried along when it saves,
+also after a value was repaired. Comments in the file are not kept:
+Mandara rewrites it on every save.
+
+**A newer Studio and an older shell.** After an update, Studio may already
+be the new version while the shell still runs the old one until it
+restarts. Studio sends each change to the shell, which applies everything
+it can read and names the rest; those settings keep their current value in
+the running shell. Studio then saves the change to the file itself and
+shows which settings wait for the shell, with a **Restart shell** button.
 
 ### App theming (`[integrations]`)
 

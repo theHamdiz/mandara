@@ -11617,3 +11617,6 @@
 "Wi-Fi password" = "Wi-Fi 密码"
 "{network} needs a password to connect." = "{network} 需要密码才能连接。"
 "That's too long: at most {n} characters" = "太长了：最多 {n} 个字符"
+"The running shell is older than Studio" = "正在运行的 Shell 比 Studio 旧"
+"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "它无法应用 {settings}，因此暂时保留当前值。Studio 已保存这些设置，Shell 重启后即会生效。"
+"Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written." = "Mandara 无法读取 {settings}（{error}）。其余设置都会加载，这些值会按原样保留在文件中。"
