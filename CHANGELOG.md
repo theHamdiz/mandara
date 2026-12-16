@@ -220,7 +220,10 @@ can switch off in Studio → Plugins without losing a setting.
   now the same height, with long names and app lists ending in an
   ellipsis, so the rows line up. Only the cards on screen are drawn, so
   the catalog scrolls smoothly and Studio stays small. Leaving the page,
-  or switching App templates off, lets go of the whole catalog. (#341)
+  or switching App templates off, lets go of the whole catalog. Tab walks
+  through every card, scrolling each one into view, and a card keeps its
+  focus while you scroll away. The project cards in Studio → Universe
+  work the same way, and Tab now reaches their buttons too. (#341)
 
 ### Under the hood
 

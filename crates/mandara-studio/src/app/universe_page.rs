@@ -83,6 +83,8 @@ pub(super) struct Universe {
     /// Where the card grid starts in the page's scrolled content, as last
     /// measured (`None` until it has been drawn once).
     pub grid_top: Rc<Cell<Option<f32>>>,
+    /// The cards' keyboard focus: handles for the built cards only.
+    pub grid_focus: grid::GridFocus,
     pub loading: bool,
     pub error: Option<String>,
     pub started: bool,
@@ -101,6 +103,7 @@ impl Default for Universe {
             hay: Vec::new(),
             categories: Vec::new(),
             grid_top: Rc::default(),
+            grid_focus: grid::GridFocus::default(),
             loading: false,
             error: None,
             started: false,
@@ -484,17 +487,19 @@ impl StudioView {
                 card_height(fit.card_w),
                 self.universe.grid_top.get(),
                 &self.content_scroll,
+                &self.universe.grid_focus,
+                window,
             );
             // Only the rows on screen (and a few either side) are built:
             // every card is the same height, so the rest is empty space.
-            let (first, last) = (rows.first, rows.last);
-            let cards = shown[first..last]
-                .iter()
-                .enumerate()
-                .map(|(offset, project)| project_card(first + offset, project, fit.card_w, p));
+            let focus = self.universe.grid_focus.clone();
+            let mut card = |at: usize| shown.get(at).map(|project| project_card(at, project, fit.card_w, &focus, p, cx));
+            let cards: Vec<AnyElement> = (rows.first..rows.last).filter_map(&mut card).collect();
+            let kept = rows.kept.and_then(card);
             let grid = rows.render(
                 &fit,
                 cards,
+                kept,
                 self.universe.grid_top.clone(),
                 self.content_scroll.clone(),
                 cx.entity().downgrade(),
@@ -531,9 +536,19 @@ fn project_card(
     index: usize,
     project: &UniverseProject,
     width: f32,
+    focus: &grid::GridFocus,
     p: &MandaraPalette,
+    cx: &mut App,
 ) -> AnyElement {
     let banner_h = banner_height(width);
+    // Each action Tab reaches, by its place on the card.
+    let ring = p.primary.hsla();
+    let mut slot = 0u8;
+    let mut focusable = |button: gpui::Stateful<gpui::Div>, cx: &mut App| {
+        let handle = focus.handle(index, slot, cx);
+        slot += 1;
+        button.track_focus(&handle).focus(move |style| style.border_2().border_color(ring))
+    };
     let card_h = card_height(width);
     // The screenshot, else (missing, or failing to load) the icon.
     let banner_urls = [project.screenshot.as_str(), project.icon.as_str()];
@@ -544,24 +559,24 @@ fn project_card(
     if repo.starts_with("https://") {
         let href = repo.clone();
         buttons.push(
-            action_button(
+            focusable(action_button(
                 SharedString::from(format!("universe-repo-{index}")),
                 "github",
                 t("Visit repository"),
                 p,
-            )
+            ), cx)
             .on_click(move |_, _, _| open_url(href.clone()))
             .into_any_element(),
         );
     }
     if let Some(href) = issues {
         buttons.push(
-            action_button(
+            focusable(action_button(
                 SharedString::from(format!("universe-issue-{index}")),
                 "alert",
                 t("File an issue"),
                 p,
-            )
+            ), cx)
             .on_click(move |_, _, _| open_url(href.clone()))
             .into_any_element(),
         );
@@ -569,12 +584,12 @@ fn project_card(
     if site.starts_with("https://") {
         let href = site.clone();
         buttons.push(
-            action_button(
+            focusable(action_button(
                 SharedString::from(format!("universe-site-{index}")),
                 "external",
                 t("Visit website"),
                 p,
-            )
+            ), cx)
             .on_click(move |_, _, _| open_url(href.clone()))
             .into_any_element(),
         );

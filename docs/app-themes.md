@@ -97,7 +97,8 @@ category chips narrow it to one kind of app; search and category combine.
 Each card keeps the template's name, source, category and Update action
 together, and every card is the same height: a name or app list too long
 for it ends in an ellipsis. Only the cards on screen are drawn, and leaving the
-page lets go of the catalog. A card's switch enables or retires the template immediately; **Review**
+page lets go of the catalog. Tab walks through the cards, scrolling each into
+view, and a focused card keeps its focus while the page scrolls away. A card's switch enables or retires the template immediately; **Review**
 is there when you want to inspect the files first. Catalog entries already
 present in **Your templates** are hidden here. The page tabs (the same
 underlined bar as Themes, Desktop and Login & Lock) move between **Mandara
