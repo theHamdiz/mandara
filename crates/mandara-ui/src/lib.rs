@@ -8,6 +8,7 @@ pub mod backdrop;
 pub mod bar;
 pub mod bidi;
 pub mod bt_pairing;
+pub mod nm_secrets;
 pub mod calendar;
 mod capture_output;
 mod capture_pixels;

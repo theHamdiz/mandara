@@ -44,11 +44,14 @@ pub struct NetworkConfig {
     pub last_vpn: Option<String>,
     /// Notify when a VPN connects or drops.
     pub vpn_notifications: bool,
+    /// Mandara asks for Wi-Fi, 802.1X, VPN and mobile passwords that
+    /// NetworkManager needs (`org.freedesktop.NetworkManager.SecretAgent`).
+    pub secret_agent: bool,
 }
 
 impl Default for NetworkConfig {
     fn default() -> Self {
-        Self { hotspot_ssid: String::new(), hotspot_band: HotspotBand::Auto, last_vpn: None, vpn_notifications: true }
+        Self { hotspot_ssid: String::new(), hotspot_band: HotspotBand::Auto, last_vpn: None, vpn_notifications: true, secret_agent: true }
     }
 }
 

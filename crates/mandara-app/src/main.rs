@@ -574,6 +574,7 @@ fn run_shell() -> Result<()> {
         mandara_ui::keyring_prompt::init(cx);
         mandara_ui::keepassxc_prompt::init(cx);
         mandara_ui::bt_pairing::init(cx);
+        mandara_ui::nm_secrets::init(cx);
         mandara_ui::plugins::system_admin::init(cx);
         mandara_ui::plugins::compositor::init(cx);
         mandara_ui::workflow::init(cx);

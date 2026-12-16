@@ -244,6 +244,7 @@ impl StudioView {
         let note_el = st(cx).note.clone().map(|(text, error)| note(&text, error, p));
         let details = self.net_details(p, cx);
         let vpn = self.net_vpn(p, cx);
+        let secret_rows = self.rows(group(registry::system_settings::NETWORK_PASSWORDS), cfg, p, cx);
         let vpn_rows = self.rows(group(registry::system_settings::VPN), cfg, p, cx);
         let hotspot = self.net_hotspot(cfg, p, cx);
         let hotspot_rows = self.rows(group(registry::system_settings::HOTSPOT), cfg, p, cx);
@@ -257,6 +258,7 @@ impl StudioView {
             .gap(px(GROUP_SECTION_GAP_PX))
             .children(note_el)
             .child(section(t("Connections").into(), vec![details]))
+            .child(secret_rows)
             // Registry rows carry the group title; the bespoke card follows.
             .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(vpn_rows).child(vpn))
             .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(hotspot_rows).child(hotspot))

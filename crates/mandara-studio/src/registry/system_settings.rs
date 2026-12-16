@@ -63,6 +63,7 @@ pub const TOUCHPAD: &str = tk("Touchpad");
 pub const CURSOR: &str = tk("Cursor");
 pub const FOCUS: &str = tk("Focus");
 pub const VPN: &str = tk("VPN");
+pub const NETWORK_PASSWORDS: &str = tk("Network passwords");
 pub const HOTSPOT: &str = tk("Hotspot");
 pub const BLUETOOTH: &str = tk("Bluetooth");
 pub const PREFERRED: &str = tk("Preferred apps");
@@ -180,6 +181,14 @@ pub fn entries() -> Vec<Setting> {
     use Section::*;
     vec![
         // Network & Bluetooth
+        s(
+            Network,
+            NETWORK_PASSWORDS,
+            "/network/secret_agent",
+            tk("Password dialog"),
+            tk("Mandara asks for Wi-Fi, VPN and mobile passwords NetworkManager needs (restart the shell to apply)"),
+            Toggle,
+        ),
         s(
             Network,
             VPN,

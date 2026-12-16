@@ -71,6 +71,7 @@ pub mod net_speed;
 pub mod network;
 pub mod night_light;
 pub mod nm_admin;
+pub mod nm_agent;
 pub mod notifications;
 pub mod notify_policy;
 pub mod ocr;
