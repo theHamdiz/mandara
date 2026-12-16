@@ -44,8 +44,11 @@ const RECONNECT: Duration = Duration::from_secs(3);
 const RECONNECT_MAX: Duration = Duration::from_secs(60);
 /// A portal request nobody answered is forgotten after this long.
 const REQUEST_TTL: Duration = Duration::from_secs(3600);
-/// Portal requests awaiting an answer, at most (the oldest goes first).
-const MAX_REQUESTS: usize = 32;
+/// Portal requests awaiting an answer, at most, per app (its own oldest
+/// goes first) and overall (new ones are refused, never another app's
+/// evicted).
+const MAX_REQUESTS_PER_APP: usize = 8;
+const MAX_REQUESTS: usize = 256;
 /// States buffered for the UI.
 const UPDATE_QUEUE: usize = 8;
 const VIDEO_PREFIX: &str = "video";
@@ -546,19 +549,27 @@ fn camera_inotify(w: &Writer, scan: &dyn Fn(&Writer)) -> Result<(), String> {
 // Any app on the session bus can send a message that looks like the
 // portal's, so only authoritative ones change what counts as shared:
 //
-// - `Response` and `Session.Closed` count only from the portal itself: the
-//   bus-assigned unique name that owns `org.freedesktop.portal.Desktop`
-//   right now (followed through the bus's own `NameOwnerChanged`).
-// - A `Start` only opens a request, for a session on its caller's own
-//   session path, addressed to the portal. The portal's answer activates
-//   it only when it carries `streams`, which only a granted `Start`
-//   returns: any other call's answer on the same request path (an app can
-//   reuse the token on a harmless call) doesn't. Two `Start`s on one token
-//   can't be told apart, so neither counts. A `Start` without a
-//   `handle_token` can't be matched to its answer and is not counted, nor
-//   is a remote-desktop session that shares no screen (input only).
-// - A `Session.Close` call counts only from the session's creator.
-// - The portal restarting (or leaving) ends every session it held.
+// - `Response`, `Session.Closed` and the replies to `Start` count only from
+//   the portal itself: the bus-assigned unique name that owns
+//   `org.freedesktop.portal.Desktop` right now (followed through the bus's
+//   own `NameOwnerChanged`).
+// - A `Start` (addressed to the portal, for a session on its caller's own
+//   session path) only opens a pending request. The portal's reply to that
+//   call names the request object it really answers on; until it arrives
+//   (or if the bus doesn't deliver it) the path predicted from the
+//   `handle_token` stands in, and two `Start`s predicting one path keep
+//   neither prediction. A `Start` without a token waits for the reply.
+// - The portal's `Response` on that request activates the session only
+//   when it lists `streams`, which only a granted `Start` returns (another
+//   call's answer doesn't, nor does a remote-desktop session that shares
+//   no screen).
+// - `Request.Close` and `Session.Close` calls count only from the request's
+//   or session's own creator, addressed to the portal.
+// - The portal restarting (or leaving) ends every session it held; an app
+//   leaving ends its own.
+// - Pending requests are bounded per app (one app's pile drops only its own
+//   oldest) and overall (a full table refuses new ones instead of evicting
+//   another app's).
 //
 // A share that started before the watcher did is not seen: the bus offers
 // no list of running screen casts (portal session objects don't say what
@@ -571,15 +582,33 @@ struct Session {
     active: bool,
 }
 
+/// A `Start` the portal hasn't answered yet.
+#[derive(Clone, Debug)]
+struct Pending {
+    sender: String,
+    session: String,
+    /// The call's serial, until the portal's reply names its request.
+    serial: Option<u32>,
+    /// The request object the answer comes on: the portal's reply, else the
+    /// path its token predicts.
+    path: Option<String>,
+    at: std::time::Instant,
+}
+
 /// One bus message the screen watcher saw, reduced to what it decides on.
 /// `sender` is the bus-stamped unique name; nobody can forge it.
 #[derive(Debug)]
 enum PortalEvent {
     /// An app called `ScreenCast.Start` / `RemoteDesktop.Start`.
-    Start { sender: String, destination: String, session: String, token: Option<String>, app: AppUse },
+    Start { sender: String, destination: String, serial: u32, session: String, token: Option<String>, app: AppUse },
+    /// A reply to the call `serial` of `destination`: the request handle it
+    /// returned, `None` for an error.
+    Reply { sender: String, destination: String, serial: u32, handle: Option<String> },
     /// A `Request.Response` signal; `streams`: its results list screen
     /// streams (only a granted `Start` has them).
     Response { sender: String, path: String, code: u32, streams: bool },
+    /// A `Request.Close` method call.
+    RequestClose { sender: String, destination: String, path: String },
     /// A `Session.Close` method call.
     Close { sender: String, destination: String, path: String },
     /// A `Session.Closed` signal.
@@ -593,7 +622,7 @@ fn escaped(sender: &str) -> String {
     sender.trim_start_matches(':').replace('.', "_")
 }
 
-/// The request object path the portal answers a `Start` call on.
+/// The request object path a `Start` with `token` is answered on.
 fn request_path(sender: &str, token: &str) -> String {
     format!("{PORTAL_PATH_REQUEST}/{}/{token}", escaped(sender))
 }
@@ -603,7 +632,7 @@ fn session_prefix(sender: &str) -> String {
     format!("{PORTAL_PATH_SESSION}/{}/", escaped(sender))
 }
 
-/// What the portal has confirmed: its sessions and the requests it still
+/// What the portal has confirmed: its sessions and the `Start`s it still
 /// has to answer.
 #[derive(Default)]
 struct Portal {
@@ -611,8 +640,8 @@ struct Portal {
     owner: Option<String>,
     /// Session path → session.
     sessions: HashMap<String, Session>,
-    /// Request path → (session path, when it was asked).
-    requests: HashMap<String, (String, std::time::Instant)>,
+    /// Oldest first.
+    pending: Vec<Pending>,
 }
 
 impl Portal {
@@ -629,8 +658,14 @@ impl Portal {
     }
 
     /// Whether a `Start` would be considered (its sender is looked up only then).
-    fn considers_start(&self, sender: &str, destination: &str, session: &str, token: Option<&str>) -> bool {
-        token.is_some() && self.addressed_to_portal(destination) && session.starts_with(&session_prefix(sender))
+    fn considers_start(&self, sender: &str, destination: &str, session: &str) -> bool {
+        self.addressed_to_portal(destination) && session.starts_with(&session_prefix(sender))
+    }
+
+    /// Whether a reply from `sender` to `destination`'s call `serial` is
+    /// awaited (its body is read only then).
+    fn awaits_reply(&self, sender: &str, destination: &str, serial: u32) -> bool {
+        self.is_portal(sender) && self.pending.iter().any(|p| p.sender == destination && p.serial == Some(serial))
     }
 
     fn active(&self) -> Vec<AppUse> {
@@ -644,62 +679,102 @@ impl Portal {
         apps
     }
 
-    fn forget_orphans(&mut self) {
+    /// Drops what a gone session or request leaves behind: pending `Start`s
+    /// of sessions that ended, and sessions nothing can confirm any more.
+    fn tidy(&mut self) {
         let sessions = &self.sessions;
-        self.requests.retain(|_, (sp, _)| sessions.contains_key(sp));
-    }
-
-    /// Sessions the portal never confirmed, and that no request can confirm
-    /// any more, are forgotten.
-    fn forget_unconfirmed(&mut self) {
-        let requests = &self.requests;
-        self.sessions.retain(|path, s| s.active || requests.values().any(|(sp, _)| sp == path));
+        self.pending.retain(|p| sessions.contains_key(&p.session));
+        let pending = &self.pending;
+        self.sessions.retain(|path, s| s.active || pending.iter().any(|p| &p.session == path));
     }
 
     /// A request nobody answered must not pin its entry.
     fn expire(&mut self) {
-        self.requests.retain(|_, (_, at)| at.elapsed() < REQUEST_TTL);
-        self.forget_unconfirmed();
+        self.pending.retain(|p| p.at.elapsed() < REQUEST_TTL);
+        self.tidy();
+    }
+
+    /// Room for one more pending `Start` of `sender`: its own oldest go
+    /// first; another app's never do. `false` when the table is full of
+    /// other apps' requests.
+    fn make_room(&mut self, sender: &str) -> bool {
+        let own = self.pending.iter().filter(|p| p.sender == sender).count();
+        if own >= MAX_REQUESTS_PER_APP || (self.pending.len() >= MAX_REQUESTS && own > 0) {
+            if let Some(i) = self.pending.iter().position(|p| p.sender == sender) {
+                self.pending.remove(i);
+                self.tidy();
+            }
+        }
+        self.pending.len() < MAX_REQUESTS
     }
 
     /// Applies one message; `true` when the active apps changed.
     fn apply(&mut self, event: PortalEvent) -> bool {
         let before = self.active();
         match event {
-            PortalEvent::Start { sender, destination, session, token, app } => {
-                if !self.considers_start(&sender, &destination, &session, token.as_deref()) {
+            PortalEvent::Start { sender, destination, serial, session, token, app } => {
+                if !self.considers_start(&sender, &destination, &session) || !self.make_room(&sender) {
                     return false;
                 }
-                let Some(token) = token else { return false };
-                let request = request_path(&sender, &token);
-                if self.requests.remove(&request).is_some() {
-                    // Its answer could be either call's: neither counts.
-                    self.forget_unconfirmed();
-                    return false;
-                }
-                if self.requests.len() >= MAX_REQUESTS
-                    && let Some(oldest) = self.requests.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone())
+                let mut path = token.map(|t| request_path(&sender, &t));
+                // Two `Start`s predicting one path: only the portal's replies
+                // can tell their answers apart.
+                if let Some(p) = &path
+                    && let Some(other) = self.pending.iter_mut().find(|o| o.path.as_ref() == Some(p))
                 {
-                    self.requests.remove(&oldest);
-                    self.forget_unconfirmed();
+                    // A path the portal named stays; a prediction goes.
+                    if other.serial.is_some() {
+                        other.path = None;
+                    }
+                    path = None;
                 }
-                self.requests.insert(request, (session.clone(), std::time::Instant::now()));
+                self.pending.push(Pending { sender: sender.clone(), session: session.clone(), serial: Some(serial), path, at: std::time::Instant::now() });
                 self.sessions.entry(session).or_insert(Session { sender, app, active: false });
+            }
+            PortalEvent::Reply { sender, destination, serial, handle } => {
+                if !self.is_portal(&sender) {
+                    return false;
+                }
+                let Some(i) = self.pending.iter().position(|p| p.sender == destination && p.serial == Some(serial)) else { return false };
+                match handle {
+                    Some(handle) => {
+                        // The portal's word replaces any prediction of that path.
+                        for other in self.pending.iter_mut().filter(|o| o.path.as_ref() == Some(&handle)) {
+                            other.path = None;
+                        }
+                        let p = &mut self.pending[i];
+                        p.serial = None;
+                        p.path = Some(handle);
+                    }
+                    None => {
+                        self.pending.remove(i);
+                        self.tidy();
+                    }
+                }
             }
             PortalEvent::Response { sender, path, code, streams } => {
                 if !self.is_portal(&sender) {
                     return false;
                 }
-                let Some((session, _)) = self.requests.remove(&path) else { return false };
+                let Some(i) = self.pending.iter().position(|p| p.path.as_ref() == Some(&path)) else { return false };
+                let p = self.pending.remove(i);
                 if code == PORTAL_OK
                     && streams
-                    && let Some(s) = self.sessions.get_mut(&session)
+                    && let Some(s) = self.sessions.get_mut(&p.session)
                 {
                     s.active = true;
                 }
                 // A refused `Start`, or another call's answer: an
                 // unconfirmed session goes; a running share stays.
-                self.forget_unconfirmed();
+                self.tidy();
+            }
+            PortalEvent::RequestClose { sender, destination, path } => {
+                if !self.addressed_to_portal(&destination) {
+                    return false;
+                }
+                let Some(i) = self.pending.iter().position(|p| p.sender == sender && p.path.as_ref() == Some(&path)) else { return false };
+                self.pending.remove(i);
+                self.tidy();
             }
             PortalEvent::Close { sender, destination, path } => {
                 let creator = self.sessions.get(&path).is_some_and(|s| s.sender == sender);
@@ -707,14 +782,14 @@ impl Portal {
                     return false;
                 }
                 self.sessions.remove(&path);
-                self.forget_orphans();
+                self.tidy();
             }
             PortalEvent::Closed { sender, path } => {
                 if !self.is_portal(&sender) {
                     return false;
                 }
                 self.sessions.remove(&path);
-                self.forget_orphans();
+                self.tidy();
             }
             PortalEvent::OwnerChanged { sender, name, new } => {
                 // Only the bus itself announces owners.
@@ -727,12 +802,13 @@ impl Portal {
                         // A new portal knows none of the old one's sessions.
                         self.owner = new;
                         self.sessions.clear();
-                        self.requests.clear();
+                        self.pending.clear();
                     }
                 } else if new.is_empty() && name.starts_with(':') {
-                    // The app left: its sessions ended with it.
+                    // The app left: its sessions and requests ended with it.
                     self.sessions.retain(|_, s| s.sender != name);
-                    self.forget_orphans();
+                    self.pending.retain(|p| p.sender != name);
+                    self.tidy();
                 }
             }
         }
@@ -797,10 +873,15 @@ async fn watch_portal(w: &Writer) -> zbus::Result<()> {
     let rule = |kind: zbus::message::Type, iface: &'static str, member: &'static str| -> zbus::Result<zbus::MatchRule<'static>> {
         Ok(zbus::MatchRule::builder().msg_type(kind).interface(iface)?.member(member)?.build())
     };
-    use zbus::message::Type::{MethodCall, Signal};
+    // The portal's replies (a well-known sender matches its current owner).
+    let replies = |kind: zbus::message::Type| -> zbus::Result<zbus::MatchRule<'static>> { Ok(zbus::MatchRule::builder().msg_type(kind).sender(PORTAL_NAME)?.build()) };
+    use zbus::message::Type::{Error, MethodCall, MethodReturn, Signal};
     let rules = vec![
         rule(MethodCall, "org.freedesktop.portal.ScreenCast", "Start")?,
         rule(MethodCall, "org.freedesktop.portal.RemoteDesktop", "Start")?,
+        replies(MethodReturn)?,
+        replies(Error)?,
+        rule(MethodCall, "org.freedesktop.portal.Request", "Close")?,
         rule(MethodCall, "org.freedesktop.portal.Session", "Close")?,
         rule(Signal, "org.freedesktop.portal.Session", "Closed")?,
         rule(Signal, "org.freedesktop.portal.Request", "Response")?,
@@ -820,8 +901,13 @@ async fn watch_portal(w: &Writer) -> zbus::Result<()> {
                 continue;
             }
         };
+        // A stopped watcher stops at once, also on a busy bus.
+        if !w.running() {
+            return Ok(());
+        }
         let header = msg.header();
         let member = header.member().map(|m| m.as_str().to_string()).unwrap_or_default();
+        let interface = header.interface().map(|i| i.as_str().to_string()).unwrap_or_default();
         let sender = header.sender().map(|s| s.as_str().to_string()).unwrap_or_default();
         let destination = header.destination().map(|d| d.as_str().to_string()).unwrap_or_default();
         let path = header.path().map(|p| p.as_str().to_string()).unwrap_or_default();
@@ -831,16 +917,26 @@ async fn watch_portal(w: &Writer) -> zbus::Result<()> {
                 let Ok((session, _parent, options)) = msg.body().deserialize::<StartArgs>() else { continue };
                 let token = options.get("handle_token").and_then(|v| String::try_from(v.try_clone().ok()?).ok());
                 let session = session.as_str().to_string();
-                if !portal.considers_start(&sender, &destination, &session, token.as_deref()) {
+                if !portal.considers_start(&sender, &destination, &session) {
                     continue;
                 }
+                let serial = header.primary().serial_num().get();
                 let app = sender_app(&lookup, &sender).await;
-                PortalEvent::Start { sender, destination, session, token, app }
+                PortalEvent::Start { sender, destination, serial, session, token, app }
+            }
+            (kind @ (MethodReturn | Error), _) => {
+                let Some(serial) = header.reply_serial().map(|s| s.get()) else { continue };
+                if !portal.awaits_reply(&sender, &destination, serial) {
+                    continue;
+                }
+                let handle = if kind == MethodReturn { msg.body().deserialize::<(zbus::zvariant::OwnedObjectPath,)>().ok().map(|(h,)| h.as_str().to_string()) } else { None };
+                PortalEvent::Reply { sender, destination, serial, handle }
             }
             (Signal, "Response") => {
                 let (code, streams) = msg.body().deserialize::<(u32, HashMap<String, zbus::zvariant::OwnedValue>)>().map(|(c, results)| (c, results.contains_key("streams"))).unwrap_or((u32::MAX, false));
                 PortalEvent::Response { sender, path, code, streams }
             }
+            (MethodCall, "Close") if interface == "org.freedesktop.portal.Request" => PortalEvent::RequestClose { sender, destination, path },
             (MethodCall, "Close") => PortalEvent::Close { sender, destination, path },
             (Signal, "Closed") => PortalEvent::Closed { sender, path },
             (Signal, "NameOwnerChanged") => {
@@ -872,20 +968,30 @@ mod tests {
         format!("{}{token}", session_prefix(of))
     }
 
-    fn start_call(sender: &str, session: &str, token: &str) -> PortalEvent {
-        PortalEvent::Start { sender: sender.into(), destination: PORTAL_NAME.into(), session: session.into(), token: Some(token.into()), app: app(sender) }
+    /// `sender`'s call `serial`: `ScreenCast.Start` on `session`.
+    fn start_call(sender: &str, session: &str, token: Option<&str>, serial: u32) -> PortalEvent {
+        PortalEvent::Start { sender: sender.into(), destination: PORTAL_NAME.into(), serial, session: session.into(), token: token.map(Into::into), app: app(sender) }
     }
 
-    /// The portal's answer to a `Start` (granted ones list their streams).
+    /// The portal's reply to `to`'s call `serial`, naming `handle`.
+    fn reply(sender: &str, to: &str, serial: u32, handle: Option<&str>) -> PortalEvent {
+        PortalEvent::Reply { sender: sender.into(), destination: to.into(), serial, handle: handle.map(Into::into) }
+    }
+
+    /// The portal's answer on `path` (granted `Start`s list their streams).
+    fn answer(sender: &str, path: &str, code: u32) -> PortalEvent {
+        PortalEvent::Response { sender: sender.into(), path: path.into(), code, streams: code == PORTAL_OK }
+    }
+
     fn response(sender: &str, of: &str, token: &str, code: u32) -> PortalEvent {
-        PortalEvent::Response { sender: sender.into(), path: request_path(of, token), code, streams: code == PORTAL_OK }
+        answer(sender, &request_path(of, token), code)
     }
 
     /// A portal owned by `OWNER` with `APP` sharing its screen.
     fn sharing() -> (Portal, String) {
         let mut p = Portal::new(Some(OWNER.into()));
         let s = session(APP, "s1");
-        assert!(!p.apply(start_call(APP, &s, "r1")), "asking alone shares nothing");
+        assert!(!p.apply(start_call(APP, &s, Some("r1"), 1)), "asking alone shares nothing");
         assert!(p.apply(response(OWNER, APP, "r1", PORTAL_OK)));
         assert_eq!(p.active(), vec![app(APP)]);
         (p, s)
@@ -895,7 +1001,7 @@ mod tests {
     fn only_the_portal_confirms_or_ends_a_share() {
         let mut p = Portal::new(Some(OWNER.into()));
         let s = session(APP, "s1");
-        p.apply(start_call(APP, &s, "r1"));
+        p.apply(start_call(APP, &s, Some("r1"), 1));
         // Anyone else "answering" the request is ignored…
         assert!(!p.apply(response(ROGUE, APP, "r1", PORTAL_OK)));
         assert!(!p.apply(response(APP, APP, "r1", PORTAL_OK)));
@@ -907,6 +1013,38 @@ mod tests {
         assert_eq!(p.active(), vec![app(APP)]);
         assert!(p.apply(PortalEvent::Closed { sender: OWNER.into(), path: s }));
         assert!(p.active().is_empty());
+    }
+
+    #[test]
+    fn a_start_without_a_token_follows_the_handle_the_portal_returns() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        let s = session(APP, "s1");
+        let handle = format!("{PORTAL_PATH_REQUEST}/1_42/portal7");
+        p.apply(start_call(APP, &s, None, 5));
+        // Only the portal's reply to that very call names the request.
+        assert!(!p.apply(reply(ROGUE, APP, 5, Some(&handle))));
+        assert!(!p.apply(reply(OWNER, APP, 6, Some(&handle))));
+        assert!(!p.apply(reply(OWNER, ROGUE, 5, Some(&handle))));
+        assert!(!p.apply(answer(OWNER, &handle, PORTAL_OK)), "not named yet");
+        assert!(!p.apply(reply(OWNER, APP, 5, Some(&handle))));
+        assert!(p.apply(answer(OWNER, &handle, PORTAL_OK)));
+        assert_eq!(p.active(), vec![app(APP)]);
+    }
+
+    #[test]
+    fn the_returned_handle_replaces_the_predicted_one() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        let s = session(APP, "s1");
+        let handle = format!("{PORTAL_PATH_REQUEST}/1_42/elsewhere");
+        p.apply(start_call(APP, &s, Some("r1"), 9));
+        p.apply(reply(OWNER, APP, 9, Some(&handle)));
+        assert!(!p.apply(response(OWNER, APP, "r1", PORTAL_OK)), "the prediction no longer stands");
+        assert!(p.apply(answer(OWNER, &handle, PORTAL_OK)));
+        // An error reply ends the call and its session.
+        let mut p = Portal::new(Some(OWNER.into()));
+        p.apply(start_call(APP, &s, Some("r2"), 3));
+        assert!(!p.apply(reply(OWNER, APP, 3, None)));
+        assert!(p.pending.is_empty() && p.sessions.is_empty());
     }
 
     #[test]
@@ -923,22 +1061,36 @@ mod tests {
     }
 
     #[test]
+    fn only_a_requests_creator_closes_it() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        let s = session(APP, "s1");
+        let path = request_path(APP, "r1");
+        p.apply(start_call(APP, &s, Some("r1"), 1));
+        let close = |sender: &str, destination: &str| PortalEvent::RequestClose { sender: sender.into(), destination: destination.into(), path: path.clone() };
+        p.apply(close(ROGUE, PORTAL_NAME));
+        p.apply(close(APP, ":1.77"));
+        assert_eq!(p.pending.len(), 1);
+        // The picker was dismissed: the request and its session are gone.
+        p.apply(close(APP, PORTAL_NAME));
+        assert!(p.pending.is_empty() && p.sessions.is_empty());
+        assert!(!p.apply(response(OWNER, APP, "r1", PORTAL_OK)));
+    }
+
+    #[test]
     fn a_forged_start_neither_shares_nor_hides_a_share() {
         let (mut p, s) = sharing();
         // Another app naming the running session (it isn't on its path)…
-        assert!(!p.apply(start_call(ROGUE, &s, "r9")));
+        assert!(!p.apply(start_call(ROGUE, &s, Some("r9"), 1)));
         assert!(!p.apply(response(OWNER, ROGUE, "r9", 2)));
         assert_eq!(p.active(), vec![app(APP)]);
-        // …a Start sent past the portal, and one without a token, are ignored.
+        // …or sending its Start past the portal is ignored.
         let own = session(ROGUE, "s2");
-        let past = PortalEvent::Start { sender: ROGUE.into(), destination: ":1.77".into(), session: own.clone(), token: Some("r2".into()), app: app(ROGUE) };
-        let untokened = PortalEvent::Start { sender: ROGUE.into(), destination: PORTAL_NAME.into(), session: own, token: None, app: app(ROGUE) };
+        let past = PortalEvent::Start { sender: ROGUE.into(), destination: ":1.77".into(), serial: 2, session: own, token: Some("r2".into()), app: app(ROGUE) };
         assert!(!p.apply(past));
-        assert!(!p.apply(untokened));
         assert!(!p.apply(response(OWNER, ROGUE, "r2", PORTAL_OK)));
         assert_eq!(p.active(), vec![app(APP)]);
         // A refused second Start on a running session leaves it running.
-        p.apply(start_call(APP, &s, "r3"));
+        p.apply(start_call(APP, &s, Some("r3"), 2));
         assert!(!p.apply(response(OWNER, APP, "r3", 1)));
         assert_eq!(p.active(), vec![app(APP)]);
     }
@@ -950,23 +1102,52 @@ mod tests {
         // call reusing its token: the portal's real, successful answer
         // lists no streams, so nothing is shared, and the session goes.
         let fake = session(ROGUE, "zz");
-        p.apply(start_call(ROGUE, &fake, "t"));
+        p.apply(start_call(ROGUE, &fake, Some("t"), 1));
         let other = PortalEvent::Response { sender: OWNER.into(), path: request_path(ROGUE, "t"), code: PORTAL_OK, streams: false };
         assert!(!p.apply(other));
         assert!(p.active().is_empty());
-        assert!(p.sessions.is_empty() && p.requests.is_empty());
-        // Two Starts on one token: the answer can't be told apart.
+        assert!(p.sessions.is_empty() && p.pending.is_empty());
+        // Two Starts predicting one path: neither prediction stands…
         let real = session(ROGUE, "yy");
-        p.apply(start_call(ROGUE, &fake, "u"));
-        p.apply(start_call(ROGUE, &real, "u"));
+        p.apply(start_call(ROGUE, &fake, Some("u"), 2));
+        p.apply(start_call(ROGUE, &real, Some("u"), 3));
         assert!(!p.apply(response(OWNER, ROGUE, "u", PORTAL_OK)));
-        assert!(p.sessions.is_empty() && p.requests.is_empty());
-        // Unanswered requests are bounded, and their sessions go with them.
-        for i in 0..MAX_REQUESTS + 8 {
-            p.apply(start_call(ROGUE, &session(ROGUE, &format!("s{i}")), &format!("r{i}")));
+        // …until the portal's reply says which call it is.
+        p.apply(reply(OWNER, ROGUE, 3, Some(&request_path(ROGUE, "u"))));
+        assert!(p.apply(response(OWNER, ROGUE, "u", PORTAL_OK)));
+        assert_eq!(p.sessions.iter().filter(|(_, s)| s.active).map(|(k, _)| k.as_str()).collect::<Vec<_>>(), vec![real.as_str()]);
+    }
+
+    #[test]
+    fn one_apps_pile_never_pushes_out_anothers_picker() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        // A live picker…
+        let s = session(APP, "s1");
+        p.apply(start_call(APP, &s, Some("r1"), 1));
+        // …then another app floods Starts: it only drops its own oldest.
+        for i in 0..100 {
+            p.apply(start_call(ROGUE, &session(ROGUE, &format!("s{i}")), Some(&format!("r{i}")), i + 1));
         }
-        assert_eq!(p.requests.len(), MAX_REQUESTS);
-        assert_eq!(p.sessions.len(), MAX_REQUESTS);
+        assert_eq!(p.pending.iter().filter(|q| q.sender == ROGUE).count(), MAX_REQUESTS_PER_APP);
+        assert_eq!(p.sessions.len(), MAX_REQUESTS_PER_APP + 1);
+        assert!(p.apply(response(OWNER, APP, "r1", PORTAL_OK)), "the picker granted later still counts");
+        // A full table refuses newcomers rather than evict anyone.
+        let mut p = Portal::new(Some(OWNER.into()));
+        for a in 0..MAX_REQUESTS / MAX_REQUESTS_PER_APP {
+            let who = format!(":2.{a}");
+            for i in 0..MAX_REQUESTS_PER_APP {
+                p.apply(start_call(&who, &session(&who, &format!("s{i}")), Some(&format!("r{i}")), i as u32 + 1));
+            }
+        }
+        assert_eq!(p.pending.len(), MAX_REQUESTS);
+        let late = ":3.1";
+        p.apply(start_call(late, &session(late, "s"), Some("r"), 1));
+        assert_eq!(p.pending.len(), MAX_REQUESTS);
+        assert!(p.pending.iter().all(|q| q.sender != late));
+        // Somebody already in it makes room from its own.
+        p.apply(start_call(":2.0", &session(":2.0", "new"), Some("new"), 99));
+        assert_eq!(p.pending.len(), MAX_REQUESTS);
+        assert_eq!(p.pending.iter().filter(|q| q.sender == ":2.0").count(), MAX_REQUESTS_PER_APP);
     }
 
     #[test]
@@ -983,7 +1164,7 @@ mod tests {
         assert!(p.active().is_empty());
         // …and the old portal's late answers no longer count.
         let s = session(APP, "s4");
-        p.apply(start_call(APP, &s, "r4"));
+        p.apply(start_call(APP, &s, Some("r4"), 4));
         assert!(!p.apply(response(OWNER, APP, "r4", PORTAL_OK)));
         assert!(p.apply(response(":1.11", APP, "r4", PORTAL_OK)));
         // The sharing app leaving ends its share.
@@ -991,8 +1172,104 @@ mod tests {
         assert!(p.active().is_empty());
         // Without a portal nothing is answered.
         p.apply(owner_changed(BUS_NAME, PORTAL_NAME, ""));
-        p.apply(start_call(APP, &s, "r5"));
+        p.apply(start_call(APP, &s, Some("r5"), 5));
         assert!(!p.apply(response(":1.11", APP, "r5", PORTAL_OK)));
+    }
+
+    /// A stand-in portal: `Start` returns a handle of its own choosing (not
+    /// the token's) and grants it a moment later.
+    struct FakeScreenCast;
+
+    #[zbus::interface(name = "org.freedesktop.portal.ScreenCast")]
+    impl FakeScreenCast {
+        async fn start(
+            &self,
+            #[zbus(connection)] conn: &zbus::Connection,
+            #[zbus(header)] header: zbus::message::Header<'_>,
+            _session: zbus::zvariant::OwnedObjectPath,
+            _parent: String,
+            _options: HashMap<String, zbus::zvariant::OwnedValue>,
+        ) -> zbus::zvariant::OwnedObjectPath {
+            let caller = header.sender().map(|s| s.to_string()).unwrap_or_default();
+            let handle = format!("{PORTAL_PATH_REQUEST}/{}/granted1", escaped(&caller));
+            let (conn, path) = (conn.clone(), handle.clone());
+            crate::runtime::spawn("test-portal-grant", async move {
+                crate::runtime::sleep(Duration::from_millis(100)).await;
+                let results: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::from([("streams", zbus::zvariant::Value::from(1u32))]);
+                let _ = conn.emit_signal(None::<()>, path.as_str(), "org.freedesktop.portal.Request", "Response", &(PORTAL_OK, results)).await;
+            });
+            zbus::zvariant::OwnedObjectPath::try_from(handle).expect("a valid path")
+        }
+    }
+
+    async fn next_screen(rx: &async_channel::Receiver<PrivacyState>) -> Option<Vec<AppUse>> {
+        use futures::FutureExt as _;
+        futures::select! {
+            s = rx.recv().fuse() => s.ok().map(|s| s.screen_share),
+            _ = crate::runtime::sleep(Duration::from_secs(3)).fuse() => None,
+        }
+    }
+
+    /// Runs on a throwaway bus only:
+    /// `MANDARA_PRIVATE_BUS=1 dbus-run-session -- cargo test -p mandara-services --lib private_bus -- --ignored`.
+    #[test]
+    #[ignore = "needs a private session bus (dbus-run-session) and MANDARA_PRIVATE_BUS=1"]
+    fn on_a_private_bus_the_watcher_follows_the_portal_and_stops_while_busy() {
+        if std::env::var_os("MANDARA_PRIVATE_BUS").is_none() {
+            return;
+        }
+        crate::runtime::block_on(async {
+            let builder = || zbus::connection::Builder::session().expect("a session bus");
+            let _portal = crate::runtime::connect(builder().name(PORTAL_NAME).unwrap().serve_at("/org/freedesktop/portal/desktop", FakeScreenCast).unwrap()).await.expect("the stand-in portal");
+            let (tx, rx) = async_channel::bounded(UPDATE_QUEUE);
+            let shared = Arc::new(Shared::new(tx));
+            let mut slot = None;
+            let w = start(&mut slot, &shared, Device::Screen);
+            let (done_tx, done) = async_channel::bounded::<()>(1);
+            crate::runtime::spawn("test-watch", async move {
+                let _ = watch_portal(&w).await;
+                let _ = done_tx.send(()).await;
+            });
+            crate::runtime::sleep(Duration::from_millis(500)).await;
+
+            // A Start without a token: the portal's reply names the request.
+            let client = crate::runtime::connect(builder()).await.unwrap();
+            let me = client.unique_name().unwrap().to_string();
+            let session = zbus::zvariant::ObjectPath::try_from(format!("{}s1", session_prefix(&me))).unwrap();
+            let options: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+            client.call_method(Some(PORTAL_NAME), "/org/freedesktop/portal/desktop", Some("org.freedesktop.portal.ScreenCast"), "Start", &(&session, "", options)).await.unwrap();
+            let shared_now = next_screen(&rx).await.expect("the granted share is seen");
+            assert_eq!(shared_now.len(), 1);
+
+            // Another app forging Closed changes nothing…
+            let rogue = crate::runtime::connect(builder()).await.unwrap();
+            rogue.emit_signal(None::<()>, &session, "org.freedesktop.portal.Session", "Closed", &()).await.unwrap();
+            crate::runtime::sleep(Duration::from_millis(300)).await;
+            assert!(rx.try_recv().is_err(), "a forged Closed counts for nothing");
+
+            // …the portal's own does.
+            _portal.emit_signal(None::<()>, &session, "org.freedesktop.portal.Session", "Closed", &()).await.unwrap();
+            assert_eq!(next_screen(&rx).await, Some(Vec::new()));
+
+            // Stopped while the bus stays busy (a message every 100 ms, under
+            // the 5 s idle check): it still ends promptly.
+            let spam = crate::runtime::connect(builder()).await.unwrap();
+            let stop = async {
+                for _ in 0..40 {
+                    let _ = spam.emit_signal(None::<()>, "/x", "org.freedesktop.portal.Session", "Closed", &()).await;
+                    crate::runtime::sleep(Duration::from_millis(100)).await;
+                }
+            };
+            let stopped = std::time::Instant::now();
+            slot = None;
+            use futures::FutureExt as _;
+            futures::select! {
+                _ = done.recv().fuse() => {},
+                _ = stop.fuse() => panic!("the stopped watcher kept running on a busy bus"),
+            }
+            assert!(stopped.elapsed() < ALIVE_CHECK, "stopped in {:?}", stopped.elapsed());
+            drop(slot);
+        });
     }
 
     #[test]
