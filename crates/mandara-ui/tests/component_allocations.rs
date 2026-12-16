@@ -64,13 +64,14 @@ fn frame(t: f32, w: f32, scale: f32, rtl: bool) -> f32 {
             }
         }
     }
+    // Every ring design's marks, as every ring painter draws them.
     for design in ProgressDesign::ALL {
-        for arc in progress::ring_arcs(design, t.clamp(0.0, 1.0)) {
-            sum += arc.from + arc.sweep;
+        for mark in progress::ring_marks(design, t.clamp(0.0, 1.0)) {
+            sum += match mark {
+                progress::RingMark::Arc(arc) => arc.from + arc.sweep,
+                progress::RingMark::Dot { angle, lit } => angle + f32::from(u8::from(lit)),
+            };
         }
-    }
-    for (a, lit) in progress::ring_dots(t.clamp(0.0, 1.0)) {
-        sum += a + f32::from(u8::from(lit));
     }
     let (bar_start, bar_end) = chips::tab_bar_span(w / 3.0);
     sum += bar_start + bar_end;

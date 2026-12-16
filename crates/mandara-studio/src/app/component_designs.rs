@@ -251,6 +251,19 @@ fn slider_preview(this: &mut StudioView, index: usize, p: &MandaraPalette, cx: &
     .into_any_element()
 }
 
+/// The sample buttons' id prefixes: the design tiles' filled and tonal
+/// buttons, and each preset tile's button.
+const SAMPLE_FILLED: &str = "component-button-filled";
+const SAMPLE_TONAL: &str = "component-button-tonal";
+const SAMPLE_PRESET: &str = "preset-button";
+
+/// The id of tile `index`'s sample button of kind `kind`. A morphing
+/// button's press is tracked by its id, so every tile's button has its own:
+/// pressing one never morphs the others.
+fn sample_button_id(kind: &'static str, index: usize) -> ElementId {
+    ElementId::from((kind, index))
+}
+
 /// A filled and a tonal button in design `index`.
 fn button_preview(_: &mut StudioView, index: usize, p: &MandaraPalette, _: &mut Context<StudioView>) -> AnyElement {
     let design = nth(&ButtonDesign::ALL, index);
@@ -259,8 +272,8 @@ fn button_preview(_: &mut StudioView, index: usize, p: &MandaraPalette, _: &mut 
         .items_center()
         .gap(px(SPACE_8_PX))
         .overflow_hidden()
-        .child(button_as(design, "component-button-filled", "check", t("Apply"), true, p))
-        .child(button_as(design, "component-button-tonal", "undo", t("Undo"), false, p))
+        .child(button_as(design, sample_button_id(SAMPLE_FILLED, index), "check", t("Apply"), true, p))
+        .child(button_as(design, sample_button_id(SAMPLE_TONAL, index), "undo", t("Undo"), false, p))
         .into_any_element()
 }
 
@@ -420,7 +433,7 @@ impl StudioView {
                 .flex_col()
                 .justify_center()
                 .gap(px(SPACE_10_PX))
-                .child(div().row().items_center().gap(px(SPACE_10_PX)).child(button_as(d.button, "preset-button", "check", t("Apply"), true, p)).child(mandara_ui::plugins::panel_fx::switch_as(d.toggle, true, p)))
+                .child(div().row().items_center().gap(px(SPACE_10_PX)).child(button_as(d.button, sample_button_id(SAMPLE_PRESET, i), "check", t("Apply"), true, p)).child(mandara_ui::plugins::panel_fx::switch_as(d.toggle, true, p)))
                 .child(div().w_full().child(mandara_ui::plugins::panel_fx::meter_as(d.progress, PREVIEW_VALUE, PREVIEW_METER_PX, p.primary, to, p)));
             div()
                 .id(("component-preset", i))
@@ -555,6 +568,21 @@ mod tests {
             assert!(PRESETS[i + 1..].iter().all(|(b, _)| a != b), "{a}: named once");
         }
         assert_eq!(PRESETS.len(), ComponentPreset::ALL.len());
+    }
+
+    /// Every sample button on the page (a design tile's filled and tonal
+    /// ones, each preset's) has its own id, so a press morphs only it.
+    #[test]
+    fn every_sample_button_has_its_own_id() {
+        let mut ids: Vec<ElementId> = Vec::new();
+        for kind in [SAMPLE_FILLED, SAMPLE_TONAL] {
+            ids.extend((0..ButtonDesign::ALL.len()).map(|i| sample_button_id(kind, i)));
+        }
+        ids.extend((0..ComponentPreset::ALL.len()).map(|i| sample_button_id(SAMPLE_PRESET, i)));
+        assert_eq!(ids.len(), 2 * ButtonDesign::ALL.len() + ComponentPreset::ALL.len());
+        for (i, a) in ids.iter().enumerate() {
+            assert!(ids[i + 1..].iter().all(|b| a != b), "{a:?}: drawn once");
+        }
     }
 
     #[test]

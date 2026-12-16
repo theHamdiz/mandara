@@ -106,6 +106,49 @@ pub fn tab_bar(color: Color) -> Div {
     div().absolute().bottom_0().left(gpui::relative(start)).right(gpui::relative(start)).h(px(TAB_BAR_PX)).rounded_full().bg(color.hsla())
 }
 
+/// A filter chip's fill.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ChipFill {
+    /// The accent (the text on it in its best contrast).
+    Accent,
+    /// The chosen tint ([`chosen`]), the text in the accent.
+    Tint,
+    /// A soft wash over the surface.
+    Wash,
+}
+
+/// How a filter chip (the launcher's categories) is dressed in a design.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct FilterChip {
+    pub fill: Option<ChipFill>,
+    /// An [`outline`] round it.
+    pub outline: bool,
+    /// The text in the accent (else on its fill, or the surface's).
+    pub accent_text: bool,
+    /// Muted text (a label not chosen).
+    pub muted_text: bool,
+    /// The [`tab_bar`] under it; it is rounded only on top.
+    pub bar: bool,
+    /// Its row sits on the [`tab_line`] hairline.
+    pub row_line: bool,
+}
+
+/// A filter chip in `design`, `chosen` or not: classic filled pills,
+/// Material's outlined chips with a tinted pick, Connected's outlined pills
+/// with a filled pick, Tabs' labels over a hairline with the pick in the
+/// accent over its bar. Every design is matched, so none falls through to
+/// another's look.
+pub fn filter_chip(design: ChipDesign, chosen: bool) -> FilterChip {
+    let plain = FilterChip { fill: None, outline: false, accent_text: false, muted_text: false, bar: false, row_line: false };
+    match (design, chosen) {
+        (ChipDesign::Classic | ChipDesign::Connected, true) => FilterChip { fill: Some(ChipFill::Accent), ..plain },
+        (ChipDesign::Classic, false) => FilterChip { fill: Some(ChipFill::Wash), ..plain },
+        (ChipDesign::Material, true) => FilterChip { fill: Some(ChipFill::Tint), accent_text: true, ..plain },
+        (ChipDesign::Material | ChipDesign::Connected, false) => FilterChip { outline: true, ..plain },
+        (ChipDesign::Tabs, chosen) => FilterChip { accent_text: chosen, muted_text: !chosen, bar: chosen, row_line: true, ..plain },
+    }
+}
+
 /// The outline of outlined chips and groups.
 pub fn outline(palette: &MandaraPalette) -> Color {
     palette.outline.with_alpha(OUTLINE_ALPHA)
@@ -158,6 +201,32 @@ mod tests {
             assert!(chip_radius(ChipDesign::Material, h) <= h / 2.0);
             assert_eq!(chip_radius(ChipDesign::Tabs, h), h / 2.0);
         }
+    }
+
+    /// Each design dresses its filter chips its own way; Tabs never
+    /// borrows Connected's filled or outlined pills.
+    #[test]
+    fn filter_chips_follow_their_design() {
+        for design in ChipDesign::ALL {
+            let (on, off) = (filter_chip(design, true), filter_chip(design, false));
+            assert_ne!(on, off, "{design:?}: the pick stands out");
+            assert_eq!(on.row_line, off.row_line, "{design:?}: one row line");
+            assert!(!(on.accent_text && on.muted_text) && !(off.accent_text && off.muted_text));
+            assert!(!(on.fill == Some(ChipFill::Accent) && on.accent_text), "accent text never on an accent fill");
+        }
+        let tabs = (filter_chip(ChipDesign::Tabs, true), filter_chip(ChipDesign::Tabs, false));
+        assert_eq!((tabs.0.fill, tabs.1.fill), (None, None), "tabs are labels, never filled");
+        assert!(!tabs.0.outline && !tabs.1.outline, "nor outlined");
+        assert!(tabs.0.bar && !tabs.1.bar && tabs.0.accent_text && tabs.1.muted_text && tabs.0.row_line);
+        assert_ne!(tabs.0, filter_chip(ChipDesign::Connected, true));
+        assert_ne!(tabs.1, filter_chip(ChipDesign::Connected, false));
+        // The existing designs keep their look.
+        assert_eq!(filter_chip(ChipDesign::Classic, true).fill, Some(ChipFill::Accent));
+        assert_eq!(filter_chip(ChipDesign::Classic, false).fill, Some(ChipFill::Wash));
+        assert_eq!(filter_chip(ChipDesign::Material, true).fill, Some(ChipFill::Tint));
+        assert!(filter_chip(ChipDesign::Material, false).outline && filter_chip(ChipDesign::Connected, false).outline);
+        assert_eq!(filter_chip(ChipDesign::Connected, true).fill, Some(ChipFill::Accent));
+        assert!(ChipDesign::ALL.iter().all(|d| !filter_chip(*d, true).bar || *d == ChipDesign::Tabs));
     }
 
     #[test]

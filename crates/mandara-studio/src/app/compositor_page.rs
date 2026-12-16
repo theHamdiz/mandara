@@ -170,7 +170,7 @@ pub(super) fn button(
 ) -> Stateful<Div> {
     button_as(
         mandara_ui::style::button_design(),
-        id,
+        Into::<SharedString>::into(id),
         icon_name,
         label,
         filled,
@@ -179,9 +179,11 @@ pub(super) fn button(
 }
 
 /// [`button`] in `design` (the Components previews draw every design).
+/// `id` is the button's own: the press of a morphing design is tracked by
+/// it, so buttons drawn side by side need different ones.
 pub(super) fn button_as(
     design: mandara_ui::components::ButtonDesign,
-    id: impl Into<SharedString>,
+    id: impl Into<gpui::ElementId>,
     icon_name: &'static str,
     label: impl Into<SharedString>,
     filled: bool,
@@ -192,7 +194,7 @@ pub(super) fn button_as(
     } else {
         (p.surface_container_high, p.on_surface)
     };
-    let id: gpui::ElementId = id.into().into();
+    let id: gpui::ElementId = id.into();
     let el = div().id(id.clone()).h(px(DIM_34_PX)).px(px(SPACE_14_PX));
     let el = if design == mandara_ui::components::ButtonDesign::Classic {
         el.rounded_full()

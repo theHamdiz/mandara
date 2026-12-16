@@ -102,8 +102,12 @@ pub fn rail(h: f32) -> f32 {
 /// between their centres: as many as fit with at least the dot gap between
 /// them, spread over the whole width (at most [`DOTS_MAX`]).
 pub fn dot_layout(w: f32, h: f32) -> (usize, f32) {
-    if h <= 0.0 || w < h {
+    if h <= 0.0 || w <= 0.0 || !w.is_finite() || !h.is_finite() {
         return (0, 0.0);
+    }
+    // Narrower than one dot: a single dot as wide as the bar.
+    if w < h {
+        return (1, 0.0);
     }
     let gap = (h * DOT_GAP_SHARE).max(DOT_GAP_MIN_PX);
     let n = (((w + gap) / (h + gap)).floor() as usize).clamp(1, DOTS_MAX);
@@ -111,9 +115,16 @@ pub fn dot_layout(w: f32, h: f32) -> (usize, f32) {
 }
 
 /// How many of `n` steps are lit at `v`: any value above zero lights the
-/// first, and only a full bar lights the last.
+/// first, only a full bar lights the last, and the ones between share the
+/// rest of the range evenly (a lone step lights at any value above zero).
 fn lit(n: usize, v: f32) -> usize {
-    if v <= 0.0 { 0 } else { ((v * n as f32).ceil() as usize).min(n) }
+    if n == 0 || v.is_nan() || v <= 0.0 {
+        0
+    } else if v >= 1.0 {
+        n
+    } else {
+        (1 + (v * (n - 1) as f32).floor() as usize).min(n)
+    }
 }
 
 /// The rounded pieces of a bar `w` wide whose stroke is `h` thick, at
@@ -136,9 +147,11 @@ pub fn pieces(design: ProgressDesign, w: f32, h: f32, v: f32) -> impl Iterator<I
     // the rest in the track's colour.
     let (dots, step) = if design == ProgressDesign::Dots { dot_layout(w, h) } else { (0, 0.0) };
     let on = lit(dots, v);
+    // A bar narrower than it is thick draws one dot as wide as the bar.
+    let (dot, dot_y) = (h.min(w), y + (h - h.min(w)) / 2.0);
     let dots = (0..dots).map(move |i| {
         let kind = if i < on { PieceKind::Fill { t0: i as f32 / on as f32, t1: (i + 1) as f32 / on as f32 } } else { PieceKind::Rest };
-        Piece { kind, x: i as f32 * step, y, w: h, h, start_r: r, end_r: r }
+        Piece { kind, x: i as f32 * step, y: dot_y, w: dot, h: dot, start_r: dot / 2.0, end_r: dot / 2.0 }
     });
     // Rail: a hairline from under the fill's round end to the end, the fill
     // over it at full thickness.
@@ -260,10 +273,31 @@ pub const RING_DOTS: usize = 16;
 pub const RING_WAVES: f32 = 10.0;
 const RING_WAVE_AMPLITUDE: f32 = 0.45;
 
+/// One mark of a progress ring, in painting order.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum RingMark {
+    /// An arc, drawn as its [`ArcKind`] says.
+    Arc(Arc),
+    /// One of the Dots design's dots: its angle (radians clockwise from
+    /// 3 o'clock) and whether it is lit.
+    Dot { angle: f32, lit: bool },
+}
+
+/// Everything a ring in `design` at `v` (`0..=1`) paints, in order: the
+/// arcs of the arc designs, the dots of the Dots design. Every ring
+/// painter draws exactly these ([`crate::icons::paint_ring`]), so no
+/// caller can leave a design blank or draw one design's marks as another's.
+/// At most [`RING_SEGMENTS`] + 1 arcs or [`RING_DOTS`] dots, nothing
+/// allocated.
+pub fn ring_marks(design: ProgressDesign, v: f32) -> impl Iterator<Item = RingMark> {
+    let dots = (design == ProgressDesign::Dots).then(|| ring_dots(v)).into_iter().flatten();
+    ring_arcs(design, v).map(RingMark::Arc).chain(dots.map(|(angle, lit)| RingMark::Dot { angle, lit }))
+}
+
 /// The arcs of a ring at `v` (`0..=1`) in `design`: at most
 /// [`RING_SEGMENTS`] + 1 of them, nothing allocated. The Dots design draws
-/// no arcs, only its [`ring_dots`].
-pub fn ring_arcs(design: ProgressDesign, v: f32) -> impl Iterator<Item = Arc> {
+/// no arcs, only its [`ring_dots`]. Painters take [`ring_marks`].
+fn ring_arcs(design: ProgressDesign, v: f32) -> impl Iterator<Item = Arc> {
     use std::f32::consts::{FRAC_PI_2, TAU};
     let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
     let start = -FRAC_PI_2;
@@ -295,8 +329,8 @@ pub fn ring_arcs(design: ProgressDesign, v: f32) -> impl Iterator<Item = Arc> {
 
 /// The Dots ring's [`RING_DOTS`] dots at `v`: each one's angle (radians
 /// clockwise from 3 o'clock, the first at 12 o'clock) and whether it is
-/// lit.
-pub fn ring_dots(v: f32) -> impl Iterator<Item = (f32, bool)> {
+/// lit. Painters take [`ring_marks`].
+fn ring_dots(v: f32) -> impl Iterator<Item = (f32, bool)> {
     use std::f32::consts::{FRAC_PI_2, TAU};
     let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
     let on = lit(RING_DOTS, v);
@@ -357,6 +391,88 @@ mod tests {
             let a = k as f32 / 360.0 * TAU;
             let r = ring_wave_radius(a, 10.0, 2.0);
             assert!((r - 10.0).abs() <= 2.0 * RING_WAVE_AMPLITUDE + 1e-4);
+        }
+    }
+
+    /// Only a full value lights the last step; any value above zero lights
+    /// the first.
+    #[test]
+    fn steps_light_the_first_above_zero_and_the_last_only_when_full() {
+        assert_eq!(lit(10, 0.0), 0);
+        assert_eq!(lit(10, -0.5), 0);
+        assert_eq!(lit(10, f32::NAN), 0);
+        assert_eq!(lit(10, 1e-6), 1, "anything lights the first");
+        assert_eq!(lit(10, 0.91), 9, "91% leaves the last dark");
+        assert_eq!(lit(10, 0.999), 9, "99.9% leaves the last dark");
+        assert_eq!(lit(10, 1.0), 10, "full lights them all");
+        assert_eq!(lit(RING_DOTS, 0.999), RING_DOTS - 1);
+        assert_eq!(lit(RING_DOTS, 1.0), RING_DOTS);
+        assert_eq!(lit(1, 0.01), 1, "a lone step lights above zero");
+        assert_eq!(lit(0, 1.0), 0);
+        // Never fewer lit as the value grows, one step at a time.
+        for n in [2, 10, RING_DOTS, DOTS_MAX] {
+            let mut last = 0;
+            for i in 0..=1000 {
+                let on = lit(n, i as f32 / 1000.0);
+                assert!(on >= last && on - last <= 1 && on <= n, "{n} at {i}");
+                last = on;
+            }
+            assert_eq!(last, n);
+        }
+    }
+
+    /// A bar narrower than it is thick still draws: one dot as wide as the
+    /// bar, centred in it.
+    #[test]
+    fn a_bar_narrower_than_a_dot_draws_one_small_dot() {
+        for (w, h) in [(2.0, 6.0), (3.5, 8.0), (5.9, 6.0)] {
+            assert_eq!(dot_layout(w, h), (1, 0.0));
+            for v in [0.0, 0.5, 1.0] {
+                let dots: Vec<Piece> = pieces(ProgressDesign::Dots, w, h, v).collect();
+                assert_eq!(dots.len(), 1, "{w} {h} {v}");
+                let d = dots[0];
+                assert!((d.w - w).abs() < 1e-4 && d.h == d.w && d.x >= 0.0 && d.end() <= w + 1e-4, "{d:?}");
+                assert!(d.y >= 0.0 && d.y + d.h <= h + 1e-4 && (d.y + d.h / 2.0 - h / 2.0).abs() < 1e-4, "centred: {d:?}");
+                assert_eq!(matches!(d.kind, PieceKind::Fill { .. }), v > 0.0, "{v}");
+            }
+        }
+    }
+
+    /// Every design paints something at every value, and only its own
+    /// marks: Dots its dots (never blank), Rail a hairline under the fill
+    /// (never a full accent ring).
+    #[test]
+    fn every_ring_design_paints_its_own_marks() {
+        use std::f32::consts::TAU;
+        for design in ProgressDesign::ALL {
+            for v in [0.0, 1e-4, 0.25, 0.5, 0.91, 0.999, 1.0] {
+                let marks: Vec<RingMark> = ring_marks(design, v).collect();
+                assert!(!marks.is_empty(), "{design:?} at {v}: a blank ring");
+                let arcs = || marks.iter().filter_map(|m| if let RingMark::Arc(a) = m { Some(*a) } else { None });
+                let dots: Vec<bool> = marks.iter().filter_map(|m| if let RingMark::Dot { lit, .. } = m { Some(*lit) } else { None }).collect();
+                let fill: f32 = arcs().filter(|a| matches!(a.kind, ArcKind::Fill | ArcKind::Wave)).map(|a| a.sweep).sum();
+                if v == 0.0 {
+                    assert_eq!(fill, 0.0, "{design:?}: nothing filled at zero");
+                }
+                match design {
+                    ProgressDesign::Dots => {
+                        assert_eq!(arcs().count(), 0, "dots draw no arcs");
+                        assert_eq!(dots.len(), RING_DOTS);
+                        assert_eq!(dots.iter().filter(|l| **l).count(), lit(RING_DOTS, v), "{v}");
+                    }
+                    ProgressDesign::Rail => {
+                        assert!(dots.is_empty());
+                        let hair: Vec<Arc> = arcs().filter(|a| a.kind == ArcKind::Hairline).collect();
+                        assert_eq!(hair.len(), 1, "one hairline under the fill");
+                        assert_eq!(marks[0], RingMark::Arc(hair[0]), "the hairline first, under the fill");
+                        assert_eq!(arcs().filter(|a| a.kind == ArcKind::Track).count(), 0, "no full-thickness track");
+                        if v > 0.005 {
+                            assert!((fill - TAU * v).abs() < 1e-3, "the fill shows the value, {v}: {fill}");
+                        }
+                    }
+                    _ => assert!(dots.is_empty(), "{design:?}: no dots"),
+                }
+            }
         }
     }
 
@@ -445,8 +561,9 @@ mod tests {
                 }
             }
         }
-        assert_eq!(dot_layout(2.0, 6.0).0, 0, "no room for a dot");
         assert!(dot_layout(100_000.0, 4.0).0 == DOTS_MAX, "bounded");
+        assert_eq!(dot_layout(0.0, 6.0).0, 0, "no bar, no dot");
+        assert_eq!(dot_layout(8.0, 0.0).0, 0, "no thickness, no dot");
         // The hairline is deeper than a full track, never past opaque.
         let track = Color::oklch(0.5, 0.0, 0.0).with_alpha(0.08);
         assert!(rail_ink(track).alpha() > track.alpha() && rail_ink(track.with_alpha(0.9)).alpha() <= 1.0);
