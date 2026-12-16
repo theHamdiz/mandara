@@ -1,6 +1,7 @@
 //! Imported app templates and the user's own template document. The page
 //! belongs to the App templates plugin: while it is off the page offers
-//! it, loads no catalog and keeps no template state.
+//! it, loads no catalog and keeps no template state (released the moment
+//! it goes off, `plugin_release`).
 
 mod native;
 mod review;
@@ -199,6 +200,13 @@ fn editor_document(cfg: mandara_config::app_themes::AppThemesConfig) -> anyhow::
 }
 
 impl StudioView {
+    /// App templates was switched off or removed: drop the catalog, the
+    /// editors and any job (dropping it cancels it). Nothing loads again
+    /// while it is off.
+    pub(super) fn release_app_templates(&mut self, _: &mut Context<Self>) {
+        self.app_templates = Default::default();
+    }
+
     /// Entering the Templates page opens the catalog straight away, so there
     /// is no browse step left to discover.
     pub(super) fn enter_templates(&mut self, cx: &mut Context<Self>) {
@@ -342,9 +350,8 @@ impl StudioView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if !mandara_ui::plugins::app_templates::on_in(&cfg.plugins, cx) {
-            // Off: no catalog, editors or jobs (dropping the job cancels
-            // it); the apps keep the colours already written.
-            self.app_templates = Default::default();
+            // Off: the page keeps no catalog, editors or jobs (released
+            // when it went off); the apps keep the colours already written.
             return self.plugin_gate(mandara_ui::plugins::app_templates::ID, &TEMPLATES_GATE, p, window, cx);
         }
         let panel = self.app_templates.panel;
