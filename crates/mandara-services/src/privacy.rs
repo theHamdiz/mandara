@@ -620,17 +620,17 @@ impl Portal {
         Self { owner: owner.filter(|o| !o.is_empty()), ..Default::default() }
     }
 
-    fn from_portal(&self, sender: &str) -> bool {
+    fn is_portal(&self, sender: &str) -> bool {
         self.owner.as_deref() == Some(sender)
     }
 
-    fn to_portal(&self, destination: &str) -> bool {
-        destination == PORTAL_NAME || self.from_portal(destination)
+    fn addressed_to_portal(&self, destination: &str) -> bool {
+        destination == PORTAL_NAME || self.is_portal(destination)
     }
 
     /// Whether a `Start` would be considered (its sender is looked up only then).
     fn considers_start(&self, sender: &str, destination: &str, session: &str, token: Option<&str>) -> bool {
-        token.is_some() && self.to_portal(destination) && session.starts_with(&session_prefix(sender))
+        token.is_some() && self.addressed_to_portal(destination) && session.starts_with(&session_prefix(sender))
     }
 
     fn active(&self) -> Vec<AppUse> {
@@ -687,7 +687,7 @@ impl Portal {
                 self.sessions.entry(session).or_insert(Session { sender, app, active: false });
             }
             PortalEvent::Response { sender, path, code, streams } => {
-                if !self.from_portal(&sender) {
+                if !self.is_portal(&sender) {
                     return false;
                 }
                 let Some((session, _)) = self.requests.remove(&path) else { return false };
@@ -703,14 +703,14 @@ impl Portal {
             }
             PortalEvent::Close { sender, destination, path } => {
                 let creator = self.sessions.get(&path).is_some_and(|s| s.sender == sender);
-                if !creator || !self.to_portal(&destination) {
+                if !creator || !self.addressed_to_portal(&destination) {
                     return false;
                 }
                 self.sessions.remove(&path);
                 self.forget_orphans();
             }
             PortalEvent::Closed { sender, path } => {
-                if !self.from_portal(&sender) {
+                if !self.is_portal(&sender) {
                     return false;
                 }
                 self.sessions.remove(&path);
