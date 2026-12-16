@@ -513,10 +513,82 @@ fn operation_notes_are_bounded() {
     let sys = Sys::under(root.path());
     let outcome = Outcome { ok: true, backup: None, message: String::new(), plan: None };
     for n in 0..OPERATIONS_KEPT + 3 {
-        note(&sys, &format!("19a2b3c4-{n:03}"), &Note::Finished { outcome: outcome.clone() });
+        note(&sys, &format!("19a2b3c4-{n:03}"), &Note::Finished { outcome: outcome.clone() }, false);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let kept = operations(&sys);
     assert_eq!(kept.len(), OPERATIONS_KEPT);
     assert_eq!(kept[0].0, format!("19a2b3c4-{:03}", OPERATIONS_KEPT + 2), "the newest stays");
+}
+
+/// A change that still runs keeps its note however many others end
+/// meanwhile (each refused while it holds the lock): its caller can still
+/// follow it, and `boot status` still lists it.
+#[test]
+fn a_running_change_keeps_its_note_while_others_end() {
+    let root = tempfile::tempdir().unwrap();
+    let sys = Sys::under(root.path());
+    let me = rustix::process::getuid().as_raw();
+    assert_eq!(note(&sys, "19a2b3c4-run", &Note::Running { pid: std::process::id(), started: now(), boot: boot_id() }, false), Noted::Written);
+    let lock = exclusive(&sys).unwrap();
+    for n in 0..OPERATIONS_KEPT + 4 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let (code, _) = run(&sys, Action::Restore("latest".into()), Some(&format!("19a2b3c4-{n:03}")), me, &Fake::new(&sys));
+        assert_eq!(code, EXIT_FAILED);
+    }
+    drop(lock);
+    assert!(matches!(operation(&sys, "19a2b3c4-run"), OpState::Running), "the running change is still noted");
+    let listed = operations(&sys);
+    assert_eq!(listed.len(), OPERATIONS_KEPT + 1, "the ended ones stay bounded");
+    assert!(listed.iter().any(|(op, s)| op == "19a2b3c4-run" && s.name() == "running"));
+    // Once it ended (its root side is gone), it is pruned like any other.
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let dead = child.id();
+    child.wait().unwrap();
+    note(&sys, "19a2b3c4-run", &Note::Running { pid: dead, started: now(), boot: boot_id() }, true);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    note(&sys, "19a2b3c4-last", &Note::Finished { outcome: Outcome { ok: true, backup: None, message: String::new(), plan: None } }, false);
+    let listed = operations(&sys);
+    assert_eq!(listed.len(), OPERATIONS_KEPT, "counted with the others once it ended");
+    assert!(listed.iter().any(|(op, s)| op == "19a2b3c4-run" && s.name() == "interrupted"));
+}
+
+/// An id names one change. A second invocation given an id another one
+/// noted itself under (refused by the lock, refused for the id itself, or
+/// reading a request that isn't there) leaves that note as it was, and
+/// changes nothing.
+#[test]
+fn a_change_id_belongs_to_the_first_change_noted_under_it() {
+    let root = tempfile::tempdir().unwrap();
+    arch_grub(root.path(), false);
+    let sys = Sys::under(root.path());
+    let me = rustix::process::getuid().as_raw();
+    let op = "19a2b3c4-dup";
+    let running = || matches!(operation(&sys, op), OpState::Running);
+    assert_eq!(note(&sys, op, &Note::Running { pid: std::process::id(), started: now(), boot: boot_id() }, false), Noted::Written);
+    // Refused by the lock the first one holds.
+    let lock = exclusive(&sys).unwrap();
+    let (code, outcome) = run(&sys, Action::Restore("latest".into()), Some(op), me, &Fake::new(&sys));
+    assert!(code == EXIT_FAILED && outcome.message.contains("still running"), "{}", outcome.message);
+    assert!(running(), "the first change's note stays");
+    drop(lock);
+    // Refused for the id itself, before anything changes.
+    let fake = Fake::new(&sys);
+    let (code, outcome) = run(&sys, Action::Restore("latest".into()), Some(op), me, &fake);
+    assert!(code == EXIT_USAGE && outcome.message.contains("already in use"), "{}", outcome.message);
+    assert!(fake.calls.borrow().is_empty() && running());
+    // A request that can't be read.
+    let (code, _) = run(&sys, Action::Apply(root.path().join("absent.json")), Some(op), me, &Fake::new(&sys));
+    assert_eq!(code, EXIT_USAGE);
+    assert!(running());
+    // An id whose change ended keeps that outcome too.
+    let done = Outcome { ok: true, backup: Some("20261216-101010-menu".into()), message: "the first".into(), plan: None };
+    note(&sys, op, &Note::Finished { outcome: done }, true);
+    let (code, _) = run(&sys, Action::Restore("latest".into()), Some(op), me, &Fake::new(&sys));
+    assert_eq!(code, EXIT_USAGE);
+    let OpState::Finished(kept) = operation(&sys, op) else { panic!() };
+    assert_eq!((kept.message.as_str(), kept.backup.as_deref()), ("the first", Some("20261216-101010-menu")));
+    // No scratch file of the exclusive writes is left beside the notes.
+    let names: Vec<String> = std::fs::read_dir(sys.path(OPERATIONS_DIR)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, [format!("{op}.json")]);
 }

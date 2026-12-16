@@ -596,36 +596,99 @@ pub fn restore(sys: &Sys, id: &str, runner: &dyn Runner) -> Result<Outcome, (i32
     Ok(Outcome { ok: true, backup: Some(record.id), message, plan: None })
 }
 
-/// Notes what became of operation `op` for a caller that stopped waiting
-/// (best effort: a note that can't be written never stops the change,
-/// and is said on the error output), keeping the newest
-/// [`OPERATIONS_KEPT`].
-fn note(sys: &Sys, op: &str, note: &Note) {
+/// What became of writing an operation's note.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Noted {
+    Written,
+    /// Another operation already noted itself under this id: its note
+    /// stays as it was.
+    Taken,
+    /// It couldn't be written (said on the error output).
+    Failed,
+}
+
+/// Notes what became of operation `op` for a caller that stopped waiting,
+/// keeping the newest [`OPERATIONS_KEPT`] that ended. Best effort: a note
+/// that can't be written never stops the change, and is said on the error
+/// output.
+///
+/// An id names one operation: the first to note itself under it reserves
+/// it. `own`: this run reserved `op` (its "running" note) and now replaces
+/// that note with its outcome. Otherwise the note is written only if
+/// nothing is noted under `op` yet, so a second invocation given the same
+/// id (refused by the lock, or reading a bad request) never replaces the
+/// note of the operation that holds it.
+fn note(sys: &Sys, op: &str, note: &Note, own: bool) -> Noted {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = sys.path(OPERATIONS_DIR);
+    let bytes = serde_json::to_vec_pretty(note).unwrap_or_default();
+    let path = Path::new(OPERATIONS_DIR).join(format!("{op}.json"));
     let written = std::fs::create_dir_all(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))
         .and_then(|()| {
             let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));
-            write_file(sys, &Path::new(OPERATIONS_DIR).join(format!("{op}.json")), &serde_json::to_vec_pretty(note).unwrap_or_default(), 0o644)
+            if own { write_file(sys, &path, &bytes, 0o644).map(|()| Noted::Written) } else { write_new(sys, &path, &bytes, 0o644) }
         });
-    if let Err(e) = written {
+    let noted = written.unwrap_or_else(|e| {
         say(&format!("the operation's note: {e}"));
-    }
+        Noted::Failed
+    });
+    prune_notes(sys, op);
+    noted
+}
+
+/// Keeps the newest [`OPERATIONS_KEPT`] notes besides `op`'s own. A note
+/// whose operation still runs is never removed, however many others ended
+/// meanwhile (refusals while it holds the lock): its caller may still be
+/// following it.
+fn prune_notes(sys: &Sys, op: &str) {
+    let dir = sys.path(OPERATIONS_DIR);
     let mut notes: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&dir)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| {
             let meta = e.path().symlink_metadata().ok().filter(|m| m.is_file())?;
-            e.file_name().to_str()?.ends_with(".json").then_some(())?;
+            let name = e.file_name();
+            let id = name.to_str()?.strip_suffix(".json")?;
+            (id != op && !matches!(operation(sys, id), OpState::Running)).then_some(())?;
             Some((meta.modified().ok()?, e.path()))
         })
         .collect();
     notes.sort_by(|a, b| b.cmp(a));
-    for (_, old) in notes.into_iter().skip(OPERATIONS_KEPT) {
+    for (_, old) in notes.into_iter().skip(OPERATIONS_KEPT.saturating_sub(1)) {
         let _ = std::fs::remove_file(old);
     }
+}
+
+/// Writes `bytes` to system path `path` only if nothing is there yet:
+/// whole (through a scratch file of this process), never replacing a file
+/// someone else put there first.
+fn write_new(sys: &Sys, path: &Path, bytes: &[u8], mode: u32) -> Result<Noted, String> {
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let real = sys.path(path);
+    let dir = real.parent().ok_or("no parent folder")?;
+    let tmp = dir.join(format!(".{}.{}.{}", real.file_name().unwrap_or_default().to_string_lossy(), std::process::id(), super::MARK));
+    match std::fs::remove_file(&tmp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", tmp.display())),
+    }
+    let result = (|| {
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        f.write_all(bytes).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
+        // A link fails where a file already is, where a rename would
+        // replace it.
+        match std::fs::hard_link(&tmp, &real) {
+            Ok(()) => Ok(Noted::Written),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(Noted::Taken),
+            Err(e) => Err(format!("{}: {e}", real.display())),
+        }
+    })();
+    let _ = std::fs::remove_file(&tmp);
+    result
 }
 
 /// The account that asked for the change: pkexec and sudo name it in the
@@ -721,7 +784,9 @@ pub fn main(args: &[OsString]) -> i32 {
 
 /// Runs `action` for the account `owner` and returns its exit code and
 /// outcome. With `op`, every outcome is noted (a refusal included), and
-/// while the change runs the note says so.
+/// while the change runs the note says so. An id another operation
+/// already noted itself under is refused and changes nothing, its note
+/// included.
 fn run(sys: &Sys, action: Action, op: Option<&str>, owner: u32, runner: &dyn Runner) -> (i32, Outcome) {
     let failed = |code: i32, message: String| (code, Outcome { ok: false, backup: None, message, plan: None });
     let result = (|| {
@@ -732,8 +797,12 @@ fn run(sys: &Sys, action: Action, op: Option<&str>, owner: u32, runner: &dyn Run
             Action::Restore(_) => None,
         };
         let _changing = exclusive(sys).map_err(|message| failed(EXIT_FAILED, message))?;
+        let mut own = false;
         if let Some(op) = op {
-            note(sys, op, &Note::Running { pid: std::process::id(), started: now(), boot: boot_id() });
+            match note(sys, op, &Note::Running { pid: std::process::id(), started: now(), boot: boot_id() }, false) {
+                Noted::Taken => return Err(failed(EXIT_USAGE, format!("The change id {op} is already in use by another change, so nothing was changed."))),
+                noted => own = noted == Noted::Written,
+            }
         }
         let done = match (action, approved) {
             (Action::Apply(_), Some(a)) => apply(sys, &detect::detect(sys), &a, runner, Some(owner)),
@@ -746,18 +815,18 @@ fn run(sys: &Sys, action: Action, op: Option<&str>, owner: u32, runner: &dyn Run
             let outcome = match &done {
                 Ok(o) | Err((_, o)) => o.clone(),
             };
-            note(sys, op, &Note::Finished { outcome });
+            note(sys, op, &Note::Finished { outcome }, own);
         }
         done
     })();
     match result {
         Ok(o) => (EXIT_OK, o),
         Err((code, o)) => {
-            // Refused before it began: noted too, so a caller never waits.
-            if let Some(op) = op
-                && !matches!(operation(sys, op), OpState::Finished(_))
-            {
-                note(sys, op, &Note::Finished { outcome: o.clone() });
+            // Refused before it began: noted too, so a caller never waits,
+            // unless the id is noted already (this run's own outcome, or
+            // another operation's note, which stays).
+            if let Some(op) = op {
+                note(sys, op, &Note::Finished { outcome: o.clone() }, false);
             }
             (code, o)
         }
