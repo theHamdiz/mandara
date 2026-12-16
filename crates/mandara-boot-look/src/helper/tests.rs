@@ -592,3 +592,58 @@ fn a_change_id_belongs_to_the_first_change_noted_under_it() {
     let names: Vec<String> = std::fs::read_dir(sys.path(OPERATIONS_DIR)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(names, [format!("{op}.json")]);
 }
+
+/// A theme folder is replaced whole or not at all: a copy that fails
+/// (here a file over the theme limits) leaves the folder that was there as
+/// it was, never half a theme, and nothing beside it.
+#[test]
+fn a_theme_folder_is_replaced_whole_or_not_at_all() {
+    let root = tempfile::tempdir().unwrap();
+    let themes = root.path().join("themes");
+    let real = themes.join("mandara-image");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::write(real.join("theme.txt"), "old").unwrap();
+    std::fs::write(real.join("background.png"), "old picture").unwrap();
+    let broken = root.path().join("broken");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(broken.join("theme.txt"), "new").unwrap();
+    std::fs::File::create(broken.join("huge.png")).unwrap().set_len(archive::INSTALL_LIMITS.file_bytes + 1).unwrap();
+    assert!(replace_dir(&broken, &real).is_err());
+    assert_eq!((std::fs::read_to_string(real.join("theme.txt")).unwrap(), std::fs::read_to_string(real.join("background.png")).unwrap()), ("old".into(), "old picture".into()));
+    let beside = |dir: &Path| -> Vec<String> { std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect() };
+    assert_eq!(beside(&themes), ["mandara-image"]);
+    // A copy that works replaces every file, and the older ones go.
+    let good = root.path().join("good");
+    std::fs::create_dir_all(&good).unwrap();
+    std::fs::write(good.join("theme.txt"), "new").unwrap();
+    replace_dir(&good, &real).unwrap();
+    assert_eq!(archive::files(&real), [PathBuf::from("theme.txt")]);
+    assert_eq!(std::fs::read_to_string(real.join("theme.txt")).unwrap(), "new");
+    assert_eq!(beside(&themes), ["mandara-image"]);
+    // Where nothing was, it is made.
+    replace_dir(&good, &themes.join("other")).unwrap();
+    assert!(themes.join("other/theme.txt").is_file());
+}
+
+/// A restore whose older theme can't be copied back fails with the
+/// installed theme still whole.
+#[test]
+fn a_restore_that_cant_copy_the_older_theme_keeps_the_current_one() {
+    let root = tempfile::tempdir().unwrap();
+    arch_grub(root.path(), false);
+    let sys = Sys::under(root.path());
+    let stage = tempfile::tempdir().unwrap();
+    let theme = grub_stage(stage.path(), "mandara-image");
+    apply(&sys, &detect::detect(&sys), &approve(&sys, plan::Request::MenuTheme { theme: theme.clone(), gfxmode: None }), &Fake::new(&sys)).unwrap();
+    std::fs::write(theme.dir.join("background.png"), "second").unwrap();
+    let second = apply(&sys, &detect::detect(&sys), &approve(&sys, plan::Request::MenuTheme { theme, gfxmode: None }), &Fake::new(&sys)).unwrap();
+    let backup = sys.path(BACKUP_DIR).join(second.backup.unwrap());
+    let previous = records(&sys)[0].dirs[0].previous.clone().unwrap();
+    std::fs::File::create(backup.join(previous).join("huge.png")).unwrap().set_len(archive::INSTALL_LIMITS.file_bytes + 1).unwrap();
+    assert!(restore(&sys, "latest", &Fake::new(&sys)).is_err());
+    let installed = sys.path("/boot/grub/themes/mandara-image");
+    assert_eq!(read(&sys, "/boot/grub/themes/mandara-image/background.png"), "second", "the current theme is whole");
+    assert!(installed.join("theme.txt").is_file());
+    let beside: Vec<String> = std::fs::read_dir(installed.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(beside, ["mandara-image"]);
+}

@@ -107,8 +107,9 @@ edit a file Limine doesn't read.
    nothing changes. Once you approved, the root side runs out of your
    session's reach and finishes on its own, even if Studio closed
    meanwhile: it never waits for anyone to read its progress, and writes
-   every file through a scratch copy and a rename, so no change is left
-   half-written. Each change has an id, and the root side notes under it
+   every file and every theme folder through a scratch copy and a rename
+   (a folder is copied in full beside its place first), so no change is
+   left half-written: a copy that fails leaves what was there as it was. Each change has an id, and the root side notes under it
    that it is running and then how it ended (readable by you, the newest
    16 kept). If Mandara stops waiting first (after 30 minutes), a change
    you hadn't approved yet is withdrawn and nothing changes; one that is

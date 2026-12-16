@@ -206,6 +206,41 @@ fn install_dir(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Puts a copy of the theme folder `from` at `real`, through a scratch
+/// copy as files are: copied in full beside `real` first, then moved into
+/// place, so a copy that fails (a full disk, a file over the limits)
+/// leaves the folder that was there as it was, never half a theme. The
+/// folder it replaces is moved aside and removed only once the new one is
+/// in place.
+fn replace_dir(from: &Path, real: &Path) -> Result<(), String> {
+    let shown = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let name = real.file_name().ok_or("no folder name")?.to_string_lossy().into_owned();
+    let parent = real.parent().ok_or("no parent folder")?;
+    std::fs::create_dir_all(parent).map_err(|e| shown(parent, e))?;
+    let new = parent.join(format!(".{name}.{}-new", super::MARK));
+    let old = parent.join(format!(".{name}.{}-old", super::MARK));
+    let _ = std::fs::remove_dir_all(&new);
+    if let Err(e) = install_dir(from, &new) {
+        let _ = std::fs::remove_dir_all(&new);
+        return Err(e);
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    let had = std::fs::symlink_metadata(real).is_ok();
+    if had && let Err(e) = std::fs::rename(real, &old) {
+        let _ = std::fs::remove_dir_all(&new);
+        return Err(shown(real, e));
+    }
+    if let Err(e) = std::fs::rename(&new, real) {
+        if had {
+            let _ = std::fs::rename(&old, real);
+        }
+        let _ = std::fs::remove_dir_all(&new);
+        return Err(shown(real, e));
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    Ok(())
+}
+
 /// An apply in progress: what to undo if a step fails.
 struct Journal<'a> {
     sys: &'a Sys,
@@ -253,10 +288,14 @@ impl Journal<'_> {
         }
         for d in self.record.dirs.iter().rev() {
             let real = self.sys.path(&d.path);
-            let _ = std::fs::remove_dir_all(&real);
-            if let Some(prev) = &d.previous
-                && let Err(e) = install_dir(&self.dir.join(prev), &real)
-            {
+            let back = match &d.previous {
+                Some(prev) => replace_dir(&self.dir.join(prev), &real),
+                None => match std::fs::remove_dir_all(&real) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", d.path.display())),
+                    _ => Ok(()),
+                },
+            };
+            if let Err(e) = back {
                 problems.push(e);
             }
         }
@@ -478,11 +517,10 @@ fn exec(j: &mut Journal<'_>, step: &Step, taken: Option<&Path>, runner: &dyn Run
             if real.exists() {
                 let name = format!("dir-{}", j.record.dirs.len());
                 install_dir(&real, &j.dir.join(&name))?;
-                std::fs::remove_dir_all(&real).map_err(|e| format!("{}: {e}", to.display()))?;
                 previous = Some(name);
             }
             j.record.dirs.push(DirChange { path: to.clone(), previous });
-            install_dir(from, &real)
+            replace_dir(from, &real)
         }
         Step::MakeFont { tool, size, font, out } => runner.run(&[tool.display().to_string(), "-s".into(), size.to_string(), "-o".into(), out.display().to_string(), font.display().to_string()]).map(|_| ()),
         Step::GrubKeys { file, keys } => {
@@ -575,11 +613,13 @@ pub fn restore(sys: &Sys, id: &str, runner: &dyn Runner) -> Result<Outcome, (i32
     let mut installed = load_installed(sys);
     for d in record.dirs.iter().rev() {
         let real = sys.path(&d.path);
-        let _ = std::fs::remove_dir_all(&real);
-        installed.dirs.retain(|p| *p != d.path);
-        if let Some(prev) = &d.previous {
-            install_dir(&dir.join(prev), &real).map_err(|e| fail(EXIT_FAILED, e))?;
-            installed.dirs.push(d.path.clone());
+        match &d.previous {
+            // The previous version replaces the folder whole, or not at all.
+            Some(prev) => replace_dir(&dir.join(prev), &real).map_err(|e| fail(EXIT_FAILED, e))?,
+            None => {
+                let _ = std::fs::remove_dir_all(&real);
+                installed.dirs.retain(|p| *p != d.path);
+            }
         }
     }
     let _ = save_installed(&installed, sys);
