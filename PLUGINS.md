@@ -209,7 +209,7 @@ export!(MyPlugin);
 |---|---|
 | `negotiate(host)` | Called first, with the API level, the host's features and Mandara's version. Return the features you use; a host lacking one refuses to load the plugin with a clear message instead of half-working. |
 | `init()` | Runs once after `negotiate`. Return `Err` to refuse to load. |
-| `render(theme, context)` | The view for a surface (`bar`, `panel`, `sidebar`, `desktop`, `studio`) and outlet (`""` for your bar item, panel and sidebar card; a `[[widgets]]` id; a `[[studio-tabs]]` id), or none for nothing there. |
+| `render(theme, context)` | The view for a surface (`bar`, `panel`, `sidebar`, `desktop`, `studio`) and outlet (`""` for your bar item, panel and sidebar card; a `[[widgets]]` id; a `[[studio-tabs]]` or `[[studio-pages]]` id), or none for nothing there. |
 | `on-event(event)` | Input (a click, typed text, Enter, a switch, a slider, a choice, a key, a list's visible rows), a launcher choice, a command, and broker replies. Afterwards every surface of the plugin renders again. |
 | `refresh-ms()` | How often to render again while a surface is on screen, in milliseconds (`0` = only after events). While reduce motion is on, anything else is at least 250 ms (the recommended default); with full motion, down to 33 ms (~one animation frame). It runs only while a surface is drawn: a closed panel or a hidden sidebar costs nothing. |
 | `launcher-query(provider, query, limit)` | Results for one of your `[[launcher]]` providers, under a 30 ms launcher budget (past it the plugin stops). At most 24 results. |
@@ -235,7 +235,12 @@ export!(MyPlugin);
 `ui.input`, `ui.toggle`, `ui.slider`, `ui.choice`, `ui.grid`, `ui.scroll`,
 `ui.list`, `ui.image`, `ui.canvas`, `ui.keys`, `launcher`, `studio-tabs`,
 `broker`, `plugin-calls`, `files.read`, `net.binary`, `net.images`,
-`launcher.async` and `studio.live-wallpaper`.
+`launcher.async`, `studio.live-wallpaper`, `settings` (the
+`settings:<pointer>` capability), `studio-pages` (whole Studio pages),
+`net.public-images` (the `net.images` capability) and `net.large-bodies`
+(the larger response limits below). Name the ones you rely on: an older
+Mandara then says what it lacks instead of loading a plugin that half
+works, and plugins that don't name them load exactly as before.
 
 **The palette** every render receives is the live theme as `#rrggbb`
 strings: `primary`, `on-primary`, `surface`, `on-surface`,
@@ -366,6 +371,14 @@ id = "moon"
 title = "Moon"
 icon = "moon"
 
+# A whole page in Studio's sidebar, under Extend (at most 2). Render it for
+# the `studio` surface with this id as the outlet; it can't share an id
+# with one of your Studio tabs.
+[[studio-pages]]
+id = "moon-studio"
+title = "Moon Studio"
+icon = "moon"
+
 # Commands: `mandara msg plugins run moon-phase remind`, from a compositor
 # shortcut, a hook, a skill or an agent. `mandara msg plugins commands`
 # lists every plugin's.
@@ -375,7 +388,11 @@ summary = "Post a reminder of the next full moon"
 ```
 
 Studio tabs appear after a page's own tabs with an "Added by …" line above
-your view, so people always know what is yours. Launcher results run
+your view, so people always know what is yours. Studio pages are listed in
+the sidebar's Extend group after Studio's own pages, only while your plugin
+is on, with the same "Added by …" line at the top; Studio's own pages never
+change. `mandara msg studio plugin-page/<plugin>/<page>` opens one, and the
+launcher finds it by its title. Launcher results run
 `mandara msg plugins launch <plugin> <provider> <id>` when chosen, and you
 get a `launch` event; a command arrives as a `command` event with its name
 and words.
@@ -410,15 +427,17 @@ the grant stop drawing. Ask only for what you use.
 | `open.web` | `open {url}`: https only, no user name or password (needs a user gesture). |
 | `osd.show` | `show {title, icon, level 0–100}`. |
 | `theme.control` | `mode {mode: "light" or "dark"}`. |
+| `settings:<pointer>` | Appearance settings at or inside a config path, such as `settings:/style`, `settings:/bar/height` (that key on every bar) or `settings:/wallpaper`: `get {pointer}` → `{pointer, value}`; `set {pointer, value}` → `{pointer, value}` as stored (needs a user gesture). `pointer` is a JSON pointer like `mandara msg config set` takes, inside the one you declared. See **Settings** below for what it can reach. |
 | `events` | `subscribe {topic}`: `theme`, `wallpaper`, and with their read capability `windows`, `workspaces` and `power`, and with `wallpaper.live` `live-wallpaper` (the `outputs` of `status`). Each change arrives as `{topic, value}`. |
 | `timers` | `after {ms}` (5 s to 1 day) or `every {ms}` (at least a minute): wake-ups arrive as replies. Needs no grant. |
 | `launcher.global` | Not a service: lets your `global` launcher providers see plain searches and add results to them (at most 2 plugins are asked per search). |
-| `net:<host>` | `fetch {url, method GET or POST, body}` returns text (256 KiB); `fetch-binary` returns up to 128 KiB as `{status, encoding: "base64", body}`; `fetch-image {url}` uses GET and returns `{status, image}` for a PNG, JPEG or WebP thumbnail (512 KiB encoded, at most 2048 px per side). All use the exact approved HTTPS host on port 443, no redirects/proxy/private addresses, and the existing 10 s network budget. Request bodies stay under 16 KiB. Two requests run at a time, with at most 32 waiting across plugins. |
+| `net:<host>` | `fetch {url, method GET or POST, body}` returns text (up to 1 MiB); `fetch-binary` returns up to 2 MiB as `{status, encoding: "base64", body}`; `fetch-image {url}` uses GET and returns `{status, image}` for a PNG, JPEG or WebP picture (4 MiB encoded, at most 4096 px per side). All use the exact approved HTTPS host on port 443, no redirects/proxy/private addresses, and the existing 10 s network budget. Request bodies stay under 16 KiB. Two requests run at a time, with at most 32 waiting across plugins. |
+| `net.images` | `fetch-image {url}` from any public HTTPS website, for plugins that show pictures from many sites (album covers, previews, avatars). The same rules as `net:<host>`: https on port 443, a public DNS name (never an IP address, `localhost` or a local-network name such as `.local`, `.lan` or `.internal`), addresses checked and pinned, no redirects, proxy, user name or password. Only pictures come back, as image handles; Studio tells the person those sites see which pictures you ask for. |
 | `plugins.call:<id>` | Any operation plugin `<id>` lists in `serves`, with a JSON payload; answered on the next tick (calls never nest). |
 
 **User gestures.** Reading the clipboard, opening a page, setting a
-wallpaper, starting a live wallpaper, closing a window and opening the
-folder chooser only work while
+wallpaper, starting a live wallpaper, closing a window, changing a
+setting and opening the folder chooser only work while
 your plugin handles a click, key press, typed text, launcher choice or
 command: never from a render, a timer or a reply. One gesture allows one
 such request; a request made at another time fails at once.
@@ -443,16 +462,57 @@ directory traversal uses host-issued handles and refuses links and special files
 At most two file operations run at a time, with one per plugin and at most 32
 waiting across plugins. A stalled folder in one plugin leaves a worker for others.
 
-Use `fetch-image` for supported static thumbnails, then put the returned image
-handle in a view or launcher hit. API and thumbnail CDN hosts each need their
-own permission. Images share a content-addressed disk cache, bounded to 64 files
-and 16 MiB, and decode through the existing thumbnail worker at the drawn size.
-Evicted handles may need fetching again; GIF animation is not supported.
+Use `fetch-image` for supported static pictures, then put the returned image
+handle in a view or launcher hit. With `net:<host>`, API and picture CDN hosts
+each need their own permission; `net.images` covers pictures from any public
+host. Images share a content-addressed disk cache, bounded to 256 files and
+64 MiB (the least recently fetched go first), and decode through the existing
+thumbnail worker at the size they are drawn, never at full size. Evicted
+handles may need fetching again; GIF animation is not supported.
+
+**Settings.** `settings:<pointer>` lets a theme switcher, a bar tuner or a
+wallpaper clock change how Mandara looks, the way Studio does: a change
+lands at once on every surface and is saved after the usual short pause.
+What it can reach is the part of your pointer inside Mandara's appearance
+settings: the theme and its colours, style, typography, motion, grain,
+panels, the bars' and side bars' look, the dock's look, the sidebar,
+the launcher's look, notifications' and OSDs' placement and look, screen
+corners, the window switcher's and session menu's look, the wallpaper's
+fill, transition and desktop clock, the desktop menu's look and visualizers.
+It can never reach (Mandara refuses them whatever you declare, and checks
+again on every request): what runs or opens something (apps, commands,
+hooks, scripts, launcher commands, skills and providers, startup apps,
+click actions, bar contents), files, folders, paths and web addresses,
+plugins, grants and the lists of plugins switched on or removed, shortcuts
+and keybinds, the compositor's rules, binds and include lines, the
+greeter, lock screen, updates, network, power and privacy, and anything
+that holds a password, key or token. A value is refused when it is the
+wrong type for the setting (nothing changes), when it holds text that
+looks like a path, a web address or a command line, or when it is larger
+than 512 items or text longer than 256 bytes. Changes wait for a short
+write tick, so dragging a slider writes at most once a tick: a newer change
+to the same setting replaces the waiting one (that request is answered
+with `{pointer, replaced: true}`), and at most 32 changes wait across
+plugins. A plugin may declare at most 16 settings permissions.
 
 **Limits.** At most 8 requests wait or run per plugin and 8 subscriptions
 stay open; a request payload is at most 16384 bytes (16 KiB) of JSON and a
-reply at most 256 KiB; 32 replies wait for you (a subscription's older
-update is replaced by its newest); 256 image handles per instance.
+reply at most 4 MiB (an answer from another plugin's `serves` at most
+256 KiB); 32 replies, and at most 8 MiB of them, wait for you (the oldest
+go first; a subscription's older update is replaced by its newest); 256
+image handles per instance. A reply too large for these is an error, never
+cut short.
+
+| Limit | Size |
+|---|---|
+| `fetch` text response | 1 MiB |
+| `fetch-binary` response | 2 MiB (about 2.7 MiB as base64) |
+| `fetch-image` picture | 4 MiB encoded, 4096 px per side, decoded at the drawn size |
+| Picture disk cache | 64 MiB and 256 files, least recently fetched first |
+| Request body | 16 KiB |
+| Network requests | 2 running, 32 waiting across plugins |
+| Broker reply | 4 MiB; 8 MiB waiting per plugin |
+| Settings changes | 32 waiting across plugins; text up to 256 bytes |
 
 ## Security model
 
@@ -502,6 +562,18 @@ update is replaced by its newest); 256 image handles per instance.
 - Network: one host per capability, https only, no redirects. The host's
   addresses are checked once and the connection is pinned to exactly those
   (a second lookup can't redirect it to your network: DNS rebinding).
+  `net.images` follows the same rules for any public host, refuses IP
+  addresses and local-network names before looking anything up, and only
+  ever answers with an image handle.
+- Settings: a `settings:` permission reaches appearance settings only,
+  through an allow-list kept by Mandara and a deny-list of anything that
+  names a program, command, file, address, plugin, grant, shortcut or
+  security setting. Mandara checks the pointer, the scope, both lists and
+  the value when you submit, again against the live config before it
+  writes, and writes the way `mandara msg config set` does (a value of the
+  wrong type changes nothing). The interface commands `commands` allows
+  never change a setting on their own: `theme mode` needs `theme.control`,
+  and `switcher bind` (which would write a shortcut) is refused.
 - Studio loads a plugin's tab in its own process; there, the services that
   belong to the shell (media, windows, events, …) answer with an error.
   `wallpaper.live` forwards typed status, render and stop requests to the shell,
@@ -513,10 +585,10 @@ update is replaced by its newest); 256 image handles per instance.
   clipboard or windows) and connect to the internet could send what it
   reads there; Studio warns when a plugin has both.
 - Spoofing: plugin panels end with a quiet line naming the plugin, Studio
-  tabs say "Added by …", launcher results name their plugin, and fields
-  never mask text (no fake password prompts).
-- The compliance check probes every surface, desktop widget, Studio tab and
-  launcher provider, and fails a release whose views break a limit,
+  tabs and pages say "Added by …", launcher results name their plugin, and
+  fields never mask text (no fake password prompts).
+- The compliance check probes every surface, desktop widget, Studio tab,
+  Studio page and launcher provider, and fails a release whose views break a limit,
   whose launcher runs past its budget, or that needs features no host has.
 
 ## Designing views

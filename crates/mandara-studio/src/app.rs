@@ -150,6 +150,11 @@ pub struct StudioView {
     agent_page: Option<Entity<agent_page::AgentPage>>,
     motion_preview: Option<Entity<motion_page::Preview>>,
     section: Section,
+    /// A plugin's whole Studio page shown in place of `section`'s:
+    /// `(plugin id, page id)` (`[[studio-pages]]`, listed in Extend).
+    plugin_page: Option<(String, String)>,
+    /// Plugin page rows the sidebar drew last frame (for scroll-into-view).
+    plugin_nav_rows: usize,
     bars_tab: registry::bars::BarsTab,
     /// The bar the Bars page edits (`None`: the primary).
     selected_bar: Option<String>,
@@ -330,6 +335,8 @@ impl StudioView {
             agent_page: None,
             motion_preview: None,
             section: Section::Home,
+            plugin_page: None,
+            plugin_nav_rows: 0,
             bars_tab: Default::default(),
             selected_bar: None,
             displays_bar: None,
@@ -402,6 +409,9 @@ impl StudioView {
     /// (the content scroller is shared: a page must not inherit the last
     /// one's offset, which left short pages "stuck" at their bottom).
     pub fn show(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.plugin_page.take().is_some() {
+            self.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        }
         let (section, tab) = auth_page::navigation(section, self.auth_tab);
         if self.auth_tab != tab && section == Section::LoginScreen {
             self.content_scroll
@@ -522,6 +532,46 @@ impl StudioView {
         // page's link sets it again after this call.
         self.displays_bar = None;
         cx.notify();
+    }
+
+    /// Shows plugin `plugin`'s Studio page `page`
+    /// (`mandara studio plugin-page/<plugin>/<page>`, or its sidebar row).
+    /// Leaving for Home first releases what the current page held.
+    pub fn show_plugin_page(&mut self, plugin: &str, page: &str, cx: &mut Context<Self>) {
+        let offered = mandara_ui::plugins::external::studio_pages(cx).iter().any(|(p, _, pg)| p == plugin && pg.id == page);
+        if !offered {
+            return;
+        }
+        if self.section != Section::Home {
+            self.show(Section::Home, cx);
+        }
+        self.plugin_page = Some((plugin.to_string(), page.to_string()));
+        self.query.clear();
+        self.search.update(cx, |f, _| f.value.clear());
+        self.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        cx.notify();
+    }
+
+    /// The plugin page being shown, while its plugin still offers it:
+    /// `(title, attribution and the plugin's view)`. A page whose plugin was
+    /// switched off or removed is left for the section's own page.
+    fn plugin_page_body(&mut self, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> Option<(String, AnyElement)> {
+        let (plugin, page) = self.plugin_page.clone()?;
+        let Some((_, name, page)) = mandara_ui::plugins::external::studio_pages(cx).into_iter().find(|(id, _, pg)| *id == plugin && pg.id == page) else {
+            self.plugin_page = None;
+            return None;
+        };
+        let width = grid::PageMetrics::of(window, cx).column_w;
+        let by = div()
+            .row()
+            .items_center()
+            .gap(px(SPACE_6_PX))
+            .text_size(px(TEXT_12_PX))
+            .text_color(p.on_surface_variant.hsla())
+            .child(icon("plug", ICON_12_PX, p.on_surface_variant))
+            .child(tf("Added by the {plugin} plugin", &[("plugin", &name)]));
+        let view = mandara_ui::plugins::external::studio_tab_view(&plugin, &page.id, width, p, window, cx);
+        Some((page.title, div().row().flex_col().gap(px(SPACE_14_PX)).child(by).child(view).into_any_element()))
     }
 
     /// Opens the search results for `query` (`mandara studio search/<text>`,
@@ -2826,6 +2876,8 @@ impl Render for StudioView {
                     .into_any_element()
             };
             (tf("Results for “{query}”", &[("query", &q)]), body)
+        } else if let Some(page) = self.plugin_page_body(&p, window, cx) {
+            page
         } else {
             let body = match self.section {
                 Section::AiShellAgent => self.agent_page(&cfg, &p, cx),
@@ -2911,9 +2963,7 @@ impl Render for StudioView {
             (self.section.label(), body)
         };
 
-        let subtitle = self
-            .query
-            .is_empty()
+        let subtitle = (self.query.is_empty() && self.plugin_page.is_none())
             .then(|| SharedString::from(tr(self.section.subtitle())));
         let titlebar = client_controls.then(|| {
             studio_frame::titlebar(

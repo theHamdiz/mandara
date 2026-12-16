@@ -11621,3 +11621,7 @@
 "Wi-Fi password" = "Пароль Wi-Fi"
 "{network} needs a password to connect." = "Для подключения к {network} нужен пароль."
 "That's too long: at most {n} characters" = "Слишком длинно: не более {n} символов"
+"Load pictures from any public website (those sites see which pictures it asks for)" = "Загружать изображения с любых публичных сайтов (эти сайты видят, какие изображения он запрашивает)"
+"Read and change {setting}" = "Читать и изменять {setting}"
+"{count} settings on the {page} page" = "Настроек на странице {page}: {count}"
+"Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "Разрешения на настройки касаются только внешнего вида: никогда приложений, команд, файлов, веб-адресов, плагинов, сочетаний клавиш или настроек безопасности. Для изменения нужен щелчок в плагине."

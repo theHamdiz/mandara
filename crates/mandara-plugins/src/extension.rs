@@ -25,7 +25,7 @@ pub const API_LEVEL: u32 = 1;
 /// ones it uses; loading stops when one is missing, so it never
 /// half-works on an older Mandara.
 pub const FEATURES: &[&str] = &[
-    "ui.layout", "ui.input", "ui.toggle", "ui.slider", "ui.choice", "ui.grid", "ui.scroll", "ui.list", "ui.image", "ui.canvas", "ui.keys", "launcher", "studio-tabs", "broker", "plugin-calls", "files.read", "net.binary", "net.images", "launcher.async", "studio.live-wallpaper",
+    "ui.layout", "ui.input", "ui.toggle", "ui.slider", "ui.choice", "ui.grid", "ui.scroll", "ui.list", "ui.image", "ui.canvas", "ui.keys", "launcher", "studio-tabs", "broker", "plugin-calls", "files.read", "net.binary", "net.images", "launcher.async", "studio.live-wallpaper", "settings", "studio-pages", "net.public-images", "net.large-bodies",
 ];
 
 /// Features a plugin asks for that this host lacks.
@@ -47,8 +47,18 @@ pub const MAX_CHOICE_OPTIONS: usize = 32;
 pub const MAX_LIST_ROWS: u32 = 100_000;
 /// Largest request payload (JSON) a plugin may submit.
 pub const MAX_PAYLOAD_BYTES: usize = 16 * 1024;
-/// Largest reply payload delivered to a plugin (a larger one is an error).
-pub const MAX_REPLY_BYTES: usize = 256 * 1024;
+/// Largest reply payload delivered to a plugin (a larger one is an error,
+/// never cut). Room for the biggest download as JSON: 2 MiB of bytes as
+/// base64 (about 2.7 MiB), or 1 MiB of text with its escapes.
+pub const MAX_REPLY_BYTES: usize = 4 * 1024 * 1024;
+/// Most bytes of replies held for one plugin before the oldest are dropped
+/// (each reply is bounded, and so is their sum).
+pub const MAX_INBOX_BYTES: usize = 8 * 1024 * 1024;
+/// Largest answer one plugin's served operation may give another
+/// (`plugins.call`): calls stay small, unlike downloads.
+pub const MAX_CALL_REPLY_BYTES: usize = 256 * 1024;
+// Two of the largest replies can wait together; calls stay smaller.
+const _: () = assert!(MAX_INBOX_BYTES >= 2 * MAX_REPLY_BYTES && MAX_CALL_REPLY_BYTES < MAX_REPLY_BYTES);
 /// Requests one plugin may have waiting or running at once (open
 /// subscriptions don't count; they have their own limit).
 pub const MAX_PENDING_REQUESTS: usize = 8;
@@ -65,6 +75,8 @@ pub const MAX_HITS: usize = 24;
 /// may declare.
 pub const MAX_LAUNCHER_PROVIDERS: usize = 4;
 pub const MAX_STUDIO_TABS: usize = 4;
+/// Whole Studio pages one plugin may add (`[[studio-pages]]`).
+pub const MAX_STUDIO_PAGES: usize = 2;
 pub const MAX_SERVED_OPERATIONS: usize = 16;
 /// Launcher queries run on every keystroke, so they get a tighter time
 /// budget than other calls (running past it disables the plugin).
@@ -138,6 +150,13 @@ pub enum Capability {
     LauncherGlobal,
     /// `net:<host>`: HTTPS requests to exactly this host.
     Net(String),
+    /// `net.images`: `fetch-image` from any public HTTPS host (the same
+    /// address, port, credential, pinning and redirect rules as `net:`).
+    NetImages,
+    /// `settings:<pointer>`: read and change the appearance settings at or
+    /// inside this config path ([`crate::settings_scope`]); changing one
+    /// needs a click or key press in the plugin.
+    Settings(String),
     /// `plugins.call:<id>`: call the operations plugin `<id>` serves.
     Call(String),
 }
@@ -170,7 +189,12 @@ impl Capability {
             "events" => Self::Events,
             "timers" => Self::Timers,
             "launcher.global" => Self::LauncherGlobal,
+            "net.images" => Self::NetImages,
             _ => {
+                if let Some(pointer) = s.strip_prefix("settings:") {
+                    crate::settings_scope::valid_scope(pointer)?;
+                    return Ok(Self::Settings(pointer.to_string()));
+                }
                 if let Some(host) = s.strip_prefix("net:") {
                     return valid_host(host).then(|| Self::Net(host.to_ascii_lowercase())).ok_or_else(|| format!("`{s}`: name one host, such as net:api.example.com (no scheme, path, port or wildcard)"));
                 }
@@ -192,7 +216,7 @@ impl Capability {
     /// text, launcher choice or command in the plugin (user activation), so
     /// a plugin can't do them on its own in the background.
     pub fn needs_activation(&self, operation: &str) -> bool {
-        matches!((self, operation), (Self::ClipboardRead, "text") | (Self::OpenWeb, "open") | (Self::WallpaperSet, "apply") | (Self::WallpaperLive, "render") | (Self::WindowsControl, "close") | (Self::Folders, "choose"))
+        matches!((self, operation), (Self::ClipboardRead, "text") | (Self::OpenWeb, "open") | (Self::WallpaperSet, "apply") | (Self::WallpaperLive, "render") | (Self::WindowsControl, "close") | (Self::Folders, "choose") | (Self::Settings(_), "set"))
     }
 
     /// The operations a request with this capability may name.
@@ -223,6 +247,8 @@ impl Capability {
             // plain searches.
             Self::LauncherGlobal => &[],
             Self::Net(_) => &["fetch", "fetch-binary", "fetch-image"],
+            Self::NetImages => &["fetch-image"],
+            Self::Settings(_) => &["get", "set"],
             // The callee's `serves` list decides.
             Self::Call(_) => &[],
         }
@@ -254,6 +280,8 @@ impl Capability {
             Self::Timers => tk("Wake up on a timer"),
             Self::LauncherGlobal => tk("See everything you search for in the launcher"),
             Self::Net(_) => tk("Connect to {host}"),
+            Self::NetImages => tk("Load pictures from any public website (those sites see which pictures it asks for)"),
+            Self::Settings(_) => tk("Read and change {setting}"),
             Self::Call(_) => tk("Talk to the {plugin} plugin"),
         }
     }
@@ -263,6 +291,7 @@ impl Capability {
         match self {
             Self::Net(host) => Some(("host", host)),
             Self::Call(id) => Some(("plugin", id)),
+            Self::Settings(pointer) => Some(("setting", pointer)),
             _ => None,
         }
     }
@@ -287,6 +316,8 @@ impl Capability {
             Self::Timers => "timer",
             Self::LauncherGlobal => "search",
             Self::Net(_) => "globe",
+            Self::NetImages => "image",
+            Self::Settings(_) => "sliders",
             Self::Call(_) => "plug",
         }
     }
@@ -323,6 +354,8 @@ impl fmt::Display for Capability {
             Self::Timers => f.write_str("timers"),
             Self::LauncherGlobal => f.write_str("launcher.global"),
             Self::Net(host) => write!(f, "net:{host}"),
+            Self::NetImages => f.write_str("net.images"),
+            Self::Settings(pointer) => write!(f, "settings:{pointer}"),
             Self::Call(id) => write!(f, "plugins.call:{id}"),
         }
     }
@@ -400,6 +433,9 @@ pub fn split_capabilities(permissions: &[String]) -> (Vec<Capability>, Vec<Strin
     for p in permissions {
         match Capability::parse(p) {
             Ok(c) if valid.contains(&c) => problems.push(format!("permission `{p}` is listed twice")),
+            Ok(Capability::Settings(_)) if valid.iter().filter(|c| matches!(c, Capability::Settings(_))).count() >= crate::settings_scope::MAX_SCOPES => {
+                problems.push(format!("permission `{p}` ignored: at most {} settings permissions", crate::settings_scope::MAX_SCOPES));
+            }
             Ok(c) => valid.push(c),
             Err(e) => problems.push(e),
         }
@@ -543,6 +579,20 @@ pub struct ManifestStudioTab {
     pub icon: String,
 }
 
+/// A whole page in Studio's sidebar (`[[studio-pages]]`), listed in its
+/// Extend group after Studio's own pages while the plugin is on. Studio's
+/// own pages never change: a plugin page is drawn by the plugin's view for
+/// the `studio` surface with this `id` as its outlet.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManifestStudioPage {
+    /// Unique within the plugin, and not one of its Studio tab ids (the
+    /// `outlet` of its views).
+    pub id: String,
+    pub title: String,
+    #[serde(default = "default_outlet_icon")]
+    pub icon: String,
+}
+
 fn default_outlet_icon() -> String {
     "plug".into()
 }
@@ -633,6 +683,31 @@ pub fn split_studio_tabs(items: Vec<ManifestStudioTab>) -> (Vec<ManifestStudioTa
     }
     (valid, problems)
 }
+
+/// Valid Studio pages and problems with the rest. `tabs` are the plugin's
+/// valid Studio tabs: a page can't share an outlet id with one.
+pub fn split_studio_pages(items: Vec<ManifestStudioPage>, tabs: &[ManifestStudioTab]) -> (Vec<ManifestStudioPage>, Vec<String>) {
+    let (mut valid, mut problems): (Vec<ManifestStudioPage>, Vec<String>) = (Vec::new(), Vec::new());
+    for page in items {
+        if !valid_name(&page.id) {
+            problems.push(format!("Studio page id `{}` must be lowercase letters, digits or -", page.id));
+        } else if valid.iter().any(|v| v.id == page.id) {
+            problems.push(format!("duplicate Studio page `{}` ignored", page.id));
+        } else if tabs.iter().any(|t| t.id == page.id) {
+            problems.push(format!("Studio page `{}` has the id of one of its Studio tabs", page.id));
+        } else if valid.len() >= MAX_STUDIO_PAGES {
+            problems.push(format!("Studio page `{}` ignored: at most {MAX_STUDIO_PAGES}", page.id));
+        } else if page.title.trim().is_empty() || page.title.chars().count() > MAX_PAGE_TITLE_CHARS {
+            problems.push(format!("Studio page `{}` needs a title of at most {MAX_PAGE_TITLE_CHARS} characters", page.id));
+        } else {
+            valid.push(page);
+        }
+    }
+    (valid, problems)
+}
+
+/// Longest Studio page title (it sits in the sidebar).
+pub const MAX_PAGE_TITLE_CHARS: usize = 40;
 
 /// Valid served operations and problems with the rest.
 pub fn split_serves(items: Vec<String>) -> (Vec<String>, Vec<String>) {
@@ -738,10 +813,10 @@ mod tests {
 
     #[test]
     fn capabilities_round_trip_and_reject_wide_authority() {
-        for s in ["commands", "media.read", "media.control", "wallpaper.read", "wallpaper.set", "files.folders", "wallpaper.live", "notifications.send", "windows.read", "windows.control", "workspaces.read", "workspaces.control", "system.read", "clipboard.read", "clipboard.write", "open.web", "osd.show", "theme.control", "events", "timers", "launcher.global", "net:api.example.com", "plugins.call:moon-phase"] {
+        for s in ["commands", "media.read", "media.control", "wallpaper.read", "wallpaper.set", "files.folders", "wallpaper.live", "notifications.send", "windows.read", "windows.control", "workspaces.read", "workspaces.control", "system.read", "clipboard.read", "clipboard.write", "open.web", "osd.show", "theme.control", "events", "timers", "launcher.global", "net:api.example.com", "plugins.call:moon-phase", "net.images", "settings:/style", "settings:/bar/height"] {
             assert_eq!(Capability::parse(s).unwrap().to_string(), s);
         }
-        for bad in ["net:*", "net:*.example.com", "net:https://example.com", "net:example.com:443", "net:example.com/path", "net:localhost", "net:192.168.1.1", "net:printer.local", "net:example", "plugins.call:Bad Id", "files", "media", ""] {
+        for bad in ["net:*", "net:*.example.com", "net:https://example.com", "net:example.com:443", "net:example.com/path", "net:localhost", "net:192.168.1.1", "net:printer.local", "net:example", "plugins.call:Bad Id", "files", "media", "", "settings:", "settings:/", "settings:/plugins", "settings:/hooks", "settings:/compositor/keybinds", "settings:/wallpaper/directory", "settings:/apps/terminal", "settings:/launcher/commands", "net.images:x", "net:*.images"] {
             assert!(Capability::parse(bad).is_err(), "{bad} must be refused");
         }
         assert_eq!(Capability::parse("net:API.Example.com").unwrap(), Capability::Net("api.example.com".into()));
@@ -828,6 +903,47 @@ mod tests {
         assert_eq!(issues_url("https://example.com/help", "", ""), Some("https://example.com/help".into()));
         assert_eq!(issues_url("javascript:alert(1)", "", ""), None);
         assert!(github_repo("https://github.com/../x").is_none());
+    }
+
+    #[test]
+    fn settings_need_a_grant_and_changing_one_needs_a_gesture() {
+        let declared = ["settings:/style".to_string(), "settings:/bar/height".into(), "net.images".into()];
+        let none = Access::new(&declared, &[]);
+        let style = Capability::Settings("/style".into());
+        assert!(style.needs_grant() && Capability::NetImages.needs_grant());
+        assert!(none.refuse(&style, "get").unwrap().contains("granted"), "declaring grants nothing");
+        let granted = Access::new(&declared, &declared);
+        assert!(granted.refuse_now(&style, "get", false).is_none(), "reading needs no gesture");
+        assert!(granted.refuse_now(&style, "set", false).unwrap().contains("click"), "changing does");
+        assert!(granted.refuse_now(&style, "set", true).is_none());
+        assert!(granted.refuse(&style, "delete").unwrap().contains("no operation"));
+        assert!(granted.refuse(&Capability::NetImages, "fetch").unwrap().contains("no operation"), "net.images only fetches pictures");
+        assert!(granted.refuse(&Capability::Settings("/theme".into()), "get").unwrap().contains("permissions"), "another scope isn't declared");
+        assert_eq!(style.target(), Some(("setting", "/style")));
+        let many: Vec<String> = (0..=crate::settings_scope::MAX_SCOPES).map(|i| format!("settings:/bars/b{i}/height")).collect();
+        let (valid, problems) = split_capabilities(&many);
+        assert_eq!((valid.len(), problems.len()), (crate::settings_scope::MAX_SCOPES, 1));
+    }
+
+    /// Every network answer fits a reply whole (none is ever cut): text with
+    /// typical escapes, and binary as base64 inside its JSON envelope.
+    #[test]
+    fn network_bodies_fit_the_reply_limit() {
+        use mandara_services::plugin_net as net;
+        let binary = serde_json::json!({"status": 200, "encoding": "base64", "body": net::encode_bytes(&vec![255; net::MAX_BINARY_BYTES])}).to_string();
+        assert!(binary.len() < MAX_REPLY_BYTES, "{} bytes", binary.len());
+        let text = serde_json::json!({"status": 200, "body": "line\n\"quoted\"".repeat(net::MAX_RESPONSE_BYTES / 14)}).to_string();
+        assert!(text.len() < MAX_REPLY_BYTES, "{} bytes", text.len());
+    }
+
+    #[test]
+    fn studio_pages_are_validated() {
+        let page = |id: &str, title: &str| ManifestStudioPage { id: id.into(), title: title.into(), icon: "moon".into() };
+        let tabs = [ManifestStudioTab { page: "desktop".into(), id: "moon".into(), title: "Moon".into(), icon: "moon".into() }];
+        let (ok, problems) = split_studio_pages(vec![page("sky", "Sky"), page("sky", "Again"), page("moon", "Tab id"), page("Bad", "x"), page("empty", " "), page("long", &"x".repeat(MAX_PAGE_TITLE_CHARS + 1)), page("stars", "Stars"), page("third", "Third")], &tabs);
+        assert_eq!(ok.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["sky", "stars"]);
+        assert_eq!(problems.len(), 6, "{problems:?}");
+        assert!(problems.iter().any(|p| p.contains("at most 2")));
     }
 
     #[test]

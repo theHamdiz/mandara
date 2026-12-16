@@ -519,7 +519,7 @@ fn run_commands(plugin: &str, lines: Vec<String>, cx: &mut App) {
                 tracing::warn!(target: "mandara::plugin", "plugin command `{}` refused: it needs the matching capability granted", r.spec.path);
                 continue;
             }
-            Ok(r) if mandara_plugins::wasm::plugin_may_run(r.spec.path) => {}
+            Ok(r) if mandara_plugins::wasm::plugin_may_run_with(r.spec.path, &r.args.0) => {}
             Ok(r) => {
                 tracing::warn!(target: "mandara::plugin", "plugin command `{}` refused: plugins may only run interface commands", r.spec.path);
                 continue;
@@ -826,6 +826,38 @@ pub fn studio_tabs(page: &str, cx: &App) -> Vec<(String, String, mandara_plugins
     });
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
+}
+
+/// The whole Studio pages switched-on third-party plugins add
+/// (`[[studio-pages]]`): `(plugin id, plugin name, page)`, ordered by
+/// plugin then declaration. A page goes away with its plugin.
+pub fn studio_pages(cx: &App) -> Vec<(String, String, mandara_plugins::extension::ManifestStudioPage)> {
+    let cfg = config(cx).read(cx).get();
+    let registry = cx.global::<PluginRegistry>();
+    let mut out: Vec<_> = DISCOVERED.with(|m| {
+        m.borrow()
+            .values()
+            .filter(|d| !d.studio_pages.is_empty() && registry.is_enabled(&d.id, &cfg.plugins))
+            .flat_map(|d| {
+                d.studio_pages.iter().map(|page| {
+                    let mut page = page.clone();
+                    page.title = translated(d, &page.title);
+                    (d.id.clone(), registry.get(&d.id).map(|f| f.manifest.display_name()).unwrap_or_else(|| d.name.clone()), page)
+                })
+            })
+            .collect()
+    });
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Plugin `id`'s Studio pages with translated titles (on or off).
+pub(crate) fn studio_pages_of(id: &str) -> Vec<mandara_plugins::extension::ManifestStudioPage> {
+    DISCOVERED.with(|m| {
+        m.borrow().get(id).map_or_else(Vec::new, |d| {
+            d.studio_pages.iter().map(|page| mandara_plugins::extension::ManifestStudioPage { title: translated(d, &page.title), ..page.clone() }).collect()
+        })
+    })
 }
 
 /// Draws plugin `plugin`'s Studio tab `tab` (`width` logical px wide):
@@ -1274,5 +1306,138 @@ mod tests {
             }
         }
         assert!(plugin_may_run("media play-pause") && !plugin_may_run("config set"));
+    }
+
+    /// No command a plugin may queue changes a setting except through its
+    /// own granted capability. Finds, in the shell's own sources, every
+    /// allowed command whose handler (or a function it calls in the same
+    /// file, a few levels deep) writes the config, and requires each to be
+    /// gated: by a capability (`theme mode` needs `theme.control`) or by
+    /// refusing the writing action outright (`switcher bind`). A new
+    /// writer fails this test until it is gated and listed here.
+    #[test]
+    fn allowed_commands_change_settings_only_through_their_capability() {
+        use mandara_plugins::extension::{Capability, command_capability};
+        use mandara_plugins::wasm::{PLUGIN_DENIED_ACTIONS, plugin_may_run_with};
+        let sources = rust_sources(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")));
+        let mut writers: Vec<&str> = Vec::new();
+        let mut found: Vec<&str> = Vec::new();
+        for (_, text) in &sources {
+            for (at, _) in text.match_indices("CommandSpec::new") {
+                // `CommandSpec::new(` or `new_output(`, then the path literal.
+                let rest = &text[at + "CommandSpec::new".len()..];
+                let rest = rest.strip_prefix("_output").unwrap_or(rest);
+                let Some(rest) = rest.strip_prefix('(').map(|r| r.trim_start()).and_then(|r| r.strip_prefix('"')) else { continue };
+                let Some(end) = rest.find('"') else { continue };
+                let Some(path) = PLUGIN_COMMANDS.iter().copied().find(|p| *p == &rest[..end]) else { continue };
+                let body = &rest[end..];
+                let body = &body[..registration_end(body)];
+                found.push(path);
+                if writes_config(text, body, 0) && !writers.contains(&path) {
+                    writers.push(path);
+                }
+            }
+        }
+        // Commands registered through a helper (`mutation_command("todo
+        // add", …)`) or in a loop over `(path, …)` tuples: from the path
+        // literal to the end of that registration (the next top-level
+        // `r.command(` or the end of the function), a superset of the handler.
+        for path in PLUGIN_COMMANDS.iter().copied().filter(|p| !found.contains(p)).collect::<Vec<_>>() {
+            for (_, text) in &sources {
+                for (at, _) in text.match_indices(&format!("\"{path}\"")) {
+                    let rest = &text[at..];
+                    let end = [rest.find("\n    r.command("), rest.find("\n}\n")].into_iter().flatten().min().unwrap_or(rest.len());
+                    let body = &rest[..end];
+                    // The path is a helper's argument (`mutation_command("…"`)
+                    // or opens a `(path, …)` tuple a loop below registers.
+                    let before = text[..at].trim_end();
+                    let helper = before.ends_with("_command(");
+                    let tuple = before.ends_with('(') && body.contains("r.command(") && (body.contains("CommandSpec::new") || body.contains("_command("));
+                    if helper || tuple {
+                        found.push(path);
+                        if writes_config(text, body, 0) && !writers.contains(&path) {
+                            writers.push(path);
+                        }
+                    }
+                }
+            }
+        }
+        for path in PLUGIN_COMMANDS {
+            assert!(found.contains(path), "`{path}`'s handler wasn't found in the sources");
+        }
+        writers.sort_unstable();
+        assert_eq!(writers, ["switcher", "theme mode"], "allowed commands that write settings: gate each one (a capability in command_capability, or an entry in PLUGIN_DENIED_ACTIONS) and list it here");
+        assert_eq!(command_capability("theme mode"), Some(Capability::ThemeControl), "`theme mode` changes a setting only with theme.control granted");
+        assert!(PLUGIN_DENIED_ACTIONS.contains(&("switcher", "bind")));
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(!plugin_may_run_with("switcher", &args(&["bind"])) && !plugin_may_run_with("switcher", &args(&["BIND"])), "`switcher bind` writes a compositor shortcut");
+        assert!(plugin_may_run_with("switcher", &args(&["next"])));
+        assert!(plugin_may_run_with("theme mode", &args(&["dark"])), "allowed, and still gated by theme.control in run_commands");
+    }
+
+    /// Every `.rs` file under `root`, with its text up to its tests.
+    fn rust_sources(root: &std::path::Path) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    // Tests (this one included) register nothing.
+                    let mut text = std::fs::read_to_string(&path).unwrap();
+                    text.truncate(text.find("\n#[cfg(test)]\nmod ").unwrap_or(text.len()));
+                    out.push((path.display().to_string(), text));
+                }
+            }
+        }
+        out
+    }
+
+    /// Where a handler that starts `body` ends: the next registration, the
+    /// next top-level `r.command(` or the end of the function.
+    fn registration_end(body: &str) -> usize {
+        [body.find("CommandSpec::new"), body.find("\n    r.command("), body.find("\n}\n")].into_iter().flatten().min().unwrap_or(body.len())
+    }
+
+    /// How deep [`writes_config`] follows calls into the same file.
+    const CALL_DEPTH: usize = 3;
+    /// What writing the config looks like in the shell's sources.
+    const CONFIG_WRITES: &[&str] = &["update_config(", "set_pointer(", "write_atomic(", "flush_config("];
+
+    /// Whether `body` writes the config itself or through a function of
+    /// `file` it calls (followed [`CALL_DEPTH`] levels).
+    fn writes_config(file: &str, body: &str, depth: usize) -> bool {
+        if CONFIG_WRITES.iter().any(|w| body.contains(w)) {
+            return true;
+        }
+        if depth >= CALL_DEPTH {
+            return false;
+        }
+        let bytes = body.as_bytes();
+        let mut called: Vec<&str> = Vec::new();
+        let mut start = None;
+        for (i, b) in bytes.iter().enumerate() {
+            let ident = b.is_ascii_alphanumeric() || *b == b'_';
+            match (ident, start) {
+                (true, None) => start = Some(i),
+                (false, Some(s)) => {
+                    if *b == b'(' && !called.contains(&&body[s..i]) {
+                        called.push(&body[s..i]);
+                    }
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        called.into_iter().any(|name| {
+            let def = format!("fn {name}(");
+            file.match_indices(&def).any(|(at, _)| {
+                let rest = &file[at + def.len()..];
+                let end = rest.find("\nfn ").into_iter().chain(rest.find("\npub fn ")).chain(rest.find("\n    fn ")).chain(rest.find("\n    pub fn ")).chain(rest.find("\npub(crate) fn ")).min().unwrap_or(rest.len());
+                writes_config(file, &rest[..end], depth + 1)
+            })
+        })
     }
 }

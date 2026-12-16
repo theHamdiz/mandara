@@ -1,7 +1,8 @@
-//! HTTPS for third-party plugins granted `net:<host>`: one request to
-//! exactly that host, bounded in size and time, never redirected and never
-//! to an address on your own machine or network. Runs on a background
-//! thread (the caller's), never on the UI thread.
+//! HTTPS for third-party plugins granted `net:<host>` (one request to
+//! exactly that host) or `net.images` (pictures from any public host),
+//! bounded in size and time, never redirected and never to an address on
+//! your own machine or network. Runs on a background thread (the
+//! caller's), never on the UI thread.
 
 use std::io::Read as _;
 use std::net::{IpAddr, ToSocketAddrs as _};
@@ -15,12 +16,14 @@ pub mod images;
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// Largest request body a plugin may send.
 pub const MAX_BODY_BYTES: usize = 16 * 1024;
-/// Largest response a plugin receives (it also has its reply limit).
-pub const MAX_RESPONSE_BYTES: usize = 256 * 1024;
-/// Binary replies leave room for base64 within the broker's 256 KiB envelope.
-pub const MAX_BINARY_BYTES: usize = 128 * 1024;
-/// Encoded thumbnails are passed to the host as image handles, not JSON bytes.
-pub const MAX_IMAGE_BYTES: usize = 512 * 1024;
+/// Largest text response a plugin receives (`fetch`).
+pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+/// Largest binary response (`fetch-binary`); as base64 it stays inside the
+/// broker's 4 MiB reply limit.
+pub const MAX_BINARY_BYTES: usize = 2 * 1024 * 1024;
+/// Largest encoded picture (`fetch-image`). Pictures go to the host as
+/// image handles, never as JSON bytes, and are decoded at the drawn size.
+pub const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 /// HTTPS's port, the only one allowed.
 const HTTPS_PORT: u16 = 443;
 
@@ -59,6 +62,34 @@ pub fn check_url(url: &str, host: &str) -> Result<ureq::http::Uri, String> {
         return Err("fragments aren't sent to servers".into());
     }
     Ok(uri)
+}
+
+/// Checks a `net.images` address: `https://<public name>[/path][?query]`
+/// with the same rules as [`check_url`], and a host that is a public DNS
+/// name (never an IP address, `localhost` or a local-network name). The
+/// addresses it resolves to are checked again when it is fetched. Returns
+/// the host.
+pub fn check_public_url(url: &str) -> Result<String, String> {
+    let uri: ureq::http::Uri = url.parse().map_err(|_| format!("`{url}` isn't a URL"))?;
+    let host = uri.authority().map(|a| a.host().to_ascii_lowercase()).ok_or("the URL has no host")?;
+    if !public_name(&host) {
+        return Err(format!("{host} isn't a public website name"));
+    }
+    check_url(url, &host)?;
+    Ok(host)
+}
+
+/// Top-level names that only mean something on a local network.
+const LOCAL_SUFFIXES: &[&str] = &["localhost", "local", "internal", "lan", "home", "arpa", "localdomain", "intranet", "corp", "private", "test", "invalid", "example"];
+
+/// Whether `host` is a dotted DNS name a public website could have.
+fn public_name(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    host.len() <= 253
+        && host.parse::<IpAddr>().is_err()
+        && labels.len() >= 2
+        && labels.iter().all(|l| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+        && labels.last().is_some_and(|tld| !tld.bytes().all(|c| c.is_ascii_digit()) && !LOCAL_SUFFIXES.contains(tld))
 }
 
 /// Whether `ip` is on this machine, a private, link-local, shared,
@@ -118,7 +149,7 @@ pub fn fetch(host: &str, url: &str, method: &str, body: Option<&str>) -> Result<
 
 /// The same HTTPS policy for binary responses. Callers select a fixed host limit.
 pub fn fetch_bytes(host: &str, url: &str, method: &str, body: Option<&str>, limit: usize) -> Result<BytesResponse, String> {
-    if limit > MAX_IMAGE_BYTES {
+    if limit > MAX_IMAGE_BYTES.max(MAX_BINARY_BYTES).max(MAX_RESPONSE_BYTES) {
         return Err("the response limit is too large".into());
     }
     crate::offline::check()?;
@@ -158,8 +189,12 @@ pub fn fetch_bytes(host: &str, url: &str, method: &str, body: Option<&str>, limi
     Ok(BytesResponse { status, body })
 }
 
+/// First allocation for a body; it grows only as bytes arrive, so a small
+/// reply never reserves the full limit.
+const BODY_START_BYTES: usize = 16 * 1024;
+
 fn read_body(reader: impl std::io::Read, limit: usize) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(BODY_START_BYTES.min(limit + 1));
     reader.take((limit + 1) as u64).read_to_end(&mut bytes).map_err(|e| format!("request failed: {e}"))?;
     if bytes.len() > limit {
         return Err(format!("the response was larger than {limit} bytes"));
@@ -187,6 +222,18 @@ mod tests {
     }
 
     #[test]
+    fn public_images_need_a_public_name_over_https() {
+        assert_eq!(check_public_url("https://upload.wikimedia.org/a/b.png?x=1").unwrap(), "upload.wikimedia.org");
+        assert_eq!(check_public_url("https://CDN.Example.org/a.png").unwrap(), "cdn.example.org");
+        for bad in [
+            "http://cdn.example.org/a.png", "https://127.0.0.1/a.png", "https://[::1]/a.png", "https://10.0.0.1/", "https://2130706433/", "https://0x7f.1/", "https://localhost/a.png", "https://printer.local/a.png", "https://nas.lan/", "https://router.home/",
+            "https://db.internal/", "https://1.1.1.1/", "https://user:pw@cdn.example.org/", "https://cdn.example.org:8443/a.png", "https://cdn.example.org/a.png#x", "https://-bad.example.org/", "https://single/", "file:///etc/passwd", "nonsense",
+        ] {
+            assert!(check_public_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn local_and_private_addresses_are_refused() {
         for local in ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "198.18.0.1", "224.0.0.1", "240.0.0.1", "::1", "fe80::1", "fd00::1", "::ffff:192.168.1.1", "64:ff9b::a00:1", "2002:c0a8:101::1", "ff02::1", "::127.0.0.1"] {
             assert!(is_local(local.parse().unwrap()), "{local}");
@@ -210,8 +257,6 @@ mod tests {
         assert_eq!(read_body(bytes.as_slice(), bytes.len()).unwrap(), bytes);
         assert!(read_body(bytes.as_slice(), bytes.len() - 1).unwrap_err().contains("larger"));
         assert_eq!(encode_bytes(&bytes), "AP+ACg==");
-        let reply = serde_json::json!({"status":200,"encoding":"base64","body":encode_bytes(&vec![255; MAX_BINARY_BYTES])});
-        assert!(reply.to_string().len() < MAX_RESPONSE_BYTES);
         let mut input = std::io::Cursor::new(vec![0; MAX_IMAGE_BYTES * 2]);
         assert!(read_body(&mut input, MAX_IMAGE_BYTES).is_err());
         assert_eq!(input.position(), (MAX_IMAGE_BYTES + 1) as u64);

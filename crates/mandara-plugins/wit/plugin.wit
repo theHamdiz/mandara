@@ -281,9 +281,10 @@ interface ui {
 
 interface broker {
     /// A request to a host service. `capability` names it ("media.read",
-    /// "wallpaper.set", "net:api.example.com", …): the plugin must
-    /// declare it in plugin.toml and the person must have granted it.
-    /// `payload` is a JSON object of at most 16 KiB.
+    /// "wallpaper.set", "net:api.example.com", "net.images",
+    /// "settings:/style", …): the plugin must declare it in plugin.toml
+    /// and the person must have granted it. `payload` is a JSON object of
+    /// at most 16 KiB; a reply is at most 4 MiB.
     record request { capability: string, operation: string, payload: string }
 
     /// Queues a request and returns its id at once; never waits. The
@@ -291,7 +292,7 @@ interface broker {
     /// capability isn't declared, granted or known, the payload is too
     /// large, too many requests are already waiting, or the operation needs
     /// a user gesture (reading the clipboard, opening a page, setting a
-    /// wallpaper, closing a window) and the plugin isn't handling a click,
+    /// wallpaper, closing a window, changing a setting) and the plugin isn't handling a click,
     /// key press, typed text, launcher choice or command right now.
     submit: func(request: request) -> result<u64, string>;
     /// Ends a subscription or drops a waiting request.

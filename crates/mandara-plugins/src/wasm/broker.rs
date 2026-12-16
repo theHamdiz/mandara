@@ -47,6 +47,8 @@ pub enum ImageOrigin {
     File(PathBuf),
     /// A downloaded image from exactly the HTTPS host the person granted.
     Network(String),
+    /// A downloaded image from any public HTTPS host (`net.images`).
+    PublicWeb,
     /// The playing track's cover (`media.read`).
     MediaArt,
 }
@@ -60,6 +62,7 @@ impl ImageOrigin {
             Self::Folder(_) | Self::Project(_) => Some(Capability::Folders),
             Self::Directory(_) | Self::File(_) => Some(Capability::FilesRead),
             Self::Network(host) => Some(Capability::Net(host.clone())),
+            Self::PublicWeb => Some(Capability::NetImages),
             Self::MediaArt => Some(Capability::MediaRead),
         }
     }
@@ -139,6 +142,13 @@ pub struct Broker {
     images: VecDeque<(u64, ImageEntry)>,
 }
 
+/// Bytes a waiting result holds.
+fn result_bytes(result: &Result<String, String>) -> usize {
+    match result {
+        Ok(body) | Err(body) => body.len(),
+    }
+}
+
 /// The next id from `counter`, or `None` when it is spent: the counter
 /// stops at its last value instead of wrapping (a wrapped id could match a
 /// request still waiting).
@@ -173,8 +183,29 @@ impl Broker {
 
     fn invalidated(&mut self, id: u64, capability: Capability) {
         if self.inbox.iter().any(|reply| reply.id == id) { return; }
-        if self.inbox.len() >= extension::MAX_INBOX { self.inbox.pop_front(); }
-        self.inbox.push_back(Waiting { id, result: Err(mandara_i18n::t("Plugin permissions changed. Try again.").to_string()), capability, also: None, invalidated: true });
+        self.push_inbox(Waiting { id, result: Err(mandara_i18n::t("Plugin permissions changed. Try again.").to_string()), capability, also: None, invalidated: true });
+    }
+
+    /// Queues a result for the plugin: past [`extension::MAX_INBOX`]
+    /// results or [`extension::MAX_INBOX_BYTES`] bytes, the oldest go.
+    fn push_inbox(&mut self, waiting: Waiting) {
+        if self.inbox.len() >= extension::MAX_INBOX {
+            self.inbox.pop_front();
+        }
+        let id = waiting.id;
+        self.inbox.push_back(waiting);
+        self.trim_inbox(id);
+    }
+
+    /// Drops the oldest results (never `keep`) until their bytes fit.
+    fn trim_inbox(&mut self, keep: u64) {
+        let mut total: usize = self.inbox.iter().map(|w| result_bytes(&w.result)).sum();
+        while total > extension::MAX_INBOX_BYTES {
+            let Some(at) = self.inbox.iter().position(|w| w.id != keep) else { break };
+            if let Some(dropped) = self.inbox.remove(at) {
+                total -= result_bytes(&dropped.result);
+            }
+        }
     }
     /// A fresh id from one counter for the whole process (requests and
     /// image handles alike): a reloaded plugin never reuses an id, so a late
@@ -207,6 +238,21 @@ impl Broker {
                 Err(e) => return Err(format!("the payload isn't JSON: {e}")),
             },
         };
+        match &capability {
+            // The scope and the setting are checked here first, and again by
+            // the shell against the live config before anything is read or
+            // written.
+            Capability::Settings(scope) => {
+                let pointer = payload.get("pointer").and_then(serde_json::Value::as_str).ok_or("`pointer` (a setting path such as /bar/height) is needed")?;
+                crate::settings_scope::authorize(scope, pointer)?;
+                if operation == "set" {
+                    let value = payload.get("value").ok_or("`value` is needed")?;
+                    crate::settings_scope::check_value(value)?;
+                }
+            }
+            Capability::NetImages if !payload.get("url").is_some_and(serde_json::Value::is_string) => return Err("`url` (an https:// address) is needed".into()),
+            _ => {}
+        }
         if capability == Capability::Events {
             let topic = payload.get("topic").and_then(serde_json::Value::as_str).unwrap_or_default();
             let Some((_, needs)) = extension::EVENT_TOPICS.iter().find(|(t, _)| *t == topic) else {
@@ -281,12 +327,10 @@ impl Broker {
         };
         if subscription && let Some(slot) = self.inbox.iter_mut().find(|w| w.id == id) {
             slot.result = result;
+            self.trim_inbox(id);
             return true;
         }
-        if self.inbox.len() >= extension::MAX_INBOX {
-            self.inbox.pop_front();
-        }
-        self.inbox.push_back(Waiting { id, result, capability, also, invalidated: false });
+        self.push_inbox(Waiting { id, result, capability, also, invalidated: false });
         true
     }
 
@@ -481,6 +525,38 @@ mod tests {
         assert!(b.deliver(&a, next, Ok("{}".into())));
         b.close_where(&Access::new(&["media.read".into(), "media.control".into()], &["media.control".into()]));
         assert_eq!(b.take_replies().iter().map(|(id, _)| *id).collect::<Vec<_>>(), [next], "the media.read answer never reaches the plugin");
+    }
+
+    #[test]
+    fn replies_are_bounded_in_bytes_as_well_as_count() {
+        let mut b = Broker::default();
+        let a = Access::new(&["net:api.example.com".into()], &["net:api.example.com".into()]);
+        let big = "x".repeat(extension::MAX_REPLY_BYTES);
+        let ids: Vec<u64> = (0..3).map(|_| b.submit(&a, false, "net:api.example.com", "fetch-binary".into(), "{}").unwrap()).collect();
+        b.take_requests();
+        for id in &ids {
+            assert!(b.deliver(&a, *id, Ok(big.clone())), "a reply at the limit is delivered whole, never cut");
+        }
+        let replies = b.take_replies();
+        assert_eq!(replies.iter().map(|(id, _)| *id).collect::<Vec<_>>(), ids[1..], "the oldest went to keep the inbox within its bytes");
+        assert!(replies.iter().all(|(_, r)| r.as_ref().is_ok_and(|body| body.len() == extension::MAX_REPLY_BYTES)));
+    }
+
+    #[test]
+    fn settings_requests_are_checked_against_their_scope_and_need_a_gesture_to_change() {
+        let declared = ["settings:/style".to_string(), "settings:/bar/height".into(), "net.images".into()];
+        let a = Access::new(&declared, &declared);
+        let mut b = Broker::default();
+        assert!(b.submit(&a, false, "settings:/style", "get".into(), r#"{"pointer":"/style/radius_scale"}"#).is_ok());
+        assert!(b.submit(&a, false, "settings:/style", "set".into(), r#"{"pointer":"/style/radius_scale","value":1.2}"#).unwrap_err().contains("click"));
+        assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"pointer":"/style/radius_scale","value":1.2}"#).is_ok());
+        assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"pointer":"/theme/mode","value":"dark"}"#).unwrap_err().contains("outside"));
+        assert!(b.submit(&a, true, "settings:/bar/height", "set".into(), r#"{"pointer":"/bar/middle_click/command","value":"x"}"#).is_err());
+        assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"pointer":"/style/card_style","value":"/etc/passwd"}"#).unwrap_err().contains("paths"));
+        assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"pointer":"/style/radius_scale"}"#).unwrap_err().contains("value"));
+        assert!(b.submit(&a, true, "settings:/plugins", "get".into(), r#"{"pointer":"/plugins/grants"}"#).is_err(), "no such capability can even be named");
+        assert!(b.submit(&a, false, "net.images", "fetch-image".into(), "{}").unwrap_err().contains("url"));
+        assert!(b.submit(&a, false, "net.images", "fetch-image".into(), r#"{"url":"https://cdn.example.org/a.png"}"#).is_ok());
     }
 
     #[test]

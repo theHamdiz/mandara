@@ -154,6 +154,9 @@ impl StudioView {
                     i += 1;
                 }
             }
+            if g == NavGroup::Extend {
+                i += self.plugin_nav_rows;
+            }
         }
         i
     }
@@ -214,7 +217,7 @@ impl StudioView {
     fn nav_item(&self, section: Section, rail: bool, frame: Option<&mandara_config::studio::StudioFrame>, hits: Option<&HashMap<Section, usize>>, focused: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let item_h = frame.map_or(NAV_ITEM_H_PX, |f| f.nav_height);
         let item_radius = frame.map_or(RADIUS_9_PX, |f| f.nav_radius);
-        let active = section == self.section && self.query.is_empty();
+        let active = section == self.section && self.query.is_empty() && self.plugin_page.is_none();
         let rtl = mandara_i18n::language().is_rtl();
         let count = hits.map(|h| h.get(&section).copied().unwrap_or(0));
         div()
@@ -264,6 +267,48 @@ impl StudioView {
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.nav_focus.focus(window, cx);
                 this.show(section, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// A plugin's whole Studio page in the sidebar (after Extend's own
+    /// pages): its icon and title, like a page of Studio's.
+    fn plugin_nav_item(&self, plugin: &str, page: &mandara_plugins::extension::ManifestStudioPage, rail: bool, frame: Option<&mandara_config::studio::StudioFrame>, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        let item_h = frame.map_or(NAV_ITEM_H_PX, |f| f.nav_height);
+        let item_radius = frame.map_or(RADIUS_9_PX, |f| f.nav_radius);
+        let active = self.query.is_empty() && self.plugin_page.as_ref().is_some_and(|(pl, pg)| pl == plugin && *pg == page.id);
+        let rtl = mandara_i18n::language().is_rtl();
+        let icon_name = mandara_ui::icons::ICON_NAMES.iter().copied().find(|i| *i == page.icon).unwrap_or("plug");
+        let (plugin_id, page_id) = (plugin.to_string(), page.id.clone());
+        div()
+            .id(SharedString::from(format!("nav-plugin-{plugin}-{}", page.id)))
+            .relative()
+            .h(px(item_h))
+            .flex_none()
+            .when(rail, |el| el.w(px(DIM_44_PX)).justify_center())
+            .when(!rail, |el| el.px(px(SPACE_10_PX)))
+            .rounded(px(item_radius))
+            .row()
+            .items_center()
+            .gap(px(SPACE_10_PX))
+            .cursor_pointer()
+            .when(active, |el| el.bg(p.primary_container.hsla()).text_color(p.primary.lighten(if p.is_dark { NAV_ACTIVE_LIGHTEN_DARK } else { NAV_ACTIVE_LIGHTEN_LIGHT }).hsla()))
+            .when(!active, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla())))
+            .child(icon(icon_name, NAV_ICON_PX, if active { p.primary } else { p.on_surface_variant }))
+            .when(!rail, |el| {
+                el.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .when(rtl, |el| el.text_right())
+                        .font_weight(if active { NAV_STRONG } else { FontWeight::NORMAL })
+                        .child(page.title.clone()),
+                )
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.nav_focus.focus(window, cx);
+                this.show_plugin_page(&plugin_id, &page_id, cx);
             }))
             .into_any_element()
     }
@@ -325,6 +370,18 @@ impl StudioView {
                 // A collapsed group still shows the page you're on.
                 if open || section == self.section {
                     nav = nav.child(self.nav_item(section, rail, frame, hits.as_ref(), focused, p, cx));
+                }
+            }
+            // Pages switched-on plugins add, after Extend's own (never
+            // while searching: search covers Studio's settings).
+            if group == NavGroup::Extend {
+                self.plugin_nav_rows = 0;
+                for (plugin, _, page) in mandara_ui::plugins::external::studio_pages(cx) {
+                    let shown = self.plugin_page.as_ref().is_some_and(|(pl, pg)| *pl == plugin && *pg == page.id);
+                    if !searching && (open || shown) {
+                        nav = nav.child(self.plugin_nav_item(&plugin, &page, rail, frame, p, cx));
+                        self.plugin_nav_rows += 1;
+                    }
                 }
             }
         }

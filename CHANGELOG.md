@@ -6,6 +6,23 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Plugins can now offer theme switchers and bar tuners, whole Studio pages
+and pictures from anywhere on the web, with larger downloads, each behind a
+permission you grant.
+
+### New
+
+- **More for plugin authors.** A plugin can ask to read and change chosen
+  appearance settings (such as "Read and change Bars › Height"), and the
+  change shows at once, like moving a slider in Studio. It reaches
+  appearance only: never apps, commands, files, web addresses, plugins,
+  shortcuts or security settings, and changing one needs a click in the
+  plugin. Plugins can also add up to two whole pages to Studio, listed under
+  Extend while they are on, and load pictures from any public website once
+  you allow it. Downloads may be larger (text up to 1 MiB, files up to
+  2 MiB, pictures up to 4 MiB), and the picture cache keeps the ones used
+  most recently. Every plugin that already works keeps working. (#322)
+
 ## 0.53.1 — 2026-12-16
 
 The network panel joins secured networks: Mandara now asks for Wi-Fi,

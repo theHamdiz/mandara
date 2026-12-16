@@ -11281,3 +11281,7 @@
 "Wi-Fi password" = "Wi-Fi పాస్‌వర్డ్"
 "{network} needs a password to connect." = "కలవడానికి {network} కు పాస్‌వర్డ్ కావాలి."
 "That's too long: at most {n} characters" = "చాలా పొడవుగా ఉంది: గరిష్టంగా {n} అక్షరాలు"
+"Load pictures from any public website (those sites see which pictures it asks for)" = "ఏ పబ్లిక్ వెబ్‌సైట్ నుండైనా చిత్రాలను లోడ్ చేయడం (అది ఏ చిత్రాలను అడుగుతుందో ఆ సైట్‌లు చూస్తాయి)"
+"Read and change {setting}" = "{setting}ను చదవడం మరియు మార్చడం"
+"{count} settings on the {page} page" = "{page} పేజీలోని {count} సెట్టింగ్‌లు"
+"Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "సెట్టింగ్‌ల అనుమతులు రూపానికి మాత్రమే చేరుతాయి: ఎప్పుడూ యాప్‌లు, ఆదేశాలు, ఫైల్‌లు, వెబ్ చిరునామాలు, ప్లగిన్‌లు, షార్ట్‌కట్‌లు లేదా భద్రతా సెట్టింగ్‌లకు కాదు. ఒకదాన్ని మార్చడానికి ప్లగిన్‌లో ఒక క్లిక్ అవసరం."

@@ -163,6 +163,39 @@ fn file_reads_need_the_new_permission_and_binary_requests_use_the_existing_host_
     assert!(plugin.take_requests().is_empty());
 }
 
+/// `settings:<pointer>` and `net.images` from a real component: each needs
+/// its grant, a request outside the declared scope or the appearance
+/// allow-list never leaves the plugin, and a public picture's handle draws
+/// only while `net.images` stays granted.
+#[test]
+fn settings_and_public_pictures_follow_their_grants_and_scope() {
+    use_scratch_cache();
+    let declared = ["settings:/style".into(), "settings:/bar/height".into(), "net.images".into()];
+    let mut plugin = extension("ok", Access::new(&declared, &[])).unwrap();
+    let request = |plugin: &mut WasmPlugin, capability: &str, operation: &str, payload: serde_json::Value| {
+        plugin.on_event(&PluginEvent { context: context(), node: String::new(), action: "request".into(), value: EventValue::Command(vec!["request".into(), capability.into(), operation.into(), payload.to_string()]) });
+        plugin.take_requests()
+    };
+    let radius = serde_json::json!({"pointer": "/style/radius_scale", "value": 1.2});
+    assert!(request(&mut plugin, "settings:/style", "set", radius.clone()).is_empty(), "declared but not granted");
+    assert!(log(&mut plugin).contains("hasn't been granted"));
+    plugin.set_access(Access::new(&declared, &declared));
+    let queued = request(&mut plugin, "settings:/style", "set", radius);
+    assert_eq!(queued.len(), 1, "a command is a gesture: {}", log(&mut plugin));
+    assert_eq!(queued[0].capability, Capability::Settings("/style".into()));
+    assert_eq!(request(&mut plugin, "settings:/bar/height", "get", serde_json::json!({"pointer": "/bar/height"})).len(), 1);
+    assert!(request(&mut plugin, "settings:/style", "set", serde_json::json!({"pointer": "/theme/mode", "value": "dark"})).is_empty(), "outside the declared scope");
+    assert!(request(&mut plugin, "settings:/bar/height", "set", serde_json::json!({"pointer": "/bar/middle_click/command", "value": "x"})).is_empty());
+    assert!(request(&mut plugin, "settings:/plugins", "get", serde_json::json!({"pointer": "/plugins/grants"})).is_empty(), "never a valid capability");
+    assert!(request(&mut plugin, "settings:/style", "set", serde_json::json!({"pointer": "/style/card_style", "value": "~/.ssh/id_ed25519"})).is_empty());
+    let picture = request(&mut plugin, "net.images", "fetch-image", serde_json::json!({"url": "https://cdn.example.org/cover.png"}));
+    assert_eq!(picture.len(), 1);
+    let image = plugin.issue_image(ImageEntry { path: "/cover.png".into(), origin: ImageOrigin::PublicWeb }).unwrap();
+    assert!(plugin.image(image).is_some());
+    plugin.set_access(Access::new(&declared, &["settings:/style".into()]));
+    assert!(plugin.image(image).is_none(), "revoking net.images drops its pictures");
+}
+
 #[test]
 fn downloaded_image_handles_reach_the_guest_view_and_expire_with_the_grant() {
     use_scratch_cache();

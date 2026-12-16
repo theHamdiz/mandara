@@ -121,6 +121,18 @@ pub fn plugin_may_run(path: &str) -> bool {
     PLUGIN_COMMANDS.contains(&path)
 }
 
+/// Actions of allowed commands a plugin may still never run, by their first
+/// argument: they change settings outside the sandbox (`switcher bind`
+/// writes an Alt-Tab shortcut into the compositor's config). A setting a
+/// plugin may change goes through its own granted capability instead
+/// (`theme mode` needs `theme.control`, appearance needs `settings:`).
+pub const PLUGIN_DENIED_ACTIONS: &[(&str, &str)] = &[("switcher", "bind")];
+
+/// [`plugin_may_run`] for a resolved command and its arguments.
+pub fn plugin_may_run_with(path: &str, args: &[String]) -> bool {
+    plugin_may_run(path) && !PLUGIN_DENIED_ACTIONS.iter().any(|(p, action)| *p == path && args.first().is_some_and(|a| a.eq_ignore_ascii_case(action)))
+}
+
 /// Plugin calls currently running (the ticker only runs while > 0).
 static ACTIVE_CALLS: AtomicUsize = AtomicUsize::new(0);
 /// The epoch ticker thread (unparked when a call starts).
@@ -412,6 +424,7 @@ fn image_allowed(access: &Access, e: &ImageEntry) -> bool {
         ImageOrigin::Directory(folder) | ImageOrigin::File(folder) => access.allows_folder(folder) && access.allows(&extension::Capability::FilesRead),
         ImageOrigin::Network(host) => access.generation < extension::Grant::EXHAUSTED_GENERATION
             && access.granted.iter().any(|capability| matches!(capability, extension::Capability::Net(allowed) if allowed == host)),
+        ImageOrigin::PublicWeb => access.allows(&extension::Capability::NetImages),
         origin => origin.capability().is_none_or(|c| access.allows(&c)),
     }
 }
@@ -586,7 +599,7 @@ impl WasmPlugin {
     pub fn on_call(&mut self, caller: &str, operation: &str, payload: &str) -> Result<String, String> {
         let answer = self.call("on-call", |b, s| b.call_on_call(s, caller, operation, payload));
         match answer {
-            Some(Ok(body)) if body.len() > extension::MAX_REPLY_BYTES => Err("the answer was too large".into()),
+            Some(Ok(body)) if body.len() > extension::MAX_CALL_REPLY_BYTES => Err("the answer was too large".into()),
             Some(answer) => answer,
             None => Err("the plugin stopped".into()),
         }
@@ -716,6 +729,8 @@ pub struct Discovered {
     pub launcher: Vec<extension::ManifestLauncher>,
     /// `[[studio-tabs]]`: its tabs in Studio pages (validated).
     pub studio_tabs: Vec<extension::ManifestStudioTab>,
+    /// `[[studio-pages]]`: its whole pages in Studio's sidebar (validated).
+    pub studio_pages: Vec<extension::ManifestStudioPage>,
     /// Operations other plugins may call (validated).
     pub serves: Vec<String>,
     /// Its panel's size (`[panel]`, clamped).
@@ -764,6 +779,9 @@ pub struct ManifestFile {
     /// Studio tabs, as declared (unvalidated).
     #[serde(default, rename = "studio-tabs")]
     pub studio_tabs: Vec<extension::ManifestStudioTab>,
+    /// Whole Studio pages, as declared (unvalidated).
+    #[serde(default, rename = "studio-pages")]
+    pub studio_pages: Vec<extension::ManifestStudioPage>,
     /// Operations other plugins may call, as declared (unvalidated).
     #[serde(default)]
     pub serves: Vec<String>,
@@ -816,7 +834,9 @@ impl ManifestFile {
         out.extend(crate::split_settings(self.settings.clone()).1);
         out.extend(crate::split_widgets(self.widgets.clone()).1);
         out.extend(extension::split_launchers(self.launcher.clone()).1);
-        out.extend(extension::split_studio_tabs(self.studio_tabs.clone()).1);
+        let tabs = extension::split_studio_tabs(self.studio_tabs.clone());
+        out.extend(tabs.1);
+        out.extend(extension::split_studio_pages(self.studio_pages.clone(), &tabs.0).1);
         out.extend(extension::split_serves(self.serves.clone()).1);
         out.extend(extension::split_commands(self.commands.clone()).1);
         for (field, url) in [("repository", &self.repository), ("support", &self.support)] {
@@ -828,6 +848,7 @@ impl ManifestFile {
     }
 
     fn into_discovered(self, dir: PathBuf, source: Source) -> Discovered {
+        let studio_tabs = extension::split_studio_tabs(self.studio_tabs).0;
         Discovered {
             settings: crate::split_settings(self.settings).0,
             widgets: crate::split_widgets(self.widgets).0,
@@ -846,7 +867,8 @@ impl ManifestFile {
             support: self.support,
             translations: self.i18n,
             launcher: extension::split_launchers(self.launcher).0,
-            studio_tabs: extension::split_studio_tabs(self.studio_tabs).0,
+            studio_pages: extension::split_studio_pages(self.studio_pages, &studio_tabs).0,
+            studio_tabs,
             serves: extension::split_serves(self.serves).0,
             panel: self.panel.unwrap_or(extension::DEFAULT_PANEL).clamped(),
             commands: extension::split_commands(self.commands).0,

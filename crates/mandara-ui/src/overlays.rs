@@ -983,6 +983,18 @@ fn build_index_with(
             &format!("settings preferences studio {keywords}"),
             line(&format!("studio plugins/{}/settings", m.id)),
         ));
+        // Its whole Studio pages (`[[studio-pages]]`).
+        for page in crate::plugins::external::studio_pages_of(&m.id) {
+            let icon = crate::icons::ICON_NAMES.iter().copied().find(|i| *i == page.icon).unwrap_or("plug");
+            out.push(entry(
+                tf("Settings: {title}", &[("title", &page.title)]),
+                t("Open in Mandara Studio"),
+                icon,
+                tk("Studio"),
+                &format!("settings preferences studio {keywords} {}", page.id),
+                line(&format!("studio plugin-page/{}/{}", m.id, page.id)),
+            ));
+        }
     }
     for c in registry.commands.all() {
         if c.path.starts_with("debug ") || HIDDEN_COMMANDS.contains(&c.path) {

@@ -609,16 +609,25 @@ changes; nothing runs at idle and nothing polls. Measurements are in
   sliders, segmented controls, grouped sections, grids, virtual lists,
   images and charts.
 - **Deeply integrated, on your terms.** Plugins can add tabs to
-  Studio's Themes, Bars, Desktop and Wallpaper pages, offer launcher
-  results and commands (`mandara msg plugins run`, shortcuts, hooks,
-  skills, agents), keep private storage and use timers. Media, wallpapers,
-  folders you choose, windows, workspaces, system load, the clipboard,
-  notifications, on-screen displays, desktop events, other plugins, live
-  wallpapers and a web address are each a permission you switch on in
-  Studio → Plugins → the plugin → Permissions and can switch off at any
-  moment. Reading the clipboard, opening a page, setting a wallpaper,
-  starting a live wallpaper and closing a window only work right after you
-  click or type in the plugin.
+  Studio's Themes, Bars, Desktop and Wallpaper pages, and up to two whole
+  pages of their own (listed under Extend in Studio's sidebar while the
+  plugin is on, marked "Added by …"), offer launcher results and commands
+  (`mandara msg plugins run`, shortcuts, hooks, skills, agents), keep
+  private storage and use timers. Media, wallpapers, folders you choose,
+  windows, workspaces, system load, the clipboard, notifications,
+  on-screen displays, desktop events, other plugins, live wallpapers, a web
+  address, pictures from any public website and chosen appearance settings
+  are each a permission you switch on in Studio → Plugins → the plugin →
+  Permissions and can switch off at any moment. Reading the clipboard,
+  opening a page, setting a wallpaper, starting a live wallpaper, closing a
+  window and changing a setting only work right after you click or type in
+  the plugin.
+- **Appearance settings, never the rest.** A settings permission (such as
+  "Read and change Bars › Height") lets a theme switcher or a bar tuner
+  change how Mandara looks, live, the way Studio does. It reaches
+  appearance settings only: never apps, commands, files, web addresses,
+  plugins, shortcuts, the compositor or security settings, whatever the
+  plugin asks for.
 - **Settings.** A plugin declares its settings in `plugin.toml`, and Studio
   builds its settings modal from them. The older `commands` permission
   lets it use Mandara's interface (open panels, control media and volume,
@@ -693,4 +702,5 @@ the format and contract of your build, and a **Validate** list explaining
 exactly why a plugin didn't load.
 
 → **[The plugin guide](../PLUGINS.md)**: quick start, the WIT API, views,
-settings, translations and a GitHub Actions release workflow.
+settings, capabilities and their limits, the security model, Studio pages,
+translations and a GitHub Actions release workflow.

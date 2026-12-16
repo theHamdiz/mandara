@@ -11623,3 +11623,7 @@
 "Wi-Fi password" = "Wi-Fi パスワード"
 "{network} needs a password to connect." = "{network} に接続するにはパスワードが必要です。"
 "That's too long: at most {n} characters" = "長すぎます：最大 {n} 文字"
+"Load pictures from any public website (those sites see which pictures it asks for)" = "任意の公開ウェブサイトから画像を読み込む（そのサイトは要求された画像を知ることができます）"
+"Read and change {setting}" = "{setting}の読み取りと変更"
+"{count} settings on the {page} page" = "{page} ページの {count} 件の設定"
+"Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "設定の権限が届くのは外観だけです: アプリ、コマンド、ファイル、ウェブアドレス、プラグイン、ショートカット、セキュリティ設定には決して届きません。変更にはプラグイン内でのクリックが必要です。"

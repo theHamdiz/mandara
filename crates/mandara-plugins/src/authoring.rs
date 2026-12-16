@@ -292,11 +292,11 @@ pub fn quick_start(dev_dir: &std::path::Path) -> Vec<Step> {
     ]
 }
 
-/// The permissions a manifest may list (`net:<host>` and
-/// `plugins.call:<id>` name their target).
+/// The permissions a manifest may list (`net:<host>`, `settings:<pointer>`
+/// and `plugins.call:<id>` name their target).
 pub const PERMISSIONS: &[&str] = &[
     PERMISSION_COMMANDS, "media.read", "media.control", "wallpaper.read", "wallpaper.set", "wallpaper.live", "files.folders", "files.read", "notifications.send", "windows.read", "windows.control", "workspaces.read", "workspaces.control", "system.read", "clipboard.read", "clipboard.write",
-    "open.web", "osd.show", "theme.control", "events", "timers", "launcher.global", "net:<host>", "plugins.call:<id>",
+    "open.web", "osd.show", "theme.control", "events", "timers", "launcher.global", "net:<host>", "net.images", "settings:<pointer>", "plugins.call:<id>",
 ];
 
 /// Parses [`EXAMPLE_MANIFEST`] (always succeeds; tested).
@@ -348,6 +348,7 @@ mod tests {
     /// renders them from the code).
     #[test]
     fn guide_matches_the_runtime() {
+        const MIB: usize = 1024 * 1024;
         let guide = include_str!("../../../PLUGINS.md");
         let call = crate::wasm::CALL_BUDGET.as_millis();
         let init = crate::wasm::INIT_BUDGET.as_secs();
@@ -377,6 +378,15 @@ mod tests {
             format!("At most {} requests wait or run per plugin", x::MAX_PENDING_REQUESTS),
             format!("{} subscriptions\nstay open", x::MAX_SUBSCRIPTIONS),
             format!("At most {} results", x::MAX_HITS),
+            format!("reply at most {} MiB", x::MAX_REPLY_BYTES / MIB),
+            format!("at most {} MiB of them", x::MAX_INBOX_BYTES / MIB),
+            format!("returns text (up to {} MiB)", mandara_services::plugin_net::MAX_RESPONSE_BYTES / MIB),
+            format!("returns up to {} MiB as", mandara_services::plugin_net::MAX_BINARY_BYTES / MIB),
+            format!("({} MiB encoded, at most {} px per side)", mandara_services::plugin_net::MAX_IMAGE_BYTES / MIB, mandara_services::plugin_net::images::MAX_SIDE),
+            format!("{} MiB (the least recently fetched go first)", mandara_services::plugin_net::images::MAX_CACHE_BYTES / MIB as u64),
+            format!("at most {} settings permissions", crate::settings_scope::MAX_SCOPES),
+            format!("text longer than {} bytes", crate::settings_scope::MAX_TEXT_BYTES),
+            format!("under Extend (at most {})", x::MAX_STUDIO_PAGES),
         ] {
             assert!(guide.contains(&phrase), "PLUGINS.md must say {phrase:?}");
         }

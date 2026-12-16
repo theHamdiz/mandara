@@ -11381,3 +11381,7 @@
 "Wi-Fi password" = "Wi-Fi پاس ورڈ"
 "{network} needs a password to connect." = "جڑنے کے لیے {network} کو پاس ورڈ درکار ہے۔"
 "That's too long: at most {n} characters" = "بہت لمبا: زیادہ سے زیادہ {n} حروف"
+"Load pictures from any public website (those sites see which pictures it asks for)" = "کسی بھی عوامی ویب سائٹ سے تصویریں لوڈ کرنا (وہ سائٹیں دیکھتی ہیں کہ یہ کون سی تصویریں مانگتا ہے)"
+"Read and change {setting}" = "{setting} پڑھنا اور بدلنا"
+"{count} settings on the {page} page" = "{page} صفحے کی {count} ترتیبات"
+"Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "ترتیبات کی اجازتیں صرف ظاہری شکل تک پہنچتی ہیں: کبھی ایپس، کمانڈز، فائلوں، ویب پتوں، پلگ اِنز، شارٹ کٹس یا سیکیورٹی ترتیبات تک نہیں۔ کسی کو بدلنے کے لیے پلگ اِن میں ایک کلک درکار ہے۔"

@@ -11281,3 +11281,7 @@
 "Wi-Fi password" = "वाय-फाय पासवर्ड"
 "{network} needs a password to connect." = "जोडण्यासाठी {network} ला पासवर्ड हवा आहे."
 "That's too long: at most {n} characters" = "खूप लांब: जास्तीत जास्त {n} अक्षरे"
+"Load pictures from any public website (those sites see which pictures it asks for)" = "कोणत्याही सार्वजनिक वेबसाइटवरून चित्रे लोड करणे (त्या साइट्सना दिसते की ते कोणती चित्रे मागते)"
+"Read and change {setting}" = "{setting} वाचणे आणि बदलणे"
+"{count} settings on the {page} page" = "{page} पानावरील {count} सेटिंग्ज"
+"Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "सेटिंग्जची परवानगी फक्त देखाव्यापर्यंत पोहोचते: कधीही ॲप्स, कमांड, फाइल्स, वेब पत्ते, प्लगइन, शॉर्टकट किंवा सुरक्षा सेटिंग्जपर्यंत नाही. एखादी बदलण्यासाठी प्लगइनमध्ये एक क्लिक लागतो."
