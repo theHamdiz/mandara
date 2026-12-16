@@ -6838,6 +6838,7 @@
 "{outputs} refused the warmer colours: another night-light app may hold them (wlsunset, gammastep, hyprsunset…), or the compositor or display driver doesn't allow it." = "{outputs}에서 따뜻한 색상을 적용하지 못했습니다. 다른 야간 조명 앱(wlsunset, gammastep, hyprsunset…)이 사용 중이거나 컴포지터 또는 디스플레이 드라이버가 허용하지 않을 수 있습니다."
 "{package} is part of your system and can't be removed here" = "{package}은(는) 시스템의 일부이므로 여기서 제거할 수 없습니다"
 "{page} is back to its defaults — Undo is under Recent changes" = "{page}을(를) 기본값으로 되돌렸습니다 — 실행 취소는 최근 변경 사항에 있습니다"
+"{page} is back to its defaults" = "{page}을(를) 기본값으로 되돌렸습니다"
 "{path} already exists, so no command is added" = "{path}이(가) 이미 있으므로 명령을 추가하지 않았습니다"
 "{path} in the archive doesn't match update.json" = "압축 파일의 {path}이(가) update.json과 일치하지 않습니다"
 "{path} in the archive isn't an executable" = "압축 파일의 {path}은(는) 실행 파일이 아닙니다"

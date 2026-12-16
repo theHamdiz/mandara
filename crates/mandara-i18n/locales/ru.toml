@@ -4106,6 +4106,7 @@
 "{n} shadowed" = "Перекрыто: {n}"
 "{n} windows" = "Окон: {n}"
 "{page} is back to its defaults — Undo is under Recent changes" = "{page}: восстановлены значения по умолчанию — отменить можно в разделе «Недавние изменения»"
+"{page} is back to its defaults" = "{page}: восстановлены значения по умолчанию"
 "{percent}% left" = "Осталось {percent}%"
 "{percent}% left — plug in now" = "Осталось {percent}% — подключите зарядное устройство"
 "{percent}% left — plug in soon" = "Осталось {percent}% — скоро подключите зарядное устройство"

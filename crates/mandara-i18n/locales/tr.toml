@@ -4111,6 +4111,7 @@
 "{n} windows" = "{n} pencere"
 "{on} of {total} plugins on" = "{total} eklentiden {on} tanesi açık"
 "{page} is back to its defaults — Undo is under Recent changes" = "{page} varsayılanlarına döndü — Geri Al, Son değişiklikler altında"
+"{page} is back to its defaults" = "{page} varsayılanlarına döndü"
 "{percent}% left" = "%{percent} kaldı"
 "{percent}% left — plug in now" = "%{percent} kaldı — şimdi şarja takın"
 "{percent}% left — plug in soon" = "%{percent} kaldı — yakında şarja takın"

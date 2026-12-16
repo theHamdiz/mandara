@@ -4108,6 +4108,7 @@
 "{n} shadowed" = "{n} 件が隠れています"
 "{n} windows" = "{n} 個のウインドウ"
 "{page} is back to its defaults — Undo is under Recent changes" = "{page} を既定値に戻しました — 「最近の変更」から元に戻せます"
+"{page} is back to its defaults" = "{page} を既定値に戻しました"
 "{percent}% left" = "残り {percent}%"
 "{percent}% left — plug in now" = "残り {percent}% — 今すぐ電源に接続してください"
 "{percent}% left — plug in soon" = "残り {percent}% — まもなく電源に接続してください"

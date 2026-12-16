@@ -4110,6 +4110,7 @@
 "{n} windows" = "{n} Fenster"
 "{on} of {total} plugins on" = "{on} von {total} Plugins aktiv"
 "{page} is back to its defaults — Undo is under Recent changes" = "{page} ist auf die Standardwerte zurückgesetzt – Rückgängig findest du unter Letzte Änderungen"
+"{page} is back to its defaults" = "{page} ist auf die Standardwerte zurückgesetzt"
 "{percent}% left" = "{percent} % übrig"
 "{percent}% left — plug in now" = "{percent} % übrig – jetzt anschließen"
 "{percent}% left — plug in soon" = "{percent} % übrig – bald anschließen"

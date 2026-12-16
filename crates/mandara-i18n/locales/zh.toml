@@ -4102,6 +4102,7 @@
 "{n} shadowed" = "{n} 个被覆盖"
 "{n} windows" = "{n} 个窗口"
 "{page} is back to its defaults — Undo is under Recent changes" = "{page} 已恢复为默认值 — 可在“最近的更改”中撤销"
+"{page} is back to its defaults" = "{page} 已恢复为默认值"
 "{percent}% left" = "剩余 {percent}%"
 "{percent}% left — plug in now" = "剩余 {percent}% — 请立即接上电源"
 "{percent}% left — plug in soon" = "剩余 {percent}% — 请尽快接上电源"

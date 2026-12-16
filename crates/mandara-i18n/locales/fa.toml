@@ -6838,6 +6838,7 @@
 "{outputs} refused the warmer colours: another night-light app may hold them (wlsunset, gammastep, hyprsunset…), or the compositor or display driver doesn't allow it." = "{outputs} رنگ‌های گرم‌تر را نپذیرفت: ممکن است برنامهٔ نور شب دیگری آن‌ها را در اختیار داشته باشد (wlsunset، gammastep، hyprsunset…)، یا کامپوزیتور یا درایور نمایشگر اجازهٔ آن را ندهد."
 "{package} is part of your system and can't be removed here" = "{package} بخشی از سیستم شماست و اینجا قابل حذف نیست"
 "{page} is back to its defaults — Undo is under Recent changes" = "{page} به پیش‌فرض‌هایش بازگشت — «واگرد» زیر «تغییرات اخیر» است"
+"{page} is back to its defaults" = "{page} به پیش‌فرض‌هایش بازگشت"
 "{path} already exists, so no command is added" = "{path} از قبل وجود دارد، پس هیچ فرمانی افزوده نمی‌شود"
 "{path} in the archive doesn't match update.json" = "{path} در بایگانی با update.json مطابقت ندارد"
 "{path} in the archive isn't an executable" = "{path} در بایگانی فایل اجرایی نیست"

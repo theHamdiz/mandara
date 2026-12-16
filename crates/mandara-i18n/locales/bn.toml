@@ -6838,6 +6838,7 @@
 "{outputs} refused the warmer colours: another night-light app may hold them (wlsunset, gammastep, hyprsunset…), or the compositor or display driver doesn't allow it." = "{outputs} উষ্ণতর রং গ্রহণ করেনি: হয়তো অন্য কোনো নাইট লাইট অ্যাপ সেগুলো দখল করে আছে (wlsunset, gammastep, hyprsunset…), অথবা কম্পোজিটর বা ডিসপ্লে ড্রাইভার এটি অনুমতি দেয় না।"
 "{package} is part of your system and can't be removed here" = "{package} আপনার সিস্টেমের অংশ, তাই এখান থেকে সরানো যাবে না"
 "{page} is back to its defaults — Undo is under Recent changes" = "{page} ডিফল্টে ফিরে গেছে — পূর্বাবস্থায় ফেরানোর বিকল্প সাম্প্রতিক পরিবর্তনে আছে"
+"{page} is back to its defaults" = "{page} ডিফল্টে ফিরে গেছে"
 "{path} already exists, so no command is added" = "{path} ইতিমধ্যে আছে, তাই কোনো কমান্ড যোগ করা হয়নি"
 "{path} in the archive doesn't match update.json" = "আর্কাইভের {path} update.json-এর সাথে মেলে না"
 "{path} in the archive isn't an executable" = "আর্কাইভের {path} এক্সিকিউটেবল নয়"

@@ -10766,6 +10766,7 @@ your default
 {outputs} refused the warmer colours: another night-light app may hold them (wlsunset, gammastep, hyprsunset…), or the compositor or display driver doesn't allow it.
 {package} didn't build: {reason}
 {package} is part of your system and can't be removed here
+{page} is back to its defaults
 {page} is back to its defaults — Undo is under Recent changes
 {path} already exists, so no command is added
 {path} in the archive doesn't match update.json
