@@ -208,6 +208,9 @@ assets/plugins/mini-stats/icon.svg
 assets/plugins/moon-phase/cover.png
 assets/plugins/moon-phase/icon.png
 assets/plugins/moon-phase/icon.svg
+assets/plugins/motion/cover.png
+assets/plugins/motion/icon.png
+assets/plugins/motion/icon.svg
 assets/plugins/net-speed/cover.png
 assets/plugins/net-speed/icon.png
 assets/plugins/net-speed/icon.svg
