@@ -92,7 +92,11 @@ edit its individual values; changes wait for **Save**. Mandara preserves the
 rest of the file, comments and symlinks, takes a timestamped backup, checks
 the edit and offers **Undo**. Files changed since the scan must be refreshed
 before saving. Bindings built by executable code stay read-only; scanning
-never runs your configuration scripts. See [Studio's shortcut editor](studio.md#system).
+never runs your configuration scripts. Switching the Keyboard shortcuts
+plugin off (or off and back on) stops a **Save** or **Undo** that is still
+waiting to write, and nothing is changed; one already writing finishes
+completely, never half-written, and its **Undo** still works once the plugin
+is back on. See [Studio's shortcut editor](studio.md#system).
 
 Discovery follows the compositor's launch arguments and environment, including
 Niri's `NIRI_CONFIG`, Sway's reported active file and labwc's merged config

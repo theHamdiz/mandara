@@ -11718,3 +11718,4 @@
 "Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "Tuşlara basarak Mandara kısayollarını ekleyip değiştirmenizi sağlar, kullanılan tuş birleşimlerini işaretler"
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Bileşikleyicinizin kendi kısayollarını listeler ve yedek ile geri alma desteğiyle güvenle düzenler"
 "Remove or stop a shortcut you already have when you switch it off" = "Kapattığınızda mevcut bir kısayolu kaldırmak ya da durdurmak"
+"Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Klavye kısayolları bu değişiklik yazılmadan önce kapatıldı. Hiçbir şey değiştirilmedi."

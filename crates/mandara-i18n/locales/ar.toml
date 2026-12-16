@@ -11722,3 +11722,4 @@
 "Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "يتيح لك إضافة اختصارات Mandara وتغييرها بالضغط على المفاتيح، وينبّه إلى التركيبات المستخدمة مسبقًا"
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "يعرض اختصارات مدير التركيب الخاصة ويحرّرها بأمان، مع نسخة احتياطية وتراجع"
 "Remove or stop a shortcut you already have when you switch it off" = "يزيل أو يوقف اختصارًا لديك عند إيقافه"
+"Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "أُوقف «اختصارات لوحة المفاتيح» قبل كتابة هذا التغيير. لم يتغيّر شيء."

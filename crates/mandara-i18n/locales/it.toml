@@ -11378,3 +11378,4 @@
 "Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "Aggiungi e cambia le scorciatoie di Mandara premendo i tasti; le combinazioni già usate vengono segnalate"
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Elenca le scorciatoie del compositor e le modifica in sicurezza, con backup e annulla"
 "Remove or stop a shortcut you already have when you switch it off" = "Rimuovere o fermare una scorciatoia che hai già quando lo spegni"
+"Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Scorciatoie da tastiera è stato disattivato prima che questa modifica fosse scritta. Non è cambiato nulla."

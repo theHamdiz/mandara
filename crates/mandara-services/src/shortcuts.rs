@@ -4,7 +4,10 @@ mod cosmic;
 mod kwin;
 mod native;
 mod permissions;
+mod ticket;
 mod transaction;
+
+pub use ticket::{Editing, SWITCHED_OFF, Stops, Ticket};
 
 use std::path::PathBuf;
 
@@ -21,6 +24,20 @@ pub struct Preferences {
     pub target: Target,
     pub manage: bool,
     pub keybinds: Vec<Keybind>,
+    /// The Keyboard shortcuts plugin, which a [`Ticket`] checks. A shell
+    /// older than the plugin sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editing: Option<Editing>,
+}
+
+impl Preferences {
+    /// Whether the bindings a save writes are unchanged. The plugin's state
+    /// is left out on purpose: a [`Ticket`] checks it before the write
+    /// begins, and a write already under way finishes as one unit.
+    fn same_bindings(&self, other: &Self) -> bool {
+        let Self { target, manage, keybinds, editing: _ } = self;
+        *target == other.target && *manage == other.manage && *keybinds == other.keybinds
+    }
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -93,14 +110,25 @@ pub fn load() -> Result<Session> {
     })
 }
 
+/// Waits for the shared compositor lock, then checks Studio's word that the
+/// request still stands: the plugin may have gone off during the wait.
+fn lock_for(ticket: &Ticket) -> Result<std::fs::File> {
+    let lock = mandara_config::compositor_theme::lock()?;
+    ticket.live()?;
+    Ok(lock)
+}
+
 /// Called on one blocking worker. A caller keeps only one mutation in flight.
 /// The preferences callback reads the live shell after acquiring the shared lock.
+/// `ticket` stops the save if Keyboard shortcuts goes off before it writes
+/// (see [`Ticket`]).
 pub fn save(
     id: &BindingId,
     values: &[String],
+    ticket: &Ticket,
     preferences: &dyn Fn() -> Result<Preferences>,
 ) -> Result<Saved> {
-    let _lock = mandara_config::compositor_theme::lock()?;
+    let _lock = lock_for(ticket)?;
     let session = load()?;
     ensure!(
         session.scan.errors.is_empty(),
@@ -114,19 +142,25 @@ pub fn save(
     }
     check_destination(&session, &edit)?;
     let preferences_before = preferences()?;
+    ticket.admit(&preferences_before)?;
     ensure!(
         preferences_before.target == session.target,
         "{}",
         t("The running compositor changed. Refresh the list and try again.")
     );
     let backend = native::Native::new(&session, &edit)?;
+    let live = transaction::Live {
+        initial: &preferences_before,
+        preferences,
+        ticket,
+    };
     if session.target == Target::KWin {
-        return kwin::save(&session, &edit, &preferences_before, preferences, &backend);
+        return kwin::save(&session, &edit, live, &backend);
     }
     if session.target == Target::Cosmic && edit.id.file != session.root {
-        return cosmic::save(&session, &edit, &preferences_before, preferences, &backend);
+        return cosmic::save(&session, &edit, live, &backend);
     }
-    transaction::apply(&session, &edit, &preferences_before, preferences, &backend)?;
+    transaction::apply(&session, &edit, live, &backend)?;
     Ok(Saved {
         undo: edit.undo().map(Undo::Native),
     })
@@ -204,13 +238,21 @@ fn lock_ambiguous_river(target: Target, scan: &mut Scan) {
     }
 }
 
-pub fn undo(edit: &Undo, preferences: &dyn Fn() -> Result<Preferences>) -> Result<Saved> {
+/// Undoes a committed save. Like [`save`], `ticket` stops it if Keyboard
+/// shortcuts goes off before it writes; the token itself is kept by the
+/// caller, so it can be tried again once the plugin is back on.
+pub fn undo(
+    edit: &Undo,
+    ticket: &Ticket,
+    preferences: &dyn Fn() -> Result<Preferences>,
+) -> Result<Saved> {
     match edit {
-        Undo::Native(edit) => save(&edit.id, &edit.values, preferences),
+        Undo::Native(edit) => save(&edit.id, &edit.values, ticket, preferences),
         Undo::Cosmic(edit) => {
-            let _lock = mandara_config::compositor_theme::lock()?;
+            let _lock = lock_for(ticket)?;
             let session = load()?;
             let initial = preferences()?;
+            ticket.admit(&initial)?;
             ensure!(
                 session.target == Target::Cosmic && initial.target == Target::Cosmic,
                 "{}",
@@ -221,7 +263,12 @@ pub fn undo(edit: &Undo, preferences: &dyn Fn() -> Result<Preferences>) -> Resul
                 "{}",
                 t("Resolve the shortcut configuration errors before saving.")
             );
-            cosmic::undo(&session, edit, &initial, preferences, &cosmic::Checker)
+            let live = transaction::Live {
+                initial: &initial,
+                preferences,
+                ticket,
+            };
+            cosmic::undo(&session, edit, live, &cosmic::Checker)
         }
     }
 }

@@ -11378,3 +11378,4 @@
 "Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "कळा दाबून Mandara चे शॉर्टकट जोडू व बदलू देते, आणि आधीच वापरलेले संयोजन दर्शवते"
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "तुमच्या कंपोझिटरचे स्वतःचे शॉर्टकट दाखवते आणि बॅकअप व पूर्ववतसह सुरक्षितपणे संपादित करते"
 "Remove or stop a shortcut you already have when you switch it off" = "बंद केल्यावर तुमचा आधीचा शॉर्टकट काढणे किंवा थांबवणे"
+"Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "हा बदल लिहिण्यापूर्वी कीबोर्ड शॉर्टकट बंद केले गेले. काहीही बदलले नाही."
