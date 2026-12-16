@@ -86,3 +86,24 @@ fn the_shell_never_links_the_agent_runtime() {
     }
     assert!(!shell.contains("mandara-agent"), "the shell must not depend on its companion");
 }
+
+/// The wallpaper generator's renderer and Boot look's engine live only in
+/// their companions: the shell links the shared model and protocol crates,
+/// never the engines themselves.
+#[test]
+fn the_shell_never_links_the_wallgen_or_boot_look_engines() {
+    let root = crate::root();
+    let shell = graph(&root, "mandara-app");
+    for engine in ["mandara-wallgen", "mandara-boot-look"] {
+        assert!(!shell.contains(engine), "mandara-app links {engine}: it belongs to its companion only. Find what pulls it in with `cargo tree -p mandara-app -e normal -i {engine}`.");
+    }
+    assert!(shell.contains("mandara-wallgen-model"), "the shell keeps the wallpaper generator's recipes and protocol");
+    let wallgen = graph(&root, "mandara-wallgen");
+    for c in ["mandara-wallgen-model", "mandara-av1", "mandara-webp"] {
+        assert!(wallgen.contains(c), "mandara-wallgen should link {c}");
+    }
+    let boot = graph(&root, "mandara-boot-look");
+    for c in ["resvg", "tiny-skia", "mandara-services"] {
+        assert!(boot.contains(c), "mandara-boot-look should link {c}");
+    }
+}

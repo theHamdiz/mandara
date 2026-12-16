@@ -41,10 +41,13 @@ build() {
   export CARGO_TARGET_DIR=target
   # Keep the build script from reading the AUR clone's git revision.
   export GIT_CEILING_DIRECTORIES="$srcdir"
-  # The shell and its companion (mandara-agent: the on-device AI agent),
-  # when this release has it (older ones don't).
+  # The shell and its companions (mandara-agent: the on-device AI agent;
+  # mandara-wallgen: the wallpaper generator; mandara-boot-look: Boot
+  # look), when this release has them (older ones don't).
   companions=()
   [ -d crates/mandara-agent ] && companions+=(-p mandara-agent)
+  [ -d crates/mandara-wallgen ] && companions+=(-p mandara-wallgen)
+  [ -d crates/mandara-boot-look ] && companions+=(-p mandara-boot-look)
   cargo build --frozen --release -p mandara-app "${companions[@]}"
   # Language packs for the built version (mandara reads only its own).
   v="$(target/release/mandara --version | cut -d' ' -f2)"
@@ -72,5 +75,12 @@ package() {
   if [ -d crates/mandara-agent ]; then
     install -Dm755 target/release/mandara-agent "$pkgdir/usr/bin/mandara-agent"
     install -Dm644 crates/mandara-agent/src/gemma.LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+  fi
+  # Before they were companions, the wallpaper generator was a library.
+  if [ -f target/release/mandara-wallgen ]; then
+    install -Dm755 target/release/mandara-wallgen "$pkgdir/usr/bin/mandara-wallgen"
+  fi
+  if [ -f target/release/mandara-boot-look ]; then
+    install -Dm755 target/release/mandara-boot-look "$pkgdir/usr/bin/mandara-boot-look"
   fi
 }

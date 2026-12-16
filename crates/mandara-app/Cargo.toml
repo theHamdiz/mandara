@@ -66,8 +66,11 @@ suggests = "fonts-inter, fonts-noto-cjk, pipewire-pulse"
 assets = [
     ["target/release/mandara", "usr/bin/", "755"],
     # Companions (built by `cargo xtask build`), beside the shell, always
-    # the same version: mandara-agent runs the on-device AI agent.
+    # the same version: mandara-agent runs the on-device AI agent,
+    # mandara-wallgen the wallpaper generator, mandara-boot-look Boot look.
     ["target/release/mandara-agent", "usr/bin/", "755"],
+    ["target/release/mandara-wallgen", "usr/bin/", "755"],
+    ["target/release/mandara-boot-look", "usr/bin/", "755"],
     ["../mandara-agent/src/gemma.LICENSE", "usr/share/doc/mandara/licenses/gemma.LICENSE", "644"],
     ["../../packaging/org.mandara.studio.desktop", "usr/share/applications/", "644"],
     ["../../packaging/org.mandara.studio.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
@@ -86,6 +89,8 @@ summary = "Design-first Wayland desktop shell"
 assets = [
     { source = "target/release/mandara", dest = "/usr/bin/mandara", mode = "755" },
     { source = "target/release/mandara-agent", dest = "/usr/bin/mandara-agent", mode = "755" },
+    { source = "target/release/mandara-wallgen", dest = "/usr/bin/mandara-wallgen", mode = "755" },
+    { source = "target/release/mandara-boot-look", dest = "/usr/bin/mandara-boot-look", mode = "755" },
     { source = "../mandara-agent/src/gemma.LICENSE", dest = "/usr/share/licenses/mandara/licenses/gemma.LICENSE", mode = "644", doc = true },
     { source = "../../packaging/org.mandara.studio.desktop", dest = "/usr/share/applications/org.mandara.studio.desktop", mode = "644" },
     { source = "../../packaging/org.mandara.studio.svg", dest = "/usr/share/icons/hicolor/scalable/apps/org.mandara.studio.svg", mode = "644" },

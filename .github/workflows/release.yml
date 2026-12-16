@@ -24,6 +24,9 @@
 #                                                  licence notices): installed
 #                                                  on demand beside mandara,
 #                                                  never in the main tarball
+#   mandara-wallgen-<v>-<target>[-<variant>].tar.gz   the same for the
+#   mandara-boot-look-<v>-<target>[-<variant>].tar.gz wallpaper generator
+#                                                  and Boot look companions
 #   mandara_<v>-1_{amd64,arm64}.deb                Debian / Ubuntu
 #   mandara-<v>-1.{x86_64,aarch64}.rpm             Fedora / openSUSE
 #   PKGBUILD                                       Arch (mandara-shell-bin)
@@ -210,6 +213,8 @@ jobs:
           cargo run --locked --quiet -p xtask -- build --target ${{ matrix.target }} ${{ matrix.variant && format('--variant {0}', matrix.variant) || '' }} --out dist --no-readme
           ./target/${{ matrix.target }}/release/mandara --version
           ./target/${{ matrix.target }}/release/mandara-agent --companion-info
+          ./target/${{ matrix.target }}/release/mandara-wallgen --companion-info
+          ./target/${{ matrix.target }}/release/mandara-boot-look --companion-info
           { echo '```toml'; cat dist/*.build.toml; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       # Binaries that built but failed their own check (the shell's
@@ -217,7 +222,7 @@ jobs:
       - name: Failed binary
         if: failure()
         run: |
-          for bin in ./target/${{ matrix.target }}/release/mandara ./target/${{ matrix.target }}/release/mandara-agent; do
+          for bin in ./target/${{ matrix.target }}/release/mandara ./target/${{ matrix.target }}/release/mandara-agent ./target/${{ matrix.target }}/release/mandara-wallgen ./target/${{ matrix.target }}/release/mandara-boot-look; do
             [ -f "$bin" ] || continue
             echo "$bin"
             ldd "$bin" || true
@@ -234,6 +239,8 @@ jobs:
           path: |
             target/${{ matrix.target }}/release/mandara
             target/${{ matrix.target }}/release/mandara-agent
+            target/${{ matrix.target }}/release/mandara-wallgen
+            target/${{ matrix.target }}/release/mandara-boot-look
           if-no-files-found: ignore
           retention-days: 3
 
@@ -336,6 +343,8 @@ jobs:
               cargo run --locked --quiet -p xtask -- build --target ${{ matrix.target }} --out dist --no-readme
               ./target/${{ matrix.target }}/release/mandara --version
               ./target/${{ matrix.target }}/release/mandara-agent --companion-info
+              ./target/${{ matrix.target }}/release/mandara-wallgen --companion-info
+              ./target/${{ matrix.target }}/release/mandara-boot-look --companion-info
               cargo run --locked --quiet -p xtask -- dist --target ${{ matrix.target }} --out dist
               chown -R "$HOST_UID:$HOST_GID" dist target
             '
@@ -350,6 +359,8 @@ jobs:
           path: |
             target/${{ matrix.target }}/release/mandara
             target/${{ matrix.target }}/release/mandara-agent
+            target/${{ matrix.target }}/release/mandara-wallgen
+            target/${{ matrix.target }}/release/mandara-boot-look
           if-no-files-found: ignore
           retention-days: 3
 
@@ -471,7 +482,7 @@ jobs:
       # that need nothing beyond the base system, and never X11.
       - name: Linked libraries
         run: |
-          for bin in target/"$TARGET"/release/mandara target/"$TARGET"/release/mandara-agent; do
+          for bin in target/"$TARGET"/release/mandara target/"$TARGET"/release/mandara-agent target/"$TARGET"/release/mandara-wallgen target/"$TARGET"/release/mandara-boot-look; do
             echo "$bin"
             readelf -h "$bin" | grep -E 'OS/ABI: +UNIX - FreeBSD'
             needed="$(readelf -d "$bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
@@ -490,6 +501,8 @@ jobs:
           path: |
             target/x86_64-unknown-freebsd/release/mandara
             target/x86_64-unknown-freebsd/release/mandara-agent
+            target/x86_64-unknown-freebsd/release/mandara-wallgen
+            target/x86_64-unknown-freebsd/release/mandara-boot-look
           if-no-files-found: ignore
           retention-days: 3
 
@@ -571,6 +584,8 @@ jobs:
           sed -e "s/@VERSION@/$v/g" -e "s#@REPO@#${{ github.repository }}#g" \
               -e "s/@SHA_X86_64@/$(sha mandara x86_64)/" -e "s/@SHA_AARCH64@/$(sha mandara aarch64)/" \
               -e "s/@SHA_AGENT_X86_64@/$(sha mandara-agent x86_64)/" -e "s/@SHA_AGENT_AARCH64@/$(sha mandara-agent aarch64)/" \
+              -e "s/@SHA_WALLGEN_X86_64@/$(sha mandara-wallgen x86_64)/" -e "s/@SHA_WALLGEN_AARCH64@/$(sha mandara-wallgen aarch64)/" \
+              -e "s/@SHA_BOOT_LOOK_X86_64@/$(sha mandara-boot-look x86_64)/" -e "s/@SHA_BOOT_LOOK_AARCH64@/$(sha mandara-boot-look aarch64)/" \
               packaging/arch/PKGBUILD.in > dist/PKGBUILD
 
       - uses: dtolnay/rust-toolchain@stable
@@ -598,11 +613,12 @@ jobs:
       # Version-less copies of the tarballs, so
       # releases/latest/download/mandara-<target>.tar.gz always works
       # (the README's install command); companions get theirs too
-      # (mandara-agent-<target>.tar.gz).
+      # (mandara-agent-<target>.tar.gz, mandara-wallgen-<target>.tar.gz,
+      # mandara-boot-look-<target>.tar.gz).
       - name: Stable download names
         run: |
           v="${{ needs.version.outputs.version }}"
-          for name in mandara mandara-agent; do
+          for name in mandara mandara-agent mandara-wallgen mandara-boot-look; do
             for f in dist/"$name"-"$v"-*.tar.gz; do
               cp "$f" "dist/$name-${f#dist/"$name"-"$v"-}"
             done

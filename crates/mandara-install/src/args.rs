@@ -75,7 +75,9 @@ pub struct InstallArgs {
     #[arg(long, help = mandara_i18n::t("Install this binary even when its published checksum is unavailable or doesn't match."))]
     pub no_verify: bool,
     /// Also install a companion beside `mandara`, the same version
-    /// (repeatable): `agent`, the on-device AI agent (`mandara-agent`).
+    /// (repeatable): `agent`, the on-device AI agent (`mandara-agent`);
+    /// `wallgen`, the wallpaper generator (`mandara-wallgen`); `boot-look`,
+    /// Boot look (`mandara-boot-look`).
     /// Companions already installed are always kept in step.
     #[arg(long = "companion", value_name = "ID", value_parser = clap::builder::PossibleValuesParser::new(companion_ids()))]
     pub companion: Vec<String>,
