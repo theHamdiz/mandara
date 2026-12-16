@@ -653,12 +653,27 @@ impl StudioView {
     /// visit; a stale answer is dropped by generation).
     pub(super) fn ask_privacy_shell(&mut self, cx: &mut Context<Self>) {
         let generation = self.privacy_shell.begin();
+        self.ask_privacy_shell_as(generation, 0, cx);
+    }
+
+    /// Asks as question `generation`; with `retries` left, a shell that
+    /// doesn't answer yet (restarting) is asked again after a pause.
+    fn ask_privacy_shell_as(&mut self, generation: u64, retries: u32, cx: &mut Context<Self>) {
         let Some(task) = crate::perf::query_map(&["plugins", "list"], cx, shell_support) else {
             self.privacy_shell.finish(generation, ShellSupport::Unknown);
             return;
         };
         cx.spawn(async move |this, cx| {
             let support = task.await;
+            if support == ShellSupport::Unknown && retries > 0 {
+                cx.background_executor().timer(SHELL_RECHECK).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.privacy_shell.current(generation) {
+                        this.ask_privacy_shell_as(generation, retries - 1, cx);
+                    }
+                });
+                return;
+            }
             let _ = this.update(cx, |this, cx| {
                 if this.privacy_shell.finish(generation, support) {
                     cx.notify();
@@ -669,7 +684,7 @@ impl StudioView {
     }
 
     /// Restarts the shell from the outdated-shell notice, then asks again
-    /// once it had time to come back.
+    /// once it had time to come back (a few times while it is still down).
     fn restart_for_privacy(&mut self, cx: &mut Context<Self>) {
         if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
             ipc.fire(vec!["restart".into()]);
@@ -679,8 +694,8 @@ impl StudioView {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SHELL_RECHECK).await;
             let _ = this.update(cx, |this, cx| {
-                if this.privacy_shell.finish(generation, ShellSupport::Unasked) {
-                    cx.notify();
+                if this.privacy_shell.current(generation) {
+                    this.ask_privacy_shell_as(generation, RESTART_RETRIES, cx);
                 }
             });
         })
@@ -739,6 +754,11 @@ impl PrivacyShell {
         self.generation
     }
 
+    /// Question `generation` is still the one that counts.
+    fn current(&self, generation: u64) -> bool {
+        self.generation == generation
+    }
+
     /// Records the answer to question `generation`; `false` when stale.
     fn finish(&mut self, generation: u64, state: ShellSupport) -> bool {
         let current = self.generation == generation;
@@ -765,6 +785,8 @@ fn shell_support(result: Result<serde_json::Value, String>) -> ShellSupport {
 
 /// How long a restarted shell gets before Studio asks it again.
 const SHELL_RECHECK: std::time::Duration = std::time::Duration::from_secs(3);
+/// Further questions while a restarted shell doesn't answer yet.
+const RESTART_RETRIES: u32 = 4;
 
 /// Offline mode: on Privacy center's page, but not the plugin's to lock.
 const OFFLINE_PATH: &str = "/general/offline";
@@ -819,6 +841,7 @@ mod tests {
         let second = shell.begin();
         let restart = shell.begin();
         assert!(!shell.finish(second, ShellSupport::Lacks), "a restart asked again");
+        assert!(shell.current(restart) && !shell.current(second));
         assert!(shell.finish(restart, ShellSupport::Has));
         assert_eq!(shell.state, ShellSupport::Has);
     }

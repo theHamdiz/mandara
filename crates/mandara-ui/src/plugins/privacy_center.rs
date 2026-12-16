@@ -81,11 +81,12 @@ impl Watch {
         self.indicators && privacy.screen_share
     }
 
-    /// What is found shows on-screen notices: the indicators' and
-    /// Presentation mode's watches do; one only for do not disturb is
-    /// silent (it only quiets notifications).
-    pub fn notices(&self) -> bool {
-        self.indicators || self.presentation
+    /// Screen sharing shows (notices, the chip, the panel) when the
+    /// indicators watch the screen or Presentation mode follows it. A watch
+    /// only for do not disturb is silent: it only quiets notifications.
+    /// The microphone and camera are only ever watched for the indicators.
+    pub fn screen_shown(&self, privacy: &PrivacyConfig) -> bool {
+        self.presentation || self.indicators_watch_screen(privacy)
     }
 }
 
@@ -164,9 +165,14 @@ mod tests {
     #[test]
     fn only_do_not_disturb_watches_silently() {
         let privacy = PrivacyConfig::default();
-        assert!(!Watch::new(false, false, true, &privacy).notices());
-        assert!(Watch::new(false, true, true, &privacy).notices());
-        assert!(Watch::new(true, false, true, &privacy).notices());
+        assert!(!Watch::new(false, false, true, &privacy).screen_shown(&privacy));
+        assert!(Watch::new(false, true, true, &privacy).screen_shown(&privacy));
+        assert!(Watch::new(true, false, true, &privacy).screen_shown(&privacy));
+        // The indicators watch the microphone and camera but not the
+        // screen: the screen watched for do not disturb stays silent.
+        let no_screen = PrivacyConfig { screen_share: false, ..privacy.clone() };
+        assert!(!Watch::new(true, false, true, &no_screen).screen_shown(&no_screen));
+        assert!(Watch::new(true, true, true, &no_screen).screen_shown(&no_screen));
     }
 
     #[test]

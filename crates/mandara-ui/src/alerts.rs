@@ -34,11 +34,22 @@ pub struct Privacy {
     /// replaced monitor's late states (its watchers wind down in seconds)
     /// never overwrite the indicators or raise a false "released" notice.
     generation: u64,
-    /// What is found shows on-screen notices (`Watch::notices`).
-    notices: bool,
+    /// Screen sharing shows (`Watch::screen_shown`); otherwise the screen
+    /// is watched only for do not disturb, which stays silent.
+    screen_shown: bool,
 }
 
 impl Privacy {
+    /// What the chip, the panel, `privacy status` and the notices show: a
+    /// screen watched only for do not disturb is left out.
+    fn shown(&self) -> PrivacyState {
+        let mut state = self.state.clone();
+        if !self.screen_shown {
+            state.screen_share.clear();
+        }
+        state
+    }
+
     /// Applies `state` from the monitor of `generation`, returning the
     /// previous state; `None` (nothing changes) for a replaced monitor's.
     fn accept(&mut self, generation: u64, state: PrivacyState) -> Option<PrivacyState> {
@@ -56,7 +67,13 @@ pub fn privacy_entity(cx: &App) -> Option<Entity<Privacy>> {
 
 /// The current indicators (empty when the monitor is off).
 pub fn privacy_state(cx: &App) -> PrivacyState {
-    privacy_entity(cx).map(|p| p.read(cx).state.clone()).unwrap_or_default()
+    privacy_entity(cx).map(|p| p.read(cx).shown()).unwrap_or_default()
+}
+
+/// An app shares the screen, as far as the monitor knows (also when only
+/// do not disturb watches it).
+fn screen_shared(cx: &App) -> bool {
+    privacy_entity(cx).is_some_and(|p| !p.read(cx).state.screen_share.is_empty())
 }
 
 /// "Firefox, OBS +1" for a list of app names.
@@ -196,7 +213,7 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
     let monitor = watch.monitor(&cfg.privacy);
     let want = monitor.is_some();
     let start = entity.update(cx, |p, _| {
-        p.notices = watch.notices();
+        p.screen_shown = watch.screen_shown(&cfg.privacy);
         match (&mut p.monitor, monitor) {
             (Some(m), Some(monitor)) => {
                 m.configure(&monitor);
@@ -259,18 +276,18 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
 }
 
 /// OSDs for each device that started / stopped being used, and auto-DND.
-/// A watch only for do not disturb raises no notices.
+/// A screen watched only for do not disturb raises no notices.
 fn privacy_changed(prev: &PrivacyState, next: &PrivacyState, cx: &mut App) {
     if prev.screen_share.is_empty() != next.screen_share.is_empty() {
         sync_auto_dnd(cx);
     }
-    if !privacy_entity(cx).is_some_and(|p| p.read(cx).notices) {
-        return;
-    }
+    let screen_shown = privacy_entity(cx).is_some_and(|p| p.read(cx).screen_shown);
+    let none = Vec::new();
+    let (screen_before, screen_after) = if screen_shown { (&prev.screen_share, &next.screen_share) } else { (&none, &none) };
     let pairs = [
         ("mic", t("Microphone in use").to_string(), t("Microphone released").to_string(), &prev.microphone, &next.microphone),
         ("camera", t("Camera in use").to_string(), t("Camera released").to_string(), &prev.camera, &next.camera),
-        ("monitor", t("Screen sharing").to_string(), t("Screen sharing stopped").to_string(), &prev.screen_share, &next.screen_share),
+        ("monitor", t("Screen sharing").to_string(), t("Screen sharing stopped").to_string(), screen_before, screen_after),
     ];
     for (icon, on_title, off_title, before, after) in pairs {
         match (before.is_empty(), after.is_empty()) {
@@ -289,7 +306,7 @@ fn privacy_changed(prev: &PrivacyState, next: &PrivacyState, cx: &mut App) {
 /// focused fullscreen window switch automatic do not disturb.
 fn sync_auto_dnd(cx: &mut App) {
     let cfg = config(cx).read(cx).get().notifications.clone();
-    let sharing = !privacy_state(cx).screen_share.is_empty() || crate::recorder::is_recording(cx);
+    let sharing = screen_shared(cx) || crate::recorder::is_recording(cx);
     let fullscreen = hub(cx).read(cx).focused.as_ref().is_some_and(|c| c.fullscreen);
     let current = hub(cx).read(cx).notifications.auto_dnd.clone();
     for (reason, on) in [(AutoDnd::ScreenShare, cfg.dnd_screen_share && sharing), (AutoDnd::Fullscreen, cfg.dnd_fullscreen && fullscreen)] {
@@ -312,7 +329,7 @@ fn login_sound(cx: &mut App) {
 
 /// Installs the glue. Call after the hub and the OSD exist.
 pub fn init(cx: &mut App) {
-    let privacy = cx.new(|_| Privacy { state: PrivacyState::default(), monitor: None, generation: 0, notices: false });
+    let privacy = cx.new(|_| Privacy { state: PrivacyState::default(), monitor: None, generation: 0, screen_shown: false });
     cx.set_global(GlobalPrivacy(privacy));
     cx.set_global(Routes(None));
     let cfg = config(cx).read(cx).snapshot();
@@ -535,7 +552,7 @@ mod tests {
 
     #[test]
     fn a_replaced_monitors_states_are_dropped() {
-        let mut p = Privacy { state: PrivacyState::default(), monitor: None, generation: 1, notices: true };
+        let mut p = Privacy { state: PrivacyState::default(), monitor: None, generation: 1, screen_shown: true };
         let using = PrivacyState { microphone: vec![app("Call")], ..Default::default() };
         assert_eq!(p.accept(1, using.clone()), Some(PrivacyState::default()));
         // Switched off and on again: the new monitor (generation 3) has
@@ -548,6 +565,18 @@ mod tests {
         // previous state `accept` withholds).
         assert_eq!(p.accept(1, PrivacyState::default()), None);
         assert_eq!(p.state, using);
+    }
+
+    #[test]
+    fn a_screen_watched_only_for_do_not_disturb_is_not_shown() {
+        let sharing = PrivacyState { microphone: vec![app("Call")], screen_share: vec![app("Meet")], ..Default::default() };
+        let mut p = Privacy { state: sharing.clone(), monitor: None, generation: 0, screen_shown: false };
+        // The chip, the panel and `privacy status` leave the screen out…
+        assert_eq!(p.shown(), PrivacyState { microphone: vec![app("Call")], ..Default::default() });
+        // …while do not disturb still sees it (`screen_shared` reads `state`).
+        assert!(!p.state.screen_share.is_empty());
+        p.screen_shown = true;
+        assert_eq!(p.shown(), sharing);
     }
 
     #[test]
