@@ -44,6 +44,8 @@ const RECONNECT: Duration = Duration::from_secs(3);
 const RECONNECT_MAX: Duration = Duration::from_secs(60);
 /// A portal request nobody answered is forgotten after this long.
 const REQUEST_TTL: Duration = Duration::from_secs(3600);
+/// Portal requests awaiting an answer, at most (the oldest goes first).
+const MAX_REQUESTS: usize = 32;
 /// States buffered for the UI.
 const UPDATE_QUEUE: usize = 8;
 const VIDEO_PREFIX: &str = "video";
@@ -548,9 +550,13 @@ fn camera_inotify(w: &Writer, scan: &dyn Fn(&Writer)) -> Result<(), String> {
 //   bus-assigned unique name that owns `org.freedesktop.portal.Desktop`
 //   right now (followed through the bus's own `NameOwnerChanged`).
 // - A `Start` only opens a request, for a session on its caller's own
-//   session path, addressed to the portal; the portal's answer activates
-//   it. A `Start` without a `handle_token` can't be matched to its answer
-//   and is not counted.
+//   session path, addressed to the portal. The portal's answer activates
+//   it only when it carries `streams`, which only a granted `Start`
+//   returns: any other call's answer on the same request path (an app can
+//   reuse the token on a harmless call) doesn't. Two `Start`s on one token
+//   can't be told apart, so neither counts. A `Start` without a
+//   `handle_token` can't be matched to its answer and is not counted, nor
+//   is a remote-desktop session that shares no screen (input only).
 // - A `Session.Close` call counts only from the session's creator.
 // - The portal restarting (or leaving) ends every session it held.
 //
@@ -571,8 +577,9 @@ struct Session {
 enum PortalEvent {
     /// An app called `ScreenCast.Start` / `RemoteDesktop.Start`.
     Start { sender: String, destination: String, session: String, token: Option<String>, app: AppUse },
-    /// A `Request.Response` signal.
-    Response { sender: String, path: String, code: u32 },
+    /// A `Request.Response` signal; `streams`: its results list screen
+    /// streams (only a granted `Start` has them).
+    Response { sender: String, path: String, code: u32, streams: bool },
     /// A `Session.Close` method call.
     Close { sender: String, destination: String, path: String },
     /// A `Session.Closed` signal.
@@ -642,9 +649,17 @@ impl Portal {
         self.requests.retain(|_, (sp, _)| sessions.contains_key(sp));
     }
 
+    /// Sessions the portal never confirmed, and that no request can confirm
+    /// any more, are forgotten.
+    fn forget_unconfirmed(&mut self) {
+        let requests = &self.requests;
+        self.sessions.retain(|path, s| s.active || requests.values().any(|(sp, _)| sp == path));
+    }
+
     /// A request nobody answered must not pin its entry.
     fn expire(&mut self) {
         self.requests.retain(|_, (_, at)| at.elapsed() < REQUEST_TTL);
+        self.forget_unconfirmed();
     }
 
     /// Applies one message; `true` when the active apps changed.
@@ -656,23 +671,35 @@ impl Portal {
                     return false;
                 }
                 let Some(token) = token else { return false };
-                self.requests.insert(request_path(&sender, &token), (session.clone(), std::time::Instant::now()));
+                let request = request_path(&sender, &token);
+                if self.requests.remove(&request).is_some() {
+                    // Its answer could be either call's: neither counts.
+                    self.forget_unconfirmed();
+                    return false;
+                }
+                if self.requests.len() >= MAX_REQUESTS
+                    && let Some(oldest) = self.requests.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone())
+                {
+                    self.requests.remove(&oldest);
+                    self.forget_unconfirmed();
+                }
+                self.requests.insert(request, (session.clone(), std::time::Instant::now()));
                 self.sessions.entry(session).or_insert(Session { sender, app, active: false });
             }
-            PortalEvent::Response { sender, path, code } => {
+            PortalEvent::Response { sender, path, code, streams } => {
                 if !self.from_portal(&sender) {
                     return false;
                 }
                 let Some((session, _)) = self.requests.remove(&path) else { return false };
-                if code == PORTAL_OK {
-                    if let Some(s) = self.sessions.get_mut(&session) {
-                        s.active = true;
-                    }
-                } else if self.sessions.get(&session).is_some_and(|s| !s.active) {
-                    // A refused `Start`; a running share stays.
-                    self.sessions.remove(&session);
-                    self.forget_orphans();
+                if code == PORTAL_OK
+                    && streams
+                    && let Some(s) = self.sessions.get_mut(&session)
+                {
+                    s.active = true;
                 }
+                // A refused `Start`, or another call's answer: an
+                // unconfirmed session goes; a running share stays.
+                self.forget_unconfirmed();
             }
             PortalEvent::Close { sender, destination, path } => {
                 let creator = self.sessions.get(&path).is_some_and(|s| s.sender == sender);
@@ -724,11 +751,16 @@ async fn sender_app(conn: &zbus::Connection, sender: &str) -> AppUse {
     AppUse { name, pid, icon: None }
 }
 
-/// The portal's current unique name (`None` while it isn't running).
-async fn portal_owner(conn: &zbus::Connection) -> Option<String> {
-    let dbus = zbus::fdo::DBusProxy::new(conn).await.ok()?;
-    let name = zbus::names::BusName::try_from(PORTAL_NAME).ok()?;
-    dbus.get_name_owner(name).await.ok().map(|o| o.to_string())
+/// The portal's current unique name (`None` while it isn't running). Any
+/// other failure is an error: guessing "not running" would ignore every
+/// answer of a portal that is.
+async fn portal_owner(conn: &zbus::Connection) -> zbus::Result<Option<String>> {
+    let dbus = zbus::fdo::DBusProxy::new(conn).await?;
+    match dbus.get_name_owner(zbus::names::BusName::try_from(PORTAL_NAME)?).await {
+        Ok(owner) => Ok(Some(owner.to_string())),
+        Err(zbus::fdo::Error::NameHasNoOwner(_)) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn spawn_screen(w: Writer) {
@@ -778,7 +810,7 @@ async fn watch_portal(w: &Writer) -> zbus::Result<()> {
     let mut stream = zbus::MessageStream::from(monitor).fuse();
     // Asked once the monitor runs: owner changes from here on arrive in
     // order on the stream.
-    let mut portal = Portal::new(portal_owner(&lookup).await);
+    let mut portal = Portal::new(portal_owner(&lookup).await?);
     loop {
         let msg = futures::select! {
             m = stream.next() => match m { Some(Ok(m)) => m, Some(Err(e)) => return Err(e), None => return Ok(()) },
@@ -806,8 +838,8 @@ async fn watch_portal(w: &Writer) -> zbus::Result<()> {
                 PortalEvent::Start { sender, destination, session, token, app }
             }
             (Signal, "Response") => {
-                let code = msg.body().deserialize::<(u32, HashMap<String, zbus::zvariant::OwnedValue>)>().map(|(c, _)| c).unwrap_or(u32::MAX);
-                PortalEvent::Response { sender, path, code }
+                let (code, streams) = msg.body().deserialize::<(u32, HashMap<String, zbus::zvariant::OwnedValue>)>().map(|(c, results)| (c, results.contains_key("streams"))).unwrap_or((u32::MAX, false));
+                PortalEvent::Response { sender, path, code, streams }
             }
             (MethodCall, "Close") => PortalEvent::Close { sender, destination, path },
             (Signal, "Closed") => PortalEvent::Closed { sender, path },
@@ -844,8 +876,9 @@ mod tests {
         PortalEvent::Start { sender: sender.into(), destination: PORTAL_NAME.into(), session: session.into(), token: Some(token.into()), app: app(sender) }
     }
 
+    /// The portal's answer to a `Start` (granted ones list their streams).
     fn response(sender: &str, of: &str, token: &str, code: u32) -> PortalEvent {
-        PortalEvent::Response { sender: sender.into(), path: request_path(of, token), code }
+        PortalEvent::Response { sender: sender.into(), path: request_path(of, token), code, streams: code == PORTAL_OK }
     }
 
     /// A portal owned by `OWNER` with `APP` sharing its screen.
@@ -908,6 +941,32 @@ mod tests {
         p.apply(start_call(APP, &s, "r3"));
         assert!(!p.apply(response(OWNER, APP, "r3", 1)));
         assert_eq!(p.active(), vec![app(APP)]);
+    }
+
+    #[test]
+    fn another_calls_answer_on_a_starts_token_shares_nothing() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        // A Start the portal rejects (no such session), then a harmless
+        // call reusing its token: the portal's real, successful answer
+        // lists no streams, so nothing is shared, and the session goes.
+        let fake = session(ROGUE, "zz");
+        p.apply(start_call(ROGUE, &fake, "t"));
+        let other = PortalEvent::Response { sender: OWNER.into(), path: request_path(ROGUE, "t"), code: PORTAL_OK, streams: false };
+        assert!(!p.apply(other));
+        assert!(p.active().is_empty());
+        assert!(p.sessions.is_empty() && p.requests.is_empty());
+        // Two Starts on one token: the answer can't be told apart.
+        let real = session(ROGUE, "yy");
+        p.apply(start_call(ROGUE, &fake, "u"));
+        p.apply(start_call(ROGUE, &real, "u"));
+        assert!(!p.apply(response(OWNER, ROGUE, "u", PORTAL_OK)));
+        assert!(p.sessions.is_empty() && p.requests.is_empty());
+        // Unanswered requests are bounded, and their sessions go with them.
+        for i in 0..MAX_REQUESTS + 8 {
+            p.apply(start_call(ROGUE, &session(ROGUE, &format!("s{i}")), &format!("r{i}")));
+        }
+        assert_eq!(p.requests.len(), MAX_REQUESTS);
+        assert_eq!(p.sessions.len(), MAX_REQUESTS);
     }
 
     #[test]
