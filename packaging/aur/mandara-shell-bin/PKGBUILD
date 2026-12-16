@@ -24,13 +24,10 @@ provides=('mandara-shell' 'mandara')
 conflicts=('mandara' 'mandara-shell' 'mandara-shell-git')
 backup=('etc/pam.d/mandara-lock')
 options=('!strip' '!debug')
-# The shell, then its companion (mandara-agent: the on-device AI agent).
-source_x86_64=("$url/releases/download/v$pkgver/mandara-$pkgver-x86_64-linux-gnu.tar.gz"
-               "$url/releases/download/v$pkgver/mandara-agent-$pkgver-x86_64-linux-gnu.tar.gz")
-source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-gnu.tar.gz"
-                "$url/releases/download/v$pkgver/mandara-agent-$pkgver-aarch64-linux-gnu.tar.gz")
-sha256sums_x86_64=('33505ee8f541c38f44364e0afbf8109870bb403cdc7ad4d49e7149bf4b4377f6' '@SHA_AGENT_X86_64@')
-sha256sums_aarch64=('3a6065860845df1b2807d57d5b3f3d9e4abfa8ab49a5a5232a311d23864320e3' '@SHA_AGENT_AARCH64@')
+source_x86_64=("$url/releases/download/v$pkgver/mandara-$pkgver-x86_64-linux-gnu.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-gnu.tar.gz")
+sha256sums_x86_64=('33505ee8f541c38f44364e0afbf8109870bb403cdc7ad4d49e7149bf4b4377f6')
+sha256sums_aarch64=('3a6065860845df1b2807d57d5b3f3d9e4abfa8ab49a5a5232a311d23864320e3')
 
 package() {
   cd "mandara-$pkgver-$CARCH-linux-gnu"
@@ -43,7 +40,4 @@ package() {
   cp -r --no-preserve=ownership share/mandara/locales "$pkgdir/usr/share/mandara/"
   install -Dm644 README.md PLUGINS.md -t "$pkgdir/usr/share/doc/$pkgname/"
   install -Dm644 LICENSE.md COPYRIGHT.md -t "$pkgdir/usr/share/licenses/$pkgname/"
-  cd "$srcdir/mandara-agent-$pkgver-$CARCH-linux-gnu"
-  install -Dm755 bin/mandara-agent "$pkgdir/usr/bin/mandara-agent"
-  install -Dm644 licenses/gemma.LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
 }
