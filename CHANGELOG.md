@@ -249,7 +249,9 @@ can switch off in Studio → Plugins without losing a setting.
   shell for good; the Sound panel stops copying its app rows on every
   frame; a dock stack's photo previews decode three at a time and stay
   gone once the stack closes; and Studio lets go of the system font list
-  once it has drawn your avatar presets. (#323)
+  once it has drawn your avatar presets. Studio also hands memory freed
+  after you leave a page back to the system on the shell's schedule, so
+  GPUI Universe leaves about 1 MiB behind instead of about 4. (#323)
 
 ### Under the hood
 
