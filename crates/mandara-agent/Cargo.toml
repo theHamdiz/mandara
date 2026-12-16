@@ -1,0 +1,48 @@
+[package]
+name = "mandara-agent"
+description = "Mandara Shell's on-device AI agent, a companion executable: semantic command retrieval and the local command compiler, started by the shell for one request at a time"
+version = "0.53.1"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "mandara-agent"
+path = "src/main.rs"
+
+[dependencies]
+# The light side shared with the shell: the request and event types, the
+# command catalog, the pinned model artifacts and the companion registry.
+mandara-services.workspace = true
+mandara-config.workspace = true
+mandara-version.workspace = true
+# CPU inference only. This short-lived process owns all model state and is
+# never linked into the shell (`cargo xtask` guards the shell's graph).
+candle-nn = { version = "0.11.1", default-features = false }
+candle-core = { version = "0.11.1", default-features = false }
+candle-transformers = { version = "0.11.1", default-features = false }
+# Zero-copy GGUF weights (already in the tree through candle-core).
+memmap2 = "0.9.12"
+half = "2.7.1"
+llguidance = { version = "1.9.1", default-features = false, features = ["lark"] }
+toktrie_hf_tokenizers = "1.9.1"
+# Match the grammar adapter's tokenizer; no native regex or HTTP backend.
+tokenizers = { version = "0.21.2", default-features = false, features = ["fancy-regex"] }
+# The embedding model (ONNX), shared with the shell's OCR and depth models.
+tract-onnx.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[build-dependencies]
+# build.rs reads the glibc version to decide on packed relocations, as the
+# shell's does.
+libc.workspace = true
+
+[lints]
+workspace = true

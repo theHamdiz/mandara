@@ -3,7 +3,10 @@
 //! and marketplace plugin updates — check, delta install, fallback to the
 //! full download (corrupt patch, locally modified binary, release without
 //! update.json), signed releases (missing or wrong signature, tampered
-//! update.json), rollback, the check cache and offline mode. Everything is
+//! update.json), rollback, companions (installed for the shell's own
+//! version, updated with the shell and rolled back with it; one that fails
+//! to update keeps its copy and leaves the shell updated), the check cache
+//! and offline mode. Everything is
 //! installed into a temporary folder; nothing real is touched.
 //!
 //! One test function: it sets process-wide environment variables.
@@ -18,7 +21,7 @@ use std::time::Duration;
 
 use mandara_delta::{MANIFEST_FILE, Manifest, PLUGIN_TARGET, SCHEMA, SHELL_BINARY};
 use mandara_services::marketplace::{self, Class, Finding, Vetting};
-use mandara_services::self_update::{self as su, ApplyOptions, Method, install, plugins};
+use mandara_services::self_update::{self as su, ApplyOptions, Method, companions, install, plugins};
 
 const OLD: &str = "0.1.0";
 /// A release before OLD: an install that skipped OLD still gets a patch.
@@ -185,14 +188,29 @@ fn self_update_and_plugin_updates_end_to_end() {
     let (sibling_patch_name, sibling_patch_bytes) = sibling_patches.into_iter().next().unwrap();
     assert!(sibling_patch_name.ends_with(&format!("-{sibling}.patch.zst")), "{sibling_patch_name}");
     manifest.targets.insert(sibling.clone(), sibling_entry);
+    // The AI agent companion, in its own archive (`bin/mandara-agent`).
+    let agent = &companions::AGENT;
+    let old_agent = [b"\x7fELF agent ".as_slice(), &noise(64 << 10, 41)].concat();
+    let new_agent = [b"\x7fELF agent ".as_slice(), &noise(70 << 10, 42)].concat();
+    let agent_top = format!("{}-{NEW}-{target}", agent.binary);
+    let agent_tarball_name = agent.archive_name(NEW, &target);
+    let agent_tarball = tar_gz(&[(format!("{agent_top}/{}", agent.archive_binary()), &new_agent), (format!("{agent_top}/share/licenses/gemma.LICENSE"), b"terms")]);
+    let (agent_entry, _) = mandara_delta::create::target_entry(agent.binary, NEW, Some(&target), &(agent_tarball_name.clone(), agent_tarball.clone()), &agent.archive_binary(), &new_agent, &[]).unwrap();
+    manifest.companions.entry(agent.id.into()).or_default().insert(target.clone(), agent_entry);
     // The release key: the mock release is signed like a real one.
     let (private, _) = mandara_delta::signing::sign::generate().unwrap();
     su::trust_keys_for_tests(vec![mandara_delta::signing::sign::public_key(&private).unwrap()]);
     let manifest_json = manifest.to_json();
-    let sums = format!("{}  {tarball_name}\n{}  {sibling_tarball_name}\n{}  {MANIFEST_FILE}\n", mandara_delta::sha256_hex(&tarball), mandara_delta::sha256_hex(&sibling_tarball), mandara_delta::sha256_hex(manifest_json.as_bytes()));
+    let sums = format!(
+        "{}  {tarball_name}\n{}  {sibling_tarball_name}\n{}  {agent_tarball_name}\n{}  {MANIFEST_FILE}\n",
+        mandara_delta::sha256_hex(&tarball),
+        mandara_delta::sha256_hex(&sibling_tarball),
+        mandara_delta::sha256_hex(&agent_tarball),
+        mandara_delta::sha256_hex(manifest_json.as_bytes())
+    );
     let sig = mandara_delta::signing::sign::sign(&private, sums.as_bytes()).unwrap();
     let release = |with_manifest: bool| {
-        let mut assets = vec![asset(&base, &tarball_name, tarball.len()), asset(&base, &patch_name, patch_bytes.len()), asset(&base, &older_patch_name, older_patch_bytes.len()), asset(&base, &sibling_tarball_name, sibling_tarball.len()), asset(&base, &sibling_patch_name, sibling_patch_bytes.len()), asset(&base, "SHA256SUMS", sums.len()), asset(&base, "SHA256SUMS.sig", sig.len())];
+        let mut assets = vec![asset(&base, &tarball_name, tarball.len()), asset(&base, &patch_name, patch_bytes.len()), asset(&base, &older_patch_name, older_patch_bytes.len()), asset(&base, &sibling_tarball_name, sibling_tarball.len()), asset(&base, &sibling_patch_name, sibling_patch_bytes.len()), asset(&base, &agent_tarball_name, agent_tarball.len()), asset(&base, "SHA256SUMS", sums.len()), asset(&base, "SHA256SUMS.sig", sig.len())];
         if with_manifest {
             assets.push(asset(&base, MANIFEST_FILE, 1));
         }
@@ -201,6 +219,8 @@ fn self_update_and_plugin_updates_end_to_end() {
     {
         let mut r = routes.lock().unwrap();
         r.insert(format!("/repos/{}/releases/latest", su::REPO), release(true));
+        r.insert(format!("/repos/{}/releases/tags/v{NEW}", su::REPO), release(true));
+        r.insert(format!("/download/{agent_tarball_name}"), agent_tarball.clone());
         r.insert(format!("/download/{MANIFEST_FILE}"), manifest_json.clone().into_bytes());
         r.insert(format!("/download/{tarball_name}"), tarball.clone());
         r.insert(format!("/download/{patch_name}"), patch_bytes.clone());
@@ -411,6 +431,76 @@ fn self_update_and_plugin_updates_end_to_end() {
     install::rollback(&exe).unwrap();
     assert_eq!(std::fs::read(&exe).unwrap(), old_bin);
     swap(&latest_path, genuine_latest);
+
+    // ── Companions ───────────────────────────────────────────────────────
+    // The check lists the release's companion for this target only.
+    reset();
+    assert_eq!(info.companions.keys().collect::<Vec<_>>(), [agent.id]);
+    assert_eq!(info.companions[agent.id].archive.file, agent_tarball_name);
+    assert!(other.companions.is_empty(), "no companion was published for {sibling}");
+    let agent_path = mandara_version::companions::path_for(agent, &exe);
+    assert_eq!(agent_path, exe.with_file_name(agent.binary));
+    // Installed for exactly the shell's version, from its own release:
+    // atomically, executable, no rollback copy.
+    let steps = Mutex::new(Vec::new());
+    companions::install_with(&base, NEW, &target, agent, &agent_path, &|p| steps.lock().unwrap().push(p)).unwrap();
+    assert_eq!(std::fs::read(&agent_path).unwrap(), new_agent);
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(std::fs::metadata(&agent_path).unwrap().permissions().mode() & 0o777, 0o755);
+    }
+    assert!(!install::backup_path(&agent_path).exists() && !agent_path.with_file_name(format!(".{}.new", agent.binary)).exists());
+    assert!(steps.lock().unwrap().iter().any(|p| matches!(p, su::Progress::Step(_))));
+    // A version with no release, a target with no companion, or a tampered
+    // archive: refused, and the installed copy is untouched.
+    assert!(companions::install_with(&base, "0.1.5", &target, agent, &agent_path, &|_| {}).is_err());
+    assert!(companions::install_with(&base, NEW, &sibling, agent, &agent_path, &|_| {}).is_err());
+    let mut bad_agent = agent_tarball.clone();
+    let at_end = bad_agent.len() - 12;
+    bad_agent[at_end] ^= 0xff;
+    let genuine_agent = swap(&format!("/download/{agent_tarball_name}"), Some(bad_agent.clone()));
+    std::fs::write(&agent_path, &old_agent).unwrap();
+    assert!(companions::install_with(&base, NEW, &target, agent, &agent_path, &|_| {}).is_err());
+    assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
+    swap(&format!("/download/{agent_tarball_name}"), genuine_agent.clone());
+
+    // Updated with the shell, to the same version, with a rollback copy …
+    let report = su::apply(&info, &exe, ApplyOptions::default(), &|_| {}).unwrap();
+    assert_eq!(report.method, Method::Delta);
+    assert_eq!(report.companions.iter().map(|c| (c.id, c.error.clone())).collect::<Vec<_>>(), [(agent.id, None)]);
+    assert_eq!(std::fs::read(&exe).unwrap(), new_bin);
+    assert_eq!(std::fs::read(&agent_path).unwrap(), new_agent);
+    assert_eq!(std::fs::read(install::backup_path(&agent_path)).unwrap(), old_agent);
+    // … and rolled back with it.
+    install::rollback(&exe).unwrap();
+    assert_eq!(std::fs::read(&exe).unwrap(), old_bin);
+    assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
+    assert!(!install::backup_path(&agent_path).exists());
+    // A dry run never touches the companion.
+    let plan = su::apply(&info, &exe, ApplyOptions { dry_run: true, full_only: true }, &|_| {}).unwrap();
+    assert!(plan.dry_run && plan.companions.is_empty());
+    assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
+    // A companion that fails to update is reported, keeps its current copy
+    // (and no stale rollback copy), and the shell update stands.
+    std::fs::write(install::backup_path(&agent_path), b"stale").unwrap();
+    swap(&format!("/download/{agent_tarball_name}"), Some(bad_agent));
+    let report = su::apply(&info, &exe, ApplyOptions { full_only: true, ..Default::default() }, &|_| {}).unwrap();
+    assert_eq!(report.method, Method::Full);
+    assert!(matches!(report.companions.as_slice(), [c] if c.id == agent.id && c.error.is_some()));
+    assert_eq!(std::fs::read(&exe).unwrap(), new_bin);
+    assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
+    assert!(!install::backup_path(&agent_path).exists());
+    // Rolling that back restores the shell; the companion stays as it was.
+    install::rollback(&exe).unwrap();
+    assert_eq!(std::fs::read(&exe).unwrap(), old_bin);
+    assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
+    swap(&format!("/download/{agent_tarball_name}"), genuine_agent);
+    // A shell with no companion beside it updates as before.
+    std::fs::remove_file(&agent_path).unwrap();
+    let report = su::apply(&info, &exe, ApplyOptions::default(), &|_| {}).unwrap();
+    assert!(report.companions.is_empty() && !agent_path.exists());
+    install::rollback(&exe).unwrap();
+    reset();
 
     // Offline mode blocks every request.
     mandara_services::offline::set(true);

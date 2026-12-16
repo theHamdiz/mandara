@@ -23,9 +23,14 @@
 //!    binary kept as `mandara.old` for [`install::rollback`]); the caller
 //!    restarts the shell.
 //!
+//! 5. **Companions** installed beside the shell (`mandara-agent`, …) are
+//!    then updated to the same version ([`companions`]); one that fails is
+//!    reported and keeps its old copy, the shell update stands.
+//!
 //! Only installs Mandara made itself are replaced ([`install::Install`]).
 //! Marketplace plugins use the same machinery ([`plugins`]).
 
+pub mod companions;
 pub mod fetch;
 pub mod install;
 pub mod langpacks;
@@ -148,6 +153,10 @@ pub struct UpdateInfo {
     pub signed_sums: Option<String>,
     /// When the check ran (seconds since the epoch).
     pub checked_at: u64,
+    /// The release's companions for this target, by id (from update.json;
+    /// absent in answers cached by older builds).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub companions: std::collections::BTreeMap<String, companions::CompanionDownload>,
 }
 
 impl UpdateInfo {
@@ -307,6 +316,7 @@ pub fn check_with(api: &str, current: &str, target: &str) -> Result<UpdateInfo, 
             info.patch = manifest.as_ref().and_then(|m| m.patch_for(target, current)).and_then(|p| {
                 asset_url(&release.assets, &p.file).map(|(url, _)| PatchDownload { from: p.from.clone(), from_sha256: p.from_sha256.clone(), download: Download { file: p.file.clone(), url, size: p.size, sha256: Some(p.sha256.clone()) } })
             });
+            info.companions = manifest.as_ref().map(|m| companions::downloads(m, &release.assets, target)).unwrap_or_default();
         }
         None => {
             let file = format!("mandara-{latest}-{target}.tar.gz");
@@ -406,6 +416,8 @@ pub struct ApplyReport {
     /// Why the patch wasn't used, when it fell back to the full archive.
     pub fallback: Option<String>,
     pub dry_run: bool,
+    /// The companions updated with the shell (empty for plugins and dry runs).
+    pub companions: Vec<companions::CompanionUpdate>,
 }
 
 /// Progress of an update.
@@ -500,7 +512,7 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     if opts.dry_run {
         let method = if use_patch { Method::Delta } else { Method::Full };
         let fallback = (!opts.full_only && plan.patch.is_none()).then(|| t("no patch from your version is published").to_string());
-        return Ok(ApplyReport { method, version: info.latest.clone(), downloaded: info.download_size(opts.full_only).unwrap_or_default(), full_size, fallback, dry_run: true });
+        return Ok(ApplyReport { method, version: info.latest.clone(), downloaded: info.download_size(opts.full_only).unwrap_or_default(), full_size, fallback, dry_run: true, companions: Vec::new() });
     }
     let mut downloaded = 0;
     let mut fallback = None;
@@ -510,7 +522,9 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
             Ok((new, spent)) => {
                 progress(Progress::Step(t("Installing…").to_string()));
                 install::replace(exe, &new).map_err(|e| format!("{}: {e}", exe.display()))?;
-                return Ok(ApplyReport { method: Method::Delta, version: info.latest.clone(), downloaded: spent, full_size, fallback: None, dry_run: false });
+                drop(new);
+                let companions = companions::update_installed(info, exe, progress);
+                return Ok(ApplyReport { method: Method::Delta, version: info.latest.clone(), downloaded: spent, full_size, fallback: None, dry_run: false, companions });
             }
             Err((reason, spent)) => {
                 tracing::info!("delta update unavailable ({reason}); downloading the full update");
@@ -525,7 +539,9 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     let bin = extract_shell(&archive, &plan)?;
     progress(Progress::Step(t("Installing…").to_string()));
     install::replace(exe, &bin).map_err(|e| format!("{}: {e}", exe.display()))?;
-    Ok(ApplyReport { method: Method::Full, version: info.latest.clone(), downloaded, full_size, fallback, dry_run: false })
+    drop((archive, bin));
+    let companions = companions::update_installed(info, exe, progress);
+    Ok(ApplyReport { method: Method::Full, version: info.latest.clone(), downloaded, full_size, fallback, dry_run: false, companions })
 }
 
 /// `4.2 MB`, `38 MB`, `512 KB` (decimal units, like download sizes).

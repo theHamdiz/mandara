@@ -298,6 +298,14 @@ pub fn main(args: UpdateArgs) -> Result<()> {
             }
             if !dry_run {
                 println!("installed {} (previous version kept as {})", exe.display(), install::backup_path(&exe).display());
+                // Companions beside the shell follow it to the same version;
+                // one that couldn't keeps its previous copy.
+                for c in &report.companions {
+                    match &c.error {
+                        None => println!("updated the {} companion to {}", c.id, report.version),
+                        Some(e) => eprintln!("warning: the {} companion wasn't updated ({e}); run `mandara companion install {}`", c.id, c.id),
+                    }
+                }
                 // The new version's language packs, so it starts translated
                 // (what fails here downloads when it starts).
                 let packs = su::langpacks::prepare_update(&info.latest, &languages_in_use(), &print_progress);

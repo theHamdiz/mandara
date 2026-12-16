@@ -17,17 +17,9 @@ mock-release = []
 fake-system-update = []
 
 [dependencies]
-# CPU inference only. The short-lived command worker owns all model state.
-candle-nn = { version = "0.11.1", default-features = false }
-candle-core = { version = "0.11.1", default-features = false }
-candle-transformers = { version = "0.11.1", default-features = false }
-# Zero-copy GGUF weights (already in the tree through candle-core).
-memmap2 = "0.9.12"
-half = "2.7.1"
-llguidance = { version = "1.9.1", default-features = false, features = ["lark"] }
-toktrie_hf_tokenizers = "1.9.1"
-# Match the grammar adapter's tokenizer; no native regex or HTTP backend.
-tokenizers = { version = "0.21.2", default-features = false, features = ["fancy-regex"] }
+# The command agent's inference runtime (candle, llguidance, tokenizers)
+# lives in the `mandara-agent` companion, never in the shell: only its
+# light side (catalog, models, the worker supervisor) is here.
 mandara-compositor.workspace = true
 wayland-protocols-plasma.workspace = true
 mandara-theme.workspace = true

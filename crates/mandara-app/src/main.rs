@@ -16,9 +16,13 @@
 //! * `mandara install` / `mandara uninstall` — install this binary (or a
 //!   downloaded release, or a source build) with its system packages,
 //!   compositor integration and login screen; remove it again.
+//! * `mandara companion [list|status|install|remove]` — the optional
+//!   first-party executables beside `mandara` (`mandara-agent`, the
+//!   on-device AI agent), always the same version as the shell.
 
 mod alloc;
 mod changelog_cli;
+mod companion_cli;
 mod config_mirror;
 mod ipc;
 mod plugin_relay;
@@ -53,9 +57,10 @@ enum Cmd {
     /// Private filesystem helper; accepts only fixed, revalidated storage actions.
     #[command(hide = true)]
     StorageAdmin { args: Vec<String> },
-    /// Private inference worker; never starts the shell or connects to IPC.
+    /// Private: prints Studio's settings catalog (one JSON line) for the
+    /// `mandara-agent` companion, so the shell never builds that registry.
     #[command(hide = true)]
-    AgentWorker,
+    AgentCatalog,
     /// Private panel capture worker; never creates a UI or connects to shell IPC.
     #[command(hide = true)]
     PanelCaptureWorker,
@@ -192,6 +197,10 @@ enum Cmd {
     /// Remove the binary and desktop entry and empty the compositor
     /// drop-ins (your settings are kept).
     Uninstall(mandara_install::UninstallArgs),
+    /// Optional first-party executables beside `mandara`, always the same
+    /// version as the shell: `mandara companion install agent` adds the
+    /// on-device AI agent (`mandara-agent`); `list`, `status`, `remove`.
+    Companion(companion_cli::CompanionArgs),
     /// Internal: owns a live renderer and cleans up after its controller.
     #[command(hide = true)]
     RendererWorker {
@@ -258,9 +267,14 @@ fn run() -> Result<()> {
     let cli = <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {
         Some(Cmd::StorageAdmin { args }) => std::process::exit(mandara_services::backups::filesystem::admin::main(&args)),
-        Some(Cmd::AgentWorker) => {
-            mandara_services::command_agent::worker_main(mandara_studio::agent_settings_catalog)
+        Some(Cmd::AgentCatalog) => {
+            use std::io::Write as _;
+            let mut out = std::io::stdout().lock();
+            serde_json::to_writer(&mut out, &mandara_studio::agent_settings_catalog())?;
+            writeln!(out)?;
+            Ok(out.flush()?)
         }
+        Some(Cmd::Companion(args)) => companion_cli::main(args),
         Some(Cmd::PanelCaptureWorker) => mandara_services::screencopy::panel::worker_main(),
         Some(Cmd::SystemUpdate { args }) => {
             std::process::exit(mandara_services::sysupdate::helper::main(&args))

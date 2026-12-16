@@ -221,14 +221,26 @@ pub fn replace(exe: &Path, new: &[u8]) -> std::io::Result<()> {
     result
 }
 
-/// Puts `mandara.old` back in place of `exe`.
+/// Puts `mandara.old` back in place of `exe`, and each companion beside it
+/// back to its own previous copy (the one that came with that version).
+/// A companion that can't be restored is reported but doesn't undo the
+/// shell's rollback.
 pub fn rollback(exe: &Path) -> Result<(), String> {
-    let backup = backup_path(exe);
+    restore(exe)?;
+    for (id, e) in super::companions::rollback(exe) {
+        tracing::warn!("the {id} companion wasn't rolled back: {e}");
+    }
+    Ok(())
+}
+
+/// Puts `<file>.old` back in place of `file`.
+pub fn restore(file: &Path) -> Result<(), String> {
+    let backup = backup_path(file);
     if !backup.is_file() {
         return Err(tf("No previous version to roll back to ({path} is missing)", &[("path", &backup.display())]));
     }
-    std::fs::rename(&backup, exe).map_err(|e| e.to_string())?;
-    fsync_dir(exe.parent().unwrap_or(Path::new(".")));
+    std::fs::rename(&backup, file).map_err(|e| e.to_string())?;
+    fsync_dir(file.parent().unwrap_or(Path::new(".")));
     Ok(())
 }
 

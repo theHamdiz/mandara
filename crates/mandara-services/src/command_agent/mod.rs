@@ -1,22 +1,20 @@
 //! Offline command retrieval and compilation, owned by a short-lived worker.
 //!
 //! Normal launcher searches never call this module. Model allocations live in
-//! a child invocation of the same Rust binary, so cancellation and completion
-//! release the entire inference runtime, including dependency thread pools.
+//! the `mandara-agent` companion, a separate executable next to the shell
+//! (`mandara_version::companions::AGENT`), started for one request at a time,
+//! so cancellation and completion release the entire inference runtime,
+//! including dependency thread pools, and the shell never links it. This side
+//! holds only what both processes share: the request and event types, the
+//! command catalog, the pinned model artifacts and the worker supervisor.
 
 pub mod catalog;
-mod compiler;
-mod embeddings;
-mod gemma;
-mod mapped;
 pub mod models;
-mod native_call;
-mod qwen;
-mod selection;
 mod worker;
-pub use worker::{Job, active_requests, purge, run, worker_main};
+pub use worker::{CATALOG_SUBCOMMAND, Job, MAX_WIRE_BYTES, WORKER_SUBCOMMAND, active_requests, missing_message, purge, run};
 
 use catalog::{Action, Command};
+use mandara_version::companions::AGENT;
 use serde::{Deserialize, Serialize};
 
 /// Limit untrusted input and the compiler context before tokenization.
@@ -43,6 +41,7 @@ pub enum Engine {
     Qwen,
 }
 
+/// The request the shell writes to the companion's input, then closes it.
 #[derive(Serialize, Deserialize)]
 pub struct Request {
     pub query: String,
@@ -52,6 +51,44 @@ pub struct Request {
     pub prepare_index: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_command: Option<String>,
+}
+
+/// A [`Request`] on the wire: tagged with the protocol of the shell that sent
+/// it, so a companion from another release refuses it instead of misreading it.
+#[derive(Serialize)]
+struct Outgoing<'a> {
+    protocol: u32,
+    #[serde(flatten)]
+    request: &'a Request,
+}
+
+#[derive(Deserialize)]
+struct Incoming {
+    /// Requests without one predate companions: never accepted.
+    #[serde(default)]
+    protocol: u32,
+    #[serde(flatten)]
+    request: Request,
+}
+
+/// Write `request` for the companion (the shell's side).
+pub fn encode(request: &Request, out: impl std::io::Write) -> serde_json::Result<()> {
+    serde_json::to_writer(out, &Outgoing { protocol: AGENT.protocol, request })
+}
+
+/// Read a request (the companion's side), refusing a shell that speaks
+/// another protocol with a message that says what to do.
+pub fn decode(bytes: &[u8]) -> anyhow::Result<Request> {
+    let incoming: Incoming = serde_json::from_slice(bytes)?;
+    anyhow::ensure!(
+        incoming.protocol == AGENT.protocol,
+        "{}",
+        mandara_i18n::tf(
+            "The AI agent companion doesn't match this version of Mandara (protocol {theirs}, expected {ours}). Update it in Studio → AI Shell Agent.",
+            &[("theirs", &incoming.protocol), ("ours", &AGENT.protocol)]
+        )
+    );
+    Ok(incoming.request)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -71,6 +108,27 @@ pub enum Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn request() -> Request {
+        Request { query: "dark mode".into(), catalog: vec![], engine: Engine::Qwen, prepare_index: false, preferred_command: Some("theme mode".into()) }
+    }
+
+    #[test]
+    fn requests_carry_the_protocol_and_other_protocols_are_refused() {
+        let mut bytes = Vec::new();
+        encode(&request(), &mut bytes).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["protocol"], AGENT.protocol);
+        assert_eq!(value["query"], "dark mode");
+        let back = decode(&bytes).unwrap();
+        assert_eq!((back.query.as_str(), back.engine, back.preferred_command.as_deref()), ("dark mode", Engine::Qwen, Some("theme mode")));
+        let mut other = value.clone();
+        other["protocol"] = (AGENT.protocol + 1).into();
+        let error = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || decode(other.to_string().as_bytes()).err().unwrap().to_string());
+        assert!(error.contains("Studio → AI Shell Agent"), "{error}");
+        other.as_object_mut().unwrap().remove("protocol");
+        assert!(decode(other.to_string().as_bytes()).is_err(), "a request from before companions");
+    }
+
     #[test]
     fn only_the_leading_bang_routes_to_the_agent() {
         for text in ["!set gaps 8", "! set gaps 8", "  ! set gaps 8  "] {

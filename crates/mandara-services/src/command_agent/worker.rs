@@ -1,23 +1,33 @@
-//! A cancellable, bounded worker process. No detached model runtime survives it.
+//! The shell's side of the agent: a cancellable, bounded supervisor of the
+//! `mandara-agent` companion. No model runtime is ever loaded here.
 
-use super::{Event, IDLE_TIMEOUT, MAX_QUERY_BYTES, Request, compiler, embeddings, models};
+use super::{Event, IDLE_TIMEOUT, Request};
+use crate::self_update::companions::{self, AGENT};
 use anyhow::{Result, ensure};
 use std::{
-    io::{BufRead, Read, Write},
+    io::{BufRead, Write},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
-/// Bound catalog transport and worker output before allocating or parsing JSON.
-const MAX_WIRE_BYTES: u64 = 4 * 1024 * 1024;
+/// Bound the request (both catalogs) and worker output before allocating or
+/// parsing JSON, on both sides of the pipe.
+pub const MAX_WIRE_BYTES: usize = 4 * 1024 * 1024;
 /// Only an active worker is polled; no timer or thread exists while idle.
-const CANCEL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(10);
+const CANCEL_INTERVAL: Duration = Duration::from_millis(10);
 /// Small CPU models saturate memory bandwidth before a large pool helps.
 const MAX_INFERENCE_THREADS: usize = 4;
+/// The hidden `mandara` subcommand that prints Studio's settings catalog as
+/// JSON. Run as its own short-lived process so the shell never builds (and
+/// keeps) Studio's settings registry.
+pub const CATALOG_SUBCOMMAND: &str = "agent-catalog";
+/// The companion's subcommand that serves one request.
+pub const WORKER_SUBCOMMAND: &str = "worker";
 static ACTIVE: std::sync::Mutex<Vec<std::sync::Weak<AtomicBool>>> = std::sync::Mutex::new(Vec::new());
 static INFERENCE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -67,98 +77,12 @@ impl Drop for Job {
     }
 }
 
-/// Flush one bounded-protocol event so retrieval can appear before compilation.
-fn emit(event: &Event) -> Result<()> {
-    let mut out = std::io::stdout().lock();
-    serde_json::to_writer(&mut out, event)?;
-    writeln!(out)?;
-    out.flush()?;
-    Ok(())
-}
-
-/// Invoked only by the hidden CLI subcommand. It has no dispatcher or session
-/// connection, and returns only a preview. The parent owns execution.
-pub fn worker_main(settings: impl FnOnce() -> Vec<super::catalog::Command>) -> Result<()> {
-    let result = (|| {
-        let mut bytes = Vec::new();
-        std::io::stdin().take(MAX_WIRE_BYTES + 1).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() as u64 <= MAX_WIRE_BYTES, "agent request too large");
-        let mut request: Request = serde_json::from_slice(&bytes)?;
-        request.catalog.extend(settings());
-        ensure!((request.prepare_index || !request.query.trim().is_empty()) && request.query.len() <= MAX_QUERY_BYTES, "invalid agent query");
-        ensure!(!request.catalog.is_empty(), "empty command catalog");
-        let cancel = AtomicBool::new(false);
-        models::check(&models::ROUTER, request.prepare_index, &cancel)?;
-        let mut embedder = embeddings::Embedder::load()?;
-        let vectors = embeddings::index(&mut embedder, &request.catalog)?;
-        if request.prepare_index {
-            return emit(&Event::Ready { actions: vec![], words: vec![], inference_ms: 0.0 });
-        }
-        // Only translation or clause planning needs the compiler before
-        // retrieval; a single English request ranks first, as with FunctionGemma.
-        let plans = request.engine == super::Engine::Qwen && request.preferred_command.is_none() && compiler::plans(&request.query);
-        let mut compiler = if plans {
-            models::check(models::compiler(request.engine), false, &cancel)?;
-            Some(compiler::Compiler::load(request.engine)?)
-        } else {
-            None
-        };
-        let start = Instant::now();
-        let queries = if let Some(compiler) = &mut compiler {
-            compiler.retrieval_queries(&request.query)?
-        } else {
-            vec![request.query.clone()]
-        };
-        let rankings = queries
-            .iter()
-            .map(|q| Ok(embeddings::ranking(&embedder.embed(q, true)?, &vectors)))
-            .collect::<Result<Vec<_>>>()?;
-        let matches = embeddings::retrieve_clauses(&rankings, &request.catalog);
-        let selected = queries
-            .iter()
-            .zip(&rankings)
-            .map(|(query, ranked)| {
-                if let Some(path) = &request.preferred_command {
-                    return request
-                        .catalog
-                        .iter()
-                        .find(|command| command.path == *path)
-                        .map(|command| vec![command])
-                        .ok_or_else(|| anyhow::anyhow!("selected command is no longer available"));
-                }
-                super::selection::candidates(
-                    query,
-                    ranked.iter().map(|(index, _)| &request.catalog[*index]).filter(|command| matches.iter().any(|m| m.command.path == command.path)),
-                )
-            })
-            .collect::<Result<Vec<_>>>();
-        emit(&Event::Matches {
-            matches,
-            retrieval_ms: start.elapsed().as_secs_f64() * 1000.0,
-        })?;
-        let selected = selected?;
-        drop((embedder, vectors, rankings));
-        let mut compiler = match compiler {
-            Some(compiler) => compiler,
-            None => {
-                models::check(models::compiler(request.engine), false, &cancel)?;
-                compiler::Compiler::load(request.engine)?
-            }
-        };
-        let result = compiler.compile_candidates(&queries, &selected)?;
-        emit(&result)
-    })();
-    if let Err(error) = result {
-        emit(&Event::Error { message: format!("{error:#}") })?;
-    }
-    Ok(())
-}
-
 /// Linux procfs keeps the running inode executable after an atomic update.
-fn worker_executable() -> Result<std::path::PathBuf> {
+fn shell_image() -> Result<PathBuf> {
     Ok(mandara_config::paths::running_image()?)
 }
 
+/// Killed and reaped on every exit path: cancellation, timeout and errors.
 struct Child(std::process::Child);
 impl Drop for Child {
     fn drop(&mut self) {
@@ -174,9 +98,69 @@ impl Drop for Reclaim {
     }
 }
 
+/// Where one supervised request runs: the companion executable, and the shell
+/// image that prints the settings catalog.
+struct Programs<'a> {
+    companion: &'a Path,
+    shell: &'a Path,
+}
+
+/// Reads `output` (made non-blocking) until EOF, polling cancellation and
+/// the deadline between reads, and hands every complete line to `line`.
+/// At most [`MAX_WIRE_BYTES`] are buffered. `Ok(false)`: cancelled, or
+/// nobody listens any more.
+fn drain(output: std::process::ChildStdout, cancel: &AtomicBool, events: &async_channel::Sender<Event>, start: Instant, deadline: Duration, mut line: impl FnMut(&[u8]) -> Result<()>) -> Result<bool> {
+    let flags = rustix::fs::fcntl_getfl(&output)?;
+    rustix::fs::fcntl_setfl(&output, flags | rustix::fs::OFlags::NONBLOCK)?;
+    let mut output = std::io::BufReader::new(output);
+    let mut pending = Vec::new();
+    loop {
+        if cancel.load(Ordering::Acquire) || events.is_closed() {
+            return Ok(false);
+        }
+        ensure!(start.elapsed() < deadline, "agent idle timeout");
+        match output.fill_buf() {
+            Ok([]) => break,
+            Ok(bytes) => {
+                ensure!(pending.len() + bytes.len() <= MAX_WIRE_BYTES, "agent response too large");
+                let n = bytes.len();
+                pending.extend_from_slice(bytes);
+                output.consume(n);
+                while let Some(end) = pending.iter().position(|&b| b == b'\n') {
+                    line(&pending[..end])?;
+                    pending.drain(..=end);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(CANCEL_INTERVAL),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    ensure!(pending.is_empty(), "incomplete agent response");
+    Ok(true)
+}
+
+/// The message shown when the companion isn't installed (translated).
+pub fn missing_message() -> String {
+    mandara_i18n::t("The AI agent companion isn't installed. Install it in Studio → AI Shell Agent.").to_string()
+}
+
 /// Blocking supervisor: always call on the existing background-work mechanism.
-/// The owned child is killed and reaped on cancellation, timeout and errors.
+/// Starts the `mandara-agent` companion beside the shell for this request;
+/// both it and the settings-catalog helper are killed and reaped on
+/// cancellation, timeout and errors.
 pub fn run(request: Request, cancel: Arc<AtomicBool>, events: async_channel::Sender<Event>) -> Result<()> {
+    run_at(&companions::locate(&AGENT), request, cancel, events)
+}
+
+fn run_at(companion: &Path, request: Request, cancel: Arc<AtomicBool>, events: async_channel::Sender<Event>) -> Result<()> {
+    if cancel.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    ensure!(companion.is_file(), "{}", missing_message());
+    run_with(Programs { companion, shell: &shell_image()? }, request, cancel, events)
+}
+
+fn run_with(programs: Programs, mut request: Request, cancel: Arc<AtomicBool>, events: async_channel::Sender<Event>) -> Result<()> {
     let _reclaim = Reclaim;
     if cancel.load(Ordering::Acquire) {
         return Ok(());
@@ -196,48 +180,54 @@ pub fn run(request: Request, cancel: Arc<AtomicBool>, events: async_channel::Sen
         }
     };
     let threads = std::thread::available_parallelism().map_or(1, usize::from).min(MAX_INFERENCE_THREADS).to_string();
+    // Started first, so its own start-up overlaps the catalog below; it waits
+    // for its request on stdin.
     let mut child = Child(
-        Command::new(worker_executable()?)
-            .arg("agent-worker")
+        Command::new(programs.companion)
+            .arg(WORKER_SUBCOMMAND)
             .env("RAYON_NUM_THREADS", &threads)
             .env("CANDLE_NUM_THREADS", &threads)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn()?,
+            .spawn()
+            .map_err(|e| anyhow::anyhow!("{}: {e}", programs.companion.display()))?,
     );
-    let mut input = child.0.stdin.take().ok_or_else(|| anyhow::anyhow!("missing worker input"))?;
-    serde_json::to_writer(&mut input, &request)?;
-    drop(input);
-    drop(request);
-    let output = child.0.stdout.take().ok_or_else(|| anyhow::anyhow!("missing worker output"))?;
-    let flags = rustix::fs::fcntl_getfl(&output)?;
-    rustix::fs::fcntl_setfl(&output, flags | rustix::fs::OFlags::NONBLOCK)?;
-    let mut output = std::io::BufReader::new(output);
-    let mut pending = Vec::new();
-    loop {
-        if cancel.load(Ordering::Acquire) || events.is_closed() {
-            return Ok(());
-        }
-        ensure!(start.elapsed() < deadline, "agent idle timeout");
-        match output.fill_buf() {
-            Ok([]) => break,
-            Ok(bytes) => {
-                ensure!(pending.len() + bytes.len() <= MAX_WIRE_BYTES as usize, "agent response too large");
-                let n = bytes.len();
-                pending.extend_from_slice(bytes);
-                output.consume(n);
-                while let Some(end) = pending.iter().position(|&b| b == b'\n') {
-                    let event = serde_json::from_slice::<Event>(&pending[..end])?;
-                    let _ = events.try_send(event);
-                    pending.drain(..=end);
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(CANCEL_INTERVAL),
-            Err(error) => return Err(error.into()),
-        }
+    // Studio's settings catalog, printed by a short-lived copy of the shell.
+    let mut catalog = Child(Command::new(programs.shell).arg(CATALOG_SUBCOMMAND).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?);
+    let output = catalog.0.stdout.take().ok_or_else(|| anyhow::anyhow!("missing catalog output"))?;
+    let mut settings = None;
+    let finished = drain(output, &cancel, &events, start, deadline, |line| {
+        ensure!(settings.is_none(), "unexpected catalog output");
+        settings = Some(serde_json::from_slice::<Vec<super::catalog::Command>>(line)?);
+        Ok(())
+    })?;
+    if !finished {
+        return Ok(());
     }
-    ensure!(pending.is_empty(), "incomplete agent response");
+    ensure!(catalog.0.wait()?.success(), "the settings catalog failed");
+    drop(catalog);
+    request.catalog.extend(settings.unwrap_or_default());
+    let mut input = child.0.stdin.take().ok_or_else(|| anyhow::anyhow!("missing worker input"))?;
+    let mut wire = Vec::new();
+    super::encode(&request, &mut wire)?;
+    drop(request);
+    ensure!(wire.len() <= MAX_WIRE_BYTES, "agent request too large");
+    // A companion that refuses the request closes its input early.
+    if let Err(error) = input.write_all(&wire)
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        return Err(error.into());
+    }
+    drop((input, wire));
+    let output = child.0.stdout.take().ok_or_else(|| anyhow::anyhow!("missing worker output"))?;
+    let finished = drain(output, &cancel, &events, start, deadline, |line| {
+        let _ = events.try_send(serde_json::from_slice::<Event>(line)?);
+        Ok(())
+    })?;
+    if !finished {
+        return Ok(());
+    }
     ensure!(child.0.wait()?.success(), "agent worker failed");
     Ok(())
 }
@@ -269,7 +259,8 @@ mod tests {
         drop(job);
         assert!(cancel.load(Ordering::Acquire));
     }
-    /// A private copy of the test executable models a shell replaced by an update.
+    /// A private copy of the test executable models a shell replaced by an
+    /// update: its running image can still print the settings catalog.
     #[test]
     #[cfg(target_os = "linux")]
     fn replaced_executables_can_still_start_a_worker() {
@@ -312,8 +303,75 @@ mod tests {
         assert_eq!(std::fs::read(expected.parent().unwrap().join(".agent-worker-fixture")).unwrap(), b"owned test copy");
         assert_eq!(std::env::current_exe().unwrap(), expected);
         std::fs::remove_file(expected).unwrap();
-        let status = Command::new(worker_executable().unwrap()).arg("--list").env_remove("MANDARA_AGENT_TEST_EXE").output().unwrap().status;
+        let status = Command::new(shell_image().unwrap()).arg("--list").env_remove("MANDARA_AGENT_TEST_EXE").output().unwrap().status;
         assert!(status.success());
+    }
+
+    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn request(query: &str) -> Request {
+        Request { query: query.into(), catalog: vec![super::super::catalog::Command { path: "theme mode".into(), summary: "Theme".into(), args: vec![], examples: vec![] }], engine: super::super::Engine::FunctionGemma, prepare_index: false, preferred_command: None }
+    }
+
+    /// Runs `run_with`, retrying while a fork elsewhere in the test binary
+    /// briefly holds a fresh fixture open for writing ("Text file busy").
+    fn supervise(programs: &Programs, query: &str) -> (Result<()>, Vec<Event>) {
+        for _ in 0..100 {
+            let (tx, rx) = async_channel::bounded(8);
+            let result = run_with(Programs { companion: programs.companion, shell: programs.shell }, request(query), Arc::new(AtomicBool::new(false)), tx);
+            if result.as_ref().is_err_and(|e| e.to_string().contains("busy")) {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            let mut events = Vec::new();
+            while let Ok(event) = rx.try_recv() {
+                events.push(event);
+            }
+            return (result, events);
+        }
+        panic!("fixtures stayed busy");
+    }
+
+    /// The supervisor hands the companion one tagged request carrying the
+    /// launcher's catalog plus the settings catalog printed by the shell
+    /// image, and relays its event lines.
+    #[test]
+    fn the_companion_gets_the_settings_catalog_and_its_events_are_relayed() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = script(dir.path(), "shell", &format!("[ \"$1\" = {CATALOG_SUBCOMMAND} ] || exit 9\necho '[{{\"path\":\"config set /bar/height\",\"summary\":\"Bar height\"}}]'"));
+        // Echoes what it received: the protocol, then every command path.
+        let companion = script(
+            dir.path(),
+            "companion",
+            &format!(
+                "[ \"$1\" = {WORKER_SUBCOMMAND} ] || exit 9\nreq=$(cat)\nproto=$(printf %s \"$req\" | grep -o '\"protocol\":[0-9]*' | tr -d '\"')\npaths=$(printf %s \"$req\" | grep -o '\"path\":\"[^\"]*\"' | tr -d '\"' | tr '\\n' ' ')\nprintf '{{\"type\":\"error\",\"message\":\"%s %s\"}}\\n' \"$proto\" \"$paths\""
+            ),
+        );
+        let (result, events) = supervise(&Programs { companion: &companion, shell: &shell }, "dark");
+        result.unwrap();
+        let [Event::Error { message }] = events.as_slice() else { panic!("{events:?}") };
+        assert!(message.starts_with(&format!("protocol:{}", AGENT.protocol)), "{message}");
+        assert!(message.contains("path:theme mode") && message.contains("path:config set /bar/height"), "{message}");
+        // A failing catalog stops the request with an error, not a hang.
+        let broken = script(dir.path(), "broken-shell", "exit 1");
+        let (result, events) = supervise(&Programs { companion: &companion, shell: &broken }, "dark");
+        assert!(result.is_err() && events.is_empty());
+    }
+
+    #[test]
+    fn a_missing_companion_is_a_clear_error_and_starts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = async_channel::bounded(2);
+        let error = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || run_at(&dir.path().join("mandara-agent"), request("dark"), Arc::new(AtomicBool::new(false)), tx).unwrap_err().to_string());
+        assert!(error.contains("Studio → AI Shell Agent"), "{error}");
+        assert!(rx.try_recv().is_err());
+        assert_eq!(active_requests(), 0);
     }
 
     #[test]
@@ -326,7 +384,7 @@ mod tests {
             prepare_index: false,
             preferred_command: None,
         };
-        assert!(run(request, Arc::new(AtomicBool::new(true)), tx).is_ok());
+        assert!(run_at(Path::new("/nonexistent/mandara-agent"), request, Arc::new(AtomicBool::new(true)), tx).is_ok());
         assert!(rx.try_recv().is_err());
     }
 }
