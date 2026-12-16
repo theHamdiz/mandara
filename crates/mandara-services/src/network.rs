@@ -222,6 +222,34 @@ async fn read_ap(conn: &Connection, path: &str) -> Result<AccessPoint> {
     })
 }
 
+/// The strongest visible access point broadcasting `ssid`, with its path.
+#[cfg(not(target_os = "freebsd"))]
+async fn strongest_ap(conn: &Connection, dev: &OwnedObjectPath, ssid: &str) -> Option<(OwnedObjectPath, AccessPoint)> {
+    let wifi = proxy(conn, NM, dev.as_str(), "org.freedesktop.NetworkManager.Device.Wireless").await.ok()?;
+    let paths: Vec<OwnedObjectPath> = wifi.call("GetAllAccessPoints", &()).await.ok()?;
+    let mut found = Vec::new();
+    for path in paths {
+        if let Ok(ap) = read_ap(conn, path.as_str()).await {
+            found.push((path, ap));
+        }
+    }
+    pick_ap(found, ssid)
+}
+
+#[cfg(not(target_os = "freebsd"))]
+fn pick_ap<P>(aps: Vec<(P, AccessPoint)>, ssid: &str) -> Option<(P, AccessPoint)> {
+    aps.into_iter().filter(|(_, ap)| ap.ssid == ssid).max_by_key(|(_, ap)| ap.strength)
+}
+
+/// Whether a saved profile can join the visible network: a profile without
+/// security can't join a secured one (NetworkManager fails it before asking
+/// for any password), nor a secured profile an open one. With the network
+/// out of sight (hidden, or not scanned yet) any profile is worth a try.
+#[cfg(not(target_os = "freebsd"))]
+fn profile_fits(secured_profile: bool, ap_secured: Option<bool>) -> bool {
+    ap_secured.is_none_or(|secured| secured == secured_profile)
+}
+
 /// What a machine with no primary connection shows: connecting only while a
 /// device really is connecting. "Connected locally / to the site" (a
 /// container or VM bridge, Wi-Fi switched off) is not connecting (#24).
@@ -320,7 +348,8 @@ async fn execute(conn: &Connection, command: NetworkCommand) -> Result<String> {
         }
         NetworkCommand::Connect { ssid, password } => {
             let dev = wifi_device(conn).await?.ok_or_else(|| anyhow::anyhow!(mandara_i18n::t("No Wi-Fi device")))?;
-            // Reuse a saved profile for this SSID if one exists.
+            let ap = strongest_ap(conn, &dev, &ssid).await;
+            // Reuse a saved profile for this SSID if one fits the network.
             let settings = proxy(conn, NM, "/org/freedesktop/NetworkManager/Settings", "org.freedesktop.NetworkManager.Settings").await?;
             let saved: Vec<OwnedObjectPath> = settings.call("ListConnections", &()).await?;
             for path in saved {
@@ -331,13 +360,16 @@ async fn execute(conn: &Connection, command: NetworkCommand) -> Result<String> {
                     .and_then(|w| w.get("ssid"))
                     .and_then(|v| Vec::<u8>::try_from(v.try_clone().ok()?).ok())
                     .is_some_and(|bytes| ssid_from_bytes(&bytes) == ssid);
-                if matches && password.is_none() {
+                let secured_profile = cfg.contains_key("802-11-wireless-security");
+                if matches && password.is_none() && profile_fits(secured_profile, ap.as_ref().map(|(_, ap)| ap.secured)) {
                     let root = OwnedObjectPath::try_from("/")?;
                     let _: OwnedObjectPath = nm.call("ActivateConnection", &(path, dev.clone(), root)).await?;
                     return Ok(format!("activating saved profile for {ssid}"));
                 }
             }
-            // New connection: NetworkManager fills in the rest from the AP.
+            // New connection: NetworkManager fills in the rest (the security
+            // type, then asks a secret agent for the password) from the access
+            // point. Without one it can only guess a hidden open network.
             let mut wireless: HashMap<&str, Value<'_>> = HashMap::new();
             wireless.insert("ssid", Value::from(ssid.as_bytes().to_vec()));
             let mut conn_settings: HashMap<&str, HashMap<&str, Value<'_>>> = HashMap::new();
@@ -348,8 +380,11 @@ async fn execute(conn: &Connection, command: NetworkCommand) -> Result<String> {
                 sec.insert("psk", Value::from(psk.as_str()));
                 conn_settings.insert("802-11-wireless-security", sec);
             }
-            let root = OwnedObjectPath::try_from("/")?;
-            let _: (OwnedObjectPath, OwnedObjectPath) = nm.call("AddAndActivateConnection", &(conn_settings, dev, root)).await?;
+            let specific = match ap {
+                Some((path, _)) => path,
+                None => OwnedObjectPath::try_from("/")?,
+            };
+            let _: (OwnedObjectPath, OwnedObjectPath) = nm.call("AddAndActivateConnection", &(conn_settings, dev, specific)).await?;
             Ok(format!("connecting to {ssid}"))
         }
     }
@@ -370,6 +405,25 @@ mod tests {
         assert_eq!(strength_tier(5), 0);
         assert_eq!(strength_tier(65), 3);
         assert_eq!(strength_tier(100), 4);
+    }
+
+    /// A saved open profile (what joining a secured network without its
+    /// access point left behind) is not reused for a secured network.
+    #[test]
+    fn saved_profiles_must_match_the_networks_security() {
+        assert!(!profile_fits(false, Some(true)), "open profile, WPA network");
+        assert!(!profile_fits(true, Some(false)), "secured profile, open network");
+        assert!(profile_fits(true, Some(true)));
+        assert!(profile_fits(false, Some(false)));
+        assert!(profile_fits(false, None) && profile_fits(true, None), "network out of sight");
+    }
+
+    #[test]
+    fn connects_through_the_strongest_access_point_of_the_network() {
+        let ap = |ssid: &str, strength| AccessPoint { ssid: ssid.into(), strength, secured: true, ..Default::default() };
+        let aps = vec![("a", ap("Home", 40)), ("b", ap("Other", 90)), ("c", ap("Home", 70)), ("d", ap("Home_1", 99))];
+        assert_eq!(pick_ap(aps.clone(), "Home").map(|(p, _)| p), Some("c"));
+        assert_eq!(pick_ap(aps, "Away"), None);
     }
 
     #[test]

@@ -10,8 +10,9 @@ The AI Shell Agent, the wallpaper generator and Boot look become optional
 companion programs, so Mandara itself gets smaller; the wallpaper picker
 gains two layouts, Rays and Arc; Studio's Components presets double to ten,
 each with its own personality, from glossy glass to fine hairlines and soft
-sunken wells; and MangoWM's overview settings in Studio now change the
-overview you open.
+sunken wells; MangoWM's overview settings in Studio now change the
+overview you open; and clicking a secured Wi-Fi network in the network
+panel asks for its password again.
 
 ### New
 
@@ -180,6 +181,11 @@ overview you open.
 
 ### Fixed
 
+- **Secured Wi-Fi networks ask for their password.** Clicking a network
+  you hadn't joined before saved it as a hidden open network, which then
+  failed at once without asking for a password, on every click. Mandara
+  now joins through the network's strongest access point, so the password
+  dialog opens, and passes over such broken saved networks.
 - **MangoWM overview settings now change the overview you actually
   open.** MangoWM has two overviews: the classic one, which its hot area
   and `toggleoverview` open, and the workspace overview. Studio's gap,
