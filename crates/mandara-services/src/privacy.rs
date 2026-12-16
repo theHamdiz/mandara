@@ -74,6 +74,30 @@ impl PrivacyState {
     pub fn any(&self) -> bool {
         !(self.microphone.is_empty() && self.camera.is_empty() && self.screen_share.is_empty())
     }
+
+    fn list_mut(&mut self, device: Device) -> &mut Vec<AppUse> {
+        match device {
+            Device::Microphone => &mut self.microphone,
+            Device::Camera => &mut self.camera,
+            Device::Screen => &mut self.screen_share,
+        }
+    }
+}
+
+/// What a watcher reports on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Device {
+    Microphone,
+    Camera,
+    Screen,
+}
+
+impl Device {
+    const COUNT: usize = 3;
+
+    fn index(self) -> usize {
+        self as usize
+    }
 }
 
 /// Compiled ignore lists.
@@ -92,44 +116,131 @@ fn ignored(list: &[Regex], app: &AppUse) -> bool {
     list.iter().any(|re| re.is_match(&app.name))
 }
 
+/// What the watchers found, and whose findings still count.
+#[derive(Default)]
+struct Raw {
+    state: PrivacyState,
+    /// Per device, the generation of its current watcher. Starting a
+    /// watcher advances it and stopping one retires it, so a watcher that
+    /// was stopped or replaced (its thread can take a few seconds to
+    /// notice) never writes over its replacement's findings.
+    generation: [u64; Device::COUNT],
+}
+
 struct Shared {
-    raw: Mutex<PrivacyState>,
+    raw: Mutex<Raw>,
     ignore: Mutex<Ignore>,
     tx: async_channel::Sender<PrivacyState>,
     last: Mutex<Option<PrivacyState>>,
 }
 
 impl Shared {
-    /// Publishes the filtered state when it changed.
+    fn new(tx: async_channel::Sender<PrivacyState>) -> Self {
+        Self { raw: Mutex::default(), ignore: Mutex::default(), tx, last: Mutex::new(None) }
+    }
+
+    /// Publishes the filtered state when it changed. `last` is held while
+    /// the state is read, so two publishes can't send in the wrong order.
     fn publish(&self) {
+        let mut last = self.last.lock();
         let state = {
             let raw = self.raw.lock();
             let ig = self.ignore.lock();
             PrivacyState {
-                microphone: raw.microphone.iter().filter(|a| !ignored(&ig.microphone, a)).cloned().collect(),
-                camera: raw.camera.iter().filter(|a| !ignored(&ig.camera, a)).cloned().collect(),
-                screen_share: raw.screen_share.iter().filter(|a| !ignored(&ig.screen, a)).cloned().collect(),
+                microphone: raw.state.microphone.iter().filter(|a| !ignored(&ig.microphone, a)).cloned().collect(),
+                camera: raw.state.camera.iter().filter(|a| !ignored(&ig.camera, a)).cloned().collect(),
+                screen_share: raw.state.screen_share.iter().filter(|a| !ignored(&ig.screen, a)).cloned().collect(),
             }
         };
-        let mut last = self.last.lock();
         if last.as_ref() != Some(&state) {
             *last = Some(state.clone());
             let _ = self.tx.force_send(state);
         }
     }
 
+    /// The monitor's own writes (`configure`).
     fn set(&self, f: impl FnOnce(&mut PrivacyState)) {
-        f(&mut self.raw.lock());
+        f(&mut self.raw.lock().state);
         self.publish();
+    }
+
+    /// A new generation for `device`'s next watcher.
+    fn advance(&self, device: Device) -> u64 {
+        let mut raw = self.raw.lock();
+        let generation = &mut raw.generation[device.index()];
+        *generation = generation.wrapping_add(1);
+        *generation
+    }
+
+    /// Ends `generation`'s right to write, if it is still `device`'s current one.
+    fn retire(&self, device: Device, generation: u64) {
+        let mut raw = self.raw.lock();
+        let current = &mut raw.generation[device.index()];
+        if *current == generation {
+            *current = generation.wrapping_add(1);
+        }
     }
 }
 
-/// A running watcher; dropping the flag's last `true` stops it.
-struct Watcher(Arc<AtomicBool>);
+/// A running watcher; dropping it stops its thread and retires its
+/// generation, so nothing it finds afterwards is written.
+struct Watcher {
+    alive: Arc<AtomicBool>,
+    shared: Arc<Shared>,
+    device: Device,
+    generation: u64,
+}
+
+impl Watcher {
+    fn new(shared: &Arc<Shared>, device: Device) -> Self {
+        let generation = shared.advance(device);
+        Self { alive: Arc::new(AtomicBool::new(true)), shared: shared.clone(), device, generation }
+    }
+
+    /// The watcher thread's handle.
+    fn writer(&self) -> Writer {
+        Writer { shared: self.shared.clone(), alive: self.alive.clone(), device: self.device, generation: self.generation }
+    }
+}
 
 impl Drop for Watcher {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Relaxed);
+        self.alive.store(false, Ordering::Relaxed);
+        self.shared.retire(self.device, self.generation);
+    }
+}
+
+/// A watcher thread's write access to its device's list. Writes count
+/// only while its watcher is the device's current one.
+struct Writer {
+    shared: Arc<Shared>,
+    alive: Arc<AtomicBool>,
+    device: Device,
+    generation: u64,
+}
+
+impl Writer {
+    /// The watcher is still wanted.
+    fn running(&self) -> bool {
+        self.alive.load(Ordering::Relaxed)
+    }
+
+    /// Replaces the device's list and publishes. Does nothing (`false`)
+    /// once the watcher was stopped or replaced.
+    fn set(&self, apps: Vec<AppUse>) -> bool {
+        {
+            let mut raw = self.shared.raw.lock();
+            if raw.generation[self.device.index()] != self.generation {
+                return false;
+            }
+            *raw.state.list_mut(self.device) = apps;
+        }
+        self.shared.publish();
+        true
+    }
+
+    fn clear(&self) -> bool {
+        self.set(Vec::new())
     }
 }
 
@@ -146,7 +257,7 @@ pub struct PrivacyMonitor {
 impl PrivacyMonitor {
     pub fn new(cfg: &PrivacyConfig) -> Self {
         let (tx, updates) = async_channel::bounded(UPDATE_QUEUE);
-        let shared = Arc::new(Shared { raw: Mutex::default(), ignore: Mutex::default(), tx, last: Mutex::new(None) });
+        let shared = Arc::new(Shared::new(tx));
         let mut m = Self { updates, shared, mic: None, camera: None, screen: None, camera_poll: Duration::ZERO };
         m.configure(cfg);
         m
@@ -157,13 +268,14 @@ impl PrivacyMonitor {
         *self.shared.ignore.lock() = Ignore { microphone: compile(&cfg.ignore_microphone), camera: compile(&cfg.ignore_camera), screen: compile(&cfg.ignore_screen_share) };
         let on = cfg.indicators;
         let poll = Duration::from_secs(cfg.camera_poll_s.max(1));
-        toggle(&mut self.mic, on && cfg.microphone, || spawn_mic(self.shared.clone()));
+        toggle(&mut self.mic, on && cfg.microphone, &self.shared, Device::Microphone, spawn_mic);
         if self.camera_poll != poll {
+            // Replaced below: the old one's generation retires first.
             self.camera = None;
             self.camera_poll = poll;
         }
-        toggle(&mut self.camera, on && cfg.camera, || spawn_camera(self.shared.clone(), poll));
-        toggle(&mut self.screen, on && cfg.screen_share, || spawn_screen(self.shared.clone()));
+        toggle(&mut self.camera, on && cfg.camera, &self.shared, Device::Camera, |w| spawn_camera(w, poll));
+        toggle(&mut self.screen, on && cfg.screen_share, &self.shared, Device::Screen, spawn_screen);
         // Clear what stopped being watched.
         let (mic, cam, scr) = (self.mic.is_some(), self.camera.is_some(), self.screen.is_some());
         self.shared.set(|s| {
@@ -180,9 +292,26 @@ impl PrivacyMonitor {
     }
 }
 
-fn toggle(slot: &mut Option<Watcher>, want: bool, start: impl FnOnce() -> Watcher) {
+impl Drop for PrivacyMonitor {
+    /// The watchers retire with it; closing the channel ends the UI's
+    /// receiver once it has drained (it drops what is left as stale).
+    fn drop(&mut self) {
+        self.mic = None;
+        self.camera = None;
+        self.screen = None;
+        self.shared.tx.close();
+    }
+}
+
+/// Starts or stops one device's watcher. A started watcher gets a new
+/// generation; a stopped one's generation retires.
+fn toggle(slot: &mut Option<Watcher>, want: bool, shared: &Arc<Shared>, device: Device, start: impl FnOnce(Writer)) {
     match (slot.is_some(), want) {
-        (false, true) => *slot = Some(start()),
+        (false, true) => {
+            let watcher = Watcher::new(shared, device);
+            start(watcher.writer());
+            *slot = Some(watcher);
+        }
         (true, false) => *slot = None,
         _ => {}
     }
@@ -214,31 +343,29 @@ fn read_mic(p: &mut Pulse) -> Result<Vec<AppUse>, String> {
     Ok(apps)
 }
 
-fn spawn_mic(shared: Arc<Shared>) -> Watcher {
-    let alive = Arc::new(AtomicBool::new(true));
-    let flag = alive.clone();
+fn spawn_mic(w: Writer) {
     let _ = std::thread::Builder::new().name("mandara-privacy-mic".into()).spawn(move || {
         let mut backoff = crate::runtime::Backoff::new(RECONNECT, RECONNECT_MAX);
         let mut warned = false;
-        while flag.load(Ordering::Relaxed) {
+        while w.running() {
             let result = (|| -> Result<(), String> {
                 let mut p = Pulse::connect("Mandara Shell (privacy)")?;
                 let mut events = Pulse::connect("Mandara Shell (privacy events)")?;
                 events.sock.get_ref().set_read_timeout(Some(ALIVE_CHECK)).map_err(|e| e.to_string())?;
                 events.ack(Command::Subscribe(protocol::SubscriptionMask::SOURCE_OUTPUT | protocol::SubscriptionMask::SOURCE))?;
                 let apps = read_mic(&mut p)?;
-                shared.set(|s| s.microphone = apps);
+                w.set(apps);
                 backoff.reset();
                 warned = false;
                 loop {
-                    if !flag.load(Ordering::Relaxed) {
+                    if !w.running() {
                         return Ok(());
                     }
                     match protocol::read_command_message(&mut events.sock, events.version) {
                         Ok((_, Command::SubscribeEvent(_))) => {
                             std::thread::sleep(SETTLE);
                             let apps = read_mic(&mut p)?;
-                            shared.set(|s| s.microphone = apps);
+                            w.set(apps);
                         }
                         Ok(_) => {}
                         Err(protocol::ProtocolError::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
@@ -252,17 +379,18 @@ fn spawn_mic(shared: Arc<Shared>) -> Watcher {
                 } else {
                     tracing::info!("privacy: microphone watcher: {err}; retrying with growing delays");
                 }
-                shared.set(|s| s.microphone.clear());
+                w.clear();
                 // In slices, so stopping the watcher doesn't wait out the delay.
                 let until = std::time::Instant::now() + backoff.next_delay();
-                while flag.load(Ordering::Relaxed) && std::time::Instant::now() < until {
+                while w.running() && std::time::Instant::now() < until {
                     std::thread::sleep(ALIVE_SLICE);
                 }
             }
         }
-        shared.set(|s| s.microphone.clear());
+        // A no-op once stopped: the clear is `configure`'s, or the
+        // replacement's list stands.
+        w.clear();
     });
-    Watcher(alive)
 }
 
 // ── Camera ───────────────────────────────────────────────────────────────
@@ -319,40 +447,39 @@ pub fn camera_users() -> Vec<AppUse> {
     apps
 }
 
-fn spawn_camera(shared: Arc<Shared>, poll: Duration) -> Watcher {
-    let alive = Arc::new(AtomicBool::new(true));
-    let flag = alive.clone();
+fn spawn_camera(w: Writer, poll: Duration) {
     let _ = std::thread::Builder::new().name("mandara-privacy-camera".into()).spawn(move || {
-        let scan = |shared: &Shared| {
+        let scan = |w: &Writer| {
             let users = camera_users();
-            shared.set(|s| s.camera = users);
+            w.set(users);
         };
-        scan(&shared);
-        match camera_inotify(&shared, &flag, &scan) {
+        scan(&w);
+        match camera_inotify(&w, &scan) {
             Ok(()) => {}
             Err(err) => {
                 tracing::info!("privacy: camera notifications unavailable ({err}); checking every {poll:?}");
-                while flag.load(Ordering::Relaxed) {
+                while w.running() {
                     std::thread::sleep(poll);
-                    scan(&shared);
+                    if w.running() {
+                        scan(&w);
+                    }
                 }
             }
         }
-        shared.set(|s| s.camera.clear());
+        w.clear();
     });
-    Watcher(alive)
 }
 
 /// Device-node open notifications are inotify's; elsewhere the watcher
 /// falls back to scanning on a timer.
 #[cfg(not(target_os = "linux"))]
-fn camera_inotify(_shared: &Shared, _alive: &AtomicBool, _scan: &dyn Fn(&Shared)) -> Result<(), String> {
+fn camera_inotify(_w: &Writer, _scan: &dyn Fn(&Writer)) -> Result<(), String> {
     Err("device open notifications need inotify".into())
 }
 
 /// Follows open / close of every `/dev/video*` (and devices appearing).
 #[cfg(target_os = "linux")]
-fn camera_inotify(shared: &Shared, alive: &AtomicBool, scan: &dyn Fn(&Shared)) -> Result<(), String> {
+fn camera_inotify(w: &Writer, scan: &dyn Fn(&Writer)) -> Result<(), String> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
     let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).map_err(|e| e.to_string())?;
@@ -373,7 +500,7 @@ fn camera_inotify(shared: &Shared, alive: &AtomicBool, scan: &dyn Fn(&Shared)) -
     rewatch(&mut watched);
     let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 4096];
     let timeout = Timespec { tv_sec: ALIVE_CHECK.as_secs() as i64, tv_nsec: 0 };
-    while alive.load(Ordering::Relaxed) {
+    while w.running() {
         let mut fds = [PollFd::new(&fd, PollFlags::IN)];
         if poll(&mut fds, Some(&timeout)).map_err(|e| e.to_string())? == 0 {
             continue;
@@ -399,7 +526,7 @@ fn camera_inotify(shared: &Shared, alive: &AtomicBool, scan: &dyn Fn(&Shared)) -
         if relevant {
             std::thread::sleep(SETTLE);
             // Our own scan only reads links, it never opens the devices.
-            scan(shared);
+            scan(w);
         }
     }
     Ok(())
@@ -430,36 +557,33 @@ async fn sender_app(conn: &zbus::Connection, sender: &str) -> AppUse {
     AppUse { name, pid, icon: None }
 }
 
-fn spawn_screen(shared: Arc<Shared>) -> Watcher {
-    let alive = Arc::new(AtomicBool::new(true));
-    let flag = alive.clone();
+fn spawn_screen(w: Writer) {
     crate::runtime::spawn("privacy-screen", async move {
         let mut backoff = crate::runtime::Backoff::new(RECONNECT, RECONNECT_MAX);
         let mut warned = false;
-        while flag.load(Ordering::Relaxed) {
+        while w.running() {
             let started = std::time::Instant::now();
-            if let Err(err) = watch_portal(&shared, &flag).await {
+            if let Err(err) = watch_portal(&w).await {
                 if std::mem::replace(&mut warned, true) {
                     tracing::debug!("privacy: screen-share watcher: {err}");
                 } else {
                     tracing::info!("privacy: screen-share watcher: {err}; retrying with growing delays");
                 }
             }
-            shared.set(|s| s.screen_share.clear());
+            w.clear();
             if started.elapsed() > RECONNECT_MAX {
                 // It ran for a while: a fresh failure, not a retry storm.
                 backoff.reset();
                 warned = false;
             }
-            if flag.load(Ordering::Relaxed) {
+            if w.running() {
                 crate::runtime::sleep(backoff.next_delay()).await;
             }
         }
     });
-    Watcher(alive)
 }
 
-async fn watch_portal(shared: &Shared, alive: &AtomicBool) -> zbus::Result<()> {
+async fn watch_portal(w: &Writer) -> zbus::Result<()> {
     use futures::{FutureExt as _, StreamExt as _};
     // A normal connection for PID lookups; a separate one becomes the monitor.
     let lookup = crate::runtime::session().await?;
@@ -489,13 +613,13 @@ async fn watch_portal(shared: &Shared, alive: &AtomicBool) -> zbus::Result<()> {
             }
         }
         apps.sort_by(|a, b| a.name.cmp(&b.name));
-        shared.set(|st| st.screen_share = apps);
+        w.set(apps);
     };
     loop {
         let msg = futures::select! {
             m = stream.next() => match m { Some(Ok(m)) => m, Some(Err(e)) => return Err(e), None => return Ok(()) },
             _ = crate::runtime::sleep(ALIVE_CHECK).fuse() => {
-                if !alive.load(Ordering::Relaxed) { return Ok(()) }
+                if !w.running() { return Ok(()) }
                 // A Response that never came must not pin its entry.
                 requests.retain(|_, (_, at)| at.elapsed() < REQUEST_TTL);
                 continue;
@@ -564,9 +688,8 @@ mod tests {
     #[test]
     fn ignore_lists_filter_published_state() {
         let (tx, rx) = async_channel::bounded(4);
-        let shared = Shared { raw: Mutex::default(), ignore: Mutex::default(), tx, last: Mutex::new(None) };
+        let shared = Shared::new(tx);
         *shared.ignore.lock() = Ignore { microphone: compile(&["^easy".into(), "[bad".into()]), ..Default::default() };
-        let app = |n: &str| AppUse { name: n.into(), pid: None, icon: None };
         shared.set(|s| s.microphone = vec![app("EasyEffects"), app("Firefox"), app("x[bad]")]);
         let st = rx.try_recv().unwrap();
         assert_eq!(st.microphone.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["Firefox"]);
@@ -574,6 +697,82 @@ mod tests {
         // Unchanged state isn't re-sent.
         shared.publish();
         assert!(rx.try_recv().is_err());
+    }
+
+    fn app(n: &str) -> AppUse {
+        AppUse { name: n.into(), pid: None, icon: None }
+    }
+
+    /// Starts a watcher without its thread, handing its writer out.
+    fn start(slot: &mut Option<Watcher>, shared: &Arc<Shared>, device: Device) -> Writer {
+        let mut writer = None;
+        toggle(slot, true, shared, device, |w| writer = Some(w));
+        writer.expect("a stopped slot starts a watcher")
+    }
+
+    #[test]
+    fn stopped_and_replaced_watchers_never_write() {
+        let (tx, rx) = async_channel::bounded(UPDATE_QUEUE);
+        let shared = Arc::new(Shared::new(tx));
+        let mut slot = None;
+        let old = start(&mut slot, &shared, Device::Microphone);
+        assert!(old.set(vec![app("Recorder")]));
+        assert_eq!(rx.try_recv().unwrap().microphone, vec![app("Recorder")]);
+        // Stopped (Privacy center off): its thread is still winding down.
+        toggle(&mut slot, false, &shared, Device::Microphone, |_| unreachable!());
+        assert!(!old.running());
+        assert!(!old.set(vec![app("Late")]), "the stopped watcher's event update is dropped");
+        // Started again before the old thread exited: the replacement
+        // publishes the device in use…
+        let new = start(&mut slot, &shared, Device::Microphone);
+        assert!(new.running() && !old.running());
+        assert!(new.set(vec![app("Recorder"), app("Call")]));
+        let published = rx.try_recv().unwrap();
+        assert_eq!(published.microphone.len(), 2);
+        // …and the old thread's exit clears (error path and loop end) and
+        // late updates change nothing and publish nothing.
+        assert!(!old.clear());
+        assert!(!old.clear());
+        assert!(!old.set(Vec::new()));
+        assert!(rx.try_recv().is_err());
+        assert_eq!(shared.raw.lock().state.microphone.len(), 2);
+        // Other devices keep their own generations.
+        let mut cam = None;
+        let camera = start(&mut cam, &shared, Device::Camera);
+        assert!(camera.set(vec![app("Meet")]));
+        assert!(new.set(Vec::new()), "the current microphone watcher still writes");
+        assert_eq!(shared.raw.lock().state.camera, vec![app("Meet")]);
+    }
+
+    #[test]
+    fn a_replaced_camera_watcher_cannot_clear_its_replacement() {
+        // `configure` replaces the camera watcher when its poll interval
+        // changes: the old one's exit clear must not erase the new scan.
+        let (tx, _rx) = async_channel::bounded(UPDATE_QUEUE);
+        let shared = Arc::new(Shared::new(tx));
+        let mut slot = None;
+        let old = start(&mut slot, &shared, Device::Camera);
+        slot = None;
+        let new = start(&mut slot, &shared, Device::Camera);
+        assert!(new.set(vec![app("Meet")]));
+        assert!(!old.clear());
+        assert_eq!(shared.raw.lock().state.camera, vec![app("Meet")]);
+        drop(slot);
+        assert!(!new.set(vec![app("Late")]), "dropping the watcher retires it");
+    }
+
+    #[test]
+    fn a_dropped_monitor_closes_its_channel_and_retires_its_watchers() {
+        let off = PrivacyConfig { indicators: false, ..PrivacyConfig::default() };
+        let mut m = PrivacyMonitor::new(&off);
+        let rx = m.updates.clone();
+        let shared = m.shared.clone();
+        let writer = start(&mut m.mic, &shared, Device::Microphone);
+        drop(m);
+        assert!(!writer.running());
+        assert!(!writer.set(vec![app("Late")]));
+        while rx.try_recv().is_ok() {}
+        assert!(rx.is_closed(), "the UI's receiver ends once drained");
     }
 
     #[test]
