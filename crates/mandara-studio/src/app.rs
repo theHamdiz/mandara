@@ -2757,6 +2757,14 @@ fn date_time_on(cfg: &ShellConfig, cx: &gpui::App) -> bool {
     cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::date_time::on(&cfg.plugins), |r| r.is_enabled(mandara_ui::plugins::date_time::ID, &cfg.plugins))
 }
 
+impl StudioView {
+    /// Date, time & location was switched off or removed: drop the system
+    /// clock card and its time zone list.
+    fn release_date_time(&mut self, cx: &mut Context<Self>) {
+        time_card::release(cx);
+    }
+}
+
 const DATE_TIME_GATE: plugin_gate::Gate = plugin_gate::Gate {
     will: &[
         tk("Sets the system time zone and network time, and warns when the clock and your location disagree"),
@@ -2959,12 +2967,12 @@ impl Render for StudioView {
                     // The system clock first: time zone, network time and
                     // the mismatch warning (time_card.rs). Off, the Date,
                     // time & location plugin's offer takes its place (the
-                    // card and its zone list are released) and only the
-                    // rows other features own stay below.
+                    // card and its zone list were released when it went
+                    // off, `plugin_release`) and only the rows other
+                    // features own stay below.
                     let clock = if date_time_on(&cfg, cx) {
                         time_card::element(cx)
                     } else {
-                        time_card::release(cx);
                         self.plugin_gate(mandara_ui::plugins::date_time::ID, &DATE_TIME_GATE, &p, window, cx)
                     };
                     let rows = self.rows(registry::in_section(Section::DateTime), &cfg, &p, cx);
