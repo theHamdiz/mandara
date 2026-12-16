@@ -68,7 +68,10 @@ can switch off in Studio → Plugins without losing a setting.
   an open switcher closes, its saved previews are let go and Alt+Tab stays
   bound but opens nothing (the page's offer says so), while your Alt+Tab
   binding and switcher settings stay put for
-  when you switch it back on. Screen time keeps its place on the page,
+  when you switch it back on. Switching it off also stops any previews
+  still being copied and ignores keys the closing switcher still gets,
+  and switching it off and straight back on from Studio still closes the
+  old switcher first. Screen time keeps its place on the page,
   now in tidy grouped sections. Mandara now has 92 built-in plugins. (#328)
 
 ### Improved

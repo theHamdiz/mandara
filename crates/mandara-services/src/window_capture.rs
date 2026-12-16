@@ -5,6 +5,7 @@
 
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::os::fd::AsFd;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
@@ -213,7 +214,15 @@ fn fit_image(full: image::RgbaImage, max: (u32, u32)) -> image::RgbaImage {
 /// Captures thumbnails (each fitting `max_w × max_h` physical pixels) of
 /// `targets`, handing each successful frame to `on_ready` as soon as it is made.
 /// Ownership moves to the consumer; the batch retains no completed pixels.
-pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, mut on_ready: impl FnMut(usize, image::RgbaImage)) -> Result<()> {
+///
+/// The batch stops early, starting no further capture and copying no
+/// further pixels, once `cancel` is set (checked before each window) or
+/// `on_ready` returns `false` (nobody takes the frames any more).
+pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, cancel: &AtomicBool, mut on_ready: impl FnMut(usize, image::RgbaImage) -> bool) -> Result<()> {
+    let cancelled = || cancel.load(Ordering::Acquire);
+    if cancelled() {
+        return Ok(());
+    }
     let conn = Connection::connect_to_env().context("connecting to Wayland")?;
     let (globals, mut queue) = registry_queue_init::<State>(&conn)?;
     let qh = queue.handle();
@@ -231,9 +240,14 @@ pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, 
     let deadline = Instant::now() + BATCH_TIMEOUT;
     // Process in small waves so only a few full-size buffers exist at once.
     let wanted: Vec<(usize, usize)> = matches.iter().enumerate().filter_map(|(t, m)| m.map(|i| (t, i))).collect();
+    let mut stopped = false;
     for wave in wanted.chunks(CONCURRENT) {
         let mut sessions = Vec::new();
         for (t, listed_index) in wave {
+            if cancelled() {
+                stopped = true;
+                break;
+            }
             let index = state.jobs.len();
             state.jobs.push(Job::default());
             let src = sources.create_source(&state.listed[*listed_index].0, &qh, ());
@@ -241,7 +255,7 @@ pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, 
             sessions.push((*t, index, src, s, None::<Copy>));
         }
         loop {
-            if Instant::now() > deadline {
+            if Instant::now() > deadline || cancelled() {
                 break;
             }
             queue.roundtrip(&mut state)?;
@@ -262,11 +276,13 @@ pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, 
             }
         }
         for (t, index, src, s, copy) in sessions {
-            if state.jobs[index].phase == Phase::Ready
+            stopped |= cancelled();
+            if !stopped
+                && state.jobs[index].phase == Phase::Ready
                 && let Some(c) = copy
             {
                 match finish_copy(c, max) {
-                    Ok(img) => on_ready(t, img),
+                    Ok(img) => stopped = !on_ready(t, img),
                     Err(err) => tracing::debug!("window capture: {err:#}"),
                 }
             } else if let Some(c) = copy {
@@ -276,6 +292,9 @@ pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, 
             }
             s.destroy();
             src.destroy();
+        }
+        if stopped {
+            break;
         }
     }
     for (h, _) in &state.listed {
@@ -313,6 +332,20 @@ mod tests {
         let resized = fit_image(small, (100, 100));
         assert_eq!(resized.dimensions(), (100, 50));
         assert!(resized.pixels().all(|pixel| pixel.0 == [31, 82, 173, 255]));
+    }
+
+    /// A batch cancelled before it starts (the switcher's plugin was
+    /// switched off) opens no Wayland connection and copies nothing.
+    #[test]
+    fn a_cancelled_batch_captures_nothing() {
+        let mut delivered = 0;
+        let cancel = AtomicBool::new(true);
+        let result = capture_windows(&[target("no-such-app.mandara-test", "")], (64, 64), false, &cancel, |_, _| {
+            delivered += 1;
+            true
+        });
+        assert!(result.is_ok(), "stopping is not a failure: {result:?}");
+        assert_eq!(delivered, 0);
     }
 
     #[test]
