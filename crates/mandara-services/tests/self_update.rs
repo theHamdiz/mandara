@@ -154,9 +154,6 @@ fn self_update_and_plugin_updates_end_to_end() {
         std::env::set_var("LC_ALL", "C");
         std::env::set_var(su::API_ENV, &base);
         std::env::set_var(mandara_services::marketplace::API_ENV, &base);
-        // Companions go beside the test's shell, whatever the developer's
-        // environment says.
-        std::env::remove_var(companions::DIR_ENV);
     }
     mandara_services::offline::set(false);
     assert_eq!(su::api_base(), base);

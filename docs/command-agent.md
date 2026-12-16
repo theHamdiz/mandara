@@ -106,13 +106,12 @@ such as `!set volume to 47`.
 The inference runtime (Candle, llguidance and the tokenizers) is not part of
 the `mandara` binary. It ships as a **companion**: a separate executable,
 `mandara-agent`, that lives in the same folder as `mandara` and always has
-the same version. Mandara looks for it beside its own executable;
-`MANDARA_COMPANION_DIR=/absolute/folder` points it somewhere else (the
-installer, Studio and the CLI then install, update and remove it there).
-That folder holds one `mandara-agent`: two Mandara installations that share
-it also share that agent, so keep them on the same version. Each keeps its
-own rollback copy to itself, and an agent whose protocol doesn't match the
-shell using it is refused with a message saying to update it.
+the same version. Mandara looks for it only beside its own executable,
+never in a folder named by the environment: that folder belongs to one
+Mandara installation, the shell, Studio and the terminal all find the same
+agent there, and nobody who can't already replace `mandara` can replace the
+agent. An agent whose protocol doesn't match the shell is refused with a
+message saying to update it.
 
 - **Install it** in **Studio → AI Shell Agent → AI agent companion →
   Install**, or with `mandara companion install agent`. Mandara downloads it
@@ -132,16 +131,15 @@ shell using it is refused with a message saying to update it.
   `mandara companion install agent`. Companions are restored before the
   shell, so a rollback that stops halfway completes when you run it again.
 - **One writer at a time:** updates, installs, removals, rollbacks, the
-  installer and `mandara uninstall` lock the shell's own folder, and the
-  companion folder too when it is another one, while they write. A
+  installer and `mandara uninstall` lock the shell's folder while they
+  write. A
   companion is only written beside the Mandara version it was downloaded
   for: an install started in an older Studio that finishes after an update
   is refused instead of putting the older agent back, and an agent removed
   while an update downloads it stays removed. Each of them decides what to
   write only once it holds the lock: an update overtaken by a rollback or
-  another update reports an error instead of success, an agent another
-  installation replaced meanwhile is reported as a conflict and left
-  alone, and the installer stops without changing anything when the shell
+  another update reports an error instead of success, an agent something
+  else replaced meanwhile is reported as a conflict and left alone, and the installer stops without changing anything when the shell
   or its companions changed since it started. When putting a file back
   fails, the error names every file concerned and where the replaced one
   is kept.
@@ -155,8 +153,7 @@ shell using it is refused with a message saying to update it.
   that version within five seconds (an answer longer than 4 KB is refused),
   warning with the repair command if not; companions already installed are
   always kept at the shell's version, and `mandara uninstall` removes them
-  with their rollback copies (a copy that belongs to another installation
-  sharing the folder stays).
+  with their rollback copies.
 - **From source:** `cargo xtask build` builds `mandara` and `mandara-agent`
   together (`--no-companions` skips it); a plain
   `cargo build --release -p mandara-agent` works too.

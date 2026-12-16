@@ -11416,7 +11416,6 @@
 "{path} didn't say its version, so nothing was installed beside it" = "{path} tidak menyebutkan versinya, jadi tidak ada yang dipasang di sebelahnya"
 "{path} changed while its companions were updating" = "{path} berubah saat pendampingnya diperbarui"
 "The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "{title} tidak dapat dikembalikan ({error}); Mandara sendiri tidak diubah, jadi jalankan pengembalian lagi"
-"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "Salinan sebelumnya dari {title} milik pemasangan Mandara lain, jadi dibiarkan apa adanya"
 "The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "Salinan sebelumnya dari {title} bukan dari versi yang dipulihkan, jadi dibiarkan apa adanya; jalankan `mandara companion install {id}` sesudahnya"
 "The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} tidak diperbarui dan tetap memakai versi sebelumnya ({error}). Buka ulang Studio dan pasang lagi di Agen shell AI, atau jalankan `mandara companion install {id}`."
 
@@ -11439,7 +11438,6 @@
 "Warning: {note}" = "Peringatan: {note}"
 
 # ── Companion changes that race or can't be undone (#320) ─────────
-"{path} changed while it was being locked; try again" = "{path} berubah saat dikunci; coba lagi"
 "another install changed {path} meanwhile" = "pemasangan lain mengubah {path} sementara itu"
 "Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Mandara tidak dapat dikembalikan ({error}); versi sebelumnya masih ada di {path}, jadi jalankan pengembalian lagi"
 "{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "Sebuah pengembalian atau pembaruan lain mengubah {path} saat pembaruan ini berjalan, sehingga Mandara {version} kini tidak terpasang di sana; periksa pembaruan lagi"
@@ -11448,4 +11446,3 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} diganti saat pemasangan ini berjalan (sebuah pembaruan atau pemasangan lain selesai lebih dulu); tidak ada yang diubah, jadi jalankan pemasangan lagi"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} tidak dapat dikembalikan ({error}); berkas yang digantikannya disimpan di {kept}"
 "{path} couldn't be removed again ({error})" = "{path} tidak dapat dihapus lagi ({error})"
-"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} dibiarkan di tempatnya karena foldernya tidak dapat dikunci bersama pemasangan ini; hapus sendiri jika tidak ada Mandara lain yang memakainya"

@@ -11417,7 +11417,6 @@
 "{path} didn't say its version, so nothing was installed beside it" = "{path} তার সংস্করণ জানায়নি, তাই এর পাশে কিছুই ইনস্টল করা হয়নি"
 "{path} changed while its companions were updating" = "সঙ্গী প্রোগ্রামগুলো আপডেট হওয়ার সময় {path} বদলে গেছে"
 "The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "{title} আগের অবস্থায় ফেরানো যায়নি ({error}); Mandara নিজে বদলায়নি, তাই আবার রোলব্যাক চালান"
-"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "{title}-এর আগের কপিটি Mandara-র অন্য একটি ইনস্টলেশনের, তাই এটি যেমন আছে তেমনই থাকবে"
 "The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "{title}-এর আগের কপিটি পুনরুদ্ধার করা সংস্করণের নয়, তাই এটি যেমন আছে তেমনই থাকবে; পরে `mandara companion install {id}` চালান"
 "The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} আপডেট হয়নি এবং আগের সংস্করণেই আছে ({error})। Studio আবার খুলে AI শেল সহকারী থেকে আবার ইনস্টল করুন, অথবা `mandara companion install {id}` চালান।"
 
@@ -11440,7 +11439,6 @@
 "Warning: {note}" = "সতর্কতা: {note}"
 
 # ── Companion changes that race or can't be undone (#320) ─────────
-"{path} changed while it was being locked; try again" = "লক করার সময় {path} বদলে গেছে; আবার চেষ্টা করুন"
 "another install changed {path} meanwhile" = "এর মধ্যে অন্য একটি ইনস্টল {path} বদলে দিয়েছে"
 "Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Mandara আগের অবস্থায় ফেরানো যায়নি ({error}); এর আগের সংস্করণ এখনও {path}-এ আছে, তাই আবার রোলব্যাক চালান"
 "{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "এই আপডেট চলার সময় একটি রোলব্যাক বা অন্য আপডেট {path} বদলে দিয়েছে, তাই Mandara {version} এখন সেখানে ইনস্টল নেই; আবার আপডেট খুঁজুন"
@@ -11449,4 +11447,3 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "এই ইনস্টল চলার সময় {path} প্রতিস্থাপিত হয়েছে (একটি আপডেট বা অন্য ইনস্টল আগে শেষ হয়েছে); কিছুই বদলানো হয়নি, তাই আবার ইনস্টল চালান"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} ফেরত রাখা যায়নি ({error}); এটি যে ফাইলটি প্রতিস্থাপন করেছিল তা {kept}-এ রাখা আছে"
 "{path} couldn't be removed again ({error})" = "{path} আবার সরানো যায়নি ({error})"
-"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} যেখানে ছিল সেখানেই রাখা হয়েছে, কারণ এর ফোল্ডারটি এই ইনস্টলেশনের সঙ্গে লক করা যায়নি; অন্য কোনো Mandara এটি ব্যবহার না করলে নিজে সরিয়ে দিন"

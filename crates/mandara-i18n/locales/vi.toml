@@ -11315,7 +11315,6 @@
 "{path} didn't say its version, so nothing was installed beside it" = "{path} không cho biết phiên bản của nó, nên không có gì được cài đặt bên cạnh"
 "{path} changed while its companions were updating" = "{path} đã thay đổi trong khi các chương trình đồng hành của nó đang được cập nhật"
 "The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "Không thể khôi phục {title} về bản trước ({error}); bản thân Mandara không bị thay đổi, hãy chạy lại thao tác khôi phục"
-"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "Bản sao trước đó của {title} thuộc về một bản cài đặt Mandara khác, nên được giữ nguyên"
 "The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "Bản sao trước đó của {title} không thuộc phiên bản đang được khôi phục, nên được giữ nguyên; sau đó hãy chạy `mandara companion install {id}`"
 "The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} không được cập nhật và giữ phiên bản trước ({error}). Mở lại Studio và cài đặt lại trong Trợ lý shell AI, hoặc chạy `mandara companion install {id}`."
 
@@ -11338,7 +11337,6 @@
 "Warning: {note}" = "Cảnh báo: {note}"
 
 # ── Companion changes that race or can't be undone (#320) ─────────
-"{path} changed while it was being locked; try again" = "{path} đã thay đổi trong khi đang được khóa; hãy thử lại"
 "another install changed {path} meanwhile" = "một lần cài đặt khác đã thay đổi {path} trong lúc đó"
 "Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Không thể khôi phục Mandara về bản trước ({error}); bản trước của nó vẫn ở {path}, hãy chạy lại thao tác khôi phục"
 "{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "Một thao tác khôi phục hoặc bản cập nhật khác đã thay đổi {path} trong khi bản cập nhật này chạy, nên Mandara {version} hiện không được cài ở đó; hãy kiểm tra cập nhật lại"
@@ -11347,4 +11345,3 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} đã bị thay thế trong khi lần cài đặt này chạy (một bản cập nhật hoặc lần cài đặt khác đã xong trước); không có gì bị thay đổi, hãy chạy lại cài đặt"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "Không thể đặt lại {path} ({error}); tệp mà nó đã thay thế được giữ ở {kept}"
 "{path} couldn't be removed again ({error})" = "Không thể gỡ lại {path} ({error})"
-"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} được giữ nguyên vì không thể khóa thư mục của nó cùng với bản cài đặt này; hãy tự gỡ nếu không có Mandara nào khác dùng nó"

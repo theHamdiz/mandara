@@ -11,7 +11,7 @@
 //! companion folder are locked ([`mandara_version::companions::lock_shell`])
 //! and only if the shell beside it is still the version it was downloaded
 //! for. Every change here follows the rules in [`mandara_version::companions`]
-//! (one lock set, decide under it, check before reporting, recover loudly).
+//! (one lock, decide under it, check before reporting, recover loudly).
 //! Package-managed installs ship companions in their packages and never
 //! download them.
 //!
@@ -22,9 +22,7 @@
 //! itself is never undone for it.
 //!
 //! **Rollback pairs.** A companion's `<binary>.old` is only restored with
-//! the shell's `mandara.old` it was kept with ([`Backup`]). One paired with
-//! another installation's shell (two shells sharing one [`DIR_ENV`] folder)
-//! is never restored, replaced or removed by this one.
+//! the shell's `mandara.old` it was kept with ([`Backup`]).
 
 use std::collections::BTreeMap;
 use std::io::Read as _;
@@ -36,7 +34,7 @@ use mandara_delta::{MANIFEST_FILE, Manifest, Target};
 use mandara_i18n::{t, tf, tr};
 pub(crate) use mandara_version::companions::identity;
 use mandara_version::companions::{Backup, Handshake, LOCK_TIMEOUT, LockError, Malformed, ShellLock, backup_of, drop_backup, pair, pair_path};
-pub use mandara_version::companions::{AGENT, ALL, Companion, DIR_ENV, INFO_FLAG, find};
+pub use mandara_version::companions::{AGENT, ALL, Companion, INFO_FLAG, find};
 use serde::{Deserialize, Serialize};
 
 use super::install::{self, Install};
@@ -137,12 +135,10 @@ impl Status {
 }
 
 /// Who manages companions for the shell at `shell_exe` (no package
-/// manager is asked; the path decides). [`DIR_ENV`] makes its folder
-/// self-managed when it is writable.
+/// manager is asked; the path decides).
 pub fn ownership(shell_exe: &Path) -> Ownership {
-    let Some(dir) = mandara_version::companions::dir_for(shell_exe) else { return Ownership::ReadOnly };
-    if std::env::var_os(DIR_ENV).is_some_and(|d| Path::new(&d).is_absolute()) {
-        return if rustix::fs::access(&dir, rustix::fs::Access::WRITE_OK).is_ok() { Ownership::SelfManaged } else { Ownership::ReadOnly };
+    if mandara_version::companions::dir_for(shell_exe).is_none() {
+        return Ownership::ReadOnly;
     }
     match install::classify(shell_exe, &|_| None) {
         Install::SelfManaged(_) => Ownership::SelfManaged,
@@ -330,27 +326,10 @@ fn fetch_binary(companion: &Companion, d: &CompanionDownload, sums: &str, progre
     Ok(bin)
 }
 
-/// Locks the shell at `exe` and its companion folder
-/// ([`mandara_version::companions::lock_shell`], the installer's locks
-/// too). `None`: the shell's place is unknown.
-pub(crate) fn lock_for(exe: &Path) -> Result<Option<ShellLock>, String> {
-    if !exe.parent().is_some_and(Path::is_absolute) {
-        return Ok(None);
-    }
-    let dir = mandara_version::companions::dir_for(exe);
-    mandara_version::companions::lock_shell(exe, dir.as_deref(), LOCK_TIMEOUT).map(Some).map_err(|e| lock_error(&e))
-}
-
-/// [`lock_for`] for a party about to change companions of the shell at
-/// `exe`: the lock must [cover](ShellLock::covers_companions) their folder
-/// (`path`'s), else that folder appeared or went while it was taken and
-/// nothing in it is touched.
-fn lock_companions(exe: &Path, path: &Path) -> Result<ShellLock, String> {
-    let folder = path.parent().unwrap_or(path);
-    match lock_for(exe)? {
-        Some(lock) if lock.covers_companions() => Ok(lock),
-        _ => Err(tf("{path} changed while it was being locked; try again", &[("path", &folder.display())])),
-    }
+/// Locks the shell at `exe` and its companions beside it
+/// ([`mandara_version::companions::lock_shell`], the installer's lock too).
+pub(crate) fn lock_for(exe: &Path) -> Result<ShellLock, String> {
+    mandara_version::companions::lock_shell(exe, LOCK_TIMEOUT).map_err(|e| lock_error(&e))
 }
 
 /// Why a folder couldn't be locked, in the user's language.
@@ -396,8 +375,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// - with no shell rollback copy, a stale companion copy is dropped:
 ///   there is no earlier shell to go back to.
 ///
-/// A copy paired with another installation's shell is never touched. Call
-/// with a lock that covers the companion folder ([`lock_companions`]).
+/// Call with the shell locked ([`lock_for`]).
 fn commit(dest: &Path, bin: &[u8], shell_backup: &Path) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
@@ -416,7 +394,7 @@ fn commit(dest: &Path, bin: &[u8], shell_backup: &Path) -> std::io::Result<()> {
     staged.as_file().set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
     staged.as_file().sync_all()?;
     match backup_of(dest, shell_backup) {
-        Backup::Ours | Backup::Foreign => {}
+        Backup::Ours => {}
         Backup::None | Backup::Stale if shell_backup.is_file() && dest.is_file() => {
             let backup = install::backup_path(dest);
             drop_backup(dest)?;
@@ -488,7 +466,7 @@ pub fn install_with(api: &str, version: &str, target: &str, companion: &Companio
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let _lock = lock_companions(shell, &dest)?;
+    let _lock = lock_for(shell)?;
     still_current()?;
     commit(&dest, &bin, &install::backup_path(shell)).map_err(|e| format!("{}: {e}", dest.display()))?;
     Ok(dest)
@@ -505,23 +483,16 @@ pub fn remove(companion: &'static Companion) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Removes the companion at `path` beside the shell at `shell`, and its
-/// rollback copy unless that belongs to another installation's shell. With
-/// the shell locked: when the lock doesn't cover the companion folder (it
-/// didn't exist when the lock was taken), there is nothing of this shell's
-/// in it and nothing is removed.
+/// Removes the companion at `path` beside the shell at `shell`, with its
+/// rollback copy, while the shell is locked.
 fn remove_with(shell: &Path, path: &Path) -> Result<(), String> {
-    let folder = path.parent().unwrap_or(path);
-    let lock = lock_for(shell)?.ok_or_else(|| tf("{path} changed while it was being locked; try again", &[("path", &folder.display())]))?;
-    if lock.covers_companions() {
-        remove_at(path, &install::backup_path(shell))?;
-    }
-    Ok(())
+    let _lock = lock_for(shell)?;
+    remove_at(path)
 }
 
 /// [`mandara_version::companions::remove_companion`], worded.
-fn remove_at(path: &Path, shell_backup: &Path) -> Result<(), String> {
-    mandara_version::companions::remove_companion(path, shell_backup).map_err(|e| e.to_string())
+fn remove_at(path: &Path) -> Result<(), String> {
+    mandara_version::companions::remove_companion(path).map_err(|e| e.to_string())
 }
 
 /// How updating one companion with the shell went.
@@ -545,9 +516,8 @@ pub struct CompanionUpdate {
 ///
 /// A companion removed while its download ran stays removed (and isn't
 /// listed). One replaced meanwhile counts as updated only when it is the
-/// very file this update would write; anything else (another installation
-/// sharing the folder put its own version there) is reported as a conflict
-/// and left as it is.
+/// very file this update would write; anything else (another party put
+/// another file there) is reported as a conflict and left as it is.
 pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Option<&str>, progress: &dyn Fn(Progress)) -> Vec<CompanionUpdate> {
     let Some(sums) = info.signed_sums.as_deref() else { return Vec::new() };
     let shell_backup = install::backup_path(exe);
@@ -560,7 +530,7 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
             (Some(_), None) => Err(tf("Mandara {version} has no {title} for {target}", &[("version", &info.latest), ("title", &tr(companion.title)), ("target", &info.target)])),
             (Some(shell), Some(d)) => fetch_binary(companion, d, sums, progress).and_then(|bin| {
                 progress(Progress::Step(tf("Installing {title}…", &[("title", &tr(companion.title))])));
-                let _lock = lock_companions(exe, &path)?;
+                let _lock = lock_for(exe)?;
                 if identity(exe).as_deref() != Some(shell) {
                     return Err(tf("{path} changed while its companions were updating", &[("path", &exe.display())]));
                 }
@@ -621,7 +591,7 @@ fn holds(path: &Path, bytes: &[u8]) -> bool {
 /// the lock can't be taken or the copy can't be removed, it stays, and why
 /// is returned.
 fn drop_stale_backup(exe: &Path, shell: &str, path: &Path, shell_backup: &Path) -> Result<(), String> {
-    let dropped = lock_companions(exe, path).and_then(|lock| {
+    let dropped = lock_for(exe).and_then(|lock| {
         if identity(exe).as_deref() == Some(shell) && backup_of(path, shell_backup) == Backup::Stale {
             drop_backup(path).map_err(|e| e.to_string())?;
         }
@@ -639,13 +609,8 @@ fn drop_stale_backup(exe: &Path, shell: &str, path: &Path, shell_backup: &Path) 
 /// stops here, with the shell's copy still in place, so running the
 /// rollback again finishes it. Companions whose copy belongs elsewhere are
 /// left as they are; what to do about each is returned (translated). Call
-/// with the shell locked (`lock`); when the lock doesn't cover the
-/// companion folder, that folder appeared after the lock was taken and holds
-/// nothing of this shell's, so no companion is touched.
-pub(crate) fn rollback(exe: &Path, lock: &ShellLock) -> Result<Vec<String>, String> {
-    if !lock.covers_companions() {
-        return Ok(Vec::new());
-    }
+/// with the shell locked (`_lock`).
+pub(crate) fn rollback(exe: &Path, _lock: &ShellLock) -> Result<Vec<String>, String> {
     restore_paired(&install::backup_path(exe), ALL.iter().copied().filter_map(|c| Some((c, mandara_version::companions::path_for(c, exe)?))))
 }
 
@@ -661,7 +626,6 @@ fn restore_paired<'a>(shell_backup: &Path, companions: impl Iterator<Item = (&'a
                 install::restore(&path).map_err(|e| tf("The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again", &[("title", &title), ("error", &e)]))?;
                 let _ = std::fs::remove_file(pair_path(&path));
             }
-            Backup::Foreign => notes.push(tf("The {title}'s previous copy belongs to another Mandara installation, so it stays as it is", &[("title", &title)])),
             Backup::Stale => notes.push(tf("The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards", &[("title", &title), ("id", &companion.id)])),
         }
     }
@@ -761,11 +725,10 @@ mod tests {
             assert!(refusal(&AGENT, Ownership::Managed, exe).unwrap().contains("package manager"));
             assert!(refusal(&AGENT, Ownership::Dev, exe).unwrap().contains("cargo build -p mandara-agent"));
         });
-        if std::env::var_os(DIR_ENV).is_none() {
-            assert_eq!(ownership(Path::new("/usr/bin/mandara")), Ownership::Managed);
-            assert_eq!(ownership(Path::new("/nix/store/abc-mandara/bin/mandara")), Ownership::Managed);
-            assert_eq!(ownership(Path::new("/src/m/target/release/mandara")), Ownership::Dev);
-        }
+        assert_eq!(ownership(Path::new("/usr/bin/mandara")), Ownership::Managed);
+        assert_eq!(ownership(Path::new("/nix/store/abc-mandara/bin/mandara")), Ownership::Managed);
+        assert_eq!(ownership(Path::new("/src/m/target/release/mandara")), Ownership::Dev);
+        assert_eq!(ownership(Path::new("mandara")), Ownership::ReadOnly, "a shell whose place is unknown");
     }
 
     /// A shell `bin/mandara` with an agent beside it, in a fresh folder.
@@ -794,9 +757,9 @@ mod tests {
         assert!(staged_files(dest.parent().unwrap()).is_empty());
         use std::os::unix::fs::PermissionsExt as _;
         assert_eq!(std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777, MODE_EXECUTABLE);
-        remove_at(&dest, &shell_backup).unwrap();
+        remove_at(&dest).unwrap();
         assert!(!dest.exists());
-        remove_at(&dest, &shell_backup).unwrap();
+        remove_at(&dest).unwrap();
     }
 
     /// Two installs at once each write their own staging file, so neither
@@ -847,7 +810,7 @@ mod tests {
         // … then `mandara companion install agent` reinstalls B: A stays.
         commit(&agent, b"\x7fELF agent B again", &shell_backup).unwrap();
         assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent A again");
-        assert_eq!(rollback(&exe, &lock_for(&exe).unwrap().unwrap()).unwrap(), Vec::<String>::new());
+        assert_eq!(rollback(&exe, &lock_for(&exe).unwrap()).unwrap(), Vec::<String>::new());
         install::restore(&exe).unwrap();
         assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent A again");
         assert!(!pair_path(&agent).exists() && !install::backup_path(&agent).exists());
@@ -931,7 +894,7 @@ mod tests {
         // running it again restores the shell.
         install::replace(&exe, b"\x7fELF shell 2").unwrap();
         commit(&agent, b"\x7fELF agent 2", &shell_backup).unwrap();
-        assert_eq!(rollback(&exe, &lock_for(&exe).unwrap().unwrap()).unwrap(), Vec::<String>::new());
+        assert_eq!(rollback(&exe, &lock_for(&exe).unwrap()).unwrap(), Vec::<String>::new());
         install::rollback(&exe).unwrap();
         assert_eq!((std::fs::read(&exe).unwrap(), std::fs::read(&agent).unwrap()), (b"\x7fELF shell 1".to_vec(), b"\x7fELF agent 1".to_vec()));
     }
@@ -980,45 +943,12 @@ mod tests {
         assert!(!install::backup_path(&agent).exists() && !pair_path(&agent).exists());
     }
 
-    /// Two shells sharing one companion folder never restore, replace or
-    /// remove each other's companion rollback copy.
-    #[test]
-    fn a_shared_companion_folder_keeps_each_installations_copy_to_itself() {
-        let root = tempfile::tempdir().unwrap();
-        let shared = root.path().join("companions");
-        let (a, b) = (root.path().join("a/mandara"), root.path().join("b/mandara"));
-        for exe in [&a, &b] {
-            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-            std::fs::write(exe, b"\x7fELF shell 1").unwrap();
-            install::replace(exe, b"\x7fELF shell 2").unwrap();
-        }
-        let agent = shared.join(AGENT.binary);
-        std::fs::create_dir_all(&shared).unwrap();
-        std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
-        // B's update keeps agent 1 for B.
-        commit(&agent, b"\x7fELF agent 2", &install::backup_path(&b)).unwrap();
-        assert_eq!(backup_of(&agent, &install::backup_path(&b)), Backup::Ours);
-        assert_eq!(backup_of(&agent, &install::backup_path(&a)), Backup::Foreign);
-        // A's install leaves B's copy alone; A's removal too.
-        commit(&agent, b"\x7fELF agent 2 again", &install::backup_path(&a)).unwrap();
-        assert_eq!(backup_of(&agent, &install::backup_path(&b)), Backup::Ours);
-        remove_at(&agent, &install::backup_path(&a)).unwrap();
-        assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 1");
-        std::fs::write(&agent, b"\x7fELF agent 2").unwrap();
-        // A's rollback leaves it too, and says so; B's restores it.
-        let notes = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || restore_paired(&install::backup_path(&a), [(&AGENT, agent.clone())].into_iter()).unwrap());
-        assert!(matches!(notes.as_slice(), [n] if n.contains("another Mandara installation")), "{notes:?}");
-        assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 1");
-        assert_eq!(restore_paired(&install::backup_path(&b), [(&AGENT, agent.clone())].into_iter()).unwrap(), Vec::<String>::new());
-        assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent 1");
-    }
-
     /// Writers of one companion folder (updates, installs, removals,
     /// rollbacks) take turns.
     #[test]
     fn a_companion_install_waits_for_the_folder_lock() {
         let (_dir, exe, _agent) = shell_with_agent();
-        let held = lock_for(&exe).unwrap().unwrap();
+        let held = lock_for(&exe).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::scope(|s| {
             s.spawn(|| {

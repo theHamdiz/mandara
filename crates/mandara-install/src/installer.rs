@@ -153,9 +153,6 @@ pub struct Facts {
     /// The release keys signatures are checked against (the shipped ones;
     /// a test key in tests).
     pub release_keys: Vec<PublicKey>,
-    /// `$MANDARA_COMPANION_DIR` when absolute: where companions go instead
-    /// of beside the installed `mandara` (as the shell reads it).
-    pub companion_dir: Option<PathBuf>,
 }
 
 impl Facts {
@@ -197,7 +194,6 @@ impl Facts {
             xdg_config: env("XDG_CONFIG_HOME"),
             xdg_data_dirs: env("XDG_DATA_DIRS"),
             release_keys: signing::trusted_keys(),
-            companion_dir: std::env::var_os(registry::DIR_ENV).map(PathBuf::from).filter(|d| d.is_absolute()),
         }
     }
 
@@ -868,15 +864,10 @@ impl<'a> Installer<'a> {
         registry::ALL.iter().copied().filter(|c| self.args.companion.iter().any(|id| id == c.id) || self.companion_path(c).is_file()).collect()
     }
 
-    /// The folder the installed shell finds its companions in: beside it,
-    /// or `$MANDARA_COMPANION_DIR` ([`Facts::companion_dir`]).
-    fn companion_dir(&self) -> PathBuf {
-        registry::dir_with(&self.paths.binary(), self.facts.companion_dir.as_deref()).unwrap_or_else(|| self.paths.bin_dir.clone())
-    }
-
-    /// Where the installed shell finds `c`.
+    /// Where the installed shell finds `c`: beside it
+    /// ([`registry::dir_for`]).
     fn companion_path(&self, c: &Companion) -> PathBuf {
-        self.companion_dir().join(c.binary)
+        self.paths.bin_dir.join(c.binary)
     }
 
     /// Companions for the running binary: a local build's from beside it,
@@ -1279,14 +1270,10 @@ impl<'a> Installer<'a> {
         let bin = self.paths.binary();
         // The shell and its companions change together, never while an
         // update or a companion install writes the same folder.
-        let companion_dir = self.companion_dir();
-        if !stage.companions.is_empty() {
-            std::fs::create_dir_all(&companion_dir).map_err(|e| err(&companion_dir, e))?;
-        }
-        let lock = registry::lock_shell(&bin, Some(&companion_dir), registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?;
+        let lock = registry::lock_shell(&bin, registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?;
         // What to write is decided again under the lock (the rules in
         // `mandara_version::companions`).
-        let companions = self.companions_under_lock(stage, &bin, installed, &lock)?;
+        let companions = self.companions_under_lock(stage, &bin, installed)?;
         // All or none: a companion that can't be written leaves the shell
         // it would have replaced in place.
         let dests: Vec<PathBuf> = companions.iter().map(|(c, _)| self.companion_path(c)).collect();
@@ -1345,9 +1332,8 @@ impl<'a> Installer<'a> {
     /// - a staged companion that was only kept in step (not asked for) and
     ///   was removed since stays removed;
     /// - a companion installed since, which wasn't staged, would stay on an
-    ///   older version beside the new shell: nothing is changed;
-    /// - companions are only written in a folder the lock covers.
-    fn companions_under_lock<'s>(&mut self, stage: &'s Stage, bin: &Path, installed: Option<&str>, lock: &registry::ShellLock) -> Result<Vec<(&'static Companion, &'s Path)>, String> {
+    ///   older version beside the new shell: nothing is changed.
+    fn companions_under_lock<'s>(&mut self, stage: &'s Stage, bin: &Path, installed: Option<&str>) -> Result<Vec<(&'static Companion, &'s Path)>, String> {
         let shell_kept = files::same_file(&stage.exe, bin);
         let now = registry::identity(bin);
         if now.as_deref() != installed || (shell_kept && now != stage.shell_id) {
@@ -1356,7 +1342,7 @@ impl<'a> Installer<'a> {
         let mut out = Vec::new();
         for c in registry::ALL.iter().copied() {
             let path = self.companion_path(c);
-            let present = lock.covers_companions() && path.is_file();
+            let present = path.is_file();
             let asked = self.args.companion.iter().any(|id| id == c.id);
             let title = mandara_i18n::tr(c.title);
             match stage.companions.iter().find(|(s, _)| s.id == c.id) {
@@ -1367,9 +1353,6 @@ impl<'a> Installer<'a> {
                 }
                 None => {}
             }
-        }
-        if !out.is_empty() && !lock.covers_companions() {
-            return Err(tf("{path} changed while it was being locked; try again", &[("path", &self.companion_dir().display())]));
         }
         Ok(out)
     }
@@ -1916,24 +1899,18 @@ impl<'a> Installer<'a> {
         let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.companion_path(c)).collect();
         // The shell and its companions go together, never while an update,
         // a companion install or the installer writes them (the same locks).
-        let lock = if self.dry() || !self.paths.bin_dir.is_dir() { None } else { Some(registry::lock_shell(&bin, Some(&self.companion_dir()), registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?) };
-        // A companion folder that appeared after the lock was taken holds
-        // another shell's companions: nothing in it is removed.
-        let covered = lock.as_ref().is_some_and(registry::ShellLock::covers_companions);
-        // This shell's rollback copy, which a companion's own copy may be
-        // paired with (another installation's pair stays).
-        let shell_backup = registry::backup_path(&bin);
-        // Companions first: one that can't be removed stops here, with the
-        // shell still in place to run the uninstall again.
+        // A missing folder holds nothing to remove (and can't be locked).
+        let lock = if self.dry() || !self.paths.bin_dir.is_dir() { None } else { Some(registry::lock_shell(&bin, registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?) };
+        // Companions first, each with its rollback copy: one that can't be
+        // removed stops here, with the shell still in place to run the
+        // uninstall again.
         for f in companions {
             if self.dry() {
                 if f.exists() {
                     self.say(Level::Detail, format!("would remove {}", f.display()));
                 }
-            } else if covered {
-                registry::remove_companion(&f, &shell_backup).map_err(|e| e.to_string())?;
-            } else if f.is_file() {
-                self.say(Level::Warn, tf("{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it", &[("path", &f.display())]));
+            } else if lock.is_some() {
+                registry::remove_companion(&f).map_err(|e| e.to_string())?;
             }
         }
         // Then the rest, each tried; every failure is reported.

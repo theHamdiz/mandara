@@ -11652,7 +11652,6 @@
 "{path} didn't say its version, so nothing was installed beside it" = "{path} 没有报告其版本，因此未在其旁边安装任何内容"
 "{path} changed while its companions were updating" = "在更新其配套程序时，{path} 已发生变化"
 "The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "无法回滚 {title}（{error}）；Mandara 本身未被更改，请再次运行回滚"
-"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "{title} 的上一个副本属于另一个 Mandara 安装，因此保持不变"
 "The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "{title} 的上一个副本不属于正在恢复的版本，因此保持不变；之后请运行 `mandara companion install {id}`"
 "The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} 未更新，仍保留之前的版本（{error}）。请重新打开 Studio 并在 AI Shell 助手 中重新安装，或运行 `mandara companion install {id}`。"
 
@@ -11675,7 +11674,6 @@
 "Warning: {note}" = "警告：{note}"
 
 # ── Companion changes that race or can't be undone (#320) ─────────
-"{path} changed while it was being locked; try again" = "{path} 在加锁时发生了变化；请重试"
 "another install changed {path} meanwhile" = "在此期间，另一次安装更改了 {path}"
 "Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "无法回滚 Mandara（{error}）；它的上一个版本仍在 {path}，请再次运行回滚"
 "{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "在此次更新运行期间，回滚或另一次更新更改了 {path}，因此 Mandara {version} 现在并未安装在那里；请再次检查更新"
@@ -11684,4 +11682,3 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} 在此次安装运行期间被替换（某次更新或另一次安装先完成了）；未做任何更改，请再次运行安装"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "无法放回 {path}（{error}）；它所替换的文件保留在 {kept}"
 "{path} couldn't be removed again ({error})" = "无法再次移除 {path}（{error}）"
-"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} 保留在原处，因为无法随此安装一起锁定它的文件夹；如果没有其他 Mandara 使用它，请自行移除"

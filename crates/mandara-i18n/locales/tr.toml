@@ -11656,7 +11656,6 @@
 "{path} didn't say its version, so nothing was installed beside it" = "{path} sürümünü bildirmedi, bu yüzden yanına hiçbir şey kurulmadı"
 "{path} changed while its companions were updating" = "{path}, eşlikçileri güncellenirken değişti"
 "The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "{title} geri alınamadı ({error}); Mandara'nın kendisi değişmedi, geri almayı yeniden çalıştırın"
-"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "{title} için önceki kopya başka bir Mandara kurulumuna ait, bu yüzden olduğu gibi kalıyor"
 "The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "{title} için önceki kopya geri yüklenen sürüme ait değil, bu yüzden olduğu gibi kalıyor; ardından `mandara companion install {id}` çalıştırın"
 "The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} güncellenmedi ve önceki sürümünde kalıyor ({error}). Studio'yu yeniden açıp Yapay zekâ kabuk aracısı bölümünden tekrar kurun ya da `mandara companion install {id}` çalıştırın."
 
@@ -11679,7 +11678,6 @@
 "Warning: {note}" = "Uyarı: {note}"
 
 # ── Companion changes that race or can't be undone (#320) ─────────
-"{path} changed while it was being locked; try again" = "{path} kilitlenirken değişti; yeniden deneyin"
 "another install changed {path} meanwhile" = "bu sırada başka bir kurulum {path} yolunu değiştirdi"
 "Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Mandara geri alınamadı ({error}); önceki sürümü hâlâ {path} konumunda, geri almayı yeniden çalıştırın"
 "{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "Bu güncelleme sürerken bir geri alma veya başka bir güncelleme {path} yolunu değiştirdi, bu yüzden Mandara {version} şu anda orada kurulu değil; güncellemeleri yeniden denetleyin"
@@ -11688,4 +11686,3 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} bu kurulum sürerken değiştirildi (bir güncelleme veya başka bir kurulum önce bitti); hiçbir şey değiştirilmedi, kurulumu yeniden çalıştırın"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} geri konulamadı ({error}); onun yerini aldığı dosya {kept} konumunda saklanıyor"
 "{path} couldn't be removed again ({error})" = "{path} yeniden kaldırılamadı ({error})"
-"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} yerinde bırakıldı, çünkü klasörü bu kurulumla birlikte kilitlenemedi; başka bir Mandara kullanmıyorsa kendiniz kaldırın"

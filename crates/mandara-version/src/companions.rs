@@ -6,8 +6,14 @@
 //! shell (one archive per target, signed in the same `SHA256SUMS`) and always
 //! runs the **same version** as the shell that starts it. It lives next to the
 //! shell executable (`~/.local/bin`, `/usr/bin`, a Nix store path or cargo's
-//! `target/<profile>/`), so finding it needs no configuration;
-//! [`DIR_ENV`] overrides the folder for tests.
+//! `target/<profile>/`), so finding it needs no configuration.
+//!
+//! That folder is the only place a companion is ever looked for, on
+//! purpose: it belongs to exactly one installation (the `mandara` in it),
+//! every process (the shell, Studio, the CLI, the installer) derives it from
+//! the shell's own path rather than from its environment, and whoever can
+//! write it can already replace the shell itself, so a companion adds no
+//! new place an executable can be swapped from.
 //!
 //! Every party (the shell, the installer, the updater, the release tooling and
 //! the companions themselves) reads this one table, so a new companion is one
@@ -19,14 +25,8 @@
 //! installer's install and `mandara uninstall`, the updater, a companion
 //! install or removal, and a rollback) follows four rules:
 //!
-//! 1. **One lock set.** It holds [`lock_shell`] while it decides and while
-//!    it writes. That is the shell's own folder always, plus the companion
-//!    folder when it is another folder that existed when the locks were
-//!    taken. [`lock_shell`] checks this again once the locks are held and
-//!    starts over when it changed. A holder whose lock doesn't
-//!    [cover](ShellLock::covers_companions) the companion folder never
-//!    reads or writes it: that folder appeared after the lock was taken, so
-//!    what it holds belongs to another shell's writer.
+//! 1. **One lock.** It holds [`lock_shell`] (the shell's folder, which holds
+//!    its companions too) while it decides and while it writes.
 //! 2. **Decide under the lock.** Everything a write depends on is read
 //!    again while the lock is held: which companions exist or are wanted,
 //!    the shell's identity ([`identity`]) or version, each companion's
@@ -46,8 +46,6 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Overrides the folder companions are looked for in (tests, sandboxes).
-pub const DIR_ENV: &str = "MANDARA_COMPANION_DIR";
 /// The flag every companion answers with one JSON line:
 /// `{"id":…,"version":…,"protocol":…}`.
 pub const INFO_FLAG: &str = "--companion-info";
@@ -103,21 +101,12 @@ pub fn find(id: &str) -> Option<&'static Companion> {
     ALL.iter().copied().find(|c| c.id == id)
 }
 
-/// The folder companions of the shell at `shell_exe` live in: [`DIR_ENV`]
-/// when set to an absolute path, else the shell's own folder. `None` when
-/// neither is absolute: a bare `mandara` (its path unknown) must not make a
-/// companion resolve against the caller's working folder.
+/// The folder companions of the shell at `shell_exe` live in: the shell's
+/// own (see the module's notes). `None` when that isn't absolute: a bare
+/// `mandara` (its path unknown) must not make a companion resolve against
+/// the caller's working folder.
 pub fn dir_for(shell_exe: &Path) -> Option<PathBuf> {
-    dir_with(shell_exe, std::env::var_os(DIR_ENV).map(PathBuf::from).as_deref())
-}
-
-/// [`dir_for`] with the [`DIR_ENV`] value given (`overridden`), for a
-/// party that read the environment once (the installer).
-pub fn dir_with(shell_exe: &Path, overridden: Option<&Path>) -> Option<PathBuf> {
-    match overridden.filter(|d| d.is_absolute()) {
-        Some(dir) => Some(dir.to_path_buf()),
-        None => shell_exe.parent().filter(|p| p.is_absolute()).map(Path::to_path_buf),
-    }
+    shell_exe.parent().filter(|p| p.is_absolute()).map(Path::to_path_buf)
 }
 
 /// Where `companion` belongs for the shell at `shell_exe` (`None`: see
@@ -233,97 +222,23 @@ pub fn lock_folder(dir: &Path, timeout: Duration) -> Result<FolderLock, LockErro
     }
 }
 
-/// The locks held while a shell or one of its companions is replaced (by
+/// The lock held while a shell or one of its companions is replaced (by
 /// the updater, a companion install or removal, a rollback, the installer
 /// or `mandara uninstall`), so a slower party can't write an older release
 /// over what a faster one just installed. Released when dropped. See the
 /// module's rules.
 #[derive(Debug)]
 pub struct ShellLock {
-    _held: Vec<FolderLock>,
-    covers_companions: bool,
+    _held: FolderLock,
 }
 
-impl ShellLock {
-    /// Whether companions may be read and written under this lock: their
-    /// folder is the shell's own, or another folder that existed (and was
-    /// locked) when the lock was taken. When it isn't, the companion folder
-    /// appeared afterwards and belongs to another shell's writer (rule 1).
-    pub fn covers_companions(&self) -> bool {
-        self.covers_companions
-    }
-}
-
-/// The folders [`lock_shell`] takes, each with its device and inode.
-#[derive(Debug, PartialEq, Eq)]
-struct LockPlan<'a> {
-    dirs: Vec<((u64, u64), &'a Path)>,
-    covers_companions: bool,
-}
-
-impl<'a> LockPlan<'a> {
-    fn of(shell_dir: &'a Path, companions: Option<&'a Path>) -> Result<LockPlan<'a>, LockError> {
-        use std::os::unix::fs::MetadataExt as _;
-        let key = |m: &std::fs::Metadata| (m.dev(), m.ino());
-        let shell = std::fs::metadata(shell_dir).map_err(|e| LockError::Failed(shell_dir.to_path_buf(), e))?;
-        let mut dirs = vec![(key(&shell), shell_dir)];
-        // An absent companion folder is neither locked nor covered.
-        let companion = companions.and_then(|dir| std::fs::metadata(dir).ok().filter(std::fs::Metadata::is_dir).map(|m| (key(&m), dir)));
-        let covers_companions = companion.is_some();
-        if let Some((id, dir)) = companion
-            && id != dirs[0].0
-        {
-            dirs.push((id, dir));
-        }
-        dirs.sort_by_key(|(id, _)| *id);
-        Ok(LockPlan { dirs, covers_companions })
-    }
-}
-
-/// Locks the shell at `shell_exe` and its companion folder `companions`
-/// ([`dir_with`]):
-///
-/// - the shell's own folder, always: one lock per shell that every party
-///   takes, whether or not a companion folder exists yet, so a party that
-///   finds no override folder and one that has just created it still take
-///   turns;
-/// - the companion folder too when it is another, existing folder, so
-///   shells sharing it take turns on its companions.
-///
-/// Both are taken in one order for every party (by device and inode), so
-/// two parties never wait for each other. Once they are held, the folders
-/// are looked up again; when the companion folder appeared, went or was
-/// replaced meanwhile, the locks are released and taken again (within
-/// `timeout`). Create the companion folder first when it will be written;
-/// a lock taken while it was absent doesn't
-/// [cover](ShellLock::covers_companions) it.
-pub fn lock_shell(shell_exe: &Path, companions: Option<&Path>, timeout: Duration) -> Result<ShellLock, LockError> {
+/// Locks the shell at `shell_exe` and its companions: the shell's own
+/// folder ([`lock_folder`]), which every party takes, waiting at most
+/// `timeout`. A shell whose folder isn't absolute (its path unknown) can't
+/// be locked.
+pub fn lock_shell(shell_exe: &Path, timeout: Duration) -> Result<ShellLock, LockError> {
     let shell_dir = shell_exe.parent().filter(|p| p.is_absolute()).ok_or_else(|| LockError::Failed(shell_exe.to_path_buf(), std::io::ErrorKind::InvalidInput.into()))?;
-    let start = Instant::now();
-    loop {
-        let planned = LockPlan::of(shell_dir, companions)?;
-        let mut held = Vec::with_capacity(planned.dirs.len());
-        let mut changed = false;
-        for (_, dir) in &planned.dirs {
-            match lock_folder(dir, timeout.saturating_sub(start.elapsed())) {
-                Ok(lock) => held.push(lock),
-                // The companion folder went after it was planned: plan again.
-                Err(LockError::Failed(_, e)) if *dir != shell_dir && e.kind() == std::io::ErrorKind::NotFound => {
-                    changed = true;
-                    break;
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        if !changed && LockPlan::of(shell_dir, companions)? == planned {
-            return Ok(ShellLock { _held: held, covers_companions: planned.covers_companions });
-        }
-        drop(held);
-        if start.elapsed() >= timeout {
-            return Err(LockError::Busy(shell_dir.to_path_buf()));
-        }
-        std::thread::sleep(LOCK_POLL);
-    }
+    lock_folder(shell_dir, timeout).map(|held| ShellLock { _held: held })
 }
 
 /// Suffix of the previous copy kept for `mandara update rollback`
@@ -364,18 +279,15 @@ pub fn pair_path(companion_path: &Path) -> PathBuf {
 /// `mandara.old` it was kept with: a hidden `.<binary>.old.pair` beside it
 /// names that shell copy and its [`identity`], which changes whenever the
 /// shell's copy is replaced. A copy without a matching record is never
-/// restored with the shell. One paired with another installation's shell
-/// (two shells sharing one [`DIR_ENV`] folder) is never restored, replaced
-/// or removed by this one.
+/// restored with the shell.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Backup {
     /// There is none.
     None,
     /// The shell rollback copy given (`mandara.old`): they go back together.
     Ours,
-    /// Another installation's shell rollback copy (a shared folder).
-    Foreign,
-    /// Nobody's any more: no record, or the shell copy it names was replaced.
+    /// Not this shell copy's: no record, a record naming another file, or
+    /// the shell copy it names was replaced since.
     Stale,
 }
 
@@ -388,13 +300,7 @@ pub fn backup_of(companion_path: &Path, shell_backup: &Path) -> Backup {
     let mut text = String::new();
     let read = std::fs::File::open(pair_path(companion_path)).and_then(|f| f.take(MAX_PAIR_BYTES).read_to_string(&mut text));
     let Some((path, id)) = read.ok().and(text.split_once('\n')).and_then(|(path, id)| Some((decode_path(path)?, id.trim_end()))) else { return Backup::Stale };
-    if identity(&path).as_deref() != Some(id) {
-        Backup::Stale
-    } else if path == shell_backup {
-        Backup::Ours
-    } else {
-        Backup::Foreign
-    }
+    if path == shell_backup && identity(&path).as_deref() == Some(id) { Backup::Ours } else { Backup::Stale }
 }
 
 /// Records that `companion_path`'s rollback copy goes with `shell_backup`:
@@ -418,18 +324,16 @@ pub fn drop_backup(companion_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Removes the companion at `path` (a missing one is fine), and its
-/// rollback copy with its record unless that copy belongs to another
-/// installation's shell. `shell_backup` is this shell's `mandara.old`.
-/// Call with a lock that [covers](ShellLock::covers_companions) the
-/// companion folder.
-pub fn remove_companion(path: &Path, shell_backup: &Path) -> std::io::Result<()> {
+/// Removes the companion at `path` (a missing one is fine), with its
+/// rollback copy and that copy's record. Call with the shell locked
+/// ([`lock_shell`]).
+pub fn remove_companion(path: &Path) -> std::io::Result<()> {
     if let Err(e) = std::fs::remove_file(path)
         && e.kind() != std::io::ErrorKind::NotFound
     {
         return Err(std::io::Error::new(e.kind(), format!("{}: {e}", path.display())));
     }
-    if backup_of(path, shell_backup) == Backup::Foreign { Ok(()) } else { drop_backup(path) }
+    drop_backup(path)
 }
 
 /// A path's bytes as lowercase hex.
@@ -488,23 +392,46 @@ mod tests {
     }
 
     #[test]
-    fn companions_live_next_to_the_shell_unless_overridden() {
+    fn companions_live_next_to_the_shell() {
         for exe in ["/home/u/.local/bin/mandara", "/usr/bin/mandara", "/nix/store/abc-mandara-0.54.0/bin/mandara", "/src/m/target/release/mandara"] {
             let exe = Path::new(exe);
-            assert_eq!(dir_with(exe, None).as_deref(), exe.parent());
+            assert_eq!(dir_for(exe).as_deref(), exe.parent());
+            assert_eq!(path_for(&AGENT, exe), exe.parent().map(|d| d.join(AGENT.binary)));
         }
         // A shell whose path is unknown (`self_exe`'s bare `mandara`) or
         // relative has no companions, rather than ones resolved against the
         // caller's working folder.
         for exe in ["mandara", "./mandara", "bin/mandara", ""] {
-            assert_eq!(dir_with(Path::new(exe), None), None, "{exe:?}");
-            assert_eq!(dir_with(Path::new(exe), Some(Path::new("rel"))), None, "{exe:?}");
+            assert_eq!(dir_for(Path::new(exe)), None, "{exe:?}");
         }
-        assert_eq!(dir_with(Path::new("mandara"), Some(Path::new("/tmp/c"))), Some(PathBuf::from("/tmp/c")));
-        assert_eq!(dir_with(Path::new("/usr/bin/mandara"), Some(Path::new("/tmp/c"))), Some(PathBuf::from("/tmp/c")));
-        // A relative override is ignored rather than resolved against the
-        // caller's folder.
-        assert_eq!(dir_with(Path::new("/usr/bin/mandara"), Some(Path::new("rel"))), Some(PathBuf::from("/usr/bin")));
+    }
+
+    /// The variable an earlier build of this branch read to move companions.
+    const RETIRED_DIR_ENV: &str = "MANDARA_COMPANION_DIR";
+
+    /// Runs only as the child of
+    /// [`the_companion_folder_never_comes_from_the_environment`].
+    #[test]
+    #[ignore = "subprocess fixture for the_companion_folder_never_comes_from_the_environment"]
+    fn companion_folder_child() {
+        assert!(std::env::var_os(RETIRED_DIR_ENV).is_some(), "started by the parent test");
+        assert_eq!(dir_for(Path::new("/usr/bin/mandara")), Some(PathBuf::from("/usr/bin")));
+        assert_eq!(dir_for(Path::new("mandara")), None);
+    }
+
+    /// Every process finds a shell's companions from the shell's own path,
+    /// whatever its environment says: a shell, Studio and a terminal always
+    /// agree on one folder, which belongs to that installation alone and
+    /// which only those who can replace the shell can write.
+    #[test]
+    fn the_companion_folder_never_comes_from_the_environment() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "companions::tests::companion_folder_child", "--ignored", "--test-threads=1"])
+            .env(RETIRED_DIR_ENV, "/tmp/elsewhere")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "the child ran");
     }
 
     #[test]
@@ -550,67 +477,26 @@ mod tests {
         assert!(matches!(lock_folder(&dir, Duration::ZERO), Err(LockError::Failed(..))), "a missing folder can't be locked");
     }
 
-    /// Every party locks the shell's own folder, so one that found no
-    /// companion folder and one that has just created it still exclude
-    /// each other; a companion folder shared by two shells is locked too.
+    /// Every party locks the shell's own folder: two parties changing one
+    /// shell (or its companions, which live there) take turns, while another
+    /// installation's writer doesn't wait for them.
     #[test]
-    fn shell_locks_are_stable_and_cover_a_shared_companion_folder() {
+    fn shell_locks_exclude_other_writers_of_the_same_shell() {
         let root = std::env::temp_dir().join(format!("mandara-version-shell-lock-{}", std::process::id()));
-        let (a, b, shared) = (root.join("a"), root.join("b"), root.join("shared"));
+        let (a, b) = (root.join("a"), root.join("b"));
         for d in [&a, &b] {
             std::fs::create_dir_all(d).unwrap();
         }
         let (shell_a, shell_b) = (a.join("mandara"), b.join("mandara"));
-        let busy = |exe: &Path, dir: Option<&Path>| matches!(lock_shell(exe, dir, Duration::from_millis(60)), Err(LockError::Busy(_)));
-        // The override folder doesn't exist yet: only the shell's folder is held …
-        let early = lock_shell(&shell_a, Some(&shared), LOCK_TIMEOUT).unwrap();
-        assert!(!early.covers_companions());
-        std::fs::create_dir(&shared).unwrap();
-        // … and still excludes a party that finds the folder created.
-        assert!(busy(&shell_a, Some(&shared)));
-        assert!(busy(&shell_a, None));
-        // Another shell's writer can lock the folder that appeared, so the
-        // early holder must keep out of it: its lock still doesn't cover it.
-        let other = lock_shell(&shell_b, Some(&shared), Duration::ZERO).unwrap();
-        assert!(other.covers_companions());
-        assert!(!early.covers_companions(), "a folder that appeared later is never covered");
-        drop((early, other));
-        // Both folders held: the other shell sharing the companion folder waits.
-        let both = lock_shell(&shell_a, Some(&shared), LOCK_TIMEOUT).unwrap();
-        assert!(both.covers_companions());
-        assert!(busy(&shell_b, Some(&shared)));
-        assert!(!busy(&shell_b, None));
-        drop(both);
-        // The companion folder is the shell's own (by another name): one lock, not two.
-        let same = lock_shell(&shell_a, Some(&a.join(".")), Duration::ZERO).unwrap();
-        assert!(same.covers_companions());
-        drop(same);
-        assert!(!lock_shell(&shell_a, None, Duration::ZERO).unwrap().covers_companions(), "no companion folder given");
-        // Crossed overrides take their locks in one order, so they never deadlock.
-        std::thread::scope(|s| {
-            for _ in 0..8 {
-                s.spawn(|| drop(lock_shell(&shell_a, Some(&b), LOCK_TIMEOUT).unwrap()));
-                s.spawn(|| drop(lock_shell(&shell_b, Some(&a), LOCK_TIMEOUT).unwrap()));
-            }
-        });
-        assert!(matches!(lock_shell(Path::new("mandara"), None, Duration::ZERO), Err(LockError::Failed(..))), "a shell whose folder is unknown");
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// The folders a lock covers are looked up again once they are held: a
-    /// companion folder that appears or goes while they are taken is never
-    /// mistaken for the one planned.
-    #[test]
-    fn a_lock_plan_is_checked_again_once_held() {
-        let root = std::env::temp_dir().join(format!("mandara-version-lock-plan-{}", std::process::id()));
-        let (bin, shared) = (root.join("bin"), root.join("shared"));
-        std::fs::create_dir_all(&bin).unwrap();
-        let absent = LockPlan::of(&bin, Some(&shared)).unwrap();
-        assert!(!absent.covers_companions && absent.dirs.len() == 1);
-        std::fs::create_dir(&shared).unwrap();
-        let present = LockPlan::of(&bin, Some(&shared)).unwrap();
-        assert!(present.covers_companions && present.dirs.len() == 2);
-        assert_ne!(absent, present, "a lock planned before the folder appeared is taken again");
+        let busy = |exe: &Path| matches!(lock_shell(exe, Duration::from_millis(60)), Err(LockError::Busy(_)));
+        let held = lock_shell(&shell_a, LOCK_TIMEOUT).unwrap();
+        assert!(busy(&shell_a));
+        assert!(busy(&a.join(AGENT.binary)), "a companion's writer takes the same lock");
+        assert!(!busy(&shell_b), "another installation's writer doesn't wait");
+        drop(held);
+        drop(lock_shell(&shell_a, Duration::ZERO).unwrap());
+        assert!(matches!(lock_shell(Path::new("mandara"), Duration::ZERO), Err(LockError::Failed(..))), "a shell whose folder is unknown");
+        assert!(matches!(lock_shell(&root.join("gone/mandara"), Duration::ZERO), Err(LockError::Failed(..))), "a shell folder that doesn't exist");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -633,41 +519,28 @@ mod tests {
         assert_eq!(backup_of(&agent, &shell_backup), Backup::Stale, "no record");
         pair(&agent, &shell_backup).unwrap();
         assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
-        assert_eq!(backup_of(&agent, &root.join("elsewhere/mandara.old")), Backup::Foreign);
+        assert_eq!(backup_of(&agent, &root.join("elsewhere/mandara.old")), Backup::Stale, "another shell copy's");
         // The shell copy it names was replaced: nobody's any more.
         std::fs::write(&shell_backup, b"shell 1, rebuilt").unwrap();
         assert_eq!(backup_of(&agent, &shell_backup), Backup::Stale);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// Removing a companion takes its rollback copy and record along,
-    /// unless they belong to another installation's shell.
+    /// Removing a companion takes its rollback copy and record along.
     #[test]
-    fn removing_a_companion_keeps_only_another_shells_copy() {
+    fn removing_a_companion_takes_its_rollback_copy_along() {
         let root = std::env::temp_dir().join(format!("mandara-version-remove-{}", std::process::id()));
-        let (a, b, shared) = (root.join("a"), root.join("b"), root.join("shared"));
-        for d in [&a, &b, &shared] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let agent = shared.join(AGENT.binary);
-        let (backup_a, backup_b) = (backup_path(&a.join("mandara")), backup_path(&b.join("mandara")));
-        for f in [&backup_a, &backup_b] {
-            std::fs::write(f, b"shell").unwrap();
-        }
-        let set_up = |owner: &Path| {
-            std::fs::write(&agent, b"agent 2").unwrap();
-            std::fs::write(backup_path(&agent), b"agent 1").unwrap();
-            pair(&agent, owner).unwrap();
-        };
-        set_up(&backup_b);
-        remove_companion(&agent, &backup_a).unwrap();
-        assert!(!agent.exists());
-        assert!(backup_path(&agent).is_file() && pair_path(&agent).is_file(), "B's copy stays");
-        set_up(&backup_a);
-        remove_companion(&agent, &backup_a).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let agent = root.join(AGENT.binary);
+        let shell_backup = backup_path(&root.join("mandara"));
+        std::fs::write(&shell_backup, b"shell").unwrap();
+        std::fs::write(&agent, b"agent 2").unwrap();
+        std::fs::write(backup_path(&agent), b"agent 1").unwrap();
+        pair(&agent, &shell_backup).unwrap();
+        remove_companion(&agent).unwrap();
         assert!(!agent.exists() && !backup_path(&agent).exists() && !pair_path(&agent).exists());
         // Missing already: fine.
-        remove_companion(&agent, &backup_a).unwrap();
+        remove_companion(&agent).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

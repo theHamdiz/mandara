@@ -11651,7 +11651,6 @@
 "{path} didn't say its version, so nothing was installed beside it" = "{path} no indicó su versión, así que no se instaló nada junto a él"
 "{path} changed while its companions were updating" = "{path} cambió mientras se actualizaban sus complementos"
 "The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "No se pudo revertir {title} ({error}); Mandara no se modificó, así que vuelve a ejecutar la reversión"
-"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "La copia anterior de {title} pertenece a otra instalación de Mandara, así que se queda como está"
 "The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "La copia anterior de {title} no es de la versión que se restaura, así que se queda como está; ejecuta `mandara companion install {id}` después"
 "The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} no se actualizó y conserva su versión anterior ({error}). Vuelve a abrir Studio e instálalo de nuevo en Agente de shell con IA, o ejecuta `mandara companion install {id}`."
 
@@ -11674,7 +11673,6 @@
 "Warning: {note}" = "Aviso: {note}"
 
 # ── Companion changes that race or can't be undone (#320) ─────────
-"{path} changed while it was being locked; try again" = "{path} cambió mientras se bloqueaba; inténtalo de nuevo"
 "another install changed {path} meanwhile" = "otra instalación cambió {path} mientras tanto"
 "Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "No se pudo revertir Mandara ({error}); su versión anterior sigue en {path}, así que vuelve a ejecutar la reversión"
 "{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "Una reversión u otra actualización cambió {path} mientras se ejecutaba esta actualización, así que Mandara {version} no está instalado allí ahora; vuelve a buscar actualizaciones"
@@ -11683,4 +11681,3 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} se reemplazó mientras se ejecutaba esta instalación (una actualización u otra instalación terminó antes); no se cambió nada, así que vuelve a ejecutar la instalación"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "No se pudo restaurar {path} ({error}); el archivo que reemplazó se conserva en {kept}"
 "{path} couldn't be removed again ({error})" = "No se pudo volver a quitar {path} ({error})"
-"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} se dejó donde estaba porque su carpeta no se pudo bloquear junto con esta instalación; quítalo tú si ningún otro Mandara lo usa"

@@ -8570,7 +8570,6 @@ The {title} at {path} was installed while this install ran; nothing was changed,
 The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again
 The {title} was removed while this install ran, so it stays removed
 The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`.
-The {title}'s previous copy belongs to another Mandara installation, so it stays as it is
 The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards
 The × on a popup only hides it; it stays in the history
 Their button and mark turn coral
@@ -10784,7 +10783,6 @@ your default
 {page} is back to its defaults — Undo is under Recent changes
 {path} (companion: {title})
 {path} already exists, so no command is added
-{path} changed while it was being locked; try again
 {path} changed while its companions were updating
 {path} couldn't be put back ({error}); the file it replaced is kept at {kept}
 {path} couldn't be removed again ({error})
@@ -10807,7 +10805,6 @@ your default
 {path} isn't writable; re-run `mandara install --companion {id}`
 {path} isn't writable; re-run `mandara install` to update it
 {path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again
-{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it
 {path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again
 {path} wasn't made by the wallpaper generator
 {path} wasn't written by Mandara (or was edited manually), so Studio won't overwrite it automatically. Move or rename that file and sync again if you want Mandara to manage fontconfig.

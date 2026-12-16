@@ -11658,7 +11658,6 @@
 "{path} didn't say its version, so nothing was installed beside it" = "{path} がバージョンを返さなかったため、その横には何もインストールしませんでした"
 "{path} changed while its companions were updating" = "コンパニオンの更新中に {path} が変更されました"
 "The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again" = "{title} をロールバックできませんでした ({error})。Mandara 自体は変更されていないので、ロールバックをもう一度実行してください"
-"The {title}'s previous copy belongs to another Mandara installation, so it stays as it is" = "{title} の以前のコピーは別の Mandara インストールのものなので、そのままにします"
 "The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards" = "{title} の以前のコピーは復元するバージョンのものではないので、そのままにします。後で `mandara companion install {id}` を実行してください"
 "The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`." = "{title} は更新されず、以前のバージョンのままです ({error})。Studio を開き直して AI シェルエージェント で再インストールするか、`mandara companion install {id}` を実行してください。"
 
@@ -11681,7 +11680,6 @@
 "Warning: {note}" = "警告: {note}"
 
 # ── Companion changes that race or can't be undone (#320) ─────────
-"{path} changed while it was being locked; try again" = "ロック中に {path} が変更されました。もう一度お試しください"
 "another install changed {path} meanwhile" = "その間に別のインストールが {path} を変更しました"
 "Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again" = "Mandara をロールバックできませんでした ({error})。以前のバージョンはまだ {path} にあるので、ロールバックをもう一度実行してください"
 "{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again" = "この更新の実行中にロールバックまたは別の更新が {path} を変更したため、Mandara {version} は現在そこにインストールされていません。もう一度更新を確認してください"
@@ -11690,4 +11688,3 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "このインストールの実行中に {path} が置き換えられました (更新または別のインストールが先に完了しました)。何も変更されていないので、インストールをもう一度実行してください"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} を元に戻せませんでした ({error})。置き換えられたファイルは {kept} に保存されています"
 "{path} couldn't be removed again ({error})" = "{path} をもう一度削除できませんでした ({error})"
-"{path} was left in place because its folder couldn't be locked with this installation; remove it yourself if no other Mandara uses it" = "{path} はそのまま残されました。そのフォルダーをこのインストールと一緒にロックできなかったためです。ほかの Mandara が使っていなければ、自分で削除してください"
