@@ -70,16 +70,22 @@ impl LayoutLabel {
 /// The custom bar label (Studio → Input) for the layout the compositor
 /// reports, resolved once per reported layout and config instead of on
 /// every render. A reported description ("English (US)") is matched to its
-/// xkb name through the xkb catalog, which [`CustomLabel::resolve`] leaves
-/// to a background read: the catalog is parsed there and dropped after.
+/// xkb name through the xkb catalog once per layout, which
+/// [`CustomLabel::resolve`] leaves to a background read: the catalog is
+/// parsed there and dropped after. Config edits reuse the name found.
 #[derive(Default)]
 pub(super) struct CustomLabel {
     layout: String,
     /// The config it was resolved under (weak: identity only).
     config: std::sync::Weak<mandara_config::ShellConfig>,
     label: Option<SharedString>,
-    /// Bumped on every change, so a late catalog answer for an older
-    /// layout or config is ignored.
+    /// The layout's xkb name from the catalog: `None` until looked up,
+    /// `Some(None)` when the catalog has none.
+    name: Option<Option<String>>,
+    /// A catalog lookup for this layout is running.
+    pending: bool,
+    /// Bumped per reported layout, so a late catalog answer for an older
+    /// layout is ignored.
     generation: u64,
 }
 
@@ -89,25 +95,44 @@ impl CustomLabel {
     /// layout's xkb name must be looked up in the catalog first: hand the
     /// answer to [`CustomLabel::answer`].
     pub fn resolve(&mut self, layout: &str, config: &mandara_config::ShellConfig, snapshot: impl FnOnce() -> std::sync::Arc<mandara_config::ShellConfig>) -> Option<u64> {
-        if self.layout == layout && std::ptr::eq(self.config.as_ptr(), config) {
+        if self.layout != layout {
+            self.layout.clear();
+            self.layout.push_str(layout);
+            self.name = None;
+            self.pending = false;
+            self.generation = self.generation.wrapping_add(1);
+        } else if std::ptr::eq(self.config.as_ptr(), config) {
             return None;
         }
-        self.layout.clear();
-        self.layout.push_str(layout);
         self.config = std::sync::Arc::downgrade(&snapshot());
-        self.generation = self.generation.wrapping_add(1);
         let keyboard = &config.compositor.input.keyboard;
         self.label = keyboard.label_for(layout).map(|label| SharedString::from(label.to_owned()));
-        (self.label.is_none() && !keyboard.labels.is_empty()).then_some(self.generation)
+        if self.label.is_some() || keyboard.labels.is_empty() {
+            return None;
+        }
+        match &self.name {
+            Some(name) => {
+                self.label = name.as_deref().and_then(|name| keyboard.label_for(name)).map(|label| SharedString::from(label.to_owned()));
+                None
+            }
+            None if self.pending => None,
+            None => {
+                self.pending = true;
+                Some(self.generation)
+            }
+        }
     }
 
-    /// The catalog lookup for `generation` finished with `label`; `true`
-    /// when it is still the current one (the view redraws).
-    pub fn answer(&mut self, generation: u64, label: Option<SharedString>) -> bool {
+    /// The catalog lookup for `generation` found `name`; `true` when it is
+    /// still the current layout (the view redraws and the next
+    /// [`CustomLabel::resolve`] labels it).
+    pub fn answer(&mut self, generation: u64, name: Option<String>) -> bool {
         if generation != self.generation {
             return false;
         }
-        self.label = label;
+        self.name = Some(name);
+        self.pending = false;
+        self.config = std::sync::Weak::new();
         true
     }
 
@@ -122,30 +147,39 @@ mod tests {
 
     #[test]
     fn custom_labels_resolve_once_per_layout_and_config() {
-        let mut config = mandara_config::ShellConfig::default();
-        config.compositor.input.keyboard.labels = [("us".to_string(), "EN".to_string()), ("English (UK)".to_string(), "UK".to_string())].into();
-        let config = std::sync::Arc::new(config);
+        let labels = |pairs: &[(&str, &str)]| {
+            let mut config = mandara_config::ShellConfig::default();
+            config.compositor.input.keyboard.labels = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            std::sync::Arc::new(config)
+        };
+        let config = labels(&[("us", "EN"), ("English (UK)", "UK")]);
         let mut custom = CustomLabel::default();
         // A label keyed by what the compositor reports needs no catalog.
         assert_eq!(custom.resolve("English (UK)", &config, || config.clone()), None);
         assert_eq!(custom.label(), Some("UK"));
         assert_eq!(custom.resolve("English (UK)", &config, || unreachable!("unchanged: no snapshot")), None);
-        // A description needs its xkb name from the catalog.
+        // A description needs its xkb name from the catalog, asked once.
         let generation = custom.resolve("English (US)", &config, || config.clone()).expect("a catalog lookup");
         assert_eq!(custom.label(), None, "no label until the catalog answers");
-        assert!(custom.answer(generation, Some("EN".into())));
+        let edited = labels(&[("us", "EN"), ("de", "DE")]);
+        assert_eq!(custom.resolve("English (US)", &edited, || edited.clone()), None, "one lookup in flight");
+        assert!(custom.answer(generation, Some("us".into())));
+        assert_eq!(custom.resolve("English (US)", &edited, || edited.clone()), None);
         assert_eq!(custom.label(), Some("EN"));
-        assert_eq!(custom.resolve("English (US)", &config, || unreachable!()), None, "resolved once");
+        assert_eq!(custom.resolve("English (US)", &edited, || unreachable!()), None, "resolved once");
+        // A config edit relabels from the name found, without the catalog.
+        let renamed = labels(&[("us", "US")]);
+        assert_eq!(custom.resolve("English (US)", &renamed, || renamed.clone()), None);
+        assert_eq!(custom.label(), Some("US"));
         // A late answer for an older layout is ignored.
-        let stale = custom.resolve("German", &config, || config.clone()).expect("lookup");
+        let stale = custom.resolve("German", &renamed, || renamed.clone()).expect("lookup");
         custom.resolve("English (UK)", &config, || config.clone());
-        assert!(!custom.answer(stale, Some("DE".into())));
+        assert!(!custom.answer(stale, Some("de".into())));
         assert_eq!(custom.label(), Some("UK"));
         // The cache holds the config weakly.
         assert_eq!(std::sync::Arc::strong_count(&config), 1);
     }
 
-    /// A config label edit changes a warm badge even when the hardware layout stays put.
     #[test]
     fn label_cache_tracks_layout_override_and_removal() {
         let mut labels = LayoutLabel::default();
