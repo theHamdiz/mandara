@@ -1103,6 +1103,12 @@ pub struct PluginsConfig {
     /// shell checks every request against this table when it arrives.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub grants: BTreeMap<String, PluginGrant>,
+    /// How many times each plugin was switched off or removed, kept by
+    /// [`crate::ConfigStore::update`] (`plugin_switches`). Studio compares
+    /// it to notice a switch-off it never saw, such as off and straight
+    /// back on from the terminal. Machine-local, like the switches.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub switch_offs: BTreeMap<String, u32>,
 }
 
 /// The person's grants for one third-party plugin.
@@ -1196,11 +1202,18 @@ impl Default for PluginsConfig {
             removed_places: BTreeMap::new(),
             settings: BTreeMap::new(),
             grants: BTreeMap::new(),
+            switch_offs: BTreeMap::new(),
         }
     }
 }
 
 impl PluginsConfig {
+    /// How many times plugin `id` was switched off or removed (see
+    /// [`PluginsConfig::switch_offs`]).
+    pub fn switch_offs(&self, id: &str) -> u32 {
+        self.switch_offs.get(id).copied().unwrap_or(0)
+    }
+
     /// Whether the opt-in plugin `id` is switched on: listed as enabled and
     /// neither disabled nor removed. Only meaningful for plugins that ship
     /// switched off (for the rest, ask the plugin registry), and usable

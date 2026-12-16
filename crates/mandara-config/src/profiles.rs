@@ -236,8 +236,8 @@ pub fn snapshot_paths(
 /// What a plugin may do, and whether it is on, off or removed, is decided
 /// by the person (at the grant prompt, the switch, Remove and Restore),
 /// never by a file: `next` takes `current`'s grants, its enabled / disabled
-/// lists and its removed plugins with where each sat, whatever a profile or
-/// an imported settings file said about them. (`ConfigStore::update`
+/// lists, its switch-off counts and its removed plugins with where each sat,
+/// whatever a profile or an imported settings file said about them. (`ConfigStore::update`
 /// accepts any grant of a plugin that had none.)
 ///
 /// A removed plugin stays out of every layout, so `next`'s bar and sidebar
@@ -251,6 +251,7 @@ pub fn keep_plugin_authority(next: &mut ShellConfig, current: &ShellConfig) {
     next.plugins.grants = live.grants.clone();
     next.plugins.enabled = live.enabled.clone();
     next.plugins.disabled = live.disabled.clone();
+    next.plugins.switch_offs = live.switch_offs.clone();
     let mut theirs = std::mem::take(&mut next.plugins.removed_places);
     for id in std::mem::take(&mut next.plugins.removed).iter().filter(|id| !live.is_removed(id)) {
         if let Some(place) = theirs.remove(id)

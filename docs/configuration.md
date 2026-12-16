@@ -40,9 +40,13 @@ load (in memory; the next write saves it), never losing what it had on:
 ones you switched off; a plugin in neither follows its default. Exports
 (`config export --changes-only`) keep these version keys, and imports of
 older exports are upgraded the same way. An import (and applying a profile)
-never changes `[plugins]` `grants`, `enabled`, `disabled`, `removed` or
-`removed_places`: those stay as they are on this machine, and permissions
-are given in Studio → Plugins. A plugin you removed stays removed and out of
+never changes `[plugins]` `grants`, `enabled`, `disabled`, `switch_offs`,
+`removed` or `removed_places`: those stay as they are on this machine, and
+permissions are given in Studio → Plugins. `switch_offs` counts how many
+times each plugin was switched off or removed (Mandara keeps it, so Studio
+notices a switch-off it never saw, such as `plugins disable` and `enable`
+from the terminal in quick succession); it only grows, and a config without
+it starts at zero. A plugin you removed stays removed and out of
 the bar and sidebar even when the imported layout shows it; Restore puts it
 back where you had it, or else where that layout had it.
 
