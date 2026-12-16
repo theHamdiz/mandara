@@ -127,17 +127,23 @@ Mandara.
   `SHA256SUMS` and `update.json`, and writes it next to `mandara`
   atomically.
 - **Updates:** Studio → About → Update now updates every installed
-  companion together with Mandara, and rolling back puts both back. A
+  companion together with Mandara, and rolling back puts both back. It
+  also adds a missing companion that a feature you use needs: the agent
+  when it is on or set up, the wallpaper generator when its plugin or its
+  schedule is on, Boot look when its plugin is on; it never downloads one
+  for a feature you don't use. Companions are downloaded and checked before
+  Mandara itself is replaced, then put in place together with it. A
   companion that can't be updated (its download failed, say) keeps its old
   copy beside the new Mandara, is reported (on the update card and by
-  `mandara update apply`), and is never left half-written. Until it is
-  updated it refuses the new Mandara's requests, and Studio says it must be
-  updated before use. To repair it, **reopen Studio first** (the Studio
-  still open is the previous release, and its install is refused once a
-  newer Mandara is on disk), then press **Update** under AI Shell Agent. Or
-  run `mandara companion install agent`; a Mandara still running the
-  previous version (one that didn't restart after the update) needs a
-  restart before it uses the new agent. An update offer shown before another
+  `mandara update apply`, naming the Studio page it is installed from), and
+  is never left half-written. Until it is updated it refuses the new
+  Mandara's requests, and Studio says it must be updated before use. To
+  repair it, **reopen Studio first** (the Studio still open is the previous
+  release, and its install is refused once a newer Mandara is on disk),
+  then press **Update** on its Studio page. Or run
+  `mandara companion install <id>`; a Mandara still running the previous
+  version (one that didn't restart after the update) needs a restart
+  before it uses the new companion. An update offer shown before another
   update or install finished is refused once that newer Mandara says its
   version. The version being replaced becomes `mandara.old` before the new
   one is switched in. An update stopped after that switch (killed, or the
@@ -181,6 +187,16 @@ Mandara.
   or its companions changed since it started. When putting a file back
   fails, the error names every file concerned and where the replaced one
   is kept.
+- **Updating from 0.53 or earlier:** those versions had the agent, the
+  wallpaper generator and Boot look built in, so their updater installs the
+  new Mandara without companions. The first time each new version starts,
+  Mandara looks for the companions the features you use need (the same
+  rule as above) and, when it installed itself, installs the missing ones
+  quietly, from the same signed release, in the background; it does the
+  same for one left on another version by a failed download. If that
+  fails, one notification says why and offers **Install**. A package
+  install instead gets a notification to install or update the Mandara
+  package. This happens once per version.
 - **Packages:** the Arch packages, `.deb`, `.rpm` and the Nix package ship
   every companion next to `mandara`. Studio then shows "Installed by your
   package manager" instead of the buttons.

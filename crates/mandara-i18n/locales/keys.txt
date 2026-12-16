@@ -490,6 +490,7 @@ Add, select, reorder or switch a bar off. The settings below apply to the select
 Added
 Added by the {plugin} plugin
 Added here
+Added the {title} ({version}), which a feature you use needs
 Added {account}
 Added {name}
 Added {n} accounts from the QR code
@@ -3761,7 +3762,6 @@ Installing system packages is turned off.
 Installing {app}… {pct}%
 Installing {percent}%
 Installing {percent}% · Cancel
-Installing {title}…
 Installing…
 Installs system-wide with {manager}
 Installs them to ~/.local/share/icons
@@ -8608,9 +8608,10 @@ The {corner} corner has no action
 The {language} language pack was downloaded but couldn't be loaded
 The {title} at {path} isn't ready ({problem}); reinstall it with `mandara companion install {id}`
 The {title} at {path} was installed while this install ran; nothing was changed, so run the install again
+The {title} couldn't be added with this update ({error}). Reopen Studio and install it in Studio → {page}, or run `mandara companion install {id}`.
 The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again
 The {title} was removed while this install ran, so it stays removed
-The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`.
+The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again in Studio → {page}, or run `mandara companion install {id}`.
 The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards
 The × on a popup only hides it; it stays in the history
 Their button and mark turn coral
@@ -9474,6 +9475,7 @@ Warn when a mouse, keyboard or headset runs low
 Warning
 Warning before the action
 Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`
+Warning: the {title}, which a feature you use needs, couldn't be added ({error}); run `mandara companion install {id}`
 Warning: {note}
 Wash strength
 Wash with care, then pray two rak'ahs with your whole heart.
@@ -10549,6 +10551,7 @@ your default
 {author}, {work}
 {binary} answered with more than expected
 {binary} failed ({status})
+{binary} is installed beside Mandara and ready to use.
 {binary} stopped in the middle of its answer
 {binary} took too long and was stopped
 {binary}: Mandara's Boot look engine, started by the shell.
@@ -10962,7 +10965,12 @@ your default
 {theme}: {error}
 {time} left
 {time} today
+{title} is installed
+{title} needs its companion
 {title} needs its companion program, {binary}, which isn't installed. Install it in Studio → {page}, or with `mandara companion install {id}`.
+{title} now runs in its own program, {binary}, and installing it didn't work ({error}). Press Install to try again, or install it in Studio → {page} or with `mandara companion install {id}`.
+{title} now runs in its own program, {binary}, which isn't installed: {reason}
+{title} now runs in its own program, {binary}, which your Mandara package didn't install. Install or update Mandara's package with your package manager, then restart Mandara.
 {tool} couldn't add the packages. Add them later with: {command}
 {tool} isn't installed, so Mandara can't add system packages. Add these with your system's own tools: {packages}
 {tool} rejected the result, so nothing was changed: {report}

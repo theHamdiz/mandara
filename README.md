@@ -300,7 +300,10 @@ Inference runs offline on your CPU; its worker exits when finished or closed.
 [Setup and model sizes](docs/command-agent.md) ·
 [Companions](docs/command-agent.md#companions). The wallpaper generator
 (`mandara-wallgen`) and Boot look (`mandara-boot-look`) are companions too,
-installed from their Studio pages.
+installed from their Studio pages. Updating from 0.53 or earlier, where
+they were built in, Mandara installs the ones the features you use need
+when the new version first starts
+([details](docs/install.md#updating-from-053-or-earlier)).
 
 ## License
 

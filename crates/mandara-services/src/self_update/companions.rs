@@ -16,10 +16,17 @@
 //! download them.
 //!
 //! When the shell updates itself ([`super::apply`]), every installed
-//! companion is updated to the same version afterwards, its previous copy
-//! kept as `<binary>.old` for [`super::install::rollback`]. A companion that
-//! fails to update keeps its old copy and is reported; the shell update
-//! itself is never undone for it.
+//! companion, and every missing one a feature in use needs ([`wanted_by`]),
+//! is downloaded and staged first, then put in place with the shell under
+//! one lock, its previous copy kept as `<binary>.old` for
+//! [`super::install::rollback`]. A companion that fails to download keeps
+//! its old copy and is reported; the shell update itself is never undone
+//! for it.
+//!
+//! An update from a version that had a feature built in leaves no
+//! companion for it: the first start of each version looks for companions
+//! features in use need and installs them ([`restore_missing`]), or says
+//! how to get them. Nothing is downloaded for a feature not in use.
 //!
 //! **Rollback pairs.** A companion's `<binary>.old` is only restored with
 //! the shell's `mandara.old` it was kept with ([`Backup`]), and only kept
@@ -32,7 +39,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use mandara_delta::{MANIFEST_FILE, Manifest, Target};
-use mandara_i18n::{t, tf, tr};
+use mandara_i18n::{t, tf, tk, tr};
 pub(crate) use mandara_version::companions::identity;
 use mandara_version::companions::{Backup, Handshake, LOCK_TIMEOUT, LockError, Malformed, ShellLock, backup_of, drop_backup, pair, pair_path};
 pub use mandara_version::companions::{AGENT, ALL, BOOT_LOOK, Companion, INFO_FLAG, WALLGEN, find};
@@ -69,6 +76,86 @@ pub fn locate(companion: &Companion) -> Option<PathBuf> {
 pub fn present(companion: &Companion) -> bool {
     locate(companion).is_some_and(|path| path.is_file())
 }
+
+/// The Studio page `companion` is installed from (an English key: translate
+/// with `tr`), for every message that sends you there.
+pub fn studio_page(companion: &Companion) -> &'static str {
+    match companion.id {
+        "wallgen" => tk("Wallpaper → Generator"),
+        "boot-look" => tk("Themes → Boot"),
+        _ => tk("AI Shell Agent"),
+    }
+}
+
+/// A set of companions: the ones features in use need ([`wanted_by`]).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wanted(u8);
+
+// One bit per companion.
+const _: () = assert!(ALL.len() <= u8::BITS as usize);
+
+impl Wanted {
+    /// No companion.
+    pub const NONE: Wanted = Wanted(0);
+
+    fn bit(companion: &Companion) -> u8 {
+        ALL.iter().position(|c| c.id == companion.id).map_or(0, |i| 1 << i)
+    }
+
+    /// This set and `companion`.
+    pub fn with(self, companion: &Companion) -> Wanted {
+        Wanted(self.0 | Self::bit(companion))
+    }
+
+    /// This set without `companion`.
+    pub fn without(self, companion: &Companion) -> Wanted {
+        Wanted(self.0 & !Self::bit(companion))
+    }
+
+    pub fn contains(self, companion: &Companion) -> bool {
+        self.0 & Self::bit(companion) != 0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The companions in the set, in [`ALL`]'s order.
+    pub fn iter(self) -> impl Iterator<Item = &'static Companion> {
+        ALL.iter().copied().filter(move |c| self.contains(c))
+    }
+}
+
+/// Whether the built-in plugin `id`, one that ships switched off, is on in
+/// `plugins`: switched on, and neither switched off nor removed since. The
+/// wallpaper generator and Boot look both ship switched off, so this is
+/// what the plugin registry decides for them too.
+pub fn opt_in_plugin_on(plugins: &mandara_config::PluginsConfig, id: &str) -> bool {
+    plugins.enabled.iter().any(|e| e == id) && !plugins.disabled.iter().any(|d| d == id) && !plugins.is_removed(id)
+}
+
+/// The companions the features in use in `config` need, and nothing else:
+///
+/// - the AI Shell Agent, when it is switched on or its settings were
+///   changed from the defaults;
+/// - the wallpaper generator, when its plugin is on or its schedule is;
+/// - Boot look, when its plugin is on.
+pub fn wanted_by(config: &mandara_config::ShellConfig) -> Wanted {
+    let agent = &config.launcher.agent;
+    let agent_used = agent.enabled || *agent != mandara_config::agent::AgentConfig::default();
+    let wallgen_used = opt_in_plugin_on(&config.plugins, mandara_config::wallgen::WALLGEN_ID) || mandara_config::wallgen::WallgenSettings::from_plugins(&config.plugins).schedule.enabled;
+    let boot_used = opt_in_plugin_on(&config.plugins, BOOT_LOOK_PLUGIN);
+    let mut wanted = Wanted::NONE;
+    for (companion, used) in [(&AGENT, agent_used), (&WALLGEN, wallgen_used), (&BOOT_LOOK, boot_used)] {
+        if used {
+            wanted = wanted.with(companion);
+        }
+    }
+    wanted
+}
+
+/// The Boot look plugin's id.
+const BOOT_LOOK_PLUGIN: &str = "boot-look";
 
 /// What a companion answered.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -414,34 +501,81 @@ fn commit(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn Fn() 
 /// path ([`access`]) and folders synced with `sync` ([`install::fsync_dir`];
 /// tests make it fail).
 fn commit_with(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn Fn() -> bool, access: &dyn Fn(&Path) -> Access, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> std::io::Result<install::Replaced> {
+    // Already this very file (a repair or reinstall of the same version)
+    // that you can run, or yours and made runnable again: nothing is
+    // replaced, so no rollback copy is made of it either. Someone else's
+    // that you can't run is replaced below by a copy of your own, as any
+    // other file is (when the folder lets you).
+    if holds(dest, bin) && make_executable(dest, access)? {
+        return Ok(placed(dest, sync(dest.parent().unwrap_or(Path::new(".")))));
+    }
+    commit_file(dest, stage(dest, bin)?, shell_backup, same_release, sync)
+}
+
+/// How a companion in place at `dest` ended, its folder `synced` or not
+/// ([`install::Replaced`]).
+fn placed(dest: &Path, synced: std::io::Result<()>) -> install::Replaced {
+    match synced {
+        Ok(()) => install::Replaced::Done,
+        Err(e) => install::Replaced::NotSynced(tf(
+            "{path} is in place, but its folder couldn't be saved to disk for certain ({error}); installing it again saves it, and until then the machine going down may bring the previous copy back",
+            &[("path", &dest.display()), ("error", &e)],
+        )),
+    }
+}
+
+/// Whether you can run the file at `path` (`access`), once its
+/// permission to run is put back when it is yours and lost it ([`Access`]).
+/// `false`: someone else's you can't run, so it must be replaced by a copy
+/// of your own.
+fn make_executable(path: &Path, access: &dyn Fn(&Path) -> Access) -> std::io::Result<bool> {
+    match access(path) {
+        Access::Run => Ok(true),
+        Access::Repair => {
+            repair_mode(path)?;
+            Ok(access(path) == Access::Run)
+        }
+        Access::Neither => Ok(false),
+    }
+}
+
+/// Puts back the permission to run the file at `path` (yours, which lost
+/// it), on the very file (no copy, the same inode), and syncs it so the
+/// repair is on disk before it counts: opened without waiting (a FIFO
+/// put there would never answer), changed only when it is a regular file.
+fn repair_mode(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tf("{path} isn't a regular file", &[("path", &path.display())])));
+    }
+    file.set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
+    file.sync_all()
+}
+
+/// Writes `bin` beside `dest` under a staging name of its own (executable,
+/// synced), ready to be renamed into place by [`commit_file`]. Removed when
+/// dropped, unless it was renamed into place: a failed install never leaves
+/// it behind, and never removes another's.
+fn stage(dest: &Path, bin: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
-    // Already this very file (a repair or reinstall of the same version)
-    // that you can run: nothing is replaced, so no rollback copy is made of
-    // it either. Yours but not runnable: its permission to run is put back
-    // in place. Someone else's that you can't run: it is replaced below by
-    // a copy of your own, as any other file is (when the folder lets you).
     let dir = dest.parent().unwrap_or(Path::new("."));
-    if holds(dest, bin) {
-        match access(dest) {
-            Access::Run => return Ok(placed(dest, sync(dir))),
-            Access::Repair => {
-                repair_mode(dest)?;
-                if access(dest) == Access::Run {
-                    return Ok(placed(dest, sync(dir)));
-                }
-            }
-            Access::Neither => {}
-        }
-    }
     std::fs::create_dir_all(dir)?;
     let name = dest.file_name().unwrap_or_default().to_string_lossy();
-    // Removed when dropped, unless it was renamed into place: a failed
-    // install never leaves it behind, and never removes another's.
     let mut staged = tempfile::Builder::new().prefix(&format!(".{name}.")).suffix(STAGED_SUFFIX).tempfile_in(dir)?;
     staged.write_all(bin)?;
     staged.as_file().set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
     staged.as_file().sync_all()?;
+    Ok(staged)
+}
+
+/// [`commit`] of a file already [`stage`]d beside `dest`: keeps the
+/// rollback copy that goes with the shell's, then renames it into place,
+/// folders synced with `sync` (how it ended: [`commit`]).
+/// Call with the shell locked ([`lock_for`]).
+fn commit_file(dest: &Path, staged: tempfile::NamedTempFile, shell_backup: &Path, same_release: &dyn Fn() -> bool, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> std::io::Result<install::Replaced> {
+    let dir = dest.parent().unwrap_or(Path::new("."));
     match backup_of(dest, shell_backup) {
         Backup::Ours => {}
         Backup::None | Backup::Stale if shell_backup.is_file() && dest.is_file() && same_release() => {
@@ -462,32 +596,6 @@ fn commit_with(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn 
     sync(dir)?;
     staged.persist(dest).map_err(|e| e.error)?;
     Ok(placed(dest, sync(dir)))
-}
-
-/// Puts back the permission to run the file at `path` (yours, which lost
-/// it), on the very file (no copy, the same inode), and syncs it so the
-/// repair is on disk before it counts: opened without waiting (a FIFO
-/// put there would never answer), changed only when it is a regular file.
-fn repair_mode(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tf("{path} isn't a regular file", &[("path", &path.display())])));
-    }
-    file.set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
-    file.sync_all()
-}
-
-/// How a companion in place at `dest` ended, its folder `synced` or not
-/// ([`install::Replaced`]).
-fn placed(dest: &Path, synced: std::io::Result<()>) -> install::Replaced {
-    match synced {
-        Ok(()) => install::Replaced::Done,
-        Err(e) => install::Replaced::NotSynced(tf(
-            "{path} is in place, but its folder couldn't be saved to disk for certain ({error}); installing it again saves it, and until then the machine going down may bring the previous copy back",
-            &[("path", &dest.display()), ("error", &e)],
-        )),
-    }
 }
 
 /// The release of `version` (`releases/tags/v<version>`).
@@ -609,95 +717,256 @@ fn remove_at(path: &Path) -> Result<(), String> {
     mandara_version::companions::remove_companion(path).map_err(|e| e.to_string())
 }
 
+/// The action key of a notification offering to install a companion
+/// (`<prefix><id>`); the shell answers it with [`install`].
+pub const INSTALL_ACTION_PREFIX: &str = "mandara.companion-install:";
+
+/// Where the check at start for companions missing after an update
+/// ([`restore_missing`]) records the versions it ran for, in the cache
+/// folder (a file of its own, so it never races the update notifications'
+/// record).
+const RESTORED_FILE: &str = "companions-restored.json";
+/// Its key in that record.
+const RESTORED_KEY: &str = "companions";
+
+/// What [`restore_missing`] did about one missing companion that a feature
+/// in use needs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// Installed, quietly: nothing to say.
+    Installed(&'static Companion),
+    /// Installing it failed (why): the notification offers to try again.
+    Failed(&'static Companion, String),
+    /// A package manager installed Mandara, and its package must bring the
+    /// companion: the notification says so.
+    Package(&'static Companion),
+    /// It can't be installed here (why, [`refusal`]).
+    Refused(&'static Companion, String),
+}
+
+impl Notice {
+    pub fn companion(&self) -> &'static Companion {
+        match self {
+            Notice::Installed(c) | Notice::Failed(c, _) | Notice::Package(c) | Notice::Refused(c, _) => c,
+        }
+    }
+
+    /// The notification it needs (summary and body, translated); `None`
+    /// for one installed quietly.
+    pub fn message(&self) -> Option<(String, String)> {
+        let c = self.companion();
+        let body = match self {
+            Notice::Installed(_) => return None,
+            Notice::Failed(_, error) => return Some(failed_message(c, error)),
+            Notice::Package(_) => tf("{title} now runs in its own program, {binary}, which your Mandara package didn't install. Install or update Mandara's package with your package manager, then restart Mandara.", &[("title", &tr(c.title)), ("binary", &c.binary)]),
+            Notice::Refused(_, reason) => tf("{title} now runs in its own program, {binary}, which isn't installed: {reason}", &[("title", &tr(c.title)), ("binary", &c.binary), ("reason", reason)]),
+        };
+        Some((needs_summary(c), body))
+    }
+
+    /// The Install action its notification offers, `(key, label)`.
+    pub fn action(&self) -> Option<(String, String)> {
+        matches!(self, Notice::Failed(..)).then(|| install_action(self.companion()))
+    }
+}
+
+/// "{title} needs its companion", translated.
+fn needs_summary(companion: &Companion) -> String {
+    tf("{title} needs its companion", &[("title", &tr(companion.title))])
+}
+
+/// The notification for a companion a feature in use needs that couldn't
+/// be installed (`error`): summary and body, translated. It goes with
+/// [`install_action`].
+pub fn failed_message(companion: &Companion, error: &str) -> (String, String) {
+    let body = tf(
+        "{title} now runs in its own program, {binary}, and installing it didn't work ({error}). Press Install to try again, or install it in Studio → {page} or with `mandara companion install {id}`.",
+        &[("title", &tr(companion.title)), ("binary", &companion.binary), ("error", &error), ("page", &tr(studio_page(companion))), ("id", &companion.id)],
+    );
+    (needs_summary(companion), body)
+}
+
+/// The notification for a companion just installed from one: summary and
+/// body, translated.
+pub fn installed_message(companion: &Companion) -> (String, String) {
+    (tf("{title} is installed", &[("title", &tr(companion.title))]), tf("{binary} is installed beside Mandara and ready to use.", &[("binary", &companion.binary)]))
+}
+
+/// The Install action for `companion`, `(key, label)`.
+pub fn install_action(companion: &Companion) -> (String, String) {
+    (format!("{INSTALL_ACTION_PREFIX}{}", companion.id), t("Install").to_string())
+}
+
+/// The companion an action key ([`install_action`]) asks to install.
+pub fn install_action_target(key: &str) -> Option<&'static Companion> {
+    key.strip_prefix(INSTALL_ACTION_PREFIX).and_then(find)
+}
+
+/// Once per shell version, when the shell starts: each companion a feature
+/// in use needs (`wanted`) that isn't installed beside the running shell
+/// (an update from a version that had the feature built in, or a companion
+/// removed since) is installed when Mandara manages itself, through the
+/// same verified path as `mandara companion install`; so is one that
+/// isn't this version's (its download failed during the update).
+/// Otherwise, or when that fails, what to tell you is returned. Blocking:
+/// call on a background thread.
+pub fn restore_missing(wanted: Wanted) -> Vec<Notice> {
+    let shell = mandara_config::paths::self_exe();
+    let current = |c: &Companion, path: &Path| matches!(probe(c, path), State::Ready { current: true, .. });
+    let notices = restore_missing_with(&mandara_config::paths::cache_dir().join(RESTORED_FILE), super::running_version(), &shell, ownership(&shell), wanted, &current, &|c| install(c, &|_| {}).map(drop));
+    for n in &notices {
+        match n {
+            Notice::Installed(c) => tracing::info!("{} was missing for a feature in use; installed it", c.binary),
+            Notice::Failed(c, e) => tracing::warn!("{} is missing for a feature in use and couldn't be installed: {e}", c.binary),
+            Notice::Package(c) | Notice::Refused(c, _) => tracing::warn!("{} is missing for a feature in use", c.binary),
+        }
+    }
+    notices
+}
+
+/// [`restore_missing`] for the shell at `shell` (managed as `ownership`) of
+/// `version`, recorded in `record`; `current` says whether an installed
+/// companion is `version`'s (asked only of companions Mandara manages
+/// itself), and `install` installs one. Nothing is done again once it was
+/// done for `version`; a run stopped before the end is done again at the
+/// next start. A development build builds its companions itself, so
+/// nothing is said about it.
+pub fn restore_missing_with(record: &Path, version: &str, shell: &Path, ownership: Ownership, wanted: Wanted, current: &dyn Fn(&Companion, &Path) -> bool, install: &dyn Fn(&'static Companion) -> Result<(), String>) -> Vec<Notice> {
+    if super::recorded(record, RESTORED_KEY, version) {
+        return Vec::new();
+    }
+    let notices = wanted
+        .iter()
+        .filter_map(|c| {
+            let installed = mandara_version::companions::path_for(c, shell).filter(|p| p.is_file());
+            match (ownership, installed) {
+                (Ownership::SelfManaged, Some(path)) if current(c, &path) => None,
+                (Ownership::SelfManaged, _) => Some(match install(c) {
+                    Ok(()) => Notice::Installed(c),
+                    Err(e) => Notice::Failed(c, e),
+                }),
+                (_, Some(_)) | (Ownership::Dev, None) => None,
+                (Ownership::Managed, None) => Some(Notice::Package(c)),
+                (Ownership::ReadOnly, None) => Some(Notice::Refused(c, refusal(c, ownership, shell).unwrap_or_default())),
+            }
+        })
+        .collect();
+    super::record(record, RESTORED_KEY, version);
+    notices
+}
+
 /// How updating one companion with the shell went.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompanionUpdate {
     pub id: &'static str,
     pub title: &'static str,
-    /// Why it wasn't updated (it keeps its previous version).
+    /// It wasn't installed: a feature in use needs it, so the update added
+    /// it ([`ApplyOptions::wanted`](super::ApplyOptions::wanted)).
+    pub added: bool,
+    /// Why it wasn't updated (it keeps its previous version) or added.
     pub error: Option<String>,
-    /// Updated, but its folder couldn't be saved to disk for certain
-    /// (translated; installing it again saves it).
+    /// Updated or added, but its folder couldn't be saved to disk for
+    /// certain (translated; installing it again saves it).
     pub incomplete: Option<String>,
 }
 
-/// After the shell at `exe` was replaced by `info`'s version: updates every
-/// companion installed beside it to that version, one at a time (so at most
-/// one companion is held in memory), each written with the shell and
-/// companion folder locked and only while `exe` is still the shell just
-/// installed: `shell`, its identity read while the replacement still held
-/// the lock (`None`: it couldn't be read, so no companion is touched and
-/// each says why). Each keeps its previous copy for rollback, paired with the
-/// shell's; one that fails keeps its current copy (which is what goes with
-/// the shell's rollback copy now) and drops a stale rollback copy.
-///
-/// A companion removed while its download ran stays removed (and isn't
-/// listed). One replaced meanwhile counts as updated only when it is the
-/// very file this update would write; anything else (another party put
-/// another file there) is reported as a conflict and left as it is.
-pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Option<&str>, progress: &dyn Fn(Progress)) -> Vec<CompanionUpdate> {
+/// One companion readied for an update before the shell is replaced:
+/// downloaded, verified and written beside the shell under a staging name
+/// ([`stage_for_update`]), or why it couldn't be. [`commit_staged`] puts it
+/// in place; dropped unused, its staging file goes.
+pub struct Staged {
+    companion: &'static Companion,
+    path: PathBuf,
+    /// Its identity when the update began (`None`: it wasn't installed and
+    /// is being added for a feature in use).
+    before: Option<String>,
+    file: Result<StagedFile, String>,
+}
+
+/// A staged companion executable and what it holds (as `update.json`
+/// published it, and as it was verified).
+struct StagedFile {
+    file: tempfile::NamedTempFile,
+    size: u64,
+    sha256: String,
+}
+
+/// Before the shell at `exe` is replaced by `info`'s version: readies each
+/// companion installed beside it, and each missing one a feature in use
+/// needs (`wanted`), for that version, one at a time (so at most one
+/// companion is held in memory): downloaded and checked against the signed
+/// release, then written beside the shell under a staging name. Nothing is
+/// put in place yet. A companion that can't be readied carries why.
+pub(crate) fn stage_for_update(info: &super::UpdateInfo, exe: &Path, wanted: Wanted, progress: &dyn Fn(Progress)) -> Vec<Staged> {
     let Some(sums) = info.signed_sums.as_deref() else { return Vec::new() };
-    let shell_backup = install::backup_path(exe);
     let mut out = Vec::new();
     for companion in ALL.iter().copied() {
-        let Some(path) = mandara_version::companions::path_for(companion, exe).filter(|p| p.is_file()) else { continue };
+        let Some(path) = mandara_version::companions::path_for(companion, exe) else { continue };
+        // What is there now, read before anything is downloaded: what
+        // changes meanwhile is decided again under the lock.
         let before = identity(&path);
-        let result = match (shell, info.companions.get(companion.id)) {
-            (None, _) => Err(tf("{path} changed while its companions were updating", &[("path", &exe.display())])),
-            (Some(_), None) => Err(tf("Mandara {version} has no {title} for {target}", &[("version", &info.latest), ("title", &tr(companion.title)), ("target", &info.target)])),
-            (Some(shell), Some(d)) => fetch_binary(companion, d, sums, progress).and_then(|bin| {
-                progress(Progress::Step(tf("Installing {title}…", &[("title", &tr(companion.title))])));
-                update_one(companion, exe, shell, &path, before.as_deref(), &bin, &same_release, &install::fsync_dir)
-            }),
-        };
-        match result {
-            Ok(None) => tracing::info!("{} was removed while it downloaded; it stays removed", companion.binary),
-            Ok(Some(replaced)) => {
-                let incomplete = match replaced {
-                    install::Replaced::Done => None,
-                    install::Replaced::NotSynced(why) => Some(why),
-                };
-                out.push(CompanionUpdate { id: companion.id, title: companion.title, error: None, incomplete });
-            }
-            Err(e) => {
-                tracing::warn!("{} wasn't updated: {e}", companion.binary);
-                // A stale copy that couldn't be dropped is reported too.
-                let e = match shell.map(|shell| drop_stale_backup(companion, exe, shell, &path, &shell_backup)) {
-                    Some(Err(kept)) => format!("{e}; {kept}"),
-                    _ => e,
-                };
-                out.push(CompanionUpdate { id: companion.id, title: companion.title, error: Some(e), incomplete: None });
-            }
+        if before.is_none() && !wanted.contains(companion) {
+            continue;
         }
+        let file = match info.companions.get(companion.id) {
+            None => Err(tf("Mandara {version} has no {title} for {target}", &[("version", &info.latest), ("title", &tr(companion.title)), ("target", &info.target)])),
+            Some(d) => fetch_binary(companion, d, sums, progress)
+                .and_then(|bin| stage(&path, &bin).map_err(|e| format!("{}: {e}", path.display())))
+                .map(|file| StagedFile { file, size: d.binary_size, sha256: d.binary_sha256.clone() }),
+        };
+        out.push(Staged { companion, path, before, file });
     }
     out
 }
 
-/// The downloaded companion `bin` written at `path` beside the shell at
-/// `exe`, under the shell's lock, once an update of the shell stopped
-/// halfway is settled ([`settle`]: until then `mandara.old` may be the
-/// slot that update reassigned, not the copy of the shell this one
-/// replaced); only while `exe` is still `shell`. `None`: the companion
-/// was removed while it downloaded (it was `before` then), and stays
-/// removed; else how it was put in place ([`commit`]), folders synced
-/// with `sync`. `same` is [`same_release`] (tests answer for both).
-fn update_one(companion: &Companion, exe: &Path, shell: &str, path: &Path, before: Option<&str>, bin: &[u8], same: &dyn Fn(&Companion, &Path, &Path) -> bool, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<Option<install::Replaced>, String> {
-    let _lock = lock_for(exe)?;
-    settle(companion, exe)?;
-    if identity(exe).as_deref() != Some(shell) {
-        return Err(tf("{path} changed while its companions were updating", &[("path", &exe.display())]));
-    }
-    let Some(now) = slot(path)? else { return Ok(None) };
+/// Right after the shell at `exe` was replaced by `info`'s version, with
+/// the shell and companion folder still locked (`_lock`): puts each
+/// companion [`stage_for_update`] readied in place beside `shell`, the
+/// identity of the shell just installed (`None`: it couldn't be read, so no
+/// companion is touched and each says why). Each keeps its previous copy for
+/// rollback, paired with the shell's; one that failed keeps its current copy
+/// (which is what goes with the shell's rollback copy now) and drops a stale
+/// rollback copy.
+///
+/// A companion removed while its download ran stays removed (and isn't
+/// listed). One replaced (or, when it was being added, installed) meanwhile
+/// counts as done only when it is the very file this update would write;
+/// anything else (another party put another file there) is reported as a
+/// conflict and left as it is.
+pub(crate) fn commit_staged(staged: Vec<Staged>, info: &super::UpdateInfo, exe: &Path, shell: Option<&str>, lock: &ShellLock) -> Vec<CompanionUpdate> {
     let shell_backup = install::backup_path(exe);
-    if Some(now.as_str()) == before {
-        commit_with(path, bin, &shell_backup, &|| same(companion, path, &shell_backup), &access, sync).map(Some).map_err(|e| format!("{}: {e}", path.display()))
-    } else if replaced_with(path, bin, &access) {
-        // Put there by another install, whose own folder sync may have
-        // failed: synced again before it counts.
-        Ok(Some(placed(path, sync(path.parent().unwrap_or(Path::new("."))))))
-    } else {
-        Err(tf("another install changed {path} meanwhile", &[("path", &path.display())]))
+    let mut out = Vec::new();
+    for Staged { companion, path, before, file } in staged {
+        let added = before.is_none();
+        let result = match (shell, file) {
+            (None, _) => Err(tf("{path} changed while its companions were updating", &[("path", &exe.display())])),
+            (Some(_), Err(e)) => Err(e),
+            (Some(_), Ok(staged)) => commit_one(&path, before.as_deref(), staged, &shell_backup, &|| same_release(companion, &path, &shell_backup), &access, &install::fsync_dir),
+        };
+        match result {
+            Ok(None) => tracing::info!("{} was removed while it downloaded; it stays removed", companion.binary),
+            Ok(Some(replaced)) => {
+                if added {
+                    tracing::info!("{} {} added for a feature in use", companion.binary, info.latest);
+                }
+                let incomplete = match replaced {
+                    install::Replaced::Done => None,
+                    install::Replaced::NotSynced(why) => Some(why),
+                };
+                out.push(CompanionUpdate { id: companion.id, title: companion.title, added, error: None, incomplete });
+            }
+            Err(e) => {
+                tracing::warn!("{} wasn't updated: {e}", companion.binary);
+                // A stale copy that couldn't be dropped is reported too.
+                let e = match shell.map(|shell| drop_stale_backup(exe, shell, &path, &shell_backup, lock)) {
+                    Some(Err(kept)) => format!("{e}; {kept}"),
+                    _ => e,
+                };
+                out.push(CompanionUpdate { id: companion.id, title: companion.title, added, error: Some(e), incomplete: None });
+            }
+        }
     }
+    out
 }
 
 /// The identity of the companion file at `path`, looked at as the slot a
@@ -727,12 +996,55 @@ fn settle(companion: &Companion, exe: &Path) -> Result<(), String> {
     install::recover(exe).map_err(|e| tf("An update that was stopped halfway couldn't be settled ({error}), so the {title} wasn't installed", &[("error", &e), ("title", &tr(companion.title))]))
 }
 
+/// One companion readied by [`stage_for_update`] (`staged`), put in place
+/// at `path` under the lock: what was there when it was readied is
+/// `before`. `Ok(None)`: it was removed meanwhile and stays removed; else
+/// how it was put in place ([`commit`]), folders synced with `sync`.
+///
+/// - Unchanged since: when it already is the file the update would write
+///   and you can run it (or it is yours and made runnable again), nothing
+///   is replaced; otherwise the staged file goes in, keeping its rollback
+///   copy ([`commit_file`]).
+/// - Replaced (or installed) meanwhile: done only when it is exactly that
+///   file and you can run it ([`replaced_with`]); anything else is a
+///   conflict, left as it is.
+fn commit_one(path: &Path, before: Option<&str>, staged: StagedFile, shell_backup: &Path, same_release: &dyn Fn() -> bool, access: &dyn Fn(&Path) -> Access, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<Option<install::Replaced>, String> {
+    let StagedFile { file, size, sha256 } = staged;
+    let at = |e: std::io::Error| format!("{}: {e}", path.display());
+    // Nothing there: removed meanwhile (it stays removed), or still to be
+    // added. Something that isn't a file (a folder took its place) is a
+    // conflict, never a silent skip.
+    let now = slot(path)?;
+    if now.is_none() && before.is_some() {
+        Ok(None)
+    } else if now.as_deref() == before {
+        if holds_sha(path, size, &sha256) && make_executable(path, access).map_err(at)? {
+            Ok(Some(placed(path, sync(path.parent().unwrap_or(Path::new("."))))))
+        } else {
+            commit_file(path, file, shell_backup, same_release, sync).map(Some).map_err(at)
+        }
+    } else if replaced_with(path, size, &sha256, access) {
+        // Put there by another install, whose own folder sync may have
+        // failed: synced again before it counts.
+        Ok(Some(placed(path, sync(path.parent().unwrap_or(Path::new("."))))))
+    } else {
+        Err(tf("another install changed {path} meanwhile", &[("path", &path.display())]))
+    }
+}
+
 /// Whether another install that replaced the companion at `path` while
 /// an update downloaded it put there exactly the file the update would
-/// write (`bin`), one you can run (`access`): only then does it count as
-/// updated.
-fn replaced_with(path: &Path, bin: &[u8], access: &dyn Fn(&Path) -> Access) -> bool {
-    holds(path, bin) && access(path) == Access::Run
+/// write (`size` bytes hashing to `sha256`), one you can run (`access`):
+/// only then does it count as updated.
+fn replaced_with(path: &Path, size: u64, sha256: &str, access: &dyn Fn(&Path) -> Access) -> bool {
+    holds_sha(path, size, sha256) && access(path) == Access::Run
+}
+
+/// Whether the file at `path` holds `size` bytes hashing to `sha256`, read
+/// a piece at a time (never whole in memory), and only when it is a
+/// regular file (never waited on: [`super::sha256_file`]).
+fn holds_sha(path: &Path, size: u64, sha256: &str) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == size) && super::sha256_file(path).is_ok_and(|sha| sha.eq_ignore_ascii_case(sha256))
 }
 
 /// What you (the user running Mandara) may do with an installed file.
@@ -788,21 +1100,12 @@ fn holds(path: &Path, bytes: &[u8]) -> bool {
 /// After a companion at `path` failed to follow the shell at `exe`: its
 /// rollback copy belonged to an older shell than the one `mandara.old` now
 /// holds (the current copy is what pairs with it), so it goes. Checked and
-/// dropped together under the lock, and only while `exe` is still `shell`:
-/// a retry that succeeded meanwhile paired the copy with the shell's. When
-/// the lock can't be taken or the copy can't be removed, it stays, and why
-/// is returned.
-fn drop_stale_backup(companion: &Companion, exe: &Path, shell: &str, path: &Path, shell_backup: &Path) -> Result<(), String> {
-    let dropped = lock_for(exe).and_then(|lock| {
-        // Stale only next to the shell's own rollback copy: an update of it
-        // stopped halfway is settled first ([`settle`]).
-        settle(companion, exe)?;
-        if identity(exe).as_deref() == Some(shell) && backup_of(path, shell_backup) == Backup::Stale {
-            drop_backup(path).map_err(|e| e.to_string())?;
-        }
-        drop(lock);
-        Ok(())
-    });
+/// dropped under the lock (`_lock`, held by the caller), and only while
+/// `exe` is still `shell`: a retry that succeeded meanwhile paired the copy
+/// with the shell's. When the copy can't be removed, it stays, and why is
+/// returned.
+fn drop_stale_backup(exe: &Path, shell: &str, path: &Path, shell_backup: &Path, _lock: &ShellLock) -> Result<(), String> {
+    let dropped = if identity(exe).as_deref() == Some(shell) && backup_of(path, shell_backup) == Backup::Stale { drop_backup(path).map_err(|e| e.to_string()) } else { Ok(()) };
     if let Err(e) = &dropped {
         tracing::warn!("{} keeps its rollback copy: {e}", path.display());
     }
@@ -1016,6 +1319,18 @@ mod tests {
         std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o744)).unwrap();
         let inode = std::fs::metadata(&agent).unwrap().ino();
         let foreign = |p: &Path| if std::fs::metadata(p).is_ok_and(|m| m.ino() == inode) { Access::Neither } else { access(p) };
+        // The size and SHA-256 an update would write.
+        let sum = |bytes: &[u8]| {
+            let f = dir.path().join("sum");
+            std::fs::write(&f, bytes).unwrap();
+            let sha = super::super::sha256_file(&f).unwrap();
+            std::fs::remove_file(&f).unwrap();
+            (bytes.len() as u64, sha)
+        };
+        let replaced_with = |path: &Path, bytes: &[u8], access: &dyn Fn(&Path) -> Access| {
+            let (size, sha) = sum(bytes);
+            replaced_with(path, size, &sha, access)
+        };
         assert!(!replaced_with(&agent, b"\x7fELF agent", &foreign), "a replacement you can't run isn't an update");
         commit_with(&agent, b"\x7fELF agent", &shell_backup, &|| true, &foreign, &install::fsync_dir).unwrap();
         let meta = std::fs::metadata(&agent).unwrap();
@@ -1107,44 +1422,39 @@ mod tests {
         assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent A");
     }
 
-    /// The updater's companion step, in both its branches, settles an
-    /// update of the shell stopped halfway before it looks at the shell's
-    /// rollback copy: until then `mandara.old` is the slot that update
-    /// reassigned to the shell installed now. A delayed download of the
-    /// agent for that shell keeps the agent it replaces, paired with the
-    /// shell it goes with; a failed one never drops that agent's copy.
+    /// The updater puts staged companions in place under the very lock its
+    /// shell replacement holds ([`super::replace_locked`]), and that
+    /// replacement settles an update stopped halfway first: `mandara.old`
+    /// then is the shell it replaced, never the slot a stopped update
+    /// reassigned, so the agent it replaces is kept with that shell.
     #[test]
     fn the_updaters_companion_step_settles_a_stopped_update_first() {
         // What each release answers: the last byte is its version.
-        let same = |_: &Companion, a: &Path, s: &Path| std::fs::read(a).unwrap().last() == std::fs::read(s).unwrap().last();
-        // Shell 1 → 2; agent 1 is still to follow.
-        let (_dir, exe, agent) = shell_with_agent();
-        let shell_backup = install::backup_path(&exe);
-        std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
-        install::replace(&exe, b"\x7fELF shell 2").unwrap();
-        let (shell, before) = (identity(&exe).unwrap(), identity(&agent));
-        install::replace_stopped_before_the_switch(&exe, b"\x7fELF shell 3");
-        assert_eq!(update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same, &install::fsync_dir).unwrap(), Some(install::Replaced::Done));
-        assert_eq!(std::fs::read(&shell_backup).unwrap(), b"\x7fELF shell 1");
-        assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
-        assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 1");
-        // The rollback reaches shell 1 and its agent together.
-        assert_eq!(install::rollback(&exe).unwrap(), Vec::<String>::new());
-        assert_eq!((std::fs::read(&exe).unwrap(), std::fs::read(&agent).unwrap()), (b"\x7fELF shell 1".to_vec(), b"\x7fELF agent 1".to_vec()));
-        // Shell 2 with agent 2 (agent 1 kept with shell 1, as a repair
-        // keeps it); a newer update stops halfway, and the next agent
-        // download fails.
+        let same = |a: &Path, s: &Path| std::fs::read(a).unwrap().last() == std::fs::read(s).unwrap().last();
+        let staged = |path: &Path, bin: &[u8]| {
+            let file = stage(path, bin).unwrap();
+            let sha256 = super::super::sha256_file(file.path()).unwrap();
+            StagedFile { file, size: bin.len() as u64, sha256 }
+        };
+        // Shell 1 → 2 with agent 1 kept; an update to 3 stopped halfway.
         let (_dir, exe, agent) = shell_with_agent();
         let shell_backup = install::backup_path(&exe);
         std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
         install::replace(&exe, b"\x7fELF shell 2").unwrap();
         commit(&agent, b"\x7fELF agent 2", &shell_backup).unwrap();
-        assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
-        let shell = identity(&exe).unwrap();
         install::replace_stopped_before_the_switch(&exe, b"\x7fELF shell 3");
-        drop_stale_backup(&AGENT, &exe, &shell, &agent, &shell_backup).unwrap();
+        // The next update to 3, as the updater runs it.
+        let before = identity(&agent);
+        let lock = lock_for(&exe).unwrap();
+        install::replace(&exe, b"\x7fELF shell 3").unwrap();
+        assert_eq!(commit_one(&agent, before.as_deref(), staged(&agent, b"\x7fELF agent 3"), &shell_backup, &|| same(&agent, &shell_backup), &access, &install::fsync_dir).unwrap(), Some(install::Replaced::Done));
+        drop(lock);
+        assert_eq!(std::fs::read(&shell_backup).unwrap(), b"\x7fELF shell 2");
         assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
-        assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 1");
+        assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 2");
+        // The rollback reaches shell 2 and its agent together.
+        assert_eq!(install::rollback(&exe).unwrap(), Vec::<String>::new());
+        assert_eq!((std::fs::read(&exe).unwrap(), std::fs::read(&agent).unwrap()), (b"\x7fELF shell 2".to_vec(), b"\x7fELF agent 2".to_vec()));
     }
 
     /// The updater's companion step tells a slot that is no companion any
@@ -1153,35 +1463,43 @@ mod tests {
     /// and it never waits on a FIFO there.
     #[test]
     fn a_companion_slot_that_isnt_a_file_is_reported() {
-        let same = |_: &Companion, _: &Path, _: &Path| true;
+        let staged = |path: &Path, bin: &[u8]| {
+            let file = stage(path, bin).unwrap();
+            let sha256 = super::super::sha256_file(file.path()).unwrap();
+            StagedFile { file, size: bin.len() as u64, sha256 }
+        };
         let (_dir, exe, agent) = shell_with_agent();
+        let shell_backup = install::backup_path(&exe);
         std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
-        let (shell, before) = (identity(&exe).unwrap(), identity(&agent));
+        let before = identity(&agent);
         std::fs::remove_file(&agent).unwrap();
-        assert_eq!(update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same, &install::fsync_dir).unwrap(), None, "removed: stays removed");
+        let lock = lock_for(&exe).unwrap();
+        let commit = |bin: &[u8]| commit_one(&agent, before.as_deref(), staged(&agent, bin), &shell_backup, &|| true, &access, &install::fsync_dir);
+        assert_eq!(commit(b"\x7fELF agent 2").unwrap(), None, "removed: stays removed");
         std::fs::create_dir(&agent).unwrap();
-        let error = update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same, &install::fsync_dir).unwrap_err();
+        let error = commit(b"\x7fELF agent 2").unwrap_err();
         assert!(error.contains("changed") && error.contains(&agent.display().to_string()), "{error}");
         assert!(agent.is_dir(), "left as it is");
+        // A link that leads nowhere is something there, not a removal.
         std::fs::remove_dir(&agent).unwrap();
+        std::os::unix::fs::symlink(agent.with_file_name("gone"), &agent).unwrap();
+        let error = commit(b"\x7fELF agent 2").unwrap_err();
+        assert!(error.contains("changed"), "{error}");
+        assert!(agent.symlink_metadata().unwrap().is_symlink(), "left as it is");
+        drop(lock);
+        std::fs::remove_file(&agent).unwrap();
         let c = std::ffi::CString::new(agent.as_os_str().as_encoded_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
         let (tx, rx) = std::sync::mpsc::channel();
         let path = agent.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(holds(&path, b"\x7fELF agent 2"));
+            let _ = tx.send((holds(&path, b"\x7fELF agent 2"), super::super::sha256_file(&path).is_err()));
         });
-        let held = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| {
+        let answered = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| {
             drop(std::fs::OpenOptions::new().write(true).open(&agent));
-            panic!("holds waited on the FIFO");
+            panic!("reading the companion waited on the FIFO");
         });
-        assert!(!held);
-        // A link that leads nowhere is something there, not a removal.
-        std::fs::remove_file(&agent).unwrap();
-        std::os::unix::fs::symlink(agent.with_file_name("gone"), &agent).unwrap();
-        let error = update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same, &install::fsync_dir).unwrap_err();
-        assert!(error.contains("changed"), "{error}");
-        assert!(agent.symlink_metadata().unwrap().is_symlink(), "left as it is");
+        assert_eq!(answered, (false, true));
     }
 
     /// A companion renamed into place whose folder can't be synced after
@@ -1190,8 +1508,8 @@ mod tests {
     /// One already in place is synced again (a repair finishes it).
     #[test]
     fn a_companion_not_surely_on_disk_is_reported_as_installed() {
-        let dir = tempfile::tempdir().unwrap();
-        let (exe, agent) = (dir.path().join("mandara"), dir.path().join(AGENT.binary));
+        let (_dir, exe, agent) = shell_with_agent();
+        let dir = agent.parent().unwrap().to_path_buf();
         let shell_backup = install::backup_path(&exe);
         std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
         let calls = std::cell::Cell::new(0);
@@ -1202,41 +1520,50 @@ mod tests {
         let done = commit_with(&agent, b"\x7fELF agent 2", &shell_backup, &|| true, &access, &after_rename).unwrap();
         assert!(matches!(&done, install::Replaced::NotSynced(m) if m.contains("in place") && m.contains("sync failed")), "{done:?}");
         assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent 2");
-        assert!(staged_files(dir.path()).is_empty());
+        assert!(staged_files(&dir).is_empty());
         let failing = |_: &Path| Err(std::io::Error::other("sync failed"));
         assert!(commit_with(&agent, b"\x7fELF agent 3", &shell_backup, &|| true, &access, &failing).is_err(), "before the rename: the previous one stays");
         assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent 2");
         assert!(matches!(commit_with(&agent, b"\x7fELF agent 2", &shell_backup, &|| true, &access, &failing).unwrap(), install::Replaced::NotSynced(_)), "already in place: synced again");
         assert_eq!(commit_with(&agent, b"\x7fELF agent 2", &shell_backup, &|| true, &access, &install::fsync_dir).unwrap(), install::Replaced::Done);
+        // The update's own step says the same.
+        let staged = |path: &Path, bin: &[u8]| {
+            let file = stage(path, bin).unwrap();
+            let sha256 = super::super::sha256_file(file.path()).unwrap();
+            StagedFile { file, size: bin.len() as u64, sha256 }
+        };
+        let before = identity(&agent);
+        let lock = lock_for(&exe).unwrap();
+        let once = std::cell::Cell::new(0);
+        let after_rename = |_: &Path| {
+            once.set(once.get() + 1);
+            if once.get() > 1 { Err(std::io::Error::other("sync failed")) } else { Ok(()) }
+        };
+        let done = commit_one(&agent, before.as_deref(), staged(&agent, b"\x7fELF agent 3"), &shell_backup, &|| true, &access, &after_rename).unwrap();
+        assert!(matches!(done, Some(install::Replaced::NotSynced(_))), "{done:?}");
+        let before = identity(&agent);
+        let done = commit_one(&agent, before.as_deref(), staged(&agent, b"\x7fELF agent 3"), &shell_backup, &|| true, &access, &failing).unwrap();
+        assert!(matches!(done, Some(install::Replaced::NotSynced(_))), "already in place: synced again");
+        // Put there by another install meanwhile (exactly this file): its
+        // folder is synced again before it counts.
+        let before = identity(&agent);
+        let other = agent.with_file_name("other");
+        std::fs::write(&other, b"\x7fELF agent 4").unwrap();
+        std::fs::set_permissions(&other, std::os::unix::fs::PermissionsExt::from_mode(MODE_EXECUTABLE)).unwrap();
+        std::fs::rename(&other, &agent).unwrap();
+        let done = commit_one(&agent, before.as_deref(), staged(&agent, b"\x7fELF agent 4"), &shell_backup, &|| true, &access, &failing).unwrap();
+        assert!(matches!(done, Some(install::Replaced::NotSynced(_))), "a matching replacement: synced again");
+        drop(lock);
         // One that lost its permission to run: repaired on the very file
         // (no copy kept), and its folder synced again too.
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o644)).unwrap();
         let inode = std::fs::metadata(&agent).unwrap().ino();
-        assert!(matches!(commit_with(&agent, b"\x7fELF agent 2", &shell_backup, &|| true, &access, &failing).unwrap(), install::Replaced::NotSynced(_)));
+        let had_backup = install::backup_path(&agent).exists();
+        assert!(matches!(commit_with(&agent, b"\x7fELF agent 4", &shell_backup, &|| true, &access, &failing).unwrap(), install::Replaced::NotSynced(_)));
         let meta = std::fs::metadata(&agent).unwrap();
         assert_eq!((meta.ino(), meta.permissions().mode() & 0o777), (inode, MODE_EXECUTABLE));
-        assert!(!install::backup_path(&agent).exists());
-    }
-
-    /// The very file the update would write, put there by another install
-    /// meanwhile, counts as updated only once its folder is synced again.
-    #[test]
-    fn a_matching_replacement_is_synced_again() {
-        let same = |_: &Companion, _: &Path, _: &Path| true;
-        let failing = |_: &Path| Err(std::io::Error::other("sync failed"));
-        let (_dir, exe, agent) = shell_with_agent();
-        std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
-        let (shell, before) = (identity(&exe).unwrap(), identity(&agent));
-        // Another install puts exactly agent 2 there meanwhile.
-        let other = agent.with_file_name("other");
-        std::fs::write(&other, b"\x7fELF agent 2").unwrap();
-        std::fs::set_permissions(&other, std::os::unix::fs::PermissionsExt::from_mode(MODE_EXECUTABLE)).unwrap();
-        std::fs::rename(&other, &agent).unwrap();
-        assert_ne!(identity(&agent), before);
-        let done = update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same, &failing).unwrap();
-        assert!(matches!(done, Some(install::Replaced::NotSynced(_))), "{done:?}");
-        assert_eq!(update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same, &install::fsync_dir).unwrap(), Some(install::Replaced::Done));
+        assert_eq!(install::backup_path(&agent).exists(), had_backup, "no rollback copy made");
     }
 
     /// Scenario 1: after a full update, a standalone install keeps the
@@ -1379,16 +1706,16 @@ mod tests {
         install::replace(&exe, b"\x7fELF shell 3").unwrap();
         let shell = identity(&exe).unwrap();
         // The shell changed again since: the copy stays.
-        assert!(drop_stale_backup(&AGENT, &exe, "another shell", &agent, &shell_backup).is_ok());
+        assert!(drop_stale_backup(&exe, "another shell", &agent, &shell_backup, &lock_for(&exe).unwrap()).is_ok());
         assert!(install::backup_path(&agent).is_file());
         // A retry paired a copy with the shell's: it stays.
         commit(&agent, b"\x7fELF agent 3", &shell_backup).unwrap();
         assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
-        drop_stale_backup(&AGENT, &exe, &shell, &agent, &shell_backup).unwrap();
+        drop_stale_backup(&exe, &shell, &agent, &shell_backup, &lock_for(&exe).unwrap()).unwrap();
         assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 2");
         // Stale, with the shell unchanged: dropped, record and all.
         std::fs::remove_file(pair_path(&agent)).unwrap();
-        drop_stale_backup(&AGENT, &exe, &shell, &agent, &shell_backup).unwrap();
+        drop_stale_backup(&exe, &shell, &agent, &shell_backup, &lock_for(&exe).unwrap()).unwrap();
         assert!(!install::backup_path(&agent).exists() && !pair_path(&agent).exists());
     }
 
@@ -1477,6 +1804,99 @@ mod tests {
         assert!(agent.is_file() && install::backup_path(&agent).is_file() && pair_path(&agent).is_file());
         remove_with(&exe, &agent, &|| Ok(())).unwrap();
         assert!(!agent.exists() && !install::backup_path(&agent).exists() && !pair_path(&agent).exists());
+    }
+
+    /// Only the features in use want their companions: the agent when it
+    /// is on or set up, the wallpaper generator when its plugin or its
+    /// schedule is on, Boot look when its plugin is on.
+    #[test]
+    fn only_features_in_use_want_their_companions() {
+        let config = |toml: &str| -> mandara_config::ShellConfig { toml::from_str(toml).unwrap() };
+        let wanted = |toml: &str| wanted_by(&config(toml)).iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(wanted(""), Vec::<&str>::new(), "a default config uses none of them");
+        assert_eq!(wanted("[launcher.agent]\nenabled = true"), ["agent"]);
+        assert_eq!(wanted("[launcher.agent]\nengine = 'qwen'"), ["agent"], "set up, even while it is off");
+        assert_eq!(wanted("[plugins]\nenabled = ['wallpaper-generator']"), ["wallgen"]);
+        assert_eq!(wanted("[plugins.settings.wallpaper-generator.schedule]\nenabled = true"), ["wallgen"], "a schedule counts with the plugin off");
+        assert_eq!(wanted("[plugins]\nenabled = ['boot-look', 'wallpaper-generator']\ndisabled = ['wallpaper-generator']"), ["boot-look"]);
+        assert_eq!(wanted("[plugins]\nenabled = ['boot-look']\nremoved = ['boot-look']"), Vec::<&str>::new());
+        assert_eq!(wanted("[launcher.agent]\nenabled = true\n[plugins]\nenabled = ['boot-look', 'wallpaper-generator']"), ["agent", "wallgen", "boot-look"]);
+        let set = Wanted::NONE.with(&BOOT_LOOK);
+        assert!(set.contains(&BOOT_LOOK) && !set.contains(&AGENT) && !set.is_empty() && Wanted::NONE.is_empty());
+        assert_eq!(set.with(&AGENT).without(&BOOT_LOOK), Wanted::NONE.with(&AGENT));
+        assert_eq!(set.without(&AGENT), set);
+    }
+
+    /// Every message sends you to the page each companion is installed
+    /// from.
+    #[test]
+    fn each_companion_names_its_own_studio_page() {
+        assert_eq!(studio_page(&AGENT), "AI Shell Agent");
+        assert_eq!(studio_page(&WALLGEN), "Wallpaper → Generator");
+        assert_eq!(studio_page(&BOOT_LOOK), "Themes → Boot");
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || {
+            for c in ALL {
+                let (_, body) = failed_message(c, "offline");
+                assert!(body.contains(&format!("Studio → {}", studio_page(c))) && body.contains(&format!("mandara companion install {}", c.id)) && body.contains("offline"), "{body}");
+                assert_eq!(install_action_target(&install_action(c).0), Some(*c));
+            }
+        });
+        assert_eq!(install_action_target("mandara.companion-install:nope"), None);
+        assert_eq!(install_action_target("boot-look"), None);
+    }
+
+    /// The first start of each version restores what features in use
+    /// need, and only that: installed quietly when Mandara manages itself
+    /// (also when the one there isn't this version's), a notification
+    /// offering Install again when that fails, and for a package, a
+    /// development build or a folder that isn't writable, a word only.
+    #[test]
+    fn missing_companions_are_restored_once_per_version_for_features_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("bin/mandara");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"\x7fELF shell").unwrap();
+        let (wallgen, boot) = (exe.with_file_name(WALLGEN.binary), exe.with_file_name(BOOT_LOOK.binary));
+        std::fs::write(&wallgen, b"\x7fELF wallgen").unwrap();
+        let wanted = Wanted::NONE.with(&AGENT).with(&WALLGEN);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let install = |c: &'static Companion| {
+            asked.borrow_mut().push(c.id);
+            if c.id == "agent" { Err("offline".to_string()) } else { Ok(()) }
+        };
+        let current = |_: &Companion, _: &Path| true;
+        let stale = |c: &Companion, _: &Path| c.id != "wallgen";
+        let record = |n: u8| dir.path().join(format!("record-{n}.json"));
+        let restore = |n: u8, version: &str, ownership: Ownership, current: &dyn Fn(&Companion, &Path) -> bool| restore_missing_with(&record(n), version, &exe, ownership, wanted, current, &install);
+        // Self-managed: the missing agent is installed (here it fails, so
+        // Install is offered), the current wallgen is left alone, Boot look
+        // isn't in use.
+        let notices = restore(1, "0.54.0", Ownership::SelfManaged, &current);
+        assert_eq!(notices, [Notice::Failed(&AGENT, "offline".into())]);
+        assert_eq!(asked.take(), ["agent"]);
+        assert!(notices[0].action().is_some() && notices[0].message().is_some());
+        // Once per version …
+        assert_eq!(restore(1, "0.54.0", Ownership::SelfManaged, &current), []);
+        assert!(asked.borrow().is_empty());
+        // … and again for the next one: a wallgen of another version is
+        // installed again too.
+        assert_eq!(restore(1, "0.54.1", Ownership::SelfManaged, &stale), [Notice::Failed(&AGENT, "offline".into()), Notice::Installed(&WALLGEN)]);
+        assert_eq!(asked.take(), ["agent", "wallgen"]);
+        assert_eq!(Notice::Installed(&WALLGEN).message(), None, "installed quietly");
+        // A package: told to bring it with the package, nothing installed,
+        // and an installed one is the package's business.
+        let notices = restore(2, "0.54.0", Ownership::Managed, &stale);
+        assert_eq!(notices, [Notice::Package(&AGENT)]);
+        assert!(notices[0].action().is_none());
+        let (summary, body) = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || notices[0].message().unwrap());
+        assert!(summary.contains("AI Shell Agent") && body.contains("mandara-agent") && body.contains("package"), "{summary} / {body}");
+        // A development build builds its own; a folder that isn't
+        // writable says how to install it.
+        assert_eq!(restore(3, "0.54.0", Ownership::Dev, &stale), []);
+        let notices = restore(4, "0.54.0", Ownership::ReadOnly, &stale);
+        assert!(matches!(notices.as_slice(), [Notice::Refused(c, why)] if c.id == "agent" && why.contains("--companion agent")), "{notices:?}");
+        assert!(asked.borrow().is_empty(), "only a self-managed install downloads");
+        assert!(!boot.exists());
     }
 
     /// Writers of one companion folder (updates, installs, removals,

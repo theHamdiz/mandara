@@ -114,18 +114,9 @@ pub struct Run<'a> {
     pub leftovers: Option<&'a dyn Fn(u32)>,
 }
 
-/// The Studio page a companion is installed from, for messages.
-fn page(companion: &Companion) -> &'static str {
-    match companion.id {
-        "wallgen" => mandara_i18n::tk("Wallpaper → Generator"),
-        "boot-look" => mandara_i18n::tk("Themes → Boot"),
-        _ => mandara_i18n::tk("About"),
-    }
-}
-
 /// The message shown when `companion` isn't installed (translated).
 pub fn missing_message(companion: &Companion) -> String {
-    tf("{title} needs its companion program, {binary}, which isn't installed. Install it in Studio → {page}, or with `mandara companion install {id}`.", &[("title", &tr(companion.title)), ("binary", &companion.binary), ("page", &tr(page(companion))), ("id", &companion.id)])
+    tf("{title} needs its companion program, {binary}, which isn't installed. Install it in Studio → {page}, or with `mandara companion install {id}`.", &[("title", &tr(companion.title)), ("binary", &companion.binary), ("page", &tr(crate::self_update::companions::studio_page(companion))), ("id", &companion.id)])
 }
 
 /// Where `companion` is, or why it can't run (not installed).

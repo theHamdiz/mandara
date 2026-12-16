@@ -118,6 +118,17 @@ overview you open.
   ask for your approval; the part that runs as an administrator is now a
   root-owned copy of the Boot look companion. Each companion's `--help`
   is in your language. (#321)
+- **Updating keeps every feature you use.** Coming from 0.53 or earlier,
+  where the AI Shell Agent, the wallpaper generator and Boot look were
+  built in, the new version's first start installs the companions the
+  features you use need, quietly and from the same signed release, when
+  Mandara installed itself; if that fails, one notification says why and
+  offers Install, and a package install is asked to update its package.
+  Nothing is downloaded for a feature you don't use. Later updates add a
+  missing companion a feature you use needs too, download companions
+  before Mandara itself is replaced and then put them in place together,
+  and every message about a companion sends you to its own Studio page.
+  (#321)
 - **Companions clean up after themselves.** When a picture, a video loop
   or a theme download is cancelled, runs out of time or fails, the
   companion and everything it started stop at once, and its half-written

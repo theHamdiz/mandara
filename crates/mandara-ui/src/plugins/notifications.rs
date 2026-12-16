@@ -172,6 +172,8 @@ pub fn send(cx: &mut App, command: NotificationCommand) {
 fn shell_action(key: &str, cx: &mut App) {
     if key == super::adhan::STOP_ACTION {
         super::adhan::stop(cx);
+    } else {
+        crate::companion_restore::install(key, cx);
     }
 }
 

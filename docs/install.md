@@ -176,6 +176,30 @@ plain file: a link finds its companions beside its target, so there (and
 when you asked for the agent with `--companion agent`) building the
 matching `mandara-agent` is the only way on.
 
+### Updating from 0.53 or earlier
+
+Up to 0.53, the AI Shell Agent, the wallpaper generator and Boot look were
+built into `mandara`. They now live in companions, so the update itself
+brings only the new `mandara`. The first time the new version starts, it
+looks for the companions the features you use need: the agent when it is
+on or set up, the wallpaper generator when its plugin or its schedule is
+on, and Boot look when its plugin is on. Nothing is downloaded for a
+feature you don't use.
+
+- **Installed with `mandara install`** (Mandara updates itself): the
+  missing companions are installed quietly in the background, from the
+  same signed release, once per version. If that fails (you were offline,
+  say), a notification says why and offers **Install**; you can also
+  install them on their Studio pages (**AI Shell Agent**, **Wallpaper →
+  Generator**, **Themes → Boot**) or with `mandara companion install
+  <id>` (`agent`, `wallgen`, `boot-look`).
+- **Installed from a package:** a notification asks you to install or
+  update the Mandara package; the Arch packages, `.deb`, `.rpm` and the
+  Nix package include every companion.
+
+Later updates also add a missing companion a feature you use needs, so
+they stay in step with Mandara.
+
 ### Languages
 
 Translations aren't built into the binary: each language is a small
