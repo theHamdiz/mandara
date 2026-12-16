@@ -1758,9 +1758,9 @@ fn build() -> Vec<Setting> {
             "/wallpaper/picker_style",
             tk("Layout"),
             tk(
-                "Slices: slanted strips around a big preview (Omarchy-style). Carousel: floating cards",
+                "Slices: slanted strips around a big preview. Carousel: floating cards. Rays: wedges fanning out from the top. Arc: tilted cards along a curve under a big preview",
             ),
-            Choice(const { &[("slices", tk("Slices")), ("carousel", tk("Carousel"))] }),
+            Choice(const { &[("slices", tk("Slices")), ("carousel", tk("Carousel")), ("rays", tk("Rays")), ("arc", tk("Arc"))] }),
         ),
         s(
             Wallpaper,

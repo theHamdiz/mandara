@@ -803,6 +803,51 @@ pub struct PolychromeSprite {
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub corner_radii: Corners<ScaledPixels>,
+    /// Mandara patch 16: where the image is drawn, like a monochrome
+    /// sprite's (the unit matrix leaves it in place). `bounds` and the
+    /// rounded corners are the image's own, before the transformation.
+    pub transformation: TransformationMatrix,
+    /// Mandara patch 16: the image is cut along these lines (in the
+    /// transformed frame); the default planes keep all of it.
+    pub clip_planes: [ClipPlane; 2],
+}
+
+/// Mandara patch 16: a straight cut through an image, in device pixels. A
+/// pixel at `p` is kept where `normal · p + offset ≥ 0`, fading over one
+/// pixel across the line. The default keeps every pixel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct ClipPlane {
+    /// The unit normal, pointing to the side that is kept.
+    pub normal: [f32; 2],
+    /// Signed distance of the origin from the line, along `normal`.
+    pub offset: f32,
+    /// Keeps the struct a multiple of 8 bytes for the GPU.
+    pub pad: f32,
+}
+
+impl Default for ClipPlane {
+    fn default() -> Self {
+        Self { normal: [0.0, 0.0], offset: 1.0, pad: 0.0 }
+    }
+}
+
+impl ClipPlane {
+    /// The line through `point` keeping the side `normal` points to (any
+    /// length; a zero normal keeps everything).
+    pub fn through(point: Point<ScaledPixels>, normal: [f32; 2]) -> Self {
+        let length = normal[0].hypot(normal[1]);
+        if !length.is_normal() {
+            return Self::default();
+        }
+        let normal = [normal[0] / length, normal[1] / length];
+        Self { normal, offset: -(normal[0] * point.x.0 + normal[1] * point.y.0), pad: 0.0 }
+    }
+
+    /// Signed distance of `point` from the line (positive on the kept side).
+    pub fn distance(&self, point: Point<ScaledPixels>) -> f32 {
+        self.normal[0] * point.x.0 + self.normal[1] * point.y.0 + self.offset
+    }
 }
 
 impl From<PolychromeSprite> for Primitive {
@@ -1105,6 +1150,23 @@ mod tests {
     use super::*;
     use crate::{AtlasTextureKind, TileId};
 
+    /// Mandara patch 16: a cut keeps the side its normal points to, and a
+    /// sprite geometry turns clockwise around its origin in device pixels.
+    #[test]
+    fn clip_planes_and_sprite_turns() {
+        let p = |x: f32, y: f32| Point { x: ScaledPixels(x), y: ScaledPixels(y) };
+        let plane = ClipPlane::through(p(10.0, 0.0), [3.0, 0.0]);
+        assert_eq!(plane.normal, [1.0, 0.0], "normalised");
+        assert!((plane.distance(p(14.0, 7.0)) - 4.0).abs() < 1e-5 && plane.distance(p(6.0, 0.0)) < 0.0);
+        assert_eq!(ClipPlane::through(p(1.0, 1.0), [0.0, 0.0]), ClipPlane::default(), "a zero normal keeps everything");
+        assert!(ClipPlane::default().distance(p(-1e6, 1e6)) > 0.0);
+
+        let geometry = crate::SpriteGeometry::rotated(crate::Radians(std::f32::consts::FRAC_PI_2), crate::point(crate::px(1.0), crate::px(0.0)));
+        let turned = geometry.transformation(2.0).apply(crate::point(crate::px(4.0), crate::px(0.0)));
+        assert!((turned.x.0 - 2.0).abs() < 1e-5 && (turned.y.0 - 2.0).abs() < 1e-5, "{turned:?}");
+        assert_eq!(crate::SpriteGeometry::default().clip, [None; 2]);
+    }
+
     fn transition_sprite() -> TransitionSprite {
         let tile = AtlasTile {
             texture_id: AtlasTextureId {
@@ -1126,7 +1188,7 @@ mod tests {
             order: 0,
             pad: 0,
             bounds,
-            content_mask: ContentMask { bounds },
+            content_mask: ContentMask { bounds, corner_radii: Default::default() },
             from: tile,
             to: tile,
             aux: tile,

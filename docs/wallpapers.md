@@ -11,7 +11,15 @@ The wallpaper picker and engine, and Mandara's own wallpaper generator.
 </tr>
 </table>
 
-- **Picker** (Ctrl+Shift+W): slanted slices or a floating carousel, type to
+- **Picker** (Ctrl+Shift+W): four layouts (*Studio → Wallpaper → Picker →
+  Layout*): **Slices**, slanted strips around a big preview; **Carousel**,
+  floating cards; **Rays**, long wedges fanning out from a hub at the top
+  that counts your wallpapers, the focused one widest and pointing straight
+  down, with a slim control bar at the bottom; and **Arc**, tilted cards
+  along a curve at the bottom under a large preview, over the focused
+  wallpaper blurred. Arrow keys, the scroll wheel or a click move the focus
+  (a second click or Enter applies; in right-to-left languages Rays and Arc
+  fan the next wallpapers out to the left), type to
   filter, **Match colors** to theme the whole desktop from the wallpaper, and
   **Wallhaven** browsing (the opt-in `wallhaven` plugin: switched off, the
   picker has no Wallhaven source and Mandara makes no request to it).

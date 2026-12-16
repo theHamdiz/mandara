@@ -7,8 +7,19 @@ About → What's new shows it too.
 ## Unreleased
 
 The AI Shell Agent becomes an optional companion program, so Mandara
-itself gets smaller, and MangoWM's overview settings in Studio now change
-the overview you open.
+itself gets smaller; the wallpaper picker gains two layouts, Rays and Arc;
+and MangoWM's overview settings in Studio now change the overview you open.
+
+### New
+
+- **Two new wallpaper picker layouts: Rays and Arc.** Rays fans your
+  wallpapers out from a hub at the top of the screen in long wedges, the
+  focused one widest and pointing straight down, and turns the fan as you
+  move. Arc lines them up as tilted cards along a gentle curve at the
+  bottom, under a large preview, over the focused wallpaper softly blurred.
+  Both work with the keyboard, the scroll wheel and the mouse, filter as
+  you type, and keep Wallhaven, Match colors and Generate. Pick one in
+  Studio → Wallpaper → Picker → Layout. (#325)
 
 ### Improved
 

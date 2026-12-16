@@ -3279,7 +3279,7 @@ mod tests {
             let first = renderer.core.atlas.get_or_insert_with(key(1), &mut || Ok(Some((device_size(2, 2), Cow::Borrowed(&bytes)))))?.unwrap();
             for pixel in bytes.as_chunks_mut::<4>().0 { *pixel = [255, 0, 0, 255]; }
             let bounds = solid_quad(0.0, 0.0, 8.0, 8.0, gpui::red()).bounds;
-            let sprite = |tile| PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds, content_mask: ContentMask::rect(bounds), corner_radii: Corners::default() };
+            let sprite = |tile| PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds, content_mask: ContentMask::rect(bounds), corner_radii: Corners::default(), transformation: gpui::TransformationMatrix::unit(), clip_planes: Default::default() };
             let mut scene = Scene::default();
             scene.insert_primitive(sprite(first));
             scene.finish();
@@ -3710,7 +3710,7 @@ mod tests {
         let bounds = solid_quad(0.0, 0.0, 64.0, 32.0, gpui::red()).bounds;
         let clip = solid_quad(24.0, 8.0, 24.0, 16.0, gpui::red()).bounds;
         let mut scene = Scene::default();
-        scene.insert_primitive(PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds, content_mask: ContentMask::rect(clip), corner_radii: Corners::default() });
+        scene.insert_primitive(PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds, content_mask: ContentMask::rect(clip), corner_radii: Corners::default(), transformation: gpui::TransformationMatrix::unit(), clip_planes: Default::default() });
         scene.finish();
         let image = renderer.render_scene_to_image(&scene, device_size(64, 32))?;
         assert_pixel(&image, 26, 12, RED);
@@ -3718,6 +3718,55 @@ mod tests {
         for (x, y) in [(2, 2), (23, 12), (48, 12), (30, 7), (30, 24), (60, 30)] {
             assert_pixel(&image, x, y, BLACK);
         }
+        Ok(())
+    }
+
+    /// Mandara patch 22: an image cut along two lines (a wedge) keeps only
+    /// the pixels between them, and a turned image is drawn turned, its
+    /// rounded corners measured in its own frame.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn poly_sprites_are_cut_and_turned() -> anyhow::Result<()> {
+        use gpui::{AtlasKey, ClipPlane, ImageId, PlatformAtlas, Radians, RenderImageParams, ScaledPixels, TransformationMatrix};
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        // Solid red (BGRA).
+        let bytes = [0, 0, 255, 255].repeat(16 * 16);
+        let key = AtlasKey::Image(RenderImageParams { image_id: ImageId(11), frame_index: 0 });
+        let tile = renderer.core.atlas.get_or_insert_with(key, &mut || Ok(Some((device_size(16, 16), std::borrow::Cow::Borrowed(&bytes)))))?.unwrap();
+        let sprite = |bounds: Bounds<ScaledPixels>, corner_radii, transformation, clip_planes| PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds, content_mask: ContentMask::rect(solid_quad(0.0, 0.0, 64.0, 64.0, gpui::red()).bounds), corner_radii, transformation, clip_planes };
+
+        // A wedge with its tip at (32, 0) opening downwards, 45° each side.
+        let tip = Point { x: ScaledPixels(32.0), y: ScaledPixels(0.0) };
+        let cuts = [ClipPlane::through(tip, [1.0, 1.0]), ClipPlane::through(tip, [-1.0, 1.0])];
+        let full = solid_quad(0.0, 0.0, 64.0, 64.0, gpui::red()).bounds;
+        let mut scene = Scene::default();
+        scene.insert_primitive(sprite(full, Corners::default(), TransformationMatrix::unit(), cuts));
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        for (x, y) in [(32, 20), (20, 40), (44, 40), (32, 60)] {
+            assert_pixel(&image, x, y, RED);
+        }
+        for (x, y) in [(4, 20), (60, 20), (10, 8), (54, 8)] {
+            assert_pixel(&image, x, y, BLACK);
+        }
+        assert!((cuts[0].distance(Point { x: ScaledPixels(24.0), y: ScaledPixels(8.0) })).abs() < 1e-4, "the line passes through the tip at 45°");
+
+        // A 40 × 8 bar turned a quarter around its centre stands upright.
+        let bar = solid_quad(12.0, 28.0, 40.0, 8.0, gpui::red()).bounds;
+        let centre = Point { x: ScaledPixels(32.0), y: ScaledPixels(32.0) };
+        let turn = TransformationMatrix::unit().translate(centre).rotate(Radians(std::f32::consts::FRAC_PI_2)).translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
+        let mut scene = Scene::default();
+        scene.insert_primitive(sprite(bar, Corners::all(ScaledPixels(4.0)), turn, Default::default()));
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        for (x, y) in [(32, 16), (32, 32), (32, 48)] {
+            assert_pixel(&image, x, y, RED);
+        }
+        for (x, y) in [(16, 32), (48, 32), (32, 10), (32, 54)] {
+            assert_pixel(&image, x, y, BLACK);
+        }
+        // The rounded corners turn with it: the bar's far corners are cut.
+        assert!(image.get_pixel(28, 12).0[0] < 128 && image.get_pixel(35, 51).0[0] < 128, "rounded corners in the image's frame");
         Ok(())
     }
 
@@ -3838,7 +3887,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<Underline>(), 20 * 4);
         assert_eq!(std::mem::size_of::<MonochromeSprite>(), 32 * 4);
         assert_eq!(std::mem::size_of::<SubpixelSprite>(), 32 * 4);
-        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 28 * 4);
+        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 42 * 4);
     }
 
     #[test]

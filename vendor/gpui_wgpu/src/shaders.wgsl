@@ -1323,6 +1323,13 @@ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
 
 // --- polychrome sprites --- //
 
+// Mandara patch 22: a straight cut through an image (`gpui::ClipPlane`).
+struct ClipPlane {
+    normal: vec2<f32>,
+    offset: f32,
+    pad: f32,
+}
+
 struct PolychromeSprite {
     order: u32,
     pad: u32,
@@ -1332,6 +1339,10 @@ struct PolychromeSprite {
     bounds: Bounds,
     content_mask: ContentMask,
     corner_radii: Corners,
+    // Mandara patch 22: where the image is drawn, and its cuts.
+    transformation: TransformationMatrix,
+    clip_a: ClipPlane,
+    clip_b: ClipPlane,
 }
 
 
@@ -1340,6 +1351,20 @@ struct PolySpriteVarying {
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) sprite_id: u32,
     @location(3) clip_distances: vec4<f32>,
+    // Mandara patch 22: the position in the image's own frame, before its
+    // transformation (the rounded corners are measured there).
+    @location(4) local_position: vec2<f32>,
+}
+
+// Mandara patch 22: how much of a pixel at `position` a cut keeps.
+fn clip_plane_alpha(position: vec2<f32>, plane: ClipPlane) -> f32 {
+    return saturate(dot(plane.normal, position) + plane.offset + 0.5);
+}
+
+fn is_unit_transformation(transform: TransformationMatrix) -> bool {
+    return all(transform.rotation_scale[0] == vec2<f32>(1.0, 0.0))
+        && all(transform.rotation_scale[1] == vec2<f32>(0.0, 1.0))
+        && all(transform.translation == vec2<f32>(0.0));
 }
 
 @vertex
@@ -1348,21 +1373,34 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let sprite = load_poly_sprite(instance_id);
 
     var out = PolySpriteVarying();
+    let mask = sprite.content_mask.bounds;
+    out.sprite_id = instance_id;
+    // Mandara patch 22: a turned image is drawn whole and clipped to its
+    // content mask per fragment (a turned quad cannot be cut to a rectangle
+    // by moving its corners).
+    if (!is_unit_transformation(sprite.transformation)) {
+        let position = unit_vertex * sprite.bounds.size + sprite.bounds.origin;
+        let transformed = transpose(sprite.transformation.rotation_scale) * position + sprite.transformation.translation;
+        out.position = to_device_position_impl(transformed);
+        out.tile_position = to_tile_position(unit_vertex, sprite.tile);
+        out.clip_distances = distance_from_clip_rect_impl(transformed, mask);
+        out.local_position = position;
+        return out;
+    }
     // Mandara patch: the quad is clipped to its content mask's rectangle
     // here, not per fragment, so an image shown through a small clip (a
     // wallpaper transition's tile, a scrolled thumbnail) rasterizes only
     // that clip. The texture coordinates follow the clipped corners, so
     // every remaining fragment samples exactly what it did before; rounded
     // masks still clip per fragment.
-    let mask = sprite.content_mask.bounds;
     let lo = max(sprite.bounds.origin, mask.origin);
     let hi = max(lo, min(sprite.bounds.origin + sprite.bounds.size, mask.origin + mask.size));
     let position = mix(lo, hi, unit_vertex);
     let unit = (position - sprite.bounds.origin) / max(sprite.bounds.size, vec2<f32>(1e-6));
     out.position = to_device_position_impl(position);
     out.tile_position = to_tile_position(unit, sprite.tile);
-    out.sprite_id = instance_id;
     out.clip_distances = distance_from_clip_rect_impl(position, mask);
+    out.local_position = position;
     return out;
 }
 
@@ -1375,7 +1413,8 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     }
 
     let sprite = load_poly_sprite(input.sprite_id);
-    let distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+    // Mandara patch 22: the corners are the image's own, before its turn.
+    let distance = quad_sdf(input.local_position, sprite.bounds, sprite.corner_radii);
 
     var color = sample;
     if (sprite.grayscale != 0u) {
@@ -1384,7 +1423,9 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     }
     // Mandara patch: rounded content mask.
     let mask_alpha = content_mask_alpha(input.position.xy, sprite.content_mask);
-    return blend_color(color, sprite.opacity * saturate(0.5 - distance) * mask_alpha);
+    // Mandara patch 22: the cuts.
+    let cut_alpha = clip_plane_alpha(input.position.xy, sprite.clip_a) * clip_plane_alpha(input.position.xy, sprite.clip_b);
+    return blend_color(color, sprite.opacity * saturate(0.5 - distance) * mask_alpha * cut_alpha);
 }
 
 // --- surfaces --- //

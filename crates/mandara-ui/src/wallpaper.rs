@@ -32,6 +32,7 @@ use crate::style::ClipRounded as _;
 use crate::state::{ShellState, config, shell, update_config};
 
 mod cache;
+mod fan;
 mod painted;
 
 /// An online wallpaper is prefetched once the pointer rests on it this long (network politeness).
@@ -476,7 +477,8 @@ pub fn display_copy(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
 // ── Thumbnail cache (background executor) ───────────────────────────────
 
 /// A thumbnail job: `(image, width, height)`; `0 × 0` is the plain
-/// picker thumbnail, any other size a slanted slice of that size.
+/// picker thumbnail, any other size a slanted slice of that size unless the
+/// height carries [`FIT_JOB`], [`PICKER_JOB`] or [`BLUR_JOB`].
 pub type Job = (PathBuf, u32, u32);
 
 /// Set on a job's height to ask for a plain [`fit`] picture of
@@ -544,6 +546,95 @@ pub fn fit(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
         }
         Ok(jpeg)
     }
+}
+
+/// Set on a job's height to ask for a [`picker_image`] of
+/// `width × (height & !PICKER_JOB)`: the Rays and Arc pickers' pictures.
+pub const PICKER_JOB: u32 = 1 << 30;
+/// Set on a job's height to ask for the Arc picker's blurred backdrop
+/// ([`picker_backdrop`]; the size is always [`BACKDROP_W`] × [`BACKDROP_H`]).
+pub const BLUR_JOB: u32 = 1 << 29;
+/// Longest side of a [`picker_image`] (physical px): a focused ray or the
+/// Arc preview on a 4K output fits.
+pub const PICKER_MAX_SIDE: u32 = 2048;
+/// [`picker_image`] sizes are rounded up to this step, so the cache keys
+/// stay stable across tiny size changes.
+pub const PICKER_STEP: u32 = 16;
+/// Byte budget of the `picker` cache; the oldest copies go past it.
+const PICKER_CACHE_BYTES: u64 = 200 * 1024 * 1024;
+const PICKER_QUALITY: u8 = 88;
+/// The blurred backdrop is this small (the GPU stretches it; the blur hides it).
+pub const BACKDROP_W: u32 = 320;
+pub const BACKDROP_H: u32 = 200;
+const BACKDROP_SIGMA: f32 = 7.0;
+/// Set when pruning removed picker images, so the worker forgets where
+/// they were (like [`FIT_PRUNED`]).
+static PICKER_PRUNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A picker image size (logical px × `scale`) rounded up to [`PICKER_STEP`],
+/// both sides shrunk together to at most [`PICKER_MAX_SIDE`].
+pub fn picker_size(w: f32, h: f32, scale: f32) -> (u32, u32) {
+    let (w, h) = ((w * scale).max(1.0), (h * scale).max(1.0));
+    let shrink = (PICKER_MAX_SIDE as f32 / w.max(h)).min(1.0);
+    let step = |v: f32| (((v * shrink).ceil() as u32).div_ceil(PICKER_STEP) * PICKER_STEP).clamp(PICKER_STEP, PICKER_MAX_SIDE);
+    (step(w), step(h))
+}
+
+/// Whether the picker thumbnail ([`THUMB_W`] × [`THUMB_H`]) holds enough
+/// pixels for a `w × h` cover crop of it.
+fn thumbnail_covers(w: u32, h: u32) -> bool {
+    if u64::from(w) * u64::from(THUMB_H) <= u64::from(h) * u64::from(THUMB_W) { h <= THUMB_H } else { w <= THUMB_W }
+}
+
+/// `path` cover-cropped to `w × h` (physical px, at most
+/// [`PICKER_MAX_SIDE`]) for the Rays and Arc pickers, cached as JPEG under
+/// `~/.cache/mandara/picker`: made from the cached thumbnail when that is
+/// large enough, else decoded from the wallpaper once.
+pub fn picker_image(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
+    picker_image_in(path, w, h, &mandara_config::paths::cache_dir())
+}
+
+/// [`picker_image`] with the cache under `cache`.
+pub fn picker_image_in(path: &Path, w: u32, h: u32, cache: &Path) -> Result<PathBuf, String> {
+    let (w, h) = (w.clamp(1, PICKER_MAX_SIDE), h.clamp(1, PICKER_MAX_SIDE));
+    let dir = cache.join("picker");
+    let out = dir.join(cache_key(path, &format!("pick{w}x{h}")));
+    if out.exists() {
+        return Ok(out);
+    }
+    let src = if thumbnail_covers(w, h) { std::sync::Arc::new(image::open(thumbnail_in(path, cache)?).map_err(|e| format!("{}: {e}", path.display()))?) } else { open_still(path)? };
+    let img = cover(&src, w, h);
+    drop(src);
+    save_jpeg(&img, &out, PICKER_QUALITY)?;
+    if prune(&dir, PICKER_CACHE_BYTES) {
+        PICKER_PRUNED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    Ok(out)
+}
+
+/// The Arc picker's backdrop: `path`'s thumbnail shrunk to [`BACKDROP_W`] ×
+/// [`BACKDROP_H`] and heavily blurred, cached under `~/.cache/mandara/picker`.
+pub fn picker_backdrop(path: &Path) -> Result<PathBuf, String> {
+    picker_backdrop_in(path, &mandara_config::paths::cache_dir())
+}
+
+/// [`picker_backdrop`] with the cache under `cache`.
+pub fn picker_backdrop_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
+    let dir = cache.join("picker");
+    let out = dir.join(cache_key(path, &format!("blur{BACKDROP_W}x{BACKDROP_H}")));
+    if out.exists() {
+        return Ok(out);
+    }
+    let src = image::open(thumbnail_in(path, cache)?).map_err(|e| format!("{}: {e}", path.display()))?;
+    let small = cover(&src, BACKDROP_W, BACKDROP_H).to_rgb8();
+    drop(src);
+    let blurred = image::imageops::blur(&small, BACKDROP_SIGMA);
+    drop(small);
+    save_jpeg(&image::DynamicImage::ImageRgb8(blurred), &out, PICKER_QUALITY)?;
+    if prune(&dir, PICKER_CACHE_BYTES) {
+        PICKER_PRUNED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    Ok(out)
 }
 
 /// Most thumbnail decodes in flight at once. Jobs run on GPUI's shared
@@ -623,6 +714,10 @@ impl Thumbnails {
                     thumbnail(&work.0)
                 } else if work.2 & FIT_JOB != 0 {
                     fit(&work.0, work.1, work.2 & !FIT_JOB)
+                } else if work.2 & PICKER_JOB != 0 {
+                    picker_image(&work.0, work.1, work.2 & !PICKER_JOB)
+                } else if work.2 & BLUR_JOB != 0 {
+                    picker_backdrop(&work.0)
                 } else {
                     slant(&work.0, work.1, work.2)
                 }
@@ -644,6 +739,9 @@ impl Thumbnails {
                     // when next asked for (a cheap check when the file stayed).
                     if FIT_PRUNED.swap(false, std::sync::atomic::Ordering::Relaxed) {
                         t.ready.retain(|job, _| job.2 & FIT_JOB == 0);
+                    }
+                    if PICKER_PRUNED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                        t.ready.retain(|job, _| job.2 & (PICKER_JOB | BLUR_JOB) == 0);
                     }
                     match result {
                         Ok(thumb) => {
@@ -1604,6 +1702,13 @@ pub struct PickerView {
     /// from GPUI's image cache when the picker goes, or every session kept
     /// its decoded pixels for good.
     painted: HashSet<PathBuf>,
+    /// Rays and Arc: what their last request to the thumbnail worker was
+    /// for, so frames that only move the spring do not ask again, and
+    /// whether the worker finished something since (asked again then).
+    jobs_key: Option<u64>,
+    jobs_dirty: bool,
+    /// Arc: the shortened names under its cards, made once per wallpaper.
+    captions: HashMap<PathBuf, gpui::SharedString>,
 }
 
 impl PickerView {
@@ -1615,7 +1720,11 @@ impl PickerView {
         })
         .detach();
         let thumbs = thumbnails(cx);
-        cx.observe(&thumbs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&thumbs, |this: &mut Self, _, cx| {
+            this.jobs_dirty = true;
+            cx.notify();
+        })
+        .detach();
         cx.observe(&config(cx), |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -1648,6 +1757,9 @@ impl PickerView {
             gen_job: None,
             gen_error: None,
             painted: HashSet::new(),
+            jobs_key: None,
+            jobs_dirty: true,
+            captions: HashMap::new(),
         };
         // A picker removed without its outro (its output went away) still
         // lets go of its images.
@@ -1853,6 +1965,25 @@ impl PickerView {
         }
     }
 
+    /// The step the right arrow takes: the next wallpaper, or the previous
+    /// one where the layout runs right to left (Rays and Arc in RTL
+    /// languages put the following wallpapers on the left).
+    fn forward(&self, cx: &App) -> isize {
+        let mirrored = matches!(config(cx).read(cx).get().wallpaper.picker_style, mandara_config::PickerStyle::Rays | mandara_config::PickerStyle::Arc);
+        if mirrored && mandara_i18n::language().is_rtl() { -1 } else { 1 }
+    }
+
+    /// Whether the thumbnail worker should be asked for the jobs of `key`:
+    /// not when they were asked for and the worker finished nothing since.
+    fn jobs_due(&mut self, key: u64) -> bool {
+        if self.jobs_key == Some(key) && !self.jobs_dirty {
+            return false;
+        }
+        self.jobs_key = Some(key);
+        self.jobs_dirty = false;
+        true
+    }
+
     fn step(&mut self, delta: isize) {
         if self.shown.is_empty() {
             return;
@@ -1912,8 +2043,8 @@ impl PickerView {
                 self.set_source(next, cx);
             }
             "escape" => self.close(cx),
-            "left" => self.step(-1),
-            "right" => self.step(1),
+            "left" => self.step(-self.forward(cx)),
+            "right" => self.step(self.forward(cx)),
             "pageup" => self.step(-5),
             "pagedown" => self.step(5),
             "home" => self.step(-(self.shown.len() as isize)),
@@ -1992,8 +2123,414 @@ impl Slices {
     }
 }
 
+// ── Rays and Arc ─────────────────────────────────────────────────────────
+
+/// Rays: how open the fan is while the picker appears (0–1, then fully).
+const RAYS_OPEN: f32 = 0.55;
+/// Rays: the theme-coloured backdrop the seams between rays show.
+const RAYS_SCRIM: f32 = 1.0;
+/// Rays: the focused ray's picture is made at this share of its device size.
+const RAYS_DETAIL: f32 = 0.8;
+/// Rays: opacity of the rays beside the focused one, how much each further
+/// one loses, and the least any keeps.
+const RAYS_SIDE_ALPHA: f32 = 0.74;
+const RAYS_FADE: f32 = 0.06;
+const RAYS_MIN_ALPHA: f32 = 0.45;
+/// Rays: badges sit this far out along a ray's middle.
+const RAYS_BADGE_AT: f32 = 0.84;
+/// Rays: the hub badge's diameter, ring and glass.
+const RAYS_HUB_D: f32 = 58.0;
+const RAYS_HUB_RING: f32 = 2.0;
+const RAYS_HUB_GLASS: f32 = 0.96;
+/// Width of the column badges are centred in.
+const BADGE_COLUMN_W: f32 = 160.0;
+/// The controls pill's height, and its distance from the output's edge
+/// when it sits at the top (Arc) or the bottom (Rays).
+const CONTROLS_H: f32 = 42.0;
+const CONTROLS_EDGE: f32 = 26.0;
+/// How far the controls travel while the picker appears.
+const CONTROLS_RISE: f32 = 30.0;
+
+/// Arc: the backdrop's theme-coloured scrim (and the veil while it loads).
+const ARC_SCRIM: f32 = 0.52;
+const ARC_VEIL: f32 = 0.6;
+/// Arc: the preview fills the band between the controls and the cards (so
+/// smaller cards leave it more room) up to this share of the output's
+/// width; the gap around it, its corners and its picture's detail.
+const ARC_PREVIEW_MAX: f32 = 0.7;
+const ARC_PREVIEW_GAP: f32 = 30.0;
+const ARC_PREVIEW_RADIUS: f32 = 18.0;
+const ARC_PREVIEW_DETAIL: f32 = 0.9;
+/// Arc: card corners, the caption's gap below a card and its longest name.
+const ARC_CARD_RADIUS: f32 = 12.0;
+const ARC_CAPTION_GAP: f32 = 8.0;
+const ARC_CAPTION_CHARS: usize = 20;
+/// Arc: the outline shows from this focus on (a turned card's outline
+/// would not follow its turn; near the focus it is upright).
+const ARC_OUTLINE_FROM: f32 = 0.7;
+/// Arc: cards and preview rise this far while the picker appears.
+const ARC_RISE: f32 = 60.0;
+/// Arc: opacity of the cards beside the focused one, how much each further
+/// one loses, and the least any keeps.
+const ARC_SIDE_ALPHA: f32 = 0.86;
+const ARC_FADE: f32 = 0.05;
+const ARC_MIN_ALPHA: f32 = 0.5;
+/// The check on the current wallpaper's preview: inset, size and glyph.
+const CURRENT_INSET: f32 = 12.0;
+const CURRENT_SIZE: f32 = 26.0;
+const CURRENT_GLYPH: f32 = 15.0;
+
+/// Opacity of an item `rel` slots from the focused one: `side` beside it,
+/// losing `fade` per further slot down to `min`.
+fn side_alpha(rel: f32, side: f32, fade: f32, min: f32) -> f32 {
+    let d = rel.abs();
+    if d <= 1.0 { 1.0 - (1.0 - side) * d } else { (side - fade * (d - 1.0)).max(min) }
+}
+
+/// What the Rays and Arc layers draw from, per frame.
+struct PickerFrame<'a> {
+    sw: f32,
+    sh: f32,
+    size: f32,
+    offset: f32,
+    /// How far the picker has appeared (0–1).
+    alpha: f32,
+    rtl: bool,
+    palette: &'a mandara_theme::MandaraPalette,
+    current: Option<&'a Path>,
+    names: bool,
+}
+
+/// The Arc caption of `path`: its name, shortened, made once (`captions`).
+fn caption(captions: &mut HashMap<PathBuf, gpui::SharedString>, path: &Path) -> gpui::SharedString {
+    if let Some(c) = captions.get(path) {
+        return c.clone();
+    }
+    let name = path.file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default();
+    let short: gpui::SharedString = if name.chars().count() > ARC_CAPTION_CHARS { format!("{}…", name.chars().take(ARC_CAPTION_CHARS - 1).collect::<String>().trim_end()).into() } else { name.into() };
+    captions.insert(path.to_path_buf(), short.clone());
+    short
+}
+
+/// The slots from `reach` before `selected` to `reach` after it, of `n`.
+fn slot_window(selected: usize, n: usize, reach: isize) -> (usize, usize) {
+    let lo = (selected as isize - reach).max(0) as usize;
+    let hi = ((selected as isize + reach).max(0) as usize).min(n.saturating_sub(1));
+    (lo, hi)
+}
+
+/// The slots within `reach` of `selected` (of `n`), the nearest last: the
+/// thumbnail worker takes the most important job from the end.
+fn slots_by_distance(selected: usize, n: usize, reach: isize) -> impl Iterator<Item = usize> {
+    let sel = selected as isize;
+    let n = n as isize;
+    (0..=reach.max(0)).rev().flat_map(move |d| [sel + d, sel - d].into_iter().take(if d == 0 { 1 } else { 2 })).filter(move |&i| i >= 0 && i < n).map(|i| i as usize)
+}
+
+impl PickerView {
+    fn window_of(&self, reach: isize) -> (usize, usize) {
+        slot_window(self.selected, self.shown.len(), reach)
+    }
+
+    fn by_distance(&self, reach: isize) -> impl Iterator<Item = usize> + use<> {
+        slots_by_distance(self.selected, self.shown.len(), reach)
+    }
+
+    /// A key for the jobs of the slots `lo..=hi` at the given sizes.
+    fn jobs_key(&self, tag: u8, sizes: [u32; 4], lo: usize, hi: usize) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (tag, sizes, self.selected).hash(&mut h);
+        for slot in lo..=hi {
+            self.all[self.shown[slot]].hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// Selects `slot`, or applies it when it is already selected.
+    fn pick(&mut self, slot: usize, cx: &mut Context<Self>) {
+        if self.selected == slot {
+            self.apply_selected(cx);
+        } else {
+            self.selected = slot;
+            self.online_upkeep(cx);
+        }
+        cx.notify();
+    }
+
+    /// The video / generated badges and the unreadable mark of a wallpaper,
+    /// stacked in a column centred on `(x, y)`.
+    fn marks(&self, path: &Path, unreadable: bool, label: bool, at: (f32, f32), alpha: f32, palette: &mandara_theme::MandaraPalette) -> Option<AnyElement> {
+        let is_video = mandara_media::is_video(path);
+        let is_generated = self.generated.contains(path);
+        if !is_video && !is_generated && !unreadable {
+            return None;
+        }
+        Some(
+            div()
+                .absolute()
+                .left(px(at.0 - BADGE_COLUMN_W / 2.0))
+                .top(px(at.1 - BADGE_H))
+                .w(px(BADGE_COLUMN_W))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(crate::kit::tokens::XS))
+                .opacity(alpha)
+                .when(is_video, |el| el.child(video_badge(palette, label).relative().top(px(0.0)).left(px(0.0))))
+                .when(is_generated, |el| el.child(generated_badge(palette, label).relative().bottom(px(0.0)).left(px(0.0))))
+                .when(unreadable, |el| el.child(icon("close", UNREADABLE_GLYPH, palette.on_surface_variant.with_alpha(UNREADABLE_ALPHA))))
+                .into_any_element(),
+        )
+    }
+
+    /// Rays: the wallpapers as wedges fanning out from a hub at the top
+    /// centre, the focused one widest and pointing down; the seams show a
+    /// theme-coloured backdrop. Each wedge is its picture cut on the GPU.
+    fn rays_layer(&mut self, f: &PickerFrame, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = vec![div().absolute().inset_0().bg(frame_color(f.palette).with_alpha(RAYS_SCRIM * f.alpha).hsla()).into_any_element()];
+        let rays = fan::Rays::new(f.sw, f.sh, f.size, RAYS_OPEN + (1.0 - RAYS_OPEN) * f.alpha, f.rtl);
+        if !self.shown.is_empty() {
+            // The focused ray's picture, made for its size at rest.
+            let rest = fan::Rays::new(f.sw, f.sh, f.size, 1.0, f.rtl);
+            let (_, _, fw, fh) = rest.frame(rest.span(0.0));
+            let (bw, bh) = picker_size(fw * RAYS_DETAIL, fh * RAYS_DETAIL, window.scale_factor());
+            let reach = rays.reach();
+            let (lo, hi) = self.window_of(reach);
+            if self.jobs_due(self.jobs_key(1, [bw, bh, 0, 0], lo, hi)) {
+                let mut jobs: Vec<Job> = self.by_distance(reach).map(|slot| (self.all[self.shown[slot]].clone(), 0, 0)).collect();
+                jobs.extend(self.by_distance(1).map(|slot| (self.all[self.shown[slot]].clone(), bw, bh | PICKER_JOB)));
+                self.thumbs.update(cx, |t, cx| t.request_jobs(jobs, cx));
+            }
+            let thumbs = self.thumbs.read(cx);
+            let mut marks = Vec::new();
+            for slot in lo..=hi {
+                let path = &self.all[self.shown[slot]];
+                let rel = slot as f32 - f.offset;
+                let span = rays.span(rel);
+                if !rays.visible(span) {
+                    continue;
+                }
+                let (x, y, w, h) = rays.frame(span);
+                let e = (1.0 - rel.abs()).clamp(0.0, 1.0);
+                let thumb = thumbs.get(path).cloned();
+                let detail = thumbs.get_job(&(path.clone(), bw, bh | PICKER_JOB)).cloned().filter(|_| e > 0.0);
+                self.painted.extend(thumb.iter().chain(detail.iter()).cloned());
+                let alpha = side_alpha(rel, RAYS_SIDE_ALPHA, RAYS_FADE, RAYS_MIN_ALPHA) * f.alpha;
+                let unreadable = thumb.is_none() && detail.is_none() && thumbs.failed(path);
+                let picture = div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(h))
+                    .opacity(alpha)
+                    .when_some(thumb, |el, p| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(if detail.is_some() { 1.0 - e } else { 1.0 })))
+                    .when_some(detail, |el, p| el.child(img(p).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(e)));
+                out.push(fan::cut(picture, rays.cuts(span)).into_any_element());
+                marks.extend(self.marks(path, unreadable, e > 0.5, rays.anchor(span, RAYS_BADGE_AT), alpha, f.palette));
+            }
+            // One layer takes the clicks: the ray under the pointer, by angle
+            // (the pictures' boxes overlap; their wedges do not).
+            let offset = f.offset;
+            let ray_at = move |p: gpui::Point<gpui::Pixels>| rays.slot_at(rays.angle_of((f32::from(p.x), f32::from(p.y))), offset, lo, hi);
+            out.push(
+                div()
+                    .id("rays")
+                    .absolute()
+                    .inset_0()
+                    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
+                        if ray_at(e.position).is_some() {
+                            cx.stop_propagation();
+                        }
+                    })
+                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                        if let Some(slot) = ray_at(e.position()) {
+                            this.pick(slot, cx);
+                        }
+                    }))
+                    .into_any_element(),
+            );
+            out.extend(marks);
+        }
+        // The hub: which wallpaper of how many.
+        let (hx, hy) = rays.hub;
+        let total = self.shown.len();
+        out.push(
+            div()
+                .absolute()
+                .left(px(hx - RAYS_HUB_D / 2.0))
+                .top(px(hy - RAYS_HUB_D / 2.0))
+                .size(px(RAYS_HUB_D))
+                .rounded_full()
+                .bg(frame_color(f.palette).with_alpha(RAYS_HUB_GLASS).hsla())
+                .border(px(RAYS_HUB_RING))
+                .border_color(f.palette.primary.hsla())
+                .shadow(vec![BoxShadow { color: gpui::black().opacity(0.28), offset: point(px(0.0), px(crate::kit::tokens::XS)), blur_radius: px(crate::kit::tokens::LG), spread_radius: px(0.0), inset: false }])
+                .opacity(f.alpha)
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .font_features(crate::fonts::tabular_nums())
+                .keep_inside()
+                .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).line_height(px(text::TITLE)).child(format!("{}", (self.selected + 1).min(total))))
+                .child(div().text_size(px(text::CAPTION)).line_height(px(text::CAPTION)).text_color(f.palette.on_surface_variant.hsla()).child(format!("/ {total}")))
+                .into_any_element(),
+        );
+        out
+    }
+
+    /// Arc: the focused wallpaper blurred behind everything, a large
+    /// preview of it, and portrait cards along a shallow arc at the bottom,
+    /// each turned (on the GPU) to follow it.
+    fn arc_layer(&mut self, f: &PickerFrame, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = vec![div().absolute().inset_0().bg(frame_color(f.palette).with_alpha(ARC_VEIL * f.alpha).hsla()).into_any_element()];
+        if self.shown.is_empty() {
+            return out;
+        }
+        let scale = window.scale_factor();
+        let arc = fan::ArcLayout::new(f.sw, f.sh, f.size, f.rtl);
+        let (cw, ch) = arc.focused_size();
+        let (cjw, cjh) = picker_size(cw, ch, scale);
+        let preview = fan::preview_box(f.sw, CONTROLS_EDGE + CONTROLS_H + ARC_PREVIEW_GAP, arc.top() - ARC_PREVIEW_GAP, f.sw * ARC_PREVIEW_MAX);
+        let (pjw, pjh) = picker_size(preview.2 * ARC_PREVIEW_DETAIL, preview.3 * ARC_PREVIEW_DETAIL, scale);
+        let reach = arc.reach();
+        let (lo, hi) = self.window_of(reach);
+        if self.jobs_due(self.jobs_key(2, [cjw, cjh, pjw, pjh], lo, hi)) {
+            let mut jobs: Vec<Job> = self.by_distance(reach).map(|slot| (self.all[self.shown[slot]].clone(), cjw, cjh | PICKER_JOB)).collect();
+            jobs.extend(self.by_distance(1).map(|slot| (self.all[self.shown[slot]].clone(), BACKDROP_W, BACKDROP_H | BLUR_JOB)));
+            jobs.extend(self.by_distance(1).map(|slot| (self.all[self.shown[slot]].clone(), pjw, pjh | PICKER_JOB)));
+            self.thumbs.update(cx, |t, cx| t.request_jobs(jobs, cx));
+        }
+        let thumbs = self.thumbs.read(cx);
+        // The backdrop and preview cross-fade between the two wallpapers the
+        // spring is between.
+        let base = (f.offset.floor().max(0.0) as usize).min(self.shown.len() - 1);
+        let t = (f.offset - base as f32).clamp(0.0, 1.0);
+        let layers = [(base, 1.0), (base + 1, t)];
+        let rise = (1.0 - f.alpha) * ARC_RISE;
+        let mut preview_el = div()
+            .id("arc-preview")
+            .absolute()
+            .left(px(preview.0))
+            .top(px(preview.1 + rise))
+            .w(px(preview.2))
+            .h(px(preview.3))
+            .rounded(px(crate::style::radius(ARC_PREVIEW_RADIUS)))
+            .bg(f.palette.surface_container_high.with_alpha(0.6).hsla())
+            .shadow(vec![BoxShadow { color: gpui::black().opacity(0.32), offset: point(px(0.0), px(crate::kit::tokens::MD)), blur_radius: px(crate::kit::tokens::XXL * 1.5), spread_radius: px(0.0), inset: false }])
+            .opacity(f.alpha)
+            .cursor_pointer();
+        for (slot, alpha) in layers {
+            if slot >= self.shown.len() || alpha <= 0.0 {
+                continue;
+            }
+            let path = &self.all[self.shown[slot]];
+            if let Some(blur) = thumbs.get_job(&(path.clone(), BACKDROP_W, BACKDROP_H | BLUR_JOB)).cloned() {
+                self.painted.insert(blur.clone());
+                out.push(img(blur).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(alpha * f.alpha).into_any_element());
+            }
+            let detail = thumbs.get_job(&(path.clone(), pjw, pjh | PICKER_JOB)).or_else(|| thumbs.get_job(&(path.clone(), cjw, cjh | PICKER_JOB))).cloned();
+            if let Some(p) = detail {
+                self.painted.insert(p.clone());
+                preview_el = preview_el.child(img(p).absolute().inset_0().size_full().rounded(px(crate::style::radius(ARC_PREVIEW_RADIUS))).object_fit(ObjectFit::Cover).opacity(alpha));
+            }
+        }
+        out.push(div().absolute().inset_0().bg(frame_color(f.palette).with_alpha(ARC_SCRIM * f.alpha).hsla()).into_any_element());
+        // The preview's badges and check are the nearest wallpaper's.
+        let near = (f.offset.round().max(0.0) as usize).min(self.shown.len() - 1);
+        let near_path = &self.all[self.shown[near]];
+        let is_current = f.current == Some(near_path.as_path());
+        preview_el = preview_el
+            .when(mandara_media::is_video(near_path), |el| el.child(video_badge(f.palette, true).left(px(BADGE_INSET))))
+            .when(self.generated.contains(near_path), |el| el.child(generated_badge(f.palette, true)))
+            .when(is_current, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(CURRENT_INSET))
+                        .right(px(CURRENT_INSET))
+                        .size(px(CURRENT_SIZE))
+                        .rounded_full()
+                        .bg(f.palette.primary.hsla())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon("check", CURRENT_GLYPH, f.palette.on_primary)),
+                )
+            })
+            .keep_inside()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.apply_selected(cx);
+                cx.notify();
+            }));
+        out.push(preview_el.into_any_element());
+        // Far cards first so nearer ones overlap them.
+        let mut order: smallvec::SmallVec<[usize; 32]> = (lo..=hi).collect();
+        order.sort_by(|a, b| (*b as f32 - f.offset).abs().total_cmp(&(*a as f32 - f.offset).abs()));
+        for slot in order {
+            let path = &self.all[self.shown[slot]];
+            let rel = slot as f32 - f.offset;
+            let card = arc.card(rel);
+            let (w, h) = card.size;
+            let (x, y) = (card.centre.0 - w / 2.0, card.centre.1 - h / 2.0 + rise);
+            if x + w * 2.0 < 0.0 || x - w > f.sw || y > f.sh {
+                continue;
+            }
+            let picture = thumbs.get_job(&(path.clone(), cjw, cjh | PICKER_JOB)).cloned();
+            let unreadable = picture.is_none() && thumbs.failed_job(&(path.clone(), cjw, cjh | PICKER_JOB));
+            self.painted.extend(picture.iter().cloned());
+            let alpha = side_alpha(rel, ARC_SIDE_ALPHA, ARC_FADE, ARC_MIN_ALPHA) * f.alpha;
+            let outline = ((card.focus - ARC_OUTLINE_FROM) / (1.0 - ARC_OUTLINE_FROM)).clamp(0.0, 1.0);
+            let radius = px(crate::style::radius(ARC_CARD_RADIUS));
+            let caption = f.names.then(|| caption(&mut self.captions, path));
+            // The preview carries the badges: an upright badge on a turned
+            // card would not follow its turn.
+            let marks = unreadable.then(|| div().absolute().inset_0().flex().items_center().justify_center().child(icon("close", UNREADABLE_GLYPH, f.palette.on_surface_variant.with_alpha(UNREADABLE_ALPHA))));
+            let el = div()
+                .id(("arc", slot))
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .h(px(h))
+                .rounded(radius)
+                .border_2()
+                .border_color(gpui::white().opacity(0.9 * outline))
+                .opacity(alpha)
+                .cursor_pointer()
+                .shadow(vec![BoxShadow { color: gpui::black().opacity(0.3), offset: point(px(0.0), px(crate::kit::tokens::SM)), blur_radius: px(crate::kit::tokens::XL), spread_radius: px(-crate::kit::tokens::XS), inset: false }])
+                .when(picture.is_none(), |el| el.bg(f.palette.surface_container_high.with_alpha(0.7).hsla()))
+                .when_some(picture, |el, p| el.child(img(p).size_full().rounded(radius).object_fit(ObjectFit::Cover)))
+                .when_some(marks, |el, m| el.child(m))
+                .when_some(caption, |el, c| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top(px(h + ARC_CAPTION_GAP))
+                            .left(px(-ARC_CAPTION_GAP))
+                            .w(px(w + 2.0 * ARC_CAPTION_GAP))
+                            .flex()
+                            .justify_center()
+                            .whitespace_nowrap()
+                            .text_size(px(text::LABEL))
+                            .font_weight(if card.focus > 0.5 { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                            .text_color(f.palette.on_surface.with_alpha(ARC_SIDE_ALPHA + (1.0 - ARC_SIDE_ALPHA) * card.focus).hsla())
+                            .child(c),
+                    )
+                })
+                .keep_inside()
+                .on_click(cx.listener(move |this, _, _, cx| this.pick(slot, cx)));
+            out.push(fan::turned(el, card.angle).into_any_element());
+        }
+        out
+    }
+}
+
 impl Render for PickerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Frame timing (`diagnostics frames`), like the shell's own views.
+        let _frame = crate::plugins::diagnostics::frame(cx.entity_id().as_u64());
         let vp = window.viewport_size();
         let (sw, sh) = (f32::from(vp.width), f32::from(vp.height));
         if !self.first.ready((sw, sh)) && !self.closing {
@@ -2036,23 +2573,31 @@ impl Render for PickerView {
         let reach = match style {
             mandara_config::PickerStyle::Carousel => ((sw / 2.0) / (small + gap)).ceil() as isize + 1,
             mandara_config::PickerStyle::Slices => ((slices.preview_x / slices.step()).ceil() as isize).clamp(1, 6) + 1,
+            // Rays and Arc work out their own.
+            mandara_config::PickerStyle::Rays | mandara_config::PickerStyle::Arc => 0,
         };
 
         // Thumbnails for what's visible, nearest first (workers pop from the end).
-        let mut wanted: Vec<PathBuf> = Vec::new();
-        let reach_thumbs = if style == mandara_config::PickerStyle::Carousel { reach + 4 } else { -1 };
-        for d in (0..=reach_thumbs).rev() {
-            for i in [self.selected as isize + d, self.selected as isize - d] {
-                if i >= 0 && (i as usize) < self.shown.len() {
-                    wanted.push(self.all[self.shown[i as usize]].clone());
+        if style == mandara_config::PickerStyle::Carousel {
+            let mut wanted: Vec<PathBuf> = Vec::new();
+            for d in (0..=reach + 4).rev() {
+                for i in [self.selected as isize + d, self.selected as isize - d] {
+                    if i >= 0 && (i as usize) < self.shown.len() {
+                        wanted.push(self.all[self.shown[i as usize]].clone());
+                    }
                 }
             }
+            self.thumbs.update(cx, |t, cx| t.request(wanted, cx));
         }
-        self.thumbs.update(cx, |t, cx| t.request(wanted, cx));
 
         let current = cfg.wallpaper.path.clone();
-        let thumbs = self.thumbs.read(cx);
         let mut cards = Vec::new();
+        let mut layer: Vec<AnyElement> = Vec::new();
+        if matches!(style, mandara_config::PickerStyle::Rays | mandara_config::PickerStyle::Arc) {
+            let frame = PickerFrame { sw, sh, size, offset, alpha: shown_alpha, rtl: mandara_i18n::language().is_rtl(), palette: &palette, current: current.as_deref(), names: cfg.wallpaper.picker_names };
+            layer = if style == mandara_config::PickerStyle::Rays { self.rays_layer(&frame, window, cx) } else { self.arc_layer(&frame, window, cx) };
+        }
+        let thumbs = self.thumbs.read(cx);
         if style == mandara_config::PickerStyle::Slices && !self.shown.is_empty() {
             // Slanted variants at device-pixel sizes (quantized so the cache
             // keys stay stable), the preview one a bit under full resolution.
@@ -2159,7 +2704,7 @@ impl Render for PickerView {
                         })),
                 );
             }
-        } else if !self.shown.is_empty() {
+        } else if style == mandara_config::PickerStyle::Carousel && !self.shown.is_empty() {
             let lo = (self.selected as isize - reach).max(0) as usize;
             let hi = ((self.selected as isize + reach) as usize).min(self.shown.len() - 1);
             for slot in lo..=hi {
@@ -2364,11 +2909,15 @@ impl Render for PickerView {
                 cx.notify();
             })))
             .child(pill_btn("wall-close", "close", None, false).on_click(cx.listener(|this, _, _, cx| this.close(cx))));
-        let half_h = match style {
-            mandara_config::PickerStyle::Carousel => big / 1.6 / 2.0,
-            mandara_config::PickerStyle::Slices => slices.expanded.1 / 2.0,
+        let controls_top = match style {
+            mandara_config::PickerStyle::Carousel => cy0 + big / 1.6 / 2.0 + 30.0 + (1.0 - shown_alpha) * 30.0,
+            mandara_config::PickerStyle::Slices => cy0 + slices.expanded.1 / 2.0 + 30.0 + (1.0 - shown_alpha) * 30.0,
+            // Rays: a slim bar at the bottom centre; Arc: at the top.
+            mandara_config::PickerStyle::Rays => sh - CONTROLS_EDGE - CONTROLS_H + (1.0 - shown_alpha) * CONTROLS_RISE,
+            mandara_config::PickerStyle::Arc => CONTROLS_EDGE - (1.0 - shown_alpha) * CONTROLS_RISE,
         };
-        let controls_top = cy0 + half_h + 30.0 + (1.0 - shown_alpha) * 30.0;
+        // Rays and Arc draw their own backdrop.
+        let veil = if matches!(style, mandara_config::PickerStyle::Rays | mandara_config::PickerStyle::Arc) { 0.0 } else { 0.32 * shown_alpha };
 
         div()
             .id("picker-root")
@@ -2379,7 +2928,7 @@ impl Render for PickerView {
             .text_color(palette.on_surface.hsla())
             .text_size(px(13.0 * cfg.typography.scale))
             // A light veil so the floating cards read against any desktop.
-            .bg(gpui::black().opacity(0.32 * shown_alpha))
+            .bg(gpui::black().opacity(veil))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.on_key(e, cx)))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 let d = e.delta.pixel_delta(px(40.0));
@@ -2395,6 +2944,7 @@ impl Render for PickerView {
             // root is outside them: dismiss.
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close(cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.close(cx)))
+            .children(layer)
             .children(cards)
             .child(div().absolute().left_0().right_0().top(px(controls_top)).flex().justify_center().opacity(shown_alpha).child(controls))
             .into_any_element()
@@ -2422,6 +2972,68 @@ mod tests {
         cfg.desktop.widgets.hidden = true;
         assert!(!clock_visible(&cfg, Some("DP-1"), false, true));
         assert!(clock_visible(&cfg, Some("DP-1"), true, true));
+    }
+
+    #[test]
+    fn picker_sizes_are_stepped_and_bounded() {
+        assert_eq!(picker_size(100.0, 50.0, 1.5), (160, 80), "device pixels, rounded up to the step");
+        let (w, h) = picker_size(4000.0, 2000.0, 1.0);
+        assert_eq!(w, PICKER_MAX_SIDE);
+        assert!(h.abs_diff(PICKER_MAX_SIDE / 2) <= PICKER_STEP, "both sides shrink together: {h}");
+        assert_eq!(picker_size(0.0, -3.0, 1.0), (PICKER_STEP, PICKER_STEP));
+        // The thumbnail serves crops it has the pixels for.
+        assert!(thumbnail_covers(THUMB_W, THUMB_H) && thumbnail_covers(300, 400) && thumbnail_covers(720, 200));
+        assert!(!thumbnail_covers(300, 600) && !thumbnail_covers(1000, 400));
+    }
+
+    #[test]
+    fn picker_slots_are_bounded_and_nearest_last() {
+        assert_eq!(slot_window(5, 20, 3), (2, 8));
+        assert_eq!(slot_window(1, 20, 3), (0, 4));
+        assert_eq!(slot_window(18, 20, 3), (15, 19));
+        assert_eq!(slot_window(0, 0, 3), (0, 0));
+        assert_eq!(slots_by_distance(5, 20, 2).collect::<Vec<_>>(), [7, 3, 6, 4, 5]);
+        assert_eq!(slots_by_distance(0, 3, 2).collect::<Vec<_>>(), [2, 1, 0], "nothing outside the list");
+        assert_eq!(slots_by_distance(0, 0, 2).count(), 0);
+        assert!((side_alpha(0.0, 0.7, 0.1, 0.4) - 1.0).abs() < 1e-6 && (side_alpha(1.0, 0.7, 0.1, 0.4) - 0.7).abs() < 1e-6);
+        assert!((side_alpha(-9.0, 0.7, 0.1, 0.4) - 0.4).abs() < 1e-6, "never below the floor");
+    }
+
+    /// Picker images are made once per size from the thumbnail (or the
+    /// wallpaper when larger), keyed by size, and the backdrop is a small
+    /// blurred copy; a cache over its budget loses its oldest files.
+    #[test]
+    fn picker_images_are_cached_by_size_and_pruned() {
+        let root = std::env::temp_dir().join(format!("mandara-picker-test-{}", std::process::id()));
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("wall.png");
+        image::RgbImage::from_fn(1600, 1000, |x, _| if x < 800 { image::Rgb([200, 40, 40]) } else { image::Rgb([40, 40, 200]) }).save(&src).unwrap();
+        let card = picker_image_in(&src, 272, 368, &cache).unwrap();
+        assert_eq!(image::image_dimensions(&card).unwrap(), (272, 368));
+        assert!(cache.join("thumbnails").read_dir().unwrap().next().is_some(), "made from the thumbnail");
+        assert_eq!(picker_image_in(&src, 272, 368, &cache).unwrap(), card, "cached");
+        let big = picker_image_in(&src, 1200, 1600, &cache).unwrap();
+        assert_ne!(big, card, "each size has its own key");
+        assert_eq!(image::image_dimensions(&big).unwrap(), (1200, 1600));
+        assert_eq!(image::image_dimensions(picker_image_in(&src, 9000, 9000, &cache).unwrap()).unwrap(), (PICKER_MAX_SIDE, PICKER_MAX_SIDE), "clamped");
+        let blur = picker_backdrop_in(&src, &cache).unwrap();
+        assert_eq!(image::image_dimensions(&blur).unwrap(), (BACKDROP_W, BACKDROP_H));
+        let px = image::open(&blur).unwrap().to_rgb8();
+        let mid = px.get_pixel(BACKDROP_W / 2, BACKDROP_H / 2);
+        assert!(mid[0] > 60 && mid[2] > 60, "blurred across the edge: {mid:?}");
+        // Pruning keeps a directory under its budget, oldest first.
+        let dir = root.join("prune");
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..4u64 {
+            let f = dir.join(format!("{i}"));
+            std::fs::write(&f, vec![0u8; 1000]).unwrap();
+            std::fs::File::options().write(true).open(&f).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1000 + i)).unwrap();
+        }
+        assert!(!prune(&dir, 4000), "within budget");
+        assert!(prune(&dir, 2500));
+        assert!(!dir.join("0").exists() && !dir.join("1").exists() && dir.join("2").exists() && dir.join("3").exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

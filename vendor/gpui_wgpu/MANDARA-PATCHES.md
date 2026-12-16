@@ -451,6 +451,29 @@ over and over. It no longer touches them; `release_transitions` clears them
 where they really go stale: a replaced surface, a GPU error that clears the
 atlas, and the idle release.
 
+## 22. Turned and cut images (`shaders.wgsl`, `shaders_webgl.wgsl`)
+
+The GPU half of `vendor/gpui`'s patch 16. The WGSL `PolychromeSprite` gains
+`transformation` and two `ClipPlane`s after its corner radii (168 bytes, 42
+words: the WebGL decoder's stride and `read_clip_plane` follow).
+
+* `vs_poly_sprite`: a sprite whose transformation is not the unit matrix is
+  drawn whole, transformed, and clipped to its content mask per fragment
+  (patch 15's vertex-stage clip only works for upright quads). Upright
+  sprites keep patch 15 exactly. Both pass the position in the image's own
+  frame as a new varying, `local_position`.
+* `fs_poly_sprite` measures the rounded corners at `local_position`, so a
+  turned card keeps its own rounded, anti-aliased edges, and multiplies the
+  coverage of both cuts (`clip_plane_alpha`: one pixel of anti-aliasing across
+  each line). The default planes give 1, so upright, uncut images draw as
+  before.
+
+New test `poly_sprites_are_cut_and_turned` (headless): a solid image cut by
+two lines through one point keeps exactly the wedge between them, and a bar
+turned a quarter around its centre stands upright with its rounded corners
+following the turn. `webgl_record_sizes_match_shader_word_strides` checks the
+new 42-word record, and both shader variants still validate with naga.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid

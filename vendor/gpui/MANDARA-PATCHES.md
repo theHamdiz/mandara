@@ -178,6 +178,40 @@ by `gpui_wgpu::CosmicTextSystem` (`DEFAULT_FALLBACKS_GENERATION`), and is
 checked alongside `font_generation` so changing fallbacks immediately drops old
 cached line layouts.
 
+## 16. Turned and cut sprites (`scene.rs`, `window.rs`)
+
+Upstream can turn a monochrome sprite (an SVG icon) but draws images only
+upright and clipped to rectangles. Mandara's wallpaper picker shows pictures
+as wedges fanning out from a hub (cut along two lines) and as cards turned
+along an arc; shaping copies on the CPU would mean a cached file per picture,
+size and angle, re-made every frame the fan turns. The GPU does it instead
+(`gpui_wgpu` patch 22).
+
+* `PolychromeSprite` gains `transformation: TransformationMatrix` (like
+  `MonochromeSprite`'s, in device pixels; the unit matrix leaves it in
+  place) and `clip_planes: [ClipPlane; 2]`. `ClipPlane { normal, offset,
+  pad }` keeps a pixel `p` where `normal · p + offset ≥ 0`, fading over one
+  pixel across the line; the default keeps everything, and
+  `ClipPlane::through(point, normal)` builds one. The sprite grows from 112
+  to 168 bytes; `Primitive`, sized by `Quad` (176), does not.
+* `Window::with_sprite_geometry(SpriteGeometry, f)` (paint phase) sets what
+  the images, glyphs and icons painted inside `f` get: `rotation` (clockwise)
+  around `origin`, and up to two cuts (`HalfPlane { point, normal }`, window
+  coordinates, applied to images only). The innermost call wins. Quads,
+  shadows, borders, underlines and paths are untouched. `paint_image` and
+  `paint_emoji` fill both new fields from it; `paint_glyph` turns monochrome
+  and subpixel glyphs, and turned text is drawn in grayscale (subpixel
+  colour fringes do not survive a turn); `paint_svg` composes its own
+  transformation after it. Outside the scope every sprite carries the unit
+  matrix and default cuts, exactly upstream's output.
+* Hit testing, layout and culling still use the untransformed bounds.
+
+Test: `scene::tests::clip_planes_and_sprite_turns` (a cut's side and
+distance, the default keeping everything, a quarter turn at 2× landing on
+the right device pixel); the drawing itself is tested headless in
+`gpui_wgpu` (patch 22). The scene test module's `TransitionSprite` fixture
+now fills `ContentMask::corner_radii` too, so the module compiles again.
+
 ## Tests
 
 `elements::div::tests::hover_without_an_id_updates_its_cached_view` (patch 2,
