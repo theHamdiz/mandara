@@ -3,7 +3,7 @@
 use anyhow::{Context as _, Result, ensure};
 use mandara_i18n::{t, tf};
 use mandara_theme::templates::{FileStamp, WriteLock};
-use std::{borrow::Cow, path::Path};
+use std::{borrow::Cow, fs, path::Path};
 
 use super::{LiveCheck, journal::{self, Journal}};
 
@@ -23,11 +23,15 @@ pub trait BatchValidator {
     /// Parse a candidate without executing user configuration code.
     fn validate(&self, path: &Path, body: &str) -> Result<()>;
     fn before(&self) -> LiveCheck;
-    /// The last word before anything is written, after every wait (the
-    /// write fences and the checker's baseline run) and before the first
-    /// backup. An error here changes nothing. Once it has passed, the
-    /// transaction runs to the end: it is published completely or rolled
-    /// back completely, never left half-written.
+    /// Whether the caller still wants the write. Asked first when an earlier
+    /// interrupted transaction left its journal behind, before that one is
+    /// recovered (recovery rewrites the files it names), and always as the
+    /// last word before this transaction writes: after every wait (the write
+    /// fences and the checker's baseline run) and before the first backup.
+    /// An error from either call changes nothing, the leftover journal
+    /// included. Once the last one has passed, the transaction runs to the
+    /// end: it is published completely or rolled back completely, never left
+    /// half-written.
     fn begin(&self) -> Result<()> {
         Ok(())
     }
@@ -76,7 +80,12 @@ fn guarded_batch_using(
     // A crash or an incomplete rollback of an earlier transaction can leave
     // half of it published; put that back before building on these files. The
     // caller's `before` snapshots were read earlier, so the stamp checks below
-    // report "changed" and the edit is simply retried.
+    // report "changed" and the edit is simply retried. Recovery writes, so a
+    // caller that no longer wants to write is asked first, but only when a
+    // journal is there to recover (the usual case costs nothing more).
+    if !matches!(fs::symlink_metadata(journal::journal_path(edits[0].lock.path())), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+        validator.begin()?;
+    }
     journal::recover_interrupted(edits[0].lock.path())?;
     let mut original = [None; MAX_FILES];
     let mut written = [None; MAX_FILES];
@@ -658,5 +667,65 @@ mod tests {
         let mut left: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
         left.sort();
         assert_eq!(left, ["generated", "native"], "no backup and no journal");
+    }
+
+    /// A caller that no longer wants to write (Keyboard shortcuts switched
+    /// off) must not set off the recovery of an earlier interrupted batch
+    /// either: recovery rewrites files. The leftover journal and both files
+    /// stay exactly as they were; a caller that still wants the write
+    /// recovers them as before.
+    #[test]
+    fn a_refused_begin_leaves_an_interrupted_batch_and_its_journal_alone() {
+        struct Refused;
+        impl BatchValidator for Refused {
+            fn validate(&self, _: &Path, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn before(&self) -> LiveCheck {
+                panic!("a refused caller never reaches the checker")
+            }
+            fn after(&self) -> LiveCheck {
+                panic!("a refused caller publishes nothing")
+            }
+            fn begin(&self) -> Result<()> {
+                anyhow::bail!("switched off")
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let native = dir.path().join("native");
+        let generated = dir.path().join("generated");
+        fs::write(&native, "old native").unwrap();
+        fs::write(&generated, "old generated").unwrap();
+        let (first, second) = WriteLock::pair(&native, Some(&generated)).unwrap();
+        let second = second.unwrap();
+        let check = Check { native: &native, generated: &generated, reject: false, live_failure: false, foreign: false, restored: Cell::new(false) };
+        let edits = pair_edits(&first, &second);
+        // The process dies right after the native file is published.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = guarded_batch_using(&edits, &check, None, |lock, stamp, body| {
+                crate::store::write_atomic_checked(lock, stamp, body.as_bytes())?;
+                panic!("killed");
+            });
+        }));
+        let journal = super::super::journal::journal_path(&native);
+        let listing = || {
+            let mut files: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), fs::read(entry.path()).unwrap())
+            }).collect();
+            files.sort();
+            files
+        };
+        let left = listing();
+        assert!(journal.exists());
+        assert_eq!(fs::read_to_string(&native).unwrap(), "new native", "half published");
+        let error = guarded_batch(&edits, &Refused).unwrap_err();
+        assert_eq!(format!("{error:#}"), "switched off");
+        assert_eq!(listing(), left, "files, backups and journal untouched");
+        // Still wanted: the interrupted pair is put back, then this edit applies.
+        guarded_batch(&edits, &check).unwrap();
+        assert_eq!(fs::read_to_string(&native).unwrap(), "new native");
+        assert_eq!(fs::read_to_string(&generated).unwrap(), "new generated");
+        assert!(!journal.exists());
     }
 }

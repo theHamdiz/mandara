@@ -7,8 +7,9 @@
 //! terminal. Each request therefore carries a [`Ticket`]: Studio's own
 //! stop generation when it was made, and the plugin's switch-off count
 //! (`plugins.switch_offs`) in Studio's config then. It is checked after the
-//! compositor lock and again as the last step before the first byte (or
-//! backup) is written, against both Studio's generation and the running
+//! compositor lock, before an earlier interrupted transaction is recovered
+//! (recovery rewrites files), and as the last step before the first byte
+//! (or backup) is written, against both Studio's generation and the running
 //! shell's word ([`Editing`]), so a switch-off Studio hasn't read yet, or an
 //! off and straight back on, still stops it.
 //!
