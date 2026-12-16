@@ -391,6 +391,31 @@ fn pattern(p: &str) -> Vec<&str> {
     p.trim_start_matches('/').split('/').collect()
 }
 
+/// The first segment of `segs` naming a denied word, if one does. A bar's
+/// id (`/bars/<id>/…`) is the person's own name for a bar, not a setting:
+/// it is checked as an id (`work-file` is a bar like any other), and the
+/// keys after it still meet the denied words.
+fn denied_segment<'a>(segs: &[&'a str]) -> Option<&'a str> {
+    segs.iter().enumerate().find(|(at, s)| **s != "*" && !(*at == 1 && segs[0] == "bars" && mandara_config::bars::valid_id(s)) && denied_key(s)).map(|(_, s)| *s)
+}
+
+/// Whether two pointers can reach the same setting: one is at or inside
+/// the other, a `*` (every bar) matching any bar on either side.
+fn overlap(a: &str, b: &str) -> bool {
+    match (segments(a), segments(b)) {
+        (Ok(a), Ok(b)) => a.iter().zip(&b).all(|(x, y)| x == y || *x == "*" || *y == "*"),
+        _ => false,
+    }
+}
+
+/// The first pair of `changes` that reach the same setting (`/bar/height`
+/// and `/bars/main/height`, `/style` and `/style/shadows`): one `set`
+/// changes each setting once, so the second can't quietly undo part of
+/// the first.
+fn overlapping(changes: &[(String, Value)]) -> Option<(&str, &str)> {
+    changes.iter().enumerate().find_map(|(at, (a, _))| changes[..at].iter().find(|(b, _)| overlap(a, b)).map(|(b, _)| (b.as_str(), a.as_str())))
+}
+
 /// Why `pointer` is out of every grant's reach, if it is: outside the
 /// allow-list, under a denied root, at or inside a setting with a side
 /// effect, or naming a denied word.
@@ -399,7 +424,7 @@ pub fn unreachable(pointer: &str) -> Option<String> {
         Ok(segs) => segs,
         Err(e) => return Some(e),
     };
-    if let Some(word) = segs.iter().find(|s| **s != "*" && denied_key(s)) {
+    if let Some(word) = denied_segment(&segs) {
         return Some(format!("`{pointer}` names {word}: plugins can never change programs, commands, files, addresses, plugins, shortcuts or security settings"));
     }
     if DENIED_ROOTS.iter().any(|root| inside(&segs, &pattern(root))) {
@@ -419,7 +444,7 @@ pub fn unreachable(pointer: &str) -> Option<String> {
 /// one allowed setting (it may be a parent of several, like `/wallpaper`).
 pub fn valid_scope(pointer: &str) -> Result<(), String> {
     let segs = segments(pointer)?;
-    if let Some(word) = segs.iter().find(|s| **s != "*" && denied_key(s)) {
+    if let Some(word) = denied_segment(&segs) {
         return Err(format!("`settings:{pointer}` names {word}, which plugins can never change"));
     }
     if DENIED_ROOTS.iter().any(|root| inside(&segs, &pattern(root))) {
@@ -492,7 +517,8 @@ fn check_inner(value: &Value, depth: usize, items: &mut usize) -> Result<(), Str
 
 /// A `settings:` request, checked against its scope: what `get` reads or
 /// what one `set` changes (one setting, or up to [`MAX_BATCH`] together).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Request {
     Get(String),
     Set(Vec<(String, Value)>),
@@ -522,18 +548,80 @@ impl Request {
                     let mut out: Vec<(String, Value)> = Vec::with_capacity(list.len());
                     for item in list {
                         let item = item.as_object().ok_or("each of `changes` is {pointer, value}")?;
-                        let (pointer, value) = change(item)?;
-                        if out.iter().any(|(p, _)| *p == pointer) {
-                            return Err(format!("`{pointer}` is changed twice in one set"));
-                        }
-                        out.push((pointer, value));
+                        out.push(change(item)?);
                     }
+                    check_batch(&out)?;
                     Ok(Self::Set(out))
                 }
                 Some(_) => Err(format!("`changes` is a list of 1 to {MAX_BATCH} {{pointer, value}} (without a `pointer` beside it)")),
             },
             op => Err(format!("`settings:{scope}` has no operation `{op}`")),
         }
+    }
+
+    /// Checks a request again the way [`Request::parse`] did, for one that
+    /// arrives already parsed (Studio hands requests to the running shell,
+    /// which trusts none of it).
+    pub fn validate(&self, scope: &str) -> Result<(), String> {
+        match self {
+            Self::Get(pointer) => authorize(scope, pointer),
+            Self::Set(changes) => {
+                if changes.is_empty() || changes.len() > MAX_BATCH {
+                    return Err(format!("a set changes 1 to {MAX_BATCH} settings"));
+                }
+                changes.iter().try_for_each(|(pointer, value)| authorize(scope, pointer).and_then(|()| check_value(value)))?;
+                check_batch(changes)
+            }
+        }
+    }
+}
+
+/// One `set`'s changes reach each setting once.
+fn check_batch(changes: &[(String, Value)]) -> Result<(), String> {
+    match overlapping(changes) {
+        Some((a, b)) if a == b => Err(format!("`{a}` is changed twice in one set")),
+        Some((a, b)) => Err(format!("`{a}` and `{b}` change the same setting in one set")),
+        None => Ok(()),
+    }
+}
+
+/// Most requests Studio hands the shell at once (one write tick's).
+pub const MAX_REMOTE: usize = 32;
+/// Largest list of them, as JSON.
+pub const MAX_REMOTE_BYTES: usize = MAX_REMOTE * crate::extension::MAX_PAYLOAD_BYTES * 2;
+
+/// A plugin's `settings:` request that Studio, running on its own, hands
+/// to the running shell: the shell is where settings are committed, so it
+/// checks the plugin's grant there again (`generation` is the grant Studio
+/// saw: a grant changed since is refused) and applies a batch all or none
+/// against its own config, answering with what really happened.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Remote {
+    pub plugin: String,
+    pub generation: u64,
+    pub scope: String,
+    pub request: Request,
+}
+
+impl Remote {
+    /// Parses and checks a list of requests (`plugins settings <json>`).
+    pub fn parse_list(json: &str) -> Result<Vec<Self>, String> {
+        if json.len() > MAX_REMOTE_BYTES {
+            return Err(mandara_i18n::t("This request is too large").to_string());
+        }
+        let list: Vec<Self> = serde_json::from_str(json).map_err(|e| format!("invalid settings requests: {e}"))?;
+        if list.is_empty() || list.len() > MAX_REMOTE {
+            return Err(format!("1 to {MAX_REMOTE} settings requests at once"));
+        }
+        for remote in &list {
+            if !crate::wasm::valid_id(&remote.plugin) {
+                return Err(mandara_i18n::tf("Invalid plugin id {id}", &[("id", &remote.plugin)]));
+            }
+            valid_scope(&remote.scope)?;
+            remote.request.validate(&remote.scope)?;
+        }
+        Ok(list)
     }
 }
 
@@ -621,28 +709,164 @@ pub fn write(cfg: &mut ShellConfig, pointer: &str, value: Value) -> Result<(), S
 /// Writes `value` at `pointer` (`/bar/…`: on every bar, all or none) the
 /// way `config set` does: into the serialized section, which must already
 /// have that key, then parsed back, so a value of the wrong type is an
-/// error and nothing changes. Every setting the value reaches must be
-/// reachable itself, and every number in it inside Studio's range for that
-/// setting (`ranges`, by registry path) and, for an opacity, at least
+/// error and nothing changes. An object changes only the keys it names
+/// (the others keep their values; a key the setting doesn't have is an
+/// error), except one naming another `kind` (a theme made another way),
+/// which replaces the whole setting. Every setting the value reaches must
+/// be reachable itself, and every number in it inside Studio's range for
+/// that setting (`ranges`, by registry path) and, for an opacity, at least
 /// [`MIN_PLUGIN_OPACITY`]. A number the value leaves as it is isn't a
-/// change, and passes.
+/// change, and passes. The live config decides the rest ([`live_check`]):
+/// no font your desktop shares while font sync is on, only themes that
+/// exist, only colours that are colours, and a desktop clock that moves
+/// the clock widget itself.
 pub fn write_with(cfg: &mut ShellConfig, pointer: &str, value: Value, ranges: Rules) -> Result<(), String> {
     check_value(&value)?;
     let targets = targets(cfg, pointer);
     let Some(first) = targets.first() else { return Err(format!("no setting at {pointer}")) };
     let (section, _) = split(first)?;
     let mut tree = read_section(cfg, section)?;
+    // The sections with live rules keep their tree as it was, so the rules
+    // see what a write changed however it was named (the setting itself or
+    // an object holding it).
+    let before = LIVE_SECTIONS.contains(&section).then(|| tree.clone());
     for target in &targets {
         let (_, inner) = split(target)?;
         let slot = if inner.is_empty() { Some(&mut tree) } else { tree.pointer_mut(inner) };
         check_leaves(target, &value, slot.as_deref(), ranges)?;
-        *slot.ok_or_else(|| format!("no setting at {pointer}"))? = value.clone();
+        let slot = slot.ok_or_else(|| format!("no setting at {pointer}"))?;
+        merge(slot, value.clone(), target)?;
     }
+    let changed = |key: &str| before.as_ref().is_some_and(|before| key.strip_prefix('/').and_then(|k| k.strip_prefix(section)).is_some_and(|inner| before.pointer(inner) != tree.pointer(inner)));
+    live_check(cfg, section, &tree, changed)?;
+    // The desktop clock's `[wallpaper]` keys mirror its widget: the widget
+    // moves with them (or the change is refused), so the next edit of the
+    // widget in Studio doesn't put the old place back.
+    let clock = section == "wallpaper" && cfg.desktop.widgets.migrated && DEPTH_CLOCK_KEYS.iter().any(|key| changed(key));
+    let saved = clock.then(|| (cfg.wallpaper.clone(), cfg.desktop.widgets.clone()));
     write_section(cfg, section, tree)?;
+    if let Some((wallpaper, widgets)) = saved
+        && let Err(why) = follow_depth_clock(cfg, &wallpaper)
+    {
+        (cfg.wallpaper, cfg.desktop.widgets) = (wallpaper, widgets);
+        return Err(why);
+    }
     if section == "bars" {
         cfg.bars.sanitize();
     }
     Ok(())
+}
+
+/// Writes `new` over `old` at `at`: an object changes only the keys it
+/// names, each of which `old` must have; another `kind` (a different sort
+/// of value, such as a theme from a preset instead of a wallpaper), a
+/// list or a plain value replaces it whole.
+fn merge(old: &mut Value, new: Value, at: &str) -> Result<(), String> {
+    match (old, new) {
+        (Value::Object(old), Value::Object(new)) if old.get("kind").is_none_or(|kind| new.get("kind").is_none_or(|k| k == kind)) => {
+            for (key, value) in new {
+                let slot = old.get_mut(&key).ok_or_else(|| format!("no setting at {at}/{key}"))?;
+                merge(slot, value, &format!("{at}/{key}"))?;
+            }
+            Ok(())
+        }
+        (old, new) => {
+            *old = new;
+            Ok(())
+        }
+    }
+}
+
+/// The families font sync hands your other apps ([`mandara_config::FontSyncConfig`]):
+/// with sync on, changing one changes your desktop's fonts, not only the
+/// shell's.
+const SYNCED_FONTS: &[&str] = &["/typography/ui_font", "/typography/display_font", "/typography/arabic_font", "/typography/mono_font"];
+
+/// Text settings that hold a `#rrggbb` colour (anything else would be
+/// drawn black), as Studio checks them.
+const HEX_COLORS: &[&str] = &["/wallpaper/fill_color"];
+
+/// The `[wallpaper]` keys that mirror the desktop clock widget.
+const DEPTH_CLOCK_KEYS: &[&str] = &["/wallpaper/desktop_clock", "/wallpaper/clock_style", "/wallpaper/clock_x", "/wallpaper/clock_y", "/wallpaper/clock_scale", "/wallpaper/show_date"];
+
+/// The sections [`live_check`] looks at.
+const LIVE_SECTIONS: &[&str] = &["theme", "typography", "wallpaper"];
+
+/// What the live config allows beyond the lists, once a write is merged
+/// into `tree` (`section`'s new values; `changed` names the settings the
+/// write changed): see [`write_with`].
+fn live_check(cfg: &ShellConfig, section: &str, tree: &Value, changed: impl Fn(&str) -> bool) -> Result<(), String> {
+    if cfg.typography.sync.enabled
+        && let Some(font) = SYNCED_FONTS.iter().find(|font| changed(font))
+    {
+        return Err(format!("{font} is your other apps' font too while Typography → Apply Mandara fonts to the desktop is on: plugins can only change the shell's own fonts"));
+    }
+    for key in HEX_COLORS.iter().filter(|key| changed(key)) {
+        let text = tree.pointer(&key[1 + section.len()..]).and_then(Value::as_str).unwrap_or_default();
+        if mandara_theme::Color::from_hex(text.trim()).is_err() {
+            return Err(format!("{text} isn't a colour: use hex like #1e1e2e"));
+        }
+    }
+    if section == "theme" && changed("/theme/source") {
+        known_theme(&tree["source"])?;
+    }
+    Ok(())
+}
+
+/// A theme source naming a preset must name one that exists (built in or
+/// your own): an unknown one would be stored while the theme stayed as it
+/// was.
+fn known_theme(source: &Value) -> Result<(), String> {
+    match (source.get("kind").and_then(Value::as_str), source.get("preset").and_then(Value::as_str)) {
+        (Some("preset"), Some(id)) if mandara_theme::catalog::find(id).is_none() => Err(format!("there is no theme `{id}`")),
+        _ => Ok(()),
+    }
+}
+
+/// After a write to the desktop clock's `[wallpaper]` keys: the clock
+/// widget they mirror takes the keys that changed since `before`, and the
+/// mirror is brought in step again. Refused when the clock can't show what
+/// was written (no clock to switch on, or another clock still on).
+fn follow_depth_clock(cfg: &mut ShellConfig, before: &mandara_config::WallpaperConfig) -> Result<(), String> {
+    use mandara_config::desktop_widgets::{ClockFace, DesktopWidget, WidgetKind, sync_depth_clock};
+    const SAME: f32 = 1e-4;
+    let wanted = cfg.wallpaper.clone();
+    let depth = |w: &DesktopWidget| matches!(&w.kind, WidgetKind::Clock(c) if c.face.depth_style().is_some());
+    let items = &mut cfg.desktop.widgets.items;
+    // The clock the keys mirror; else the one to switch on.
+    let at = items.iter().position(|w| w.enabled && depth(w)).or_else(|| items.iter().position(depth));
+    let refused = || "the desktop clock is a desktop widget now: change it in Studio → Desktop → Widgets".to_string();
+    if let Some(w) = at.map(|at| &mut items[at]) {
+        if wanted.desktop_clock != before.desktop_clock {
+            w.enabled = wanted.desktop_clock;
+        }
+        let (fx, fy) = w.place.anchor.fraction();
+        if (wanted.clock_x - before.clock_x).abs() > SAME {
+            w.place.x = wanted.clock_x - fx;
+        }
+        if (wanted.clock_y - before.clock_y).abs() > SAME {
+            w.place.y = wanted.clock_y - fy;
+        }
+        if (wanted.clock_scale - before.clock_scale).abs() > SAME {
+            w.place.scale = wanted.clock_scale;
+        }
+        if let WidgetKind::Clock(c) = &mut w.kind {
+            if wanted.clock_style != before.clock_style {
+                c.face = ClockFace::from_depth_style(wanted.clock_style);
+            }
+            if wanted.show_date != before.show_date {
+                c.date = wanted.show_date;
+            }
+        }
+    } else if wanted.desktop_clock {
+        return Err(refused());
+    }
+    sync_depth_clock(cfg);
+    let now = &cfg.wallpaper;
+    let kept = now.desktop_clock == wanted.desktop_clock
+        && (!now.desktop_clock
+            || (now.clock_style == wanted.clock_style && now.show_date == wanted.show_date && (now.clock_x - wanted.clock_x).abs() <= SAME && (now.clock_y - wanted.clock_y).abs() <= SAME && (now.clock_scale - wanted.clock_scale).abs() <= SAME));
+    if kept { Ok(()) } else { Err(refused()) }
 }
 
 /// Applies one `set` (one change, or a batch all or none) and returns the
@@ -656,6 +880,7 @@ pub fn apply_with(cfg: &mut ShellConfig, scope: &str, changes: &[(String, Value)
     if changes.is_empty() || changes.len() > MAX_BATCH {
         return Err(format!("a set changes 1 to {MAX_BATCH} settings"));
     }
+    check_batch(changes)?;
     // One change is all or none by itself; a batch works on a copy that
     // replaces the config only when every change landed.
     let batch = changes.len() > 1;
@@ -920,6 +1145,159 @@ mod tests {
         let bad = vec![("/style/shadows".to_string(), serde_json::json!(true)), ("/style/radius_scale".to_string(), serde_json::json!(99.0))];
         assert!(apply_with(&mut cfg, "/style", &bad, &ranges).unwrap_err().contains("nothing was changed"));
         assert_eq!(cfg, before, "the first change was undone with the second's refusal");
+    }
+
+    /// An object names the keys it changes: the rest keep their values
+    /// (a customised radius survives turning shadows off), a key the
+    /// setting doesn't have is refused, and a value of another `kind`
+    /// replaces the setting whole.
+    #[test]
+    fn objects_change_only_the_keys_they_name() {
+        let mut cfg = ShellConfig::default();
+        write(&mut cfg, "/style/radius_scale", serde_json::json!(1.25)).unwrap();
+        write(&mut cfg, "/style", serde_json::json!({"shadows": false})).unwrap();
+        assert_eq!((cfg.style.radius_scale, cfg.style.shadows), (1.25, false), "the radius stays");
+        cfg.screen_corners.radius = 14.0;
+        let corners = cfg.screen_corners.clone();
+        write(&mut cfg, "/screen_corners", serde_json::json!({"top_left": !corners.top_left})).unwrap();
+        assert_eq!((cfg.screen_corners.radius, cfg.screen_corners.top_left, cfg.screen_corners.enabled), (14.0, !corners.top_left, corners.enabled));
+        let before = cfg.clone();
+        assert!(write(&mut cfg, "/style", serde_json::json!({"shadows": true, "glow": true})).unwrap_err().contains("no setting at /style/glow"));
+        assert_eq!(cfg, before, "nothing of a refused object lands");
+        cfg.theme.source = mandara_theme::ThemeSource::Seed { color: mandara_theme::Color::hex("#336699"), variant: Default::default() };
+        let preset = mandara_theme::catalog::builtin()[0].id.clone();
+        write(&mut cfg, "/theme/source", serde_json::json!({"kind": "preset", "preset": preset})).unwrap();
+        assert_eq!(cfg.theme.source, mandara_theme::ThemeSource::Preset { preset }, "another kind replaces the source");
+    }
+
+    /// A bar's id is a name, not a setting: `work-file` is a bar like any
+    /// other, while the keys after an id still meet the denied words.
+    #[test]
+    fn bar_ids_are_checked_as_ids() {
+        let mut cfg = ShellConfig::default();
+        let bar = cfg.bars.primary().unwrap().clone();
+        cfg.bars.bars.clear();
+        cfg.bars.bars.insert("work-file".into(), bar);
+        cfg.bars.order = vec!["work-file".into()];
+        assert!(valid_scope("/bars/work-file/height").is_ok());
+        assert!(authorize("/bars/work-file", "/bars/work-file/height").is_ok());
+        assert!(authorize("/bars", "/bars/work-file/middle_click/command").is_err(), "the keys after the id are still checked");
+        assert!(valid_scope("/bars/work-file/middle_click").is_err());
+        write(&mut cfg, "/bar/height", serde_json::json!(40.0)).unwrap();
+        assert_eq!(read(&cfg, "/bar/height").unwrap(), serde_json::json!(40.0), "the primary bar answers");
+        write(&mut cfg, "/bars/work-file/height", serde_json::json!(42.0)).unwrap();
+        assert_eq!(cfg.bars.bars["work-file"].height, 42.0);
+    }
+
+    /// One `set` reaches each setting once: `/bar/height` with one bar's
+    /// height, or an object with one of its keys, is refused; distinct
+    /// settings and distinct bars still go together.
+    #[test]
+    fn a_batch_never_changes_one_setting_twice() {
+        let map = |v: Value| v.as_object().unwrap().clone();
+        let batch = |a: &str, b: &str| Request::parse("/", "set", &map(serde_json::json!({"changes": [{"pointer": a, "value": 1}, {"pointer": b, "value": 1}]})));
+        for (a, b) in [("/bar/height", "/bars/main/height"), ("/bars/main/height", "/bar/height"), ("/style", "/style/shadows"), ("/style/shadows", "/style")] {
+            let scope = if a.starts_with("/style") { "/style" } else { "/bars" };
+            let parsed = Request::parse(scope, "set", &map(serde_json::json!({"changes": [{"pointer": a, "value": 1}, {"pointer": b, "value": 1}]})));
+            assert!(parsed.unwrap_err().contains("the same setting"), "{a} + {b}");
+        }
+        assert!(batch("/bar/height", "/bars/main/opacity").is_err(), "`/` isn't a scope");
+        let ok = |scope: &str, a: &str, b: &str| Request::parse(scope, "set", &map(serde_json::json!({"changes": [{"pointer": a, "value": 1}, {"pointer": b, "value": 1}]}))).is_ok();
+        assert!(ok("/bars", "/bar/height", "/bars/main/opacity"));
+        assert!(ok("/bars", "/bars/main/height", "/bars/second/height"));
+        assert!(ok("/style", "/style/shadows", "/style/borders"));
+        // The shell's own apply checks again.
+        let mut cfg = ShellConfig::default();
+        let before = cfg.clone();
+        let both = [("/bar/height".to_string(), serde_json::json!(44.0)), (format!("/bars/{}/height", mandara_config::bars::PRIMARY_ID), serde_json::json!(50.0))];
+        assert!(apply_with(&mut cfg, "/bars", &both, &ranges).is_err());
+        assert_eq!(cfg, before);
+    }
+
+    /// The live config decides what the lists can't: an unknown theme, a
+    /// colour that isn't one, or a font your other apps share while font
+    /// sync is on are refused, and nothing of them lands.
+    #[test]
+    fn live_rules_refuse_what_the_shell_would_not_show() {
+        let mut cfg = ShellConfig::default();
+        let before = cfg.clone();
+        assert!(write(&mut cfg, "/theme/source", serde_json::json!({"kind": "preset", "preset": "no-such-theme"})).unwrap_err().contains("no theme"));
+        assert!(write(&mut cfg, "/theme/source/preset", serde_json::json!("no-such-theme")).unwrap_err().contains("no theme"));
+        assert!(write(&mut cfg, "/wallpaper/fill_color", serde_json::json!("red")).unwrap_err().contains("colour"));
+        // An object holding them is no way round (refused for the lists or
+        // the live rules, whichever comes first).
+        assert!(write(&mut cfg, "/wallpaper", serde_json::json!({"fill_color": "red"})).is_err());
+        assert!(write(&mut cfg, "/theme", serde_json::json!({"source": {"kind": "preset", "preset": "no-such-theme"}})).is_err());
+        assert_eq!(cfg, before);
+        let other = mandara_theme::catalog::builtin().last().unwrap().id.clone();
+        write(&mut cfg, "/theme/source/preset", serde_json::json!(other.clone())).unwrap();
+        assert_eq!(cfg.theme.source, mandara_theme::ThemeSource::Preset { preset: other });
+        write(&mut cfg, "/wallpaper/fill_color", serde_json::json!("#1e1e2e")).unwrap();
+        assert_eq!(cfg.wallpaper.fill_color, "#1e1e2e");
+
+        cfg.typography.sync.enabled = true;
+        for font in SYNCED_FONTS {
+            assert!(write(&mut cfg, font, serde_json::json!("Cairo")).unwrap_err().contains("other apps"), "{font}");
+            let key = font.rsplit('/').next().unwrap();
+            assert!(write(&mut cfg, "/typography", serde_json::json!({ key: "Cairo" })).is_err(), "{font} through /typography");
+        }
+        write(&mut cfg, "/typography/bar_font", serde_json::json!("Cairo")).unwrap();
+        let ui = cfg.typography.ui_font.clone();
+        write(&mut cfg, "/typography/ui_font", serde_json::json!(ui)).unwrap();
+        cfg.typography.sync.enabled = false;
+        write(&mut cfg, "/typography/ui_font", serde_json::json!("Cairo")).unwrap();
+        assert_eq!(cfg.typography.ui_font, "Cairo");
+    }
+
+    /// The desktop clock's `[wallpaper]` keys move the clock widget they
+    /// mirror, so an edit of the widget later keeps them.
+    #[test]
+    fn the_desktop_clock_keys_move_its_widget() {
+        use mandara_config::desktop_widgets::{self as dw, ClockFace, WidgetKind};
+        let mut cfg = ShellConfig::default();
+        cfg.wallpaper.desktop_clock = true;
+        dw::migrate(&mut cfg);
+        write_with(&mut cfg, "/wallpaper/clock_x", serde_json::json!(0.8), &|_| Some(&NumberRule::Range(0.0, 1.0))).unwrap();
+        write_with(&mut cfg, "/wallpaper/clock_scale", serde_json::json!(1.5), &|_| Some(&NumberRule::Range(0.3, 3.0))).unwrap();
+        write(&mut cfg, "/wallpaper/clock_style", serde_json::json!("classic")).unwrap();
+        write_with(&mut cfg, "/wallpaper/clock_y", serde_json::json!(0.2), &|_| Some(&NumberRule::Range(0.0, 1.0))).unwrap();
+        // What Studio does after any edit of the widget.
+        dw::sync_depth_clock(&mut cfg);
+        assert_eq!((cfg.wallpaper.clock_x, cfg.wallpaper.clock_y, cfg.wallpaper.clock_scale, cfg.wallpaper.clock_style), (0.8, 0.2, 1.5, mandara_config::ClockStyle::Classic));
+        let (w, c) = cfg.desktop.widgets.depth_clock().unwrap();
+        assert_eq!((w.place.scale, c.face), (1.5, ClockFace::Classic));
+        write(&mut cfg, "/wallpaper/desktop_clock", serde_json::json!(false)).unwrap();
+        assert!(cfg.desktop.widgets.depth_clock().is_none() && !cfg.wallpaper.desktop_clock);
+        write(&mut cfg, "/wallpaper/desktop_clock", serde_json::json!(true)).unwrap();
+        assert!(cfg.desktop.widgets.depth_clock().is_some());
+        // Two clocks on: switching "the" clock off can't be shown.
+        let mut second = cfg.desktop.widgets.items[0].clone();
+        second.id = "second-clock".into();
+        cfg.desktop.widgets.items.push(second);
+        let before = cfg.clone();
+        assert!(write(&mut cfg, "/wallpaper/desktop_clock", serde_json::json!(false)).unwrap_err().contains("Desktop → Widgets"));
+        assert_eq!(cfg, before, "a refused clock change leaves the widgets and the keys as they were");
+        // No clock widget at all: nothing to switch on.
+        cfg.desktop.widgets.items.retain(|w| !matches!(&w.kind, WidgetKind::Clock(c) if c.face.depth_style().is_some()));
+        dw::sync_depth_clock(&mut cfg);
+        assert!(write(&mut cfg, "/wallpaper/desktop_clock", serde_json::json!(true)).is_err());
+    }
+
+    /// What Studio hands the shell is checked again there: the plugin id,
+    /// the scope and every pointer and value.
+    #[test]
+    fn remote_requests_are_checked_again() {
+        let remote = |plugin: &str, scope: &str, request: Request| serde_json::to_string(&[Remote { plugin: plugin.into(), generation: 3, scope: scope.into(), request }]).unwrap();
+        let set = Request::Set(vec![("/style/shadows".into(), serde_json::json!(false))]);
+        assert_eq!(Remote::parse_list(&remote("moon", "/style", set.clone())).unwrap()[0].request, set);
+        assert!(Remote::parse_list(&remote("../x", "/style", set.clone())).is_err());
+        assert!(Remote::parse_list(&remote("moon", "/plugins", set.clone())).is_err());
+        assert!(Remote::parse_list(&remote("moon", "/theme", set)).is_err(), "outside its scope");
+        assert!(Remote::parse_list(&remote("moon", "/style", Request::Set(vec![("/style/shadows".into(), serde_json::json!("/etc/passwd"))]))).is_err());
+        assert!(Remote::parse_list(&remote("moon", "/style", Request::Set(vec![("/style".into(), serde_json::json!({})), ("/style/shadows".into(), serde_json::json!(true))]))).is_err());
+        assert!(Remote::parse_list(&remote("moon", "/style", Request::Get("/plugins/grants".into()))).is_err());
+        assert!(Remote::parse_list("[]").is_err());
+        assert!(Remote::parse_list(&format!("[{}]", "1,".repeat(MAX_REMOTE_BYTES))).is_err());
     }
 
     #[test]

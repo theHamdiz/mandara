@@ -10996,6 +10996,8 @@
 "No Steam Workshop folders found." = "Nenhuma pasta do Steam Workshop encontrada."
 "Run an approved plugin live-wallpaper request from Studio" = "Executar uma solicitação autorizada de papel de parede animado de um plugin pelo Studio"
 "Live wallpaper request as JSON" = "Solicitação de papel de parede animado em JSON"
+"Run approved plugin settings requests from Studio" = "Executar pelo Studio solicitações autorizadas de configurações de plugins"
+"Plugin settings requests as JSON" = "Solicitações de configurações de plugins em JSON"
 
 "The plugin repository {repository} is unavailable on GitHub." = "O repositório do plugin {repository} está indisponível no GitHub."
 "Plugin releases changed. Check for updates again." = "As versões do plugin mudaram. Verifique as atualizações novamente."

@@ -49,7 +49,9 @@ pub const MAX_LIST_ROWS: u32 = 100_000;
 pub const MAX_PAYLOAD_BYTES: usize = 16 * 1024;
 /// Largest reply payload delivered to a plugin (a larger one is an error,
 /// never cut). Room for the biggest download as JSON: 2 MiB of bytes as
-/// base64 (about 2.7 MiB), or 1 MiB of text with its escapes.
+/// base64 (about 2.7 MiB), or 1 MiB of text with ordinary escapes (a text
+/// response that passes this once escaped, such as one full of control
+/// characters, is refused with that reason: `fetch-binary` takes it).
 pub const MAX_REPLY_BYTES: usize = 4 * 1024 * 1024;
 /// Most bytes of replies held for one plugin before the oldest are dropped
 /// (each reply is bounded, and so is their sum).

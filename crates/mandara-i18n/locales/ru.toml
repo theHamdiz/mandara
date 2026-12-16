@@ -11338,6 +11338,8 @@
 "No Steam Workshop folders found." = "Папки Steam Workshop не найдены."
 "Run an approved plugin live-wallpaper request from Studio" = "Выполнить разрешённый запрос плагина на живые обои из Studio"
 "Live wallpaper request as JSON" = "Запрос на живые обои в формате JSON"
+"Run approved plugin settings requests from Studio" = "Выполнить разрешённые запросы плагинов к настройкам из Studio"
+"Plugin settings requests as JSON" = "Запросы плагинов к настройкам в формате JSON"
 
 "The plugin repository {repository} is unavailable on GitHub." = "Репозиторий плагина {repository} недоступен на GitHub."
 "Plugin releases changed. Check for updates again." = "Выпуски плагина изменились. Проверьте обновления ещё раз."

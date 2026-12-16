@@ -11098,6 +11098,8 @@
 "No Steam Workshop folders found." = "কোনো Steam Workshop ফোল্ডার পাওয়া যায়নি।"
 "Run an approved plugin live-wallpaper request from Studio" = "Studio থেকে অনুমোদিত প্লাগইনের লাইভ ওয়ালপেপার অনুরোধ চালান"
 "Live wallpaper request as JSON" = "JSON হিসেবে লাইভ ওয়ালপেপারের অনুরোধ"
+"Run approved plugin settings requests from Studio" = "Studio থেকে প্লাগইনের অনুমোদিত সেটিংস অনুরোধ চালান"
+"Plugin settings requests as JSON" = "JSON হিসেবে প্লাগইনের সেটিংস অনুরোধ"
 
 "The plugin repository {repository} is unavailable on GitHub." = "প্লাগইনের {repository} সংগ্রহস্থলটি GitHub-এ উপলব্ধ নয়।"
 "Plugin releases changed. Check for updates again." = "প্লাগইনের প্রকাশিত সংস্করণ বদলেছে। আবার হালনাগাদ খুঁজুন।"

@@ -10997,6 +10997,8 @@
 "No Steam Workshop folders found." = "Không tìm thấy thư mục Steam Workshop."
 "Run an approved plugin live-wallpaper request from Studio" = "Thực hiện yêu cầu hình nền động đã được cấp quyền của plugin từ Studio"
 "Live wallpaper request as JSON" = "Yêu cầu hình nền động ở dạng JSON"
+"Run approved plugin settings requests from Studio" = "Thực hiện các yêu cầu cài đặt đã được cấp quyền của plugin từ Studio"
+"Plugin settings requests as JSON" = "Yêu cầu cài đặt của plugin ở dạng JSON"
 
 "The plugin repository {repository} is unavailable on GitHub." = "Kho plugin {repository} không khả dụng trên GitHub."
 "Plugin releases changed. Check for updates again." = "Các bản phát hành plugin đã thay đổi. Hãy kiểm tra bản cập nhật lại."

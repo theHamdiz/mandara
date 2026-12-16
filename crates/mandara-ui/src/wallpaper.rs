@@ -496,22 +496,45 @@ pub const FIT_STEP: u32 = 16;
 /// allocated (a tiny, highly compressed file can't expand into gigabytes).
 pub const FIT_MAX_SOURCE_PIXELS: u64 = 40_000_000;
 pub const FIT_MAX_SOURCE_SIDE: u32 = 12_000;
-/// Most bytes the one transient full decode behind a [`fit`] may allocate:
-/// the largest allowed picture at 8-bit RGBA (160 MB). The decoder refuses
-/// a picture needing more (16-bit colour at that size) before allocating
-/// its pixels, whatever its header claimed when it was checked.
+/// Most bytes the pixels of the one transient full decode behind a [`fit`]
+/// may take: the largest allowed picture at 8-bit RGBA (160 MB). The
+/// decoder refuses a picture needing more (16-bit colour at that size)
+/// before allocating its pixels, whatever its header claimed when it was
+/// checked.
 pub const FIT_MAX_DECODE_BYTES: u64 = FIT_MAX_SOURCE_PIXELS * 4;
+/// Most bytes the decoder may keep beside the pixels while it decodes:
+/// a colour profile, text chunks and its own buffers (a PNG drops a
+/// profile past it). Counted apart from the pixels, so the two together
+/// never pass `FIT_MAX_DECODE_BYTES + FIT_MAX_METADATA_BYTES`.
+pub const FIT_MAX_METADATA_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Decodes `path` with the image crate's own limits: no side past
-/// [`FIT_MAX_SOURCE_SIDE`], at most `max_alloc` bytes allocated.
-fn decode_bounded(path: &Path, max_alloc: u64) -> Result<image::DynamicImage, String> {
+/// A reader for `path` whose decoder keeps at most `metadata` bytes beside
+/// the pixels (a PNG drops a colour profile past it) and refuses a side
+/// past [`FIT_MAX_SOURCE_SIDE`].
+fn bounded_reader(path: &Path, metadata: u64) -> Result<image::ImageReader<std::io::BufReader<std::fs::File>>, String> {
     let mut reader = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(FIT_MAX_SOURCE_SIDE);
     limits.max_image_height = Some(FIT_MAX_SOURCE_SIDE);
-    limits.max_alloc = Some(max_alloc);
+    limits.max_alloc = Some(metadata);
     reader.limits(limits);
-    reader.decode().map_err(|e| format!("{}: {e}", path.display()))
+    Ok(reader)
+}
+
+/// Decodes `path` within one budget: no side past [`FIT_MAX_SOURCE_SIDE`],
+/// at most `metadata` bytes for what the decoder reads before and beside
+/// the pixels (a PNG's colour profile and text), and at most `pixels` for
+/// the pixels. (The image crate gives a decoder and the pixel buffer each
+/// the whole limit, so a large profile could sit beside full-size pixels.)
+fn decode_bounded(path: &Path, pixels: u64, metadata: u64) -> Result<image::DynamicImage, String> {
+    use image::ImageDecoder as _;
+    let failed = |e: image::ImageError| format!("{}: {e}", path.display());
+    let decoder = bounded_reader(path, metadata)?.into_decoder().map_err(failed)?;
+    let needed = decoder.total_bytes();
+    if needed > pixels {
+        return Err(format!("{}: the picture needs {needed} bytes, more than {pixels}", path.display()));
+    }
+    image::DynamicImage::from_decoder(decoder).map_err(failed)
 }
 
 /// Byte budget of the `plugin-images` cache: plugins can draw one picture
@@ -544,7 +567,7 @@ pub fn fit(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
         if sw > FIT_MAX_SOURCE_SIDE || sh > FIT_MAX_SOURCE_SIDE || u64::from(sw) * u64::from(sh) > FIT_MAX_SOURCE_PIXELS {
             return Err(format!("{}: {sw}×{sh} is too large to show", path.display()));
         }
-        std::sync::Arc::new(decode_bounded(path, FIT_MAX_DECODE_BYTES)?)
+        std::sync::Arc::new(decode_bounded(path, FIT_MAX_DECODE_BYTES, FIT_MAX_METADATA_BYTES)?)
     };
     let out = cover(&src, w, h);
     drop(src);
@@ -2432,9 +2455,36 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("p.png");
         image::RgbaImage::from_pixel(100, 100, image::Rgba([1, 2, 3, 255])).save(&path).unwrap();
-        let image = decode_bounded(&path, 100 * 100 * 4).unwrap();
+        let image = decode_bounded(&path, 100 * 100 * 4, 64 * 1024).unwrap();
         assert_eq!((image.width(), image.height()), (100, 100));
-        assert!(decode_bounded(&path, 100 * 100 * 4 - 1).is_err(), "one byte short is refused before decoding");
+        assert!(decode_bounded(&path, 100 * 100 * 4 - 1, 64 * 1024).is_err(), "one byte short is refused before decoding");
+    }
+
+    /// A PNG's colour profile counts against the metadata budget, not
+    /// beside a full pixel budget: past it the profile is never kept (the
+    /// decoder stops inflating it at the budget), the pixels still decode,
+    /// and a profile within it is kept.
+    #[test]
+    fn png_metadata_and_pixels_share_one_budget() {
+        use image::ImageEncoder as _;
+        let dir = tempfile::tempdir().unwrap();
+        let png = |name: &str, profile: usize| {
+            let path = dir.path().join(name);
+            let mut encoder = image::codecs::png::PngEncoder::new(std::fs::File::create(&path).unwrap());
+            encoder.set_icc_profile(vec![0; profile]).unwrap();
+            encoder.write_image(&[9; 8 * 8 * 4], 8, 8, image::ExtendedColorType::Rgba8).unwrap();
+            path
+        };
+        let (pixels, metadata) = (8 * 8 * 4, 64 * 1024);
+        let profile = |path: &Path| {
+            use image::ImageDecoder as _;
+            bounded_reader(path, metadata).unwrap().into_decoder().unwrap().icc_profile().unwrap().map(|p| p.len())
+        };
+        let (small, huge) = (png("small.png", 4 * 1024), png("huge.png", 1024 * 1024));
+        assert_eq!(profile(&small), Some(4 * 1024));
+        assert_eq!(profile(&huge), None, "a 1 MiB profile is not kept within a 64 KiB budget");
+        assert!(decode_bounded(&small, pixels, metadata).is_ok());
+        assert!(decode_bounded(&huge, pixels, metadata).is_ok(), "the pixels still decode without it");
     }
 
     /// Large shrinks box-average without a cropped copy; small ones still

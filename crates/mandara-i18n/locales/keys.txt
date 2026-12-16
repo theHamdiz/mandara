@@ -6006,6 +6006,7 @@ Plugin format
 Plugin guide
 Plugin permissions changed. Try again.
 Plugin releases changed. Check for updates again.
+Plugin settings requests as JSON
 Plugin settings: {name}
 Plugin widget
 Plugins
@@ -6776,6 +6777,7 @@ Run an event's hooks now with MANDARA_TEST=1 and report the results
 Run any script that comes with a theme
 Run anything after some idle time, and something else when you're back. Commands run directly, without a shell — write sh -c '…' for pipes.
 Run anything that comes with a theme
+Run approved plugin settings requests from Studio
 Run checks
 Run event hooks
 Run git fetch in one repository (by folder name or path) and return its new state

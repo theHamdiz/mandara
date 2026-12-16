@@ -119,6 +119,19 @@ pub(super) fn nav_stops(pages: &[StudioPage]) -> Vec<NavStop> {
     out
 }
 
+/// Whether the sidebar lists plugin page `page`: never while searching
+/// (search covers Studio's settings), in an open Extend group, and in a
+/// collapsed one only when it is the page on screen (`current`).
+fn plugin_row_shown(page: &StudioPage, current: Option<&(String, String)>, open: bool, searching: bool) -> bool {
+    let shown = current.is_some_and(|(pl, pg)| page.plugin == pl.as_str() && page.id == pg.as_str());
+    !searching && (open || shown)
+}
+
+/// How many plugin page rows the sidebar lists ([`plugin_row_shown`]).
+fn plugin_rows(pages: &[StudioPage], current: Option<&(String, String)>, open: bool, searching: bool) -> usize {
+    pages.iter().filter(|page| plugin_row_shown(page, current, open, searching)).count()
+}
+
 /// The settings Home offers directly (config paths in the registry).
 pub(super) const QUICK_SETTINGS: &[&str] = &["/theme/mode", "/bar/layout", "/night_light/enabled", "/motion/reduce_motion", "/theme/adjustments/high_contrast"];
 
@@ -197,7 +210,10 @@ impl StudioView {
                     let at = pages.iter().position(|p| p.plugin == *plugin && p.id == *page).unwrap_or(0);
                     return i + if self.ui.is_collapsed(g) { 0 } else { at };
                 }
-                i += self.plugin_nav_rows;
+                // As the sidebar will list them: from where Studio is now,
+                // not from the last frame (which may have shown the page
+                // just left).
+                i += plugin_rows(pages, self.plugin_page.as_ref(), !self.ui.is_collapsed(g), !self.query.is_empty());
             }
         }
         i
@@ -239,10 +255,13 @@ impl StudioView {
             "end" => {
                 let last = registry::nav_order().last().unwrap_or(Section::Home);
                 self.show(last, cx);
-                self.nav_scroll.scroll_to_item(self.nav_row_index(&NavStop::Section(last), &[]));
+                let pages = mandara_ui::plugins::external::studio_pages(cx);
+                self.nav_scroll.scroll_to_item(self.nav_row_index(&NavStop::Section(last), &pages));
             }
             "left" | "right" | "enter" | "space" => {
-                let Some(group) = self.section.group() else { return false };
+                // A plugin's page sits in Extend (the section under it is
+                // Home, which has no group).
+                let Some(group) = (if self.plugin_page.is_some() { Some(NavGroup::Extend) } else { self.section.group() }) else { return false };
                 let collapse = match k.key.as_str() {
                     "enter" | "space" => !self.ui.is_collapsed(group),
                     "left" => !rtl,
@@ -420,12 +439,9 @@ impl StudioView {
             // Pages switched-on plugins add, after Extend's own (never
             // while searching: search covers Studio's settings).
             if group == NavGroup::Extend {
-                self.plugin_nav_rows = 0;
                 for page in mandara_ui::plugins::external::studio_pages(cx).iter() {
-                    let shown = self.plugin_page.as_ref().is_some_and(|(pl, pg)| page.plugin == pl.as_str() && page.id == pg.as_str());
-                    if !searching && (open || shown) {
+                    if plugin_row_shown(page, self.plugin_page.as_ref(), open, searching) {
                         nav = nav.child(self.plugin_nav_item(page, rail, frame, p, cx));
-                        self.plugin_nav_rows += 1;
                     }
                 }
             }
@@ -938,6 +954,19 @@ mod tests {
         assert_eq!(order[at + 2], NavStop::Page("moon-phase".into(), "stars".into()));
         assert_eq!(order[at + 3], NavStop::Section(NavGroup::Mandara.sections()[0]), "then on to the next group");
         assert_eq!(nav_stops(&[]).iter().filter_map(|s| match s { NavStop::Section(s) => Some(*s), NavStop::Page(..) => None }).collect::<Vec<_>>(), registry::nav_order().collect::<Vec<_>>());
+    }
+
+    /// Plugin page rows are counted from where Studio is now: leaving the
+    /// one page a collapsed Extend showed leaves no row behind, so the
+    /// scroll target below it doesn't shift by a stale row.
+    #[test]
+    fn plugin_rows_follow_the_current_page_and_group() {
+        let pages = [page("moon-phase", "sky"), page("moon-phase", "stars")];
+        let on = ("moon-phase".to_string(), "stars".to_string());
+        assert_eq!(plugin_rows(&pages, Some(&on), false, false), 1, "a collapsed group shows the page on screen");
+        assert_eq!(plugin_rows(&pages, None, false, false), 0, "and nothing once you leave it");
+        assert_eq!(plugin_rows(&pages, None, true, false), 2);
+        assert_eq!(plugin_rows(&pages, Some(&on), true, true), 0, "never while searching");
     }
 
     /// A plugin page can't take the name of a page or group of Studio's:

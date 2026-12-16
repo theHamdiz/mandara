@@ -21,11 +21,19 @@ permission you grant.
   inside what Studio's own sliders offer, nothing a plugin sets can fade
   notifications or panels out of sight, a bar setting changes every bar,
   and one click can change several settings together, all or none.
-  Changing one needs a click in the plugin. Plugins can also add up to two
-  whole pages to Studio, listed under Extend while they are on with the
-  plugin's name beside them and in the page's header ("Moon Phase › Sky"),
-  and never under the name of one of Studio's own pages; the keyboard's
-  page-to-page keys reach them too. They can load pictures from any public
+  Changing one needs a click in the plugin. A change to a group of
+  settings touches only the ones it names, a plugin can't pick a theme you
+  don't have or a colour that isn't one, moving the desktop clock moves
+  its widget, and while your fonts are shared with your other apps a
+  plugin can change only the shell's own. With Studio open on its own,
+  the shell checks the plugin's permission again before anything changes
+  and tells the plugin what really happened. Plugins can also add up to
+  two whole pages to Studio, listed under Extend while they are on with
+  the plugin's name beside them and in the page's header ("Moon Phase ›
+  Sky"), and never under the name of one of Studio's own pages; the
+  keyboard's page-to-page keys reach them too, they refresh on their own
+  like the plugin's other views, and the launcher finds a page as soon as
+  its plugin is updated. They can load pictures from any public
   website once you allow it. Downloads may be larger (text up to 1 MiB,
   files up to 2 MiB, pictures up to 4 MiB), and the picture cache keeps the
   ones used most recently. Every plugin that already works keeps working.
@@ -33,11 +41,13 @@ permission you grant.
 
 ### Under the hood
 
-- **Pictures decode within a fixed memory budget.** Wallpaper thumbnails
-  and plugin pictures now ask the decoder itself to refuse anything that
-  would need more than the largest picture Mandara shows, instead of
-  relying on the size a file claims, and a plugin waiting on many large
-  replies now gets an answer for each one rather than silence. (#322)
+- **Plugin pictures decode within a fixed memory budget.** A plugin's
+  pictures now ask the decoder itself to refuse anything that would need
+  more than the largest picture Mandara shows, colour profile included,
+  instead of relying on the size a file claims. A plugin's web request
+  gives up on a name lookup that hangs within its usual 10 seconds, and a
+  plugin waiting on many large replies now gets an answer for each one
+  rather than silence. (#322)
 
 ## 0.53.1 — 2026-12-16
 

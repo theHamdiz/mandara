@@ -10997,6 +10997,8 @@
 "No Steam Workshop folders found." = "Hakuna folda za Steam Workshop zilizopatikana."
 "Run an approved plugin live-wallpaper request from Studio" = "Tekeleza ombi lililoruhusiwa la mandhari hai la programu-jalizi kutoka Studio"
 "Live wallpaper request as JSON" = "Ombi la mandhari hai kwa JSON"
+"Run approved plugin settings requests from Studio" = "Tekeleza maombi yaliyoruhusiwa ya mipangilio ya programu-jalizi kutoka Studio"
+"Plugin settings requests as JSON" = "Maombi ya mipangilio ya programu-jalizi kwa JSON"
 
 "The plugin repository {repository} is unavailable on GitHub." = "Hazina ya programu-jalizi {repository} haipatikani kwenye GitHub."
 "Plugin releases changed. Check for updates again." = "Matoleo ya programu-jalizi yamebadilika. Kagua masasisho tena."

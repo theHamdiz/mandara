@@ -627,7 +627,11 @@ changes; nothing runs at idle and nothing polls. Measurements are in
   change how Mandara looks, live, the way Studio does. It reaches
   appearance settings only: never apps, commands, files, web addresses,
   plugins, shortcuts, the compositor or security settings, whatever the
-  plugin asks for.
+  plugin asks for. A change touches only the settings it names, never a
+  theme you don't have, and never the fonts your other apps share while
+  Typography → "Apply Mandara fonts to the desktop" is on. The shell
+  commits every change and checks the permission again first, also when
+  Studio is open on its own.
 - **Settings.** A plugin declares its settings in `plugin.toml`, and Studio
   builds its settings modal from them. The older `commands` permission
   lets it use Mandara's interface (open panels, control media and volume,

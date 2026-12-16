@@ -51,7 +51,7 @@ mod budget;
 mod files;
 mod queue;
 pub mod relay;
-mod settings;
+pub mod settings;
 
 /// Most items one page of a listing returns.
 pub const MAX_PAGE: usize = 60;
@@ -121,22 +121,48 @@ enum NetAnswer { Reply(String), Image { status: u16, path: PathBuf } }
 fn fetch_net(job: &NetJob) -> Result<NetAnswer, String> {
     use mandara_services::plugin_net as net;
     match job.operation {
-        NetOperation::Text => net::fetch(&job.host, &job.url, &job.method, job.body.as_deref()).map(|r| NetAnswer::Reply(json!({"status":r.status,"body":r.body}).to_string())),
+        NetOperation::Text => net::fetch(&job.host, &job.url, &job.method, job.body.as_deref()).and_then(|r| text_reply(r.status, &r.body)).map(NetAnswer::Reply),
         NetOperation::Binary => net::fetch_bytes(&job.host, &job.url, &job.method, job.body.as_deref(), net::MAX_BINARY_BYTES)
             .map(|r| NetAnswer::Reply(json!({"status":r.status,"encoding":"base64","body":net::encode_bytes(&r.body)}).to_string())),
         NetOperation::Image => {
             if !matches!(job.method.as_str(), "" | "GET" | "get") || job.body.as_ref().is_some_and(|b| !b.is_empty()) {
                 return Err("image downloads use GET without a body".into());
             }
+            let fetched = (|| {
+                let response = net::fetch_bytes(&job.host, &job.url, "GET", None, net::MAX_IMAGE_BYTES)?;
+                if !(200..300).contains(&response.status) { return Err(format!("image download returned HTTP {}", response.status)); }
+                let path = net::images::store(&response.body)?;
+                Ok(NetAnswer::Image { status: response.status, path })
+            })();
             // `net.images` may name any public host: every failure to fetch
-            // reads the same, so a plugin can't learn which names lead into
-            // your network (or don't resolve) from the errors.
-            let response = net::fetch_bytes(&job.host, &job.url, "GET", None, net::MAX_IMAGE_BYTES).map_err(|e| if job.capability == Capability::NetImages { net::PUBLIC_IMAGE_FAILED.to_string() } else { e })?;
-            if !(200..300).contains(&response.status) { return Err(format!("image download returned HTTP {}", response.status)); }
-            let path = net::images::store(&response.body)?;
-            Ok(NetAnswer::Image { status: response.status, path })
+            // one (the lookup, the connection, the HTTP status, a file that
+            // isn't a picture) reads the same, so a plugin can't learn which
+            // names lead into your network (or don't resolve) from the
+            // errors. A granted `net:` host keeps the reason.
+            fetched.map_err(|e| public_image_error(&job.capability, e))
         }
     }
+}
+
+/// A picture's failure as the plugin sees it: always
+/// [`PUBLIC_IMAGE_FAILED`](mandara_services::plugin_net::PUBLIC_IMAGE_FAILED)
+/// for `net.images`, the reason for a granted `net:` host.
+fn public_image_error(capability: &Capability, error: String) -> String {
+    if *capability == Capability::NetImages { mandara_services::plugin_net::PUBLIC_IMAGE_FAILED.to_string() } else { error }
+}
+
+/// A text response as its reply, `{status, body}`. The body is at most
+/// [`MAX_RESPONSE_BYTES`](mandara_services::plugin_net::MAX_RESPONSE_BYTES),
+/// but JSON escapes a control character in six bytes: a body that would
+/// pass the reply limit once escaped is refused with that reason (before
+/// any escaped copy is made), never cut.
+fn text_reply(status: u16, body: &str) -> Result<String, String> {
+    const ENVELOPE: usize = 64;
+    let escaped = mandara_services::plugin_net::json_text_len(body);
+    if escaped + ENVELOPE > mandara_plugins::extension::MAX_REPLY_BYTES {
+        return Err(format!("the response is {escaped} bytes once escaped as JSON text, more than a reply's {} (fetch-binary takes it as base64)", mandara_plugins::extension::MAX_REPLY_BYTES));
+    }
+    Ok(json!({"status":status,"body":body}).to_string())
 }
 
 /// The context of `replies` events (they aren't tied to one surface).
@@ -1025,6 +1051,32 @@ mod tests {
         let names: Vec<String> = images_in(&dir, &dir).iter().map(|p| file_name(p)).collect();
         assert_eq!(names, ["A.jpg", "b.png", "c.webp"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A 1 MiB text response fits a reply whole; one whose escapes would
+    /// pass the reply limit gets its own reason, never the broker's
+    /// generic "reply too large" (and never a cut body).
+    #[test]
+    fn text_replies_account_for_json_escapes() {
+        use mandara_services::plugin_net::MAX_RESPONSE_BYTES;
+        let ordinary = "line of text, \"quoted\"\n".repeat(MAX_RESPONSE_BYTES / 23);
+        let reply = text_reply(200, &ordinary).unwrap();
+        assert!(reply.len() <= mandara_plugins::extension::MAX_REPLY_BYTES);
+        assert_eq!(serde_json::from_str::<Value>(&reply).unwrap()["body"], ordinary);
+        let controls = "\u{1}".repeat(MAX_RESPONSE_BYTES);
+        assert!(text_reply(200, &controls).unwrap_err().contains("fetch-binary"));
+    }
+
+    /// Every failure to fetch a public picture reads the same; a granted
+    /// host keeps its reason.
+    #[test]
+    fn public_picture_failures_read_the_same() {
+        let public = mandara_plugins::extension::Capability::NetImages;
+        for why in ["image download returned HTTP 404", "only PNG, JPEG and WebP thumbnails are supported", "nas.lan points at a local or private address"] {
+            assert_eq!(public_image_error(&public, why.into()), mandara_services::plugin_net::PUBLIC_IMAGE_FAILED);
+        }
+        let granted = mandara_plugins::extension::Capability::Net("api.example.com".into());
+        assert_eq!(public_image_error(&granted, "image download returned HTTP 404".into()), "image download returned HTTP 404");
     }
 
     #[test]

@@ -11338,6 +11338,8 @@
 "No Steam Workshop folders found." = "Steam Workshop klasörü bulunamadı."
 "Run an approved plugin live-wallpaper request from Studio" = "Studio’dan bir eklentinin izin verilen canlı duvar kâğıdı isteğini çalıştır"
 "Live wallpaper request as JSON" = "JSON biçiminde canlı duvar kâğıdı isteği"
+"Run approved plugin settings requests from Studio" = "Studio’dan eklentilerin izin verilen ayar isteklerini çalıştır"
+"Plugin settings requests as JSON" = "JSON biçiminde eklenti ayar istekleri"
 
 "The plugin repository {repository} is unavailable on GitHub." = "{repository} eklenti deposu GitHub’da kullanılamıyor."
 "Plugin releases changed. Check for updates again." = "Eklenti sürümleri değişti. Güncellemeleri yeniden denetleyin."

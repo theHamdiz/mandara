@@ -437,7 +437,7 @@ the grant stop drawing. Ask only for what you use.
 | `events` | `subscribe {topic}`: `theme`, `wallpaper`, and with their read capability `windows`, `workspaces` and `power`, and with `wallpaper.live` `live-wallpaper` (the `outputs` of `status`). Each change arrives as `{topic, value}`. |
 | `timers` | `after {ms}` (5 s to 1 day) or `every {ms}` (at least a minute): wake-ups arrive as replies. Needs no grant. |
 | `launcher.global` | Not a service: lets your `global` launcher providers see plain searches and add results to them (at most 2 plugins are asked per search). |
-| `net:<host>` | `fetch {url, method GET or POST, body}` returns text (up to 1 MiB); `fetch-binary` returns up to 2 MiB as `{status, encoding: "base64", body}`; `fetch-image {url}` uses GET and returns `{status, image}` for a PNG, JPEG or WebP picture (4 MiB encoded, at most 4096 px per side). All use the exact approved HTTPS host on port 443, no redirects/proxy/private addresses, and the existing 10 s network budget. Request bodies stay under 16 KiB. Two requests run at a time, with at most 32 waiting across plugins. |
+| `net:<host>` | `fetch {url, method GET or POST, body}` returns text (up to 1 MiB); `fetch-binary` returns up to 2 MiB as `{status, encoding: "base64", body}`; `fetch-image {url}` uses GET and returns `{status, image}` for a PNG, JPEG or WebP picture (4 MiB encoded, at most 4096 px per side). All use the exact approved HTTPS host on port 443, no redirects/proxy/private addresses, and the existing 10 s network budget, which includes looking the name up. Request bodies stay under 16 KiB. Two requests run at a time, with at most 32 waiting across plugins. |
 | `net.images` | `fetch-image {url}` from any public HTTPS website, for plugins that show pictures from many sites (album covers, previews, avatars). The same rules as `net:<host>`: https on port 443, a public DNS name (never an IP address, `localhost` or a local-network name such as `.local`, `.lan` or `.internal`), addresses checked and pinned, no redirects, proxy, user name or password. Only pictures come back, as image handles; any failure to fetch one is the same error, `the picture couldn't be loaded`, so a plugin can't map which names lead into your network. Studio tells the person those sites see which pictures you ask for. |
 | `plugins.call:<id>` | Any operation plugin `<id>` lists in `serves`, with a JSON payload; answered on the next tick (calls never nest). |
 
@@ -477,7 +477,8 @@ each need their own permission; `net.images` covers pictures from any public
 host. Images share a content-addressed disk cache, bounded to 256 files and
 64 MiB (the least recently fetched go first), and decode through the existing
 thumbnail worker at the size they are drawn; the one transient full decode
-behind that is bounded by the decoder's own allocation limit. Evicted
+behind that is bounded by the decoder's own allocation limit (160 MB of
+pixels, plus at most 8 MiB for a colour profile and text beside them). Evicted
 handles may need fetching again; GIF animation is not supported.
 
 **Settings.** `settings:<pointer>` lets a theme switcher, a bar tuner or a
@@ -516,11 +517,31 @@ command line, when it is larger than 512 items or
 text longer than 256 bytes, or when a number it changes is outside what
 Studio offers for that setting: a slider's range or a choice's values (a
 number left as it is passes, so you can write back what you read). No opacity a plugin sets
-goes below 0.3, so notifications, panels and the rest stay visible. Changes
-wait for a short write tick, so dragging a slider writes at most once a
-tick: a newer change to the same settings replaces the waiting one (that
-request is answered with `{pointer, replaced: true}`), and at most 32
-changes wait across plugins. A plugin may declare at most 16 settings permissions.
+goes below 0.3, so notifications, panels and the rest stay visible.
+An object changes only the keys it names (`set /style {"shadows": false}`
+keeps the radius as it is); a key the setting doesn't have is refused, and
+an object of another `kind` (a theme from a preset instead of a seed
+colour) replaces the setting whole. One `set` changes each setting once:
+two pointers that reach the same setting (`/bar/height` with
+`/bars/main/height`, or `/style` with `/style/shadows`) are refused
+together. The live config decides the rest: a theme preset that doesn't
+exist, a fill colour that isn't `#rrggbb` hex, and, while Typography →
+System fonts → "Apply Mandara fonts to the desktop" is on, the interface,
+display, Arabic and monospace families (your other apps use them too) are
+refused; the per-surface families stay open. The desktop clock's `clock_x`, `clock_y`,
+`clock_scale`, `clock_style`, `show_date` and `desktop_clock` move and
+switch the clock widget they mirror (a change the widgets can't show, such
+as switching the clock off while a second clock is on, is refused).
+Settings are committed by the running shell: in Studio open on its own, a
+plugin's `get` and `set` go to the shell, which checks the grant again
+(one withdrawn or changed since Studio saw it is refused with `Plugin
+permissions changed. Try again.`), applies a `set` all or none to its own
+config and answers with what happened. Changes wait for a short write
+tick, so dragging a slider writes at most once a tick: a newer change to
+the same settings replaces the waiting one (that request is answered with
+`{pointer, replaced: true}`; a newer change the live config would refuse
+is refused at once and the waiting one stays), and at most 32 requests
+wait across plugins. A plugin may declare at most 16 settings permissions.
 
 **Limits.** At most 8 requests wait or run per plugin and 8 subscriptions
 stay open; a request payload is at most 16384 bytes (16 KiB) of JSON and a
@@ -534,7 +555,7 @@ an error, never cut short.
 
 | Limit | Size |
 |---|---|
-| `fetch` text response | 1 MiB |
+| `fetch` text response | 1 MiB, and at most 4 MiB once escaped as JSON text (a body full of control characters is refused with that reason: use `fetch-binary`) |
 | `fetch-binary` response | 2 MiB (about 2.7 MiB as base64) |
 | `fetch-image` picture | 4 MiB encoded, 4096 px per side, decoded at the drawn size |
 | Picture disk cache | 64 MiB and 256 files, least recently fetched first |

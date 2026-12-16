@@ -2774,7 +2774,13 @@ impl LauncherView {
         .detach();
         let plugin_updates = crate::plugins::external::launcher_updates::events(cx);
         cx.subscribe(&plugin_updates, |this, _, change, cx| {
-            if !this.closing && !this.released && change.affects(&this.ctx.plugin_sources) {
+            if this.closing || this.released {
+                return;
+            }
+            if change.rebuilds_index() {
+                this.index = build_index(cx);
+                this.refilter_preserving_selection(cx);
+            } else if change.affects(&this.ctx.plugin_sources) {
                 this.refilter_preserving_selection(cx);
             }
         })

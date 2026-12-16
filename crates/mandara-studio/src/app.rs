@@ -153,8 +153,6 @@ pub struct StudioView {
     /// A plugin's whole Studio page shown in place of `section`'s:
     /// `(plugin id, page id)` (`[[studio-pages]]`, listed in Extend).
     plugin_page: Option<(String, String)>,
-    /// Plugin page rows the sidebar drew last frame (for scroll-into-view).
-    plugin_nav_rows: usize,
     bars_tab: registry::bars::BarsTab,
     /// The bar the Bars page edits (`None`: the primary).
     selected_bar: Option<String>,
@@ -336,7 +334,6 @@ impl StudioView {
             motion_preview: None,
             section: Section::Home,
             plugin_page: None,
-            plugin_nav_rows: 0,
             bars_tab: Default::default(),
             selected_bar: None,
             displays_bar: None,

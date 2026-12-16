@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use mandara_plugins::live_wallpaper::Request;
+use mandara_ui::plugins::external::{SettingsRelay, SettingsRelayError};
 use serde_json::Value;
 
 fn arguments(request: &Request) -> Result<Vec<String>, String> {
@@ -13,13 +14,34 @@ fn arguments(request: &Request) -> Result<Vec<String>, String> {
 }
 
 pub fn connect(socket: PathBuf, cx: &mut gpui::App) {
+    let live = socket.clone();
     cx.set_global(mandara_ui::plugins::external::ShellRelay(Arc::new(move |request| {
-        match crate::ipc::send(&socket, &arguments(request)?) {
+        match crate::ipc::send(&live, &arguments(request)?) {
             Ok(reply) if reply.ok => Ok(reply.data.unwrap_or(Value::Null)),
             Ok(reply) => Err(reply.error.unwrap_or_default()),
             Err(error) => Err(format!("{error:#}")),
         }
     })));
+    // Plugins' settings are committed by the shell, which checks their
+    // grants there; Studio commits them itself only with no shell running.
+    cx.set_global(SettingsRelay(Arc::new(move |requests| {
+        let json = serde_json::to_string(requests).map_err(|e| SettingsRelayError::Failed(e.to_string()))?;
+        match crate::ipc::send(&socket, &settings_arguments(json)) {
+            Ok(reply) if reply.ok => Ok(reply.data.unwrap_or(Value::Null)),
+            Ok(reply) => Err(SettingsRelayError::Failed(reply.error.unwrap_or_default())),
+            Err(error) if offline(&error) => Err(SettingsRelayError::Offline(format!("{error:#}"))),
+            Err(error) => Err(SettingsRelayError::Failed(format!("{error:#}"))),
+        }
+    })));
+}
+
+fn settings_arguments(json: String) -> Vec<String> {
+    vec!["plugins".into(), "settings".into(), json]
+}
+
+/// Whether nothing listens on the shell's socket (so nothing was sent).
+fn offline(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<std::io::Error>().is_some_and(|e| matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused))
 }
 
 #[cfg(test)]
@@ -34,5 +56,20 @@ mod tests {
         assert_eq!(&arguments[..2], ["plugins", "live"]);
         assert_eq!(arguments.len(), 3);
         assert_eq!(Request::parse(&arguments[2]).unwrap(), request);
+    }
+
+    /// Studio's settings requests reach the shell as one JSON argument to a
+    /// fixed command, which the shell parses and checks again.
+    #[test]
+    fn settings_requests_cross_as_one_checked_argument() {
+        use mandara_plugins::settings_scope::{Remote, Request as Settings};
+        let requests = [Remote { plugin: "moon".into(), generation: 4, scope: "/style".into(), request: Settings::Set(vec![("/style/shadows".into(), serde_json::json!(false))]) }];
+        let arguments = settings_arguments(serde_json::to_string(&requests).unwrap());
+        assert_eq!(&arguments[..2], ["plugins", "settings"]);
+        assert_eq!(Remote::parse_list(&arguments[2]).unwrap(), requests);
+        // As `ipc::send` reports a failed connect: the io error under context.
+        let connect = |kind| anyhow::Error::from(std::io::Error::from(kind)).context("is Mandara running? could not connect");
+        assert!(offline(&connect(std::io::ErrorKind::ConnectionRefused)) && offline(&connect(std::io::ErrorKind::NotFound)));
+        assert!(!offline(&anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::TimedOut))), "a shell that timed out may have applied them");
     }
 }

@@ -11342,6 +11342,8 @@
 "No Steam Workshop folders found." = "لم يُعثر على مجلدات Steam Workshop."
 "Run an approved plugin live-wallpaper request from Studio" = "تنفيذ طلب خلفية حية مُصرّح به لإضافة من الاستوديو"
 "Live wallpaper request as JSON" = "طلب خلفية حية بصيغة JSON"
+"Run approved plugin settings requests from Studio" = "تنفيذ طلبات إعدادات مُصرّح بها لإضافات من الاستوديو"
+"Plugin settings requests as JSON" = "طلبات إعدادات الإضافات بصيغة JSON"
 
 "The plugin repository {repository} is unavailable on GitHub." = "مستودع الإضافة {repository} غير متاح على GitHub."
 "Plugin releases changed. Check for updates again." = "تغيّرت إصدارات الإضافة. تحقق من التحديثات مجددًا."

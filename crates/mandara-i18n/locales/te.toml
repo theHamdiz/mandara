@@ -10998,6 +10998,8 @@
 "No Steam Workshop folders found." = "Steam Workshop ఫోల్డర్‌లు కనబడలేదు."
 "Run an approved plugin live-wallpaper request from Studio" = "Studio నుండి ప్లగిన్ అనుమతించిన ప్రత్యక్ష వాల్‌పేపర్ అభ్యర్థనను అమలు చేయండి"
 "Live wallpaper request as JSON" = "JSON రూపంలో ప్రత్యక్ష వాల్‌పేపర్ అభ్యర్థన"
+"Run approved plugin settings requests from Studio" = "Studio నుండి ప్లగిన్‌ల అనుమతించిన సెట్టింగ్‌ల అభ్యర్థనలను అమలు చేయండి"
+"Plugin settings requests as JSON" = "JSON రూపంలో ప్లగిన్ సెట్టింగ్‌ల అభ్యర్థనలు"
 
 "The plugin repository {repository} is unavailable on GitHub." = "ప్లగిన్ రిపోజిటరీ {repository} GitHubలో అందుబాటులో లేదు."
 "Plugin releases changed. Check for updates again." = "ప్లగిన్ విడుదలలు మారాయి. నవీకరణలను మళ్లీ తనిఖీ చేయండి."

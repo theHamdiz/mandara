@@ -34,6 +34,7 @@ pub(crate) mod launcher_updates;
 pub use reload::Reload as ReloadState;
 pub(crate) use brokers::live;
 pub use brokers::relay::{ShellRelay, command as relay_live_wallpaper};
+pub use brokers::settings::{RelayError as SettingsRelayError, SettingsRelay, command as relay_settings};
 
 pub(crate) type Shared = Rc<RefCell<Option<WasmPlugin>>>;
 
@@ -597,6 +598,17 @@ fn refused(reason: &str, palette: &MandaraPalette) -> AnyElement {
     div().text_size(px(text::LABEL)).text_color(palette.urgent_coral.hsla()).child(mandara_i18n::t("plugin view too large")).into_any_element()
 }
 
+/// Asks for the next redraw of the view being drawn after the plugin's
+/// `refresh-ms` (clamped; `0` stays event-driven). Every renderer of a
+/// plugin's view calls it, so a view refreshes wherever it is visible and
+/// stops when it is no longer drawn.
+fn follow_refresh(plugin: &Shared, window: &mut gpui::Window, cx: &mut App) {
+    let refresh = plugin.borrow_mut().as_mut().map(|p| p.refresh_ms()).unwrap_or(0);
+    if let Some(every) = plugin_refresh_interval(refresh, cx) {
+        redraw_in(every, window, cx);
+    }
+}
+
 /// The frame an extension view of `d` draws in.
 fn frame_for(d: &Discovered, context: RenderContext, key: String, cx: &App) -> Frame {
     Frame { key: key.into(), context, sink: sink_for(d), images: images_for(&d.id), emoji: cx.try_global::<crate::fonts::Fonts>().and_then(|f| f.emoji.clone()) }
@@ -630,10 +642,7 @@ fn surface_view(d: &Discovered, which: Surface, views: ViewSet, window: &mut gpu
             // bar item, panel or card draws the fresh instance at once
             // instead of the one it was created with.
             let plugin = instance(&declared, cx);
-            let refresh = plugin.borrow_mut().as_mut().map(|p| p.refresh_ms()).unwrap_or(0);
-            if let Some(every) = plugin_refresh_interval(refresh, cx) {
-                redraw_in(every, window, cx);
-            }
+            follow_refresh(&plugin, window, cx);
             follow_config(&declared, &plugin, cx);
             let bounds = window.viewport_size();
             let context = RenderContext { surface: which.kind(), outlet: String::new(), instance: String::new(), width: f32::from(bounds.width), height: f32::from(bounds.height), numerals: String::new(), calendar: String::new(), language: String::new() };
@@ -778,10 +787,7 @@ pub fn desktop_card_view(card: &str, placed: String, size: (f32, f32), window: &
             views.track(window);
             plugin_views.track(window);
             let plugin = instance(&d, cx);
-            let refresh = plugin.borrow_mut().as_mut().map(|p| p.refresh_ms()).unwrap_or(0);
-            if let Some(every) = plugin_refresh_interval(refresh, cx) {
-                redraw_in(every, window, cx);
-            }
+            follow_refresh(&plugin, window, cx);
             follow_config(&d, &plugin, cx);
             // The person's choices for the widget's digits, dates and language.
             let opts: dc::PluginCardOptions = config(cx).read(cx).get().desktop.widgets.get(&placed).and_then(dc::as_card).map(dc::options).unwrap_or_default();
@@ -957,6 +963,8 @@ pub fn studio_tab_view(plugin: &str, tab: &str, width: f32, palette: &MandaraPal
     views_of(plugin).track(window);
     watch_grants(cx);
     let shared = instance(&d, cx);
+    // Studio's pages and tabs refresh like the shell's surfaces do.
+    follow_refresh(&shared, window, cx);
     follow_config(&d, &shared, cx);
     let context = RenderContext { surface: SurfaceKind::Studio, outlet: tab.to_string(), instance: String::new(), width, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() };
     if let Some(el) = draw_extension(&d, &shared, context, format!("plg-{plugin}-studio-{tab}"), palette, window, cx) {
@@ -1203,6 +1211,9 @@ fn apply_scan(found: Vec<(Discovered, u64)>, cx: &mut App) -> Vec<String> {
     });
     if !changes.is_empty() {
         tracing::info!("plugins hot-reloaded: {}", changes.join(", "));
+        // An open launcher lists plugins' pages and commands: build its
+        // index again (a page added by the reload shows at once).
+        launcher_updates::declarations(cx);
         cx.refresh_windows();
     }
     changes
@@ -1254,6 +1265,23 @@ pub fn watch(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    /// Every renderer of a plugin's view (bar, panel, sidebar, desktop
+    /// card, Studio page and tab) asks for its `refresh-ms` redraw before
+    /// it draws, so a Studio page refreshes like the shell's surfaces.
+    #[test]
+    fn every_plugin_view_renderer_follows_refresh_ms() {
+        let src = include_str!("external.rs");
+        let call = ["draw_extension", "(&"].concat();
+        let mut renderers = Vec::new();
+        for (at, _) in src.match_indices(&call) {
+            let start = ["\nfn ", "\npub fn ", "\npub(crate) fn "].iter().filter_map(|f| src[..at].rfind(f)).max().unwrap();
+            let name = src[start..].split('(').next().unwrap().trim().to_string();
+            assert!(src[start..at].contains("follow_refresh("), "{name} draws a plugin view without following its refresh-ms");
+            renderers.push(name);
+        }
+        assert!(renderers.iter().any(|n| n.ends_with("studio_tab_view")) && renderers.len() >= 3, "{renderers:?}");
+    }
+
     /// A plugin page never shows under a name of Studio's, in English or
     /// translated, and a bad translation falls back to the declared title.
     #[test]

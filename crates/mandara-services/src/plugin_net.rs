@@ -179,7 +179,8 @@ pub fn fetch_bytes(host: &str, url: &str, method: &str, body: Option<&str>, limi
     }
     // One deadline for the lookup and the exchange.
     let started = std::time::Instant::now();
-    let addresses = (host, HTTPS_PORT).to_socket_addrs().map_err(|e| format!("{host}: {e}"))?.collect::<Vec<_>>();
+    let name = host.to_string();
+    let addresses = resolve_within(TIMEOUT, &LOOKUPS, move || (name.as_str(), HTTPS_PORT).to_socket_addrs().map(Iterator::collect)).map_err(|e| format!("{host}: {e}"))?;
     if addresses.is_empty() || addresses.iter().any(|a| is_local(a.ip())) {
         return Err(format!("{host} points at a local or private address"));
     }
@@ -200,6 +201,47 @@ pub fn fetch_bytes(host: &str, url: &str, method: &str, body: Option<&str>, limi
     Ok(BytesResponse { status, body })
 }
 
+/// Most name lookups running at once, counting ones whose request already
+/// gave up on them: the system resolver can't be cancelled, so each keeps
+/// its thread until it returns. Past this many a request is refused at
+/// once instead of starting another thread.
+const MAX_LOOKUPS: usize = 4;
+/// Name lookups running now.
+static LOOKUPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Runs a blocking name lookup on its own thread and waits at most
+/// `limit` for it, so a resolver that hangs never holds a request (and its
+/// network slot) past the request's deadline. The lookup's thread ends
+/// when the resolver answers; at most [`MAX_LOOKUPS`] run at once
+/// (counted in `running`).
+fn resolve_within(limit: Duration, running: &'static std::sync::atomic::AtomicUsize, lookup: impl FnOnce() -> std::io::Result<Vec<std::net::SocketAddr>> + Send + 'static) -> Result<Vec<std::net::SocketAddr>, String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    /// Gives the lookup's place back when its thread ends, however it ends.
+    struct Place(&'static AtomicUsize);
+    impl Drop for Place {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+    if running.fetch_add(1, Ordering::AcqRel) >= MAX_LOOKUPS {
+        running.fetch_sub(1, Ordering::AcqRel);
+        return Err("too many name lookups are waiting; try again".into());
+    }
+    let place = Place(running);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("mandara-plugin-dns".into())
+        .spawn(move || {
+            let _place = place;
+            let _ = tx.send(lookup());
+        })
+        .map_err(|e| format!("couldn't look the name up: {e}"))?;
+    match rx.recv_timeout(limit) {
+        Ok(result) => result.map_err(|e| e.to_string()),
+        Err(_) => Err("the name lookup took too long".into()),
+    }
+}
+
 /// First allocation for a body; it grows only as bytes arrive, so a small
 /// reply never reserves the full limit.
 const BODY_START_BYTES: usize = 16 * 1024;
@@ -211,6 +253,19 @@ fn read_body(reader: impl std::io::Read, limit: usize) -> Result<Vec<u8>, String
         return Err(format!("the response was larger than {limit} bytes"));
     }
     Ok(bytes)
+}
+
+/// How many bytes `text` takes inside a JSON string (without its quotes):
+/// `"` and `\` take two, the short control escapes (`\n`, `\t`…) two and
+/// every other control character six (`\u0001`), the rest as they are.
+pub fn json_text_len(text: &str) -> usize {
+    text.bytes()
+        .map(|b| match b {
+            b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+            0..=0x1f => 6,
+            _ => 1,
+        })
+        .sum()
 }
 
 /// Standard base64 keeps arbitrary file and network bytes inside JSON replies.
@@ -261,6 +316,48 @@ mod tests {
         assert!(fetch("api.example.com", "https://api.example.com/", "GET", Some("x")).unwrap_err().contains("no body"));
         assert!(fetch("api.example.com", "https://api.example.com/", "POST", Some(&"x".repeat(MAX_BODY_BYTES + 1))).unwrap_err().contains("larger"));
         assert!(fetch("api.example.com", "https://localhost/", "GET", None).unwrap_err().contains("only connect"));
+    }
+
+    /// A lookup that hangs ends the request at its deadline (its network
+    /// slot goes back), and hung lookups are bounded in number.
+    #[test]
+    fn name_lookups_end_at_the_deadline_and_stay_bounded() {
+        // Its own count, so other tests' lookups don't share it.
+        static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let addr: std::net::SocketAddr = "93.184.216.34:443".parse().unwrap();
+        assert_eq!(resolve_within(Duration::from_secs(5), &RUNNING, move || Ok(vec![addr])).unwrap(), [addr]);
+        assert!(resolve_within(Duration::from_secs(5), &RUNNING, || Err(std::io::Error::other("no such name"))).unwrap_err().contains("no such name"));
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Arc::new(std::sync::Mutex::new(wait));
+        let hang = || {
+            let wait = wait.clone();
+            move || {
+                let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(30));
+                Ok(Vec::new())
+            }
+        };
+        let started = std::time::Instant::now();
+        let mut refused = false;
+        for _ in 0..=MAX_LOOKUPS {
+            match resolve_within(Duration::from_millis(50), &RUNNING, hang()) {
+                Err(e) if e.contains("too many") => refused = true,
+                other => assert!(other.unwrap_err().contains("too long")),
+            }
+        }
+        assert!(started.elapsed() < Duration::from_secs(5), "every request ended at its deadline");
+        assert!(refused, "hung lookups are bounded");
+        for _ in 0..=MAX_LOOKUPS {
+            let _ = release.send(());
+        }
+    }
+
+    /// The escaped length is exactly what serde_json writes.
+    #[test]
+    fn json_text_length_matches_the_encoder() {
+        let all: String = (0u8..=0x7f).map(char::from).chain("é \u{2028} 😀".chars()).collect();
+        for text in ["", "plain", "a\"b\\c\n\t\r\u{8}\u{c}", "\u{1}\u{1f}\u{7f}", all.as_str()] {
+            assert_eq!(json_text_len(text) + 2, serde_json::to_string(text).unwrap().len(), "{text:?}");
+        }
     }
 
     #[test]

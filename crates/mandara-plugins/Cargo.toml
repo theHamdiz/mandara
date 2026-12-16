@@ -23,10 +23,10 @@ wasmtime.workspace = true
 wasmtime-wasi.workspace = true
 # Compiled-plugin cache keys.
 sha2.workspace = true
+# `settings:` writes check theme ids and colours the way the shell reads them.
+mandara-theme.workspace = true
 
 [dev-dependencies]
-# settings_scope tests build a wallpaper-derived theme source.
-mandara-theme.workspace = true
 # tests/marketplace.rs: search → install → load against a mock GitHub.
 flate2.workspace = true
 tar.workspace = true

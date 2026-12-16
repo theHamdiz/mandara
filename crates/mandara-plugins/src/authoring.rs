@@ -381,6 +381,7 @@ mod tests {
             format!("reply at most {} MiB", x::MAX_REPLY_BYTES / MIB),
             format!("at most {} MiB of them", x::MAX_INBOX_BYTES / MIB),
             format!("returns text (up to {} MiB)", mandara_services::plugin_net::MAX_RESPONSE_BYTES / MIB),
+            format!("at most {} MiB once escaped as JSON text", x::MAX_REPLY_BYTES / MIB),
             format!("returns up to {} MiB as", mandara_services::plugin_net::MAX_BINARY_BYTES / MIB),
             format!("({} MiB encoded, at most {} px per side)", mandara_services::plugin_net::MAX_IMAGE_BYTES / MIB, mandara_services::plugin_net::images::MAX_SIDE),
             format!("{} MiB (the least recently fetched go first)", mandara_services::plugin_net::images::MAX_CACHE_BYTES / MIB as u64),

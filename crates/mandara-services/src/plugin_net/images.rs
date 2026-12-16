@@ -148,19 +148,26 @@ mod tests {
     #[test]
     fn eviction_is_least_recently_used() {
         let root = tempfile::tempdir().unwrap();
-        let (first, second) = (png(1, 1), png(1, 2));
+        let (first, second, third) = (png(1, 1), png(1, 2), png(2, 1));
         let first_path = store_in(root.path(), &first).unwrap();
         let second_path = store_in(root.path(), &second).unwrap();
-        let long_ago = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let at = |secs| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
         for path in [&first_path, &second_path] {
-            std::fs::File::options().write(true).open(path).unwrap().set_modified(long_ago).unwrap();
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(at(1)).unwrap();
         }
         // Fetching the first again makes it the most recently used one.
         assert_eq!(store_in(root.path(), &first).unwrap(), first_path);
+        // A filler used after the second and before the first, sized so the
+        // cache passes its budget by less than the second picture: evicting
+        // the second alone makes room, whatever the clock's granularity.
         let filler = root.path().join(format!("{:064x}.png", 7));
-        std::fs::File::create(&filler).unwrap().set_len(MAX_CACHE_BYTES - 64).unwrap();
-        store_in(root.path(), &png(2, 1)).unwrap();
+        let room = MAX_CACHE_BYTES - (first.len() + third.len()) as u64;
+        let file = std::fs::File::create(&filler).unwrap();
+        file.set_len(room).unwrap();
+        file.set_modified(at(2)).unwrap();
+        store_in(root.path(), &third).unwrap();
         assert!(first_path.exists(), "the recently fetched picture stays");
+        assert!(filler.exists(), "only as much as needed goes");
         assert!(!second_path.exists(), "the least recently used one went first");
     }
 
