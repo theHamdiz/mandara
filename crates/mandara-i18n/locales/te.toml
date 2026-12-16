@@ -11348,3 +11348,5 @@
 "{path} couldn't be removed again ({error})" = "{path} ని మళ్లీ తీసివేయలేకపోయాం ({error})"
 "No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "పునరుద్ధరిస్తున్న వెర్షన్‌కు చెందిన {title} ప్రతి ఏదీ ఉంచబడలేదు, కాబట్టి అది అలాగే ఉంటుంది; తర్వాత `mandara companion install {id}` అమలు చేయండి"
 "{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} ఇకపై దీన్ని అడిగిన Mandara కాదు (ఈ మధ్యలో అది నవీకరించబడింది), కాబట్టి {title} తీసివేయబడలేదు: Mandara మరియు Studio ని మళ్లీ ప్రారంభించి, మళ్లీ ప్రయత్నించండి"
+"An install that was stopped halfway couldn't be undone ({error}); nothing else was changed" = "మధ్యలో ఆగిపోయిన ఇన్‌స్టాల్‌ను రద్దు చేయలేకపోయాము ({error}); మరేదీ మార్చబడలేదు"
+"An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}" = "మధ్యలో ఆగిపోయిన ఇన్‌స్టాల్‌ను రద్దు చేశాము, కాబట్టి Mandara మరియు దాని సహచరాలు మళ్లీ సరిపోతాయి: {paths}"

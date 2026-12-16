@@ -11448,3 +11448,5 @@
 "{path} couldn't be removed again ({error})" = "{path} دوبارہ نہیں ہٹایا جا سکا ({error})"
 "No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "بحال کیے جانے والے ورژن کی {title} کی کوئی نقل نہیں رکھی گئی، اس لیے وہ جوں کا توں رہے گا؛ بعد میں `mandara companion install {id}` چلائیں"
 "{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} اب وہ Mandara نہیں رہا جس نے یہ مانگا تھا (اس دوران یہ اپ ڈیٹ ہو گیا)، اس لیے {title} نہیں ہٹایا گیا: Mandara اور اسٹوڈیو دوبارہ شروع کریں، پھر دوبارہ کوشش کریں"
+"An install that was stopped halfway couldn't be undone ({error}); nothing else was changed" = "درمیان میں رک جانے والی تنصیب واپس نہیں کی جا سکی ({error})؛ اور کچھ نہیں بدلا گیا"
+"An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}" = "درمیان میں رک جانے والی تنصیب واپس کر دی گئی، اس لیے Mandara اور اس کے ساتھی پروگرام پھر سے ہم آہنگ ہیں: {paths}"

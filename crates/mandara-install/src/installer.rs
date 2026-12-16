@@ -447,6 +447,9 @@ impl<'a> Installer<'a> {
             self.say(Level::Info, t("Cancelled — nothing was changed."));
             return Ok(());
         }
+        // An install stopped halfway goes first, so the shell and its
+        // companions match again before anything is decided.
+        self.undo_interrupted()?;
         // The installed shell this install was decided for: an update or
         // another install that replaces it meanwhile stops this one.
         let installed = registry::identity(&self.paths.binary());
@@ -1321,6 +1324,28 @@ impl<'a> Installer<'a> {
         Ok(())
     }
 
+    /// Undoes an install that was stopped between switching the shell and
+    /// its companions ([`files::undo_interrupted`]), with the shell locked,
+    /// and says which files it put back.
+    fn undo_interrupted(&mut self) -> Result<(), String> {
+        let bin = self.paths.binary();
+        if !files::interrupted(&bin) {
+            return Ok(());
+        }
+        if self.dry() {
+            self.say(Level::Detail, "would undo an install that was stopped halfway");
+            return Ok(());
+        }
+        let lock = registry::lock_shell(&bin, registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?;
+        let undone = files::undo_interrupted(&bin).map_err(|e| tf("An install that was stopped halfway couldn't be undone ({error}); nothing else was changed", &[("error", &e)]))?;
+        drop(lock);
+        if !undone.is_empty() {
+            let paths: Vec<String> = undone.iter().map(|p| p.display().to_string()).collect();
+            self.say(Level::Warn, tf("An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}", &[("paths", &paths.join(", "))]));
+        }
+        Ok(())
+    }
+
     /// The companions to write with the shell, decided with the shell's
     /// locks held (`lock`), each with its staged executable:
     ///
@@ -1896,6 +1921,9 @@ impl<'a> Installer<'a> {
                 self.run(Cmd::new(&[exe.as_str(), "msg", "quit"]).io(Io::Quiet));
             }
         }
+        // An install stopped halfway leaves staged and kept copies beside
+        // the shell: they go too.
+        self.undo_interrupted()?;
         let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.companion_path(c)).collect();
         // The shell and its companions go together, never while an update,
         // a companion install or the installer writes them (the same locks).

@@ -11447,3 +11447,5 @@
 "{path} couldn't be removed again ({error})" = "{path}를 다시 제거하지 못했습니다({error})"
 "No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "복원하는 버전의 {title} 사본이 보관되지 않았으므로 그대로 둡니다. 나중에 `mandara companion install {id}`를 실행하세요"
 "{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path}는 더 이상 이것을 요청한 Mandara가 아닙니다(그 사이에 업데이트됨). 그래서 {title}를 제거하지 않았습니다. Mandara와 Studio를 다시 시작한 뒤 다시 시도하세요"
+"An install that was stopped halfway couldn't be undone ({error}); nothing else was changed" = "중간에 멈춘 설치를 되돌릴 수 없었습니다({error}). 그 밖에는 아무것도 바꾸지 않았습니다"
+"An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}" = "중간에 멈춘 설치를 되돌렸으므로 Mandara와 동반 프로그램이 다시 일치합니다: {paths}"

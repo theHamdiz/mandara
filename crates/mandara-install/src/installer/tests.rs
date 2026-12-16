@@ -1070,6 +1070,48 @@ fn a_companion_that_cant_be_written_leaves_the_shell_as_it_was() {
     assert!(!host.ran().iter().any(|c| c.contains("--companion-info")), "nothing installed is asked anything");
 }
 
+/// An install stopped between switching the shell and its agent (killed,
+/// so nothing of its own ran) is undone by the next install before it
+/// decides anything; that install then puts the new pair in place and
+/// leaves nothing hidden behind. A dry run only says so.
+#[test]
+fn an_install_stopped_halfway_is_undone_first() {
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    let agent = bin.with_file_name("mandara-agent");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"\x7fELF installed").unwrap();
+    std::fs::write(&agent, b"\x7fELF agent old").unwrap();
+    let built_agent = f.exe().with_file_name("mandara-agent");
+    std::fs::write(&built_agent, b"\x7fELF agent new").unwrap();
+    let exe = f.exe();
+    let switch = crate::files::prepare(&[(exe.as_path(), bin.as_path()), (built_agent.as_path(), agent.as_path())]).unwrap();
+    let (staged, dst, _) = &switch.entries[0];
+    std::fs::rename(staged, dst).unwrap();
+    std::mem::forget(switch);
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF mandara");
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), dry(InstallArgs { no_deps: true, ..Default::default() })).unwrap();
+    assert!(host.text().contains("would undo an install that was stopped halfway"), "{}", host.text());
+    assert!(crate::files::interrupted(&bin), "a dry run changes nothing");
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    let (seen_bin, seen_agent) = (bin.clone(), agent.clone());
+    host.on_say.push((
+        "Installing".into(),
+        Box::new(move || {
+            // By the time this install writes, the pair matches again.
+            assert_eq!(std::fs::read(&seen_bin).unwrap(), b"\x7fELF installed");
+            assert_eq!(std::fs::read(&seen_agent).unwrap(), b"\x7fELF agent old");
+        }),
+    ));
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, no_greeter: true, ..Default::default() }).unwrap();
+    assert!(host.out.iter().any(|(level, line)| *level == Level::Warn && line.contains("stopped halfway was undone") && line.contains(&bin.display().to_string())), "{}", host.text());
+    assert_eq!((std::fs::read(&bin).unwrap(), std::fs::read(&agent).unwrap()), (b"\x7fELF mandara".to_vec(), b"\x7fELF agent new".to_vec()));
+    let mut left: Vec<_> = std::fs::read_dir(bin.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["mandara", "mandara-agent"]);
+}
+
 /// `mandara uninstall` takes the writers' locks before removing anything,
 /// so it waits for an update or install of the same shell to finish; a dry
 /// run takes none.

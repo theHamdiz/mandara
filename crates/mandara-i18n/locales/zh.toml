@@ -11684,3 +11684,5 @@
 "{path} couldn't be removed again ({error})" = "无法再次移除 {path}（{error}）"
 "No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "没有保留正在恢复的版本的 {title} 副本，因此保持不变；之后请运行 `mandara companion install {id}`"
 "{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} 已不再是发出此请求的 Mandara（期间已更新），因此未移除 {title}：请重启 Mandara 和 Studio，然后重试"
+"An install that was stopped halfway couldn't be undone ({error}); nothing else was changed" = "无法撤销一次中途停止的安装（{error}）；其他内容均未更改"
+"An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}" = "已撤销一次中途停止的安装，Mandara 与其配套程序重新匹配：{paths}"

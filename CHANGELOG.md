@@ -31,7 +31,9 @@ the overview you open.
   agent's rollback copy. A rollback never puts back an agent that didn't
   come with the version it restores, and says so instead, and removing the
   agent from a Studio window opened before an update leaves the new
-  version's agent alone. The agent always lives right beside the `mandara`
+  version's agent alone. An install stopped between putting Mandara and
+  the agent in place is undone by the next install or uninstall, so the
+  two always match. The agent always lives right beside the `mandara`
   it belongs to, so Mandara, Studio and the terminal always agree on which
   agent that is, and nothing outside Mandara's own folder can stand in for
   it. (#320)

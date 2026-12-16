@@ -11346,3 +11346,5 @@
 "{path} couldn't be removed again ({error})" = "Não foi possível remover {path} de novo ({error})"
 "No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "Nenhuma cópia de {title} da versão sendo restaurada foi guardada, então fica como está; execute `mandara companion install {id}` depois"
 "{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} já não é o Mandara que pediu isto (foi atualizado entretanto), então {title} não foi removido: reinicie o Mandara e o Studio e tente de novo"
+"An install that was stopped halfway couldn't be undone ({error}); nothing else was changed" = "Não foi possível desfazer uma instalação interrompida a meio ({error}); nada mais foi alterado"
+"An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}" = "Uma instalação interrompida a meio foi desfeita, então o Mandara e os seus companheiros voltam a corresponder: {paths}"

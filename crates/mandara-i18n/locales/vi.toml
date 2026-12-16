@@ -11347,3 +11347,5 @@
 "{path} couldn't be removed again ({error})" = "Không thể gỡ lại {path} ({error})"
 "No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "Không có bản sao nào của {title} thuộc phiên bản đang được khôi phục được giữ lại, nên nó được giữ nguyên; sau đó hãy chạy `mandara companion install {id}`"
 "{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} không còn là Mandara đã yêu cầu việc này (nó đã được cập nhật trong lúc đó), nên {title} chưa bị gỡ: hãy khởi động lại Mandara và Studio rồi thử lại"
+"An install that was stopped halfway couldn't be undone ({error}); nothing else was changed" = "Không thể hoàn tác một lần cài đặt bị dừng giữa chừng ({error}); không có gì khác bị thay đổi"
+"An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}" = "Một lần cài đặt bị dừng giữa chừng đã được hoàn tác, nên Mandara và các chương trình đi kèm lại khớp nhau: {paths}"

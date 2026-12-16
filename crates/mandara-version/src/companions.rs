@@ -336,8 +336,9 @@ pub fn remove_companion(path: &Path) -> std::io::Result<()> {
     drop_backup(path)
 }
 
-/// A path's bytes as lowercase hex.
-fn encode_path(path: &Path) -> String {
+/// A path's bytes as lowercase hex, so every path (newlines and all) fits
+/// on one line of a record ([`decode_path`] reads it back).
+pub fn encode_path(path: &Path) -> String {
     use std::fmt::Write as _;
     use std::os::unix::ffi::OsStrExt as _;
     let bytes = path.as_os_str().as_bytes();
@@ -349,7 +350,7 @@ fn encode_path(path: &Path) -> String {
 }
 
 /// [`encode_path`] reversed; `None` for anything else.
-fn decode_path(hex: &str) -> Option<PathBuf> {
+pub fn decode_path(hex: &str) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt as _;
     if hex.is_empty() || !hex.len().is_multiple_of(2) {
         return None;

@@ -11448,3 +11448,5 @@
 "{path} couldn't be removed again ({error})" = "{path} tidak dapat dihapus lagi ({error})"
 "No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "Tidak ada salinan {title} dari versi yang dipulihkan yang disimpan, jadi dibiarkan apa adanya; jalankan `mandara companion install {id}` sesudahnya"
 "{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} bukan lagi Mandara yang memintanya (sudah diperbarui sementara itu), jadi {title} tidak dihapus: mulai ulang Mandara dan Studio, lalu coba lagi"
+"An install that was stopped halfway couldn't be undone ({error}); nothing else was changed" = "Pemasangan yang terhenti di tengah jalan tidak dapat dibatalkan ({error}); tidak ada hal lain yang diubah"
+"An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}" = "Pemasangan yang terhenti di tengah jalan telah dibatalkan, jadi Mandara dan pendampingnya cocok lagi: {paths}"

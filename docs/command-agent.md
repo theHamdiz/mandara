@@ -153,7 +153,10 @@ message saying to update it.
 - **The installer:** `mandara install --companion agent` installs it with the
   shell (`--dry-run` lists it). Both are copied into place first and then
   switched together: if the agent can't be written, the shell it would have
-  replaced is put back. It then checks that the agent answers as itself for
+  replaced is put back. If the install itself is stopped between the two
+  (killed, or the machine goes down), a small journal beside `mandara` lets
+  the next `mandara install` or `mandara uninstall` undo it first, as long
+  as nothing replaced those files since, and say so. It then checks that the agent answers as itself for
   that version within five seconds (an answer longer than 4 KB is refused),
   warning with the repair command if not; companions already installed are
   always kept at the shell's version, and `mandara uninstall` removes them

@@ -11449,3 +11449,5 @@
 "{path} couldn't be removed again ({error})" = "{path} আবার সরানো যায়নি ({error})"
 "No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "পুনরুদ্ধার করা সংস্করণের {title}-এর কোনো কপি রাখা হয়নি, তাই এটি যেমন আছে তেমনই থাকবে; পরে `mandara companion install {id}` চালান"
 "{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} আর সেই Mandara নয় যেটি এটি চেয়েছিল (এর মধ্যে এটি হালনাগাদ হয়েছে), তাই {title} সরানো হয়নি: Mandara ও Studio আবার চালু করুন, তারপর আবার চেষ্টা করুন"
+"An install that was stopped halfway couldn't be undone ({error}); nothing else was changed" = "মাঝপথে থেমে যাওয়া একটি ইনস্টল ফিরিয়ে নেওয়া যায়নি ({error}); আর কিছু বদলানো হয়নি"
+"An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}" = "মাঝপথে থেমে যাওয়া একটি ইনস্টল ফিরিয়ে নেওয়া হয়েছে, তাই Mandara ও এর সহযোগীরা আবার মিলে গেছে: {paths}"

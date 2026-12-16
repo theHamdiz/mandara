@@ -11347,3 +11347,5 @@
 "{path} couldn't be removed again ({error})" = "{path} haikuweza kuondolewa tena ({error})"
 "No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "Hakuna nakala ya {title} ya toleo linalorejeshwa iliyohifadhiwa, kwa hiyo inabaki ilivyo; endesha `mandara companion install {id}` baadaye"
 "{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} si tena Mandara iliyoomba hili (ilisasishwa katikati), kwa hiyo {title} haikuondolewa: anzisha upya Mandara na Studio, kisha jaribu tena"
+"An install that was stopped halfway couldn't be undone ({error}); nothing else was changed" = "Usakinishaji uliosimama katikati haukuweza kutenduliwa ({error}); hakuna kingine kilichobadilishwa"
+"An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}" = "Usakinishaji uliosimama katikati umetenduliwa, kwa hiyo Mandara na programu zake shirikishi zinalingana tena: {paths}"
