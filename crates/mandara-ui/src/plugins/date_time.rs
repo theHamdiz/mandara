@@ -11,8 +11,8 @@
 //! time zone list) is released, the format rows wait behind the plugin's
 //! offer, and the time commands are refused. The rows other features own
 //! stay on the page: the 24-hour clock and week start (also in General),
-//! your location, the weather and calendar events. Nothing saved is
-//! deleted.
+//! your location, the weather and calendar events. The bar clock's "Show
+//! seconds" stays on the Bar page. Nothing saved is deleted.
 
 use mandara_config::PluginsConfig;
 use mandara_i18n::tk;
