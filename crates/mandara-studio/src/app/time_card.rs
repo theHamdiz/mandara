@@ -65,24 +65,76 @@ pub(super) struct TimeCard {
     picking: bool,
     search: Option<Entity<TextField>>,
     query: String,
-    busy: bool,
+    /// The last change's outcome (while one runs, the card shows it
+    /// waiting instead: [`changing`]).
     message: Option<(bool, String)>,
     /// The shared location's time zone looked up here (by coordinates).
     looked_up: Option<((i64, i64), String)>,
     looking: bool,
 }
 
-struct CardHandle(Entity<TimeCard>);
+/// The system clock's card and the change it started, if one is still
+/// running (at most one per Studio process). The change lives here, not in
+/// the card: switching Date, time & location off releases the card while
+/// polkit may still be asking, and a card made meanwhile must show the
+/// change waiting, refuse a second one and get its result and a refresh.
+/// Generic over the card so the bookkeeping is tested without a window.
+struct Slot<C> {
+    card: Option<C>,
+    changing: bool,
+}
 
-impl Global for CardHandle {}
+impl<C: Clone> Slot<C> {
+    /// Starts a change, unless one is running already.
+    fn begin(&mut self) -> bool {
+        !std::mem::replace(&mut self.changing, true)
+    }
+
+    /// The change finished: the card to tell (the current one, whichever
+    /// card started it).
+    fn finish(&mut self) -> Option<C> {
+        self.changing = false;
+        self.card.clone()
+    }
+
+    /// Nothing left to keep: no card and no change running.
+    fn is_empty(&self) -> bool {
+        self.card.is_none() && !self.changing
+    }
+}
+
+struct Clock(Slot<Entity<TimeCard>>);
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self(Slot { card: None, changing: false })
+    }
+}
+
+impl Global for Clock {}
+
+/// Whether a system clock change is still running (any card's).
+fn changing(cx: &gpui::App) -> bool {
+    cx.try_global::<Clock>().is_some_and(|c| c.0.changing)
+}
+
+/// Updates the slot, dropping it once it keeps nothing.
+fn update_slot<R>(cx: &mut gpui::App, f: impl FnOnce(&mut Slot<Entity<TimeCard>>) -> R) -> R {
+    let slot = &mut cx.default_global::<Clock>().0;
+    let out = f(slot);
+    if slot.is_empty() {
+        cx.remove_global::<Clock>();
+    }
+    out
+}
 
 /// The card for the Date, time & location page (one per Studio process).
 pub(super) fn element(cx: &mut Context<StudioView>) -> AnyElement {
-    let card = match cx.try_global::<CardHandle>() {
-        Some(h) => h.0.clone(),
+    let card = match cx.try_global::<Clock>().and_then(|c| c.0.card.clone()) {
+        Some(card) => card,
         None => {
             let card = cx.new(TimeCard::new);
-            cx.set_global(CardHandle(card.clone()));
+            cx.default_global::<Clock>().0.card = Some(card.clone());
             card
         }
     };
@@ -90,16 +142,32 @@ pub(super) fn element(cx: &mut Context<StudioView>) -> AnyElement {
 }
 
 /// Drops the card and its time zone list (the Date, time & location
-/// plugin is off).
+/// plugin is off). A change still running is kept until it finishes.
 pub(super) fn release(cx: &mut gpui::App) {
-    if cx.has_global::<CardHandle>() {
-        cx.remove_global::<CardHandle>();
+    if cx.has_global::<Clock>() {
+        update_slot(cx, |slot| slot.card = None);
+    }
+}
+
+/// A change finished: tells the current card, if there is one, and has it
+/// read the clock again. Nothing of the change is kept.
+fn finish(done: String, result: Result<(), String>, cx: &mut gpui::App) {
+    let card = if cx.has_global::<Clock>() { update_slot(cx, Slot::finish) } else { None };
+    if let Some(card) = card {
+        card.update(cx, |this, cx| {
+            this.message = Some(match result {
+                Ok(()) => (true, done),
+                Err(e) => (false, e),
+            });
+            this.refresh(cx);
+            cx.notify();
+        });
     }
 }
 
 impl TimeCard {
     fn new(cx: &mut Context<Self>) -> Self {
-        let mut card = Self { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), busy: false, message: None, looked_up: None, looking: false };
+        let mut card = Self { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), message: None, looked_up: None, looking: false };
         card.refresh(cx);
         card
     }
@@ -128,29 +196,24 @@ impl TimeCard {
         .detach();
     }
 
-    /// Runs a change (it asks for your password), then reads the clock again.
+    /// Runs a change (it asks for your password), then reads the clock
+    /// again. One at a time, across cards ([`Slot`]).
     fn change(&mut self, done: String, job: impl std::future::Future<Output = Result<(), String>> + Send + 'static, cx: &mut Context<Self>) {
-        if self.busy {
+        if changing(cx) {
             return;
         }
         if demo() {
             self.message = Some((true, t("Dry run: nothing was changed.").to_string()));
             return cx.notify();
         }
-        self.busy = true;
-        self.message = Some((true, t("Waiting for authorization…").to_string()));
+        update_slot(cx, Slot::begin);
+        self.message = None;
         let task = cx.background_executor().spawn(async move { mandara_services::runtime::block_on(job) });
-        cx.spawn(async move |this, cx| {
+        // The result goes to whichever card is current then (`finish`),
+        // not to this one, which may be released by then.
+        cx.spawn(async move |_, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                this.message = Some(match result {
-                    Ok(()) => (true, done),
-                    Err(e) => (false, e),
-                });
-                this.refresh(cx);
-                cx.notify();
-            });
+            cx.update(|cx| finish(done, result, cx));
         })
         .detach();
         cx.notify();
@@ -379,7 +442,7 @@ impl Render for TimeCard {
             .child(super::grouped::header(t("System clock"), None, vec![refresh.into_any_element()], &p))
             .children(banner)
             .child(super::grouped::group(rows, true, &p))
-            .when_some(self.message.clone(), |el, (ok, text)| el.child(div().px(px(SPACE_6_PX)).text_size(px(TEXT_12_PX)).text_color(if ok { p.on_surface_variant.hsla() } else { p.urgent_coral.hsla() }).child(text)))
+            .when_some(if changing(cx) { Some((true, t("Waiting for authorization…").to_string())) } else { self.message.clone() }, |el, (ok, text)| el.child(div().px(px(SPACE_6_PX)).text_size(px(TEXT_12_PX)).text_color(if ok { p.on_surface_variant.hsla() } else { p.urgent_coral.hsla() }).child(text)))
     }
 }
 
@@ -397,5 +460,25 @@ mod tests {
         assert_eq!(matching(&zones, "new york").len(), 0);
         assert!(matching(&zones, "  ").is_empty());
         assert_eq!(coord_key(31.2, 29.92), (3120, 2992));
+    }
+
+    /// Date, time & location switched off and on while a change waits for
+    /// polkit: the new card can't start a second change, and the result
+    /// goes to it, not to the released card. Nothing stays afterwards.
+    #[test]
+    fn a_change_outlives_its_released_card() {
+        let mut slot = Slot { card: Some("first"), changing: false };
+        assert!(slot.begin(), "the first change starts");
+        assert!(!slot.begin(), "one at a time");
+        slot.card = None; // released
+        assert!(!slot.is_empty(), "the running change is kept");
+        slot.card = Some("second"); // switched back on
+        assert!(slot.changing, "the new card shows it waiting");
+        assert!(!slot.begin(), "and can't start another");
+        assert_eq!(slot.finish(), Some("second"), "the result reaches the current card");
+        assert!(slot.begin(), "a new change may start once it finished");
+        slot.card = None;
+        assert_eq!(slot.finish(), None, "finished with no card: nothing to tell");
+        assert!(slot.is_empty(), "and nothing kept");
     }
 }

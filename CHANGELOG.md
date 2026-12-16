@@ -157,8 +157,10 @@ can switch off in Studio → Plugins without losing a setting.
   numbers, weekend, Hijri dates, Eastern Arabic numerals and the `time`
   commands wait for the plugin. The Clock plugin's settings still list the
   bar clock's formats and calendar options while it's on. Your location,
-  weather, week start and calendar events stay on the page. Mandara now
-  has 99 built-in plugins. (#335)
+  weather, week start and calendar events stay on the page. A time zone
+  or network time change still waiting for your password when you switch
+  it off isn't lost: switch it back on and Studio shows it waiting, then
+  its result. Mandara now has 99 built-in plugins. (#335)
 
 
 ### Improved

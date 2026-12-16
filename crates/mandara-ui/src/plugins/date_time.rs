@@ -14,8 +14,10 @@
 //! your location, the weather and calendar events. The bar clock's "Show
 //! seconds" (also on the Bar page) and "Date in the bar" are the clock
 //! widget's and stay too. The Clock plugin's settings page lists the
-//! formats as well; they leave it while this plugin is off. Nothing saved
-//! is deleted.
+//! formats as well; they leave it while this plugin is off. A system clock
+//! change still waiting for polkit when it goes off is kept until it
+//! finishes, so switching back on shows it waiting and gets its result.
+//! Nothing saved is deleted.
 
 use mandara_config::PluginsConfig;
 use mandara_i18n::tk;
