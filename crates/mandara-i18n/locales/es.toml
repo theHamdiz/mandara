@@ -4104,6 +4104,7 @@
 "{n} windows" = "{n} ventanas"
 "{on} of {total} plugins on" = "{on} de {total} complementos activos"
 "{page} is back to its defaults — Undo is under Recent changes" = "{page} ha vuelto a sus valores predeterminados — Deshacer está en Cambios recientes"
+"{page} is back to its defaults" = "{page} ha vuelto a sus valores predeterminados"
 "{percent}% left" = "Queda un {percent} %"
 "{percent}% left — plug in now" = "Queda un {percent} % — conecta el cargador ya"
 "{percent}% left — plug in soon" = "Queda un {percent} % — conecta el cargador pronto"

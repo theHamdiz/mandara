@@ -6837,6 +6837,7 @@
 "{outputs} refused the warmer colours: another night-light app may hold them (wlsunset, gammastep, hyprsunset…), or the compositor or display driver doesn't allow it." = "{outputs} menolak warna yang lebih hangat: aplikasi cahaya malam lain mungkin sedang memakainya (wlsunset, gammastep, hyprsunset…), atau compositor maupun driver layar tidak mengizinkannya."
 "{package} is part of your system and can't be removed here" = "{package} adalah bagian dari sistem Anda dan tidak dapat dihapus di sini"
 "{page} is back to its defaults — Undo is under Recent changes" = "{page} kembali ke bawaannya — Urungkan ada di Perubahan terbaru"
+"{page} is back to its defaults" = "{page} kembali ke bawaannya"
 "{path} already exists, so no command is added" = "{path} sudah ada, jadi tidak ada perintah yang ditambahkan"
 "{path} in the archive doesn't match update.json" = "{path} di dalam arsip tidak cocok dengan update.json"
 "{path} in the archive isn't an executable" = "{path} di dalam arsip bukan file yang dapat dieksekusi"

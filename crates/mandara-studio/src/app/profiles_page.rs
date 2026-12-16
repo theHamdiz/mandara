@@ -142,6 +142,10 @@ pub(super) fn track_history(cx: &mut Context<StudioView>) {
     cx.observe(&store, |_, store, cx| {
         let now = store.read(cx).snapshot();
         let on = plugin_on(&now.plugins, cx);
+        let was_on = cx
+            .try_global::<History>()
+            .and_then(|h| h.last.as_ref())
+            .is_some_and(|prev| plugin_on(&prev.plugins, cx));
         let h = cx.default_global::<History>();
         let Some(prev) = h.last.replace(now.clone()) else {
             return;
@@ -154,6 +158,10 @@ pub(super) fn track_history(cx: &mut Context<StudioView>) {
                 let s = cx.global_mut::<ProfilesStudio>();
                 s.profiles = None;
                 s.sensitive = Vec::new();
+                // A note from before can promise an Undo that is gone now.
+                if was_on {
+                    s.note = None;
+                }
             }
             return;
         }
@@ -183,6 +191,16 @@ pub(super) fn track_history(cx: &mut Context<StudioView>) {
 /// Whether the Profiles & backups plugin is on (its registry's word).
 pub(super) fn plugin_on(plugins: &mandara_config::PluginsConfig, cx: &App) -> bool {
     cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::profiles::on(plugins), |r| r.is_enabled(mandara_ui::plugins::profiles::ID, plugins))
+}
+
+/// What a page reset says. Undo is offered only while Profiles & backups
+/// is on (`recorded`): switched off, Studio keeps no history to undo it.
+fn reset_note(page: &str, recorded: bool) -> String {
+    if recorded {
+        tf("{page} is back to its defaults — Undo is under Recent changes", &[("page", &page)])
+    } else {
+        tf("{page} is back to its defaults", &[("page", &page)])
+    }
 }
 
 /// Restores the config from before change `i` (dropping it and newer ones).
@@ -393,12 +411,14 @@ impl StudioView {
             // Off: the offer, then the one recovery tool that never waits
             // for a plugin.
             let gate = self.plugin_gate(mandara_ui::plugins::profiles::ID, &PROFILES_GATE, p, window, cx);
+            let note_el = st(cx).note.clone().map(|(text, error)| note(&text, error, p));
             let reset = self.prof_reset(cfg, p, cx);
             return div()
                 .row()
                 .flex_col()
                 .gap(px(GROUP_SECTION_GAP_PX))
                 .child(gate)
+                .children(note_el)
                 .child(section(t("Reset a page"), Some(t("Puts one page back to its defaults. Click twice to confirm.")), reset))
                 .into_any_element();
         }
@@ -949,15 +969,10 @@ impl StudioView {
                         }
                         if Self::prof_arm(&key, cx) {
                             let cfg = config(cx).read(cx).snapshot();
+                            let recorded = plugin_on(&cfg.plugins, cx);
                             let next = reset_section(&cfg, section);
                             update_config(cx, move |c| *c = next);
-                            st(cx).note = Some((
-                                tf(
-                                    "{page} is back to its defaults — Undo is under Recent changes",
-                                    &[("page", &section.label())],
-                                ),
-                                false,
-                            ));
+                            st(cx).note = Some((reset_note(&section.label(), recorded), false));
                         }
                         cx.notify();
                     }))
@@ -982,6 +997,15 @@ const PROFILES_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reset while Profiles & backups is off is still reported, but
+    /// without the Undo that the switched-off history can't give.
+    #[test]
+    fn a_reset_offers_undo_only_while_changes_are_kept() {
+        assert!(reset_note("Input", true).contains("Undo"));
+        let off = reset_note("Input", false);
+        assert!(off.contains("Input") && !off.contains("Undo"), "{off}");
+    }
 
     #[test]
     fn section_reset_touches_only_that_section() {

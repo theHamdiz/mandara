@@ -4112,6 +4112,7 @@
 "{n} windows" = "{n} نوافذ"
 "{on} of {total} plugins on" = "{on} من {total} إضافات مفعّلة"
 "{page} is back to its defaults — Undo is under Recent changes" = "عادت {page} إلى قيمها الافتراضية — التراجع ضمن «التغييرات الأخيرة»"
+"{page} is back to its defaults" = "عادت {page} إلى قيمها الافتراضية"
 "{percent}% left" = "متبقٍّ {percent}%"
 "{percent}% left — plug in now" = "متبقٍّ {percent}% — وصّل الشاحن الآن"
 "{percent}% left — plug in soon" = "متبقٍّ {percent}% — وصّل الشاحن قريبًا"

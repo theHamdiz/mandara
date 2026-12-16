@@ -287,7 +287,7 @@ and verifies models, and provides a dry-run test bench. See
 | Page | What it covers |
 |---|---|
 | **General** | Language (a language whose pack is missing downloads it: its card fills with the download, turns green with a check when it's in, or red with the reason and Retry if it fails; see [Languages](languages.md#language-packs)), units, week start, polkit agent, lock routing, keyrings & passwords (GNOME Keyring prompts, KeePassXC dialog, unlock at login), restart after a crash. |
-| **Profiles & Backups** | Recent changes with undo, named profiles, export / import, reset a page, support report. Belongs to the Profiles & backups plugin (on by default): switched off, nothing is recorded, the page offers it and Reset a page stays. |
+| **Profiles & Backups** | Recent changes with undo, named profiles, export / import, reset a page, support report. Belongs to the Profiles & backups plugin (on by default): switched off, nothing is recorded, the page offers it and Reset a page stays (with no Undo for its resets). |
 | **Performance** | The shell's own CPU, memory and threads, Studio's separately, frame-time diagnostics, restart / quit. |
 | **Maintenance** | Health checks with repair, downloads, cache cleanup, backups, factory reset. |
 | **About** | Mandara updates (binary patch first, full download as the fallback; marketplace plugin updates), version, compositor, theme, config path. |

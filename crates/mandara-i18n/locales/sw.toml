@@ -4103,6 +4103,7 @@
 "{n} windows" = "madirisha {n}"
 "{on} of {total} plugins on" = "programu-jalizi {on} kati ya {total} zimewashwa"
 "{page} is back to its defaults — Undo is under Recent changes" = "{page} imerudi kwenye chaguo-msingi — Tendua iko chini ya Mabadiliko ya hivi karibuni"
+"{page} is back to its defaults" = "{page} imerudi kwenye chaguo-msingi"
 "{percent}% left" = "{percent}% imebaki"
 "{percent}% left — plug in now" = "{percent}% imebaki — chomeka sasa"
 "{percent}% left — plug in soon" = "{percent}% imebaki — chomeka hivi karibuni"

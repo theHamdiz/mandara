@@ -4103,6 +4103,7 @@
 "{n} windows" = "{n} cửa sổ"
 "{on} of {total} plugins on" = "{on}/{total} plugin đang bật"
 "{page} is back to its defaults — Undo is under Recent changes" = "{page} đã về mặc định — Hoàn tác nằm ở Thay đổi gần đây"
+"{page} is back to its defaults" = "{page} đã về mặc định"
 "{percent}% left" = "còn {percent}%"
 "{percent}% left — plug in now" = "còn {percent}% — hãy cắm sạc ngay"
 "{percent}% left — plug in soon" = "còn {percent}% — sắp phải cắm sạc"
