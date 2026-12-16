@@ -50,7 +50,7 @@ The 93 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Mini stats** | CPU, memory, network, temperature and battery as compact numbers in the bar *(opt-in)* |
 | **Process hunter** | Find running processes by name or PID and end them | *(opt-in)*
 | **Backups** | Encrypted backup snapshots, native Btrfs snapshots and reviewed storage cleanup ([guide](backups.md)) *(opt-in)* |
-| **Profiles & backups** | Studio → Profiles & Backups: recent changes with Undo, saved profiles, export and import, page resets and the support report, plus `profile list|save|apply|delete`. Switched off or removed, `profile …` is refused, Studio keeps no history of changes and lets go of the copies it held, and the page offers the plugin. Saved profiles stay on disk, “Reset a page” stays below the offer, and `config export|import|reset` always work |
+| **Profiles & backups** | Studio → Profiles & Backups: recent changes with Undo, saved profiles, export and import, page resets and the support report, plus `profile list\|save\|apply\|delete`. Switched off or removed, `profile …` is refused, Studio keeps no history of changes and lets go of the copies it held, and the page offers the plugin. Saved profiles stay on disk, “Reset a page” stays below the offer, and `config export\|import\|reset` always work |
 | **App permissions** | Inspect Flatpak access and edit personal sandbox grants with backups and Undo ([guide](app-permissions.md)) *(opt-in)* |
 | **Drives** | Mounted filesystems and removable drives: mount, unlock and safely remove | *(opt-in)*
 | **Containers** | Docker and Podman containers: status, live usage, logs and controls | *(opt-in)*
