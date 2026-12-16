@@ -58,12 +58,15 @@ rustPlatform.buildRustPackage {
     zstd
   ];
 
-  # The `mandara` binary, plus `xtask` to compile the language packs into
+  # The `mandara` binary, its companion `mandara-agent` (the on-device AI
+  # agent, found beside it), plus `xtask` to compile the language packs into
   # the output (it's removed afterwards); the workspace's tests run in CI
   # (several need a headless Wayland sandbox).
   cargoBuildFlags = [
     "--package"
     "mandara-app"
+    "--package"
+    "mandara-agent"
     "--package"
     "xtask"
   ];
@@ -104,6 +107,8 @@ rustPlatform.buildRustPackage {
     install -Dm644 packaging/org.mandara.studio.desktop -t $out/share/applications
     # The main menu's calligraphy is drawn from Reem Kufi (OFL).
     install -Dm644 crates/mandara-ui/assets/calligraphy/OFL.txt $out/share/licenses/mandara/OFL.txt
+    # The companion's Gemma adapter keeps Candle's Apache-2.0 notice.
+    install -Dm644 crates/mandara-agent/src/gemma.LICENSE $out/share/licenses/mandara/gemma.LICENSE
     install -Dm644 packaging/org.mandara.studio.svg -t $out/share/icons/hicolor/scalable/apps
     install -Dm644 packaging/pam/mandara-lock -t $out/share/doc/mandara/pam.d
     substituteInPlace $out/share/applications/org.mandara.studio.desktop \

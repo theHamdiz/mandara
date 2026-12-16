@@ -324,3 +324,49 @@ fn nix_install_instructions_preserve_the_system_input() {
         "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst"
     );
 }
+
+/// Every `run:` script of `job` in `workflow`, joined.
+fn job_scripts(workflow: &serde_yaml_ng::Value, job: &str) -> String {
+    workflow["jobs"][job]["steps"].as_sequence().into_iter().flatten().filter_map(|step| step["run"].as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// Companions are built, smoke-tested, checked and published with every
+/// build of the shell, and the update manifest carries them.
+#[test]
+fn companions_ship_with_every_release_build_and_ci_checks_them() {
+    let read = |file: &str| serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&std::fs::read_to_string(crate::root().join(".github/workflows").join(file)).unwrap()).unwrap();
+    let (release, ci) = (read("release.yml"), read("ci.yml"));
+    for c in mandara_version::companions::ALL {
+        let handshake = format!("{} {}", c.binary, mandara_version::companions::INFO_FLAG);
+        // `xtask build` builds them (buildinfo) and `xtask dist` packs them;
+        // the jobs that can run their binaries ask each one for its handshake.
+        for job in ["build", "build-musl"] {
+            let run = job_scripts(&release, job);
+            assert!(run.contains(&handshake), "release.yml {job}: no `{handshake}`");
+            assert!(run.contains("-- build ") && (run.contains("xtask dist") || run.contains("-- dist ")), "release.yml {job}: builds and packs with xtask");
+        }
+        let freebsd = job_scripts(&release, "build-freebsd");
+        assert!(freebsd.contains(&format!("release/{}", c.binary)) && freebsd.contains("readelf -d"), "release.yml build-freebsd: the NEEDED check must cover {}", c.binary);
+        let publish = job_scripts(&release, "publish");
+        assert!(publish.contains("companions: (reduce .[] as $p ({}; . * ($p.companions // {})))"), "update.json must merge every part's companions");
+        assert!(publish.contains(&format!("for name in mandara {}", c.binary)), "stable download names must cover {}", c.binary);
+        assert!(publish.contains(&format!("dist/{}-$v-x86_64-linux-gnu.tar.gz", c.binary)), "the AUR -bin recipe must carry {}'s checksum", c.binary);
+        // CI: the test job and the musl job run it; the Nix package has it.
+        assert!(job_scripts(&ci, "test").contains(&format!("./target/debug/{handshake}")), "ci.yml test");
+        assert!(job_scripts(&ci, "test").contains(&format!("--companion {}", c.id)), "ci.yml test: installer dry run with the companion");
+        let musl = job_scripts(&ci, "musl");
+        assert!(musl.contains(&format!("-p {}", c.package)) && musl.contains(&handshake), "ci.yml musl");
+        assert!(job_scripts(&ci, "nix").contains(&format!("./result/bin/{handshake}")), "ci.yml nix");
+        let nix = std::fs::read_to_string(crate::root().join("nix/package.nix")).unwrap();
+        assert!(nix.contains(&format!("\"{}\"", c.package)), "nix/package.nix must build {}", c.package);
+        // Arch: the binary recipe downloads it; the source recipes build it.
+        for recipe in ["packaging/arch/PKGBUILD.in", "packaging/aur/mandara-shell-bin/PKGBUILD"] {
+            let text = std::fs::read_to_string(crate::root().join(recipe)).unwrap();
+            assert!(text.contains(&format!("{}-$pkgver-x86_64-linux-gnu.tar.gz", c.binary)) && text.contains(&format!("bin/{}", c.binary)), "{recipe}");
+        }
+        for recipe in ["packaging/aur/mandara-shell/PKGBUILD", "packaging/aur/mandara-shell-git/PKGBUILD"] {
+            let text = std::fs::read_to_string(crate::root().join(recipe)).unwrap();
+            assert!(text.contains(&format!("-p {}", c.package)) && text.contains(&format!("target/release/{}", c.binary)), "{recipe}");
+        }
+    }
+}

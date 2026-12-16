@@ -18,6 +18,12 @@
 #                                                  Chimera), built in Alpine
 #   mandara-<v>-x86_64-freebsd.tar.gz             FreeBSD 14+ amd64, cross-built
 #                                                  against FreeBSD's own libc
+#   mandara-agent-<v>-<target>[-<variant>].tar.gz the AI agent companion for
+#                                                  each build above
+#                                                  (bin/mandara-agent and its
+#                                                  licence notices): installed
+#                                                  on demand beside mandara,
+#                                                  never in the main tarball
 #   mandara_<v>-1_{amd64,arm64}.deb                Debian / Ubuntu
 #   mandara-<v>-1.{x86_64,aarch64}.rpm             Fedora / openSUSE
 #   PKGBUILD                                       Arch (mandara-shell-bin)
@@ -38,6 +44,9 @@
 #   update.json                                    update manifest: per target
 #                                                  the tarball, bin/mandara and
 #                                                  patches, with SHA-256s/sizes;
+#                                                  `companions`: each
+#                                                  companion's archive and
+#                                                  binary per target;
 #                                                  `locales`: the packs
 #   SHA256SUMS                                     checksums of everything
 #   SHA256SUMS.sig                                 Ed25519 signature of
@@ -200,6 +209,7 @@ jobs:
           export SOURCE_DATE_EPOCH
           cargo run --locked --quiet -p xtask -- build --target ${{ matrix.target }} ${{ matrix.variant && format('--variant {0}', matrix.variant) || '' }} --out dist --no-readme
           ./target/${{ matrix.target }}/release/mandara --version
+          ./target/${{ matrix.target }}/release/mandara-agent --companion-info
           { echo '```toml'; cat dist/*.build.toml; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       # A binary that built but failed its own check: keep it for diagnosis.
@@ -316,6 +326,7 @@ jobs:
               git config --global --add safe.directory /src
               cargo run --locked --quiet -p xtask -- build --target ${{ matrix.target }} --out dist --no-readme
               ./target/${{ matrix.target }}/release/mandara --version
+              ./target/${{ matrix.target }}/release/mandara-agent --companion-info
               cargo run --locked --quiet -p xtask -- dist --target ${{ matrix.target }} --out dist
               chown -R "$HOST_UID:$HOST_GID" dist target
             '
@@ -434,26 +445,30 @@ jobs:
           cargo run --locked --quiet -p xtask -- build --target "$TARGET" --out dist --no-readme
           { echo '```toml'; cat dist/*.build.toml; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      # The binary can't run here, so its ELF header and its libraries are
-      # checked instead: a FreeBSD executable that needs nothing beyond the
-      # base system, and never X11.
+      # The binaries can't run here, so their ELF headers and libraries are
+      # checked instead: FreeBSD executables (the shell and every companion)
+      # that need nothing beyond the base system, and never X11.
       - name: Linked libraries
         run: |
-          bin="target/$TARGET/release/mandara"
-          readelf -h "$bin" | grep -E 'OS/ABI: +UNIX - FreeBSD'
-          needed="$(readelf -d "$bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
-          printf '%s\n' "$needed"
-          unexpected="$(printf '%s\n' "$needed" | grep -vxE 'libc\.so\.7|libthr\.so\.3|libm\.so\.5|libgcc_s\.so\.1' || true)"
-          if [ -n "$unexpected" ]; then
-            echo "::error::the FreeBSD binary links more than FreeBSD's base system: $unexpected"
-            exit 1
-          fi
+          for bin in target/"$TARGET"/release/mandara target/"$TARGET"/release/mandara-agent; do
+            echo "$bin"
+            readelf -h "$bin" | grep -E 'OS/ABI: +UNIX - FreeBSD'
+            needed="$(readelf -d "$bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
+            printf '%s\n' "$needed"
+            unexpected="$(printf '%s\n' "$needed" | grep -vxE 'libc\.so\.7|libthr\.so\.3|libm\.so\.5|libgcc_s\.so\.1' || true)"
+            if [ -n "$unexpected" ]; then
+              echo "::error::$bin links more than FreeBSD's base system: $unexpected"
+              exit 1
+            fi
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: failed-x86_64-unknown-freebsd
-          path: target/x86_64-unknown-freebsd/release/mandara
+          path: |
+            target/x86_64-unknown-freebsd/release/mandara
+            target/x86_64-unknown-freebsd/release/mandara-agent
           if-no-files-found: ignore
           retention-days: 3
 
@@ -531,9 +546,10 @@ jobs:
       - name: Arch PKGBUILD
         run: |
           v="${{ needs.version.outputs.version }}"
-          sha() { sha256sum "dist/mandara-$v-$1-linux-gnu.tar.gz" | cut -d' ' -f1; }
+          sha() { sha256sum "dist/$1-$v-$2-linux-gnu.tar.gz" | cut -d' ' -f1; }
           sed -e "s/@VERSION@/$v/g" -e "s#@REPO@#${{ github.repository }}#g" \
-              -e "s/@SHA_X86_64@/$(sha x86_64)/" -e "s/@SHA_AARCH64@/$(sha aarch64)/" \
+              -e "s/@SHA_X86_64@/$(sha mandara x86_64)/" -e "s/@SHA_AARCH64@/$(sha mandara aarch64)/" \
+              -e "s/@SHA_AGENT_X86_64@/$(sha mandara-agent x86_64)/" -e "s/@SHA_AGENT_AARCH64@/$(sha mandara-agent aarch64)/" \
               packaging/arch/PKGBUILD.in > dist/PKGBUILD
 
       - uses: dtolnay/rust-toolchain@stable
@@ -549,23 +565,26 @@ jobs:
         run: cargo xtask langpacks --version "${{ needs.version.outputs.version }}" --out dist
 
       # One update.json from the build jobs' per-target parts and the
-      # language packs' part.
+      # language packs' part. Companions merge per id, then per target.
       - name: Update manifest
         run: |
           jq -s --arg v "${{ needs.version.outputs.version }}" \
-            '{schema: 1, name: "mandara", version: $v, targets: (map(.targets // {}) | add), locales: (map(.locales // {}) | add)}' \
+            '{schema: 1, name: "mandara", version: $v, targets: (map(.targets // {}) | add), companions: (reduce .[] as $p ({}; . * ($p.companions // {}))), locales: (map(.locales // {}) | add)}' \
             dist/*.update-part.json > dist/update.json
           rm -f dist/*.update-part.json
           cat dist/update.json
 
       # Version-less copies of the tarballs, so
       # releases/latest/download/mandara-<target>.tar.gz always works
-      # (the README's install command).
+      # (the README's install command); companions get theirs too
+      # (mandara-agent-<target>.tar.gz).
       - name: Stable download names
         run: |
           v="${{ needs.version.outputs.version }}"
-          for f in dist/mandara-"$v"-*.tar.gz; do
-            cp "$f" "dist/mandara-${f#dist/mandara-"$v"-}"
+          for name in mandara mandara-agent; do
+            for f in dist/"$name"-"$v"-*.tar.gz; do
+              cp "$f" "dist/$name-${f#dist/"$name"-"$v"-}"
+            done
           done
           ls -la dist/mandara-*.tar.gz
 
@@ -612,6 +631,8 @@ jobs:
 
           Or download the tarball for your CPU, `tar xf` it and run `./mandara-*/bin/mandara install`.
 
+          The on-device AI agent is an optional companion download: install it from Mandara Studio → **AI Shell Agent**.
+
           **Already on Mandara?** Open Mandara Studio (click the grid button at the start of the bar, or press Super+Space, and search for "Studio"), go to **About** and press **Update now**. It downloads a small patch and restarts the shell for you. Mandara also tells you with a notification when a new version is out.
           EOF
           cat "$notes"
@@ -641,12 +662,14 @@ jobs:
           sha() { sha256sum "$1" | cut -d' ' -f1; }
           x86="$(sha "dist/mandara-$v-x86_64-linux-gnu.tar.gz")"
           arm="$(sha "dist/mandara-$v-aarch64-linux-gnu.tar.gz")"
+          x86_agent="$(sha "dist/mandara-agent-$v-x86_64-linux-gnu.tar.gz")"
+          arm_agent="$(sha "dist/mandara-agent-$v-aarch64-linux-gnu.tar.gz")"
           curl -fsSL --retry 5 -o source.tar.gz "https://github.com/${{ github.repository }}/archive/refs/tags/v$v.tar.gz"
           src="$(sha source.tar.gz)"
           rm -f source.tar.gz
           sed -i -E -e "s/^pkgver=.*/pkgver=$v/" -e "s/^pkgrel=.*/pkgrel=1/" \
-              -e "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('$x86')/" \
-              -e "s/^sha256sums_aarch64=.*/sha256sums_aarch64=('$arm')/" \
+              -e "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('$x86' '$x86_agent')/" \
+              -e "s/^sha256sums_aarch64=.*/sha256sums_aarch64=('$arm' '$arm_agent')/" \
               packaging/aur/mandara-shell-bin/PKGBUILD
           sed -i -E -e "s/^pkgver=.*/pkgver=$v/" -e "s/^pkgrel=.*/pkgrel=1/" \
               -e "s/^sha256sums=.*/sha256sums=('$src')/" \

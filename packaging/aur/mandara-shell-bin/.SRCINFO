@@ -35,8 +35,12 @@ pkgbase = mandara-shell-bin
 	options = !debug
 	backup = etc/pam.d/mandara-lock
 	source_x86_64 = https://github.com/theHamdiz/mandara/releases/download/v0.1.0/mandara-0.1.0-x86_64-linux-gnu.tar.gz
+	source_x86_64 = https://github.com/theHamdiz/mandara/releases/download/v0.1.0/mandara-agent-0.1.0-x86_64-linux-gnu.tar.gz
 	sha256sums_x86_64 = @SHA256_X86_64@
+	sha256sums_x86_64 = @SHA256_AGENT_X86_64@
 	source_aarch64 = https://github.com/theHamdiz/mandara/releases/download/v0.1.0/mandara-0.1.0-aarch64-linux-gnu.tar.gz
+	source_aarch64 = https://github.com/theHamdiz/mandara/releases/download/v0.1.0/mandara-agent-0.1.0-aarch64-linux-gnu.tar.gz
 	sha256sums_aarch64 = @SHA256_AARCH64@
+	sha256sums_aarch64 = @SHA256_AGENT_AARCH64@
 
 pkgname = mandara-shell-bin
