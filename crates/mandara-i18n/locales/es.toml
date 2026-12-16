@@ -11706,3 +11706,10 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Ajusta la zona horaria del sistema y la hora de red mediante systemd-timedated; cada cambio pide tu contraseña"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "Busca la zona horaria de tu ubicación en open-meteo.com mientras El tiempo está activado"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} está desactivado: sus ajustes esperan hasta que vuelva a activarse"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "Atajos de teclado"
+"Edit Mandara's shortcuts and your compositor's own" = "Edita los atajos de Mandara y los de tu compositor"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "Te deja añadir y cambiar los atajos de Mandara pulsando las teclas, y marca las combinaciones ya usadas"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Muestra los atajos propios de tu compositor y los edita con seguridad, con copia y deshacer"
+"Remove or stop a shortcut you already have when you switch it off" = "Quitar o detener un atajo que ya tienes al desactivarlo"

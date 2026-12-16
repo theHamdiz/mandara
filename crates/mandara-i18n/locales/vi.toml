@@ -11370,3 +11370,10 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Đặt múi giờ hệ thống và giờ mạng qua systemd-timedated; mỗi thay đổi đều hỏi mật khẩu của bạn"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "Tra múi giờ của vị trí bạn trên open-meteo.com khi Thời tiết đang bật"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} đang tắt: cài đặt của nó chờ đến khi được bật lại"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "Phím tắt"
+"Edit Mandara's shortcuts and your compositor's own" = "Sửa phím tắt của Mandara và của trình tổng hợp"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "Cho bạn thêm và đổi phím tắt Mandara bằng cách nhấn phím, và đánh dấu tổ hợp đã dùng"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Liệt kê phím tắt riêng của trình tổng hợp và sửa an toàn, có sao lưu và hoàn tác"
+"Remove or stop a shortcut you already have when you switch it off" = "Gỡ hoặc dừng phím tắt bạn đang có khi tắt nó"

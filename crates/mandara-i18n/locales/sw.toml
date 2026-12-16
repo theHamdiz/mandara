@@ -11370,3 +11370,10 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Huweka saa za eneo la mfumo na saa ya mtandao kupitia systemd-timedated; kila badiliko linaomba nenosiri lako"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "Hutafuta saa za eneo la mahali pako kwenye open-meteo.com wakati Hali ya hewa imewashwa"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} imezimwa: mipangilio yake inasubiri hadi iwashwe tena"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "Mikato ya kibodi"
+"Edit Mandara's shortcuts and your compositor's own" = "Hariri mikato ya Mandara na ya kitunzi chako"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "Hukuruhusu kuongeza na kubadilisha mikato ya Mandara kwa kubonyeza vitufe, na huonyesha michanganyiko iliyokwisha tumika"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Huorodhesha mikato ya kitunzi chako na kuihariri kwa usalama, kwa nakala rudufu na kutengua"
+"Remove or stop a shortcut you already have when you switch it off" = "Kuondoa au kusimamisha mkato ulio nao unapokizima"

@@ -11371,3 +11371,10 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "systemd-timedated ద్వారా సిస్టమ్ టైమ్ జోన్ మరియు నెట్‌వర్క్ సమయాన్ని సెట్ చేస్తుంది; ప్రతి మార్పు మీ పాస్‌వర్డ్ అడుగుతుంది"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "వాతావరణం ఆన్‌లో ఉన్నప్పుడు open-meteo.comలో మీ స్థానపు టైమ్ జోన్‌ను వెతుకుతుంది"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} ఆఫ్‌లో ఉంది: మళ్లీ ఆన్ అయ్యే వరకు దాని సెట్టింగ్‌లు వేచి ఉంటాయి"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "కీబోర్డ్ షార్ట్‌కట్‌లు"
+"Edit Mandara's shortcuts and your compositor's own" = "Mandara షార్ట్‌కట్‌లను, మీ కంపోజిటర్ స్వంత షార్ట్‌కట్‌లను సవరించండి"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "కీలు నొక్కి Mandara షార్ట్‌కట్‌లను జోడించి మార్చనిస్తుంది, ఇప్పటికే వాడిన కాంబినేషన్‌లను గుర్తిస్తుంది"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "మీ కంపోజిటర్ స్వంత షార్ట్‌కట్‌లను చూపి, బ్యాకప్, అన్‌డూతో సురక్షితంగా సవరిస్తుంది"
+"Remove or stop a shortcut you already have when you switch it off" = "ఆఫ్ చేసినప్పుడు మీకు ఉన్న షార్ట్‌కట్‌ను తొలగించడం లేదా ఆపడం"

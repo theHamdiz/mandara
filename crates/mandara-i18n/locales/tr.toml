@@ -11711,3 +11711,10 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Sistem saat dilimini ve ağ saatini systemd-timedated üzerinden ayarlar; her değişiklik parolanızı sorar"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "Hava durumu açıkken konumunuzun saat dilimini open-meteo.com'da arar"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} kapalı: ayarları yeniden açılana kadar bekler"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "Klavye kısayolları"
+"Edit Mandara's shortcuts and your compositor's own" = "Mandara'nın ve bileşikleyicinizin kendi kısayollarını düzenleyin"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "Tuşlara basarak Mandara kısayollarını ekleyip değiştirmenizi sağlar, kullanılan tuş birleşimlerini işaretler"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Bileşikleyicinizin kendi kısayollarını listeler ve yedek ile geri alma desteğiyle güvenle düzenler"
+"Remove or stop a shortcut you already have when you switch it off" = "Kapattığınızda mevcut bir kısayolu kaldırmak ya da durdurmak"

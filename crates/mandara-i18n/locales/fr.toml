@@ -11712,3 +11712,10 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Règle le fuseau horaire du système et l'heure réseau via systemd-timedated ; chaque changement demande votre mot de passe"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "Recherche le fuseau horaire de votre lieu sur open-meteo.com tant que Météo est activé"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} est désactivé : ses réglages attendent qu'il soit réactivé"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "Raccourcis clavier"
+"Edit Mandara's shortcuts and your compositor's own" = "Modifiez les raccourcis de Mandara et ceux de votre compositeur"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "Ajoutez et changez les raccourcis de Mandara en appuyant sur les touches ; les combinaisons déjà prises sont signalées"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Liste les raccourcis de votre compositeur et les modifie en sécurité, avec sauvegarde et annulation"
+"Remove or stop a shortcut you already have when you switch it off" = "Retirer ou désactiver un raccourci existant quand vous le désactivez"

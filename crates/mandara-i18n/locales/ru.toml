@@ -11711,3 +11711,10 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Задаёт системный часовой пояс и сетевое время через systemd-timedated; каждое изменение запрашивает ваш пароль"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "Определяет часовой пояс вашего местоположения на open-meteo.com, пока включена «Погода»"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} выключен: его настройки ждут, пока он снова не будет включён"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "Сочетания клавиш"
+"Edit Mandara's shortcuts and your compositor's own" = "Изменяйте сочетания Mandara и собственные сочетания композитора"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "Добавляйте и меняйте сочетания Mandara нажатием клавиш; занятые сочетания помечаются"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Показывает собственные сочетания композитора и безопасно правит их с резервной копией и отменой"
+"Remove or stop a shortcut you already have when you switch it off" = "Удалять или отключать уже имеющиеся сочетания при выключении"

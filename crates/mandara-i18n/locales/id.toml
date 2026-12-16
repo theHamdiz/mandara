@@ -11471,3 +11471,10 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Mengatur zona waktu sistem dan waktu jaringan melalui systemd-timedated; setiap perubahan meminta kata sandi Anda"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "Mencari zona waktu lokasi Anda di open-meteo.com selama Cuaca aktif"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} mati: pengaturannya menunggu sampai plugin ini aktif lagi"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "Pintasan keyboard"
+"Edit Mandara's shortcuts and your compositor's own" = "Sunting pintasan Mandara dan milik compositor Anda"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "Menambah dan mengubah pintasan Mandara dengan menekan tombolnya, serta menandai kombinasi yang sudah dipakai"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Menampilkan pintasan compositor Anda dan menyuntingnya dengan aman, dengan cadangan dan urung"
+"Remove or stop a shortcut you already have when you switch it off" = "Menghapus atau menghentikan pintasan yang sudah ada saat Anda mematikannya"
