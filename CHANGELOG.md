@@ -17,10 +17,19 @@ can switch off in Studio → Plugins without losing a setting.
   a note when the chip isn't on your bar. Switched off, Mandara stops
   watching your microphone and camera, and your screen too unless
   Presentation mode is set to follow screen sharing (then sharing still
-  shows its notice), and the page offers
-  the plugin back; Offline mode stays where it is and keeps its setting,
-  so switching the plugin off never takes Mandara back online. Mandara now
-  has 91 built-in plugins. (#327)
+  shows its notice) or Notifications' "While sharing the screen" is on
+  (then sharing is still watched, quietly, so do not disturb still starts
+  for any app that shares your screen, not only Mandara's recorder). The
+  page says which of these still watches, its indicators line says
+  whether anything is watched at all, and the plugin's details list what
+  it reaches (the sound server, the process list and the screen-sharing
+  portal). When the running shell is older than Privacy center, Studio
+  says so and offers to restart it, instead of showing a switch that
+  wouldn't stop the watching there. Switching the plugin off and on again
+  quickly no longer leaves the indicators showing a device as free while
+  it's in use, or announces it as released. Offline mode stays where it
+  is and keeps its setting, so switching the plugin off never takes
+  Mandara back online. Mandara now has 91 built-in plugins. (#327)
 
 ## 0.53.1 — 2026-12-16
 

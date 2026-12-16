@@ -2225,6 +2225,7 @@ Do not disturb is on
 Do not disturb on / off / toggle, optionally for a while (30m, 2h, 1h30m)
 Do not disturb state, server status and counts
 Do not disturb until {time}
+Do not disturb watches screen sharing
 Do not take anything that is not yours with an oath, not even a twig.
 Do what a click on a desktop widget does: tick a to-do, flip a toggle, start the timer, open a shortcut…
 Dock
@@ -2773,6 +2774,7 @@ Find your location now (GeoClue, or one IP lookup) and share it with weather and
 Finding installed apps…
 Finding the latest release…
 Finds lines of text in screenshots (PP-OCRv5 mobile)
+Finds the apps holding a camera open from the process list
 Finds what is near and far in a wallpaper for the depth clock (Depth Anything V2 Small)
 Fine
 Fine-tune
@@ -3790,6 +3792,7 @@ It comes from your daily collections once one is downloaded
 It crashes or runs past its time budget: {error}
 It draws the wallpaper's subject over the desktop clock; switch the depth effect off in Studio → Wallpaper instead
 It fails to start: {error}
+It follows screen sharing, so sharing is still watched and shows its notice
 It holds Mandara Studio, the settings and the session actions
 It holds {count} items. Closed shelves can be brought back with Restore until the cache limit clears them.
 It installs Linux apps (AppImages and portable Linux builds), which FreeBSD can't run without Linux emulation
@@ -3799,6 +3802,7 @@ It is not enough to know, we must also apply; it is not enough to will, we must 
 It is not that we have a short space of time, but that we waste much of it.
 It is only with the heart that one can see rightly; what is essential is invisible to the eye.
 It is the on-screen way to lock, log out, restart and shut down
+It keeps watching by these settings whatever the switches here say. Restart the shell to update it.
 It lists crashes from systemd-coredump, which FreeBSD doesn't have; FreeBSD writes core files instead
 It lost its connection to the compositor ({error}). Turn night light off and on again to retry.
 It moves only while the desktop shows, a few frames a second.
@@ -5392,6 +5396,7 @@ Notifications is a built-in tab after yours (switch it under Behaviour)
 Notifications kept
 Notifications pop up as comic speech bubbles, their tail toward the notification corner
 Notifications tab
+Notifications' “While sharing the screen” needs it, so sharing is still watched, without notices
 Notify
 Notify about crashes
 Notify about new articles
@@ -5436,10 +5441,10 @@ Off shows AM / PM
 Off while a mouse is plugged in
 Off, it reads and writes nothing.
 Off. Nothing runs in the background until you turn it on.
+Off. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen
 Off: each minimized window gets its own icon on the right side
 Off: every window gets a button of its own, with its title as the name
 Off: low-urgency notifications vanish when their popup closes
-Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen
 Off: only windows on the focused display
 Off: picking a look also brings its component designs, which you can change afterwards
 Off: pictures dropped as files are kept by reference, like any file. On: they are copied into the stash, so moving or deleting the original doesn't empty the shelf
@@ -5500,6 +5505,7 @@ On your desktop
 On your lap — performance is limited
 On · nothing connected
 On, and in sync with internet time servers
+On, but nothing is watched: turn on Privacy indicators below and choose a device
 On, waiting to reach a time server
 On-Screen Displays
 On-screen displays
@@ -6092,6 +6098,7 @@ Preparing the plan…
 Preparing the share…
 Preparing…
 Presentation mode
+Presentation mode watches screen sharing
 Presenting
 Preset column widths
 Presets
@@ -7083,6 +7090,7 @@ Seek forgiveness daily
 Seek knowledge
 Seek not the paths of the ancients; seek that which the ancients sought.
 Seek to a position in seconds
+Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)
 Segmentation fault
 Segmented
 Segments
@@ -8422,6 +8430,7 @@ The running compositor could not be identified safely.
 The running job (progress, time), the last result and the schedule
 The running kernel was replaced
 The running or last system update: phase, progress, recent log lines and summary
+The running shell predates Privacy center
 The sages were not ashamed to find themselves convinced; for they knew, being wise, that their knowledge was not infinite.
 The same as a grid of tiles
 The same message from the same app replaces the earlier one with a ×2 badge
@@ -9404,9 +9413,10 @@ Warning before the action
 Wash strength
 Wash with care, then pray two rak'ahs with your whole heart.
 Washi tape
+Watches the desktop portal's screen-sharing requests on the session bus
 Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill
 Watches your sites and services and tells you when one goes down
-Watching for apps that use your microphone, camera or screen; the chip and the pill show them
+Watching the devices chosen below; the chip and the pill show the apps using them
 Watercolour bleed from the lines
 Wave
 Wave at night, Lotus in daylight.

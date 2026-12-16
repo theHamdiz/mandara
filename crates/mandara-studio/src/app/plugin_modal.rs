@@ -358,6 +358,23 @@ const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
         )],
     ),
     (
+        "privacy-center",
+        &[
+            (
+                Access::Audio,
+                tk("Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)"),
+            ),
+            (
+                Access::Processes,
+                tk("Finds the apps holding a camera open from the process list"),
+            ),
+            (
+                Access::DBus,
+                tk("Watches the desktop portal's screen-sharing requests on the session bus"),
+            ),
+        ],
+    ),
+    (
         "radio",
         &[
             (
@@ -1391,6 +1408,13 @@ impl StudioView {
             None
         };
         let removed = builtin && cfg.plugins.is_removed(&m.id);
+        // Privacy center's switch only stops the watching in a shell that
+        // knows it (Studio → Privacy says the same).
+        let privacy_center = builtin && m.id == mandara_ui::plugins::privacy_center::ID;
+        if privacy_center && self.privacy_shell.unasked() {
+            self.ask_privacy_shell(cx);
+        }
+        let outdated_shell = privacy_center && self.privacy_shell.lacks();
         let (origin_label, origin_color) = origin(m, p);
         let author = if m.author.is_empty() {
             t("Unknown author").to_string()
@@ -2180,6 +2204,30 @@ impl StudioView {
                 )
         });
 
+        let outdated_note = outdated_shell.then(|| {
+            div()
+                .px(px(SPACE_14_PX))
+                .py(px(SPACE_10_PX))
+                .rounded(px(RADIUS_12_PX))
+                .row()
+                .items_start()
+                .gap(px(SPACE_8_PX))
+                .bg(p.warning_amber.with_alpha(ALPHA_8).hsla())
+                .text_size(px(TEXT_12_5_PX))
+                .text_color(p.on_surface.hsla())
+                .child(icon("alert", ICON_14_PX, p.warning_amber))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .row()
+                        .flex_col()
+                        .gap(px(SPACE_3_PX))
+                        .child(div().font_weight(FontWeight::MEDIUM).child(mandara_ui::bidi::paragraph(t("The running shell predates Privacy center"))))
+                        .child(mandara_ui::bidi::paragraph(t("It keeps watching by these settings whatever the switches here say. Restart the shell to update it."))),
+                )
+        });
+
         div()
             .row()
             .flex_col()
@@ -2195,6 +2243,7 @@ impl StudioView {
                     .child(info_strip)
                     .children(essential_note)
                     .children(unsupported_note)
+                    .children(outdated_note)
                     .children(flag_note)
                     .children(message)
                     .child(band)
@@ -2563,6 +2612,20 @@ mod tests {
                 access.iter().any(|(kind, _)| *kind == Access::Network),
                 "{id}"
             );
+        }
+    }
+
+    /// Privacy center's monitor reaches the sound server, the process
+    /// list and the portal's bus traffic: its details say so.
+    #[test]
+    fn privacy_center_declares_what_its_monitor_reaches() {
+        let access = BUILTIN_ACCESS
+            .iter()
+            .find(|(entry, _)| *entry == mandara_ui::plugins::privacy_center::ID)
+            .map(|(_, access)| *access)
+            .unwrap_or_default();
+        for kind in [Access::Audio, Access::Processes, Access::DBus] {
+            assert!(access.iter().any(|(k, _)| *k == kind), "{kind:?}");
         }
     }
 

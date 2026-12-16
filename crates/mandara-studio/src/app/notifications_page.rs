@@ -497,15 +497,41 @@ impl StudioView {
         use mandara_ui::plugins::{privacy, privacy_center};
         let registry = cx.try_global::<mandara_plugins::PluginRegistry>();
         let center_on = registry.is_none_or(|r| r.is_enabled(privacy_center::ID, &cfg.plugins));
+        let chip_on = registry.is_none_or(|r| r.is_enabled(privacy::ID, &cfg.plugins));
+        // What the shell's monitor actually watches (`alerts::configure_privacy`).
+        let watch = privacy_center::Watch::new(
+            privacy_center::monitor_allowed(registry, &cfg.plugins),
+            mandara_ui::plugins::presentation::watches_screen_share(cfg, cx),
+            cfg.notifications.dnd_screen_share,
+            &cfg.privacy,
+        );
+        let stack = self.stack_rows;
+        let mono = mandara_ui::fonts::fonts(cx).mono.clone();
+        // An older running shell doesn't know Privacy center: its switch
+        // (and the page's) wouldn't stop the watching there.
+        if self.privacy_shell.unasked() {
+            self.ask_privacy_shell(cx);
+        }
+        let outdated = self.privacy_shell.lacks().then(|| {
+            let restart = button("privacy-restart-shell", "refresh", t("Restart shell"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.restart_for_privacy(cx)));
+            grouped::group(
+                vec![grouped::row(Some("alert"), t("The running shell predates Privacy center"))
+                    .caption(t("It keeps watching by these settings whatever the switches here say. Restart the shell to update it."))
+                    .wrap()
+                    .trailing(restart)
+                    .render(stack, mono.clone(), p)],
+                true,
+                p,
+            )
+        });
+        let screen = self.screen_watch_rows(&watch, &cfg.privacy, stack, &mono, p, cx);
         let offline = |this: &mut Self, cx: &mut Context<Self>| this.rows(registry::in_section(Section::Privacy).filter(|s| s.path == OFFLINE_PATH), cfg, p, cx);
         if !center_on {
             let gate = self.plugin_gate(privacy_center::ID, &PRIVACY_GATE, p, window, cx);
             let offline = offline(self, cx);
-            return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(gate).child(offline).into_any_element();
+            let screen = (!screen.is_empty()).then(|| grouped::group(screen, true, p));
+            return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).children(outdated).child(gate).children(screen).child(offline).into_any_element();
         }
-        let chip_on = registry.is_none_or(|r| r.is_enabled(privacy::ID, &cfg.plugins));
-        let stack = self.stack_rows;
-        let mono = mandara_ui::fonts::fonts(cx).mono.clone();
         let placed = [&cfg.bar().left, &cfg.bar().center, &cfg.bar().right]
             .iter()
             .any(|z| z.iter().any(|id| id == privacy::ID));
@@ -521,11 +547,7 @@ impl StudioView {
                 this.plugin_lifecycle(privacy::ID, if chip_on { mandara_ui::plugins::lifecycle::Action::Disable } else { mandara_ui::plugins::lifecycle::Action::Enable }, cx);
             }));
         let mut shown = vec![grouped::row(Some("shield"), t("Privacy indicators"))
-            .caption(if chip_on {
-                t("Watching for apps that use your microphone, camera or screen; the chip and the pill show them")
-            } else {
-                t("Off: nothing is watched. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen")
-            })
+            .caption(t(indicators_caption(chip_on, &watch)))
             .wrap()
             .accent(chip_on)
             .trailing(switch)
@@ -540,6 +562,9 @@ impl StudioView {
                     .render(stack, mono.clone(), p),
             );
         }
+        // What else keeps the screen watched, named apart from the
+        // indicators.
+        shown.extend(screen);
         let status = grouped::section(grouped::header(t("Shown by"), None, Vec::new(), p), grouped::group(shown, true, p));
         let rows = self.rows(registry::in_section(Section::Privacy), cfg, p, cx);
         let mic = self.ignore_list(
@@ -587,12 +612,159 @@ impl StudioView {
             .row()
             .flex_col()
             .gap(px(GROUP_SECTION_GAP_PX))
+            .children(outdated)
             .child(status)
             .child(rows)
             .child(ignore)
             .into_any_element()
     }
 }
+
+impl StudioView {
+    /// Rows naming the features that keep screen sharing watched apart
+    /// from the indicators (none while the indicators watch it anyway).
+    fn screen_watch_rows(&self, watch: &mandara_ui::plugins::privacy_center::Watch, privacy: &mandara_config::alerts::PrivacyConfig, stack: bool, mono: &SharedString, p: &MandaraPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if watch.indicators_watch_screen(privacy) {
+            return Vec::new();
+        }
+        let mut rows = Vec::new();
+        if watch.presentation {
+            rows.push(
+                grouped::row(Some("monitor"), t("Presentation mode watches screen sharing"))
+                    .caption(t("It follows screen sharing, so sharing is still watched and shows its notice"))
+                    .wrap()
+                    .render(stack, mono.clone(), p),
+            );
+        }
+        if watch.dnd {
+            let open = button("privacy-open-notifications", Section::Notifications.icon(), Section::Notifications.label(), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(Section::Notifications, cx)));
+            rows.push(
+                grouped::row(Some("monitor"), t("Do not disturb watches screen sharing"))
+                    .caption(t("Notifications' “While sharing the screen” needs it, so sharing is still watched, without notices"))
+                    .wrap()
+                    .trailing(open)
+                    .render(stack, mono.clone(), p),
+            );
+        }
+        rows
+    }
+
+    /// Asks the running shell whether it has Privacy center (once per
+    /// visit; a stale answer is dropped by generation).
+    pub(super) fn ask_privacy_shell(&mut self, cx: &mut Context<Self>) {
+        let generation = self.privacy_shell.begin();
+        let Some(task) = crate::perf::query_map(&["plugins", "list"], cx, shell_support) else {
+            self.privacy_shell.finish(generation, ShellSupport::Unknown);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let support = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.privacy_shell.finish(generation, support) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Restarts the shell from the outdated-shell notice, then asks again
+    /// once it had time to come back.
+    fn restart_for_privacy(&mut self, cx: &mut Context<Self>) {
+        if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
+            ipc.fire(vec!["restart".into()]);
+        }
+        let generation = self.privacy_shell.begin();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SHELL_RECHECK).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.privacy_shell.finish(generation, ShellSupport::Unasked) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+/// The indicators row's caption: whether the indicators plugin is on and
+/// whether it watches anything (what else watches the screen has rows of
+/// its own).
+fn indicators_caption(chip_on: bool, watch: &mandara_ui::plugins::privacy_center::Watch) -> &'static str {
+    match (chip_on, watch.indicators) {
+        (false, _) => mandara_i18n::tk("Off. Turn it on for a bar chip and a pill while apps use your microphone, camera or screen"),
+        (true, true) => mandara_i18n::tk("Watching the devices chosen below; the chip and the pill show the apps using them"),
+        (true, false) => mandara_i18n::tk("On, but nothing is watched: turn on Privacy indicators below and choose a device"),
+    }
+}
+
+/// Whether the running shell knows Privacy center.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ShellSupport {
+    /// Not asked during this visit.
+    #[default]
+    Unasked,
+    Asking,
+    Has,
+    /// An older shell: its monitor ignores Privacy center's switch.
+    Lacks,
+    /// No answer (no shell running, or it failed): nothing to warn about.
+    Unknown,
+}
+
+/// The running shell's Privacy center support, asked on Studio → Privacy
+/// and forgotten when the page is left.
+#[derive(Default)]
+pub(super) struct PrivacyShell {
+    state: ShellSupport,
+    generation: u64,
+}
+
+impl PrivacyShell {
+    /// Not asked yet during this visit.
+    pub(super) fn unasked(&self) -> bool {
+        self.state == ShellSupport::Unasked
+    }
+
+    /// The running shell is older than Privacy center.
+    pub(super) fn lacks(&self) -> bool {
+        self.state == ShellSupport::Lacks
+    }
+
+    /// A new question; earlier answers are stale.
+    fn begin(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.state = ShellSupport::Asking;
+        self.generation
+    }
+
+    /// Records the answer to question `generation`; `false` when stale.
+    fn finish(&mut self, generation: u64, state: ShellSupport) -> bool {
+        let current = self.generation == generation;
+        if current {
+            self.state = state;
+        }
+        current
+    }
+
+    /// Leaving the page: the next visit asks again.
+    pub(super) fn release(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.state = ShellSupport::Unasked;
+    }
+}
+
+/// Reads `plugins list`: a shell that registers Privacy center applies its
+/// switch to the monitor; one without it predates it.
+fn shell_support(result: Result<serde_json::Value, String>) -> ShellSupport {
+    let Ok(list) = result else { return ShellSupport::Unknown };
+    let Some(list) = list.as_array() else { return ShellSupport::Unknown };
+    if list.iter().any(|entry| entry.get("id").and_then(serde_json::Value::as_str) == Some(mandara_ui::plugins::privacy_center::ID)) { ShellSupport::Has } else { ShellSupport::Lacks }
+}
+
+/// How long a restarted shell gets before Studio asks it again.
+const SHELL_RECHECK: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Offline mode: on Privacy center's page, but not the plugin's to lock.
 const OFFLINE_PATH: &str = "/general/offline";
@@ -609,6 +781,47 @@ const PRIVACY_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_indicators_caption_follows_what_is_watched() {
+        use mandara_config::alerts::PrivacyConfig;
+        use mandara_ui::plugins::privacy_center::Watch;
+        let privacy = PrivacyConfig::default();
+        // Indicators plugin off: never "nothing is watched" (Presentation
+        // mode and do not disturb have rows of their own).
+        let off = indicators_caption(false, &Watch::new(false, true, true, &privacy));
+        assert!(off.starts_with("Off.") && !off.contains("nothing is watched"));
+        assert!(indicators_caption(true, &Watch::new(true, false, false, &privacy)).starts_with("Watching"));
+        // On, with the indicators setting off or no device chosen: says so.
+        for quiet in [PrivacyConfig { indicators: false, ..privacy.clone() }, PrivacyConfig { microphone: false, camera: false, screen_share: false, ..privacy.clone() }] {
+            assert!(indicators_caption(true, &Watch::new(true, false, false, &quiet)).starts_with("On, but nothing is watched"));
+        }
+    }
+
+    #[test]
+    fn the_shell_must_list_privacy_center() {
+        let with = serde_json::json!([{ "id": "privacy" }, { "id": mandara_ui::plugins::privacy_center::ID }]);
+        assert_eq!(shell_support(Ok(with)), ShellSupport::Has);
+        // An older shell registers the indicators but not the center.
+        assert_eq!(shell_support(Ok(serde_json::json!([{ "id": "privacy" }]))), ShellSupport::Lacks);
+        // No shell, or an answer that isn't a list: nothing to warn about.
+        assert_eq!(shell_support(Err("connection refused".into())), ShellSupport::Unknown);
+        assert_eq!(shell_support(Ok(serde_json::json!({}))), ShellSupport::Unknown);
+    }
+
+    #[test]
+    fn a_stale_shell_answer_is_dropped() {
+        let mut shell = PrivacyShell::default();
+        let first = shell.begin();
+        shell.release();
+        assert!(!shell.finish(first, ShellSupport::Lacks), "the page was left");
+        assert_eq!(shell.state, ShellSupport::Unasked);
+        let second = shell.begin();
+        let restart = shell.begin();
+        assert!(!shell.finish(second, ShellSupport::Lacks), "a restart asked again");
+        assert!(shell.finish(restart, ShellSupport::Has));
+        assert_eq!(shell.state, ShellSupport::Has);
+    }
 
     #[test]
     fn exact_patterns_escape_names() {
