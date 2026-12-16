@@ -13,6 +13,7 @@ use image::RgbImage;
 use mandara_i18n::{t, tf};
 use mandara_version::companions::WALLGEN;
 use mandara_wallgen_model::protocol::{Envelope, Event, MAX_EVENT_BYTES, MAX_REQUEST_BYTES, Request, SUBCOMMAND, preview_size_ok, rgb_bytes};
+use mandara_wallgen_model::output::{Sidecar, io_error, write_atomic};
 use mandara_wallgen_model::{Format, Generated, OutputOptions, Recipe, VideoOptions};
 
 use crate::companion_run::{self, Finish, Message, Run};
@@ -127,10 +128,13 @@ fn ours(name: &str) -> bool {
 
 /// Follows a writing request to its file. Only a run that finished, and
 /// wasn't cancelled meanwhile, keeps its file: a file finished as the
-/// cancel (or the deadline, or a failure) landed goes too, so nothing is
-/// left behind. The companion names the file before it puts it in place
-/// ([`Event::Committing`]), and a stopped run still hands over what it said
-/// by then, so a file committed just before the stop is known and removed.
+/// cancel (or the deadline, or a failure) landed goes too. The companion
+/// names the file as soon as it and its sidecar are in place, under a name
+/// no other file had ([`Event::Committed`]), and a stopped run still hands
+/// over what it said by then, so a file committed just before the stop is
+/// known and removed; only this run's own files ever are. A run stopped
+/// between putting them in place and saying so leaves a whole wallpaper
+/// with its recipe (pruned like any other), never half of one.
 fn written(request: Request, deadline: Duration, dir: &Path, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<Generated, String> {
     // What a companion that died with an earlier caller left here.
     companion_run::sweep_orphaned(dir, ours);
@@ -139,7 +143,7 @@ fn written(request: Request, deadline: Duration, dir: &Path, progress: &dyn Fn(f
     let result = ask(request, deadline, MAX_EVENT_BYTES, Some(cancel), Some(dir), |event, _| {
         match event {
             Event::Progress { done } => progress(done),
-            Event::Committing { path, recipe_path } => committing = Some((path, recipe_path)),
+            Event::Committed { path, recipe_path } => committing = Some((path, recipe_path)),
             Event::Done { file: f } => file = Some(f),
             _ => {}
         }
@@ -149,8 +153,8 @@ fn written(request: Request, deadline: Duration, dir: &Path, progress: &dyn Fn(f
 }
 
 /// The file a writing run keeps: its file when it finished and wasn't
-/// cancelled; otherwise the file it named (always a fresh name: done, or
-/// only about to be committed) is removed with its sidecar.
+/// cancelled; otherwise the file it named (always one it made under a
+/// fresh name) is removed with its sidecar.
 fn kept(result: Result<(), String>, file: Option<Generated>, committing: Option<(PathBuf, PathBuf)>, cancelled: bool) -> Result<Generated, String> {
     match (result, file) {
         (Ok(()), Some(file)) if !cancelled => Ok(file),
@@ -168,18 +172,46 @@ fn kept(result: Result<(), String>, file: Option<Generated>, committing: Option<
     }
 }
 
+/// A written file's sidecar, made by the companion from what the renderer
+/// reads, completed with the whole `recipe` (keys a newer version stored
+/// stay with the file). A sidecar that can't be completed takes the file
+/// with it: the run then failed and leaves nothing.
+fn completed(file: Result<Generated, String>, recipe: &Recipe) -> Result<Generated, String> {
+    let file = file?;
+    if recipe.for_rendering() == *recipe {
+        return Ok(file);
+    }
+    let done = (|| {
+        let text = std::fs::read_to_string(&file.recipe_path).map_err(|e| format!("{}: {e}", file.recipe_path.display()))?;
+        let mut sidecar: Sidecar = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.recipe_path.display()))?;
+        sidecar.recipe = recipe.clone();
+        let text = toml::to_string_pretty(&sidecar).map_err(|e| e.to_string())?;
+        write_atomic(&file.recipe_path, text.as_bytes()).map_err(|e| io_error(&file.recipe_path, &e))
+    })();
+    match done {
+        Ok(()) => Ok(file),
+        Err(e) => {
+            let _ = std::fs::remove_file(&file.path);
+            let _ = std::fs::remove_file(&file.recipe_path);
+            Err(e)
+        }
+    }
+}
+
 /// Renders `recipe` at `options.resolution` and writes it to `options.dir`
 /// with its recipe sidecar. Setting `cancel` stops the companion at once;
-/// nothing is left behind.
+/// nothing is left behind. Only what the renderer reads is sent (like
+/// [`preview`]), so any stored recipe can be saved.
 pub fn save(recipe: &Recipe, options: &OutputOptions, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<Generated, String> {
-    written(Request::Save { recipe: recipe.clone(), options: options.clone() }, SAVE_DEADLINE, &options.dir, progress, cancel)
+    completed(written(Request::Save { recipe: recipe.for_rendering(), options: options.clone() }, SAVE_DEADLINE, &options.dir, progress, cancel), recipe)
 }
 
 /// Renders the recipe's seamless loop to `dir` as AV1 WebM with its recipe
 /// sidecar. `progress` gets 0–1 as frames are encoded; setting `cancel`
-/// stops the companion at once and removes the partial file.
+/// stops the companion at once and removes the partial file. Sent like
+/// [`save`]'s recipe.
 pub fn render_video(recipe: &Recipe, options: &VideoOptions, dir: &Path, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<Generated, String> {
-    written(Request::Video { recipe: recipe.clone(), options: options.clone(), dir: dir.to_path_buf() }, VIDEO_DEADLINE, dir, progress, cancel)
+    completed(written(Request::Video { recipe: recipe.for_rendering(), options: options.clone(), dir: dir.to_path_buf() }, VIDEO_DEADLINE, dir, progress, cancel), recipe)
 }
 
 #[cfg(test)]
@@ -236,6 +268,40 @@ mod tests {
         let Request::Preview { recipe: sent, .. } = sent.request else { panic!() };
         assert!(sent.params.keys().all(|k| recipe.style.spec(k).is_some()));
         assert_eq!(sent.for_rendering(), sent, "nothing the renderer reads is dropped");
+    }
+
+    /// A stored recipe full of keys from a newer version is saved: the
+    /// request carries what the renderer reads, and the sidecar is then
+    /// completed with every key. One that can't be completed leaves
+    /// nothing.
+    #[test]
+    fn stored_recipes_of_any_size_are_saved_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut recipe = Recipe::random(Some(mandara_wallgen_model::Style::Aurora), 4);
+        for i in 0..1500 {
+            recipe.params.insert(format!("from-a-newer-version-{i:0>27}"), 1.0);
+        }
+        let options = OutputOptions { resolution: mandara_wallgen_model::Resolution::Custom { width: 8, height: 8 }, format: Format::Png, dir: dir.path().into(), name: None };
+        let video = VideoOptions::default();
+        assert!(envelope(Request::Save { recipe: recipe.clone(), options: options.clone() }).unwrap_err().contains("too large"));
+        assert!(envelope(Request::Save { recipe: recipe.for_rendering(), options: options.clone() }).is_ok());
+        assert!(envelope(Request::Video { recipe: recipe.for_rendering(), options: video, dir: dir.path().into() }).is_ok());
+        // What the companion wrote, from the recipe it was sent.
+        let path = dir.path().join("a.png");
+        std::fs::write(&path, b"png").unwrap();
+        let recipe_path = mandara_wallgen_model::output::write_sidecar(&path, &recipe.for_rendering(), 8, 8, "image", "test").unwrap();
+        let file = Generated { path: path.clone(), recipe_path: recipe_path.clone(), width: 8, height: 8, bytes: 3 };
+        let kept = completed(Ok(file.clone()), &recipe).unwrap();
+        assert_eq!(mandara_wallgen_model::recipe_for(&kept.path), Some(recipe.clone()), "every stored key is in the sidecar");
+        // A sidecar that can't be read back: the file goes with it.
+        std::fs::write(&recipe_path, b"not toml").unwrap();
+        assert!(completed(Ok(file.clone()), &recipe).is_err());
+        assert!(!path.exists() && !recipe_path.exists());
+        // A failed run, or a recipe with nothing to add, is passed through.
+        assert_eq!(completed(Err("x".into()), &recipe).unwrap_err(), "x");
+        let plain = recipe.for_rendering();
+        let untouched = Generated { path: dir.path().join("none.png"), ..file };
+        assert_eq!(completed(Ok(untouched.clone()), &plain).unwrap(), untouched);
     }
 
     #[test]

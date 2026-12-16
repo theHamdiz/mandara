@@ -67,17 +67,26 @@ pub fn save(recipe: &Recipe, options: &OutputOptions) -> Result<Generated, Strin
 }
 
 /// [`save`], calling `announce` with the file's and its sidecar's paths
-/// just before either is put in place (an error stops it there).
+/// once both are in place under a name no other file had
+/// ([`files::publish`]).
 pub fn save_announced(recipe: &Recipe, options: &OutputOptions, announce: &dyn Fn(&std::path::Path, &std::path::Path) -> Result<(), String>) -> Result<Generated, String> {
+    use std::io::Write as _;
     let (width, height) = options.resolution.size();
     let img = render(recipe, width, height);
     // `Lossless` resolves to WebP or PNG here, and names the file by it.
     let (bytes, format) = encode_resolved(&img, options.format)?;
     drop(img);
     let stem = options.name.clone().unwrap_or_else(|| files::default_stem(recipe, width, height));
-    let path = files::unique_path(&options.dir, &stem, format.extension());
-    announce(&path, &files::sidecar_path(&path))?;
-    files::write_atomic(&path, &bytes).map_err(|e| files::io_error(&path, &e))?;
-    let recipe_path = files::write_sidecar(&path, recipe, width, height, "image", ENGINE)?;
+    std::fs::create_dir_all(&options.dir).map_err(|e| files::io_error(&files::first_path(&options.dir, &stem, format.extension()), &e))?;
+    let tmp = files::staging_path(&options.dir, &stem, format.extension());
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(&bytes)?;
+        f.sync_all()
+    });
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(files::io_error(&tmp, &e));
+    }
+    let (path, recipe_path) = files::publish(&tmp, &options.dir, &stem, format.extension(), recipe, (width, height), "image", ENGINE, announce)?;
     Ok(Generated { path, recipe_path, width, height, bytes: bytes.len() as u64 })
 }

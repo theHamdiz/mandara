@@ -70,7 +70,7 @@ fn answer(request: Request, output: &mut impl Write) -> Result<(), String> {
             line(output, &Event::Progress { done: 0.0 }).map_err(io)?;
             output.flush().map_err(io)?;
             let shared = std::cell::RefCell::new(&mut *output);
-            let file = crate::save_announced(&recipe, &options, &|path, recipe_path| committing(&mut **shared.borrow_mut(), path, recipe_path))?;
+            let file = crate::save_announced(&recipe, &options, &|path, recipe_path| committed(&mut **shared.borrow_mut(), path, recipe_path))?;
             line(output, &Event::Progress { done: 1.0 }).map_err(io)?;
             line(output, &Event::Done { file }).map_err(io)?;
         }
@@ -85,7 +85,7 @@ fn answer(request: Request, output: &mut impl Write) -> Result<(), String> {
                     failed.set(Some(e.to_string()));
                 }
             };
-            let file = crate::render_video_announced(&recipe, &options, &dir, &report, &never, &|path, recipe_path| committing(&mut **shared.borrow_mut(), path, recipe_path))?;
+            let file = crate::render_video_announced(&recipe, &options, &dir, &report, &never, &|path, recipe_path| committed(&mut **shared.borrow_mut(), path, recipe_path))?;
             if let Some(e) = failed.take() {
                 return Err(e);
             }
@@ -95,9 +95,9 @@ fn answer(request: Request, output: &mut impl Write) -> Result<(), String> {
     Ok(())
 }
 
-/// Says where the file and its sidecar go, before they are put there.
-fn committing(output: &mut impl Write, path: &std::path::Path, recipe_path: &std::path::Path) -> Result<(), String> {
-    line(output, &Event::Committing { path: path.to_path_buf(), recipe_path: recipe_path.to_path_buf() }).and_then(|()| output.flush()).map_err(|e| e.to_string())
+/// Says the file and its sidecar are in place (this request's own).
+fn committed(output: &mut impl Write, path: &std::path::Path, recipe_path: &std::path::Path) -> Result<(), String> {
+    line(output, &Event::Committed { path: path.to_path_buf(), recipe_path: recipe_path.to_path_buf() }).and_then(|()| output.flush()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -155,8 +155,8 @@ mod tests {
         let (result, events, _) = ask(Request::Save { recipe: recipe.clone(), options });
         result.unwrap();
         let Some(Event::Done { file }) = events.last() else { panic!("{events:?}") };
-        // Where it goes is said before it is put there.
-        assert_eq!(events[..3], [Event::Progress { done: 0.0 }, Event::Committing { path: file.path.clone(), recipe_path: file.recipe_path.clone() }, Event::Progress { done: 1.0 }]);
+        // Said once it is in place.
+        assert_eq!(events[..3], [Event::Progress { done: 0.0 }, Event::Committed { path: file.path.clone(), recipe_path: file.recipe_path.clone() }, Event::Progress { done: 1.0 }]);
         assert!(file.path.ends_with("still.png") && file.recipe_path.exists());
         assert_eq!(crate::recipe_for(&file.path), Some(recipe.clone()));
         let options = VideoOptions { seconds: 1.0, fps: 3, resolution: Resolution::Custom { width: 32, height: 18 }, ..VideoOptions::default() };
@@ -167,7 +167,7 @@ mod tests {
         assert_eq!(progress.last(), Some(&1.0));
         let Some(Event::Done { file }) = events.last() else { panic!("{events:?}") };
         assert_eq!(file.path.extension().unwrap(), "webm");
-        assert_eq!(events[events.len() - 2], Event::Committing { path: file.path.clone(), recipe_path: file.recipe_path.clone() });
+        assert_eq!(events[events.len() - 2], Event::Committed { path: file.path.clone(), recipe_path: file.recipe_path.clone() });
     }
 
     /// The companion answers in the caller's language.

@@ -31,9 +31,12 @@ pub enum Request {
     Preview { recipe: Recipe, width: u32, height: u32 },
     /// The same preview encoded in each format, for file-size estimates.
     Sizes { recipe: Recipe, width: u32, height: u32, formats: Vec<Format> },
-    /// A still, written with its recipe sidecar.
+    /// A still, written with its recipe sidecar. Like every request it
+    /// carries what the renderer reads ([`Recipe::for_rendering`]): the
+    /// caller completes the sidecar with keys a newer version stored.
     Save { recipe: Recipe, options: OutputOptions },
-    /// A seamless loop, written to `dir` with its recipe sidecar.
+    /// A seamless loop, written to `dir` with its recipe sidecar (sent
+    /// like [`Request::Save`]'s recipe).
     Video {
         recipe: Recipe,
         options: VideoOptions,
@@ -71,10 +74,11 @@ pub enum Event {
     Size { format: Format, bytes: u64 },
     /// Share done, 0–1.
     Progress { done: f32 },
-    /// Where the file and its sidecar are about to be put, said (and
-    /// flushed) before either is: a caller that stops the companion from
+    /// The file and its sidecar are in place, under a name no other file
+    /// had ([`crate::output::publish`]), said (and flushed) at once: both
+    /// are this request's own, so a caller that stops the companion from
     /// here on knows what to remove, even if it never reads [`Event::Done`].
-    Committing {
+    Committed {
         #[serde(with = "mandara_version::wire_path")]
         path: PathBuf,
         #[serde(with = "mandara_version::wire_path")]
@@ -147,7 +151,7 @@ mod tests {
             let json = serde_json::to_string(&envelope).unwrap();
             assert_eq!(serde_json::from_str::<Envelope>(&json).unwrap(), envelope, "{json}");
         }
-        for event in [Event::Committing { path: odd(b"a.webp"), recipe_path: odd(b".a.webp.recipe.toml") }, Event::Done { file: Generated { path: odd(b"a.webp"), recipe_path: odd(b".a.webp.recipe.toml"), width: 4, height: 2, bytes: 9 } }] {
+        for event in [Event::Committed { path: odd(b"a.webp"), recipe_path: odd(b".a.webp.recipe.toml") }, Event::Done { file: Generated { path: odd(b"a.webp"), recipe_path: odd(b".a.webp.recipe.toml"), width: 4, height: 2, bytes: 9 } }] {
             let json = serde_json::to_string(&event).unwrap();
             assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), event, "{json}");
         }

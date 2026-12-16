@@ -33,15 +33,15 @@ pub fn render_video(recipe: &Recipe, opts: &VideoOptions, dir: &Path, progress: 
 }
 
 /// [`render_video`], calling `announce` with the loop's and its sidecar's
-/// paths just before either is put in place (an error stops it there).
+/// paths once both are in place under a name no other file had
+/// ([`output::publish`]).
 pub fn render_video_announced(recipe: &Recipe, opts: &VideoOptions, dir: &Path, progress: &dyn Fn(f32), cancel: &AtomicBool, announce: &dyn Fn(&Path, &Path) -> Result<(), String>) -> Result<Generated, String> {
     let (w, h) = opts.resolution.size();
     let (w, h) = ((w & !1).max(2), (h & !1).max(2));
     let fps = opts.fps.clamp(MIN_FPS, MAX_FPS);
     let frames = opts.frames();
     let stem = opts.name.clone().unwrap_or_else(|| format!("{}-loop", output::default_stem(recipe, w, h)));
-    let path = output::unique_path(dir, &stem, "webm");
-    let tmp = output::temp_path(&path);
+    let tmp = output::staging_path(dir, &stem, "webm");
     std::fs::create_dir_all(dir).map_err(|e| output::io_error(dir, &e))?;
     let q = QUANTIZER_WORST + (QUANTIZER_BEST - QUANTIZER_WORST) * opts.quality.min(100) as f32 / 100.0;
     let sink_opts = SinkOptions {
@@ -96,11 +96,6 @@ pub fn render_video_announced(recipe: &Recipe, opts: &VideoOptions, dir: &Path, 
         let _ = std::fs::remove_file(&tmp);
         return Err(t("Cancelled").into());
     }
-    if let Err(e) = announce(&path, &output::sidecar_path(&path)) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    std::fs::rename(&tmp, &path).map_err(|e| output::io_error(&path, &e))?;
-    let recipe_path = output::write_sidecar(&path, recipe, w, h, "video", crate::ENGINE)?;
+    let (path, recipe_path) = output::publish(&tmp, dir, &stem, "webm", recipe, (w, h), "video", crate::ENGINE, announce)?;
     Ok(Generated { path, recipe_path, width: w, height: h, bytes })
 }

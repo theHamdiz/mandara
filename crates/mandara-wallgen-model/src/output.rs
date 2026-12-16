@@ -197,6 +197,66 @@ pub fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     (2..).map(|i| dir.join(format!("{stem}-{i}.{ext}"))).find(|p| !p.exists()).unwrap_or(first)
 }
 
+/// Most names tried for one file (`<stem>`, `<stem>-2`, …).
+const PUBLISH_TRIES: u32 = 10_000;
+
+/// The first name [`publish`] tries: `dir/<stem>.<ext>`.
+pub fn first_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    dir.join(format!("{}.{ext}", clean_stem(stem)))
+}
+
+/// A hidden name in `dir` for a file that will be published as
+/// `<stem>…<ext>` ([`publish`]), unique per process.
+pub fn staging_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    temp_path(&first_path(dir, stem, ext))
+}
+
+/// Puts the finished file `tmp` (complete, in `dir`) in place under the
+/// first free name `dir/<stem>.<ext>`, `<stem>-2.<ext>`, …, then writes its
+/// sidecar, and only then calls `announce` with both paths. The name is
+/// taken with a hard link that fails if anything has it, so a file another
+/// job (or you) put there is never replaced, and once `announce` runs
+/// both files are this job's own. Where hard links aren't supported it
+/// falls back to a rename onto a name that was free a moment before.
+pub fn publish(tmp: &Path, dir: &Path, stem: &str, ext: &str, recipe: &Recipe, (width, height): (u32, u32), kind: &str, engine: &str, announce: &dyn Fn(&Path, &Path) -> Result<(), String>) -> Result<(PathBuf, PathBuf), String> {
+    let stem = clean_stem(stem);
+    let mut taken = None;
+    for n in 1..=PUBLISH_TRIES {
+        let path = if n == 1 { dir.join(format!("{stem}.{ext}")) } else { dir.join(format!("{stem}-{n}.{ext}")) };
+        if std::fs::symlink_metadata(&path).is_ok() {
+            continue;
+        }
+        match std::fs::hard_link(tmp, &path) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(tmp);
+                taken = Some(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            // No hard links here (some removable drives).
+            Err(_) => {
+                std::fs::rename(tmp, &path).map_err(|e| io_error(&path, &e))?;
+                taken = Some(path);
+            }
+        }
+        break;
+    }
+    let Some(path) = taken else {
+        let _ = std::fs::remove_file(tmp);
+        return Err(io_error(&first_path(dir, &stem, ext), &std::io::Error::from(std::io::ErrorKind::AlreadyExists)));
+    };
+    // The name is this job's: a sidecar left there by a file that is gone
+    // is replaced.
+    let recipe_path = match write_sidecar(&path, recipe, width, height, kind, engine) {
+        Ok(recipe_path) => recipe_path,
+        Err(e) => {
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+    };
+    announce(&path, &recipe_path)?;
+    Ok((path, recipe_path))
+}
+
 /// The default file stem for a recipe at a size.
 pub fn default_stem(recipe: &Recipe, width: u32, height: u32) -> String {
     format!("{}-{}-{width}x{height}", recipe.style.id(), recipe.short_seed())
@@ -234,8 +294,9 @@ pub fn prune(dir: &Path, keep: usize) -> Result<Vec<PathBuf>, String> {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(file) = name.strip_prefix('.').and_then(|n| n.strip_suffix(SIDECAR_SUFFIX)) else { continue };
         let path = dir.join(file);
-        if read_sidecar(&path).is_none() {
-            // Not ours, or our sidecar for a file that's gone.
+        // Not ours, or our sidecar for a file that's gone (deleted by you):
+        // a sidecar is only ever written once its file is in place.
+        if read_sidecar(&path).is_none() || std::fs::symlink_metadata(&path).is_err() {
             if !path.exists() && toml::from_str::<Sidecar>(&std::fs::read_to_string(entry.path()).unwrap_or_default()).is_ok() {
                 let _ = std::fs::remove_file(entry.path());
             }
@@ -271,6 +332,59 @@ mod tests {
         assert!(Format::Lossless.is_lossless());
         assert_eq!(Format::default(), Format::Lossless);
         assert_eq!(Format::from_id("lossless"), Some(Format::Lossless));
+    }
+
+    fn recipe() -> Recipe {
+        Recipe::random(Some(crate::Style::Mesh), 3)
+    }
+
+    /// A finished file takes the first free name and never replaces one
+    /// that is there (another job's, or yours); only then is it announced,
+    /// with its sidecar in place.
+    #[test]
+    fn publishing_never_replaces_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = |body: &[u8]| {
+            let tmp = staging_path(dir.path(), "x", "webp");
+            std::fs::write(&tmp, body).unwrap();
+            tmp
+        };
+        let heard = std::cell::RefCell::new(Vec::new());
+        let announce = |p: &Path, r: &Path| {
+            assert!(p.is_file() && r.is_file(), "announced once both are in place");
+            heard.borrow_mut().push(p.to_path_buf());
+            Ok(())
+        };
+        // Another job published x.webp (with its sidecar) after this one
+        // picked its name: this one takes x-2.webp.
+        std::fs::write(dir.path().join("x.webp"), b"theirs").unwrap();
+        let (path, recipe_path) = publish(&staged(b"mine"), dir.path(), "x", "webp", &recipe(), (4, 2), "image", "test", &announce).unwrap();
+        assert_eq!((path.file_name().unwrap(), recipe_path.file_name().unwrap()), ("x-2.webp".as_ref(), ".x-2.webp.recipe.toml".as_ref()));
+        assert_eq!(std::fs::read(dir.path().join("x.webp")).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+        assert_eq!(recipe_for(&path), Some(recipe()));
+        assert_eq!(*heard.borrow(), [path.clone()]);
+        // A sidecar left by a file that's gone doesn't keep a name taken.
+        std::fs::remove_file(&path).unwrap();
+        let (again, _) = publish(&staged(b"again"), dir.path(), "x", "webp", &recipe(), (4, 2), "image", "test", &announce).unwrap();
+        assert_eq!(again, path);
+        assert_eq!(recipe_for(&again).map(|_| std::fs::read(&again).unwrap()), Some(b"again".to_vec()));
+        // Nothing hidden is left behind.
+        let hidden: Vec<String> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains(".tmp-")).collect();
+        assert!(hidden.is_empty(), "{hidden:?}");
+    }
+
+    /// A sidecar whose own file you deleted is pruned, and pruning goes on.
+    #[test]
+    fn a_sidecar_whose_file_is_gone_is_pruned() {
+        let dir = tempfile::tempdir().unwrap();
+        let keep = dir.path().join("keep.png");
+        std::fs::write(&keep, b"p").unwrap();
+        write_sidecar(&keep, &recipe(), 4, 2, "image", "test").unwrap();
+        let gone = dir.path().join("gone.png");
+        let orphan = write_sidecar(&gone, &recipe(), 4, 2, "image", "test").unwrap();
+        assert_eq!(prune(dir.path(), 1).unwrap(), Vec::<PathBuf>::new());
+        assert!(!orphan.exists() && keep.exists() && sidecar_path(&keep).exists());
     }
 
     #[test]

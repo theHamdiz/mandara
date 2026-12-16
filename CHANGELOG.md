@@ -121,7 +121,10 @@ overview you open.
   or a theme download is cancelled, runs out of time or fails, the
   companion and everything it started stop at once, and its half-written
   files are removed. A companion stops with Studio or the shell too, and
-  the next run clears what it left. Studio's Boot galleries draw at most
+  the next run clears the hidden partial files it left; a picture or loop
+  stopped in its last moment is kept whole with its recipe, never half
+  written, and a new picture never takes the name of one already there.
+  Studio's Boot galleries draw at most
   two theme pictures at a time and stop the ones you no longer need, a
   second boot change is refused while the first still runs, and when a
   companion fails, the message now says why in its own words, in your
@@ -130,8 +133,13 @@ overview you open.
   Studio keeps following it and shows its result, and `mandara msg boot
   status` lists recent changes and how they ended. One you never approved
   is withdrawn, and nothing changes. A preview, size estimate or
-  thumbnail that failed can be tried again with Try again, and changing
-  an option while your image is drawn now draws that image again. (#321)
+  thumbnail that failed can be tried again with Try again (until then the
+  last good preview stays marked out of date), and changing an option
+  while your image is drawn now draws that image again. Boot theme
+  folders are replaced whole or not at all, a stage left half replaced
+  is finished before anything reads it, `boot status` still lists your
+  backups and changes when detection fails, and paths in any encoding
+  reach Studio intact. (#321)
 
 ### Fixed
 
