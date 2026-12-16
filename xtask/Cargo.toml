@@ -38,9 +38,12 @@ toml = { workspace = true, features = ["display"] }
 mandara-delta = { workspace = true, features = ["create", "sign"] }
 # `cargo xtask templates sync`: downloads the upstream template catalogs
 # (the shell's own HTTPS client) and packs them with the reference zstd
-# encoder mandara-delta already links; the shell only reads them (ruzstd).
+# encoder mandara-delta already links. The shell reads them with ruzstd,
+# so `verify` decodes with ruzstd too (the same version: one copy in the
+# lock tree).
 ureq.workspace = true
 zstd = { version = "0.14", default-features = false }
+ruzstd = "0.9"
 # The shell's own template-manifest reader (`mandara-services`'
 # `app_themes/manifest.rs`, included by path) checks the snapshot the way
 # the shell reads it; `toml_edit` drops what wasn't bundled from the

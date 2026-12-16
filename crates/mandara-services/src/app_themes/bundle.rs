@@ -82,13 +82,12 @@ pub fn unpack<'a>(bundle: &Bundle<'a>, package: &Package<'a>) -> Result<Unpacked
 }
 
 /// The shared Firefox CSS and its licence.
-pub fn firefox_assets() -> Result<Unpacked<'static>> {
-    let bundle = open()?;
+pub fn firefox_assets<'a>(bundle: &Bundle<'a>) -> Result<Unpacked<'a>> {
     let package = bundle
         .catalog(ASSETS_CATALOG)
         .and_then(|catalog| catalog.package(FIREFOX_ASSETS))
         .ok_or_else(|| anyhow!("this version of Mandara has no built-in Firefox theme"))?;
-    unpack(&bundle, package)
+    unpack(bundle, package)
 }
 
 /// Unpacks one zstd frame of exactly `unpacked` bytes.
@@ -164,9 +163,11 @@ pub(crate) mod tests {
             let catalog = bundle.catalog(id).unwrap_or_else(|| panic!("no {id} catalog"));
             assert_eq!(catalog.commit.len(), 40, "{id} records its upstream commit");
         }
-        assert!(bundle.catalog("community").unwrap().packages.len() > 50);
+        // Counts, not names: each release refreshes the snapshot from upstream.
+        let community = bundle.catalog("community").unwrap().packages.len();
+        assert!((1..=super::super::manifest::MAX_APPS).contains(&community), "{community} community templates");
         assert!(bundle.catalog("official").unwrap().document.is_some());
-        let firefox = firefox_assets().unwrap();
+        let firefox = firefox_assets(&bundle).unwrap();
         for name in ["userChrome.css", "userContent.css", "LICENSE"] {
             assert!(firefox.get(name).is_some_and(|bytes| !bytes.is_empty()), "{name}");
         }
