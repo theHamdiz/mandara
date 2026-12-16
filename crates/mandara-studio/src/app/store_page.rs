@@ -63,7 +63,7 @@ pub(crate) const PLUGIN_CATEGORIES: &[(&str, &[&str])] = &[
     (tk("Maintenance"), &["maintenance", "updates", "services", "containers", "app-installer", "app-permissions", "backups", "profiles", "uptime", "crashes"]),
     (tk("Developer tools"), &["progress", "ports", "git-repos", "ci", "local-ai", "gpui-universe"]),
     (tk("Media & capture"), &["media", "radio", "screenshot", "color-picker", "soundscapes", "share"]),
-    (tk("Look & feel"), &["wallpaper", "wallpaper-depth", "wallpaper-generator", "wallhaven", "cursors", "icon-themes", "boot-look"]),
+    (tk("Look & feel"), &["typography", "wallpaper", "wallpaper-depth", "wallpaper-generator", "wallhaven", "cursors", "icon-themes", "boot-look"]),
     (tk("Desktop widgets"), &["desktop-clocks", "desktop-monitor", "desktop-decorations", "desktop-visualizers", "desktop-now-playing", "desktop-calendar", "desktop-weather", "desktop-world-clock", "desktop-countdown", "desktop-productivity", "desktop-sky", "desktop-identity", "desktop-fun", "desktop-info"]),
     (tk("Productivity"), &["todo", "notes", "stash", "translator", "pomodoro", "authenticator", "screen-time", "window-switcher", "keybinds", "breaks", "presentation"]),
     (tk("Everyday info"), &["weather", "feeds", "reddit", "prayer-times", "jannah", "quran", "hadith", "world-clock", "net-speed"]),

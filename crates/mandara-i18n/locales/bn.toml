@@ -11438,3 +11438,8 @@
 "Maintenance was switched off, so the job stopped after its current step" = "রক্ষণাবেক্ষণ বন্ধ করা হয়েছে, তাই কাজটি তার চলতি ধাপের পরে থেমে গেছে"
 "Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "ডাউনলোড করা কুরআন ডিস্ক থেকে লোড করুন, কিছু ডাউনলোড না করে; যা বাকি আছে তা `quran download`-এর অপেক্ষায় থাকে"
 "The meaning isn't downloaded yet" = "অর্থ এখনও ডাউনলোড হয়নি"
+"Font families, size and weight, and syncing them to your apps" = "ফন্ট পরিবার, আকার ও ওজন, আর সেগুলো আপনার অ্যাপে সিঙ্ক করা"
+"Lets you choose the interface, display, Arabic and monospace fonts, their size and weight" = "ইন্টারফেস, ডিসপ্লে, আরবি ও মনোস্পেস ফন্ট, তাদের আকার ও ওজন বেছে নিতে দেয়"
+"Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "সিস্টেম ফন্ট সিঙ্ক চালু থাকলে আপনার ফন্ট GTK, Qt ও fontconfig-এ সিঙ্ক করে"
+"Change the fonts in use when you switch it off" = "বন্ধ করলে ব্যবহৃত ফন্ট বদলানো"
+"The shell keeps drawing with these while Typography is off." = "টাইপোগ্রাফি বন্ধ থাকলেও শেল এগুলো দিয়েই আঁকে।"

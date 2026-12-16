@@ -1293,6 +1293,7 @@ Change password
 Change profile photo
 Change resolution, scale and display arrangement in Plasma System Settings. Shell placement below still applies.
 Change the current recipe: key=value pairs (style, seed, palette, light or any parameter) or a whole TOML recipe
+Change the fonts in use when you switch it off
 Change the wallpaper
 Change the wallpaper on a timer
 Change theme
@@ -2933,6 +2934,7 @@ Follows the desktop's transition (Fit & effects)
 Follows which window has focus
 Follows your desktop
 Font
+Font families, size and weight, and syncing them to your apps
 Fontconfig
 Fontconfig aliases are in place, though syncing other desktop targets failed: {error}
 Fontconfig aliases were updated, but font settings changed during authorization. Review the banner above to finish syncing.
@@ -4096,6 +4098,7 @@ Let your love for the Qur'an grow; that love is itself a way.
 Let your neighbours feel safe from your words and your hands.
 Let your word be true, even when it costs you something.
 Lets you choose its style, which windows it lists and how a switch ends
+Lets you choose the interface, display, Arabic and monospace fonts, their size and weight
 Lets you choose which devices are watched and which apps are never reported
 Letter spacing
 Letter to Joë Bousquet, 1942
@@ -7852,6 +7855,7 @@ Switching…
 Sync border colors
 Synced lyrics
 Synced lyrics, the current line lit
+Syncs your fonts to GTK, Qt and fontconfig when System font sync is on
 Syntax error
 Synthesized live — no audio files · listed as Mandara Soundscapes
 System
@@ -8492,6 +8496,7 @@ The shared location used by weather and prayer times
 The shell did not start the job
 The shell didn't answer: {error}
 The shell isn't running
+The shell keeps drawing with these while Typography is off.
 The shell restarts on the new version. Reopen Studio to use it here too.
 The shell's folder watcher waits {ms} ms for writes to settle
 The shortcut configuration contains an include cycle.

@@ -11672,3 +11672,8 @@
 "Maintenance was switched off, so the job stopped after its current step" = "Mantenimiento se desactivó, así que la tarea se detuvo tras su paso actual"
 "Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "Cargar desde el disco el Corán descargado, sin descargar nada; lo que falta espera a `quran download`"
 "The meaning isn't downloaded yet" = "El significado aún no está descargado"
+"Font families, size and weight, and syncing them to your apps" = "Familias tipográficas, tamaño y grosor, y su sincronización con tus apps"
+"Lets you choose the interface, display, Arabic and monospace fonts, their size and weight" = "Te deja elegir las fuentes de interfaz, títulos, árabe y monoespaciada, su tamaño y grosor"
+"Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "Sincroniza tus fuentes con GTK, Qt y fontconfig cuando la sincronización del sistema está activa"
+"Change the fonts in use when you switch it off" = "Cambiar las fuentes en uso al desactivarlo"
+"The shell keeps drawing with these while Typography is off." = "El shell sigue usando estas mientras Tipografía está desactivada."

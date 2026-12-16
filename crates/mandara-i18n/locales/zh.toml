@@ -11673,3 +11673,8 @@
 "Maintenance was switched off, so the job stopped after its current step" = "维护已关闭，任务在完成当前步骤后停止"
 "Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "从磁盘载入已下载的《古兰经》，不下载任何内容；缺少的部分等待 `quran download`"
 "The meaning isn't downloaded yet" = "释义尚未下载"
+"Font families, size and weight, and syncing them to your apps" = "字体家族、大小与字重，以及同步到你的应用"
+"Lets you choose the interface, display, Arabic and monospace fonts, their size and weight" = "可选择界面、标题、阿拉伯文与等宽字体及其大小和字重"
+"Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "开启系统字体同步时，将字体同步到 GTK、Qt 和 fontconfig"
+"Change the fonts in use when you switch it off" = "关闭时更改正在使用的字体"
+"The shell keeps drawing with these while Typography is off." = "排版关闭时，外壳仍使用这些字体绘制。"

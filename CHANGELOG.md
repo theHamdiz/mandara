@@ -117,6 +117,11 @@ can switch off in Studio → Plugins without losing a setting.
   saved by another program meanwhile, while a factory reset or a restored
   backup leaves a running job alone. Downloaded models and your backups stay where they
   are. Mandara now has 95 built-in plugins. (#331)
+- **Typography is a plugin.** Studio → Typography now belongs to the
+  Typography plugin, on by default. Switching it off never changes a
+  font: the shell keeps your choices and the page shows them under the
+  plugin's offer, while System font sync stops pushing changes to your
+  other apps. Mandara now has 96 built-in plugins. (#332)
 
 ### Improved
 

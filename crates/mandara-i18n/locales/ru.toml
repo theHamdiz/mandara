@@ -11677,3 +11677,8 @@
 "Maintenance was switched off, so the job stopped after its current step" = "Обслуживание выключено, поэтому задача остановилась после текущего шага"
 "Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "Загрузить скачанный Коран с диска, ничего не скачивая; недостающее ждёт `quran download`"
 "The meaning isn't downloaded yet" = "Смысловой перевод ещё не скачан"
+"Font families, size and weight, and syncing them to your apps" = "Семейства шрифтов, размер и насыщенность, а также их синхронизация с приложениями"
+"Lets you choose the interface, display, Arabic and monospace fonts, their size and weight" = "Позволяет выбрать шрифты интерфейса, заголовков, арабский и моноширинный, их размер и насыщенность"
+"Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "Синхронизирует шрифты с GTK, Qt и fontconfig, когда включена системная синхронизация"
+"Change the fonts in use when you switch it off" = "Менять используемые шрифты при отключении"
+"The shell keeps drawing with these while Typography is off." = "Пока «Типографика» выключена, оболочка рисует этими шрифтами."

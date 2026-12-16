@@ -11681,3 +11681,8 @@
 "Maintenance was switched off, so the job stopped after its current step" = "أُوقفت الصيانة، فتوقفت المهمة بعد خطوتها الحالية"
 "Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "تحميل القرآن المنزَّل من القرص دون تنزيل شيء؛ وما ينقص ينتظر `quran download`"
 "The meaning isn't downloaded yet" = "لم يُنزَّل المعنى بعد"
+"Font families, size and weight, and syncing them to your apps" = "عائلات الخطوط وحجمها ووزنها، ومزامنتها مع تطبيقاتك"
+"Lets you choose the interface, display, Arabic and monospace fonts, their size and weight" = "يتيح لك اختيار خطوط الواجهة والعناوين والعربية والخط ثابت العرض، وحجمها ووزنها"
+"Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "يزامن خطوطك مع GTK وQt وfontconfig عند تشغيل مزامنة خطوط النظام"
+"Change the fonts in use when you switch it off" = "يغيّر الخطوط المستخدمة عند إيقافه"
+"The shell keeps drawing with these while Typography is off." = "تواصل الصدفة الرسم بهذه الخطوط ما دامت الطباعة متوقفة."
