@@ -54,6 +54,83 @@ pub fn set_default_font_fallbacks(families: Vec<String>) {
     }
 }
 
+// ── Mandara patch 23: CJK faces in the common fallback ─────────────────
+// See `MANDARA-PATCHES.md` § 23.
+
+/// CJK families tried after cosmic-text's common fallbacks, after the one
+/// that matches the locale. They draw the CJK punctuation and full-width
+/// forms (`、` `，` `。`), which are script `Common`: cosmic-text has no script
+/// fallback for them, and its own common list (Noto Sans, DejaVu, symbols,
+/// emoji) lacks them, so it tried every face in the database in turn, which
+/// mapped each one's file and kept its shaper for the life of the process
+/// (162 files on the GPUI Universe page, all for three marks that GPUI's
+/// line wrapper measures one character at a time).
+const CJK_COMMON_FALLBACKS: &[&str] = &[
+    "Noto Sans CJK SC",
+    "Noto Sans CJK TC",
+    "Noto Sans CJK HK",
+    "Noto Sans CJK JP",
+    "Noto Sans CJK KR",
+    "Source Han Sans SC",
+    "Source Han Sans",
+    "WenQuanYi Micro Hei",
+    "WenQuanYi Zen Hei",
+    "Droid Sans Fallback",
+];
+
+/// The `CJK_COMMON_FALLBACKS` family for `locale`'s language and region.
+fn locale_cjk_family(locale: &str) -> &'static str {
+    let lower = locale.to_ascii_lowercase().replace('_', "-");
+    let lang = lower.split('-').next().unwrap_or_default();
+    match lang {
+        "ja" => "Noto Sans CJK JP",
+        "ko" => "Noto Sans CJK KR",
+        "zh" if lower.contains("-hk") || lower.contains("-mo") => "Noto Sans CJK HK",
+        "zh" if lower.contains("-tw") || lower.contains("-hant") => "Noto Sans CJK TC",
+        _ => "Noto Sans CJK SC",
+    }
+}
+
+/// cosmic-text's platform fallback with the CJK families appended to its
+/// common list (the locale's first).
+struct MandaraFallback {
+    common: Vec<&'static str>,
+}
+
+impl MandaraFallback {
+    fn new(locale: &str) -> Self {
+        use cosmic_text::Fallback as _;
+        let platform = cosmic_text::PlatformFallback.common_fallback();
+        let first = locale_cjk_family(locale);
+        let mut common = Vec::with_capacity(platform.len() + CJK_COMMON_FALLBACKS.len());
+        common.extend_from_slice(platform);
+        common.push(first);
+        common.extend(CJK_COMMON_FALLBACKS.iter().copied().filter(|family| *family != first));
+        Self { common }
+    }
+}
+
+impl cosmic_text::Fallback for MandaraFallback {
+    fn common_fallback(&self) -> &[&'static str] {
+        &self.common
+    }
+
+    fn forbidden_fallback(&self) -> &[&'static str] {
+        cosmic_text::Fallback::forbidden_fallback(&cosmic_text::PlatformFallback)
+    }
+
+    fn script_fallback(&self, script: unicode_script::Script, locale: &str) -> &[&'static str] {
+        cosmic_text::Fallback::script_fallback(&cosmic_text::PlatformFallback, script, locale)
+    }
+}
+
+/// A font system with every installed face and [`MandaraFallback`].
+fn system_font_system() -> FontSystem {
+    let (locale, db) = FontSystem::new().into_locale_and_db();
+    let fallback = MandaraFallback::new(&locale);
+    FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback)
+}
+
 /// Narrowest word space (em) in text drawn by a fallback-chain face. Cairo's
 /// 0.22 em space, next to Arabic letters that overhang their advance (a
 /// final ح), made «البحث في» read as one word at 12–13 px; Noto Sans Arabic
@@ -220,6 +297,24 @@ impl CosmicTextSystem {
 
     /// Builds reports for unresolved source indices after an outer text system
     /// has applied its own fallback.
+    /// Mandara patch 23: how many font files this text system has mapped
+    /// (each file once, however many of its faces are in use).
+    pub fn mapped_font_files(&self) -> usize {
+        let state = self.0.read();
+        let mut paths: Vec<&std::path::Path> = state
+            .font_system
+            .db()
+            .faces()
+            .filter_map(|face| match &face.source {
+                cosmic_text::fontdb::Source::SharedFile(path, _) => Some(path.as_path()),
+                _ => None,
+            })
+            .collect();
+        paths.sort_unstable();
+        paths.dedup();
+        paths.len()
+    }
+
     pub fn missing_glyphs(
         &self,
         text: &str,
@@ -232,7 +327,7 @@ impl CosmicTextSystem {
     }
 
     pub fn new(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new();
+        let font_system = system_font_system();
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,
