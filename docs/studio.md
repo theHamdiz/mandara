@@ -344,7 +344,7 @@ and verifies models, and provides a dry-run test bench. See
   Bar presets (System monitor, Classic, Notch, Glass pills, Dynamic island,
   Minimal, Productive, Hairline, Micro pill, Side bar, Dock, and the style
   presets Expressive, Tile dock, Rail, Segmented, Stanley Bridge, Pharos
-  Beam and Raml Tram) apply the style in one click and keep your items;
+  Beam, Raml Tram, Taskbar and Montaza Pier) apply the style in one click and keep your items;
   each card draws its bar in miniature. System monitor is a style of its
   own: a slim bottom status line of stat blocks in the monospace font.
   Productive is a work desk along the bottom edge: the focus timer and the

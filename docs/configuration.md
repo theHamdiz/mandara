@@ -950,8 +950,8 @@ styles.
 
 **Bar styles** set all of this at once: Studio → Bars → Presets
 (*Expressive*, *Tile dock*, *Rail*, *Segmented*, *System monitor*,
-*Stanley Bridge*, *Pharos Beam*, *Raml Tram*, *Taskbar*) or
-`mandara msg bar style expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar|none`.
+*Stanley Bridge*, *Pharos Beam*, *Raml Tram*, *Taskbar*, *Montaza Pier*) or
+`mandara msg bar style expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar|montaza-pier|none`.
 *Taskbar* is a full-width bottom bar with the workspaces at its start, the
 launcher and the **Taskbar** item (`taskbar`: the dock's pinned apps, then every app with a
 window, from the window list; on a compositor without one, the
@@ -969,7 +969,9 @@ its title), `window_count`, `urgent` (apps asking for attention turn coral,
 on by default), `icon_size` (14–24 px) and `spacing` (0–12 px).
 A style sets the layout, edge and height, the item and icon shapes and
 colours, insets and spacing, the screen frame, the notch's width
-(*Pharos Beam*), the bar font (*System monitor* uses your monospace font,
+(*Pharos Beam*), a floating frame with outlined items and wider side gaps
+(*Montaza Pier*: `bar.floating_frame`, `bar.capsule_outline`,
+`bar.side_gap`), the bar font (*System monitor* uses your monospace font,
 `typography.bar_font`), and for *Expressive* and *Raml Tram* a rail joined
 to the bar (`[side_bars]`, left side on, right side off: scalloped
 buttons for Expressive, flowers for Raml Tram). The bar remembers it as

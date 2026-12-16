@@ -123,7 +123,7 @@ and tick off tasks where they sit.
    kitty, foot, Alacritty, btop, Cava, tmux, Zellij, Spicetify, Helium,
    Celluloid and Rufin. Light and dark follow your desktop's color-scheme
    preference both ways. [App setup](docs/app-themes.md)
-5. **Room for your own style.** 19 bar presets, six bar layouts on any edge,
+5. **Room for your own style.** 20 bar presets, six bar layouts on any edge,
    one-click Looks, per-monitor widgets and a [boot look](docs/boot-look.md)
    for GRUB, Limine, rEFInd and Plymouth.
 6. **Made to extend.** 90 built-in plugins, your own in sandboxed WebAssembly,

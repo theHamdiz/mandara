@@ -57,6 +57,10 @@ pub enum BarStyle {
     /// running apps centred, the status cluster and a stacked time and
     /// date on the right, on a soft translucent surface.
     Taskbar,
+    /// A rounded slab floating clear of the top edge and both sides (the
+    /// edge frame's floating form, like a pier out over the water), its
+    /// items on fine outlined chips and round outlined buttons.
+    MontazaPier,
 }
 
 /// Plugin ids of a bar's three zones (start, middle, end; top to bottom on
@@ -90,6 +94,13 @@ struct Look {
     notch_width: f32,
     /// The bar's text in the monospace font (`typography.bar_font`).
     mono: bool,
+    /// The edge frame floats clear of the screen edges (`bar.floating_frame`).
+    floating_frame: bool,
+    /// The floating frame's inset from the screen's sides (`bar.side_gap`;
+    /// `None` leaves yours).
+    side_gap: Option<f32>,
+    /// A hairline outline round every item (`bar.capsule_outline`).
+    capsule_outline: bool,
 }
 
 /// A rail a style joins to its bar: the left side bar's width, item size,
@@ -397,7 +408,7 @@ pub fn upgrade(cfg: &mut ShellConfig) -> bool {
 }
 
 impl BarStyle {
-    pub const ALL: [BarStyle; 9] = [
+    pub const ALL: [BarStyle; 10] = [
         BarStyle::Expressive,
         BarStyle::TileDock,
         BarStyle::Rail,
@@ -407,6 +418,7 @@ impl BarStyle {
         BarStyle::PharosBeam,
         BarStyle::RamlTram,
         BarStyle::Taskbar,
+        BarStyle::MontazaPier,
     ];
 
     /// The styles a side bar can take on its own (`side-bar style`, the
@@ -430,6 +442,7 @@ impl BarStyle {
             BarStyle::PharosBeam => "pharos-beam",
             BarStyle::RamlTram => "raml-tram",
             BarStyle::Taskbar => "taskbar",
+            BarStyle::MontazaPier => "montaza-pier",
         }
     }
 
@@ -519,6 +532,13 @@ impl BarStyle {
                     "notifications",
                 ],
             ],
+            // Everything at hand on one slab: the media and weather by the
+            // clock, the status cluster as a row of round buttons.
+            BarStyle::MontazaPier => [
+                &["launcher", "workspaces", "active-window"],
+                &["weather", "clock", "media"],
+                &["tray", "network", "bluetooth", "audio", "notifications", "session"],
+            ],
         }
     }
 
@@ -601,6 +621,9 @@ impl BarStyle {
             vertical_width: base.vertical_width,
             notch_width: base.notch_width,
             mono: false,
+            floating_frame: base.floating_frame,
+            side_gap: None,
+            capsule_outline: base.capsule_outline,
         };
         match self {
             BarStyle::Expressive => Look {
@@ -769,6 +792,31 @@ impl BarStyle {
                 icon_scale: 1.05,
                 ..plain
             },
+            // A slab clear of every edge, rounded all round, on a soft
+            // shadow: soft chips drawn with a hairline outline, round
+            // outlined buttons for the icons. Its padding keeps the icon
+            // items within their round share of the items' thickness.
+            BarStyle::MontazaPier => Look {
+                layout: BarLayout::MinimalEdge,
+                position: BarPosition::Top,
+                height: 40.0,
+                item_shape: BarItemShape::Capsule,
+                icon_shape: BarIconShape::Circle,
+                icon_fill: BarIconFill::Match,
+                capsule_fill: BarCapsuleFill::Soft,
+                capsule_strength: 0.8,
+                item_inset: 6.0,
+                chip_padding: 8.0,
+                chip_spacing: 6.0,
+                corner_radius: 16.0,
+                edge_gap: 10.0,
+                tint: 0.06,
+                shadow: true,
+                floating_frame: true,
+                side_gap: Some(12.0),
+                capsule_outline: true,
+                ..plain
+            },
         }
     }
 
@@ -797,7 +845,7 @@ impl BarStyle {
         bar.icon_fill = l.icon_fill;
         bar.capsule_fill = l.capsule_fill;
         bar.capsule_strength = l.capsule_strength;
-        bar.capsule_outline = false;
+        bar.capsule_outline = l.capsule_outline;
         bar.item_inset = l.item_inset;
         bar.chip_padding = l.chip_padding;
         bar.chip_spacing = l.chip_spacing;
@@ -813,7 +861,10 @@ impl BarStyle {
         bar.frame_thickness = l.frame_thickness;
         bar.vertical_width = l.vertical_width;
         bar.notch_width = l.notch_width;
-        bar.floating_frame = false;
+        bar.floating_frame = l.floating_frame;
+        if let Some(gap) = l.side_gap {
+            bar.side_gap = gap;
+        }
         bar.style = Some(self);
         if l.mono {
             cfg.typography
@@ -960,6 +1011,12 @@ impl BarStyle {
             BarStyle::Taskbar => SideLook {
                 item_shape: BarItemShape::Squircle,
                 icon_shape: BarIconShape::Match,
+                icon_fill: BarIconFill::Match,
+                item_inset: 4.0,
+            },
+            BarStyle::MontazaPier => SideLook {
+                item_shape: BarItemShape::Capsule,
+                icon_shape: BarIconShape::Circle,
                 icon_fill: BarIconFill::Match,
                 item_inset: 4.0,
             },
@@ -1112,7 +1169,19 @@ pub fn clear(cfg: &mut ShellConfig) {
     bar.frame_thickness = d.frame_thickness;
     bar.vertical_width = d.vertical_width;
     bar.notch_width = d.notch_width;
-    if style.look().mono {
+    // Only a style that floats the frame, outlines its items or moves the
+    // sides in gives them back; every other style leaves them as they are.
+    let l = style.look();
+    if l.floating_frame {
+        bar.floating_frame = d.floating_frame;
+    }
+    if l.capsule_outline {
+        bar.capsule_outline = d.capsule_outline;
+    }
+    if l.side_gap.is_some() {
+        bar.side_gap = d.side_gap;
+    }
+    if l.mono {
         cfg.typography.bar_font = crate::TypographyConfig::default().bar_font;
     }
     // The rail is global (`side_bars`), so a style that clears its own rail
@@ -1351,6 +1420,55 @@ mod tests {
                 BarStyle::SIDE.contains(&style)
             );
         }
+    }
+
+    #[test]
+    fn montaza_pier_floats_an_outlined_slab_and_gives_the_edges_back() {
+        let mut cfg = ShellConfig::default();
+        BarStyle::MontazaPier.apply(&mut cfg);
+        let bar = cfg.bar();
+        assert_eq!(
+            (bar.layout, bar.position),
+            (BarLayout::MinimalEdge, BarPosition::Top)
+        );
+        assert!(
+            bar.frame_floats() && bar.capsule_outline && bar.item_capsules,
+            "a floating slab of outlined items"
+        );
+        assert!(bar.edge_gap > 0.0 && bar.side_gap > BarConfig::default().side_gap);
+        assert!(
+            !cfg.side_bars.enabled && !bar.screen_frame,
+            "no rail or frame holds it to an edge"
+        );
+        // It is the only style that floats its frame or outlines its items.
+        for style in BarStyle::ALL
+            .into_iter()
+            .filter(|s| *s != BarStyle::MontazaPier)
+        {
+            let mut c = cfg.clone();
+            style.apply(&mut c);
+            assert!(
+                !c.bar().floating_frame && !c.bar().capsule_outline,
+                "{style:?} sits on its edge again"
+            );
+            assert_eq!(
+                c.bar().side_gap,
+                BarConfig::default().side_gap,
+                "{style:?}: the sides come back"
+            );
+            assert!(!BarStyle::MontazaPier.matches(&c), "{style:?}");
+        }
+        // A style that doesn't move the sides leaves the gap you chose.
+        let mut mine = ShellConfig::default();
+        mine.bar_mut().side_gap = 20.0;
+        BarStyle::Segmented.apply(&mut mine);
+        clear(&mut mine);
+        assert_eq!(mine.bar().side_gap, 20.0);
+        // An outline you drew yourself stays through a style that has none.
+        let mut outlined = ShellConfig::default();
+        outlined.bar_mut().capsule_outline = true;
+        clear(&mut outlined);
+        assert!(outlined.bar().capsule_outline);
     }
 
     /// Every item the bar and the shown left rail place, in order.

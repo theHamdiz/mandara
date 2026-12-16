@@ -273,6 +273,7 @@ A reader for RSS, Atom and JSON feeds: one timeline, folders, saved articles, se
 A ring of icons around the pointer, or the classic list
 A round knob on the end of the fill that stretches into a pill while you hold it
 A rounded field with an accent edge while you type
+A rounded slab floating clear of every edge, its items on fine outlined chips
 A rounded surface around its children
 A rounded track with the fill over it
 A saying that changes every day, or your own
@@ -4708,6 +4709,7 @@ Monocle
 Monospace
 Monospace font
 Monospace labels, crisp frames and phosphor-green accents.
+Montaza Pier
 Montaza Twilight
 Montaza twilight
 Month
