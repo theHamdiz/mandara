@@ -33,6 +33,7 @@ use crate::platform::{self, MIN_RUST, RELEASED_ARCHES};
 use crate::release::{self, ARCHIVE_SUFFIX, MAX_ARCHIVE_BYTES, MAX_JSON_BYTES, SUMS_FILE, SelfCheck};
 use crate::tui;
 use mandara_i18n::{t, tf};
+use mandara_version::companions::{self as registry, Companion};
 
 /// How to build greetd on FreeBSD.
 const FREEBSD_GREETD_DOC: &str = "https://github.com/theHamdiz/mandara/blob/main/docs/login-manager.md#freebsd";
@@ -211,6 +212,9 @@ struct Stage {
     /// (`share/mandara/locales/<version>/` of a tarball), copied next to it
     /// so a fresh install never has to download them.
     packs: (String, Vec<(Lang, Vec<u8>)>),
+    /// Companions to put beside the shell, each with its staged executable
+    /// (the same version as the shell).
+    companions: Vec<(&'static Companion, PathBuf)>,
 }
 
 impl Stage {
@@ -219,7 +223,7 @@ impl Stage {
     fn embedded(exe: PathBuf) -> Stage {
         let version = mandara_version::version().to_string();
         let packs = exe.parent().and_then(Path::parent).map(|top| top.join("share").join(packs::DIR).join(&version)).map(|dir| Lang::ALL.into_iter().filter_map(|l| std::fs::read(dir.join(packs::file_name(l))).ok().map(|b| (l, b))).collect()).unwrap_or_default();
-        Stage { exe, desktop: files::DESKTOP_ENTRY.to_string(), icon: files::ICON_SVG.to_vec(), packs: (version, packs) }
+        Stage { exe, desktop: files::DESKTOP_ENTRY.to_string(), icon: files::ICON_SVG.to_vec(), packs: (version, packs), companions: Vec::new() }
     }
 }
 
@@ -808,11 +812,11 @@ impl<'a> Installer<'a> {
         let version = mandara_version::version();
         if let Some(checkout) = self.facts.exe_checkout.clone() {
             self.say(Level::Ok, format!("{version} · local build from {} (no published checksum to check)", checkout.display()));
-            return Ok(Stage::embedded(exe));
+            return self.with_companions(Stage::embedded(exe));
         }
         if !self.facts.fingerprinted {
             self.say(Level::Ok, format!("{version} · local build, e.g. `cargo install` (no published checksum to check)"));
-            return Ok(Stage::embedded(exe));
+            return self.with_companions(Stage::embedded(exe));
         }
         let bytes = std::fs::read(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;
         match self.self_check(&bytes, version, &platform::compiled_target()) {
@@ -821,7 +825,92 @@ impl<'a> Installer<'a> {
             SelfCheck::Mismatch(why) => return Err(format!("this binary doesn't match its release: {why}. Download the release again, or pass --no-verify to install it anyway")),
             SelfCheck::Unavailable(why) => return Err(tf("Could not verify this binary: {reason}. Mandara was not installed. Check your connection and try again.", &[("reason", &why)])),
         }
-        Ok(Stage::embedded(exe))
+        self.with_companions(Stage::embedded(exe))
+    }
+
+    /// `stage` with the running binary's companions ([`Self::companions_for_this`]).
+    fn with_companions(&mut self, mut stage: Stage) -> Result<Stage, String> {
+        stage.companions = self.companions_for_this()?;
+        Ok(stage)
+    }
+
+    /// The companions to install: those asked for (`--companion`) and
+    /// every one already installed in the prefix, which is kept at the
+    /// shell's version.
+    fn wanted_companions(&self) -> Vec<&'static Companion> {
+        registry::ALL.iter().copied().filter(|c| self.args.companion.iter().any(|id| id == c.id) || self.paths.bin_dir.join(c.binary).is_file()).collect()
+    }
+
+    /// Companions for the running binary: a local build's from beside it,
+    /// a published binary's from its own release (signed and checked).
+    fn companions_for_this(&mut self) -> Result<Vec<(&'static Companion, PathBuf)>, String> {
+        let wanted = self.wanted_companions();
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let local = self.facts.exe_checkout.is_some() || !self.facts.fingerprinted;
+        if self.dry() {
+            // Listed by the dry-run summary; only a missing local build is
+            // worth a warning here.
+            let missing: Vec<_> = wanted.into_iter().filter(|c| local && !self.facts.exe.with_file_name(c.binary).is_file()).collect();
+            for c in missing {
+                let exe = self.facts.exe.display().to_string();
+                self.say(Level::Warn, format!("{} isn't beside {exe}: a real run would stop; build it with `cargo build --release -p {}`", c.binary, c.package));
+            }
+            return Ok(Vec::new());
+        }
+        let version = mandara_version::version().to_string();
+        let mut release: Option<(String, String)> = None;
+        let mut out = Vec::new();
+        for c in wanted {
+            let beside = self.facts.exe.with_file_name(c.binary);
+            if local {
+                if !beside.is_file() {
+                    return Err(format!(
+                        "{} isn't beside {}: build it with `cargo build --release -p {}` (or `cargo xtask build`), or install with --from-source",
+                        c.binary,
+                        self.facts.exe.display(),
+                        c.package
+                    ));
+                }
+                self.say(Level::Ok, format!("{} · local build beside {}", c.binary, self.facts.exe.display()));
+                out.push((c, beside));
+                continue;
+            }
+            let (base, sums) = match release.clone() {
+                Some(r) => r,
+                None => {
+                    let base = release::release_base(&self.facts.repo, &version, self.facts.mirror.as_deref());
+                    let sums = self.release_sums(&base, &version).map_err(|e| match e {
+                        SelfCheck::Verified(why) | SelfCheck::Mismatch(why) | SelfCheck::Unavailable(why) => format!("couldn't check v{version}'s {}: {why}", c.binary),
+                    })?;
+                    release.insert((base, sums)).clone()
+                }
+            };
+            out.push((c, self.fetch_companion(c, &base, &version, &sums)?));
+        }
+        Ok(out)
+    }
+
+    /// `companion` from the release at `base`: its archive for this
+    /// machine, checked against the release's (signature-checked) `sums`,
+    /// and the executable inside it, staged in the temp folder.
+    fn fetch_companion(&mut self, c: &'static Companion, base: &str, version: &str, sums: &str) -> Result<PathBuf, String> {
+        let names: Vec<String> = platform::release_candidates(version, &self.facts.arch, self.facts.libc, self.facts.x86_64_v3)
+            .iter()
+            .filter_map(|stem| stem.strip_prefix(files::BINARY).map(|rest| format!("{}{rest}{ARCHIVE_SUFFIX}", c.binary)))
+            .collect();
+        let found = names.iter().find_map(|file| self.host.fetch(&format!("{base}/{file}"), MAX_ARCHIVE_BYTES).ok().map(|bytes| (file.clone(), bytes)));
+        let Some((file, archive)) = found else {
+            return Err(format!("release v{version} has no {} for {} ({})", c.binary, self.facts.arch, self.facts.libc));
+        };
+        release::verify_sums(&archive, sums, &file)?;
+        let bin = release::extract(&archive, &c.archive_binary())?.ok_or_else(|| format!("{file} has no {}", c.archive_binary()))?;
+        drop(archive);
+        let path = self.tmp()?.join(c.binary);
+        write_executable(&path, &bin)?;
+        self.say(Level::Ok, format!("{} · {file} · SHA-256 verified", c.binary));
+        Ok(path)
     }
 
     /// A release's `SHA256SUMS`, its signature checked (releases after
@@ -955,7 +1044,13 @@ impl<'a> Installer<'a> {
         let desktop = release::extract(&archive, &format!("share/{}/{}", files::APPLICATIONS_DIR, files::DESKTOP_FILE))?.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_else(|| files::DESKTOP_ENTRY.to_string());
         let icon = release::extract(&archive, &format!("share/{}/{}", files::ICON_DIR, files::ICON_FILE))?.unwrap_or_else(|| files::ICON_SVG.to_vec());
         let packs = archive_packs(&archive, &version)?;
-        Ok(Some(Stage { exe, desktop, icon, packs: (version, packs) }))
+        drop(archive);
+        let mut companions = Vec::new();
+        let wanted = if self.dry() { Vec::new() } else { self.wanted_companions() };
+        for c in wanted {
+            companions.push((c, self.fetch_companion(c, &base, &version, &sums)?));
+        }
+        Ok(Some(Stage { exe, desktop, icon, packs: (version, packs), companions }))
     }
 
     /// A release build from source (`cargo xtask build`). `None` in a dry run.
@@ -971,7 +1066,8 @@ impl<'a> Installer<'a> {
                 Some(c) => c.display().to_string(),
                 None => format!("{} (clone of {})", self.source_clone_dir().display(), release::clone_url(&self.facts.repo)),
             };
-            self.say(Level::Detail, format!("would build: cargo run --locked -p xtask -- build --no-readme in {from}"));
+            let only = if self.wanted_companions().is_empty() { " --no-companions" } else { "" };
+            self.say(Level::Detail, format!("would build: cargo run --locked -p xtask -- build --no-readme{only} in {from}"));
             return Ok(None);
         }
         match found {
@@ -1004,7 +1100,13 @@ impl<'a> Installer<'a> {
         self.say(Level::Detail, "first build takes a few minutes; later upgrades are incremental");
         // `xtask build`: a release build with the source fingerprint
         // embedded (`mandara --version`); --no-readme leaves README alone.
-        let built = self.run(Cmd::new(&["cargo", "run", "--locked", "--quiet", "-p", "xtask", "--", "build", "--no-readme"]).cwd(&src).env("PATH", path_env)).is_some_and(|o| o.success);
+        // Companions are built only when wanted (`--no-companions` otherwise).
+        let wanted = self.wanted_companions();
+        let mut build = vec!["cargo", "run", "--locked", "--quiet", "-p", "xtask", "--", "build", "--no-readme"];
+        if wanted.is_empty() {
+            build.push("--no-companions");
+        }
+        let built = self.run(Cmd::new(&build).cwd(&src).env("PATH", path_env)).is_some_and(|o| o.success);
         let exe = src.join("target/release").join(files::BINARY);
         if !built || !exe.is_file() {
             return Err(format!("build failed — run: (cd {} && cargo xtask build --no-readme)", src.display()));
@@ -1020,7 +1122,15 @@ impl<'a> Installer<'a> {
         let catalogs = src.join("crates/mandara-i18n/locales");
         let greeter_catalogs = src.join("crates/mandara-greeter/locales");
         let packs = Lang::ALL.into_iter().filter(|l| *l != Lang::En).map(|l| mandara_i18n::bundle::compile_files(l, &built_version, &catalogs, &greeter_catalogs).map(|bytes| (l, bytes))).collect::<Result<Vec<_>, _>>()?;
-        Ok(Some(Stage { exe, desktop, icon, packs: (built_version, packs) }))
+        let mut companions = Vec::new();
+        for c in wanted {
+            let built = exe.with_file_name(c.binary);
+            if !built.is_file() {
+                return Err(format!("the build made no {} — run: (cd {} && cargo xtask build --no-readme)", c.binary, src.display()));
+            }
+            companions.push((c, built));
+        }
+        Ok(Some(Stage { exe, desktop, icon, packs: (built_version, packs), companions }))
     }
 
     /// The second word of `<tool> --version`.
@@ -1094,6 +1204,10 @@ impl<'a> Installer<'a> {
         self.say(Level::Step, "Dry run");
         let (bin, desktop, icon) = (self.paths.binary(), self.paths.desktop_entry(), self.paths.icon());
         self.say(Level::Info, format!("would install: {}, {}, {}", bin.display(), desktop.display(), icon.display()));
+        for c in self.wanted_companions() {
+            let dest = self.paths.bin_dir.join(c.binary);
+            self.say(Level::Info, format!("would install the {} companion: {} (the same version as mandara)", c.id, dest.display()));
+        }
         let mut setup = String::new();
         if let Some(c) = &self.args.compositor {
             setup.push_str(&format!(" --compositor {c}"));
@@ -1122,6 +1236,17 @@ impl<'a> Installer<'a> {
         files::install_binary(&stage.exe, &bin).map_err(|e| err(&bin, e))?;
         let version = self.run(Cmd::new(&[bin.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).filter(|o| o.success).and_then(|o| o.stdout.lines().next().map(|l| l.split_once(' ').map_or(l, |(_, v)| v).to_string())).unwrap_or_else(|| "installed".into());
         self.say(Level::Ok, format!("{} ({version})", bin.display()));
+        // Companions beside it, then their handshake.
+        for (c, staged) in &stage.companions {
+            let dest = self.paths.bin_dir.join(c.binary);
+            files::install_binary(staged, &dest).map_err(|e| err(&dest, e))?;
+            let answered = self.run(Cmd::new(&[dest.to_string_lossy().as_ref(), registry::INFO_FLAG]).io(Io::Capture)).is_some_and(|o| o.success);
+            if answered {
+                self.say(Level::Ok, format!("{} (companion: {})", dest.display(), c.title));
+            } else {
+                self.say(Level::Warn, format!("{} doesn't answer {}: reinstall it with `mandara companion install {}`", dest.display(), registry::INFO_FLAG, c.id));
+            }
+        }
         // Language packs: checked (version and language in the header)
         // and written atomically; anything missing downloads on first use.
         let (pack_version, stage_packs) = &stage.packs;
@@ -1661,7 +1786,8 @@ impl<'a> Installer<'a> {
                 self.run(Cmd::new(&[exe.as_str(), "msg", "quit"]).io(Io::Quiet));
             }
         }
-        for f in [bin, self.paths.desktop_entry(), self.paths.icon()] {
+        let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.paths.bin_dir.join(c.binary)).collect();
+        for f in [bin, self.paths.desktop_entry(), self.paths.icon()].into_iter().chain(companions) {
             if self.dry() {
                 if f.exists() {
                     self.say(Level::Detail, format!("would remove {}", f.display()));
@@ -1673,7 +1799,7 @@ impl<'a> Installer<'a> {
             }
         }
         if !self.dry() {
-            self.say(Level::Ok, "binary and desktop entry removed");
+            self.say(Level::Ok, "binary, companions and desktop entry removed");
         }
         let startup = self.paths.config_dir.join("autostart").join(files::KWIN_AUTOSTART_FILE);
         match std::fs::read_to_string(&startup) {

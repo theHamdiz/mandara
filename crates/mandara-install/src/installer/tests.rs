@@ -916,6 +916,71 @@ fn latest_release_is_downloaded_verified_and_installed() {
     assert!(desktop.contains(&format!("Exec={} studio --from-release", bin.display())));
 }
 
+/// Publishes `version`'s release (as [`fake_release_of`]) with a companion
+/// archive for the same machine, listed in the signed `SHA256SUMS`.
+fn fake_release_with_agent(host: &mut FakeHost, version: &str, agent_bin: &[u8]) -> String {
+    let base = format!("https://github.com/theHamdiz/mandara/releases/download/v{version}");
+    let name = fake_release_of(host, version, &format!("\x7fELF {version}").into_bytes(), true);
+    let agent = &registry::AGENT;
+    let top = format!("{}-{version}-x86_64-linux-gnu-x86-64-v3", agent.binary);
+    let agent_name = format!("{top}.tar.gz");
+    let archive = tarball(&[(&format!("{top}/{}", agent.archive_binary()), agent_bin), (&format!("{top}/licenses/gemma.LICENSE"), b"terms")]);
+    let shell = host.fetches[&format!("{base}/{name}")].clone();
+    signed_sums(host, &base, &[(&name, &shell), (&agent_name, &archive)]);
+    host.fetches.insert(format!("{base}/{agent_name}"), archive);
+    agent_name
+}
+
+#[test]
+fn companions_come_from_the_same_release_checked_and_beside_the_shell() {
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    let agent_name = fake_release_with_agent(&mut host, "9.9.9", b"\x7fELF agent 9.9.9");
+    let mut facts = f.facts(Family::Arch);
+    facts.x86_64_v3 = true;
+    let args = InstallArgs { version: Some("9.9.9".into()), companion: vec!["agent".into()], yes: true, no_deps: true, no_greeter: true, ..Default::default() };
+    run(&mut host, &FakeProbe::default(), facts.clone(), args.clone()).unwrap();
+    let agent = f.home().join(".local/bin/mandara-agent");
+    assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent 9.9.9");
+    assert!(host.text().contains(&format!("mandara-agent · {agent_name} · SHA-256 verified")), "{}", host.text());
+    assert!(host.ran().contains(&format!("{} --companion-info", agent.display())));
+    // A tampered companion archive stops the install before anything is written.
+    let g = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    let agent_name = fake_release_with_agent(&mut host, "9.9.9", b"\x7fELF agent 9.9.9");
+    host.fetches.get_mut(&format!("https://github.com/theHamdiz/mandara/releases/download/v9.9.9/{agent_name}")).unwrap().push(0);
+    let err = run(&mut host, &FakeProbe::default(), Facts { x86_64_v3: true, ..g.facts(Family::Arch) }, args).unwrap_err();
+    assert!(err.contains("checksum mismatch"), "{err}");
+    assert!(g.home_files().is_empty());
+}
+
+#[test]
+fn installed_companions_are_kept_in_step_and_local_builds_need_theirs() {
+    let f = Fixture::new();
+    // A local build: its companion comes from beside it, and one already
+    // installed is updated without being asked for.
+    let installed = f.home().join(".local/bin/mandara-agent");
+    std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    std::fs::write(&installed, b"\x7fELF agent old").unwrap();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    let args = InstallArgs { yes: true, no_deps: true, no_greeter: true, ..Default::default() };
+    let err = run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args.clone()).unwrap_err();
+    assert!(err.contains("cargo build --release -p mandara-agent"), "{err}");
+    assert_eq!(std::fs::read(&installed).unwrap(), b"\x7fELF agent old", "nothing changes when a companion is missing");
+    std::fs::write(f.exe().with_file_name("mandara-agent"), b"\x7fELF agent new").unwrap();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args).unwrap();
+    assert_eq!(std::fs::read(&installed).unwrap(), b"\x7fELF agent new");
+    // A dry run lists it.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), dry(InstallArgs { no_deps: true, ..Default::default() })).unwrap();
+    assert!(host.text().contains(&format!("would install the agent companion: {}", installed.display())), "{}", host.text());
+    // Uninstalling removes it with the shell.
+    let mut host = FakeHost::default();
+    Installer::new(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs::default()).uninstall().unwrap();
+    assert!(!installed.exists() && !f.home().join(".local/bin/mandara").exists());
+}
+
 #[test]
 fn checksum_mismatch_stops_a_release_install() {
     let f = Fixture::new();
