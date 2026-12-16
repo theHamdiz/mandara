@@ -17,7 +17,10 @@ use super::StudioView;
 type Release = fn(&mut StudioView, &mut Context<StudioView>);
 
 /// Each plugin whose page keeps state, and how to let go of it.
-const RELEASES: [(&str, Release); 1] = [(mandara_ui::plugins::performance::ID, StudioView::release_performance)];
+const RELEASES: [(&str, Release); 2] = [
+    (mandara_ui::plugins::performance::ID, StudioView::release_performance),
+    (mandara_ui::plugins::maintenance::ID, StudioView::release_maintenance),
+];
 
 const _: () = assert!(RELEASES.len() <= u32::BITS as usize, "one bit per entry");
 
