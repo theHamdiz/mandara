@@ -11688,3 +11688,5 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "このインストールの実行中に {path} が置き換えられました (更新または別のインストールが先に完了しました)。何も変更されていないので、インストールをもう一度実行してください"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} を元に戻せませんでした ({error})。置き換えられたファイルは {kept} に保存されています"
 "{path} couldn't be removed again ({error})" = "{path} をもう一度削除できませんでした ({error})"
+"No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "復元するバージョンの {title} のコピーは保存されていないので、そのままにします。後で `mandara companion install {id}` を実行してください"
+"{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} はこれを求めた Mandara ではなくなっています (その間に更新されました)。そのため {title} は削除されませんでした。Mandara と Studio を再起動してから、もう一度お試しください"

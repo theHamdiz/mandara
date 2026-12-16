@@ -11446,3 +11446,5 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} diganti saat pemasangan ini berjalan (sebuah pembaruan atau pemasangan lain selesai lebih dulu); tidak ada yang diubah, jadi jalankan pemasangan lagi"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} tidak dapat dikembalikan ({error}); berkas yang digantikannya disimpan di {kept}"
 "{path} couldn't be removed again ({error})" = "{path} tidak dapat dihapus lagi ({error})"
+"No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "Tidak ada salinan {title} dari versi yang dipulihkan yang disimpan, jadi dibiarkan apa adanya; jalankan `mandara companion install {id}` sesudahnya"
+"{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} bukan lagi Mandara yang memintanya (sudah diperbarui sementara itu), jadi {title} tidak dihapus: mulai ulang Mandara dan Studio, lalu coba lagi"

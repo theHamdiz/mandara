@@ -11690,3 +11690,5 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "استُبدل {path} أثناء هذا التثبيت (انتهى تحديث أو تثبيت آخر أولًا)؛ لم يتغيّر شيء، لذا أعد تشغيل التثبيت"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "تعذّرت إعادة {path} ({error})؛ الملف الذي استبدله محفوظ في {kept}"
 "{path} couldn't be removed again ({error})" = "تعذّرت إزالة {path} مرة أخرى ({error})"
+"No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "لم تُحفظ نسخة من {title} من الإصدار الذي تجري استعادته، لذا يبقى كما هو؛ شغّل `mandara companion install {id}` بعد ذلك"
+"{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "لم يعد {path} هو Mandara الذي طلب ذلك (فقد حُدِّث في أثناء ذلك)، لذا لم يُزَل {title}: أعد تشغيل Mandara والستوديو ثم حاول مجددًا"

@@ -11682,3 +11682,5 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} 在此次安装运行期间被替换（某次更新或另一次安装先完成了）；未做任何更改，请再次运行安装"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "无法放回 {path}（{error}）；它所替换的文件保留在 {kept}"
 "{path} couldn't be removed again ({error})" = "无法再次移除 {path}（{error}）"
+"No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "没有保留正在恢复的版本的 {title} 副本，因此保持不变；之后请运行 `mandara companion install {id}`"
+"{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} 已不再是发出此请求的 Mandara（期间已更新），因此未移除 {title}：请重启 Mandara 和 Studio，然后重试"

@@ -128,15 +128,19 @@ message saying to update it.
   `.mandara-agent.old.pair` beside it records which shell copy that is, so a
   copy left by an interrupted update is never put back beside the wrong
   shell; `mandara update rollback` says so and suggests
-  `mandara companion install agent`. Companions are restored before the
+  `mandara companion install agent`. An agent is only kept as that copy
+  when it is the same version as `mandara.old` (both are asked): one that
+  didn't follow an earlier update is never kept for a later Mandara, and
+  the rollback says no matching copy was kept. Companions are restored before the
   shell, so a rollback that stops halfway completes when you run it again.
 - **One writer at a time:** updates, installs, removals, rollbacks, the
   installer and `mandara uninstall` lock the shell's folder while they
   write. A
   companion is only written beside the Mandara version it was downloaded
   for: an install started in an older Studio that finishes after an update
-  is refused instead of putting the older agent back, and an agent removed
-  while an update downloads it stays removed. Each of them decides what to
+  is refused instead of putting the older agent back, a removal started in
+  an older Studio removes nothing once an update replaced Mandara, and an
+  agent removed while an update downloads it stays removed. Each of them decides what to
   write only once it holds the lock: an update overtaken by a rollback or
   another update reports an error instead of success, an agent something
   else replaced meanwhile is reported as a conflict and left alone, and the installer stops without changing anything when the shell

@@ -11346,3 +11346,5 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "हे इंस्टॉल चालू असताना {path} बदलले गेले (एखादे अद्यतन किंवा दुसरे इंस्टॉल आधी पूर्ण झाले); काहीही बदलले नाही, म्हणून इंस्टॉल पुन्हा चालवा"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} परत ठेवता आले नाही ({error}); त्याने बदललेली फाइल {kept} येथे ठेवली आहे"
 "{path} couldn't be removed again ({error})" = "{path} पुन्हा काढता आले नाही ({error})"
+"No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "पुनर्संचयित होत असलेल्या आवृत्तीची {title} ची कोणतीही प्रत ठेवली गेली नाही, म्हणून ते आहे तसेच राहील; नंतर `mandara companion install {id}` चालवा"
+"{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} आता ही विनंती करणारा Mandara राहिलेला नाही (दरम्यान तो अद्यतनित झाला), म्हणून {title} काढले गेले नाही: Mandara आणि Studio पुन्हा सुरू करा, मग पुन्हा प्रयत्न करा"

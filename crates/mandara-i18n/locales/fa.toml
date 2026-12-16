@@ -11446,3 +11446,5 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} هنگام اجرای این نصب جایگزین شد (یک به‌روزرسانی یا نصب دیگر زودتر تمام شد)؛ چیزی تغییر نکرد، پس نصب را دوباره اجرا کنید"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path} را نمی‌توان برگرداند ({error})؛ پرونده‌ای که جایگزینش شد در {kept} نگه داشته شده است"
 "{path} couldn't be removed again ({error})" = "{path} را نمی‌توان دوباره حذف کرد ({error})"
+"No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "هیچ نسخه‌ای از {title} از نسخه‌ای که بازگردانده می‌شود نگه داشته نشد، پس همان‌طور که هست می‌ماند؛ پس از آن `mandara companion install {id}` را اجرا کنید"
+"{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} دیگر همان Mandara که این را خواسته بود نیست (در این میان به‌روز شد)، پس {title} حذف نشد: Mandara و استودیو را دوباره راه‌اندازی کنید و سپس دوباره تلاش کنید"

@@ -22,7 +22,8 @@
 //! itself is never undone for it.
 //!
 //! **Rollback pairs.** A companion's `<binary>.old` is only restored with
-//! the shell's `mandara.old` it was kept with ([`Backup`]).
+//! the shell's `mandara.old` it was kept with ([`Backup`]), and only kept
+//! with it when it is that shell copy's release (`same_release`).
 
 use std::collections::BTreeMap;
 use std::io::Read as _;
@@ -370,13 +371,16 @@ fn same_file(a: &Path, b: &Path) -> bool {
 ///
 /// - nothing at all when `dest` already holds `bin`;
 /// - a copy already paired with it stays;
-/// - otherwise, when the shell has a rollback copy, the companion being
-///   replaced becomes the copy, paired with it;
-/// - with no shell rollback copy, a stale companion copy is dropped:
-///   there is no earlier shell to go back to.
+/// - otherwise, when the shell has a rollback copy and the companion being
+///   replaced is that shell copy's release (`same_release`, asked only
+///   then), the companion becomes the copy, paired with it;
+/// - else a stale companion copy is dropped: with no shell rollback copy
+///   there is no earlier shell to go back to, and a companion that didn't
+///   follow an earlier update is no copy for the shell kept now (a
+///   rollback then says no matching copy is kept).
 ///
 /// Call with the shell locked ([`lock_for`]).
-fn commit(dest: &Path, bin: &[u8], shell_backup: &Path) -> std::io::Result<()> {
+fn commit(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn Fn() -> bool) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
     // Already this very file (a repair or reinstall of the same version):
@@ -395,7 +399,7 @@ fn commit(dest: &Path, bin: &[u8], shell_backup: &Path) -> std::io::Result<()> {
     staged.as_file().sync_all()?;
     match backup_of(dest, shell_backup) {
         Backup::Ours => {}
-        Backup::None | Backup::Stale if shell_backup.is_file() && dest.is_file() => {
+        Backup::None | Backup::Stale if shell_backup.is_file() && dest.is_file() && same_release() => {
             let backup = install::backup_path(dest);
             drop_backup(dest)?;
             if std::fs::hard_link(dest, &backup).is_err() {
@@ -468,25 +472,45 @@ pub fn install_with(api: &str, version: &str, target: &str, companion: &Companio
     }
     let _lock = lock_for(shell)?;
     still_current()?;
-    commit(&dest, &bin, &install::backup_path(shell)).map_err(|e| format!("{}: {e}", dest.display()))?;
+    let shell_backup = install::backup_path(shell);
+    commit(&dest, &bin, &shell_backup, &|| same_release(companion, &dest, &shell_backup)).map_err(|e| format!("{}: {e}", dest.display()))?;
     Ok(dest)
 }
 
-/// Removes `companion` (and its rollback copy) from beside the running shell.
+/// Whether the companion at `path` is the release of the shell at `shell`:
+/// its handshake's version (whatever protocol it speaks), which the shell
+/// must say too (`--version`). Both are bounded; one that doesn't answer
+/// isn't the same release.
+fn same_release(companion: &Companion, path: &Path, shell: &Path) -> bool {
+    match probe(companion, path) {
+        State::Ready { version, .. } | State::Incompatible { version, .. } => shell_is(shell, &version).is_ok(),
+        State::Missing | State::Broken { .. } => false,
+    }
+}
+
+/// Removes `companion` (and its rollback copy) from beside the running
+/// shell, while that shell is still this process's version.
 pub fn remove(companion: &'static Companion) -> Result<PathBuf, String> {
     let shell = mandara_config::paths::self_exe();
     if let Some(why) = refusal(companion, ownership(&shell), &shell) {
         return Err(why);
     }
     let path = mandara_version::companions::path_for(companion, &shell).ok_or_else(|| refusal(companion, Ownership::ReadOnly, &shell).unwrap_or_default())?;
-    remove_with(&shell, &path)?;
+    let version = super::running_version();
+    remove_with(&shell, &path, &|| {
+        shell_is(&shell, version).map_err(|_| tf("{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again", &[("path", &shell.display()), ("title", &tr(companion.title))]))
+    })?;
     Ok(path)
 }
 
 /// Removes the companion at `path` beside the shell at `shell`, with its
-/// rollback copy, while the shell is locked.
-fn remove_with(shell: &Path, path: &Path) -> Result<(), String> {
+/// rollback copy, while the shell is locked and only when `still_current`
+/// confirms, under that lock, that the shell is still the one the removal
+/// was asked for: a removal queued in an older Studio never takes a newer
+/// release's agent, or its rollback copy, after an update.
+fn remove_with(shell: &Path, path: &Path, still_current: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
     let _lock = lock_for(shell)?;
+    still_current()?;
     remove_at(path)
 }
 
@@ -539,7 +563,7 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
                     return Ok(false);
                 }
                 if now == before {
-                    commit(&path, &bin, &shell_backup).map_err(|e| format!("{}: {e}", path.display()))?;
+                    commit(&path, &bin, &shell_backup, &|| same_release(companion, &path, &shell_backup)).map_err(|e| format!("{}: {e}", path.display()))?;
                 } else if !holds(&path, &bin) {
                     return Err(tf("another install changed {path} meanwhile", &[("path", &path.display())]));
                 }
@@ -607,21 +631,27 @@ fn drop_stale_backup(exe: &Path, shell: &str, path: &Path, shell_backup: &Path) 
 /// Puts back each companion's rollback copy that goes with the shell's
 /// (`mandara.old` of `exe`), before the shell itself is restored: a failure
 /// stops here, with the shell's copy still in place, so running the
-/// rollback again finishes it. Companions whose copy belongs elsewhere are
-/// left as they are; what to do about each is returned (translated). Call
-/// with the shell locked (`_lock`).
+/// rollback again finishes it. Companions whose copy belongs elsewhere,
+/// and installed ones with no copy that aren't the restored shell's release,
+/// are left as they are; what to do about each is returned (translated).
+/// Call with the shell locked (`_lock`).
 pub(crate) fn rollback(exe: &Path, _lock: &ShellLock) -> Result<Vec<String>, String> {
-    restore_paired(&install::backup_path(exe), ALL.iter().copied().filter_map(|c| Some((c, mandara_version::companions::path_for(c, exe)?))))
+    let shell_backup = install::backup_path(exe);
+    let companions = ALL.iter().copied().filter_map(|c| Some((c, mandara_version::companions::path_for(c, exe)?)));
+    restore_paired(&shell_backup, companions, &|c, path| same_release(c, path, &shell_backup))
 }
 
 /// [`rollback`] of `companions` (each with its path), for the shell whose
-/// rollback copy is `shell_backup`.
-fn restore_paired<'a>(shell_backup: &Path, companions: impl Iterator<Item = (&'a Companion, PathBuf)>) -> Result<Vec<String>, String> {
+/// rollback copy is `shell_backup`; `same_release` says whether an
+/// installed companion with no copy is that shell copy's release.
+fn restore_paired<'a>(shell_backup: &Path, companions: impl Iterator<Item = (&'a Companion, PathBuf)>, same_release: &dyn Fn(&Companion, &Path) -> bool) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
     for (companion, path) in companions {
         let title = tr(companion.title);
         match backup_of(&path, shell_backup) {
-            Backup::None => {}
+            // Not installed, or already the restored shell's release.
+            Backup::None if !path.is_file() || same_release(companion, &path) => {}
+            Backup::None => notes.push(tf("No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards", &[("title", &title), ("id", &companion.id)])),
             Backup::Ours => {
                 install::restore(&path).map_err(|e| tf("The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again", &[("title", &title), ("error", &e)]))?;
                 let _ = std::fs::remove_file(pair_path(&path));
@@ -739,6 +769,13 @@ mod tests {
         std::fs::write(&exe, b"\x7fELF shell 1").unwrap();
         let agent = exe.with_file_name(AGENT.binary);
         (dir, exe, agent)
+    }
+
+    /// [`super::commit`] of a companion that is the shell copy's release
+    /// (these pretend programs can't be asked; [`same_release`] has its own
+    /// test).
+    fn commit(dest: &Path, bin: &[u8], shell_backup: &Path) -> std::io::Result<()> {
+        super::commit(dest, bin, shell_backup, &|| true)
     }
 
     fn staged_files(dir: &Path) -> Vec<String> {
@@ -941,6 +978,93 @@ mod tests {
         std::fs::remove_file(pair_path(&agent)).unwrap();
         drop_stale_backup(&exe, &shell, &agent, &shell_backup).unwrap();
         assert!(!install::backup_path(&agent).exists() && !pair_path(&agent).exists());
+    }
+
+    /// A companion and a shell are the same release when the companion's
+    /// handshake and the shell's `--version` name one version, whatever
+    /// protocol the companion speaks; one that doesn't answer isn't.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_same_release_is_asked_of_both_programs() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = fixture::link(dir.path(), Mode::Version);
+        let says = |version: &str| std::fs::write(dir.path().join("version"), version).unwrap();
+        says("0.0.1");
+        assert!(same_release(&AGENT, &fixture::link(dir.path(), Mode::Older), &shell));
+        says("0.0.2");
+        assert!(!same_release(&AGENT, &fixture::link(dir.path(), Mode::Older), &shell));
+        says("9.9.9");
+        assert!(same_release(&AGENT, &fixture::link(dir.path(), Mode::Incompatible), &shell), "an older protocol's own release");
+        for mode in [Mode::Garbage, Mode::Failing, Mode::Stranger] {
+            assert!(!same_release(&AGENT, &fixture::link(dir.path(), mode), &shell), "{mode:?}");
+        }
+        assert!(!same_release(&AGENT, &dir.path().join("absent"), &shell));
+        assert!(!same_release(&AGENT, &fixture::link(dir.path(), Mode::Incompatible), &dir.path().join("no shell")));
+    }
+
+    /// An update that moved the shell on while its companion stayed behind
+    /// (its download failed) leaves a companion that isn't the release of
+    /// the shell copy a later update keeps: it is never paired with that
+    /// copy, and rolling back says no matching copy was kept instead of
+    /// restoring a mismatched pair. A companion that is that release is
+    /// kept and restored.
+    #[test]
+    fn a_companion_left_behind_is_never_kept_with_a_later_shell() {
+        let (_dir, exe, agent) = shell_with_agent();
+        let shell_backup = install::backup_path(&exe);
+        std::fs::write(&agent, b"\x7fELF agent A").unwrap();
+        // A → B: the shell updates, the agent stays on A.
+        install::replace(&exe, b"\x7fELF shell B").unwrap();
+        // B → C: the agent being replaced is A's, not B's.
+        install::replace(&exe, b"\x7fELF shell C").unwrap();
+        let asked = std::cell::Cell::new(0);
+        super::commit(&agent, b"\x7fELF agent C", &shell_backup, &|| {
+            asked.set(asked.get() + 1);
+            false
+        })
+        .unwrap();
+        assert_eq!(asked.get(), 1);
+        assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent C");
+        assert_eq!(backup_of(&agent, &shell_backup), Backup::None, "agent A isn't kept as shell B's copy");
+        let rolled = |same: bool| mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || restore_paired(&shell_backup, [(&AGENT, agent.clone())].into_iter(), &|_, _| same).unwrap());
+        let notes = rolled(false);
+        assert!(matches!(notes.as_slice(), [n] if n.contains("No copy of the AI Shell Agent") && n.contains("mandara companion install agent")), "{notes:?}");
+        assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent C", "left as it is");
+        // Already the restored shell's release: nothing to say.
+        assert_eq!(rolled(true), Vec::<String>::new());
+        // C → D with the agent on C, the shell copy's own release: kept,
+        // paired and restored (without asking anything more).
+        install::replace(&exe, b"\x7fELF shell D").unwrap();
+        super::commit(&agent, b"\x7fELF agent D", &shell_backup, &|| true).unwrap();
+        assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
+        let notes = restore_paired(&shell_backup, [(&AGENT, agent.clone())].into_iter(), &|_, _| panic!("a paired copy isn't asked about")).unwrap();
+        assert_eq!(notes, Vec::<String>::new());
+        assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent C");
+        // Not installed: nothing to say.
+        std::fs::remove_file(&agent).unwrap();
+        assert_eq!(rolled(false), Vec::<String>::new());
+    }
+
+    /// A removal is decided under the shell's lock, for the shell version
+    /// that asked for it: one queued in an older Studio that runs after an
+    /// update removes nothing, rollback copy included.
+    #[test]
+    fn a_removal_for_another_shell_version_removes_nothing() {
+        let (_dir, exe, agent) = shell_with_agent();
+        let shell_backup = install::backup_path(&exe);
+        std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
+        install::replace(&exe, b"\x7fELF shell 2").unwrap();
+        commit(&agent, b"\x7fELF agent 2", &shell_backup).unwrap();
+        let locked = || matches!(mandara_version::companions::lock_shell(&exe, Duration::ZERO), Err(LockError::Busy(_)));
+        let error = remove_with(&exe, &agent, &|| {
+            assert!(locked(), "decided with the shell locked");
+            Err("a newer Mandara".into())
+        })
+        .unwrap_err();
+        assert_eq!(error, "a newer Mandara");
+        assert!(agent.is_file() && install::backup_path(&agent).is_file() && pair_path(&agent).is_file());
+        remove_with(&exe, &agent, &|| Ok(())).unwrap();
+        assert!(!agent.exists() && !install::backup_path(&agent).exists() && !pair_path(&agent).exists());
     }
 
     /// Writers of one companion folder (updates, installs, removals,

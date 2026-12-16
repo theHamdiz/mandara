@@ -11345,3 +11345,5 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "{path} đã bị thay thế trong khi lần cài đặt này chạy (một bản cập nhật hoặc lần cài đặt khác đã xong trước); không có gì bị thay đổi, hãy chạy lại cài đặt"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "Không thể đặt lại {path} ({error}); tệp mà nó đã thay thế được giữ ở {kept}"
 "{path} couldn't be removed again ({error})" = "Không thể gỡ lại {path} ({error})"
+"No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "Không có bản sao nào của {title} thuộc phiên bản đang được khôi phục được giữ lại, nên nó được giữ nguyên; sau đó hãy chạy `mandara companion install {id}`"
+"{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path} không còn là Mandara đã yêu cầu việc này (nó đã được cập nhật trong lúc đó), nên {title} chưa bị gỡ: hãy khởi động lại Mandara và Studio rồi thử lại"

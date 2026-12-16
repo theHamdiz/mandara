@@ -11445,3 +11445,5 @@
 "{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again" = "이 설치가 실행되는 동안 {path}가 교체되었습니다(업데이트나 다른 설치가 먼저 끝났습니다). 아무것도 바꾸지 않았으니 설치를 다시 실행하세요"
 "{path} couldn't be put back ({error}); the file it replaced is kept at {kept}" = "{path}를 되돌리지 못했습니다({error}). 그것이 교체한 파일은 {kept}에 보관되어 있습니다"
 "{path} couldn't be removed again ({error})" = "{path}를 다시 제거하지 못했습니다({error})"
+"No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards" = "복원하는 버전의 {title} 사본이 보관되지 않았으므로 그대로 둡니다. 나중에 `mandara companion install {id}`를 실행하세요"
+"{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again" = "{path}는 더 이상 이것을 요청한 Mandara가 아닙니다(그 사이에 업데이트됨). 그래서 {title}를 제거하지 않았습니다. Mandara와 Studio를 다시 시작한 뒤 다시 시도하세요"

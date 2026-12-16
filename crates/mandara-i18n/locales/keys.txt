@@ -5066,6 +5066,7 @@ No container matches “{query}”
 No container named “{name}”
 No containers yet
 No contributions found for {user}
+No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards
 No core file to debug
 No crash report for PID {pid}
 No crashes in the last 7 days
@@ -10802,6 +10803,7 @@ your default
 {path} isn't a file
 {path} isn't a file (folders are never shared)
 {path} isn't a folder
+{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again
 {path} isn't writable; re-run `mandara install --companion {id}`
 {path} isn't writable; re-run `mandara install` to update it
 {path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again
