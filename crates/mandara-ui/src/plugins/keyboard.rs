@@ -13,8 +13,8 @@ use crate::hub::hub;
 
 pub const ID: &str = "keyboard-layout";
 
-/// Finds `reported`'s custom label through its xkb name: the catalog is
-/// read and parsed off the UI thread and dropped once the name is known.
+/// Finds `reported`'s xkb name, which its custom label may be keyed by:
+/// the catalog is read and parsed off the UI thread and dropped after.
 fn look_up_label(reported: String, generation: u64, custom: &std::rc::Rc<RefCell<CustomLabel>>, window: &gpui::Window, cx: &mut gpui::App) {
     let view = window.current_view();
     let task = cx.background_executor().spawn(async move { mandara_config::input::xkb_catalog().name_for(&reported).map(str::to_owned) });
@@ -22,8 +22,7 @@ fn look_up_label(reported: String, generation: u64, custom: &std::rc::Rc<RefCell
     cx.spawn(async move |cx| {
         let name = task.await;
         cx.update(|cx| {
-            let label = name.and_then(|name| crate::state::config(cx).read(cx).get().compositor.input.keyboard.label_for(&name).map(|label| gpui::SharedString::from(label.to_owned())));
-            if custom.borrow_mut().answer(generation, label) {
+            if custom.borrow_mut().answer(generation, name) {
                 cx.notify(view);
             }
         });
