@@ -2905,7 +2905,7 @@ impl Render for StudioView {
                 // Widgets, cards & visualizers, the context menu: three tabs
                 // (desktop_page.rs).
                 Section::Desktop => self.desktop_page(&cfg, &p, window, cx),
-                Section::WindowSwitcher => self.switcher_page(&cfg, &p, cx),
+                Section::WindowSwitcher => self.switcher_page(&cfg, &p, window, cx),
                 // The wallpaper on the desktop first, then tabs
                 // (wallpaper_page.rs).
                 Section::Wallpaper => self.wallpaper_page(&cfg, &p, window, cx),

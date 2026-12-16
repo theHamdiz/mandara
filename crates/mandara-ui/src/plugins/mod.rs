@@ -60,6 +60,7 @@ pub mod weather;
 pub mod session;
 pub mod taskbar;
 pub mod window;
+pub mod window_switcher;
 pub mod workspaces;
 pub mod extras;
 pub mod world_clock;
@@ -233,7 +234,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     crate::launcher_ext::register(registry);
     gpui_universe::register(registry);
     crate::windows::register(registry);
-    crate::switcher::register(registry);
+    window_switcher::register(registry);
     dock::register(registry);
     app_installer::register(registry);
     screen_time::register(registry);

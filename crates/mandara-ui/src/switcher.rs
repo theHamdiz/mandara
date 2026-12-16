@@ -42,8 +42,9 @@ use crate::dismiss::{FocusSettle, Origin};
 use crate::plugins::panel_fx::{elevation, readable, rim, wash, WASH_SOFT};
 use crate::state::config;
 
-/// Command owner (shared with the window commands).
-pub const OWNER: &str = crate::windows::OWNER;
+/// Command owner: the Window switcher plugin (the window commands stay
+/// with `crate::windows::OWNER`, which has no switch).
+pub const OWNER: &str = crate::plugins::window_switcher::ID;
 /// Preview aspect ratio (height / width).
 const THUMB_ASPECT: f32 = 10.0 / 16.0;
 /// Card padding, gap between cards and panel padding, logical px.
@@ -730,8 +731,29 @@ fn surface(mode: Mode, cx: &App) -> gpui::WindowOptions {
     spec.window_options()
 }
 
+/// Closes an open switcher and drops the previews and switch history kept
+/// between openings (the Window switcher plugin was switched off).
+pub fn stop(cx: &mut App) {
+    if is_open(cx) {
+        let _ = with_view(cx, |v, cx| v.cancel(cx));
+    }
+    if cx.has_global::<Thumbs>() {
+        let thumbs = &mut cx.global_mut::<Thumbs>().0;
+        thumbs.clear();
+        thumbs.shrink_to_fit();
+    }
+    if cx.has_global::<Switcher>() {
+        let switcher = cx.global_mut::<Switcher>();
+        switcher.switches.clear();
+        switcher.switches.shrink_to_fit();
+    }
+}
+
 /// Opens the switcher (or moves its selection when open).
 pub fn show(mode: Mode, forward: bool, cx: &mut App) -> Result<serde_json::Value, String> {
+    if let Some(off) = crate::plugins::lifecycle::off_reason(OWNER, cx) {
+        return Err(off);
+    }
     let cfg = config(cx).read(cx).get().switcher.clone();
     if !cfg.enabled {
         return Err(t("The window switcher is turned off (Studio → Window switcher)").to_string());

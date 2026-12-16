@@ -11304,3 +11304,7 @@
 "Sees which apps record from the microphone through the sound server (PipeWire / PulseAudio)" = "Huona programu zipi zinarekodi kutoka kwenye maikrofoni kupitia seva ya sauti (PipeWire / PulseAudio)"
 "Finds the apps holding a camera open from the process list" = "Hupata programu zilizofungua kamera kutoka kwenye orodha ya michakato"
 "Watches the desktop portal's screen-sharing requests on the session bus" = "Hufuatilia maombi ya kushiriki skrini kwa lango la eneo-kazi kwenye basi ya kipindi"
+"Alt-Tab between your windows, with live previews" = "Alt-Tab kati ya madirisha yako, pamoja na muhtasari hai"
+"Opens on Alt+Tab with live previews of your windows, most recent first" = "Hufunguka kwa Alt+Tab na muhtasari hai wa madirisha yako, la karibuni kwanza"
+"Lets you choose its style, which windows it lists and how a switch ends" = "Hukuruhusu kuchagua mtindo wake, madirisha yanayoorodheshwa na jinsi ubadilishaji unavyoisha"
+"Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Kubadilisha kifungo chako cha Alt+Tab au kusahau mipangilio ya kibadilishaji unapokizima"

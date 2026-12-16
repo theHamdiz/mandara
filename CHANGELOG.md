@@ -73,6 +73,12 @@ can switch off in Studio → Plugins without losing a setting.
   longer goes missing without a word: Studio → Plugins → Develop →
   Validate lists it, wherever it is installed, with the rename it needs,
   and the shell's log says so once. (#327)
+- **Window switcher is a plugin.** Alt+Tab and Studio → Window Switcher
+  now belong to the Window switcher plugin, on by default. Switched off,
+  an open switcher closes, its saved previews are let go and Alt+Tab opens
+  nothing, while your Alt+Tab binding and switcher settings stay put for
+  when you switch it back on. Screen time keeps its place on the page,
+  now in tidy grouped sections. Mandara now has 92 built-in plugins. (#328)
 
 ## 0.53.1 — 2026-12-16
 
