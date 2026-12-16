@@ -134,7 +134,9 @@ The rest of what's built in.
 - **Screenshot studio**: region, window, screen, or **All displays** in
   one image with monitor positions and different scales preserved. In
   **Window** mode, hover over a window and press **Enter**, **Ctrl+C** or
-  **Ctrl+S** to capture, copy or save it. To include several windows on one
+  **Ctrl+S** to capture, copy or save it. Window mode starts with nothing
+  picked, whichever app had focus; only `screenshot window` with editing
+  after starts on the focused window. To include several windows on one
   display, click each one, then press **Enter** or choose Copy or Save.
   Click again to deselect. After clearing the last pick, click a window
   before capturing again. The size badge shows the final image dimensions.
