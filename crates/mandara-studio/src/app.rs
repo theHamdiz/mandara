@@ -2498,13 +2498,11 @@ impl StudioView {
                 let visible = cx
                     .update_window(handle, |_, window, _| window.is_visible())
                     .unwrap_or(false);
-                this.read_with(cx, |view, _| {
-                    activity::visible_page(
-                        view.section,
-                        &activity::PROCESS_PAGES,
-                        !view.query.is_empty(),
-                        visible,
-                    )
+                this.read_with(cx, |view, cx| {
+                    // Home keeps its own sample; Performance only while its
+                    // plugin is on.
+                    let pages: &[Section] = if performance_on(cx) { &activity::PROCESS_PAGES } else { &[Section::Home] };
+                    activity::visible_page(view.section, pages, !view.query.is_empty(), visible)
                 })
                 .unwrap_or(false)
             },
@@ -2520,28 +2518,17 @@ impl StudioView {
     ) -> AnyElement {
         self.poll_performance(window, cx);
         let m = self.perf.read(cx);
-        let card = || {
-            div()
-                .rounded(px(RADIUS_18_PX))
-                .bg(p.surface_container.hsla())
-                .p(px(SPACE_20_PX))
-                .row()
-                .flex_col()
-                .gap(px(SPACE_14_PX))
-        };
         let Some(now) = m.latest() else {
-            return card()
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(t("The shell isn't running")),
-                )
-                .child(div().text_color(p.on_surface_variant.hsla()).child(
-                    mandara_ui::bidi::paragraph(t(
-                        "Start it with `mandara`; its CPU and memory appear here live.",
-                    )),
-                ))
-                .into_any_element();
+            return grouped::group(
+                vec![grouped::empty(
+                    t("The shell isn't running"),
+                    t("Start it with `mandara`; its CPU and memory appear here live."),
+                    p,
+                )],
+                false,
+                p,
+            )
+            .into_any_element();
         };
         let cpu_hist: Vec<f32> = m.shell.iter().map(|u| u.cpu).collect();
         let mem_hist: Vec<f32> = m.shell.iter().map(|u| u.rss_mib).collect();
@@ -2559,8 +2546,8 @@ impl StudioView {
                 div()
                     .flex_1()
                     .min_w(px(0.0))
-                    .rounded(px(RADIUS_14_PX))
-                    .bg(p.surface_container_high.hsla())
+                    .rounded(px(grouped::radius()))
+                    .bg(p.surface_container.hsla())
                     .p(px(SPACE_16_PX))
                     .row()
                     .flex_col()
@@ -2624,33 +2611,10 @@ impl StudioView {
                             })),
                     )
             };
-        let shell = card()
-            .child(
-                div()
-                    .row()
-                    .items_center()
-                    .gap(px(SPACE_10_PX))
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t("Mandara Shell")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(TEXT_12_PX))
-                            .text_color(p.on_surface_variant.hsla())
-                            .child(tf(
-                                "pid {pid} · {threads} threads",
-                                &[
-                                    ("pid", &m.shell_pid.unwrap_or(0)),
-                                    ("threads", &now.threads),
-                                ],
-                            )),
-                    ),
-            )
-            .child(
-                grid::fit(self.page.column_w - 2.0 * SPACE_20_PX, STAT_TILE_GRID)
+        // The shell's figures, then this window's: grouped sections instead
+        // of nested cards (the controls follow the diagnostics).
+        let caption: SharedString = tf("pid {pid} · {threads} threads", &[("pid", &m.shell_pid.unwrap_or(0)), ("threads", &now.threads)]).into();
+        let tiles = grid::fit(self.page.column_w, STAT_TILE_GRID)
                     .balanced(if now.vram_mib.is_some() { 3 } else { 2 })
                     .render(
                         [
@@ -2697,53 +2661,47 @@ impl StudioView {
                                 p.secondary,
                             )
                         })),
-                    ),
-            );
-        let studio = card().child(
-            div()
-                .row()
-                .items_center()
-                .gap(px(SPACE_10_PX))
-                .child(icon("window", ICON_15_PX, p.on_surface_variant))
-                .child(div().flex_1().min_w(px(0.0)).child(t("Mandara Studio (this window)")))
-                .child(div().font_family(mandara_ui::fonts::fonts(cx).mono.clone()).child(format!("{:.1}% · {:.0} MB", m.studio.cpu, m.studio.rss_mib))),
-        )
-        .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Studio runs as its own process, so its usage is measured separately and never counted in the shell figures above."))));
-        let action = |id: &'static str,
-                      icon_name: &'static str,
-                      label: &'static str,
-                      danger: bool,
-                      args: &'static [&'static str]| {
+                    );
+        let shell = grouped::section(grouped::header(t("Mandara Shell"), Some(caption), Vec::new(), p), tiles);
+        let mono = mandara_ui::fonts::fonts(cx).mono.clone();
+        let studio = grouped::group(
+            vec![grouped::row(Some("window"), t("Mandara Studio (this window)"))
+                .caption(t("Studio runs as its own process, so its usage is measured separately and never counted in the shell figures above."))
+                .wrap()
+                .value(format!("{:.1}% · {:.0} MB", m.studio.cpu, m.studio.rss_mib))
+                .render(self.stack_rows, mono, p)],
+            true,
+            p,
+        );
+        div()
+            .row()
+            .flex_col()
+            .gap(px(GROUP_SECTION_GAP_PX))
+            .child(shell)
+            .child(studio)
+            .into_any_element()
+    }
+
+    /// Restart and quit: always on the Performance page, with its plugin
+    /// on or off.
+    fn shell_controls(&self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        let action = |id: &'static str, icon_name: &'static str, label: &'static str, danger: bool, args: &'static [&'static str]| {
+            let (bg, fg) = if danger { (p.urgent_coral.with_alpha(ALPHA_14), p.urgent_coral) } else { (p.on_surface.with_alpha(ALPHA_8), p.on_surface) };
             div()
                 .id(id)
-                .h(px(DIM_36_PX))
-                .px(px(SPACE_14_PX))
+                .h(px(DIM_30_PX))
+                .px(px(SPACE_12_PX))
                 .rounded_full()
                 .row()
                 .items_center()
-                .gap(px(SPACE_8_PX))
+                .gap(px(SPACE_6_PX))
                 .cursor_pointer()
-                .bg(if danger {
-                    p.urgent_coral.with_alpha(ALPHA_14).hsla()
-                } else {
-                    p.surface_container_high.hsla()
-                })
-                .text_color(if danger {
-                    p.urgent_coral.hsla()
-                } else {
-                    p.on_surface.hsla()
-                })
+                .bg(bg.hsla())
+                .text_color(fg.hsla())
+                .text_size(px(TEXT_12_5_PX))
                 .font_weight(FontWeight::MEDIUM)
                 .hover(|s| s.opacity(ALPHA_85))
-                .child(icon(
-                    icon_name,
-                    ICON_15_PX,
-                    if danger {
-                        p.urgent_coral
-                    } else {
-                        p.on_surface_variant
-                    },
-                ))
+                .child(icon(icon_name, ICON_13_PX, if danger { p.urgent_coral } else { p.on_surface_variant }))
                 .child(label)
                 .on_click(move |_, _, cx| {
                     if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
@@ -2751,22 +2709,36 @@ impl StudioView {
                     }
                 })
         };
-        let controls = card()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(t("Shell process")))
-            .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(
-                t("Restart reloads everything from scratch. Quit stops Mandara completely (the supervisor exits too); start it again with `mandara`."),
-            ))
-            .child(div().row().gap(px(SPACE_10_PX)).child(action("shell-restart", "refresh", t("Restart shell"), false, &["restart"])).child(action("shell-quit", "power", t("Quit Mandara"), true, &["quit"])));
-        div()
-            .row()
-            .flex_col()
-            .gap(px(SPACE_14_PX))
-            .child(shell)
-            .child(studio)
-            .child(controls)
-            .into_any_element()
+        let mono = mandara_ui::fonts::fonts(cx).mono.clone();
+        let stack = self.stack_rows;
+        grouped::section(
+            grouped::header(t("Shell process"), Some(t("Restart reloads everything from scratch. Quit stops Mandara completely (the supervisor exits too); start it again with `mandara`.").into()), Vec::new(), p),
+            grouped::group(
+                vec![
+                    grouped::row(Some("refresh"), t("Restart shell")).trailing(action("shell-restart", "refresh", t("Restart"), false, &["restart"])).render(stack, mono.clone(), p),
+                    grouped::row(Some("power"), t("Quit Mandara")).trailing(action("shell-quit", "power", t("Quit"), true, &["quit"])).render(stack, mono, p),
+                ],
+                true,
+                p,
+            ),
+        )
+        .into_any_element()
     }
 }
+
+/// Whether the Performance plugin is on (its registry's word).
+fn performance_on(cx: &gpui::App) -> bool {
+    let plugins = &config(cx).read(cx).get().plugins;
+    cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::performance::on(plugins), |r| r.is_enabled(mandara_ui::plugins::performance::ID, plugins))
+}
+
+const PERFORMANCE_GATE: plugin_gate::Gate = plugin_gate::Gate {
+    will: &[
+        tk("Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it"),
+        tk("Graphs frame times and memory from the shell while this page is open"),
+    ],
+    wont: &[tk("Sample anything while it's off, or keep you from restarting or quitting the shell")],
+};
 
 impl Render for StudioView {
     /// Render the selected Studio page and its active dialogs from the current config.
@@ -2889,15 +2861,31 @@ impl Render for StudioView {
                 Section::GpuiUniverse => self.universe_page(&cfg, &p, window, cx),
                 Section::About => self.about(&cfg, &p, window, cx),
                 Section::Performance => {
-                    let base = self.performance(&p, window, cx);
-                    let diagnostics = self.diagnostics(&p, window, cx);
-                    div()
-                        .row()
-                        .flex_col()
-                        .gap(px(SPACE_14_PX))
-                        .child(base)
-                        .child(diagnostics)
-                        .into_any_element()
+                    if performance_on(cx) {
+                        let base = self.performance(&p, window, cx);
+                        let diagnostics = self.diagnostics(&p, window, cx);
+                        let controls = self.shell_controls(&p, cx);
+                        div()
+                            .row()
+                            .flex_col()
+                            .gap(px(GROUP_SECTION_GAP_PX))
+                            .child(base)
+                            .child(diagnostics)
+                            .child(controls)
+                            .into_any_element()
+                    } else {
+                        // Off: the offer, then the shell controls, which
+                        // never wait for a plugin. Nothing is sampled.
+                        let gate = self.plugin_gate(mandara_ui::plugins::performance::ID, &PERFORMANCE_GATE, &p, window, cx);
+                        let controls = self.shell_controls(&p, cx);
+                        div()
+                            .row()
+                            .flex_col()
+                            .gap(px(GROUP_SECTION_GAP_PX))
+                            .child(gate)
+                            .child(controls)
+                            .into_any_element()
+                    }
                 }
                 Section::Compositor => self.compositor_page(&cfg, &p, window, cx),
                 Section::Audio => self.audio_page(&cfg, &p, cx),

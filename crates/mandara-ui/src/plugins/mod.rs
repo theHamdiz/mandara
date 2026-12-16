@@ -39,6 +39,7 @@ pub mod panel_fx;
 pub mod pomodoro;
 pub mod sudoku;
 pub mod tiles;
+pub mod performance;
 pub mod privacy;
 pub mod privacy_center;
 pub mod profiles;
@@ -197,6 +198,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     notifications::register(registry);
     privacy::register(registry);
     privacy_center::register(registry);
+    performance::register(registry);
     profiles::register(registry);
     app_permissions::register(registry);
     backups::register(registry);

@@ -11324,3 +11324,9 @@
 "Recent changes are off" = "Thay đổi gần đây đang tắt"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Bật Hồ sơ & sao lưu để hoàn tác chỉnh sửa và chuyển giữa các thiết lập đã lưu."
 "saving the current settings before the backup: {error}" = "lưu cài đặt hiện tại trước khi sao lưu: {error}"
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "CPU, bộ nhớ và thời gian khung hình trực tiếp của shell và Studio"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Hiển thị trực tiếp CPU, bộ nhớ và bộ nhớ video của shell, kèm mức dùng của chính Studio"
+"Graphs frame times and memory from the shell while this page is open" = "Vẽ biểu đồ thời gian khung hình và bộ nhớ của shell khi trang này đang mở"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "Đo bất cứ thứ gì khi đang tắt, hay ngăn bạn khởi động lại hoặc thoát shell"

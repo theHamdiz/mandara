@@ -59,7 +59,7 @@ use crate::tokens::*;
 /// plugins get their own group).
 pub(crate) const PLUGIN_CATEGORIES: &[(&str, &[&str])] = &[
     (tk("Bar essentials"), &["workspaces", "active-window", "clock", "language", "keyboard-layout", "main-menu", "session", "quick-settings", "dock"]),
-    (tk("System"), &["network", "bluetooth", "tailscale", "phone-connect", "home-assistant", "compositor", "audio", "tray", "resources", "mini-stats", "processes", "notifications", "clipboard", "drives", "power", "privacy", "privacy-center"]),
+    (tk("System"), &["network", "bluetooth", "tailscale", "phone-connect", "home-assistant", "compositor", "audio", "tray", "resources", "mini-stats", "processes", "performance", "notifications", "clipboard", "drives", "power", "privacy", "privacy-center"]),
     (tk("Maintenance"), &["updates", "services", "containers", "app-installer", "app-permissions", "backups", "profiles", "uptime", "crashes"]),
     (tk("Developer tools"), &["progress", "ports", "git-repos", "ci", "local-ai", "gpui-universe"]),
     (tk("Media & capture"), &["media", "radio", "screenshot", "color-picker", "soundscapes", "share"]),

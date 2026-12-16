@@ -11325,3 +11325,9 @@
 "Recent changes are off" = "Le modifiche recenti sono disattivate"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Attiva Profili e backup per annullare le modifiche e passare tra configurazioni salvate."
 "saving the current settings before the backup: {error}" = "salvataggio delle impostazioni attuali prima del backup: {error}"
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "CPU, memoria e tempi dei fotogrammi in tempo reale per shell e Studio"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Mostra in tempo reale CPU, memoria e memoria video della shell, con l'uso di Studio accanto"
+"Graphs frame times and memory from the shell while this page is open" = "Traccia tempi dei fotogrammi e memoria della shell mentre questa pagina è aperta"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "Campionare qualcosa mentre è spento, né impedirti di riavviare o chiudere la shell"

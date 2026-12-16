@@ -11665,3 +11665,9 @@
 "Recent changes are off" = "Son değişiklikler kapalı"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Düzenlemeleri geri almak ve kayıtlı düzenler arasında geçmek için Profiller ve yedekler'i açın."
 "saving the current settings before the backup: {error}" = "yedeklemeden önce geçerli ayarlar kaydediliyor: {error}"
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "Kabuk ve Studio için canlı CPU, bellek ve kare süreleri"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Kabuğun CPU, bellek ve video belleğini canlı gösterir, yanında Studio'nun kendi kullanımıyla"
+"Graphs frame times and memory from the shell while this page is open" = "Bu sayfa açıkken kabuğun kare sürelerini ve belleğini grafikle gösterir"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "Kapalıyken herhangi bir ölçüm almak ya da kabuğu yeniden başlatmanızı veya kapatmanızı engellemek"

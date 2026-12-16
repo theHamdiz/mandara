@@ -111,6 +111,12 @@ can switch off in Studio → Plugins without losing a setting.
   `config import` from the terminal saves edits that haven't reached the
   disk yet before it backs up your settings.
   Mandara now has 93 built-in plugins. (#329)
+- **Performance is a plugin.** Studio → Performance now belongs to the
+  Performance plugin, on by default, and reads as three tidy sections:
+  the shell's live figures, Studio's own usage, and Restart or Quit.
+  Switched off, the page measures nothing and offers the plugin, while
+  Restart and Quit stay right there and `diagnostics …` keeps answering
+  for bug reports. Mandara now has 94 built-in plugins. (#330)
 
 ### Improved
 
