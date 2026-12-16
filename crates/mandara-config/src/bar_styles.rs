@@ -612,6 +612,12 @@ impl BarStyle {
         }
     }
 
+    /// The bar floats clear of its edge and both ends (the edge frame's
+    /// floating form).
+    pub fn floats(self) -> bool {
+        self.look().floating_frame
+    }
+
     fn look(self) -> Look {
         let base = BarConfig::default();
         let plain = Look {

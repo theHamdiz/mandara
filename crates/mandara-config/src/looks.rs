@@ -360,7 +360,7 @@ const fn plain(
     }
 }
 
-pub const LOOKS: [LookDef; 19] = [
+pub const LOOKS: [LookDef; 20] = [
     LookDef {
         id: "corniche-dusk",
         name: "Corniche Dusk",
@@ -687,6 +687,27 @@ pub const LOOKS: [LookDef; 19] = [
         ]),
         ..KEEP
     },
+    LookDef {
+        id: "antoniadis-garden",
+        name: "Antoniadis Garden",
+        blurb: "An olive garden in daylight: a pier of outlined chips floating clear of every edge, a serif day numeral and slow, drifting motion.",
+        seed: (0.66, 0.1, 118.0),
+        variant: SchemeVariant::Fidelity,
+        dark: false,
+        bar: LookBar::Style(BarStyle::MontazaPier),
+        zones: BarStyle::MontazaPier.zones(),
+        // The serif display face (Studio → Maintenance fetches it; until
+        // then the usual display face stands in).
+        display_font: "Amiri",
+        radius_scale: 1.15,
+        now_playing: Some(Anchor::BottomLeft),
+        clock: Some((ClockFace::DayNumeral, Anchor::Center)),
+        components: ComponentPreset::MaterialYou,
+        motion: Some(MotionPreset::Felucca),
+        launcher: Some("grid"),
+        toasts: Some(ToastPosition::TopCenter),
+        ..KEEP
+    },
 ];
 
 /// The look with `id`.
@@ -801,6 +822,11 @@ impl LookDef {
 
     pub fn position(&self) -> BarPosition {
         self.bar.position()
+    }
+
+    /// The bar floats clear of its edge and both ends (Montaza Pier).
+    pub fn floating_bar(&self) -> bool {
+        self.bar.style().is_some_and(BarStyle::floats)
     }
 
     /// The bar sits inside a frame round the screen.
