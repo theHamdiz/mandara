@@ -151,14 +151,14 @@ Mandara.
   machine went down) rolls back to exactly the version it replaced; one
   stopped before it changed nothing, so a rollback restores the earlier
   `mandara.old`, or says there is none. The next update, rollback or
-  companion install tidies up what a stopped update left, first, and so
-  does an update's own companion step before it keeps or drops an agent's
-  rollback copy. Which `mandara.old` belongs to the stopped update is
-  told by name, never by what it holds, so an earlier copy of the same
-  version (left by a reinstall) stays the very file it was. When the
-  folder can't be saved to disk for certain after the switch, the update
-  says it isn't complete and keeps what the next update or rollback needs
-  to settle it; its companions still follow it to the new version. Reinstalling a companion you
+  companion install tidies up what a stopped update left, first (an
+  update does so before it puts any companion in place). Which
+  `mandara.old` belongs to the stopped update is told by name, never by
+  what it holds, so an earlier copy of the same version (left by a
+  reinstall) stays the very file it was. When the folder can't be saved
+  to disk for certain after the switch, the update says it isn't complete
+  and keeps what the next update or rollback needs to settle it; its
+  companions still follow it to the new version. Reinstalling a companion you
   can't run gives it back its permission when the file is yours, and
   replaces it with a copy of your own when it isn't (as long as you can
   write its folder).
