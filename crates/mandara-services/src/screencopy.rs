@@ -34,7 +34,7 @@ pub struct Capture {
 }
 
 /// Bytes per RGBA pixel.
-const RGBA_BYTES: usize = 4;
+pub(crate) const RGBA_BYTES: usize = 4;
 
 /// How a supported `wl_shm` format lays one pixel out in memory. The formats
 /// follow DRM fourcc naming, which describes a little-endian packed word, so
@@ -376,8 +376,10 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
             queue.blocking_dispatch(&mut state)?;
         }
         let file = std::fs::File::from(fd);
-        let mut data = vec![0; size];
-        std::os::unix::fs::FileExt::read_exact_at(&file, &mut data, 0)?;
+        // Room for the RGBA result too, so a 24-bit frame grows in place
+        // (zeroed pages past the frame cost nothing until written).
+        let mut data = vec![0; size.max(offer.rgba_len())];
+        std::os::unix::fs::FileExt::read_exact_at(&file, &mut data[..size], 0)?;
         let rgba = to_rgba_owned(format, width, height, stride, data, state.frame.y_invert)?;
         let info = &state.outputs[i].1;
         let logical = match target {
@@ -393,17 +395,21 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
 }
 
 /// Compact row padding and convert channels in the owned capture allocation.
-/// 32-bit frames convert in place; 24-bit frames grow, so they expand into
-/// one allocation of the RGBA size and the shm copy is dropped.
+/// `data` holds the frame in its first `stride × height` bytes; anything
+/// after is spare room. 32-bit frames convert in place. 24-bit frames grow
+/// in place too, into that room when the caller left enough for the RGBA
+/// result (else the allocation grows once): no second frame-sized buffer.
 pub(crate) fn to_rgba_owned(format: wl_shm::Format, width: u32, height: u32, stride: u32, mut data: Vec<u8>, y_invert: bool) -> Result<Vec<u8>> {
     let layout = PixelLayout::of(format).with_context(|| format!("unsupported capture format {format:?}"))?;
     let (rows, pitch) = (height as usize, stride as usize);
     let row = (width as usize).checked_mul(RGBA_BYTES).context("capture row overflow")?;
     let length = pitch.checked_mul(rows).context("capture size overflow")?;
     let src_row = width as usize * usize::from(layout.bytes);
-    anyhow::ensure!(row > 0 && rows > 0 && pitch >= src_row && data.len() == length, "invalid capture buffer");
-    if src_row != row {
-        return to_rgba(format, width, height, stride, &data, y_invert);
+    anyhow::ensure!(row > 0 && rows > 0 && pitch >= src_row && data.len() >= length, "invalid capture buffer");
+    if src_row != row && pitch > row {
+        // Row padding wider than a row's growth (only tiny frames): the
+        // expansion could overtake rows not read yet, so copy.
+        return to_rgba(format, width, height, stride, &data[..length], y_invert);
     }
     let (height, stride) = (rows, pitch);
     if y_invert {
@@ -411,6 +417,10 @@ pub(crate) fn to_rgba_owned(format: wl_shm::Format, width: u32, height: u32, str
             let (top, bottom) = data.split_at_mut((height - 1 - y) * stride);
             top[y * stride..(y + 1) * stride].swap_with_slice(&mut bottom[..stride]);
         }
+    }
+    if src_row != row {
+        expand_in_place(layout, &mut data, width as usize, height, stride);
+        return Ok(data);
     }
     for y in 0..height { data.copy_within(y * stride..y * stride + row, y * row); }
     data.truncate(row * height);
@@ -420,6 +430,35 @@ pub(crate) fn to_rgba_owned(format: wl_shm::Format, width: u32, height: u32, str
         if opaque { pixel[3] = u8::MAX; }
     }
     Ok(data)
+}
+
+/// Grows packed 24-bit rows (`stride` apart) into tightly packed RGBA in
+/// `data` itself, resized to the RGBA length. It runs from the last pixel
+/// to the first: a pixel's RGBA place never starts before its own bytes
+/// (a row grows by at least its padding, a pixel by one byte), so nothing
+/// is overwritten before it is read. Rows whose RGBA place starts past
+/// their source (all but the first few) expand as whole rows.
+fn expand_in_place(layout: PixelLayout, data: &mut Vec<u8>, width: usize, height: usize, stride: usize) {
+    let (src_row, row) = (width * usize::from(layout.bytes), width * RGBA_BYTES);
+    let length = row * height;
+    if data.len() < length {
+        data.reserve_exact(length - data.len());
+    }
+    data.resize(length, 0);
+    let (r, b) = if layout.bgr { (2, 0) } else { (0, 2) };
+    for y in (0..height).rev() {
+        let (from, to) = (y * stride, y * row);
+        if to >= from + src_row {
+            let (source, target) = data.split_at_mut(to);
+            layout.expand_row(&source[from..from + src_row], &mut target[..row]);
+            continue;
+        }
+        for x in (0..width).rev() {
+            let s = from + x * 3;
+            let px = [data[s], data[s + 1], data[s + 2]];
+            data[to + x * RGBA_BYTES..][..RGBA_BYTES].copy_from_slice(&[px[r], px[1], px[b], u8::MAX]);
+        }
+    }
 }
 
 /// One frame borrowed from a [`FrameSource`].
@@ -579,6 +618,29 @@ mod tests {
             }
         }
         (data, upright)
+    }
+
+    /// A 24-bit frame given room for its RGBA result grows in that same
+    /// allocation: the shm copy and the RGBA image are never both alive.
+    #[test]
+    fn packed_24_bit_frames_grow_in_the_capture_allocation() {
+        for format in [wl_shm::Format::Bgr888, wl_shm::Format::Rgb888] {
+            for (width, height, padding) in [(64usize, 9usize, 0usize), (37, 6, 1), (5, 4, 3), (1, 3, 1), (2, 2, 2), (2, 2, 4)] {
+                let stride = width * 3 + padding;
+                let frame: Vec<u8> = (0..stride * height).map(|i| (i * 31 % 251) as u8).collect();
+                for invert in [false, true] {
+                    let expected = to_rgba(format, width as u32, height as u32, stride as u32, &frame, invert).unwrap();
+                    let mut data = vec![0; (stride * height).max(width * height * RGBA_BYTES)];
+                    data[..frame.len()].copy_from_slice(&frame);
+                    let pointer = data.as_ptr();
+                    let owned = to_rgba_owned(format, width as u32, height as u32, stride as u32, data, invert).unwrap();
+                    assert_eq!(owned, expected, "{format:?} {width}x{height}+{padding} invert={invert}");
+                    if stride <= width * RGBA_BYTES {
+                        assert_eq!(owned.as_ptr(), pointer, "grown in place: {width}x{height}+{padding}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
