@@ -269,7 +269,7 @@ impl ConfigPatch {
         };
         let edits: Vec<&Edit> = self.edits.iter().collect();
         let mut rejected = Vec::new();
-        contain(&edits, &mut take, &mut rejected);
+        unreadable(&edits, &mut take, &mut rejected);
         // One more try for an edit that only fits after a later one.
         rejected.retain(|edit| !take(std::slice::from_ref(edit)));
         Ok(Applied {
@@ -303,23 +303,63 @@ impl ConfigPatch {
     }
 }
 
-/// Splits `edits` (which don't read together) in halves, takes each half
-/// that reads, and splits again any that doesn't, down to the single edits
-/// that are `rejected`. In order, so edits apply as they were made. With k
-/// such edits among n, that is about 2·k·log2(n) reads of the config, not
-/// one per edit.
+/// Batches this small are tried edit by edit: halving them would read the
+/// config about as often, and more often when several edits don't read.
+const SMALL_BATCH: usize = 16;
+/// Inside a larger batch, groups this small go edit by edit.
+const ONE_BY_ONE: usize = 4;
+
+/// Takes what reads of a patch's `edits` (which don't read together), in
+/// order, and leaves the edits that don't read `rejected`: a small batch
+/// edit by edit, a larger one by [`contain`].
+fn unreadable<'e>(
+    edits: &[&'e Edit],
+    take: &mut impl FnMut(&[&'e Edit]) -> bool,
+    rejected: &mut Vec<&'e Edit>,
+) {
+    if edits.len() <= SMALL_BATCH {
+        one_by_one(edits, take, rejected);
+    } else {
+        contain(edits, take, rejected);
+    }
+}
+
+/// Takes what reads of `edits` (which don't read together), in order, and
+/// leaves the edits that don't read `rejected`. A large group is halved:
+/// with k such edits among n, about 2·k·log2(n) reads of the config rather
+/// than one per edit. A small group, or the rest of one whose first half
+/// mostly didn't read, goes edit by edit, so a batch of mostly unreadable
+/// edits costs about what reading each once does.
 fn contain<'e>(
     edits: &[&'e Edit],
     take: &mut impl FnMut(&[&'e Edit]) -> bool,
     rejected: &mut Vec<&'e Edit>,
 ) {
+    if edits.len() <= ONE_BY_ONE {
+        return one_by_one(edits, take, rejected);
+    }
     let (first, second) = edits.split_at(edits.len() / 2);
-    for half in [first, second] {
-        match half {
-            [] => {}
-            _ if take(half) => {}
-            [edit] => rejected.push(edit),
-            _ => contain(half, take, rejected),
+    if take(first) {
+        // The group didn't read, so its second half doesn't either.
+        return contain(second, take, rejected);
+    }
+    let before = rejected.len();
+    contain(first, take, rejected);
+    if 2 * (rejected.len() - before) > first.len() {
+        one_by_one(second, take, rejected);
+    } else if !take(second) {
+        contain(second, take, rejected);
+    }
+}
+
+fn one_by_one<'e>(
+    edits: &[&'e Edit],
+    take: &mut impl FnMut(&[&'e Edit]) -> bool,
+    rejected: &mut Vec<&'e Edit>,
+) {
+    for edit in edits {
+        if !take(std::slice::from_ref(edit)) {
+            rejected.push(edit);
         }
     }
 }
@@ -562,19 +602,28 @@ mod tests {
         assert_eq!(whole.config, edited);
     }
 
-    /// A large batch with a few edits this version can't read reads the
-    /// config a few times per such edit, not once per edit, and still
-    /// leaves out exactly those.
+    /// Finding the edits this version can't read never reads the config
+    /// much more often than trying each edit once (a small batch, or one
+    /// where most edits don't read), and far less often in a large batch
+    /// with a few; every other edit applies, in order.
     #[test]
     fn finding_the_edits_that_dont_read_takes_few_reads() {
-        let edits: Vec<Edit> = (0..128)
-            .map(|index| Edit {
-                path: vec![Part::Key(index.to_string())],
-                value: None,
-                order: None,
-            })
-            .collect();
-        for bad in [vec![77], vec![0, 64, 127], Vec::new()] {
+        let cases: [(usize, Vec<usize>, usize); 6] = [
+            (3, vec![1], 3),
+            (3, vec![2], 3),
+            (10, vec![0, 1, 3, 4, 5, 6, 8, 9], 10),
+            (101, vec![50], 2 * 7),
+            (128, vec![0, 64, 127], 3 * 2 * 7),
+            (128, (0..128).collect(), 128 + 7),
+        ];
+        for (n, bad, most) in cases {
+            let edits: Vec<Edit> = (0..n)
+                .map(|index| Edit {
+                    path: vec![Part::Key(index.to_string())],
+                    value: None,
+                    order: None,
+                })
+                .collect();
             let all: Vec<&Edit> = edits.iter().collect();
             let mut reads = 0;
             let mut taken = Vec::new();
@@ -587,12 +636,12 @@ mod tests {
                 }
                 ok
             };
-            contain(&all, &mut take, &mut rejected);
+            unreadable(&all, &mut take, &mut rejected);
             let rejected: Vec<usize> = rejected.iter().map(|edit| edit.describe().parse().unwrap()).collect();
-            assert_eq!(rejected, bad);
-            let expected: Vec<String> = (0..128).filter(|index| !bad.contains(index)).map(|index| index.to_string()).collect();
-            assert_eq!(taken, expected, "every other edit, in order");
-            assert!(reads <= 2 + 2 * bad.len() * 7, "{reads} reads for {} bad edits", bad.len());
+            assert_eq!(rejected, bad, "n={n}");
+            let expected: Vec<String> = (0..n).filter(|index| !bad.contains(index)).map(|index| index.to_string()).collect();
+            assert_eq!(taken, expected, "n={n}: every other edit, in order");
+            assert!(reads <= most, "n={n}, {} bad: {reads} reads, at most {most}", bad.len());
         }
     }
 
