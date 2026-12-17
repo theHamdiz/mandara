@@ -587,7 +587,11 @@ fn camera_inotify(w: &Writer, scan: &dyn Fn(&Writer)) -> Result<(), String> {
 //   ends its request only once the portal's reply says it closed it: an
 //   error (even "no such object", which a refusing backend can send too)
 //   leaves the request, whose grant can still come, to its answer or
-//   expiry, and so does a close that expects no reply. A close the portal
+//   expiry, and so does a close that expects no reply. That is how
+//   libportal and GDBus clients cancel a picker, so their cancelled
+//   requests stay in the table until `REQUEST_TTL` (an hour): never shown
+//   as sharing, but each holding one of its app's
+//   `MAX_REQUESTS_PER_APP` places until then. A close the portal
 //   completed before it answered the `Start` was about the predicted path:
 //   it ends the request only if the reply names that path.
 // - The portal restarting (or leaving) ends every session it held; an app
@@ -641,10 +645,13 @@ impl Pending {
         self.serial == Some(serial) || self.closing.contains(&Some(serial))
     }
 
-    /// Follows its creator's `Request.Close` call `serial`.
+    /// Follows its creator's `Request.Close` call `serial`. The slots stay
+    /// newest first: it takes the first free one (shifting the newer ones
+    /// along), and only a full set forgets its oldest.
     fn follow_close(&mut self, serial: u32) {
         if !self.closing.contains(&Some(serial)) {
-            self.closing.rotate_right(1);
+            let end = self.closing.iter().position(Option::is_none).unwrap_or(MAX_CLOSES - 1);
+            self.closing[..=end].rotate_right(1);
             self.closing[0] = Some(serial);
         }
     }
@@ -1384,6 +1391,38 @@ mod tests {
         }
         assert!(!p.awaits_reply(OWNER, APP, 2), "the oldest is forgotten");
         assert!((3..3 + MAX_CLOSES as u32).all(|serial| p.awaits_reply(OWNER, APP, serial)));
+    }
+
+    /// A close answered from the middle frees its slot: the next close
+    /// takes it rather than forgetting one still awaited, and a full set
+    /// still forgets its oldest.
+    #[test]
+    fn an_answered_close_frees_its_slot_for_the_next() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        let s = session(APP, "s1");
+        let path = request_path(APP, "r1");
+        let close = |serial: u32| PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial, path: path.clone(), reply: true, bare: true };
+        p.apply(start_call(APP, &s, Some("r1"), 1));
+        p.apply(reply(OWNER, APP, 1, Some(&path)));
+        let first = 2;
+        let last = first + MAX_CLOSES as u32 - 1;
+        for serial in first..=last {
+            p.apply(close(serial));
+        }
+        // One between the oldest and the newest is refused…
+        p.apply(PortalEvent::Reply { sender: OWNER.into(), destination: APP.into(), serial: first + 1, answer: Answer::Failed });
+        assert!(!p.awaits_reply(OWNER, APP, first + 1));
+        // …so the next close keeps every other one followed.
+        p.apply(close(last + 1));
+        let awaited = |p: &Portal| (first..=last + 2).filter(|&n| p.awaits_reply(OWNER, APP, n)).collect::<Vec<_>>();
+        let mut expected: Vec<u32> = (first..=last + 1).filter(|&n| n != first + 1).collect();
+        assert_eq!(awaited(&p), expected);
+        // Full again: the oldest goes.
+        p.apply(close(last + 2));
+        expected.remove(0);
+        expected.push(last + 2);
+        assert_eq!(awaited(&p), expected);
+        assert_eq!(p.pending.len(), 1);
     }
 
     /// No reply means no word on whether the close worked: a backend can
