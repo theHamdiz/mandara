@@ -143,7 +143,10 @@ can switch off in Studio → Plugins without losing a setting.
   already have: an update already waiting or under way stops before its
   next app (a template or setup command already running finishes).
   `mandara msg theme apps disable` still undoes the template you name,
-  and only that one. Mandara now has 98 built-in plugins. (#334)
+  and only that one. Screen readers hear the name of every switch on
+  the page, and of the remaining Studio switches (Network, Bluetooth,
+  Applications' autostart and the Users editor) too. Mandara now has 98
+  built-in plugins. (#334)
 
 
 ### Improved

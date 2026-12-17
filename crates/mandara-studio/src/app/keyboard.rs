@@ -115,17 +115,21 @@ pub(super) fn snap(value: f64, (min, max, step): (f64, f64, f64)) -> f64 {
 mod tests {
     use super::*;
 
-    /// Only [`switch_role`] makes a switch, so each one carries a name.
+    /// Only [`switch_role`] makes a switch, so each one carries a name: no
+    /// file sets the role itself, and none draws more switch knobs (the
+    /// shared one, or `form`'s) than it names switches.
     #[test]
     fn every_switch_is_named() {
+        const KNOBS: [&str; 3] = ["network::switch(", "form::switch(", ".child(switch("];
         fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
             for entry in std::fs::read_dir(dir).unwrap().flatten() {
                 let path = entry.path();
                 if path.is_dir() {
                     walk(&path, found);
-                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("app/keyboard.rs") {
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("app/keyboard.rs") && !path.ends_with("app/form.rs") {
                     let text = std::fs::read_to_string(&path).unwrap();
-                    if text.contains(concat!("Role::", "Switch")) {
+                    let knobs: usize = KNOBS.iter().map(|k| text.matches(k).count()).sum();
+                    if text.contains(concat!("Role::", "Switch")) || knobs > text.matches("switch_role(").count() {
                         found.push(path.display().to_string());
                     }
                 }
