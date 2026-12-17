@@ -1319,11 +1319,31 @@ pub(crate) struct SideGapMove {
     /// `true`: its style went and gave the gap back. `false`: a style that
     /// moves the sides in came and recorded the gap it found.
     pub restore: bool,
-    /// The gap an older edit of a joined patch set on the bar before this
-    /// move ([`crate::patch::ConfigPatch::extend`]): the move finds that,
-    /// not the gap of the bar the patch lands on.
+    /// The gap older edits of a joined patch left on the bar before this
+    /// move ([`crate::patch::ConfigPatch::extend`]): the move starts from
+    /// that, not from the gap of the bar the patch lands on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over: Option<f32>,
+    /// Takeovers earlier in a joined patch, worked out in turn from that
+    /// start: each `(found, recorded)` leaves `recorded` where it finds
+    /// `found`, else the gap it finds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<(f32, f32)>,
+}
+
+impl SideGapMove {
+    /// The gap the bar's own gap `gap` becomes through the takeovers `after`.
+    pub(crate) fn step(gap: f32, after: &[(f32, f32)]) -> f32 {
+        after
+            .iter()
+            .fold(gap, |own, &(found, recorded)| if own == found { recorded } else { own })
+    }
+
+    /// The bar's own gap just before this move, `target` being the bar the
+    /// patch lands on.
+    fn gap_before(&self, target: &BarConfig) -> f32 {
+        Self::step(self.over.unwrap_or_else(|| own_gap(target)), &self.after)
+    }
 }
 
 /// The side gaps styles moved between `before` and `after`, by bar: a
@@ -1360,6 +1380,7 @@ pub(crate) fn side_gap_moves<'a>(
             found,
             restore,
             over: None,
+            after: Vec::new(),
         };
         gave_back
             .map(|found| mv(found, true))
@@ -1387,7 +1408,7 @@ pub(crate) fn reconcile_side_gaps(
         else {
             continue;
         };
-        let own = m.over.unwrap_or_else(|| own_gap(was));
+        let own = m.gap_before(was);
         if m.restore {
             // Unless the patch put a style that moves the sides in there.
             if owned_side_gap(bar).is_none() {

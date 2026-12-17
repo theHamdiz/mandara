@@ -211,13 +211,14 @@ impl ConfigPatch {
 
     /// Retain only the latest edit of each field, item or ordering.
     pub fn extend(&mut self, mut newer: Self) {
-        // A style that takes a bar's gap over finds the gap an older edit
-        // here set on that bar (applied in turn, it landed first), not the
-        // gap of the bar the joined patch lands on. An older move for that
-        // bar works the gap out from there itself, so it keeps that.
-        for m in newer.side_gaps.iter_mut().filter(|m| !m.restore && m.over.is_none()) {
-            if !self.side_gaps.iter().any(|old| old.bar == m.bar) {
-                m.over = self.side_gap_set(&m.bar);
+        // A newer move starts from the gap the older edits here leave on
+        // that bar (applied in turn, they landed first), not from the gap
+        // of the bar the joined patch lands on: one an older edit set, or
+        // the one an older move for that bar works out, which goes below.
+        for m in newer.side_gaps.iter_mut().filter(|m| m.over.is_none() && m.after.is_empty()) {
+            match self.side_gaps.iter().rfind(|old| old.bar == m.bar) {
+                Some(old) => (m.over, m.after) = self.left_by(old),
+                None => m.over = self.bar_number_set(&m.bar, &["side_gap"]),
             }
         }
         // A newer move, or a newer edit of the gap itself (or of the whole
@@ -244,21 +245,41 @@ impl ConfigPatch {
         }
     }
 
-    /// The side gap the latest of these edits gives bar `id`, by editing
-    /// the gap itself, the bar or the bar list.
-    fn side_gap_set(&self, id: &str) -> Option<f32> {
-        let gap = ["bars", id, "side_gap"].map(|k| Part::Key(k.to_string()));
+    /// The gap bar `old.bar` holds after `old`, one of these moves, as
+    /// [`crate::bar_styles::SideGapMove::over`] and `after` of the move
+    /// that follows it. A gap given back is the one `old` started from; a
+    /// takeover leaves its record, which it works out from that gap and the
+    /// record these edits set (unknown without one: the target's own gap).
+    fn left_by(&self, old: &crate::bar_styles::SideGapMove) -> (Option<f32>, Vec<(f32, f32)>) {
+        if old.restore {
+            return (old.over, old.after.clone());
+        }
+        let Some(recorded) = self.bar_number_set(&old.bar, &["style_items", "side_gap_was"]) else {
+            return (None, Vec::new());
+        };
+        let mut after = old.after.clone();
+        after.push((old.found, recorded));
+        match old.over {
+            Some(gap) => (Some(crate::bar_styles::SideGapMove::step(gap, &after)), Vec::new()),
+            None => (None, after),
+        }
+    }
+
+    /// The number the latest of these edits gives `field` of bar `id`, by
+    /// editing the field itself, the bar or the bar list.
+    fn bar_number_set(&self, id: &str, field: &[&str]) -> Option<f32> {
+        let path: Vec<Part> = ["bars", id].iter().chain(field).map(|k| Part::Key(k.to_string())).collect();
         let edit = self
             .edits
             .iter()
             .rev()
-            .find(|e| e.order.is_none() && gap.starts_with(&e.path))?;
+            .find(|e| e.order.is_none() && path.starts_with(&e.path))?;
         let mut value = edit.value.as_ref()?;
-        for part in &gap[edit.path.len()..] {
+        for part in &path[edit.path.len()..] {
             let Part::Key(key) = part else { return None };
             value = value.get(key)?;
         }
-        value.as_f64().map(|gap| gap as f32)
+        value.as_f64().map(|number| number as f32)
     }
 }
 
@@ -675,6 +696,34 @@ mod tests {
             clear(&mut in_turn);
             assert_eq!((joined.bar().side_gap, in_turn.bar().side_gap), (16.0, 16.0));
         }
+        // Longer runs, joined one patch at a time: the same as in turn.
+        let run = |steps: &[&ShellConfig], target: &ShellConfig| {
+            let patches: Vec<ConfigPatch> = steps.windows(2).map(|w| sent(w[0], w[1])).collect();
+            let in_turn = patches.iter().fold(target.clone(), |c, p| p.apply(&c).unwrap());
+            let mut joined = ConfigPatch::default();
+            for patch in patches {
+                joined.extend(patch);
+            }
+            let joined = joined.apply(target).unwrap();
+            assert_eq!(joined.bar(), in_turn.bar(), "{} steps", steps.len() - 1);
+            joined.bar().side_gap
+        };
+        let wider = edited(&plain, |c| c.bar_mut().side_gap = 14.0);
+        let gone = edited(&pier, clear);
+        let back = edited(&gone, |c| BarStyle::MontazaPier.apply(c));
+        // Your 16, the pier, the pier cleared: your 16 comes back.
+        assert_eq!(run(&[&plain, &yours, &pier, &gone], &plain), 16.0);
+        assert_eq!(run(&[&plain, &yours, &pier, &gone], &wider), 16.0);
+        // ... and the pier picked again, then cleared again.
+        let gone_again = edited(&back, clear);
+        assert_eq!(run(&[&plain, &yours, &pier, &gone, &back, &gone_again], &wider), 16.0);
+        // Your 16 and the pier in one batch, then cleared: 16 where the
+        // pier finds the gap it was picked on, else the gap it finds.
+        let batch = edited(&yours, |c| BarStyle::MontazaPier.apply(c));
+        let cleared = edited(&batch, clear);
+        assert_eq!(run(&[&plain, &batch, &cleared], &plain), 16.0);
+        assert_eq!(run(&[&plain, &batch, &cleared], &wider), 14.0);
+        run(&[&plain, &batch, &cleared, &edited(&cleared, |c| BarStyle::MontazaPier.apply(c))], &wider);
     }
 
     /// A pier picked for a bar that another writer replaced (removed, then
