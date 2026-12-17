@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use std::sync::{Arc, Mutex};
 
@@ -10,6 +11,12 @@ use mandara_config::{ShellConfig, patch::ConfigPatch};
 
 /// One coalesced request waits while the previous delivery is in flight.
 const PENDING_CONFIGS: usize = 1;
+
+/// After a failed delivery left a switched-off-and-on plugin unsettled, the
+/// first retry waits this long, doubling up to [`SETTLE_RETRY_MAX`], until
+/// the shell takes it or a newer edit carries it.
+const SETTLE_RETRY_FIRST: Duration = Duration::from_secs(1);
+const SETTLE_RETRY_MAX: Duration = Duration::from_secs(60);
 
 type Pending = Arc<Mutex<Option<Request>>>;
 
@@ -27,6 +34,8 @@ pub struct Mirror {
     requests: async_channel::Sender<()>,
     pending: Pending,
     alive: Arc<AtomicBool>,
+    /// The delivery thread, woken from a retry pause by a new request.
+    worker: Option<std::thread::Thread>,
 }
 
 impl Mirror {
@@ -34,21 +43,23 @@ impl Mirror {
         let (requests, receiver) = async_channel::bounded(PENDING_CONFIGS);
         let pending = Pending::default();
         let (worker_alive, worker_pending) = (alive.clone(), pending.clone());
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("mandara-studio-mirror".into())
             .spawn(move || {
-                forward(receiver, &worker_pending, &worker_alive, |patch| {
+                let deliver = |patch: ConfigPatch| {
                     let Ok(json) = serde_json::to_string(&patch) else {
                         return false;
                     };
                     crate::ipc::send(&socket, &["config".into(), "patch".into(), json])
                         .is_ok_and(|reply| reply.ok)
-                });
+                };
+                forward(receiver, &worker_pending, &worker_alive, deliver, std::thread::park_timeout);
             })?;
         Ok(Self {
             requests,
             pending,
             alive,
+            worker: Some(worker.thread().clone()),
         })
     }
 
@@ -79,6 +90,9 @@ impl Mirror {
         }
         // A full wake-up channel already points at this pending request.
         let _ = self.requests.try_send(());
+        if let Some(worker) = &self.worker {
+            worker.unpark();
+        }
         wait.then_some(received)
     }
 }
@@ -88,21 +102,110 @@ fn forward(
     pending: &Pending,
     alive: &AtomicBool,
     mut deliver: impl FnMut(ConfigPatch) -> bool,
+    mut pause: impl FnMut(Duration),
 ) {
-    while receiver.recv_blocking().is_ok() {
-        let Some(request) = pending.lock().unwrap_or_else(|e| e.into_inner()).take() else {
-            continue;
-        };
-        let ok = match through(&request) {
-            None => ConfigPatch::between(&request.before, &request.after).is_ok_and(&mut deliver),
-            Some(through) => {
-                ConfigPatch::between(&request.before, &through).is_ok_and(&mut deliver)
-                    && ConfigPatch::between(&through, &request.after).is_ok_and(&mut deliver)
+    // Plugins a failed delivery may have left between their off and on,
+    // with the edit they must end as.
+    let mut unsettled: Vec<String> = Vec::new();
+    let mut target: Option<Arc<ShellConfig>> = None;
+    let mut retry = SETTLE_RETRY_FIRST;
+    loop {
+        let woke = if unsettled.is_empty() {
+            if receiver.recv_blocking().is_err() {
+                break;
+            }
+            true
+        } else {
+            match receiver.try_recv() {
+                Ok(()) => true,
+                Err(async_channel::TryRecvError::Closed) => break,
+                Err(async_channel::TryRecvError::Empty) => {
+                    pause(retry);
+                    retry = (retry * 2).min(SETTLE_RETRY_MAX);
+                    receiver.try_recv().is_ok()
+                }
             }
         };
+        let request = if woke {
+            pending.lock().unwrap_or_else(|e| e.into_inner()).take()
+        } else {
+            None
+        };
+        let Some(request) = request else {
+            // Retry: bring each unsettled plugin to the latest edit.
+            if let Some(target) = &target {
+                let ok = deliver(settle(&unsettled, target));
+                alive.store(ok, Ordering::Relaxed);
+                if ok {
+                    unsettled.clear();
+                    retry = SETTLE_RETRY_FIRST;
+                }
+            }
+            continue;
+        };
+        for id in &request.cycled {
+            if !unsettled.contains(id) {
+                unsettled.push(id.clone());
+            }
+        }
+        let ok = steps(&request, &unsettled).is_some_and(|steps| steps.into_iter().all(&mut deliver));
+        if ok {
+            unsettled.clear();
+            retry = SETTLE_RETRY_FIRST;
+        }
+        target = (!unsettled.is_empty()).then(|| request.after.clone());
         alive.store(ok, Ordering::Relaxed);
         let _ = request.reply.try_send(ok);
     }
+}
+
+/// The patches a request goes out as, each only once the one before was
+/// taken. A request that switched plugins off and back on goes in two:
+/// with them off, so the shell sees them stop (overlays, caches and history
+/// released) before they start again, then back to the latest edit. Those
+/// plugins (and any `unsettled` by a failed delivery) move only their own
+/// entries of the plugin lists, so a plugin the shell switched off (or on)
+/// meanwhile stays as it is.
+/// `None`: the request can't be put as a patch.
+fn steps(request: &Request, unsettled: &[String]) -> Option<Vec<ConfigPatch>> {
+    let mut first = ConfigPatch::between(&request.before, &steady(&request.before, &request.after, unsettled)).ok()?;
+    if request.cycled.is_empty() {
+        first.extend(settle(unsettled, &request.after));
+        return Some(vec![first]);
+    }
+    for id in &request.cycled {
+        first.member(&["plugins", "disabled"], id, true);
+        first.member(&["plugins", "enabled"], id, false);
+    }
+    Some(vec![first, settle(unsettled, &request.after)])
+}
+
+/// `after`, keeping `before`'s plugin lists where they differ only in the
+/// `moving` plugins: the patch to it leaves those lists alone (a list edit
+/// replaces the whole list), and [`settle`] moves those plugins.
+fn steady(before: &ShellConfig, after: &ShellConfig, moving: &[String]) -> ShellConfig {
+    let mut steady = after.clone();
+    let others = |list: &[String]| list.iter().filter(|id| !moving.contains(id)).cloned().collect::<Vec<_>>();
+    for (list, old) in [
+        (&mut steady.plugins.enabled, &before.plugins.enabled),
+        (&mut steady.plugins.disabled, &before.plugins.disabled),
+    ] {
+        if others(list) == others(old) {
+            list.clone_from(old);
+        }
+    }
+    steady
+}
+
+/// Puts each plugin's own entries of the plugin lists where `target` has
+/// them, whatever the shell holds now.
+fn settle(ids: &[String], target: &ShellConfig) -> ConfigPatch {
+    let mut patch = ConfigPatch::default();
+    for id in ids {
+        patch.member(&["plugins", "disabled"], id, off(target, id));
+        patch.member(&["plugins", "enabled"], id, target.plugins.enabled.contains(id));
+    }
+    patch
 }
 
 /// Whether the config marks plugin `id` switched off. Switching any plugin
@@ -127,22 +230,6 @@ fn merged_cycles(old: &Request, after: &ShellConfig) -> Vec<String> {
     cycled
 }
 
-/// Where a merged request that switched plugins off and back on stops on
-/// the way: `after` with those plugins off. It goes in two patches, through
-/// this config, so the shell sees them stop (overlays, caches and history
-/// released) before they start again. `None`: one patch.
-fn through(request: &Request) -> Option<ShellConfig> {
-    if request.cycled.is_empty() {
-        return None;
-    }
-    let mut through = (*request.after).clone();
-    for id in &request.cycled {
-        through.plugins.enabled.retain(|e| e != id);
-        through.plugins.disabled.push(id.clone());
-    }
-    Some(through)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +242,28 @@ mod tests {
         mirror.queue(Arc::new(before.clone()), Arc::new(after.clone()))
     }
 
+    /// Runs the delivery loop without pausing between retries.
+    fn fwd(requests: async_channel::Receiver<()>, mirror: &Mirror, deliver: impl FnMut(ConfigPatch) -> bool) {
+        forward(requests, &mirror.pending, &mirror.alive, deliver, |_| {});
+    }
+
+    /// [`fwd`] for a test that leaves the queue open: closed if the worker
+    /// still runs after `BOUND`, so one that stops retrying (or waits for
+    /// an edit that never comes) fails the test instead of hanging it.
+    fn fwd_bounded(requests: async_channel::Receiver<()>, mirror: &Mirror, deliver: impl FnMut(ConfigPatch) -> bool + Send) {
+        const BOUND: Duration = Duration::from_secs(10);
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                fwd(requests, mirror, deliver);
+                let _ = done.send(());
+            });
+            if finished.recv_timeout(BOUND).is_err() {
+                mirror.requests.close();
+            }
+        });
+    }
+
     fn fixture(alive: bool) -> (Mirror, async_channel::Receiver<()>) {
         let (requests, receiver) = async_channel::bounded(PENDING_CONFIGS);
         (
@@ -162,6 +271,7 @@ mod tests {
                 requests,
                 pending: Pending::default(),
                 alive: Arc::new(AtomicBool::new(alive)),
+                worker: None,
             },
             receiver,
         )
@@ -176,7 +286,7 @@ mod tests {
             "queueing is not an acknowledgement"
         );
         mirror.requests.close();
-        forward(requests, &mirror.pending, &mirror.alive, |_| false);
+        fwd(requests, &mirror, |_| false);
         assert_eq!(
             reply.recv_blocking(),
             Ok(false),
@@ -202,7 +312,7 @@ mod tests {
         assert_eq!(requests.len(), PENDING_CONFIGS);
         mirror.requests.close();
         let mut sent = Vec::new();
-        forward(requests, &mirror.pending, &mirror.alive, |patch| {
+        fwd(requests, &mirror, |patch| {
             sent.push(patch.apply(&a).unwrap());
             true
         });
@@ -237,7 +347,7 @@ mod tests {
         let restored = store.get().clone();
         let reply = queue(&mirror, &revoked, &restored).unwrap();
         mirror.requests.close();
-        forward(requests, &mirror.pending, &mirror.alive, |patch| {
+        fwd(requests, &mirror, |patch| {
             let delivered = patch.apply(&before).unwrap();
             assert_eq!(
                 delivered.plugins.granted("workshop"),
@@ -267,7 +377,7 @@ mod tests {
         mirror.requests.close();
         let mut shell = on.clone();
         let mut seen = Vec::new();
-        forward(requests, &mirror.pending, &mirror.alive, |patch| {
+        fwd(requests, &mirror, |patch| {
             shell = patch.apply(&shell).unwrap();
             seen.push(shell.plugins.disabled.iter().any(|d| d == id));
             true
@@ -299,7 +409,7 @@ mod tests {
             queue(&mirror, chain[1], chain[2]);
             mirror.requests.close();
             let mut patches = 0;
-            forward(requests, &mirror.pending, &mirror.alive, |_| {
+            fwd(requests, &mirror, |_| {
                 patches += 1;
                 true
             });
@@ -315,12 +425,107 @@ mod tests {
         let reply = queue(&mirror, &back, &taller_back).unwrap();
         mirror.requests.close();
         let mut patches = 0;
-        forward(requests, &mirror.pending, &mirror.alive, |_| {
+        fwd(requests, &mirror, |_| {
             patches += 1;
             false
         });
         assert_eq!(patches, 1, "nothing more is sent after a failed step");
         assert_eq!(reply.recv_blocking(), Ok(false));
+    }
+
+    /// Studio switches Screen time (explicitly on) off and back on while
+    /// the shell, on its own, switches Window switcher (default-on) and
+    /// Calendar off: every step moves only Screen time's entries.
+    fn cycle_with_independent_offs() -> (ShellConfig, ShellConfig, ShellConfig, ShellConfig) {
+        let mut before = ShellConfig::default();
+        before.plugins.enabled = vec!["screen-time".into(), "calendar".into()];
+        let mut off = before.clone();
+        off.plugins.enabled.retain(|e| e != "screen-time");
+        off.plugins.disabled.push("screen-time".into());
+        let mut back = off.clone();
+        back.plugins.disabled.retain(|d| d != "screen-time");
+        back.plugins.enabled.push("screen-time".into());
+        let mut shell = before.clone();
+        shell.plugins.disabled.push("window-switcher".into());
+        shell.plugins.enabled.retain(|e| e != "calendar");
+        shell.plugins.disabled.push("calendar".into());
+        (before, off, back, shell)
+    }
+
+    fn state(config: &ShellConfig, id: &str) -> (bool, bool) {
+        (config.plugins.enabled.iter().any(|e| e == id), off(config, id))
+    }
+
+    #[test]
+    fn a_cycle_leaves_the_shells_own_switch_offs_alone() {
+        let (before, off, back, mut shell) = cycle_with_independent_offs();
+        let (mirror, requests) = fixture(true);
+        queue(&mirror, &before, &off);
+        let reply = queue(&mirror, &off, &back).unwrap();
+        mirror.requests.close();
+        let mut seen = Vec::new();
+        fwd(requests, &mirror, |patch| {
+            shell = patch.apply(&shell).unwrap();
+            seen.push(state(&shell, "screen-time"));
+            for other in ["window-switcher", "calendar"] {
+                assert_eq!(state(&shell, other), (false, true), "{other} stays off");
+            }
+            true
+        });
+        assert_eq!(seen, [(false, true), (true, false)], "off, then on");
+        assert_eq!(reply.recv_blocking(), Ok(true));
+    }
+
+    /// The shell took the off but not the on: the plugin is brought back
+    /// on once the shell takes a patch again, even with no newer edit.
+    #[test]
+    fn a_failed_second_step_is_settled_on_recovery() {
+        let (before, off, back, mut shell) = cycle_with_independent_offs();
+        let (mirror, requests) = fixture(true);
+        queue(&mirror, &before, &off);
+        let reply = queue(&mirror, &off, &back).unwrap();
+        let mut calls = 0;
+        fwd_bounded(requests, &mirror, |patch| {
+            calls += 1;
+            if calls == 2 {
+                return false;
+            }
+            shell = patch.apply(&shell).unwrap();
+            if calls == 3 {
+                mirror.requests.close();
+            }
+            true
+        });
+        assert_eq!(calls, 3, "one retry settles it");
+        assert_eq!(reply.recv_blocking(), Ok(false), "Studio saves the edit itself too");
+        assert_eq!(state(&shell, "screen-time"), (true, false), "on, as Studio left it");
+        assert_eq!(state(&shell, "window-switcher"), (false, true));
+        assert!(mirror.alive.load(Ordering::Relaxed));
+        // A newer edit carries the settling with it, to that edit's state.
+        let (before, off, back, mut shell) = cycle_with_independent_offs();
+        let (mirror, requests) = fixture(true);
+        queue(&mirror, &before, &off);
+        queue(&mirror, &off, &back);
+        let mut calls = 0;
+        let mut taller = back.clone();
+        taller.bar_mut().height = 41.0;
+        let mut later = None;
+        fwd(requests, &mirror, |patch| {
+            calls += 1;
+            match calls {
+                2 => {
+                    later = queue(&mirror, &back, &taller);
+                    mirror.requests.close();
+                    return false;
+                }
+                _ => shell = patch.apply(&shell).unwrap(),
+            }
+            true
+        });
+        assert_eq!(calls, 3, "the newer edit goes out with it, no separate retry");
+        assert_eq!(state(&shell, "screen-time"), (true, false));
+        assert_eq!(shell.bar().height, 41.0);
+        assert_eq!(later.unwrap().recv_blocking(), Ok(true));
     }
 
     #[test]
@@ -334,7 +539,7 @@ mod tests {
         c.bar_mut().height = 43.0;
         let mut delivered = a.clone();
         let mut latest = None;
-        forward(requests, &mirror.pending, &mirror.alive, |patch| {
+        fwd(requests, &mirror, |patch| {
             delivered = patch.apply(&delivered).unwrap();
             if latest.is_none() {
                 latest = queue(&mirror, &b, &c);
@@ -352,7 +557,7 @@ mod tests {
         let (mirror, requests) = fixture(false);
         assert!(queue(&mirror, &ShellConfig::default(), &ShellConfig::default()).is_none());
         mirror.requests.close();
-        forward(requests, &mirror.pending, &mirror.alive, |_| true);
+        fwd(requests, &mirror, |_| true);
         assert!(mirror.alive.load(Ordering::Relaxed));
     }
 
