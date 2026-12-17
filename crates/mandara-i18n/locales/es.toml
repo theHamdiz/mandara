@@ -2967,6 +2967,7 @@
 "Import a profile" = "Importar un perfil"
 "Imported {name} — switch it on above" = "{name} importada — actívala arriba"
 "Imported — the previous settings are in {folder}" = "Importado — los ajustes anteriores están en {folder}"
+"Not imported — Profiles & backups was switched off" = "No importado: Perfiles y copias de seguridad se desactivó"
 "Importing…" = "Importando…"
 "In {minutes} min" = "En {minutes} min"
 "Include the pointer" = "Incluir el puntero"

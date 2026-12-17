@@ -3054,6 +3054,7 @@
 "Import a profile" = "导入配置"
 "Imported {name} — switch it on above" = "已导入 {name} — 请在上方开启"
 "Imported — the previous settings are in {folder}" = "已导入 — 之前的设置保存在 {folder}"
+"Not imported — Profiles & backups was switched off" = "未导入 — 配置方案与备份已关闭"
 "Importing…" = "正在导入…"
 "In {minutes} min" = "{minutes} 分钟后"
 "Include the pointer" = "包含指针"

@@ -2277,6 +2277,7 @@
 "Import a profile" = "Impor profil"
 "Imported {name} — switch it on above" = "{name} diimpor — aktifkan di atas"
 "Imported — the previous settings are in {folder}" = "Diimpor — pengaturan sebelumnya ada di {folder}"
+"Not imported — Profiles & backups was switched off" = "Tidak diimpor — Profil & cadangan dimatikan"
 "Importing…" = "Mengimpor…"
 "Improved" = "Ditingkatkan"
 "In front" = "Di depan"

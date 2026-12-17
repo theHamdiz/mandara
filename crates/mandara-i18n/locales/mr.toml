@@ -2960,6 +2960,7 @@
 "Import a profile" = "प्रोफाइल आयात करा"
 "Imported {name} — switch it on above" = "{name} आयात — वर सुरू करा"
 "Imported — the previous settings are in {folder}" = "आयात — आधीच्या सेटिंग्स {folder} मध्ये आहेत"
+"Not imported — Profiles & backups was switched off" = "आयात झाले नाही — प्रोफाइल आणि बॅकअप बंद केले गेले"
 "Importing…" = "आयात होत आहे…"
 "In {minutes} min" = "{minutes} मिनिटांत"
 "Include the pointer" = "पॉइंटर समाविष्ट करा"

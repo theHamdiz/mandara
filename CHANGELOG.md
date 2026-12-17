@@ -103,7 +103,9 @@ can switch off in Studio → Plugins without losing a setting.
   page (it says the page is back to its defaults, without offering an
   Undo it couldn't give), and backing up or resetting from the terminal
   always works. Applying a profile or importing settings can't switch the
-  plugin off, so it never costs you the Undo for that very change.
+  plugin off, so it never costs you the Undo for that very change, and an
+  import still being read when you switch the plugin off is dropped
+  instead of replacing settings you can no longer undo.
   Mandara now has 93 built-in plugins. (#329)
 
 ### Improved

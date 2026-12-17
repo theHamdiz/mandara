@@ -2960,6 +2960,7 @@
 "Import a profile" = "Nhập một hồ sơ"
 "Imported {name} — switch it on above" = "Đã nhập {name} — hãy bật nó ở phía trên"
 "Imported — the previous settings are in {folder}" = "Đã nhập — cài đặt trước đó nằm trong {folder}"
+"Not imported — Profiles & backups was switched off" = "Chưa nhập — Hồ sơ & sao lưu đã bị tắt"
 "Importing…" = "Đang nhập…"
 "In {minutes} min" = "Sau {minutes} phút"
 "Include the pointer" = "Kèm con trỏ"

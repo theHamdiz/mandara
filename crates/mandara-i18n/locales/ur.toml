@@ -2277,6 +2277,7 @@
 "Import a profile" = "پروفائل امپورٹ کریں"
 "Imported {name} — switch it on above" = "{name} امپورٹ ہو گیا — اوپر اسے آن کریں"
 "Imported — the previous settings are in {folder}" = "امپورٹ ہو گیا — پچھلی ترتیبات {folder} میں ہیں"
+"Not imported — Profiles & backups was switched off" = "درآمد نہیں ہوا — پروفائلز اور بیک اپس بند کر دیا گیا"
 "Importing…" = "امپورٹ ہو رہا ہے…"
 "Improved" = "بہتر"
 "In front" = "سامنے"

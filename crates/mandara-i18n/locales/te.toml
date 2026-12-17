@@ -2960,6 +2960,7 @@
 "Import a profile" = "ప్రొఫైల్ దిగుమతి"
 "Imported {name} — switch it on above" = "{name} దిగుమతి అయింది — పైన ఆన్ చేయండి"
 "Imported — the previous settings are in {folder}" = "దిగుమతి అయింది — మునుపటి సెట్టింగ్‌లు {folder}లో ఉన్నాయి"
+"Not imported — Profiles & backups was switched off" = "దిగుమతి కాలేదు — ప్రొఫైల్‌లు & బ్యాకప్‌లు ఆఫ్ చేయబడింది"
 "Importing…" = "దిగుమతి అవుతోంది…"
 "In {minutes} min" = "{minutes} నిమిలో"
 "Include the pointer" = "పాయింటర్‌ను చేర్చు"

@@ -2960,6 +2960,7 @@
 "Import a profile" = "Leta wasifu"
 "Imported {name} — switch it on above" = "Imeletwa {name} — iwashe hapo juu"
 "Imported — the previous settings are in {folder}" = "Imeletwa — mipangilio ya awali iko {folder}"
+"Not imported — Profiles & backups was switched off" = "Haikuingizwa — Wasifu na nakala rudufu imezimwa"
 "Importing…" = "Inaleta…"
 "In {minutes} min" = "Baada ya dakika {minutes}"
 "Include the pointer" = "Jumuisha kielekezi"
