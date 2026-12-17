@@ -210,7 +210,16 @@ impl ConfigPatch {
     }
 
     /// Retain only the latest edit of each field, item or ordering.
-    pub fn extend(&mut self, newer: Self) {
+    pub fn extend(&mut self, mut newer: Self) {
+        // A style that takes a bar's gap over finds the gap an older edit
+        // here set on that bar (applied in turn, it landed first), not the
+        // gap of the bar the joined patch lands on. An older move for that
+        // bar works the gap out from there itself, so it keeps that.
+        for m in newer.side_gaps.iter_mut().filter(|m| !m.restore && m.over.is_none()) {
+            if !self.side_gaps.iter().any(|old| old.bar == m.bar) {
+                m.over = self.side_gap_set(&m.bar);
+            }
+        }
         // A newer move, or a newer edit of the gap itself (or of the whole
         // bar), retires an older move for that bar: applied one after the
         // other, the newer one decides the gap.
@@ -233,6 +242,23 @@ impl ConfigPatch {
             });
             self.edits.push(edit);
         }
+    }
+
+    /// The side gap the latest of these edits gives bar `id`, by editing
+    /// the gap itself, the bar or the bar list.
+    fn side_gap_set(&self, id: &str) -> Option<f32> {
+        let gap = ["bars", id, "side_gap"].map(|k| Part::Key(k.to_string()));
+        let edit = self
+            .edits
+            .iter()
+            .rev()
+            .find(|e| e.order.is_none() && gap.starts_with(&e.path))?;
+        let mut value = edit.value.as_ref()?;
+        for part in &gap[edit.path.len()..] {
+            let Part::Key(key) = part else { return None };
+            value = value.get(key)?;
+        }
+        value.as_f64().map(|gap| gap as f32)
     }
 }
 
@@ -631,5 +657,23 @@ mod tests {
         let again = edited(&cleared, |c| BarStyle::MontazaPier.apply(c));
         check(again.clone(), &base);
         check(again, &newer);
+        // Your 16, then the pier: the pier finds your 16, wherever the
+        // joined patch lands.
+        let mut plain = ShellConfig::default();
+        plain.bar_mut().side_gap = 20.0;
+        let yours = edited(&plain, |c| c.bar_mut().side_gap = 16.0);
+        let pier = edited(&yours, |c| BarStyle::MontazaPier.apply(c));
+        for target in [plain.clone(), edited(&plain, |c| c.bar_mut().side_gap = 14.0)] {
+            let (first, then) = (sent(&plain, &yours), sent(&yours, &pier));
+            let mut in_turn = then.apply(&first.apply(&target).unwrap()).unwrap();
+            let mut joined = first;
+            joined.extend(then);
+            let mut joined = joined.apply(&target).unwrap();
+            assert_eq!(joined.bar(), in_turn.bar());
+            assert_eq!(joined.bar().style_items.side_gap_was, Some(16.0));
+            clear(&mut joined);
+            clear(&mut in_turn);
+            assert_eq!((joined.bar().side_gap, in_turn.bar().side_gap), (16.0, 16.0));
+        }
     }
 }

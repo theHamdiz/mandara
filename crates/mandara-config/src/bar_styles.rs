@@ -1319,6 +1319,11 @@ pub(crate) struct SideGapMove {
     /// `true`: its style went and gave the gap back. `false`: a style that
     /// moves the sides in came and recorded the gap it found.
     pub restore: bool,
+    /// The gap an older edit of a joined patch set on the bar before this
+    /// move ([`crate::patch::ConfigPatch::extend`]): the move finds that,
+    /// not the gap of the bar the patch lands on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<f32>,
 }
 
 /// The side gaps styles moved between `before` and `after`, by bar: a
@@ -1354,6 +1359,7 @@ pub(crate) fn side_gap_moves<'a>(
             bar: id.clone(),
             found,
             restore,
+            over: None,
         };
         gave_back
             .map(|found| mv(found, true))
@@ -1381,7 +1387,7 @@ pub(crate) fn reconcile_side_gaps(
         else {
             continue;
         };
-        let own = own_gap(was);
+        let own = m.over.unwrap_or_else(|| own_gap(was));
         if m.restore {
             // Unless the patch put a style that moves the sides in there.
             if owned_side_gap(bar).is_none() {
