@@ -63,7 +63,8 @@ one password prompt, once per version. If you dismiss the prompt, the update
 still installs; Studio → Login & Lock Screens → Login then shows **"The
 login screen runs an older copy of Mandara"** with an **Update login screen**
 button, and the shell offers the same once in a notification. In a
-terminal, `sudo mandara greeter use mandara --apply` does the same.
+terminal, `sudo mandara greeter use mandara --apply --refresh-only` does the
+same.
 
 An update's refresh only refreshes: it changes nothing when another login
 screen was chosen in the meantime, never switches login managers, and keeps
@@ -825,8 +826,9 @@ under the field, follow-up prompts (OTP codes, "new password") reuse it.
 * **Slow rendering on older graphics hardware** — the login screen can use
   OpenGL without shader storage buffers or compute support. Update Mandara
   through **Studio → About → Update now**, then refresh its separate installed
-  login-screen copy with `sudo mandara greeter use mandara --apply`. Review
-  the printed plan first with `mandara greeter use mandara --dry-run`.
+  login-screen copy with
+  `sudo mandara greeter use mandara --apply --refresh-only`. Review the
+  printed plan first with `mandara greeter use mandara --refresh-only --dry-run`.
   This preserves the current session; the new copy runs at the next login.
   To inspect a
   preview without changing the login screen, run
@@ -857,7 +859,8 @@ under the field, follow-up prompts (OTP codes, "new password") reuse it.
   The drop-in is removed when you switch to another login screen or
   uninstall Mandara Login. If the flash is still there, the login screen
   runs an older copy: use **Update login screen** in Studio → Login & Lock
-  Screens → Login (or `sudo mandara greeter use mandara --apply`). Other
+  Screens → Login (or `sudo mandara greeter use mandara --apply
+  --refresh-only`). Other
   login managers start their sessions outside this handoff. Kernel messages
   during boot and after shutdown are the kernel's own; if you want them
   quieter too, adding `loglevel=3 vt.global_cursor_default=0` to your kernel
@@ -879,7 +882,7 @@ under the field, follow-up prompts (OTP codes, "new password") reuse it.
   `dbus-update-activation-environment --systemd --all` instead; it works under
   `/bin/sh` as well as bash. The packaged wrapper is never edited, so Niri
   updates cannot bring the warning back. Refresh the installed greeter with `sudo mandara
-  greeter use mandara --apply` to get the new handoff. Sessions started by
+  greeter use mandara --apply --refresh-only` to get the new handoff. Sessions started by
   other login managers are outside this handoff.
 * **"GREETD_SOCK is not set"** — `mandara greeter` without `--demo` only runs
   under greetd.

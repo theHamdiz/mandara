@@ -187,7 +187,8 @@ screen current.
   (`journalctl -t mandara-greeter`, `journalctl -t mandara-session`) instead
   of being discarded. A journal that is slow to answer never delays signing
   in, and refreshing the login screen after an update never switches login
-  managers or replaces your login compositor's settings.
+  managers or replaces your login compositor's settings. To refresh it by
+  hand, run `sudo mandara greeter use mandara --apply --refresh-only`.
 
 ## 0.53.1 — 2026-12-16
 

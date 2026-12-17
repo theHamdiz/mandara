@@ -687,6 +687,30 @@ fn active_login_screen_is_refreshed_when_outdated() {
     assert!(!host.text().contains("Use Mandara Login as your login screen?"));
 }
 
+/// When the refresh fails, the command to run by hand also only refreshes:
+/// the plain switch would replace the login compositor's config.
+#[test]
+fn a_failed_refresh_suggests_a_refresh_only_command() {
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo", "greetd", "cage"]);
+    let b = f.home().join(".local/bin/mandara").display().to_string();
+    host.failing.insert(format!("sudo {b} greeter use mandara --apply --refresh-only"));
+    let probe = FakeProbe { active: true, outdated: true, ..Default::default() };
+    run(&mut host, &probe, f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
+    let text = host.text();
+    assert!(text.contains("could not update Mandara Login; run: sudo mandara greeter use mandara --apply --refresh-only\n"), "{text}");
+}
+
+/// Where Mandara Login isn't the login screen yet, the hint is the switch.
+#[test]
+fn an_inactive_login_screen_suggests_the_switch() {
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
+    let text = host.text();
+    assert!(text.contains("(--no-deps): install them, then run: sudo mandara greeter use mandara --apply\n"), "{text}");
+}
+
 #[test]
 fn declining_the_login_screen_keeps_it() {
     let f = Fixture::new();

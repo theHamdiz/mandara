@@ -126,11 +126,10 @@ pub enum GreeterAction {
         /// omitted, keeps the compositor greetd already runs (or cage).
         #[arg(long)]
         compositor: Option<String>,
-        /// Only bring Mandara Login up to date where it already is the
-        /// login screen (what updates run): never switches display
-        /// managers, keeps the login compositor's existing config files,
-        /// and changes nothing if another login screen was chosen meanwhile.
-        #[arg(long, hide = true)]
+        /// Only update Mandara Login where it already is the login screen:
+        /// never switches login managers, keeps the login compositor's
+        /// existing config, and changes nothing otherwise.
+        #[arg(long)]
         refresh_only: bool,
     },
     /// Undo a `greeter use` switch from its backup (`latest` or an id).

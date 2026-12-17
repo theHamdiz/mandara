@@ -1345,6 +1345,8 @@ impl<'a> Installer<'a> {
                 // A refresh only: it never switches display managers or
                 // rewrites the login compositor's existing config.
                 let refresh = Cmd::new(&[exe_s.as_str(), "greeter", "use", "mandara", "--apply", "--refresh-only"]);
+                // The command to run by hand refreshes the same way.
+                let hint = self.root_hint(&["mandara", "greeter", "use", "mandara", "--apply", "--refresh-only"]);
                 if self.as_root(refresh.io(Io::Quiet)) {
                     if !self.dry() {
                         self.say(Level::Ok, "Mandara Login updated");
