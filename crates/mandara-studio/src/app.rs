@@ -75,6 +75,7 @@ mod diagnostics_page;
 mod display_control;
 mod displays_page;
 mod dock_page;
+mod equalizer_card;
 mod form;
 mod frame_meter;
 pub(crate) mod grid;
