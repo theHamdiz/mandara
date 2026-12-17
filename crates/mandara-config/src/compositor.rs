@@ -3327,20 +3327,22 @@ pub(crate) fn resolve_include(base: &Path, raw: &str) -> PathBuf {
     }
 }
 
-/// The file Hyprland's `require` loads for `path`: as written, then with
-/// `.lua`, then its `init.lua`.
-fn lua_file(path: &Path) -> Option<PathBuf> {
+/// The file Hyprland's `require` loads for `path`, resolved from `raw`: as
+/// written, then with `.lua` unless it has it, then its `init.lua`.
+fn lua_file(raw: &str, path: &Path) -> Option<PathBuf> {
     let mut with_extension = path.as_os_str().to_owned();
-    with_extension.push(".lua");
-    [
-        path.to_path_buf(),
-        with_extension.into(),
-        path.join("init.lua"),
-        // A module name `a.b` is already `a/b.lua` here.
-        path.with_extension("").join("init.lua"),
-    ]
-    .into_iter()
-    .find(|file| file.is_file())
+    if path.extension().is_none_or(|ext| ext != "lua") {
+        with_extension.push(".lua");
+    }
+    // A module name `a.b` is already `a/b.lua` here; its folder is `a/b`.
+    let folder = if raw.starts_with(['/', '~', '.']) {
+        path.to_path_buf()
+    } else {
+        path.with_extension("")
+    };
+    [path.to_path_buf(), with_extension.into(), folder.join("init.lua")]
+        .into_iter()
+        .find(|file| file.is_file())
 }
 
 /// The file whose folder the relative includes of `file` start from:
@@ -3368,7 +3370,7 @@ pub(crate) fn included_files(target: Target, file: &Path, text: &str) -> Vec<Pat
             Target::Sway => sway_include_files(file, &raw),
             Target::Hyprland => {
                 let path = resolve_include(file, &raw);
-                vec![lua_file(&path).unwrap_or(path)]
+                vec![lua_file(&raw, &path).unwrap_or(path)]
             }
             _ => vec![resolve_include(file, &raw)],
         })
@@ -3407,7 +3409,7 @@ pub(crate) fn included_files_bounded_in(
                 .expand(raw.trim())
                 .and_then(|raw| environment.resolve(file, &raw))
                 .ok()
-                .and_then(|path| lua_file(&path));
+                .and_then(|path| lua_file(raw.trim(), &path));
             // One missing file (or a glob) must not stop setup.
             let Some(path) = found else {
                 if !optional {
@@ -6695,6 +6697,11 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
             "hl.bind(\"SUPER + G\", hl.dsp.exec_cmd(\"kitty\"))\n",
         )
         .unwrap();
+        // Not what Hyprland loads for `./dir.lua` and `./gone.lua`.
+        let decoy = "hl.bind(\"SUPER + X\", hl.dsp.exec_cmd(\"kitty\"))\n";
+        std::fs::create_dir(d.join("gone")).unwrap();
+        std::fs::write(d.join("gone/init.lua"), decoy).unwrap();
+        std::fs::write(d.join("dir.lua.lua"), decoy).unwrap();
         for (name, key) in [("folder", "D"), ("module", "E"), ("dir.lua", "F")] {
             std::fs::create_dir_all(d.join(name)).unwrap();
             std::fs::write(
@@ -6707,7 +6714,7 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
         std::fs::write(
             &main,
             format!(
-                "require(\"./missing\")\nrequire(\"./config.d/*\")\nrequire(\"./folder\")\nrequire(\"module\")\nrequire(\"./dir.lua\")\nrequire(\"./config.d/40-nested\")\nrequire(\"./config.d/10-a\")\nrequire(\"./config.d/20-b.lua\")\nrequire(\"{}\")\npcall(require, \"./config.d/missing\")\n",
+                "require(\"./missing\")\nrequire(\"./config.d/*\")\nrequire(\"./folder\")\nrequire(\"module\")\nrequire(\"./dir.lua\")\npcall(require, \"./gone.lua\")\nrequire(\"./config.d/40-nested\")\nrequire(\"./config.d/10-a\")\nrequire(\"./config.d/20-b.lua\")\nrequire(\"{}\")\npcall(require, \"./config.d/missing\")\n",
                 d.join("config.d/30-c").display()
             ),
         )
