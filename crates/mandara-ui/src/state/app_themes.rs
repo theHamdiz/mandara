@@ -57,8 +57,24 @@ fn image(cfg: &mandara_config::ShellConfig, dark: bool) -> &std::path::Path {
 
 pub fn app_theme_status(cx: &App) -> std::sync::Arc<mandara_services::app_themes::apply::Report> {
     cx.try_global::<AppThemeWorker>()
-        .map(|worker| worker.0.status())
+        .map(|worker| localized(worker.0.status()))
         .unwrap_or_default()
+}
+
+/// `report` with the worker's own messages (a switch-off, a template
+/// switched back on) in the shell's language; untouched (no copy) when it
+/// holds none.
+fn localized(report: std::sync::Arc<mandara_services::app_themes::apply::Report>) -> std::sync::Arc<mandara_services::app_themes::apply::Report> {
+    use mandara_services::app_themes::{apply::STILL_ON, worker::STOPPED};
+    let ours = |error: &String| error == STOPPED || error == STILL_ON;
+    if !report.errors.values().any(ours) {
+        return report;
+    }
+    let mut report = (*report).clone();
+    for error in report.errors.values_mut().filter(|error| ours(error)) {
+        *error = mandara_i18n::t(if *error == STOPPED { STOPPED } else { STILL_ON }).into();
+    }
+    std::sync::Arc::new(report)
 }
 
 pub fn export_app_themes_report(
@@ -68,22 +84,11 @@ pub fn export_app_themes_report(
     submit(palette, true, cx)
 }
 
-/// Undoes app template `template` (`source:app`) once it is switched off,
-/// and writes no app theme and no other undo: `theme apps disable` while
-/// the App templates plugin is off.
-pub fn undo_disabled_app_themes(
-    template: String,
-    cx: &mut App,
-) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
-    let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
-    let inputs = Inputs { undo_only: Some(vec![template]), ..inputs(palette, cx) };
-    submit_inputs(inputs, true, cx)
-}
-
-/// Exports every app theme and undoes app template `template` (`source:app`),
-/// which was just switched off: `theme apps disable` while the App
-/// templates plugin is on. Should the plugin be switched off before the
-/// export undid it, the template is undone alone.
+/// Undoes app template `template` (`source:app`), which was just switched
+/// off: `theme apps disable`. While App templates is on, every app theme
+/// is exported as it is undone; with it off when this is submitted (or
+/// switched off before the export undid it), the template is undone alone
+/// and no app theme is written.
 pub fn export_app_themes_disabling(
     template: String,
     cx: &mut App,
@@ -140,6 +145,15 @@ fn submit_inputs(
     force: bool,
     cx: &mut App,
 ) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
+    // Decided as it is submitted, not when a command was admitted: work a
+    // command deferred never exports once App templates is off.
+    let on = crate::plugins::app_templates::on_in(&super::config(cx).read(cx).get().plugins, cx);
+    let Some(inputs) = inputs.admitted(on) else {
+        return Task::ready(localized(std::sync::Arc::new(mandara_services::app_themes::apply::Report {
+            errors: [("export".into(), mandara_services::app_themes::worker::STOPPED.into())].into(),
+            ..Default::default()
+        })));
+    };
     if cx.try_global::<AppThemeWorker>().is_none() {
         cx.set_global(AppThemeWorker(Default::default()));
     }
@@ -159,7 +173,7 @@ fn submit_inputs(
             })
         });
         cx.update(|cx| cx.refresh_windows());
-        report
+        localized(report)
     })
 }
 

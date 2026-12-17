@@ -11702,3 +11702,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Paletiniz değiştikçe GTK, Qt, terminalleri ve seçtiğiniz uygulamaları ona uydurur"
 "Lets you browse and review app templates, write your own and edit their sources" = "Şablonlara göz atıp incelemenizi, kendinizinkini yazmanızı ve kaynaklarını düzenlemenizi sağlar"
 "Undo the colours apps already have, or forget the templates you chose" = "Uygulamaların mevcut renklerini geri almak ya da seçtiğiniz şablonları unutmak"
+"App templates was switched off" = "Uygulama şablonları kapatıldı"
+"It was switched back on, so it was not undone" = "Yeniden açıldığı için geri alınmadı"

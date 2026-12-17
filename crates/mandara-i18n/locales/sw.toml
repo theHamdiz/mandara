@@ -11361,3 +11361,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Huweka GTK, Qt, vituo na programu unazochagua katika paleti yako inapobadilika"
 "Lets you browse and review app templates, write your own and edit their sources" = "Hukuruhusu kuvinjari na kukagua violezo, kuandika vyako na kuhariri vyanzo vyake"
 "Undo the colours apps already have, or forget the templates you chose" = "Kutengua rangi ambazo programu tayari zinazo, au kusahau violezo ulivyochagua"
+"App templates was switched off" = "Violezo vya programu vimezimwa"
+"It was switched back on, so it was not undone" = "Kiliwashwa tena, kwa hivyo hakikutenduliwa"

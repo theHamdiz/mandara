@@ -11361,3 +11361,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Giữ GTK, Qt, terminal và các ứng dụng bạn chọn theo bảng màu khi nó thay đổi"
 "Lets you browse and review app templates, write your own and edit their sources" = "Cho bạn duyệt và xem xét mẫu ứng dụng, tự viết mẫu và sửa nguồn của chúng"
 "Undo the colours apps already have, or forget the templates you chose" = "Hoàn tác màu mà ứng dụng đang có, hay quên các mẫu bạn đã chọn"
+"App templates was switched off" = "Mẫu ứng dụng đã bị tắt"
+"It was switched back on, so it was not undone" = "Mẫu đã được bật lại nên không được hoàn tác"

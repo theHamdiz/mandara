@@ -11704,3 +11704,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "パレットが変わると、GTK、Qt、ターミナル、選んだアプリもそれに合わせます"
 "Lets you browse and review app templates, write your own and edit their sources" = "アプリテンプレートの閲覧と確認、自作、ソースの編集ができます"
 "Undo the colours apps already have, or forget the templates you chose" = "アプリの現在の色を元に戻したり、選んだテンプレートを忘れたりすること"
+"App templates was switched off" = "アプリテンプレートがオフになりました"
+"It was switched back on, so it was not undone" = "再びオンにされたため、元に戻していません"

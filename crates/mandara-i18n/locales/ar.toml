@@ -11706,3 +11706,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "يبقي GTK وQt والطرفيات والتطبيقات التي تختارها على لوحة ألوانك كلما تغيّرت"
 "Lets you browse and review app templates, write your own and edit their sources" = "يتيح لك تصفح قوالب التطبيقات ومراجعتها، وكتابة قوالبك، وتحرير مصادرها"
 "Undo the colours apps already have, or forget the templates you chose" = "يتراجع عن الألوان التي لدى التطبيقات، أو ينسى القوالب التي اخترتها"
+"App templates was switched off" = "تم إيقاف قوالب التطبيقات"
+"It was switched back on, so it was not undone" = "أُعيد تشغيله، لذا لم يُتراجع عنه"
