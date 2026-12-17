@@ -279,7 +279,29 @@ fn nix_builds_cover_stable_unstable_and_the_previous_reported_release() {
                 .iter()
                 .any(|value| value["channel"].as_str() == Some(channel))
         );
+        assert!(
+            job["strategy"]["matrix"]["channel"]
+                .as_sequence()
+                .unwrap()
+                .iter()
+                .any(|value| value.as_str() == Some(channel)),
+            "{channel} must be in the base matrix so the exclusions below can apply to it"
+        );
     }
+    // Pull requests build the stable channel only; main and manual runs build all three.
+    let excluded: Vec<&str> = job["strategy"]["matrix"]["exclude"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["channel"].as_str().unwrap())
+        .collect();
+    for channel in ["nixos-unstable", "nixos-25.11"] {
+        assert!(
+            excluded.contains(&format!("${{{{ github.event_name == 'pull_request' && '{channel}' || 'every-channel' }}}}").as_str()),
+            "{channel} is skipped on pull requests only"
+        );
+    }
+    assert!(!excluded.iter().any(|entry| entry.contains("nixos-26.05")), "pull requests still build the stable channel");
     for step in job["steps"].as_sequence().unwrap() {
         if let Some(run) = step["run"].as_str()
             && (run.contains("nix build") || run.contains("nix flake check"))

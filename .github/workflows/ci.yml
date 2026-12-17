@@ -152,6 +152,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        channel: [nixos-26.05, nixos-unstable, nixos-25.11]
         include:
           - channel: nixos-26.05
             archive: tar.zst
@@ -159,6 +160,12 @@ jobs:
             archive: tar.zst
           - channel: nixos-25.11
             archive: tar.xz
+        # A Nix build takes over an hour on one core, and pull requests share
+        # the account's runners: they build the current stable channel only.
+        # Pushes to main and manual runs build all three.
+        exclude:
+          - channel: ${{ github.event_name == 'pull_request' && 'nixos-unstable' || 'every-channel' }}
+          - channel: ${{ github.event_name == 'pull_request' && 'nixos-25.11' || 'every-channel' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
