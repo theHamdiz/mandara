@@ -4042,7 +4042,7 @@
 "Quiet hours end" = "Jam tenang berakhir"
 "Quiet hours start" = "Jam tenang dimulai"
 "Quiet while a fullscreen app is focused" = "Senyap saat aplikasi layar penuh aktif"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "Senyap saat aplikasi berbagi atau merekam layar Anda (portal screen-cast dan perekam Mandara). Berlaku untuk berbagi yang dimulai setelah ini aktif dan selama shell berjalan"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "Senyap saat aplikasi berbagi atau merekam layar Anda (portal screen-cast dan perekam Mandara). Berlaku untuk berbagi yang dimulai setelah ini aktif dan selama shell berjalan. Saat diaktifkan, Mandara memantau berbagi layar untuknya; sebelum Anda memilih, ini hanya mengikuti berbagi yang sudah dipantau Pusat privasi atau Mode presentasi"
 "Quiet while media plays" = "Senyap saat media diputar"
 "Quiet while your screen is shared" = "Senyap saat layar Anda dibagikan"
 "Quiet, awake and tidy in one click" = "Senyap, tetap menyala, dan rapi dalam satu klik"

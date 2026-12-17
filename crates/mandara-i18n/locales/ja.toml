@@ -3470,7 +3470,7 @@
 "Quiet hours end" = "静かな時間帯の終了"
 "Quiet hours start" = "静かな時間帯の開始"
 "Quiet while a fullscreen app is focused" = "全画面アプリにフォーカスがある間は静かにする"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "アプリが画面を共有または録画している間は静かにする（スクリーンキャストポータルと Mandara のレコーダー）。オンにした後、シェルの実行中に始まった共有に適用されます"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "アプリが画面を共有または録画している間は静かにする（スクリーンキャストポータルと Mandara のレコーダー）。オンにした後、シェルの実行中に始まった共有に適用されます。オンにすると Mandara がそのために共有を監視します。選ぶまでは、プライバシーセンターかプレゼンテーションモードがすでに監視している共有にだけ従います"
 "Quiet while media plays" = "メディア再生中は静かにする"
 "Quiet while your screen is shared" = "画面共有中は静かにする"
 "Radius" = "半径"

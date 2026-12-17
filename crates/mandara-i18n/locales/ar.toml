@@ -3422,7 +3422,7 @@
 "Quiet hours end" = "نهاية ساعات الهدوء"
 "Quiet hours start" = "بداية ساعات الهدوء"
 "Quiet while a fullscreen app is focused" = "الهدوء أثناء التركيز على تطبيق بملء الشاشة"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "الهدوء أثناء مشاركة تطبيق لشاشتك أو تسجيلها (بوابة بث الشاشة ومسجّل المندرة). ينطبق على المشاركات التي تبدأ بعد تشغيله وأثناء عمل الواجهة"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "الهدوء أثناء مشاركة تطبيق لشاشتك أو تسجيلها (بوابة بث الشاشة ومسجّل المندرة). ينطبق على المشاركات التي تبدأ بعد تشغيله وأثناء عمل الواجهة. عند تشغيله تراقب المندرة المشاركة لأجله؛ وإلى أن تختار، لا يتبع إلا المشاركة التي يراقبها مركز الخصوصية أو وضع العرض التقديمي أصلًا"
 "Quiet while media plays" = "الهدوء أثناء تشغيل الوسائط"
 "Quiet while your screen is shared" = "الهدوء أثناء مشاركة شاشتك"
 "Radius" = "نصف القطر"

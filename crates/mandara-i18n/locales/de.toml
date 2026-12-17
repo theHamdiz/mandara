@@ -3417,7 +3417,7 @@
 "Quiet hours end" = "Ende der Ruhezeiten"
 "Quiet hours start" = "Beginn der Ruhezeiten"
 "Quiet while a fullscreen app is focused" = "Ruhig, solange eine Vollbild-App fokussiert ist"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "Ruhig, während eine App deinen Bildschirm teilt oder aufzeichnet (Screencast-Portal und Mandaras Recorder). Gilt für Freigaben, die beginnen, nachdem es eingeschaltet ist und während die Shell läuft"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "Ruhig, während eine App deinen Bildschirm teilt oder aufzeichnet (Screencast-Portal und Mandaras Recorder). Gilt für Freigaben, die beginnen, nachdem es eingeschaltet ist und während die Shell läuft. Eingeschaltet überwacht Mandara dafür die Freigabe; solange du nichts wählst, folgt es nur Freigaben, die die Datenschutzzentrale oder der Präsentationsmodus ohnehin überwacht"
 "Quiet while media plays" = "Ruhig, während Medien laufen"
 "Quiet while your screen is shared" = "Ruhig, während dein Bildschirm geteilt wird"
 "Radius" = "Radius"

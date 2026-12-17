@@ -3410,7 +3410,7 @@
 "Quiet hours end" = "Fim das horas de silêncio"
 "Quiet hours start" = "Início das horas de silêncio"
 "Quiet while a fullscreen app is focused" = "Silêncio com um app em tela cheia em foco"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "Silêncio enquanto um app compartilha ou grava a sua tela (portal de transmissão e o gravador do Mandara). Vale para compartilhamentos que começam depois de ativá-lo e com o shell em execução"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "Silêncio enquanto um app compartilha ou grava a sua tela (portal de transmissão e o gravador do Mandara). Vale para compartilhamentos que começam depois de ativá-lo e com o shell em execução. Ativado, o Mandara monitora o compartilhamento para isso; até você escolher, ele só segue o compartilhamento que a Central de privacidade ou o Modo de apresentação já monitoram"
 "Quiet while media plays" = "Silêncio enquanto a mídia toca"
 "Quiet while your screen is shared" = "Silêncio enquanto a tela está compartilhada"
 "Radius" = "Raio"

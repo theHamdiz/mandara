@@ -3471,7 +3471,7 @@
 "Quiet hours end" = "शांत घंटों का अंत"
 "Quiet hours start" = "शांत घंटों की शुरुआत"
 "Quiet while a fullscreen app is focused" = "फ़ुलस्क्रीन ऐप पर फ़ोकस रहते शांत"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "कोई ऐप आपकी स्क्रीन साझा या रिकॉर्ड करे तब शांत (screen-cast पोर्टल और Mandara का रिकॉर्डर)। यह उन शेयर पर लागू होता है जो इसे चालू करने के बाद और शेल चलते समय शुरू होते हैं"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "कोई ऐप आपकी स्क्रीन साझा या रिकॉर्ड करे तब शांत (screen-cast पोर्टल और Mandara का रिकॉर्डर)। यह उन शेयर पर लागू होता है जो इसे चालू करने के बाद और शेल चलते समय शुरू होते हैं। चालू करने पर Mandara इसके लिए शेयरिंग पर नज़र रखता है; जब तक आप नहीं चुनते, यह केवल वही शेयरिंग मानता है जिस पर गोपनीयता केंद्र या प्रेज़ेंटेशन मोड पहले से नज़र रखता है"
 "Quiet while media plays" = "मीडिया चलते समय शांत"
 "Quiet while your screen is shared" = "स्क्रीन साझा होते समय शांत"
 "Radius" = "त्रिज्या"

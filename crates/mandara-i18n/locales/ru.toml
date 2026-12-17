@@ -3417,7 +3417,7 @@
 "Quiet hours end" = "Конец тихих часов"
 "Quiet hours start" = "Начало тихих часов"
 "Quiet while a fullscreen app is focused" = "Тишина, пока активно полноэкранное приложение"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "Тишина, пока приложение транслирует или записывает экран (портал screen-cast и запись Mandara). Действует для трансляций, начатых после включения, пока работает оболочка"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "Тишина, пока приложение транслирует или записывает экран (портал screen-cast и запись Mandara). Действует для трансляций, начатых после включения, пока работает оболочка. Если включить, Mandara будет следить за трансляцией ради этого; пока вы не выбрали, учитываются только трансляции, за которыми уже следит Центр конфиденциальности или Режим презентации"
 "Quiet while media plays" = "Тишина во время воспроизведения медиа"
 "Quiet while your screen is shared" = "Тишина во время демонстрации экрана"
 "Radius" = "Радиус"

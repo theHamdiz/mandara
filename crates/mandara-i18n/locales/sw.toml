@@ -3410,7 +3410,7 @@
 "Quiet hours end" = "Mwisho wa saa za utulivu"
 "Quiet hours start" = "Mwanzo wa saa za utulivu"
 "Quiet while a fullscreen app is focused" = "Kimya programu ya skrini nzima ikiwa na lengo"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "Kimya programu inaposhiriki au kurekodi skrini yako (lango la screen-cast na kinasa cha Mandara). Inahusu ushirikishaji unaoanza baada ya kuwashwa na ganda likiwa linaendeshwa"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "Kimya programu inaposhiriki au kurekodi skrini yako (lango la screen-cast na kinasa cha Mandara). Inahusu ushirikishaji unaoanza baada ya kuwashwa na ganda likiwa linaendeshwa. Ukiiwasha, Mandara hufuatilia ushirikishaji kwa ajili yake; hadi uchague, hufuata tu ushirikishaji ambao Kituo cha faragha au Hali ya kuwasilisha tayari vinaufuatilia"
 "Quiet while media plays" = "Kimya midia inapocheza"
 "Quiet while your screen is shared" = "Kimya skrini yako inaposhirikiwa"
 "Radius" = "Kipenyo"

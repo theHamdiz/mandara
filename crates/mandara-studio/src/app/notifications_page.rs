@@ -499,11 +499,10 @@ impl StudioView {
         let center_on = registry.is_none_or(|r| r.is_enabled(privacy_center::ID, &cfg.plugins));
         let chip_on = registry.is_none_or(|r| r.is_enabled(privacy::ID, &cfg.plugins));
         // What the shell's monitor actually watches (`alerts::configure_privacy`).
-        let watch = privacy_center::Watch::new(
+        let watch = privacy_center::Watch::of(
             privacy_center::monitor_allowed(registry, &cfg.plugins),
             mandara_ui::plugins::presentation::watches_screen_share(cfg, cx),
-            cfg.notifications.dnd_screen_share,
-            &cfg.privacy,
+            cfg,
         );
         let stack = self.stack_rows;
         let mono = mandara_ui::fonts::fonts(cx).mono.clone();

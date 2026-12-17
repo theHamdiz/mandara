@@ -3410,7 +3410,7 @@
 "Quiet hours end" = "Giờ yên kết thúc"
 "Quiet hours start" = "Giờ yên bắt đầu"
 "Quiet while a fullscreen app is focused" = "Yên lặng khi ứng dụng toàn màn hình đang được chọn"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "Yên lặng khi ứng dụng chia sẻ hoặc ghi màn hình (cổng screen-cast và trình ghi của Mandara). Áp dụng cho các lần chia sẻ bắt đầu sau khi bật và khi shell đang chạy"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "Yên lặng khi ứng dụng chia sẻ hoặc ghi màn hình (cổng screen-cast và trình ghi của Mandara). Áp dụng cho các lần chia sẻ bắt đầu sau khi bật và khi shell đang chạy. Khi bật, Mandara theo dõi việc chia sẻ cho tùy chọn này; cho đến khi bạn chọn, nó chỉ theo việc chia sẻ mà Trung tâm quyền riêng tư hoặc Chế độ thuyết trình đã theo dõi"
 "Quiet while media plays" = "Yên lặng khi đang phát nhạc hoặc video"
 "Quiet while your screen is shared" = "Yên lặng khi màn hình đang được chia sẻ"
 "Radius" = "Bán kính"

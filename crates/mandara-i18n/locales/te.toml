@@ -3410,7 +3410,7 @@
 "Quiet hours end" = "నిశ్శబ్ద గంటలు ముగింపు"
 "Quiet hours start" = "నిశ్శబ్ద గంటలు మొదలు"
 "Quiet while a fullscreen app is focused" = "పూర్తి తెర యాప్‌కు ఫోకస్ ఉన్నప్పుడు నిశ్శబ్దం"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "యాప్ మీ స్క్రీన్ పంచుకుంటున్నా రికార్డ్ చేస్తున్నా నిశ్శబ్దం (స్క్రీన్-కాస్ట్ పోర్టల్ మరియు Mandara రికార్డర్). ఇది ఆన్ చేసిన తర్వాత, షెల్ నడుస్తున్నప్పుడు ప్రారంభమైన షేర్‌లకు వర్తిస్తుంది"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "యాప్ మీ స్క్రీన్ పంచుకుంటున్నా రికార్డ్ చేస్తున్నా నిశ్శబ్దం (స్క్రీన్-కాస్ట్ పోర్టల్ మరియు Mandara రికార్డర్). ఇది ఆన్ చేసిన తర్వాత, షెల్ నడుస్తున్నప్పుడు ప్రారంభమైన షేర్‌లకు వర్తిస్తుంది. ఆన్ చేస్తే Mandara దీని కోసం షేరింగ్‌ను గమనిస్తుంది; మీరు ఎంచుకునే వరకు, గోప్యతా కేంద్రం లేదా ప్రెజెంటేషన్ మోడ్ ఇప్పటికే గమనిస్తున్న షేరింగ్‌నే ఇది అనుసరిస్తుంది"
 "Quiet while media plays" = "మీడియా ప్లే అవుతున్నప్పుడు నిశ్శబ్దం"
 "Quiet while your screen is shared" = "మీ స్క్రీన్ పంచుకుంటున్నప్పుడు నిశ్శబ్దం"
 "Radius" = "వ్యాసార్ధం"

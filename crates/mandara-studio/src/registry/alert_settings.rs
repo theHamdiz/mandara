@@ -230,7 +230,7 @@ pub fn entries() -> Vec<Setting> {
             "/notifications/dnd_screen_share",
             tk("While sharing the screen"),
             tk(
-                "Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running",
+                "Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches",
             ),
             Toggle,
         ),
@@ -853,6 +853,28 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// "While sharing the screen" shows on only once switched on: unset
+    /// (a new or upgraded config) starts no watch, so it reads off, and a
+    /// click saves an explicit `true`, which has the screen watched.
+    #[test]
+    fn screen_share_quiet_shows_on_only_once_chosen() {
+        let setting = entries()
+            .into_iter()
+            .find(|s| s.path == "/notifications/dnd_screen_share")
+            .expect("the toggle");
+        let upgraded = mandara_config::store::parse_text("[notifications]\ndnd_screen_share = true\n").unwrap();
+        for cfg in [ShellConfig::default(), upgraded] {
+            assert_eq!(cfg.notifications.dnd_screen_share, None);
+            assert_eq!(super::super::get(&cfg, &setting).as_bool(), None, "reads off");
+            let on = super::super::set(&cfg, &setting, serde_json::Value::from(true)).unwrap();
+            assert_eq!(on.notifications.dnd_screen_share, Some(true));
+            assert!(on.notifications.dnd_watches_screen_share());
+            assert_eq!(super::super::get(&on, &setting).as_bool(), Some(true));
+            let off = super::super::set(&on, &setting, serde_json::Value::from(false)).unwrap();
+            assert!(!off.notifications.dnd_on_screen_share());
         }
     }
 

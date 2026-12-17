@@ -6233,7 +6233,7 @@ Quiet hours end
 Quiet hours start
 Quiet in do not disturb
 Quiet while a fullscreen app is focused
-Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running
+Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches
 Quiet while media plays
 Quiet while your screen is shared
 Quiet, awake and tidy in one click

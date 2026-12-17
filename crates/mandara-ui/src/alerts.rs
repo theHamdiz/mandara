@@ -238,7 +238,7 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
     // their own: then the screen is watched even with both off.
     let indicators_on = crate::plugins::privacy_center::monitor_allowed(cx.try_global::<mandara_plugins::PluginRegistry>(), &cfg.plugins);
     let presenting = crate::plugins::presentation::watches_screen_share(cfg, cx);
-    let watch = crate::plugins::privacy_center::Watch::new(indicators_on, presenting, cfg.notifications.dnd_screen_share, &cfg.privacy);
+    let watch = crate::plugins::privacy_center::Watch::of(indicators_on, presenting, cfg);
     let monitor = watch.monitor(&cfg.privacy);
     let want = monitor.is_some();
     let mut shown = None;
@@ -343,7 +343,7 @@ fn sync_auto_dnd(cx: &mut App) {
     let cfg = config(cx).read(cx).get().notifications.clone();
     let sharing = screen_shared(cx) || crate::recorder::is_recording(cx);
     let fullscreen = hub(cx).read(cx).focused.as_ref().is_some_and(|c| c.fullscreen);
-    for (i, on) in [cfg.dnd_screen_share && sharing, cfg.dnd_fullscreen && fullscreen].into_iter().enumerate() {
+    for (i, on) in [cfg.dnd_on_screen_share() && sharing, cfg.dnd_fullscreen && fullscreen].into_iter().enumerate() {
         update_auto(i, |r| r.want(on), cx);
     }
 }

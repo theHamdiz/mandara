@@ -3418,7 +3418,7 @@
 "Quiet hours end" = "Sessiz saatlerin bitişi"
 "Quiet hours start" = "Sessiz saatlerin başlangıcı"
 "Quiet while a fullscreen app is focused" = "Tam ekran bir uygulama odaktayken sessiz"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "Bir uygulama ekranınızı paylaşırken veya kaydederken sessiz (ekran yayını portalı ve Mandara'nın kaydedicisi). Açıldıktan sonra ve Shell çalışırken başlayan paylaşımlar için geçerlidir"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "Bir uygulama ekranınızı paylaşırken veya kaydederken sessiz (ekran yayını portalı ve Mandara'nın kaydedicisi). Açıldıktan sonra ve Shell çalışırken başlayan paylaşımlar için geçerlidir. Açıldığında Mandara bunun için paylaşımı izler; siz seçene kadar yalnızca Gizlilik merkezinin veya Sunum modunun zaten izlediği paylaşımı takip eder"
 "Quiet while media plays" = "Medya oynarken sessiz"
 "Quiet while your screen is shared" = "Ekranınız paylaşılırken sessiz"
 "Radius" = "Yarıçap"

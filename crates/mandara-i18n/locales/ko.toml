@@ -4043,7 +4043,7 @@
 "Quiet hours end" = "조용한 시간 종료"
 "Quiet hours start" = "조용한 시간 시작"
 "Quiet while a fullscreen app is focused" = "전체 화면 앱에 포커스가 있을 때 조용히"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "앱이 화면을 공유하거나 녹화하는 동안 조용히(화면 공유 포털 및 Mandara 녹화 도구). 켜진 뒤 셸이 실행 중일 때 시작된 공유에 적용됩니다"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "앱이 화면을 공유하거나 녹화하는 동안 조용히(화면 공유 포털 및 Mandara 녹화 도구). 켜진 뒤 셸이 실행 중일 때 시작된 공유에 적용됩니다. 켜면 Mandara가 이를 위해 공유를 감시합니다. 선택하기 전까지는 개인정보 센터나 프레젠테이션 모드가 이미 감시하는 공유만 따릅니다"
 "Quiet while media plays" = "미디어 재생 중 조용히"
 "Quiet while your screen is shared" = "화면 공유 중 조용히"
 "Quiet, awake and tidy in one click" = "클릭 한 번으로 조용하게, 깨어 있게, 깔끔하게"

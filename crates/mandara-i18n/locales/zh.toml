@@ -3466,7 +3466,7 @@
 "Quiet hours end" = "安静时段结束"
 "Quiet hours start" = "安静时段开始"
 "Quiet while a fullscreen app is focused" = "全屏应用获得焦点时保持安静"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "应用共享或录制屏幕时保持安静（屏幕投射门户和 Mandara 录屏）。适用于开启后、且 Shell 运行期间开始的共享"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "应用共享或录制屏幕时保持安静（屏幕投射门户和 Mandara 录屏）。适用于开启后、且 Shell 运行期间开始的共享。开启后，Mandara 会为此监视共享；在你选择之前，它只跟随隐私中心或演示模式已在监视的共享"
 "Quiet while media plays" = "媒体播放时保持安静"
 "Quiet while your screen is shared" = "屏幕共享时保持安静"
 "Radius" = "半径"

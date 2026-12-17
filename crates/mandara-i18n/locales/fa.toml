@@ -4043,7 +4043,7 @@
 "Quiet hours end" = "پایان ساعات سکوت"
 "Quiet hours start" = "شروع ساعات سکوت"
 "Quiet while a fullscreen app is focused" = "سکوت وقتی یک برنامهٔ تمام‌صفحه فعال است"
-"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running" = "سکوت وقتی برنامه‌ای صفحهٔ شما را به اشتراک می‌گذارد یا ضبط می‌کند (پورتال screen-cast و ضبط‌کنندهٔ Mandara). برای اشتراک‌گذاری‌هایی اعمال می‌شود که پس از روشن شدنش و در حال اجرای پوسته شروع شوند"
+"Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches" = "سکوت وقتی برنامه‌ای صفحهٔ شما را به اشتراک می‌گذارد یا ضبط می‌کند (پورتال screen-cast و ضبط‌کنندهٔ Mandara). برای اشتراک‌گذاری‌هایی اعمال می‌شود که پس از روشن شدنش و در حال اجرای پوسته شروع شوند. با روشن کردنش، Mandara اشتراک‌گذاری را برای آن زیر نظر می‌گیرد؛ تا وقتی انتخاب نکرده‌اید، فقط از اشتراک‌گذاری‌ای پیروی می‌کند که مرکز حریم خصوصی یا حالت ارائه از قبل زیر نظر دارد"
 "Quiet while media plays" = "سکوت هنگام پخش رسانه"
 "Quiet while your screen is shared" = "سکوت هنگام اشتراک‌گذاری صفحه"
 "Quiet, awake and tidy in one click" = "بی‌صدا، بیدار و مرتب با یک کلیک"
