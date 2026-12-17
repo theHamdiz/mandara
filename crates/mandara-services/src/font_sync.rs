@@ -1399,9 +1399,12 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
         }
         if let Some(path) = fontconfig_target_path(env, &before.target) {
             let is_host_fc = before.target == FONTCONFIG_REL;
-            let now = match std::fs::read_to_string(&path) {
-                Ok(text) => text,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Like pinning: a plain, bounded file only. A sandboxed app can
+            // put a symlink or a pipe at its own drop-in, and this runs under
+            // the record lock every other font job waits on.
+            let now = match read_regular_text(&path) {
+                Ok(Some(text)) => text,
+                Ok(None) => {
                     pending.remove(idx);
                     continue;
                 }
@@ -1410,7 +1413,7 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                         host_fontconfig_failed = true;
                     }
                     keep.push(pending.remove(idx));
-                    errors.push(format!("{}: {e}", path.display()));
+                    errors.push(e);
                     continue;
                 }
             };
@@ -2685,6 +2688,40 @@ mod tests {
             None,
             "a pipe is neither waited on nor pinned"
         );
+    }
+
+    /// Restore reads the drop-in like pinning does: a symlink a sandboxed
+    /// app put there is neither followed nor removed, and a pipe isn't
+    /// waited on under the record lock. The entry stays for a later restore.
+    #[test]
+    fn restore_reads_only_a_regular_fontconfig_file() {
+        let old = families();
+        let body = fontconfig_body(&old);
+        let restore = |make: &dyn Fn(&Path)| {
+            let root = tempfile::tempdir().unwrap();
+            let env = ApplyEnv::under(root.path());
+            let fc = env.config.join(FONTCONFIG_REL);
+            std::fs::create_dir_all(fc.parent().unwrap()).unwrap();
+            make(&fc);
+            let mut record = Record { tx_id: 0, families: Some(old.clone()), before: vec![Before { target: FONTCONFIG_REL.into(), group: "fontconfig".into(), value: None, created: true, written: Some(digest_tag(&body)), pending_written: None }] };
+            let result = restore_groups_inner(&env, &FakeGs::default(), &mut record, None);
+            (result.map(drop).map_err(|e| e.host_fontconfig_failed), record.before.len(), std::fs::symlink_metadata(&fc).is_ok(), root)
+        };
+        let (result, kept, there, _root) = restore(&|fc| std::fs::write(fc, &body).unwrap());
+        assert_eq!((result, kept, there), (Ok(()), 0, false), "our own file is removed");
+        let (result, kept, there, root) = restore(&|fc| {
+            let elsewhere = fc.with_file_name("elsewhere.conf");
+            std::fs::write(&elsewhere, &body).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, fc).unwrap();
+        });
+        assert_eq!((result, kept, there), (Err(true), 1, true), "a symlink is reported and left, its entry kept");
+        assert!(root.path().join("config").join(FONTCONFIG_REL).with_file_name("elsewhere.conf").exists());
+        let (result, kept, there, _root) = restore(&|fc| {
+            let path = std::ffi::CString::new(fc.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: a valid, NUL-terminated path.
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        });
+        assert_eq!((result, kept, there), (Err(true), 1, true), "a pipe isn't waited on");
     }
 
     #[test]
