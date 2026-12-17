@@ -236,7 +236,7 @@ impl StudioView {
                     }
                 });
             }));
-        let switch = super::keyboard::switch(SharedString::from(format!("nrule-{i}-on")), enabled, p)
+        let switch = super::keyboard::switch(SharedString::from(format!("nrule-{i}-on")), if rule.app.trim().is_empty() { t("Rule").to_string() } else { rule.app.clone() }, enabled, p)
             .on_click(move |_: &ClickEvent, _, cx| {
                 update_config(cx, |c| {
                     if let Some(r) = c.notifications.rules.get_mut(i) {
@@ -533,7 +533,7 @@ impl StudioView {
         // What shows what Privacy center finds: the indicators plugin (its
         // chip and the privacy pill), and where the chip sits. One group
         // instead of a separate notice card.
-        let switch = super::keyboard::switch("privacy-indicators-plugin", chip_on, p)
+        let switch = super::keyboard::switch("privacy-indicators-plugin", t("Privacy indicators"), chip_on, p)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.plugin_lifecycle(privacy::ID, if chip_on { mandara_ui::plugins::lifecycle::Action::Disable } else { mandara_ui::plugins::lifecycle::Action::Enable }, cx);
             }));

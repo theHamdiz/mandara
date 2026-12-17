@@ -537,7 +537,7 @@ impl StudioView {
             ThemeSource::Wallpaper { variant, seed, .. } => (true, *variant, *seed),
             _ => (false, SchemeVariant::default(), 0),
         };
-        let toggle = super::keyboard::switch("wall-colors-toggle", on, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| update_config(cx, |c| c.wallpaper.match_colors = !on))).into_any_element();
+        let toggle = super::keyboard::switch("wall-colors-toggle", t("Colors from your wallpaper"), on, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| update_config(cx, |c| c.wallpaper.match_colors = !on))).into_any_element();
         let head = section_head(t("Colors from your wallpaper"), t("Material You: a full tonal palette generated from the wallpaper, re-derived whenever it changes"), vec![toggle], fonts.display.clone(), p);
         let Some(path) = cfg.wallpaper.path.clone() else {
             let empty = div()
