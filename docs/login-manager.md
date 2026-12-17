@@ -142,9 +142,9 @@ Login screen — switch plan
   switch; restore a refresh by its id. Greetd's console drop-in is tidied
   last: if that or `systemctl daemon-reload` fails, everything else is
   already back and the message says what is left.
-* Switches, restores and refreshes take one lock and check that greetd's
-  config hasn't changed since they were planned, so two of them never
-  undo each other.
+* Switches, restores and refreshes take one lock and check that the files
+  they change (and, for a restore, the list of backups) haven't changed
+  since they were planned, so two of them never undo each other.
 * `MANDARA_GREETER_DRY_RUN=1` turns `use` and `restore` (and Studio's
   switch) into plan-only runs.
 

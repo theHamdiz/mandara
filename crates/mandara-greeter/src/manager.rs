@@ -990,7 +990,13 @@ impl SwitchPlan {
                 }
             }
             let _ = writeln!(s, "\n  {TAKES_EFFECT}");
-            let _ = writeln!(s, "  Undo: sudo mandara greeter restore latest");
+            // `restore latest` passes over a refresh's backup (it undoes the
+            // last switch): a refresh is undone by its own id.
+            if self.refresh_only {
+                let _ = writeln!(s, "  Undo: sudo mandara greeter restore <id> (the id is printed when it is done)");
+            } else {
+                let _ = writeln!(s, "  Undo: sudo mandara greeter restore latest");
+            }
         }
         for e in &self.errors {
             let _ = writeln!(s, "\n  error: {e}");
@@ -1050,8 +1056,7 @@ impl SwitchPlan {
             // written without `--apply`, or whose reload failed, still
             // reaches systemd.
             if apply
-                && self.target.is_mandara()
-                && crate::console_unit::installed(root)
+                && (self.console.is_some() || self.target.is_mandara() && crate::console_unit::installed(root))
                 && let Some(reload) = crate::console_unit::reload_command(root)
             {
                 runner.run(&reload)?;
@@ -1464,6 +1469,25 @@ pub struct RestorePlan {
     /// didn't exist), read when the plan was made.
     copies: Vec<Option<String>>,
     pub commands: Vec<Vec<String>>,
+    /// What the plan was made against: the backups there were, the display
+    /// manager and the current contents of every file it puts back.
+    /// [`Self::perform`] refuses when any of it changed before it got the
+    /// lock.
+    seen: Seen,
+}
+
+/// See [`RestorePlan::seen`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Seen {
+    backups: Vec<String>,
+    display_manager: Option<String>,
+    files: Vec<Option<String>>,
+}
+
+impl Seen {
+    fn now(root: &SysRoot, manifest: &Manifest) -> Seen {
+        Seen { backups: backups(root), display_manager: display_manager(root), files: manifest.files.iter().map(|f| root.read(&f.path)).collect() }
+    }
 }
 
 impl RestorePlan {
@@ -1520,7 +1544,8 @@ impl RestorePlan {
                 commands.push(service_command(root, "enable", u));
             }
         }
-        Ok(RestorePlan { id, manifest, copies, commands })
+        let seen = Seen::now(root, &manifest);
+        Ok(RestorePlan { id, manifest, copies, commands, seen })
     }
 
     pub fn describe(&self) -> String {
@@ -1572,6 +1597,11 @@ impl RestorePlan {
 
     pub(crate) fn perform(&self, root: &SysRoot, apply: bool, runner: &mut dyn Runner) -> Result<String, String> {
         let _lock = switch_lock(root)?;
+        // A switch (or another restore) that finished while this waited:
+        // putting this backup back would undo it.
+        if Seen::now(root, &self.manifest) != self.seen {
+            return Err("the login screen changed while this was being prepared (another switch or restore?): nothing was changed, try again".into());
+        }
         let mut log = put_back(root, &self.manifest, &self.copies)?;
         if apply {
             for c in &self.commands {

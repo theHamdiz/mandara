@@ -535,6 +535,66 @@ fn a_refresh_respects_a_switch_that_finished_meanwhile() {
     assert_eq!(f.read(GREETD_CONFIG).as_deref(), Some(edited));
 }
 
+/// A refresh's plan never points at `restore latest`, which passes over
+/// refresh backups.
+#[test]
+fn a_refresh_plan_names_its_own_undo() {
+    let f = arch_with_sddm();
+    f.dm("greetd.service").greetd("[default_session]\ncommand = \"cage -s -- /usr/local/lib/mandara/mandara-greeter greeter\"\n");
+    let full = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap();
+    assert!(full.describe().contains("restore latest"), "a switch is undone by restore latest");
+    let text = full.refresh_only(&f.root()).describe();
+    assert!(!text.contains("restore latest") && text.contains("restore <id>"), "{text}");
+}
+
+/// A restore never puts a backup back over a switch that finished while it
+/// waited for the lock.
+#[test]
+fn a_restore_respects_a_switch_that_finished_meanwhile() {
+    let f = arch_with_sddm();
+    SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap().perform(&f.root(), true, &mut Recorder::default()).unwrap();
+    f.dm("greetd.service");
+    let restore = RestorePlan::build(&f.root(), "latest").unwrap();
+    // Meanwhile Mandara Login → tuigreet finished, with its own backup.
+    SwitchPlan::build(&f.root(), "tuigreet", Kiosk::Cage, exe(&f)).unwrap().perform(&f.root(), true, &mut Recorder::default()).unwrap();
+    let tuigreet = f.read(GREETD_CONFIG);
+    let mut rec = Recorder::default();
+    let err = restore.perform(&f.root(), true, &mut rec).unwrap_err();
+    assert!(err.contains("changed while") && err.contains("nothing was changed"), "{err}");
+    assert!(rec.log.is_empty());
+    assert_eq!(f.read(GREETD_CONFIG), tuigreet);
+    // Only a file changed (no new backup): refused as well.
+    let restore = RestorePlan::build(&f.root(), "latest").unwrap();
+    f.greetd("# edited by hand\n");
+    assert!(restore.perform(&f.root(), true, &mut Recorder::default()).unwrap_err().contains("changed while"));
+    assert_eq!(f.read(GREETD_CONFIG).as_deref(), Some("# edited by hand\n"));
+    // Only a new backup (a switch to SDDM that wrote no file yet): refused.
+    f.greetd(tuigreet.as_deref().unwrap());
+    let restore = RestorePlan::build(&f.root(), "latest").unwrap();
+    let before = backups(&f.root()).len();
+    SwitchPlan::build(&f.root(), "sddm", Kiosk::Cage, exe(&f)).unwrap().perform(&f.root(), false, &mut Recorder::default()).unwrap();
+    assert_eq!(backups(&f.root()).len(), before + 1, "the switch kept a backup");
+    assert_eq!(f.read(GREETD_CONFIG), tuigreet, "and wrote no file");
+    assert!(restore.perform(&f.root(), true, &mut Recorder::default()).unwrap_err().contains("changed while"));
+}
+
+/// An already-active greeter whose switch removes Mandara's leftover
+/// drop-in reloads systemd for it.
+#[test]
+fn removing_a_leftover_drop_in_reloads_systemd() {
+    let f = arch_with_sddm();
+    f.dm("greetd.service").greetd("[default_session]\ncommand = \"tuigreet --time --remember --remember-session\"\n");
+    let dropin = f.root().path(crate::console_unit::DROPIN);
+    std::fs::create_dir_all(dropin.parent().unwrap()).unwrap();
+    std::fs::write(&dropin, crate::console_unit::contents()).unwrap();
+    let plan = SwitchPlan::build(&f.root(), "tuigreet", Kiosk::Cage, exe(&f)).unwrap();
+    assert!(plan.already_active && plan.console.is_some());
+    let mut rec = Recorder::default();
+    plan.perform(&f.root(), true, &mut rec).unwrap();
+    assert!(!dropin.exists());
+    assert_eq!(rec.log, ["systemctl daemon-reload"]);
+}
+
 /// A refresh's backup keeps the files, but `restore latest` still undoes
 /// the switch that made Mandara Login the login screen.
 #[test]

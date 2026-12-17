@@ -194,6 +194,9 @@ screen current.
   login compositor's settings; `greeter restore latest` still undoes your
   last switch, not a refresh. To refresh it by hand, run
   `sudo mandara greeter use mandara --apply --refresh-only`.
+- A login screen restore that waited for another switch to finish stops
+  instead of undoing it, and switching away from Mandara Login reloads
+  systemd once its leftover console setting is removed.
 
 ## 0.53.1 — 2026-12-16
 
