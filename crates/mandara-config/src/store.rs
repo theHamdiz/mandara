@@ -529,15 +529,24 @@ pub fn parse_text(text: &str) -> Result<ShellConfig> {
 
 /// Replaces the config file at `path` with `config` as a whole (factory
 /// reset, restoring a backup, repair) even when what is there can't be
-/// loaded. The new text is read back through [`parse_text`] first, then
-/// written under the same directory lock and stale-write check as a save,
-/// so it can't interleave with one.
+/// loaded. Under the same directory lock and stale-write check as a save,
+/// so it can't interleave with one, the new text is read back through
+/// [`parse_text`] and written.
 pub fn replace_file(path: &Path, config: &ShellConfig) -> Result<()> {
-    let contents = format!(
-        "{HEADER}{}",
-        toml::to_string_pretty(config).context("serializing config")?
-    );
-    parse_text(&contents).context("the new config would not load")?;
+    replace(path, config, false)
+}
+
+/// [`replace_file`] keeping the plugin switch-off counts of the file it
+/// replaces, read under the same lock: they only grow, one per switch-off
+/// on this machine, and a reader takes a change in them for one, so a
+/// factory reset or a restored backup must neither lower them nor drop a
+/// switch-off another process saves meanwhile (a save between the read and
+/// the write fails the stale-write check).
+pub fn replace_file_keeping_switch_offs(path: &Path, config: &ShellConfig) -> Result<()> {
+    replace(path, config, true)
+}
+
+fn replace(path: &Path, config: &ShellConfig, keep_switch_offs: bool) -> Result<()> {
     let target = symlink_target(path);
     let target = target.canonicalize().unwrap_or(target);
     if let Some(parent) = target.parent() {
@@ -545,6 +554,29 @@ pub fn replace_file(path: &Path, config: &ShellConfig) -> Result<()> {
     }
     let lock = mandara_theme::templates::WriteLock::new(&target)?;
     let before = mandara_theme::templates::FileStamp::at(lock.target())?;
+    let kept;
+    let config = if keep_switch_offs {
+        let live = fs::read_to_string(lock.target())
+            .ok()
+            .and_then(|text| parse_text(&text).ok())
+            .map(|live| live.plugins.switch_offs)
+            .unwrap_or_default();
+        if live == config.plugins.switch_offs {
+            config
+        } else {
+            let mut with = config.clone();
+            with.plugins.switch_offs = live;
+            kept = with;
+            &kept
+        }
+    } else {
+        config
+    };
+    let contents = format!(
+        "{HEADER}{}",
+        toml::to_string_pretty(config).context("serializing config")?
+    );
+    parse_text(&contents).context("the new config would not load")?;
     write_atomic_checked(&lock, before, contents.as_bytes())?;
     Ok(())
 }
@@ -1303,6 +1335,29 @@ mod tests {
         assert_eq!(studio.get().plugins.switch_offs("maintenance"), 3);
         assert_eq!(studio.finish_reload(loaded).unwrap(), ReloadOutcome::Changed);
         assert_eq!(studio.get().plugins.switch_offs("maintenance"), 4);
+    }
+
+    /// A whole-file replacement keeping the counts takes them from the file
+    /// it replaces, not from the config it was given.
+    #[test]
+    fn a_replacement_keeps_the_switch_off_counts_of_the_file_it_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut other = ConfigStore::open(&path).unwrap();
+        for _ in 0..3 {
+            cycle(&mut other, "maintenance");
+        }
+        other.flush().unwrap();
+        let mut stale = ShellConfig::default();
+        stale.plugins.switch_offs.insert("maintenance".into(), 2);
+        stale.plugins.switch_offs.insert("performance".into(), 1);
+        stale.bar_mut().height = 29.0;
+        replace_file_keeping_switch_offs(&path, &stale).unwrap();
+        let replaced = ConfigStore::open(&path).unwrap();
+        assert_eq!(replaced.get().plugins.switch_offs, other.get().plugins.switch_offs);
+        assert_eq!(replaced.get().bar().height, 29.0, "the rest is replaced");
+        replace_file(&path, &stale).unwrap();
+        assert_eq!(ConfigStore::open(&path).unwrap().get().plugins.switch_offs, stale.plugins.switch_offs, "a plain replacement writes what it is given");
     }
 
     #[test]
