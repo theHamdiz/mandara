@@ -806,29 +806,19 @@ impl StudioView {
                         place(&id_rm, lane, Lane::Tray, None, cx);
                     }),
             )
-            // The plugin menu belongs to the bar's designer (a sidebar tab's
-            // items keep drag and ×).
-            .when(
-                matches!(
-                    lane,
-                    Lane::Left | Lane::Center | Lane::Right | Lane::Side(..)
-                ),
-                |el| {
-                    el.on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
-                        let at = e.position();
-                        this.open_plugin_menu(
-                            Menu {
-                                id: id_menu.clone(),
-                                name: name_menu.clone(),
-                                from: lane,
-                                kind: MenuFor::Zone { index, len },
-                                at: (f32::from(at.x), f32::from(at.y)),
-                            },
-                            cx,
-                        );
-                    }))
-                },
-            )
+            .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                let at = e.position();
+                this.open_plugin_menu(
+                    Menu {
+                        id: id_menu.clone(),
+                        name: name_menu.clone(),
+                        from: lane,
+                        kind: MenuFor::Zone { index, len },
+                        at: (f32::from(at.x), f32::from(at.y)),
+                    },
+                    cx,
+                );
+            }))
             .on_drag(drag, |chip, _, _, cx| cx.new(|_| chip.clone()))
             // Dropping on an item inserts before it.
             .drag_over::<DragChip>(move |s, _, _, _| s.border_color(gpui::rgb(0x6aa0ff)).border_2())
@@ -988,7 +978,7 @@ impl StudioView {
             .children(left)
             .children(right);
         let pool = self.plugin_pool(cfg, p, window, cx);
-        let menu = self.plugin_menu(cfg, p, window, cx);
+        let menu = if self.tab_menu_open() { None } else { self.plugin_menu(cfg, p, window, cx) };
         div()
             .row()
             .flex_col()

@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Plugins open their settings where you click them.
+
+### New
+
+- **Plugin settings without leaving the page.** In Studio → Bars, click a
+  plugin on the bar, on a sidebar tab or in either list and choose Settings
+  to change it right there. Details opens in place too, from every page.
+
 ## 0.54.0 — 2026-12-18
 
 Plugins can offer theme switchers, bar tuners, whole Studio pages and

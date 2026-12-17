@@ -1056,7 +1056,8 @@ pub(super) fn unsupported_chip(p: &MandaraPalette) -> gpui::Div {
 }
 
 impl StudioView {
-    /// Opens `id`'s detail or settings modal (Plugins page underneath).
+    /// Opens `id`'s detail or settings modal over the current page, so what
+    /// you were doing there isn't interrupted.
     pub fn open_plugin(
         &mut self,
         id: &str,
@@ -1079,11 +1080,6 @@ impl StudioView {
         } else {
             view
         };
-        // From elsewhere (a deep link): the store front underneath.
-        if self.section != Section::Plugins {
-            self.plugins_tab = super::plugins_local::PluginsTab::default();
-        }
-        self.set_section(Section::Plugins);
         let reopening = self.modal.open
             && self
                 .modal
@@ -1173,6 +1169,13 @@ impl StudioView {
         let a = self.modal.appear.value();
         if !self.modal.open && a <= f32::EPSILON {
             self.modal.target = None;
+            // Leaving the page frees its pictures; the modal's own go here.
+            if self.section != Section::Plugins {
+                cx.defer(store::covers_release);
+            }
+            if !super::shows_plugin_art(self.section) {
+                cx.defer(mandara_ui::plugin_art::release);
+            }
             return None;
         }
         let generation = cx.global::<PluginRegistry>().generation;
