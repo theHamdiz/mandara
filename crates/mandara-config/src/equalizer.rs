@@ -210,7 +210,7 @@ impl NameError {
         match self {
             NameError::Empty => t("Give the preset a name").to_string(),
             NameError::TooLong => tf("Preset names are at most {count} characters", &[("count", &MAX_NAME_CHARS)]),
-            NameError::BadCharacters => t("Preset names can't contain slashes, control characters or start with a dot").to_string(),
+            NameError::BadCharacters => t("Preset names can't start with a dot or contain slashes or control characters").to_string(),
             NameError::Reserved => t("That name belongs to a built-in preset").to_string(),
             NameError::Taken => t("You already have a preset with that name").to_string(),
             NameError::TooMany => tf("At most {count} presets can be saved; delete one first", &[("count", &MAX_PRESETS)]),

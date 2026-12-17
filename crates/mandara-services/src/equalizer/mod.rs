@@ -40,6 +40,9 @@ pub const CLI: &str = "pw-cli";
 pub const CHECK_EVERY: Duration = Duration::from_secs(2);
 /// A process whose sink hasn't shown up after this long is restarted.
 pub const SINK_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a waiting `stop` checks that the worker is done (shell exit
+/// only; never user-perceivable).
+const STOP_POLL: Duration = Duration::from_millis(10);
 
 /// `pipewire` on `$PATH`.
 pub fn find_program() -> Option<PathBuf> {
@@ -198,7 +201,7 @@ impl<S: Spawner, A: Audio> Worker<S, A> {
                 self.sup.set_restore(Some(route.target.clone()));
             }
             if sink.is_none() && self.sup.running_since().is_some_and(|at| now.saturating_duration_since(at) >= SINK_TIMEOUT) {
-                self.sup.fail(now, t("its sink never appeared").to_string(), events);
+                self.sup.fail(now, t("Its output didn't appear in time").to_string(), events);
             }
         }
         self.update_status(&snap, sink.is_some());
@@ -292,7 +295,7 @@ impl Equalizer {
         let (Some(wait), Some(thread)) = (wait, self.thread.take()) else { return };
         let until = Instant::now() + wait;
         while !thread.is_finished() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(STOP_POLL);
         }
         if thread.is_finished() {
             let _ = thread.join();

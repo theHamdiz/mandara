@@ -259,13 +259,11 @@ impl<S: Spawner> Supervisor<S> {
             self.write_conf();
             return Applied::Live;
         }
-        self.stop_child(events);
         self.start(now, events)
     }
 
     /// Starts over with the current plan (a live change didn't take).
     pub fn restart(&mut self, now: Instant, events: &mut Vec<Event>) -> Applied {
-        self.stop_child(events);
         self.retry_at = None;
         self.start(now, events)
     }
