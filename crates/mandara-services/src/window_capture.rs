@@ -209,9 +209,12 @@ fn start_copy(shm: &wl_shm::WlShm, s: &session::ExtImageCopyCaptureSessionV1, jo
 
 /// Read a completed shm frame, release its Wayland resources and fit the owned pixels to the preview limit.
 fn finish_copy(mut c: Copy, max: (u32, u32)) -> Result<image::RgbaImage> {
-    let mut data = vec![0u8; c.stride as usize * c.height as usize];
+    // Room for the RGBA result too, so a 24-bit frame grows in place
+    // (zeroed pages past the frame cost nothing until written).
+    let len = c.stride as usize * c.height as usize;
+    let mut data = vec![0u8; len.max(c.width as usize * c.height as usize * crate::screencopy::RGBA_BYTES)];
     c.file.seek(SeekFrom::Start(0))?;
-    c.file.read_exact(&mut data)?;
+    c.file.read_exact(&mut data[..len])?;
     c.frame.destroy();
     c.buffer.destroy();
     c.pool.destroy();
