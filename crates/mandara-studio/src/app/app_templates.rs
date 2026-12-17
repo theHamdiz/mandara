@@ -1008,8 +1008,7 @@ fn card_frame(row: &Row, on: bool, switch: gpui::Stateful<gpui::Div>, action: gp
 fn template_card(row: &Row, on: bool, [switch_focus, action_focus]: [gpui::FocusHandle; 2], p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
     let focus = p.primary.hsla();
     let entry = row.entry.clone();
-    let switch = div()
-        .id(row.switch_id.clone())
+    let switch = super::keyboard::switch_role(div().id(row.switch_id.clone()), row.name.clone(), on)
         .cursor_pointer()
         .flex_none()
         .track_focus(&switch_focus)
