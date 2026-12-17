@@ -763,10 +763,11 @@ pub fn thumbnails(cx: &mut App) -> Entity<Thumbnails> {
 /// Sets the wallpaper (the theme follows it when "match colors" is on —
 /// see [`reconcile_theme`]).
 pub fn apply(path: PathBuf, cx: &mut App) {
-    // A video still converting for another choice is no longer wanted.
-    crate::wallpaper_convert::applied(&path, cx);
     crate::plugins::external::live::stop_all(cx);
-    update_config(cx, |c| c.wallpaper.path = Some(path));
+    update_config(cx, |c| c.wallpaper.path = Some(path.clone()));
+    // A video still converting for another choice is no longer wanted. Asked
+    // once the config holds `path`, so the clip it replaced isn't in use.
+    crate::wallpaper_convert::applied(&path, cx);
 }
 
 /// Keeps the theme source consistent with `wallpaper.match_colors`:

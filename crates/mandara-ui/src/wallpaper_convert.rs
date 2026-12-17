@@ -310,23 +310,46 @@ pub fn unshowable(path: PathBuf, error: String, cx: &mut App) {
     .detach();
 }
 
-/// `path` became the wallpaper: a conversion of anything else is
-/// cancelled, and an earlier refusal is no longer news.
+/// `path` became the wallpaper (the config already holds it): a conversion
+/// of anything no longer wanted is cancelled, and an earlier refusal is no
+/// longer news.
 pub fn applied(path: &Path, cx: &mut App) {
     let Some(state) = cx.try_global::<Conversions>() else { return };
     if state.job.as_ref().is_none_or(|j| j.source == path) && state.problem.is_none() {
         return;
     }
+    let used = in_use(cx);
     let state = cx.global_mut::<Conversions>();
     state.problem = None;
-    if let Some(job) = state.job.take_if(|j| j.source != path) {
+    if let Some(job) = state.job.take_if(|j| unwanted((&j.source, j.apply), path, &used)) {
         job.cancel.store(true, Ordering::Release);
-        // The desktop's own request may still be needed (another display).
-        if !job.apply {
-            state.waiting.push(job.source);
-        }
     }
     next_waiting(cx);
+}
+
+/// Whether the running conversion (its clip, and whether you chose it) is
+/// unwanted once `path` is the wallpaper. Your earlier choice is replaced;
+/// the desktop's own request keeps running while another display, a
+/// variant or the slideshow still shows its clip (`in_use`), rather than
+/// starting over.
+fn unwanted((clip, chosen): (&Path, bool), path: &Path, in_use: &[PathBuf]) -> bool {
+    clip != path && (chosen || !in_use.iter().any(|used| used == clip))
+}
+
+/// Whether `source` is on screen now: the wallpaper a display shows (its
+/// own, the light / dark one, or the main one).
+fn on_screen(source: &Path, cx: &App) -> bool {
+    let cfg = crate::state::config(cx).read(cx).get();
+    shown_by(&cfg.wallpaper, cfg.theme.mode.is_dark(), source)
+}
+
+fn shown_by(w: &mandara_config::WallpaperConfig, dark: bool, source: &Path) -> bool {
+    w.variants
+        .monitors
+        .keys()
+        .map(|display| Some(display.as_str()))
+        .chain([None])
+        .any(|display| mandara_config::desktop::effective_wallpaper(w.path.as_ref(), &w.variants, display, dark).as_deref() == Some(source))
 }
 
 /// Starts converting `source` (`apply`: you chose it, so it becomes the
@@ -440,7 +463,7 @@ fn on_msg(source: PathBuf, generation: u64, msg: Msg, cx: &mut App) {
                     let now = crate::state::config(cx).read(cx).get().wallpaper.path.clone();
                     let apply = job.apply && now == job.was;
                     finished(&source, apply, cx);
-                    let body = if apply || now.as_deref() == Some(source.as_path()) { t("It plays as your wallpaper now.") } else { t("Choose it again to make it your wallpaper.") };
+                    let body = if apply || on_screen(&source, cx) { t("It plays as your wallpaper now.") } else { t("Choose it again to make it your wallpaper.") };
                     notify(tf("{name} is ready", &[("name", &name(&source))]), body.to_string(), cx);
                 }
                 Err(ConvertError::Cancelled) => {}
@@ -521,6 +544,38 @@ mod tests {
         // Your choice replaces the running job; the desktop's goes back in line.
         assert_eq!(plan(Some((b, false)), a, true), Plan::Replace(Some(b.to_path_buf())));
         assert_eq!(plan(Some((b, true)), a, true), Plan::Replace(None));
+    }
+
+    /// Choosing a wallpaper replaces your earlier choice, but a clip the
+    /// desktop still shows elsewhere keeps converting instead of starting
+    /// over; one nothing shows any more stops.
+    #[test]
+    fn a_new_wallpaper_stops_only_conversions_no_longer_wanted() {
+        let (old, clip, dunes) = (Path::new("/w/old.mp4"), Path::new("/w/clip.mp4"), Path::new("/w/dunes.jpg"));
+        // The config already holds dunes.jpg: the clip it replaced is gone.
+        let used = [dunes.to_path_buf(), clip.to_path_buf()];
+        assert!(unwanted((old, false), dunes, &used), "the replaced clip stops");
+        assert!(!unwanted((clip, false), dunes, &used), "another display still shows it");
+        assert!(unwanted((clip, true), dunes, &used), "your earlier choice is replaced");
+        assert!(!unwanted((dunes, true), dunes, &used));
+    }
+
+    /// The ready notice says a clip plays when a display shows it, also
+    /// through its own wallpaper or the light / dark one.
+    #[test]
+    fn a_clip_a_display_shows_counts_as_on_screen() {
+        let (clip, still) = (PathBuf::from("/w/clip.mp4"), PathBuf::from("/w/still.jpg"));
+        let mut w = mandara_config::WallpaperConfig { path: Some(still.clone()), ..Default::default() };
+        assert!(shown_by(&w, true, &still));
+        assert!(!shown_by(&w, true, &clip));
+        w.variants.monitors.insert("DP-1".into(), clip.clone());
+        assert!(shown_by(&w, true, &clip), "one display's own");
+        w.variants.monitors.clear();
+        w.variants.dark = Some(clip.clone());
+        assert!(shown_by(&w, true, &clip), "the dark one, while dark");
+        assert!(!shown_by(&w, false, &clip), "not while light");
+        w.slideshow.playlist.push(PathBuf::from("/w/later.mp4"));
+        assert!(!shown_by(&w, false, Path::new("/w/later.mp4")), "a later slide isn't on screen yet");
     }
 
     #[test]
