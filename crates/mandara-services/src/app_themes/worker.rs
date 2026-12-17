@@ -375,19 +375,22 @@ impl Worker {
     /// requests carry on, and the next export after this one starts fresh.
     /// The templates the stopped exports were to undo (`theme apps disable`
     /// switched them off, [`Inputs::retire`]) are undone alone in their
-    /// place, by the newest of those requests' configuration (what is
-    /// switched off, and whether setup commands may run), and that undo
-    /// answers their callers.
-    pub fn stop_exports(&self) {
+    /// place, by `now`, the integrations as they are at the switch-off (what
+    /// is switched off, and whether setup commands may run), never a queued
+    /// snapshot; that undo answers their callers. An export an earlier
+    /// switch-off already stopped handed its templates to that switch-off's
+    /// undo and adds nothing more.
+    pub fn stop_exports(&self, now: &IntegrationsConfig) {
         let retire = {
             let mut requests = self.requests.lock();
+            let active_running = requests.active.as_ref().is_some_and(|request| !stopped(&request.inputs, request.generation, &self.stopped));
             self.stopped.fetch_max(self.generation.load(Ordering::Acquire), Ordering::AcqRel);
             requests.completed = None;
             let Requests { pending, active, .. } = &mut *requests;
             // The pending request is the newest; the active one's callers
             // join it. A stopped export that retires nothing just ends.
             let pending = pending.take_if(|request| request.inputs.undo_only.is_none());
-            let active = active.as_mut().filter(|request| request.inputs.undo_only.is_none() && !request.inputs.retire.is_empty());
+            let active = active.as_mut().filter(|request| active_running && request.inputs.undo_only.is_none() && !request.inputs.retire.is_empty());
             let mut undo: Option<(Inputs, Vec<async_channel::Sender<Arc<Report>>>)> = None;
             for (inputs, replies) in pending.map(|request| (request.inputs, request.replies)).into_iter().chain(active.map(|request| (request.inputs.clone(), std::mem::take(&mut request.replies)))) {
                 if inputs.retire.is_empty() {
@@ -409,7 +412,8 @@ impl Worker {
             }
             undo
         };
-        if let Some((undo, replies)) = retire {
+        if let Some((mut undo, replies)) = retire {
+            undo.integrations = now.clone();
             self.queue(undo, true, replies);
         }
     }
@@ -447,11 +451,12 @@ fn export_at(
         // nothing to undo, and nothing created. Otherwise wait for an apply
         // under way (Studio's or the shell's) before reading its record, so
         // the first apply's record is never missed.
+        // A template switched back on since is reported in both cases.
         if !super::file_io::present(&locations.config.join("mandara/generated"))? {
-            return Ok(Report::default());
+            return Ok(apply::still_on(&inputs.integrations.app_themes, templates));
         }
         let _lock = locations.lock()?;
-        if superseded() || cancel.load(Ordering::Acquire) || !super::file_io::present(&locations.applied())? {
+        if superseded() || cancel.load(Ordering::Acquire) {
             return Ok(Report::default());
         }
         return apply::retire_disabled(&inputs.integrations.app_themes, templates, locations, cancel, superseded);
@@ -813,7 +818,7 @@ mod tests {
         let mut other = inputs();
         other.font_family = "Other".into();
         let queued = b.worker.submit(other, false);
-        b.worker.stop_exports();
+        b.worker.stop_exports(&inputs().integrations);
         // The export waiting behind it never starts.
         assert!(stopped_report(&queued.recv_blocking().unwrap()));
         b.release.send(()).unwrap();
@@ -834,7 +839,7 @@ mod tests {
         let b = blocked();
         let running = b.worker.submit(inputs(), true);
         b.started.recv().unwrap();
-        b.worker.stop_exports();
+        b.worker.stop_exports(&inputs().integrations);
         // Back on before the stopped export finished, with the same inputs.
         let fresh = b.worker.submit(inputs(), false);
         b.release.send(()).unwrap();
@@ -843,7 +848,7 @@ mod tests {
         assert!(fresh.errors.is_empty(), "{:?}", fresh.errors);
         assert_eq!(b.calls.load(Ordering::SeqCst), 2);
         // And an export finished before the switch-off isn't reused after it.
-        b.worker.stop_exports();
+        b.worker.stop_exports(&inputs().integrations);
         assert!(b.worker.submit(inputs(), false).recv_blocking().unwrap().errors.is_empty());
         assert_eq!(b.calls.load(Ordering::SeqCst), 3);
     }
@@ -854,7 +859,7 @@ mod tests {
         let b = blocked();
         let running = b.worker.submit(undo(&["user:a"]), true);
         b.started.recv().unwrap();
-        b.worker.stop_exports();
+        b.worker.stop_exports(&inputs().integrations);
         b.release.send(()).unwrap();
         assert!(running.recv_blocking().unwrap().errors.is_empty());
         assert!(!b.first_stopped.load(Ordering::SeqCst));
@@ -863,7 +868,7 @@ mod tests {
         let export = b.worker.submit(inputs(), true);
         b.started.recv().unwrap();
         let waiting = b.worker.submit(undo(&["user:a"]), true);
-        b.worker.stop_exports();
+        b.worker.stop_exports(&inputs().integrations);
         b.release.send(()).unwrap();
         assert!(!export.recv_blocking().unwrap().errors.is_empty());
         assert!(waiting.recv_blocking().unwrap().errors.is_empty());
@@ -914,7 +919,7 @@ mod tests {
         let b = blocked();
         let running = b.worker.submit(disable("community:bat"), true);
         b.started.recv().unwrap();
-        b.worker.stop_exports();
+        b.worker.stop_exports(&inputs().integrations);
         b.release.send(()).unwrap();
         let report = running.recv_blocking().unwrap();
         assert!(report.errors.is_empty(), "the undo answers: {:?}", report.errors);
@@ -924,7 +929,7 @@ mod tests {
         let export = b.worker.submit(inputs(), true);
         b.started.recv().unwrap();
         let waiting = b.worker.submit(disable("user:own"), true);
-        b.worker.stop_exports();
+        b.worker.stop_exports(&inputs().integrations);
         b.release.send(()).unwrap();
         assert!(stopped_report(&export.recv_blocking().unwrap()));
         assert!(waiting.recv_blocking().unwrap().errors.is_empty());
@@ -959,7 +964,7 @@ mod tests {
         b.started.recv().unwrap();
         let waiting = b.worker.submit(disable("community:bat"), true);
         let automatic = b.worker.submit(inputs(), false);
-        b.worker.stop_exports();
+        b.worker.stop_exports(&inputs().integrations);
         b.release.send(()).unwrap();
         assert!(stopped_report(&export.recv_blocking().unwrap()));
         for caller in [waiting, automatic] {
@@ -1016,10 +1021,10 @@ mod tests {
         assert!(!locations.applied().exists());
     }
 
-    /// At a switch-off the undo is built from the newest request's
-    /// configuration, never a superseded export's snapshot: what is
-    /// switched off now and whether setup commands may run. The older
-    /// request adds only its templates and callers.
+    /// At a switch-off the undo is built from the integrations as they are
+    /// then, never a queued or running export's snapshot: what is switched
+    /// off now and whether setup commands may run. The newest request is
+    /// the rest of its base; the older adds only its templates and callers.
     #[test]
     fn a_switch_off_undoes_by_the_newest_configuration() {
         let b = blocked();
@@ -1029,9 +1034,11 @@ mod tests {
         b.started.recv().unwrap();
         let mut newer = disable("community:b");
         newer.font_family = "Newer".into();
-        newer.integrations.app_themes.run_hooks = false;
+        newer.integrations.app_themes.run_hooks = true;
         let waiting = b.worker.submit(newer, true);
-        b.worker.stop_exports();
+        let mut now = inputs().integrations;
+        now.app_themes.run_hooks = false;
+        b.worker.stop_exports(&now);
         b.release.send(()).unwrap();
         for caller in [running, waiting] {
             assert!(caller.recv_blocking().unwrap().errors.is_empty());
@@ -1041,9 +1048,60 @@ mod tests {
         let mut templates = undo.undo_only.clone().unwrap();
         templates.sort();
         assert_eq!(templates, ["community:a", "community:b"], "both disables are undone");
-        assert!(!undo.integrations.app_themes.run_hooks, "the newer permission holds");
+        assert!(!undo.integrations.app_themes.run_hooks, "the permission at the switch-off holds");
         assert_eq!(undo.font_family, "Newer");
         assert_eq!(seen.len(), 2, "one undo for both");
+    }
+
+    /// With only the running export to stop (nothing newer queued), the
+    /// undo still takes the setup-command permission as it is at the
+    /// switch-off, not the export's own snapshot.
+    #[test]
+    fn a_switch_off_undo_never_runs_setup_commands_turned_off_since() {
+        let b = blocked();
+        let mut running = disable("community:bat");
+        running.integrations.app_themes.run_hooks = true;
+        let caller = b.worker.submit(running, true);
+        b.started.recv().unwrap();
+        let mut now = inputs().integrations;
+        now.app_themes.run_hooks = false;
+        b.worker.stop_exports(&now);
+        b.release.send(()).unwrap();
+        assert!(caller.recv_blocking().unwrap().errors.is_empty());
+        let seen = b.seen.lock().unwrap();
+        let undo = seen.last().unwrap();
+        assert_eq!(undo.undo_only.as_deref(), Some(&["community:bat".to_owned()][..]));
+        assert!(!undo.integrations.app_themes.run_hooks);
+    }
+
+    /// A second switch-off (off, on and off again while an export is still
+    /// stuck) adds nothing from that export: the first switch-off's undo
+    /// already took its templates, and its old snapshot never replaces the
+    /// newer undo waiting.
+    #[test]
+    fn a_second_switch_off_leaves_the_newer_undo_alone() {
+        let b = blocked();
+        let mut stuck = disable("community:a");
+        stuck.font_family = "Stale".into();
+        let first = b.worker.submit(stuck, true);
+        b.started.recv().unwrap();
+        b.worker.stop_exports(&inputs().integrations);
+        // Off: the next disable is an undo, and takes the first undo along.
+        let mut later = undo(&["community:b"]);
+        later.font_family = "Fresh".into();
+        let second = b.worker.submit(later, true);
+        b.worker.stop_exports(&inputs().integrations);
+        b.release.send(()).unwrap();
+        for caller in [first, second] {
+            assert!(caller.recv_blocking().unwrap().errors.is_empty());
+        }
+        let seen = b.seen.lock().unwrap();
+        let undo = seen.last().unwrap();
+        let mut templates = undo.undo_only.clone().unwrap();
+        templates.sort();
+        assert_eq!(templates, ["community:a", "community:b"]);
+        assert_eq!(undo.font_family, "Fresh", "the newer undo stands");
+        assert_eq!(seen.len(), 2, "the stuck export, then one undo");
     }
 
     /// A template named for undoing but switched back on since is left
@@ -1060,6 +1118,17 @@ mod tests {
         let report = apply::retire_disabled(&config, &["user:on".into(), "user:off".into()], &locations, &AtomicBool::new(false), &|| false).unwrap();
         assert_eq!(report.errors.get("user:on").map(String::as_str), Some(apply::STILL_ON));
         assert!(!report.errors.contains_key("user:off"), "a template switched off is no error");
+        // Through the undo itself, before any apply made its folder or
+        // record: the caller still hears it.
+        let mut asked = undo(&["user:on", "user:off"]);
+        asked.integrations.app_themes = config;
+        let cancel = AtomicBool::new(false);
+        let report = export_at(&asked, &locations, &cancel, &|| false).unwrap();
+        assert_eq!(report.errors.get("user:on").map(String::as_str), Some(apply::STILL_ON), "no folder yet");
+        std::fs::create_dir_all(locations.config.join("mandara/generated")).unwrap();
+        let report = export_at(&asked, &locations, &cancel, &|| false).unwrap();
+        assert_eq!(report.errors.get("user:on").map(String::as_str), Some(apply::STILL_ON), "no record yet");
+        assert_eq!(report.errors.len(), 1);
     }
 
     /// Work a command deferred is gated as it is submitted: with App
