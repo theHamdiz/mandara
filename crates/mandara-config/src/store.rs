@@ -1639,6 +1639,25 @@ mod tests {
         assert!(hdmi.get("future_option").is_none(), "not moved to a neighbour");
     }
 
+    /// The same through a save: every behaviour stays in the file, the
+    /// anonymous ones after a named one too, also on the save after that.
+    #[test]
+    fn a_partly_named_list_survives_unrelated_saves() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let text = "[[idle.behaviors]]\nname = \"sleep\"\ncommand = \"suspend\"\npower = \"later\"\n\
+                    [[idle.behaviors]]\nname = \"dim\"\ncommand = \"dim\"\npower = \"later\"\n\
+                    [[idle.behaviors]]\nname = \"dim\"\ncommand = \"dim more\"\n";
+        fs::write(&path, text).unwrap();
+        let original = file_table(&path)["idle"]["behaviors"].clone();
+        let mut store = ConfigStore::open(&path).unwrap();
+        for mass in [2.0, 3.0] {
+            store.update(|c| c.motion.mass = mass);
+            store.flush().unwrap();
+            assert_eq!(file_table(&path)["idle"]["behaviors"], original, "save at mass {mass}");
+        }
+    }
+
     /// The log names the setting and the kind of value, never the value.
     #[test]
     fn an_unreadable_value_is_never_logged() {

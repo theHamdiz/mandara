@@ -305,9 +305,10 @@ impl Work<'_> {
                 });
                 let before = self.repairs.len();
                 let mut contained = self.refine(root, nav, raw);
-                if contained && guarded && self.repairs[before..].iter().any(|repair| repair.removed) {
-                    // A value it had to guess (a default where the entry in
-                    // use has none to keep) could widen when it runs: the
+                if contained && guarded && self.repairs.len() > before {
+                    // A value it had to guess (a default) could widen when
+                    // it runs, and one kept from the entry in use could go
+                    // with the file's command where neither ran it: the
                     // entry in use takes its place whole, or none does.
                     self.repairs.truncate(before);
                     contained = false;
@@ -527,6 +528,17 @@ pub(crate) fn preserved(file: &Table, repairs: &[Repair]) -> Vec<Repair> {
             units.push(unit);
         }
     }
+    // A list carried over whole already has every value under it as
+    // written: a unit inside it, put back first, would make the list differ
+    // from the one read and keep the whole list from being written back.
+    let whole: Vec<Vec<Step>> = repairs
+        .iter()
+        .filter_map(|repair| {
+            let list = repair.steps.iter().position(|step| matches!(step, Step::Item { id: None, .. }))?;
+            Some(repair.steps[..list].to_vec())
+        })
+        .collect();
+    units.retain(|unit| !whole.iter().any(|list| unit.steps.len() > list.len() && unit.steps.starts_with(list)));
     units
 }
 
@@ -1105,20 +1117,41 @@ mod tests {
             assert!(salvaged.repairs.iter().all(|repair| repair.removed));
         }
         // Under its own name, it keeps the conditions in use.
-        let named = behaviours.replacen("name = \"dim\"\ncommand = \"suspend\"", "name = \"sleep\"\ncommand = \"suspend\"", 1);
+        let named = behaviours.replacen("name = \"dim\"\ncommand = \"suspend\"", "name = \"sleep\"\ncommand = \"systemctl suspend\"", 1);
         let mut base = ShellConfig::default();
         base.idle.behaviors = vec![crate::power::IdleBehavior {
             name: "sleep".into(),
-            command: "suspend".into(),
+            command: "lock".into(),
             power: PowerSource::Ac,
             ..Default::default()
         }];
         base.hooks.rules = vec![crate::power::HookRule { event: HookEvent::WallpaperChanged, command: "backup".into(), ..Default::default() }];
         let salvaged = salvage(&named, Some(&base)).unwrap();
         let sleep = salvaged.config.idle.behaviors.iter().find(|b| b.name == "sleep").unwrap();
-        assert_eq!(sleep.power, PowerSource::Ac);
+        // Whole: never the file's command with the power source in use.
+        assert_eq!((sleep.command.as_str(), sleep.power), ("lock", PowerSource::Ac));
         // A hook has no identity: left out rather than run on another event.
         assert!(salvaged.config.hooks.rules.is_empty());
+    }
+
+    /// A list where only some entries have an identity, with the named
+    /// one repaired first: the list goes back whole, with every entry.
+    #[test]
+    fn a_list_carried_whole_keeps_its_anonymous_entries_after_a_named_one() {
+        let text = format!(
+            "[[idle.behaviors]]\nname = \"sleep\"\ncommand = \"suspend\"\npower = \"{FUTURE}\"\n\
+             [[idle.behaviors]]\nname = \"dim\"\ncommand = \"dim\"\npower = \"{FUTURE}\"\n\
+             [[idle.behaviors]]\nname = \"dim\"\ncommand = \"dim more\"\n"
+        );
+        let file: Table = toml::from_str(&text).unwrap();
+        let salvaged = salvage(&text, None).unwrap();
+        let units = preserved(&file, &salvaged.repairs);
+        assert_eq!(units.len(), 1, "only the whole list: {:?}", units.iter().map(Repair::path).collect::<Vec<_>>());
+        let after = crate::profiles::to_table(&salvaged.config).unwrap();
+        let mut out = after.clone();
+        let written = restore(&mut out, &after, &units);
+        assert_eq!(written.len(), 1);
+        assert_eq!(out["idle"]["behaviors"], file["idle"]["behaviors"]);
     }
 
     #[test]
