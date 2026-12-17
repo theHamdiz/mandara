@@ -738,6 +738,7 @@ pub fn mandara_label(words: &str) -> Option<&'static str> {
         "wallpaper picker toggle" => tk("Wallpaper picker"),
         "switcher next" => tk("Next window (Alt+Tab)"),
         "switcher prev" => tk("Previous window"),
+        "switcher open --grouped" | "switcher next --grouped" => tk("Windows by workspace"),
         "audio mute-all toggle" => tk("Mute all sound"),
         "audio volume up" => tk("Volume up"),
         "audio volume down" => tk("Volume down"),
@@ -870,6 +871,10 @@ mod tests {
             Some("Clipboard history")
         );
         assert_eq!(mandara_label("weather refresh"), None);
+        // A key bound to the grouped switcher reads as such (#377).
+        assert_eq!(mandara_label("switcher  open --grouped"), Some("Windows by workspace"));
+        assert_eq!(mandara_label("switcher next --grouped"), Some("Windows by workspace"));
+        assert_eq!(mandara_label("switcher next"), Some("Next window (Alt+Tab)"));
     }
 
     #[test]
