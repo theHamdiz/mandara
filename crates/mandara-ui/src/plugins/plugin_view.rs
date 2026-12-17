@@ -571,7 +571,8 @@ fn image(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mu
 }
 
 /// Picture elements remembered by [`remember_shown`]; past it the map
-/// starts over (their pictures stay cached until superseded again).
+/// starts over and lets go of its pictures (one still on screen is read
+/// again on its next draw).
 const MAX_SHOWN_PICTURES: usize = 256;
 
 /// A plugin image element in one window: one plugin's bar draws the same
@@ -587,25 +588,45 @@ thread_local! {
 /// before leaves GPUI's image cache and the atlases unless another element
 /// still draws it: a view showing album covers kept every cover it ever
 /// showed. Bars on monitors with different scales draw their own copies
-/// under the same ids, so each window's are its own.
+/// under the same ids, so each window's are its own, and a closed window's
+/// (a floating panel docked again, a monitor unplugged) go too.
 fn remember_shown(window: gpui::WindowId, id: &ElementId, path: &std::path::Path, cx: &mut App) {
-    if let Some(old) = SHOWN.with_borrow_mut(|shown| supersede(shown, (window, id.clone()), path)) {
+    let gone = SHOWN.with_borrow_mut(|shown| supersede(shown, (window, id.clone()), path, || cx.windows().iter().map(|w| w.window_id()).collect()));
+    if !gone.is_empty() {
         // Deferred: the window being drawn is reached only outside its update.
-        cx.defer(move |cx| crate::image_cache::forget_path(&old, cx));
+        cx.defer(move |cx| {
+            for old in &gone {
+                crate::image_cache::forget_path(old, cx);
+            }
+        });
     }
 }
 
-/// [`remember_shown`]'s bookkeeping: the picture `id` stops drawing, when no
-/// other element draws it. Allocates only when the picture changes.
-fn supersede(shown: &mut std::collections::HashMap<ShownKey, PathBuf>, id: ShownKey, path: &std::path::Path) -> Option<PathBuf> {
+/// [`remember_shown`]'s bookkeeping: `id` now draws `path`. Returns the
+/// pictures no element draws any more: the one `id` drew before, and those
+/// of windows no longer open (`open` lists them, asked only when a picture
+/// changes, so a redraw costs one lookup and no allocation).
+fn supersede(shown: &mut std::collections::HashMap<ShownKey, PathBuf>, id: ShownKey, path: &std::path::Path, open: impl FnOnce() -> Vec<gpui::WindowId>) -> Vec<PathBuf> {
     if shown.get(&id).is_some_and(|p| p == path) {
-        return None;
+        return Vec::new();
     }
+    let open = open();
+    let mut gone = Vec::new();
+    shown.retain(|(window, _), p| {
+        let keep = open.contains(window);
+        if !keep {
+            gone.push(std::mem::take(p));
+        }
+        keep
+    });
     if shown.len() >= MAX_SHOWN_PICTURES && !shown.contains_key(&id) {
-        *shown = std::collections::HashMap::new();
+        gone.extend(std::mem::take(shown).into_values());
     }
-    let old = shown.insert(id, path.to_path_buf())?;
-    (!shown.values().any(|p| *p == old)).then_some(old)
+    gone.extend(shown.insert(id, path.to_path_buf()));
+    gone.sort_unstable();
+    gone.dedup();
+    gone.retain(|p| !shown.values().any(|q| q == p));
+    gone
 }
 
 /// Most views remembered as waiting for a picture at once (each redraw
@@ -764,18 +785,22 @@ mod tests {
     fn a_replaced_picture_is_forgotten_once_nothing_draws_it() {
         let mut shown = std::collections::HashMap::new();
         let window = gpui::WindowId::from(1);
+        let open = || vec![window];
         let (a, b) = ((window, ElementId::Name("media#3".into())), (window, ElementId::Name("other#1".into())));
         let (one, two) = (std::path::Path::new("/c/cover-1.jpg"), std::path::Path::new("/c/cover-2.jpg"));
-        assert_eq!(supersede(&mut shown, a.clone(), one), None, "the first picture replaces nothing");
-        assert_eq!(supersede(&mut shown, a.clone(), one), None, "redrawing the same picture");
-        assert_eq!(supersede(&mut shown, b.clone(), one), None);
-        assert_eq!(supersede(&mut shown, a, two), None, "another element still draws cover 1");
-        assert_eq!(supersede(&mut shown, b, two), Some(one.to_path_buf()), "nothing draws cover 1 any more");
+        let none: Vec<PathBuf> = Vec::new();
+        assert_eq!(supersede(&mut shown, a.clone(), one, open), none, "the first picture replaces nothing");
+        assert_eq!(supersede(&mut shown, a.clone(), one, || unreachable!("a redraw asks nothing")), none, "redrawing the same picture");
+        assert_eq!(supersede(&mut shown, b.clone(), one, open), none);
+        assert_eq!(supersede(&mut shown, a, two, open), none, "another element still draws cover 1");
+        assert_eq!(supersede(&mut shown, b, two, open), vec![one.to_path_buf()], "nothing draws cover 1 any more");
         assert_eq!(shown.len(), 2);
+        let mut forgotten = Vec::new();
         for i in 0..MAX_SHOWN_PICTURES + 1 {
-            supersede(&mut shown, (window, ElementId::Name(format!("v#{i}").into())), two);
+            forgotten.extend(supersede(&mut shown, (window, ElementId::Name(format!("v#{i}").into())), std::path::Path::new(&format!("/c/v{i}.jpg")), open));
         }
         assert!(shown.len() <= MAX_SHOWN_PICTURES, "bounded: {}", shown.len());
+        assert!(forgotten.contains(&two.to_path_buf()) && forgotten.contains(&std::path::PathBuf::from("/c/v0.jpg")), "starting over lets go of the pictures it held");
     }
 
     /// One plugin's bar on two monitors at different scales: the same
@@ -786,13 +811,35 @@ mod tests {
         let cover = ElementId::Name("plg-media-0#7".into());
         let (laptop, external) = (gpui::WindowId::from(1), gpui::WindowId::from(2));
         let (at_1_5, at_1) = (std::path::Path::new("/c/fit72x72-cover.jpg"), std::path::Path::new("/c/fit48x48-cover.jpg"));
+        let both = || vec![laptop, external];
         for _ in 0..3 {
-            assert_eq!(supersede(&mut shown, (laptop, cover.clone()), at_1_5), None);
-            assert_eq!(supersede(&mut shown, (external, cover.clone()), at_1), None, "redraws never evict the other monitor's copy");
+            assert!(supersede(&mut shown, (laptop, cover.clone()), at_1_5, both).is_empty());
+            assert!(supersede(&mut shown, (external, cover.clone()), at_1, both).is_empty(), "redraws never evict the other monitor's copy");
         }
         // A new cover on one monitor lets go of that monitor's old copy only.
         let next = std::path::Path::new("/c/fit72x72-next.jpg");
-        assert_eq!(supersede(&mut shown, (laptop, cover), next), Some(at_1_5.to_path_buf()));
+        assert_eq!(supersede(&mut shown, (laptop, cover), next, both), vec![at_1_5.to_path_buf()]);
+    }
+
+    /// A floating panel docked again: its window closes, and the picture it
+    /// drew goes once the bar draws another, even under the same element id.
+    #[test]
+    fn a_closed_windows_pictures_are_let_go() {
+        let mut shown = std::collections::HashMap::new();
+        let cover = ElementId::Name("plg-media-0#7".into());
+        let (bar, floating) = (gpui::WindowId::from(1), gpui::WindowId::from(2));
+        let (a, b) = (std::path::Path::new("/c/a.jpg"), std::path::Path::new("/c/b.jpg"));
+        assert!(supersede(&mut shown, (bar, cover.clone()), a, || vec![bar, floating]).is_empty());
+        assert!(supersede(&mut shown, (floating, cover.clone()), a, || vec![bar, floating]).is_empty());
+        // The floating window closes; the bar moves on to cover B.
+        assert_eq!(supersede(&mut shown, (bar, cover.clone()), b, || vec![bar]), vec![a.to_path_buf()], "nothing open draws A");
+        assert_eq!(shown.len(), 1, "the closed window's entry is gone");
+        // A closed window's picture still drawn by an open one stays.
+        let other = gpui::WindowId::from(3);
+        assert!(supersede(&mut shown, (other, cover.clone()), b, || vec![bar, other]).is_empty());
+        // The bar's window closes too: B, still drawn in window 3, stays.
+        assert!(supersede(&mut shown, (other, ElementId::Name("x#1".into())), a, || vec![other]).is_empty(), "B is still drawn in window 3");
+        assert_eq!(shown.len(), 2);
     }
 
     /// One frame of a list: GPUI's sizing probe, then the rows on screen.
