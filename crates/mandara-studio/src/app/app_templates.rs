@@ -366,8 +366,7 @@ impl StudioView {
             .caption(t("Imported templates can run app setup commands. Check their instructions before switching them on."))
             .wrap()
             .trailing(
-                div()
-                    .id("app-templates-hooks")
+                super::keyboard::switch_role(div().id("app-templates-hooks"), t("Run template setup commands"), cfg.integrations.app_themes.run_hooks)
                     .cursor_pointer()
                     .flex_none()
                     .focusable()
@@ -520,8 +519,7 @@ impl StudioView {
                         let switch = {
                             let id = id.clone();
                             let entry = entry.clone();
-                            div()
-                                .id(SharedString::from(format!("app-template-switch-{id}")))
+                            super::keyboard::switch_role(div().id(SharedString::from(format!("app-template-switch-{id}"))), entry.name.clone(), on)
                                 .cursor_pointer()
                                 .flex_none()
                                 .focusable()

@@ -769,10 +769,9 @@ fn ringed(avatar: AnyElement, admin: bool, gap_bg: Color, p: &MandaraPalette) ->
         .into_any_element()
 }
 
-fn switch(id: impl Into<ElementId>, on: bool, enabled: bool, p: &MandaraPalette) -> Stateful<gpui::Div> {
+fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, enabled: bool, p: &MandaraPalette) -> Stateful<gpui::Div> {
     let pad = (SWITCH_H - SWITCH_KNOB) / 2.0;
-    div()
-        .id(id.into())
+    super::keyboard::switch_role(div().id(id.into()), label, on)
         .w(px(SWITCH_W))
         .h(px(SWITCH_H))
         .flex_none()
@@ -1254,7 +1253,7 @@ impl UsersPage {
             .child(row(
                 t("Automatic login"),
                 t("Sign in without a password when the computer starts."),
-                switch("edit-autologin", user.automatic_login, true, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                switch("edit-autologin", t("Automatic login"), user.automatic_login, true, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     let on = this.user(uid).is_some_and(|u| u.automatic_login);
                     this.change(uid, UserChange::AutomaticLogin(!on), cx);
                 })),
@@ -1263,7 +1262,7 @@ impl UsersPage {
             .child(row(
                 t("Locked"),
                 if me { t("You can't lock the account you're signed in with.") } else { t("A locked account can't sign in until it's unlocked.") },
-                switch("edit-locked", user.locked, !me, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                switch("edit-locked", t("Locked"), user.locked, !me, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     if me {
                         return;
                     }
