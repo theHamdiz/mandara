@@ -21,6 +21,7 @@ pub mod desktop_menu;
 pub mod desktop_widgets;
 pub mod dock;
 pub mod doctor;
+pub mod equalizer;
 pub mod floating;
 pub mod grain;
 pub mod input;
