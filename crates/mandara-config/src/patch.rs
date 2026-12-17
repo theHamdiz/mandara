@@ -251,12 +251,13 @@ impl ConfigPatch {
         }
         let mut root = serde_json::to_value(config)?;
         let mut next = config.clone();
-        let mut take = |edit: &Edit| {
+        // Takes `edits` together when the config reads after them all.
+        let mut take = |edits: &[&Edit]| {
             let mut trial = root.clone();
-            if edit.apply(&mut trial).is_err() {
+            if edits.iter().any(|edit| edit.apply(&mut trial).is_err()) {
                 return false;
             }
-            let Ok(mut read) = serde_json::from_value::<ShellConfig>(trial.clone()) else {
+            let Ok(mut read) = ShellConfig::deserialize(&trial) else {
                 return false;
             };
             crate::plugin_grants::reconcile(&config.plugins, &mut read.plugins);
@@ -266,9 +267,11 @@ impl ConfigPatch {
             (root, next) = (trial, read);
             true
         };
-        let mut rejected: Vec<&Edit> = self.edits.iter().filter(|edit| !take(edit)).collect();
+        let edits: Vec<&Edit> = self.edits.iter().collect();
+        let mut rejected = Vec::new();
+        contain(&edits, &mut take, &mut rejected);
         // One more try for an edit that only fits after a later one.
-        rejected.retain(|edit| !take(edit));
+        rejected.retain(|edit| !take(std::slice::from_ref(edit)));
         Ok(Applied {
             config: next,
             rejected: rejected.iter().map(|edit| edit.describe()).collect(),
@@ -290,6 +293,27 @@ impl ConfigPatch {
                 }
             });
             self.edits.push(edit);
+        }
+    }
+}
+
+/// Splits `edits` (which don't read together) in halves, takes each half
+/// that reads, and splits again any that doesn't, down to the single edits
+/// that are `rejected`. In order, so edits apply as they were made. With k
+/// such edits among n, that is about 2·k·log2(n) reads of the config, not
+/// one per edit.
+fn contain<'e>(
+    edits: &[&'e Edit],
+    take: &mut impl FnMut(&[&'e Edit]) -> bool,
+    rejected: &mut Vec<&'e Edit>,
+) {
+    let (first, second) = edits.split_at(edits.len() / 2);
+    for half in [first, second] {
+        match half {
+            [] => {}
+            _ if take(half) => {}
+            [edit] => rejected.push(edit),
+            _ => contain(half, take, rejected),
         }
     }
 }
@@ -530,6 +554,40 @@ mod tests {
             .unwrap();
         assert!(whole.rejected.is_empty());
         assert_eq!(whole.config, edited);
+    }
+
+    /// A large batch with a few edits this version can't read reads the
+    /// config a few times per such edit, not once per edit, and still
+    /// leaves out exactly those.
+    #[test]
+    fn finding_the_edits_that_dont_read_takes_few_reads() {
+        let edits: Vec<Edit> = (0..128)
+            .map(|index| Edit {
+                path: vec![Part::Key(index.to_string())],
+                value: None,
+                order: None,
+            })
+            .collect();
+        for bad in [vec![77], vec![0, 64, 127], Vec::new()] {
+            let all: Vec<&Edit> = edits.iter().collect();
+            let mut reads = 0;
+            let mut taken = Vec::new();
+            let mut rejected = Vec::new();
+            let mut take = |group: &[&Edit]| {
+                reads += 1;
+                let ok = !group.iter().any(|edit| bad.contains(&edit.describe().parse::<usize>().unwrap()));
+                if ok {
+                    taken.extend(group.iter().map(|edit| edit.describe()));
+                }
+                ok
+            };
+            contain(&all, &mut take, &mut rejected);
+            let rejected: Vec<usize> = rejected.iter().map(|edit| edit.describe().parse().unwrap()).collect();
+            assert_eq!(rejected, bad);
+            let expected: Vec<String> = (0..128).filter(|index| !bad.contains(index)).map(|index| index.to_string()).collect();
+            assert_eq!(taken, expected, "every other edit, in order");
+            assert!(reads <= 2 + 2 * bad.len() * 7, "{reads} reads for {} bad edits", bad.len());
+        }
     }
 
     #[test]
