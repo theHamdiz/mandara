@@ -401,13 +401,19 @@ fn same_file(a: &Path, b: &Path) -> bool {
 ///   rollback then says no matching copy is kept).
 ///
 /// Call with the shell locked ([`lock_for`]).
-fn commit(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn Fn() -> bool) -> std::io::Result<()> {
-    commit_with(dest, bin, shell_backup, same_release, &access)
+///
+/// [`install::Replaced::NotSynced`] when the companion is in place but its
+/// folder couldn't be synced after (a failure before the rename stays an
+/// error: the previous one is still installed); one already in place is
+/// synced again, so installing it again finishes that.
+fn commit(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn Fn() -> bool) -> std::io::Result<install::Replaced> {
+    commit_with(dest, bin, shell_backup, same_release, &access, &install::fsync_dir)
 }
 
 /// [`commit`], with `access` saying what you may do with the file at a
-/// path ([`access`]).
-fn commit_with(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn Fn() -> bool, access: &dyn Fn(&Path) -> Access) -> std::io::Result<()> {
+/// path ([`access`]) and folders synced with `sync` ([`install::fsync_dir`];
+/// tests make it fail).
+fn commit_with(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn Fn() -> bool, access: &dyn Fn(&Path) -> Access, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> std::io::Result<install::Replaced> {
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
     // Already this very file (a repair or reinstall of the same version)
@@ -415,19 +421,19 @@ fn commit_with(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn 
     // it either. Yours but not runnable: its permission to run is put back
     // in place. Someone else's that you can't run: it is replaced below by
     // a copy of your own, as any other file is (when the folder lets you).
+    let dir = dest.parent().unwrap_or(Path::new("."));
     if holds(dest, bin) {
         match access(dest) {
-            Access::Run => return Ok(()),
+            Access::Run => return Ok(placed(dest, sync(dir))),
             Access::Repair => {
                 std::fs::set_permissions(dest, std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
                 if access(dest) == Access::Run {
-                    return Ok(());
+                    return Ok(placed(dest, sync(dir)));
                 }
             }
             Access::Neither => {}
         }
     }
-    let dir = dest.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let name = dest.file_name().unwrap_or_default().to_string_lossy();
     // Removed when dropped, unless it was renamed into place: a failed
@@ -453,9 +459,21 @@ fn commit_with(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn 
     // The rollback copy and its record are on disk before the new
     // companion is: a power loss never leaves a new one whose previous
     // copy is short, or isn't known to go with the shell's.
-    install::fsync_dir(dir)?;
+    sync(dir)?;
     staged.persist(dest).map_err(|e| e.error)?;
-    install::fsync_dir(dir)
+    Ok(placed(dest, sync(dir)))
+}
+
+/// How a companion in place at `dest` ended, its folder `synced` or not
+/// ([`install::Replaced`]).
+fn placed(dest: &Path, synced: std::io::Result<()>) -> install::Replaced {
+    match synced {
+        Ok(()) => install::Replaced::Done,
+        Err(e) => install::Replaced::NotSynced(tf(
+            "{path} is in place, but its folder couldn't be saved to disk for certain ({error}); installing it again saves it, and until then the machine going down may bring the previous copy back",
+            &[("path", &dest.display()), ("error", &e)],
+        )),
+    }
 }
 
 /// The release of `version` (`releases/tags/v<version>`).
@@ -527,7 +545,12 @@ fn commit_settled(companion: &Companion, shell: &Path, dest: &Path, bin: &[u8], 
     let _lock = lock_for(shell)?;
     settle(companion, shell)?;
     still_current()?;
-    commit(dest, bin, &install::backup_path(shell), same_release).map_err(|e| format!("{}: {e}", dest.display()))
+    match commit(dest, bin, &install::backup_path(shell), same_release).map_err(|e| format!("{}: {e}", dest.display()))? {
+        install::Replaced::Done => Ok(()),
+        // In place, but not surely on disk: said, so it is installed again
+        // (which syncs it), never taken for done.
+        install::Replaced::NotSynced(why) => Err(why),
+    }
 }
 
 /// Whether the companion at `path` is the release of the shell at `shell`:
@@ -579,6 +602,9 @@ pub struct CompanionUpdate {
     pub title: &'static str,
     /// Why it wasn't updated (it keeps its previous version).
     pub error: Option<String>,
+    /// Updated, but its folder couldn't be saved to disk for certain
+    /// (translated; installing it again saves it).
+    pub incomplete: Option<String>,
 }
 
 /// After the shell at `exe` was replaced by `info`'s version: updates every
@@ -611,8 +637,14 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
             }),
         };
         match result {
-            Ok(false) => tracing::info!("{} was removed while it downloaded; it stays removed", companion.binary),
-            Ok(true) => out.push(CompanionUpdate { id: companion.id, title: companion.title, error: None }),
+            Ok(None) => tracing::info!("{} was removed while it downloaded; it stays removed", companion.binary),
+            Ok(Some(replaced)) => {
+                let incomplete = match replaced {
+                    install::Replaced::Done => None,
+                    install::Replaced::NotSynced(why) => Some(why),
+                };
+                out.push(CompanionUpdate { id: companion.id, title: companion.title, error: None, incomplete });
+            }
             Err(e) => {
                 tracing::warn!("{} wasn't updated: {e}", companion.binary);
                 // A stale copy that couldn't be dropped is reported too.
@@ -620,7 +652,7 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
                     Some(Err(kept)) => format!("{e}; {kept}"),
                     _ => e,
                 };
-                out.push(CompanionUpdate { id: companion.id, title: companion.title, error: Some(e) });
+                out.push(CompanionUpdate { id: companion.id, title: companion.title, error: Some(e), incomplete: None });
             }
         }
     }
@@ -631,32 +663,40 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
 /// `exe`, under the shell's lock, once an update of the shell stopped
 /// halfway is settled ([`settle`]: until then `mandara.old` may be the
 /// slot that update reassigned, not the copy of the shell this one
-/// replaced); only while `exe` is still `shell`. `false`: the companion
+/// replaced); only while `exe` is still `shell`. `None`: the companion
 /// was removed while it downloaded (it was `before` then), and stays
-/// removed. `same` is [`same_release`] (tests answer for it).
-fn update_one(companion: &Companion, exe: &Path, shell: &str, path: &Path, before: Option<&str>, bin: &[u8], same: &dyn Fn(&Companion, &Path, &Path) -> bool) -> Result<bool, String> {
+/// removed; else how it was put in place ([`commit`]). `same` is
+/// [`same_release`] (tests answer for it).
+fn update_one(companion: &Companion, exe: &Path, shell: &str, path: &Path, before: Option<&str>, bin: &[u8], same: &dyn Fn(&Companion, &Path, &Path) -> bool) -> Result<Option<install::Replaced>, String> {
     let _lock = lock_for(exe)?;
     settle(companion, exe)?;
     if identity(exe).as_deref() != Some(shell) {
         return Err(tf("{path} changed while its companions were updating", &[("path", &exe.display())]));
     }
-    let Some(now) = slot(path)? else { return Ok(false) };
+    let Some(now) = slot(path)? else { return Ok(None) };
     let shell_backup = install::backup_path(exe);
     if Some(now.as_str()) == before {
-        commit(path, bin, &shell_backup, &|| same(companion, path, &shell_backup)).map_err(|e| format!("{}: {e}", path.display()))?;
-    } else if !replaced_with(path, bin, &access) {
-        return Err(tf("another install changed {path} meanwhile", &[("path", &path.display())]));
+        commit(path, bin, &shell_backup, &|| same(companion, path, &shell_backup)).map(Some).map_err(|e| format!("{}: {e}", path.display()))
+    } else if replaced_with(path, bin, &access) {
+        Ok(Some(install::Replaced::Done))
+    } else {
+        Err(tf("another install changed {path} meanwhile", &[("path", &path.display())]))
     }
-    Ok(true)
 }
 
 /// The identity of the companion file at `path`, looked at as the slot a
 /// companion goes in: `None` when nothing is there (removed: it stays
-/// removed), and an error when something else is (a folder, a FIFO: a
-/// conflict, left as it is) or it can't be looked at.
+/// removed), and an error when something else is (a folder, a FIFO, a
+/// link that leads nowhere: a conflict, left as it is) or it can't be
+/// looked at.
 fn slot(path: &Path) -> Result<Option<String>, String> {
     match std::fs::metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // Nothing at the end of it: the entry itself tells a removal from
+        // a link to nowhere.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match path.symlink_metadata() {
+            Ok(_) => Err(tf("another install changed {path} meanwhile", &[("path", &path.display())])),
+            Err(_) => Ok(None),
+        },
         Err(e) => Err(format!("{}: {e}", path.display())),
         Ok(m) if !m.is_file() => Err(tf("another install changed {path} meanwhile", &[("path", &path.display())])),
         Ok(m) => Ok(mandara_version::companions::identity_of(&m)),
@@ -918,7 +958,8 @@ mod tests {
     /// (these pretend programs can't be asked; [`same_release`] has its own
     /// test).
     fn commit(dest: &Path, bin: &[u8], shell_backup: &Path) -> std::io::Result<()> {
-        super::commit(dest, bin, shell_backup, &|| true)
+        assert_eq!(super::commit(dest, bin, shell_backup, &|| true)?, install::Replaced::Done);
+        Ok(())
     }
 
     /// A companion that already holds the release's bytes but can't be
@@ -960,7 +1001,7 @@ mod tests {
         let inode = std::fs::metadata(&agent).unwrap().ino();
         let foreign = |p: &Path| if std::fs::metadata(p).is_ok_and(|m| m.ino() == inode) { Access::Neither } else { access(p) };
         assert!(!replaced_with(&agent, b"\x7fELF agent", &foreign), "a replacement you can't run isn't an update");
-        commit_with(&agent, b"\x7fELF agent", &shell_backup, &|| true, &foreign).unwrap();
+        commit_with(&agent, b"\x7fELF agent", &shell_backup, &|| true, &foreign, &install::fsync_dir).unwrap();
         let meta = std::fs::metadata(&agent).unwrap();
         assert_ne!(meta.ino(), inode, "a new file, not the other account's");
         assert_eq!((meta.uid(), meta.permissions().mode() & 0o777), (rustix::process::geteuid().as_raw(), MODE_EXECUTABLE));
@@ -1067,7 +1108,7 @@ mod tests {
         install::replace(&exe, b"\x7fELF shell 2").unwrap();
         let (shell, before) = (identity(&exe).unwrap(), identity(&agent));
         install::replace_stopped_before_the_switch(&exe, b"\x7fELF shell 3");
-        assert!(update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap());
+        assert_eq!(update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap(), Some(install::Replaced::Done));
         assert_eq!(std::fs::read(&shell_backup).unwrap(), b"\x7fELF shell 1");
         assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
         assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 1");
@@ -1101,7 +1142,7 @@ mod tests {
         std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
         let (shell, before) = (identity(&exe).unwrap(), identity(&agent));
         std::fs::remove_file(&agent).unwrap();
-        assert!(!update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap(), "removed: stays removed");
+        assert_eq!(update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap(), None, "removed: stays removed");
         std::fs::create_dir(&agent).unwrap();
         let error = update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap_err();
         assert!(error.contains("changed") && error.contains(&agent.display().to_string()), "{error}");
@@ -1119,6 +1160,38 @@ mod tests {
             panic!("holds waited on the FIFO");
         });
         assert!(!held);
+        // A link that leads nowhere is something there, not a removal.
+        std::fs::remove_file(&agent).unwrap();
+        std::os::unix::fs::symlink(agent.with_file_name("gone"), &agent).unwrap();
+        let error = update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap_err();
+        assert!(error.contains("changed"), "{error}");
+        assert!(agent.symlink_metadata().unwrap().is_symlink(), "left as it is");
+    }
+
+    /// A companion renamed into place whose folder can't be synced after
+    /// is reported as in place but not surely on disk, never as the
+    /// previous one kept; one that fails before the rename stays an error.
+    /// One already in place is synced again (a repair finishes it).
+    #[test]
+    fn a_companion_not_surely_on_disk_is_reported_as_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, agent) = (dir.path().join("mandara"), dir.path().join(AGENT.binary));
+        let shell_backup = install::backup_path(&exe);
+        std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
+        let calls = std::cell::Cell::new(0);
+        let after_rename = |_: &Path| {
+            calls.set(calls.get() + 1);
+            if calls.get() > 1 { Err(std::io::Error::other("sync failed")) } else { Ok(()) }
+        };
+        let done = commit_with(&agent, b"\x7fELF agent 2", &shell_backup, &|| true, &access, &after_rename).unwrap();
+        assert!(matches!(&done, install::Replaced::NotSynced(m) if m.contains("in place") && m.contains("sync failed")), "{done:?}");
+        assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent 2");
+        assert!(staged_files(dir.path()).is_empty());
+        let failing = |_: &Path| Err(std::io::Error::other("sync failed"));
+        assert!(commit_with(&agent, b"\x7fELF agent 3", &shell_backup, &|| true, &access, &failing).is_err(), "before the rename: the previous one stays");
+        assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent 2");
+        assert!(matches!(commit_with(&agent, b"\x7fELF agent 2", &shell_backup, &|| true, &access, &failing).unwrap(), install::Replaced::NotSynced(_)), "already in place: synced again");
+        assert_eq!(commit_with(&agent, b"\x7fELF agent 2", &shell_backup, &|| true, &access, &install::fsync_dir).unwrap(), install::Replaced::Done);
     }
 
     /// Scenario 1: after a full update, a standalone install keeps the

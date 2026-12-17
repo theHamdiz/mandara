@@ -1350,7 +1350,25 @@ fn a_built_companion_of_another_version_is_refused_before_anything_changes() {
     let mut host = FakeHost { companion_info: Some(registry::AGENT.info_json("0.0.1")), ..FakeHost::with(&["pacman", "sudo"]) };
     let error = run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args.clone()).unwrap_err();
     assert!(error.contains("doesn't answer as the AI Shell Agent") && error.contains("it is version 0.0.1") && error.contains("nothing was changed"), "{error}");
-    assert!(error.contains("mandara companion remove agent"), "says how to install the shell alone: {error}");
+    // With the destination shell's own path: `mandara` on PATH may be
+    // another prefix's, which would remove its own agent.
+    assert!(error.contains(&format!("`{} companion remove agent`", bin.display())), "says how to install the shell alone: {error}");
+    // Asked for the agent explicitly: building the matching one is the
+    // repair, never removing it.
+    let mut asked = FakeHost { companion_info: Some(registry::AGENT.info_json("0.0.1")), ..FakeHost::with(&["pacman", "sudo"]) };
+    let error = run(&mut asked, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { companion: vec!["agent".into()], ..args.clone() }).unwrap_err();
+    assert!(error.contains("cargo build --release -p") && !error.contains("companion remove"), "{error}");
+    // A destination shell that is a link (into another prefix) finds its
+    // companions beside its target: no removal is offered there either.
+    let elsewhere = f.dir.path().join("other-prefix/mandara");
+    std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+    std::fs::rename(&bin, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &bin).unwrap();
+    let mut linked = FakeHost { companion_info: Some(registry::AGENT.info_json("0.0.1")), ..FakeHost::with(&["pacman", "sudo"]) };
+    let error = run(&mut linked, &FakeProbe::default(), f.facts(Family::Arch), args.clone()).unwrap_err();
+    assert!(!error.contains("companion remove"), "{error}");
+    std::fs::remove_file(&bin).unwrap();
+    std::fs::rename(&elsewhere, &bin).unwrap();
     assert!(error.contains(&f.exe().with_file_name("mandara-agent").display().to_string()), "names the build that is stale: {error}");
     assert_eq!((std::fs::read(&bin).unwrap(), std::fs::read(&agent).unwrap()), (b"\x7fELF installed".to_vec(), b"\x7fELF agent installed".to_vec()));
     assert_eq!(names_in(bin.parent().unwrap()), ["mandara", "mandara-agent"]);

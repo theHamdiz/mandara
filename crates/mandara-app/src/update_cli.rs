@@ -307,7 +307,13 @@ pub fn main(args: UpdateArgs) -> Result<()> {
                 for c in &report.companions {
                     let title = mandara_i18n::tr(c.title);
                     match &c.error {
-                        None => println!("{}", mandara_i18n::tf("Updated the {title} to {version}", &[("title", &title), ("version", &report.version)])),
+                        None => {
+                            println!("{}", mandara_i18n::tf("Updated the {title} to {version}", &[("title", &title), ("version", &report.version)]));
+                            // Updated, but not surely on disk yet.
+                            if let Some(incomplete) = &c.incomplete {
+                                eprintln!("{incomplete}");
+                            }
+                        }
                         Some(e) => eprintln!("{}", mandara_i18n::tf("Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`", &[("title", &title), ("error", e), ("id", &c.id)])),
                     }
                 }

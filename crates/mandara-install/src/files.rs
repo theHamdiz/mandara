@@ -201,7 +201,10 @@ fn prepare_checked<'a>(pairs: &[(&Path, &'a Path)], check: &dyn Fn(&Path, &std::
             continue;
         }
         let at = |error: std::io::Error| InstallError { path: dst.to_path_buf(), error, unrestored: Vec::new() };
-        let mut source = std::fs::File::open(src).map_err(at)?;
+        // Opened without waiting (a FIFO put there after it was looked at
+        // would hold the lock forever), and checked and copied from that
+        // very descriptor.
+        let mut source = open_regular(src).map_err(at)?;
         check(src, &source).map_err(at)?;
         let mut tmp = tempfile::Builder::new().prefix(&hidden_prefix(dst)).suffix(STAGED_SUFFIX).tempfile_in(parent(dst)).map_err(at)?;
         std::io::copy(&mut source, tmp.as_file_mut()).map_err(at)?;
@@ -275,15 +278,21 @@ fn finish_synced(switch: Switch<'_>, switched: &mut dyn FnMut(&Path), sync: &dyn
     // On disk before the journal goes: a folder that can't be synced keeps
     // the journal and every copy it names, so the next install or
     // uninstall undoes the switch (whatever of it a power loss kept).
-    let synced = dirs.iter().try_for_each(|dir| sync(dir));
-    if let (Some(path), Err(error)) = (journal.as_deref(), synced) {
+    // One file switched (no journal) says so too, but promises no undo:
+    // its kept copy stays until the next install clears it.
+    if let Err(error) = dirs.iter().try_for_each(|dir| sync(dir)) {
+        let path = journal.clone().or_else(|| done.first().map(|(dst, _)| dst.to_path_buf())).unwrap_or_default();
         for (_, kept) in done {
             if let Some(kept) = kept {
                 let _ = kept.keep();
             }
         }
-        let error = std::io::Error::new(error.kind(), mandara_i18n::tf("the files were switched, but they couldn't be saved to disk for certain ({error}); the next install or uninstall puts the previous files back first, so run the install again", &[("error", &error)]));
-        return Err(InstallError { path: path.to_path_buf(), error, unrestored: Vec::new() });
+        let error = if journal.is_some() {
+            std::io::Error::new(error.kind(), mandara_i18n::tf("the files were switched, but they couldn't be saved to disk for certain ({error}); the next install or uninstall puts the previous files back first, so run the install again", &[("error", &error)]))
+        } else {
+            std::io::Error::new(error.kind(), mandara_i18n::tf("the file was switched, but it couldn't be saved to disk for certain ({error}); if the machine goes down before it is, the previous file may come back (running `sync` saves it now)", &[("error", &error)]))
+        };
+        return Err(InstallError { path, error, unrestored: Vec::new() });
     }
     // Done: the journal goes before the copies it names, so a journal
     // always finds what it needs to undo the switch. One that can't be
@@ -1244,6 +1253,50 @@ mod tests {
         std::fs::write(bin.join(".mandara.notes.replaced"), b"not ours").unwrap();
         install_binaries(&[(&src.join("mandara"), &shell), (&src.join("mandara-agent"), &agent)]).unwrap();
         assert_eq!(names(&bin), [".mandara.notes.replaced", "mandara", "mandara-agent"]);
+    }
+
+    /// One file switched (no journal) whose folder can't be synced: the
+    /// install says so, without promising an undo, and keeps the replaced
+    /// file until the next install clears it.
+    #[test]
+    fn a_single_switch_not_surely_on_disk_is_reported() {
+        let failing = |_: &Path| Err(std::io::Error::other("sync failed"));
+        let (_dir, bin, src) = pair_fixture();
+        let shell = bin.join("mandara");
+        let switch = prepare(&[(&src.join("mandara"), &shell)]).unwrap();
+        let failed = finish_synced(switch, &mut |_| {}, &failing).unwrap_err();
+        let said = failed.error.to_string();
+        assert!(said.contains("couldn't be saved to disk for certain") && !said.contains("puts the previous files back"), "{said}");
+        assert_eq!(failed.path, shell);
+        assert_eq!(std::fs::read(&shell).unwrap(), b"shell 2");
+        assert!(!interrupted(&shell));
+        assert_eq!(names(&bin).iter().filter(|n| n.ends_with(KEPT_SUFFIX)).count(), 1, "{:?}", names(&bin));
+        // The next install of it clears the copy.
+        std::fs::write(src.join("mandara"), b"shell 3").unwrap();
+        install_binaries(&[(&src.join("mandara"), &shell)]).unwrap();
+        assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
+    }
+
+    /// A source that is a FIFO (swapped in after it was looked at) is
+    /// never waited on while the folder is locked: the install fails.
+    #[test]
+    fn a_fifo_source_is_never_waited_on() {
+        let (_dir, bin, src) = pair_fixture();
+        let fifo = src.join("mandara-agent");
+        std::fs::remove_file(&fifo).unwrap();
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (from, to) = (fifo.clone(), bin.join("mandara-agent"));
+        std::thread::spawn(move || {
+            let _ = tx.send(install_binaries(&[(&from, &to)]).map_err(|e| e.error.to_string()));
+        });
+        let result = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| {
+            drop(std::fs::OpenOptions::new().write(true).open(&fifo));
+            panic!("the install waited on the FIFO");
+        });
+        assert!(result.unwrap_err().contains("isn't a regular file"));
+        assert_eq!(std::fs::read(bin.join("mandara-agent")).unwrap(), b"agent 1");
     }
 
     /// An entry that took the place of a staged file the switch never

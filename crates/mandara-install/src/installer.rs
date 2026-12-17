@@ -910,6 +910,20 @@ impl<'a> Installer<'a> {
         self.paths.bin_dir.join(c.binary)
     }
 
+    /// The command that removes the installed `c`, so the shell installs
+    /// alone: run by the destination shell itself, never whatever `mandara`
+    /// comes first on `PATH` (another prefix's would remove its own). `None`
+    /// when none is installed, when you asked for `c` (building the
+    /// matching one is the repair then), or when the destination shell
+    /// isn't a plain file (a link into another prefix finds its
+    /// companions beside its target).
+    fn removal_command(&self, c: &Companion) -> Option<String> {
+        let shell = self.paths.binary();
+        let plain = shell.symlink_metadata().is_ok_and(|m| m.is_file());
+        let asked = self.args.companion.iter().any(|id| id == c.id);
+        (plain && !asked && self.companion_path(c).is_file()).then(|| format!("{} companion remove {}", shell.display(), c.id))
+    }
+
     /// Companions for the running binary: a local build's from beside it,
     /// a published binary's from its own release (signed and checked).
     fn companions_for_this(&mut self) -> Result<Vec<(&'static Companion, PathBuf)>, String> {
@@ -938,7 +952,7 @@ impl<'a> Installer<'a> {
             let beside = kept.unwrap_or_else(|| self.facts.exe.with_file_name(c.binary));
             if local {
                 if !beside.is_file() {
-                    let remove = if self.companion_path(c).is_file() { format!(", or first remove the installed one with `mandara companion remove {}`", c.id) } else { String::new() };
+                    let remove = self.removal_command(c).map(|command| format!(", or first remove the installed one with `{command}`")).unwrap_or_default();
                     return Err(format!(
                         "{} isn't beside {}: build it with `cargo build --release -p {}` (or `cargo xtask build`), or install with --from-source{remove}",
                         c.binary,
@@ -1357,9 +1371,10 @@ impl<'a> Installer<'a> {
                 // With one installed (kept at the shell's version, so asked
                 // for), removing it is the other way on.
                 Some(problem) => {
-                    let args: &[(&str, &dyn std::fmt::Display)] = &[("path", &src.display()), ("title", &mandara_i18n::tr(c.title)), ("version", &shell_version), ("problem", &problem), ("package", &c.package), ("id", &c.id)];
-                    Err(std::io::Error::other(if dst.is_file() {
-                        tf("{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`), or first remove the installed one with `mandara companion remove {id}`", args)
+                    let remove = self.removal_command(c);
+                    let args: &[(&str, &dyn std::fmt::Display)] = &[("path", &src.display()), ("title", &mandara_i18n::tr(c.title)), ("version", &shell_version), ("problem", &problem), ("package", &c.package), ("command", &remove.as_deref().unwrap_or_default())];
+                    Err(std::io::Error::other(if remove.is_some() {
+                        tf("{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`), or first remove the installed one with `{command}`", args)
                     } else {
                         tf("{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`)", args)
                     }))

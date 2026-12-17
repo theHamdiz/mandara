@@ -10380,6 +10380,7 @@ the count for clean
 the feed's structure is broken
 the file doesn't match its checksum
 the file to share
+the file was switched, but it couldn't be saved to disk for certain ({error}); if the machine goes down before it is, the previous file may come back (running `sync` saves it now)
 the files were switched, but removing the record of the switch couldn't be saved to disk for certain ({error}); the next install removes the copies kept to undo it (if the machine goes down first, it puts the previous files back instead)
 the files were switched, but the record of the switch couldn't be removed ({error}); the next install or uninstall puts the previous files back first, so run the install again
 the files were switched, but they couldn't be saved to disk for certain ({error}); the next install or uninstall puts the previous files back first, so run the install again
@@ -10805,7 +10806,7 @@ your default
 {path} couldn't be removed again ({error})
 {path} didn't say its version, so nothing was installed beside it
 {path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`)
-{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`), or first remove the installed one with `mandara companion remove {id}`
+{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`), or first remove the installed one with `{command}`
 {path} in the archive doesn't match update.json
 {path} in the archive isn't an executable
 {path} is a custom autostart entry; Mandara left it unchanged
@@ -10814,6 +10815,7 @@ your default
 {path} is a folder, so the version being replaced couldn't be kept for a rollback; nothing was changed
 {path} is a link to {target}, which looks for its companions beside itself: install with that prefix, or replace the link with Mandara itself; nothing was changed
 {path} is busy: another Mandara update or install is running
+{path} is in place, but its folder couldn't be saved to disk for certain ({error}); installing it again saves it, and until then the machine going down may bring the previous copy back
 {path} is made by Nix (Home Manager or NixOS) and is read-only: add this line to its Nix configuration, rebuild, and run `mandara setup` again: {line}
 {path} is now Mandara {found}, not {current}, the version this update was offered for (another update or install finished first), so nothing was changed; check for updates again
 {path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again

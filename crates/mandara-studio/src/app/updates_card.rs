@@ -127,17 +127,18 @@ pub(super) fn update_warnings(r: &ApplyReport) -> Vec<String> {
 }
 
 /// One line per companion that stayed on its previous version while the
-/// shell updated, with how to repair it on the new release (translated).
-/// The shell update itself stands; the CLI prints the same.
+/// shell updated, with how to repair it on the new release, or that was
+/// updated but isn't surely on disk yet (translated). The shell update
+/// itself stands; the CLI prints the same.
 pub(super) fn companion_failures(r: &ApplyReport) -> Vec<String> {
     r.companions
         .iter()
-        .filter_map(|c| {
-            let error = c.error.as_deref()?;
-            Some(tf(
+        .filter_map(|c| match (c.error.as_deref(), &c.incomplete) {
+            (Some(error), _) => Some(tf(
                 "The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`.",
                 &[("title", &tr(c.title)), ("error", &error), ("id", &c.id)],
-            ))
+            )),
+            (None, incomplete) => incomplete.clone(),
         })
         .collect()
 }
@@ -548,8 +549,12 @@ mod tests {
     #[test]
     fn companion_failures_are_shown_apart_from_the_shell_update() {
         use mandara_services::self_update::companions::{AGENT, CompanionUpdate};
-        let mut report = ApplyReport { method: Method::Full, version: "0.54.0".into(), downloaded: 1, full_size: 1, fallback: None, dry_run: false, companions: vec![CompanionUpdate { id: AGENT.id, title: AGENT.title, error: None }], incomplete: None };
+        let mut report = ApplyReport { method: Method::Full, version: "0.54.0".into(), downloaded: 1, full_size: 1, fallback: None, dry_run: false, companions: vec![CompanionUpdate { id: AGENT.id, title: AGENT.title, error: None, incomplete: None }], incomplete: None };
         assert!(companion_failures(&report).is_empty());
+        // Updated but not surely on disk: said as it is.
+        report.companions[0].incomplete = Some("the agent is in place, but not saved".into());
+        assert_eq!(companion_failures(&report), ["the agent is in place, but not saved"]);
+        report.companions[0].incomplete = None;
         report.companions[0].error = Some("network error".into());
         let lines = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || companion_failures(&report));
         assert!(matches!(lines.as_slice(), [l] if l.contains("AI Shell Agent") && l.contains("network error") && l.contains("mandara companion install agent")), "{lines:?}");

@@ -63,9 +63,12 @@ the overview you open.
   be saved to disk for certain says so and keeps what the next one needs
   to settle it (an update still brings the agent along), the agent's rollback copy is saved before the new agent
   goes in, nothing an install or update reads waits on a pipe, a folder
-  where the agent should be is reported instead of passing silently, and
-  the install tells you how to bring back an agent it had to undo, or how
-  to install the shell alone beside an agent from another build. (#320)
+  where the agent should be (or a link to nowhere) is reported instead of
+  passing silently, an agent that went in but whose folder couldn't be
+  saved to disk is reported as installed, not as kept, and the install
+  tells you how to bring back an agent it had to undo, or how to install
+  the shell alone beside an agent from another build, with that Mandara's
+  own path. (#320)
 
 ### Fixed
 
