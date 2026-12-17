@@ -199,6 +199,25 @@ pub(super) fn matches(
     matches_terms(project, &haystack(project), &terms(query), category, pictures_only)
 }
 
+impl Universe {
+    /// The page was left: the catalog goes (late results are rejected by
+    /// generation) with the cards' focus handles. The category stays.
+    pub(super) fn leave(&mut self) {
+        self.started = false;
+        self.loading = false;
+        self.generation = self.generation.wrapping_add(1);
+        self.projects.clear();
+        self.hay.clear();
+        self.categories.clear();
+        self.grid_top.set(None);
+        self.grid_focus = grid::GridFocus::default();
+        self.error = None;
+        self.query.clear();
+        self.search = None;
+        self.with_picture = true;
+    }
+}
+
 impl StudioView {
     /// Forgets the catalog visit (the page was left, hidden, or its plugin
     /// turned off): late catalog results are rejected by generation, and the
@@ -879,6 +898,19 @@ fn open_url(url: String) {
 mod tests {
     use super::*;
     use crate::app::grid::{FIRST_FRAME_ROWS, grid_top, item_span, visible_rows};
+
+    /// Leaving the page lets go of the cards' focus with the catalog, not
+    /// only on the next visit's render.
+    #[test]
+    fn leaving_the_page_lets_go_of_the_cards_focus() {
+        let mut universe = Universe { projects: vec![sample()], started: true, category: "Apps".into(), ..Universe::default() };
+        let kept = universe.grid_focus.clone();
+        assert_eq!(kept.gained(Some((3, 0))), Some(3));
+        universe.leave();
+        assert!(universe.projects.is_empty() && !universe.started);
+        assert_eq!(universe.grid_focus.gained(Some((3, 0))), Some(3), "a fresh focus state, nothing kept from the visit");
+        assert_eq!(universe.category, "Apps");
+    }
 
     fn sample() -> UniverseProject {
         UniverseProject {

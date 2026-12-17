@@ -219,9 +219,9 @@ pub(super) fn reveal(top: f32, row: usize, row_h: f32, card_h: f32, margin: f32,
 /// built, so focus can't live in element state that goes when a card does:
 /// the controls Tab reaches on a built card take their focus handle from
 /// here, by card and slot. The card holding focus stays built wherever the
-/// page is scrolled, and a card that gains focus (Tab onto a card built
-/// just off screen, or a click) is scrolled into view, which builds the
-/// rows past it, so Tab walks the whole grid.
+/// page is scrolled, and a card that gains keyboard focus (Tab onto a
+/// card built just off screen) is scrolled into view, which builds the
+/// rows past it, so Tab walks the whole grid. A click never scrolls.
 ///
 /// It holds handles for the built cards only (dropped as cards go) and the
 /// card that last had focus; clone it to share, drop it to let go.
@@ -257,11 +257,19 @@ impl GridFocus {
     /// Records the `focused` control and returns its card when focus just
     /// moved onto it (from another card, or another control of the same
     /// card, which reveals a card scrolled away when Tab moves on in it).
-    fn gained(&self, focused: Option<(usize, u8)>) -> Option<usize> {
+    pub(super) fn gained(&self, focused: Option<(usize, u8)>) -> Option<usize> {
         let mut state = self.0.borrow_mut();
         let gained = focused.filter(|control| state.last != Some(*control)).map(|(card, _)| card);
         state.last = focused;
         gained
+    }
+
+    /// The card to scroll into view: one that just gained focus from the
+    /// `keyboard`. A click focuses its control on mouse-down; scrolling
+    /// then would move the control from under the pointer before mouse-up,
+    /// and the click would be lost.
+    fn to_reveal(&self, focused: Option<(usize, u8)>, keyboard: bool) -> Option<usize> {
+        self.gained(focused).filter(|_| keyboard)
     }
 
     /// Drops the handles of cards no longer built.
@@ -304,13 +312,14 @@ impl GridFit {
     /// Which of `len` cards, each `card_h` tall, to build this frame. `top`
     /// is the grid's place in the page's scrolled content as last measured
     /// (see [`Virtual::render`]), `scroll` the page's scroll area and
-    /// `focus` the grid's keyboard focus: a card that just gained focus is
-    /// scrolled into view first, and the one holding it stays built.
+    /// `focus` the grid's keyboard focus: a card that just gained focus
+    /// from the keyboard is scrolled into view first, and the one holding
+    /// it stays built.
     pub(super) fn virtual_rows(&self, len: usize, card_h: f32, top: Option<f32>, scroll: &gpui::ScrollHandle, focus: &GridFocus, window: &Window) -> Virtual {
         let viewport_h = f32::from(scroll.bounds().size.height);
         let mut scrolled = -f32::from(scroll.offset().y);
         let focused = focus.focused(window).filter(|(card, _)| *card < len);
-        if let (Some(card), Some(top)) = (focus.gained(focused), top)
+        if let (Some(card), Some(top)) = (focus.to_reveal(focused, window.last_input_was_keyboard()), top)
             && let Some(to) = reveal(top, card / self.cols.max(1), card_h + self.gap, card_h, self.gap, scrolled, viewport_h)
         {
             scroll.set_offset(point(scroll.offset().x, px(-to)));
@@ -672,5 +681,15 @@ mod tests {
         assert_eq!(focus.gained(None), None);
         assert_eq!(focus.gained(Some((7, 1))), Some(7));
         assert_eq!(focus.held(), 0);
+    }
+
+    /// A click on a partly hidden card's control focuses it on mouse-down:
+    /// the page must not scroll under the pointer, or the click is lost.
+    #[test]
+    fn only_keyboard_focus_scrolls_a_card_into_view() {
+        let focus = GridFocus::default();
+        assert_eq!(focus.to_reveal(Some((4, 0)), false), None, "a click scrolls nothing");
+        assert_eq!(focus.to_reveal(Some((4, 0)), true), None, "nor once the key that follows is pressed");
+        assert_eq!(focus.to_reveal(Some((5, 0)), true), Some(5), "Tab onto the next card does");
     }
 }

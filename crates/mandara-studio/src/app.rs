@@ -507,17 +507,7 @@ impl StudioView {
                 self.contributors.error = None;
             }
             if self.section == crate::registry::Section::GpuiUniverse {
-                self.universe.started = false;
-                self.universe.loading = false;
-                self.universe.generation = self.universe.generation.wrapping_add(1);
-                self.universe.projects.clear();
-                self.universe.hay.clear();
-                self.universe.categories.clear();
-                self.universe.grid_top.set(None);
-                self.universe.error = None;
-                self.universe.query.clear();
-                self.universe.search = None;
-                self.universe.with_picture = true;
+                self.universe.leave();
             }
             // The recorder's device and display lists are read afresh.
             self.recorder_row.new_visit();
