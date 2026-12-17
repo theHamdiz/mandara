@@ -44,15 +44,16 @@ can switch off in Studio → Plugins without losing a setting.
   away when dozens of connections are all waiting at once), and requests
   nobody answered
   are forgotten after an hour even on a busy system, so they can't block a
-  new one. A share whose picker failed to close, or was closed before the
-  portal had set it up, is still seen when it's granted after all, and a
-  picker an app cancels without waiting for an answer frees its place at
-  once. When the notification service applies do not disturb, it uses the
+  new one. A share is still seen when it's granted after all, even if
+  the app tried to close its picker first and the close failed, came
+  before the portal had set the picker up, or didn't wait for an answer;
+  a picker the portal confirms closed frees its place at once. When the notification service applies do not disturb, it uses the
   newest sharing state the shell has seen rather than the one from when the
   change was sent, so a share that ends just as it starts can't hide your
   popups afterwards, or let them through during the next share. The shell
-  hears about a share a moment after it starts, so a popup in that first
-  moment can still show. If the camera or microphone watcher can't start,
+  hears about a share a moment after it starts, and while the notification
+  service can't be reached it tries again after up to 30 seconds, so a
+  popup in that time can still show. If the camera or microphone watcher can't start,
   its indicator clears and Mandara tries again the next time you change a
   privacy setting. The screen-sharing settings now
   say that they apply to shares that start while they're on and the shell
