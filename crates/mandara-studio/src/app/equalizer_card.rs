@@ -31,8 +31,70 @@ struct EqStudio {
     renaming: Option<String>,
     /// The last action's result (text, error).
     note: Option<(String, bool)>,
+    /// Whether PipeWire's `pipewire` is installed, as last checked.
+    program: Program,
+    /// The switch as last shown: flipping it checks again.
+    seen_on: bool,
 }
 impl Global for EqStudio {}
+
+/// The `pipewire` check: a walk of `$PATH`, so it runs off the UI thread,
+/// once, and again on a visit to the page or a flip of the switch (after
+/// installing it), never per render.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Program {
+    #[default]
+    Unknown,
+    Checking,
+    Installed(bool),
+}
+
+impl EqStudio {
+    /// Whether the "isn't installed" note shows now, and whether a check
+    /// must start.
+    fn program_missing(&mut self, on: bool) -> (bool, bool) {
+        if self.seen_on != on {
+            self.seen_on = on;
+            self.program = Program::Unknown;
+        }
+        if !on {
+            return (false, false);
+        }
+        match self.program {
+            Program::Installed(installed) => (!installed, false),
+            Program::Checking => (false, false),
+            Program::Unknown => {
+                self.program = Program::Checking;
+                (false, true)
+            }
+        }
+    }
+
+    /// A check's answer; one asked before the last visit is dropped.
+    fn checked(&mut self, installed: bool) {
+        if self.program == Program::Checking {
+            self.program = Program::Installed(installed);
+        }
+    }
+
+    /// Entering the Audio & media page.
+    fn visited(&mut self) {
+        self.program = Program::Unknown;
+    }
+}
+
+/// Studio is entering the Audio & media page.
+pub(super) fn visited(cx: &mut App) {
+    if cx.has_global::<EqStudio>() {
+        st(cx).visited();
+    }
+}
+
+/// The output being heard: the equalizer's target while it runs (the
+/// mixer reports it as the default), else the default output.
+fn heard(outputs: &[Device]) -> Option<String> {
+    outputs.iter().find(|d| d.is_default).map(|d| d.name.clone())
+}
 
 fn st(cx: &mut App) -> &mut EqStudio {
     cx.default_global::<EqStudio>()
@@ -41,15 +103,11 @@ fn st(cx: &mut App) -> &mut EqStudio {
 /// Edits `[plugins.settings.equalizer]` (mirrored to the shell, which
 /// applies it at once).
 fn update(cx: &mut App, f: impl FnOnce(&mut EqualizerSettings) -> Result<(), String>) -> Result<(), String> {
-    let mut result = Ok(());
-    mandara_ui::update_config(cx, |c| {
-        let mut s = EqualizerSettings::from_plugins(&c.plugins);
-        result = f(&mut s);
-        if result.is_ok() {
-            s.sanitized().store(&mut c.plugins);
-        }
-    });
-    result
+    // From the shared settings cache: parsed once per config change.
+    let mut s = (*eqp::settings(cx)).clone();
+    f(&mut s)?;
+    mandara_ui::update_config(cx, |c| s.sanitized().store(&mut c.plugins));
+    Ok(())
 }
 
 fn note(cx: &mut App, result: Result<String, String>) {
@@ -67,7 +125,7 @@ impl StudioView {
         if !on {
             return self.plugin_offer(eqp::ID, p, cx);
         }
-        let s = EqualizerSettings::from_plugins(&cfg.plugins);
+        let s = eqp::settings(cx);
         let main = s.preset_for(None).key().to_string();
         let preset_chips = |prefix: String, selected: &str, device: Option<String>| {
             div().row().flex_wrap().gap(px(SPACE_6_PX)).children(s.all().enumerate().map(|(i, preset)| {
@@ -102,7 +160,10 @@ impl StudioView {
                     });
                 })
         };
-        let missing = s.on && mandara_services::equalizer::find_program().is_none();
+        let (missing, check) = st(cx).program_missing(s.on);
+        if check {
+            form::job(cx, || Ok(mandara_services::equalizer::find_program().is_some()), |_, installed, cx| st(cx).checked(installed.unwrap_or(true)));
+        }
 
         // Main switch, preamp, main preset.
         let general = card(p)
@@ -201,6 +262,7 @@ impl StudioView {
             })
             .collect();
         let empty = mine.is_empty();
+        let heard = heard(outputs);
         let yours = card(p)
             .child(heading(t("Your presets"), t("Saved, imported and shared as small files; bands you move on a built-in preset land in Custom"), p))
             .when(empty, |el| el.child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("None yet"))))
@@ -211,14 +273,9 @@ impl StudioView {
                     .items_center()
                     .gap(px(SPACE_8_PX))
                     .child(div().flex_1().min_w(px(0.0)).child(new_field))
-                    .child(button("eq-save", "plus", t("Save"), true, p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                    .child(button("eq-save", "plus", t("Save"), true, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         let name = form::value(NEW_NAME, cx);
-                        let result = update(cx, |s| {
-                            let (curve, _) = s.effective(None);
-                            let saved = s.save_as(&name, curve).map_err(|e| e.message())?;
-                            s.preset = saved;
-                            Ok(())
-                        });
+                        let result = update(cx, |s| s.save_heard(&name, heard.as_deref()).map(|_| ()));
                         if result.is_ok() {
                             form::clear(NEW_NAME, cx);
                         }
@@ -269,7 +326,7 @@ impl StudioView {
 
     fn eq_export(name: String, cx: &mut Context<Self>) {
         let title = t("Export to which folder?");
-        let settings = EqualizerSettings::from_plugins(&mandara_ui::state::config(cx).read(cx).get().plugins);
+        let settings = (*eqp::settings(cx)).clone();
         form::job(
             cx,
             move || match mandara_services::file_chooser::pick_folder(title, Some(eqp::export_dir())) {
@@ -283,5 +340,38 @@ impl StudioView {
                 Err(e) => note(cx, Err(e)),
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pipewire_check_runs_once_per_visit_or_flip_never_per_render() {
+        let mut eq = EqStudio::default();
+        assert_eq!(eq.program_missing(false), (false, false), "off: nothing is checked");
+        assert_eq!(eq.program_missing(true), (false, true), "on: one check starts");
+        assert_eq!(eq.program_missing(true), (false, false), "renders while it runs start none");
+        eq.checked(false);
+        for _ in 0..3 {
+            assert_eq!(eq.program_missing(true), (true, false), "the answer is kept");
+        }
+        eq.visited();
+        assert_eq!(eq.program_missing(true), (false, true), "a visit checks again");
+        eq.checked(true);
+        assert_eq!(eq.program_missing(true), (false, false));
+        eq.program_missing(false);
+        assert_eq!(eq.program_missing(true), (false, true), "turning it on again checks again");
+        eq.visited();
+        eq.checked(false);
+        assert_eq!(eq.program_missing(true), (false, true), "an answer from before the visit is dropped");
+    }
+
+    #[test]
+    fn save_uses_the_output_being_heard() {
+        let out = |name: &str, is_default| Device { name: name.into(), is_default, ..Device::default() };
+        assert_eq!(heard(&[out("speakers", false), out("headphones", true)]).as_deref(), Some("headphones"));
+        assert_eq!(heard(&[out("speakers", false)]), None);
     }
 }

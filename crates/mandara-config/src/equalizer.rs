@@ -491,6 +491,16 @@ impl EqualizerSettings {
         Ok(name)
     }
 
+    /// Saves the curve `device` plays now (the main preset's when it has
+    /// none of its own) as your preset `name`, and chooses it where that
+    /// curve was chosen: for `device` when it has its own preset, else as
+    /// the main one. `device` is the output being heard.
+    pub fn save_heard(&mut self, name: &str, device: Option<&str>) -> Result<String, String> {
+        let (curve, _) = self.effective(device);
+        let saved = self.save_as(name, curve).map_err(NameError::message)?;
+        self.select(&saved, device)
+    }
+
     /// Renames your preset `from` to `to`, everywhere it is chosen.
     pub fn rename(&mut self, from: &str, to: &str) -> Result<String, NameError> {
         let to = validate_name(to)?;
@@ -753,6 +763,22 @@ pub mod response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_what_you_hear_keeps_an_outputs_own_curve_and_the_main_preset() {
+        let mut s = EqualizerSettings::default();
+        s.set_device("headphones", Some("night")).unwrap();
+        let main = s.preset.clone();
+        let night = s.effective(Some("headphones")).0;
+        let saved = s.save_heard("Late", Some("headphones")).unwrap();
+        assert_eq!(s.devices.get("headphones"), Some(&saved), "the output that was heard now plays it");
+        assert_eq!(s.preset, main, "the main preset stays");
+        assert_eq!(s.effective(Some("headphones")).0.gains, night.gains, "the curve that was heard");
+        // An output without its own preset saves and chooses the main one.
+        let saved = s.save_heard("Desk", Some("speakers")).unwrap();
+        assert_eq!((s.preset.as_str(), s.devices.contains_key("speakers")), (saved.as_str(), false));
+        assert!(s.save_heard("Desk", None).is_err(), "names stay unique");
+    }
 
     #[test]
     fn auto_preamp_is_minus_the_largest_boost() {
