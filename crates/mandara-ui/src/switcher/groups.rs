@@ -93,8 +93,8 @@ pub fn group(list: &mut Vec<Toplevel>, places: &Places, only_current: bool) -> V
     }
     let order = output_order(places.navigation, places.positions);
     let several = order.len() > 1;
-    let focused_output = places.focused_output.and_then(|f| order.iter().position(|o| *o == f)).or_else(|| (order.len() == 1).then_some(0));
-    let all_here = || focused_output.is_some_and(|o| list.iter().all(|w| w.outputs.is_empty() || w.outputs.iter().any(|name| name == order[o])));
+    let focused_output = places.focused_output.and_then(|f| order.iter().position(|o| same_output(o, f))).or_else(|| (order.len() == 1).then_some(0));
+    let all_here = || focused_output.is_some_and(|o| list.iter().all(|w| w.outputs.is_empty() || w.outputs.iter().any(|name| same_output(name, order[o]))));
     if only_current && (!several || all_here()) {
         let model = focused_output.map(|o| &places.navigation[order[o]]);
         let label = model.and_then(active_label).unwrap_or_else(|| t("This workspace").into());
@@ -150,14 +150,20 @@ pub fn remove(sections: &mut Vec<Section>, index: usize) {
 /// compositor's model keeps outputs that were unplugged, so when outputs
 /// are measured only those count (unless none of them is in the model).
 fn output_order<'a>(navigation: &'a HashMap<String, NavigationModel>, positions: &[OutputGeometry]) -> Vec<&'a str> {
-    let measured = |name: &str| positions.iter().any(|g| g.name == name);
+    let measured = |name: &str| positions.iter().any(|g| same_output(&g.name, name));
     let any_measured = navigation.keys().any(|name| measured(name));
     let mut order: Vec<&str> = navigation.keys().map(String::as_str).filter(|name| !any_measured || measured(name)).collect();
-    order.sort_by_cached_key(|name| match positions.iter().find(|g| g.name == *name) {
+    order.sort_by_cached_key(|name| match positions.iter().find(|g| same_output(&g.name, name)) {
         Some(g) => (false, g.x, g.y, *name),
         None => (true, 0, 0, *name),
     });
     order
+}
+
+/// Whether two sources name the same output: as the overlays pick theirs
+/// (`outputs::pick_output`), ignoring ASCII case and surrounding spaces.
+fn same_output(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
 }
 
 /// Where `window` is listed: the first of its tags or workspaces in its
@@ -167,7 +173,7 @@ fn slot(window: &Toplevel, places: &Places, order: &[&str], claimed: &mut [bool]
     if client.tags.is_empty() {
         return Slot::Other;
     }
-    let found = match order.iter().position(|o| *o == client.monitor) {
+    let found = match order.iter().position(|o| same_output(o, &client.monitor)) {
         Some(output) => position(&places.navigation[order[output]], &client.tags, shown).map(|p| (output, p)),
         // No output reported (or one without tags): the first output that has one of its workspaces.
         None => order.iter().enumerate().find_map(|(output, name)| position(&places.navigation[*name], &client.tags, shown).map(|p| (output, p))),
@@ -179,7 +185,7 @@ fn slot(window: &Toplevel, places: &Places, order: &[&str], claimed: &mut [bool]
 /// client matched once: two windows with one title get one client each.
 /// Prefers the one whose focus matches, then one on the window's output.
 fn claim<'a>(window: &Toplevel, clients: &'a [ClientInfo], claimed: &mut [bool]) -> Option<&'a ClientInfo> {
-    let on_output = |c: &ClientInfo| !c.monitor.is_empty() && window.outputs.contains(&c.monitor);
+    let on_output = |c: &ClientInfo| !c.monitor.is_empty() && window.outputs.iter().any(|o| same_output(o, &c.monitor));
     let i = (0..clients.len())
         .filter(|&i| !claimed[i] && clients[i].app_id == window.app_id && clients[i].title == window.title)
         .min_by_key(|&i| (clients[i].focused != window.activated, !on_output(&clients[i])))?;
@@ -464,6 +470,26 @@ mod tests {
         let unmeasured = Places { positions: &[], ..places };
         assert_eq!(output_order(unmeasured.navigation, unmeasured.positions), ["DP-1", "HDMI-A-1"]);
         assert_eq!(output_order(&navigation, &[geometry("eDP-1", 0)]), ["DP-1", "HDMI-A-1"]);
+    }
+
+    /// Output names from different sources match as the overlays match
+    /// them, ignoring case: "DP-1" measured, "dp-1" in the model and on the
+    /// client still group, in screen order, with the focus found.
+    #[test]
+    fn output_names_match_whatever_their_case() {
+        let mut list = vec![window(1, "zed", "DP-1"), window(2, "firefox", "hdmi-a-1")];
+        let clients = [client(1, "zed", "dp-1", &[2]), client(2, "firefox", "HDMI-A-1", &[1])];
+        let navigation = HashMap::from([("dp-1".to_string(), workspaces(&[1, 2], 2)), ("HDMI-A-1".to_string(), workspaces(&[1], 1))]);
+        // DP-1 measured left of HDMI-A-1 (by name alone it would come
+        // second), both under other spellings.
+        let positions = [geometry("DP-1", 0), geometry("hdmi-a-1", 1920)];
+        let places = Places { clients: &clients, navigation: &navigation, positions: &positions, focused_output: Some("DP-1 ") };
+        let sections = group(&mut list, &places, false);
+        assert_eq!(ids(&list), [1, 2]);
+        assert_eq!(labels(&sections), [("Workspace 2".into(), Some("dp-1".into()), true, 0..1), ("Workspace 1".into(), Some("HDMI-A-1".into()), false, 1..2)]);
+        // "This workspace only": DP-1's window is on the focused output.
+        let mut here = vec![window(1, "zed", "DP-1")];
+        assert_eq!(labels(&group(&mut here, &places, true)), [("Workspace 2".into(), Some("dp-1".into()), true, 0..1)]);
     }
 
     /// Two windows with one title get one client each: the focused window
