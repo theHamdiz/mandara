@@ -502,6 +502,9 @@ fn mandara_login_is_told_by_its_program() {
         ("tuigreet --greeting mandara --time", Some("tuigreet")),
         ("/usr/local/lib/mandara/mandara-greeter greeter handoff -- cage -s -- gtkgreet", Some("gtkgreet")),
         ("cage -s -- /opt/mandara/kiosk", None),
+        // A Mandara path in an environment value never makes the next word
+        // Mandara's subcommand.
+        ("env FALLBACK=/usr/bin/mandara greeter", None),
     ] {
         assert_eq!(greeter_in_command(command), greeter, "{command}");
     }
