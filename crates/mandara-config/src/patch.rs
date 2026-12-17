@@ -282,6 +282,12 @@ impl ConfigPatch {
         self.edits.is_empty()
     }
 
+    /// The settings this patch changes, as dotted paths (the names
+    /// [`Applied::rejected`] uses).
+    pub fn settings(&self) -> impl Iterator<Item = String> + '_ {
+        self.edits.iter().map(Edit::describe)
+    }
+
     /// Retain only the latest edit of each field, item or ordering.
     pub fn extend(&mut self, newer: Self) {
         for edit in newer.edits {

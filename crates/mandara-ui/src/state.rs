@@ -286,18 +286,19 @@ impl Global for ConfigMirror {}
 /// How the other process took a forwarded change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Delivery {
-    /// Applied whole; that process saves it.
-    Applied,
-    /// Applied but for these settings (dotted paths), which it can't read
-    /// (a shell older than this Studio). They keep their current value
-    /// there, so this process saves the change itself.
-    Partial(Vec<String>),
+    /// Applied whole (these settings, as dotted paths); that process saves it.
+    Applied(Vec<String>),
+    /// Applied `applied` but not `declined`, which it can't read (a shell
+    /// older than this Studio). Those keep their current value there, so this
+    /// process saves the change itself.
+    Partial { applied: Vec<String>, declined: Vec<String> },
     /// Not delivered: this process saves the change itself.
     Failed,
 }
 
 /// Settings the running shell couldn't apply this session (see
-/// [`Delivery::Partial`]), until it restarts from Studio. Studio shows them.
+/// [`Delivery::Partial`]), until it restarts from Studio or later applies
+/// them (a newer shell, or a value it knows). Studio shows them.
 #[derive(Clone, Default)]
 pub struct ShellDeclined(pub std::rc::Rc<[String]>);
 impl Global for ShellDeclined {}
@@ -316,6 +317,33 @@ fn shell_declined(settings: Vec<String>, cx: &mut App) {
         }
     }
     cx.set_global(ShellDeclined(all.into()));
+}
+
+/// Forgets the declined settings the shell has now applied: it read the
+/// setting itself, or a whole list or section around it.
+fn shell_applied(applied: &[String], cx: &mut App) {
+    let Some(declined) = cx.try_global::<ShellDeclined>().filter(|declined| !declined.0.is_empty()) else {
+        return;
+    };
+    if let Some(left) = still_declined(&declined.0, applied) {
+        cx.set_global(ShellDeclined(left.into()));
+    }
+}
+
+/// `declined` without the settings `applied` covers, or `None` when it
+/// covers none of them.
+fn still_declined(declined: &[String], applied: &[String]) -> Option<Vec<String>> {
+    let covers = |setting: &str| {
+        applied.iter().any(|done| {
+            setting
+                .strip_prefix(done.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
+        })
+    };
+    declined
+        .iter()
+        .any(|setting| covers(setting))
+        .then(|| declined.iter().filter(|setting| !covers(setting)).cloned().collect())
 }
 
 /// Forgets [`ShellDeclined`]: the shell is restarting into this version,
@@ -409,12 +437,14 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut ShellConfig)) {
         // The mirror closes superseded pending replies, keeping at most
         // one in-flight and one pending delivery waiter.
         cx.spawn(async move |cx| match delivery.recv().await {
-            Ok(Delivery::Applied) | Err(_) => {}
+            Ok(Delivery::Applied(applied)) => cx.update(|cx| shell_applied(&applied, cx)),
+            Err(_) => {}
             Ok(Delivery::Failed) => cx.update(schedule_flush),
             // The shell kept its own values for these: save the change
             // here, so the file has it for the shell's next start.
-            Ok(Delivery::Partial(settings)) => cx.update(|cx| {
-                shell_declined(settings, cx);
+            Ok(Delivery::Partial { applied, declined }) => cx.update(|cx| {
+                shell_applied(&applied, cx);
+                shell_declined(declined, cx);
                 schedule_flush(cx);
             }),
         })
@@ -688,6 +718,21 @@ fn init_language_with_font(cx: &mut App, arabic: fn(&ShellConfig) -> &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The notice forgets a setting once the shell applies it (a restarted,
+    /// newer shell, or a value the old one knows), or applies the whole list
+    /// or section around it; a neighbouring setting doesn't count.
+    #[test]
+    fn a_setting_the_shell_applies_later_is_no_longer_declined() {
+        let declined = ["bars.main.layout".to_string(), "desktop.widgets.items[clock-1].face".to_string()];
+        let still = |applied: &[&str]| still_declined(&declined, &applied.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(still(&[]), None);
+        assert_eq!(still(&["bars.main.height", "bars.main.layout_gap", "bars.mai"]), None, "only that setting or what holds it");
+        assert_eq!(still(&["bars.main.layout"]), Some(vec![declined[1].clone()]));
+        assert_eq!(still(&["bars.main"]), Some(vec![declined[1].clone()]));
+        assert_eq!(still(&["desktop.widgets.items[clock-1]"]), Some(vec![declined[0].clone()]));
+        assert_eq!(still(&["bars", "desktop.widgets"]), Some(Vec::new()));
+    }
 
     #[test]
     fn app_themes_are_rewritten_when_an_app_is_switched_on_or_off() {

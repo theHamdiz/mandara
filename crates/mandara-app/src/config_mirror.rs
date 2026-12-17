@@ -93,9 +93,28 @@ fn delivery(data: Option<&serde_json::Value>) -> Delivery {
         })
         .unwrap_or_default();
     if rejected.is_empty() {
-        Delivery::Applied
+        Delivery::Applied(Vec::new())
     } else {
-        Delivery::Partial(rejected)
+        Delivery::Partial {
+            applied: Vec::new(),
+            declined: rejected,
+        }
+    }
+}
+
+/// `delivered` naming what the shell applied: every setting of the patch
+/// (`settings`) but those it declined.
+fn with_applied(delivered: Delivery, mut settings: Vec<String>) -> Delivery {
+    match delivered {
+        Delivery::Applied(_) => Delivery::Applied(settings),
+        Delivery::Partial { declined, .. } => {
+            settings.retain(|setting| !declined.contains(setting));
+            Delivery::Partial {
+                applied: settings,
+                declined,
+            }
+        }
+        Delivery::Failed => Delivery::Failed,
     }
 }
 
@@ -109,8 +128,11 @@ fn forward(
         let Some(request) = pending.lock().unwrap_or_else(|e| e.into_inner()).take() else {
             continue;
         };
-        let delivered = ConfigPatch::between(&request.before, &request.after)
-            .map_or(Delivery::Failed, &mut deliver);
+        let delivered =
+            ConfigPatch::between(&request.before, &request.after).map_or(Delivery::Failed, |patch| {
+                let settings = patch.settings().collect();
+                with_applied(deliver(patch), settings)
+            });
         alive.store(delivered != Delivery::Failed, Ordering::Relaxed);
         let _ = request.reply.try_send(delivered);
     }
@@ -177,10 +199,10 @@ mod tests {
         let mut sent = Vec::new();
         forward(requests, &mirror.pending, &mirror.alive, |patch| {
             sent.push(patch.apply(&a).unwrap());
-            Delivery::Applied
+            Delivery::Applied(Vec::new())
         });
         assert_eq!(sent, [c]);
-        assert_eq!(latest.recv_blocking(), Ok(Delivery::Applied));
+        assert!(matches!(latest.recv_blocking(), Ok(Delivery::Applied(_))));
     }
 
     #[test]
@@ -217,9 +239,9 @@ mod tests {
                 before.plugins.granted("workshop")
             );
             assert_eq!(delivered.plugins.grants["workshop"].generation, 3);
-            Delivery::Applied
+            Delivery::Applied(Vec::new())
         });
-        assert_eq!(reply.recv_blocking(), Ok(Delivery::Applied));
+        assert!(matches!(reply.recv_blocking(), Ok(Delivery::Applied(_))));
     }
 
     #[test]
@@ -239,11 +261,11 @@ mod tests {
                 latest = queue(&mirror, &b, &c);
                 mirror.requests.close();
             }
-            Delivery::Applied
+            Delivery::Applied(Vec::new())
         });
         assert_eq!(delivered, c);
-        assert_eq!(first.recv_blocking(), Ok(Delivery::Applied));
-        assert_eq!(latest.unwrap().recv_blocking(), Ok(Delivery::Applied));
+        assert!(matches!(first.recv_blocking(), Ok(Delivery::Applied(_))));
+        assert!(matches!(latest.unwrap().recv_blocking(), Ok(Delivery::Applied(_))));
     }
 
     /// An older shell applies what it can read and names the rest; Studio
@@ -251,25 +273,42 @@ mod tests {
     #[test]
     fn a_partial_apply_names_the_settings_the_shell_left_out() {
         let applied = serde_json::json!({"applied": true});
-        assert_eq!(delivery(Some(&applied)), Delivery::Applied);
-        assert_eq!(delivery(None), Delivery::Applied);
+        assert_eq!(delivery(Some(&applied)), Delivery::Applied(Vec::new()));
+        assert_eq!(delivery(None), Delivery::Applied(Vec::new()));
         let partial = serde_json::json!({"applied": "partial", "rejected": ["bars.main.layout"]});
         assert_eq!(
             delivery(Some(&partial)),
-            Delivery::Partial(vec!["bars.main.layout".into()])
+            Delivery::Partial {
+                applied: Vec::new(),
+                declined: vec!["bars.main.layout".into()]
+            }
         );
         let (mirror, requests) = fixture(true);
         let a = ShellConfig::default();
         let mut b = a.clone();
         b.bar_mut().height = 37.0;
+        b.theme.mode = mandara_config::ThemeMode::Light;
+        let settings: Vec<String> = ConfigPatch::between(&a, &b).unwrap().settings().collect();
+        assert_eq!(settings.len(), 2, "{settings:?}");
         let reply = queue(&mirror, &a, &b).unwrap();
         mirror.requests.close();
-        forward(requests, &mirror.pending, &mirror.alive, |_| delivery(Some(&partial)));
+        let declined = serde_json::json!({"applied": "partial", "rejected": [settings[0]]});
+        forward(requests, &mirror.pending, &mirror.alive, |_| delivery(Some(&declined)));
+        // Studio also hears what the shell did apply, so a setting it
+        // declined before and applies now leaves the notice.
         assert_eq!(
             reply.recv_blocking(),
-            Ok(Delivery::Partial(vec!["bars.main.layout".into()]))
+            Ok(Delivery::Partial {
+                applied: vec![settings[1].clone()],
+                declined: vec![settings[0].clone()]
+            })
         );
         assert!(mirror.alive.load(Ordering::Relaxed), "the shell is still there");
+        let (mirror, requests) = fixture(true);
+        let reply = queue(&mirror, &a, &b).unwrap();
+        mirror.requests.close();
+        forward(requests, &mirror.pending, &mirror.alive, |_| delivery(Some(&applied)));
+        assert_eq!(reply.recv_blocking(), Ok(Delivery::Applied(settings)));
     }
 
     #[test]
@@ -277,7 +316,7 @@ mod tests {
         let (mirror, requests) = fixture(false);
         assert!(queue(&mirror, &ShellConfig::default(), &ShellConfig::default()).is_none());
         mirror.requests.close();
-        forward(requests, &mirror.pending, &mirror.alive, |_| Delivery::Applied);
+        forward(requests, &mirror.pending, &mirror.alive, |_| Delivery::Applied(Vec::new()));
         assert!(mirror.alive.load(Ordering::Relaxed));
     }
 

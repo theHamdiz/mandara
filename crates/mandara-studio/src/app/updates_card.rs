@@ -168,10 +168,12 @@ pub(super) fn greeter_language() -> Option<mandara_i18n::Lang> {
 }
 
 /// Restarts the running shell when it runs the binary just replaced.
-fn restart_shell_if_running(exe: &std::path::Path, cx: &App) {
+fn restart_shell_if_running(exe: &std::path::Path, cx: &mut App) {
     if !install::running_from(exe) {
         return;
     }
+    // The new shell reads what the old one couldn't from the saved file.
+    mandara_ui::state::clear_shell_declined(cx);
     if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
         std::thread::spawn(move || {
             if let Err(err) = (ipc.0)(vec!["restart".into()]) {

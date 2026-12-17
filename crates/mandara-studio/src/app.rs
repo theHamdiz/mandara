@@ -2705,6 +2705,10 @@ impl StudioView {
                     if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
                         ipc.fire(args.iter().map(|a| a.to_string()).collect());
                     }
+                    if args == ["restart"] {
+                        // It restarts reading what it declined from the file.
+                        mandara_ui::state::clear_shell_declined(cx);
+                    }
                 })
         };
         let controls = card()
