@@ -75,6 +75,9 @@ pub enum ConvertError {
     NoFfmpeg,
     /// `ffmpeg` has no AV1 encoder.
     NoEncoder,
+    /// `ffmpeg` has no decoder for the clip's video (Fedora's `ffmpeg-free`
+    /// leaves out HEVC, and H.264 but for OpenH264).
+    NoDecoder,
     Cancelled,
     /// `ffmpeg` failed (its message, shortened).
     Failed(String),
@@ -85,6 +88,7 @@ impl std::fmt::Display for ConvertError {
         match self {
             ConvertError::NoFfmpeg => f.write_str(t("Install ffmpeg (with SVT-AV1 or libaom) and Mandara converts it for you, or convert it yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm")),
             ConvertError::NoEncoder => f.write_str(t("Your ffmpeg has no AV1 encoder: install one with SVT-AV1 or libaom, or convert the clip yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm")),
+            ConvertError::NoDecoder => f.write_str(t("Your ffmpeg can't read this clip's video: some systems' ffmpeg leaves out H.264 and HEVC. Install the full ffmpeg (on Fedora, RPM Fusion's: sudo dnf swap ffmpeg-free ffmpeg --allowerasing), or convert the clip elsewhere: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm")),
             ConvertError::Cancelled => f.write_str(t("The conversion was cancelled")),
             ConvertError::Failed(why) => f.write_str(&tf("ffmpeg could not convert it: {reason}", &[("reason", why)])),
         }
@@ -282,7 +286,7 @@ pub fn convert(source: &Path, out: &Path, cancel: &AtomicBool, progress: &mut dy
         Ok(_) if std::fs::metadata(&part).is_ok_and(|m| m.len() > 0) => publish(&part, out).map_err(|e| ConvertError::Failed(format!("{}: {e}", out.display()))),
         Ok(_) => Err(ConvertError::Failed(t("ffmpeg wrote nothing").to_string())),
         Err(_) if cancel.load(std::sync::atomic::Ordering::Acquire) => Err(ConvertError::Cancelled),
-        Err(e) => Err(ConvertError::Failed(shorten(&format!("{e:#}")))),
+        Err(e) => Err(failed(&format!("{e:#}"))),
     };
     if finished.is_err() {
         let _ = std::fs::remove_file(&part);
@@ -290,9 +294,27 @@ pub fn convert(source: &Path, out: &Path, cancel: &AtomicBool, progress: &mut dy
     finished
 }
 
+/// What ffmpeg's failure `message` says: no decoder for the clip's video
+/// (how ffmpeg 7 and later, and earlier releases, put it), or its own reason.
+fn failed(message: &str) -> ConvertError {
+    let no_decoder = message.contains("no decoder found for") || (message.contains("Decoder (codec") && message.contains("not found"));
+    if no_decoder { ConvertError::NoDecoder } else { ConvertError::Failed(shorten(message)) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A clip whose codec this ffmpeg can't decode (HEVC on Fedora's
+    /// ffmpeg-free) says what to install, in either ffmpeg's words.
+    #[test]
+    fn a_missing_decoder_says_what_to_install() {
+        for message in ["Decoding requested, but no decoder found for: hevc", "Decoder (codec hevc) not found for input stream #0:0"] {
+            assert_eq!(failed(&format!("ffmpeg exited with 1: {message}")), ConvertError::NoDecoder, "{message}");
+        }
+        assert!(ConvertError::NoDecoder.to_string().contains("RPM Fusion"));
+        assert_eq!(failed("Invalid data found when processing input"), ConvertError::Failed("Invalid data found when processing input".into()));
+    }
 
     #[test]
     fn picks_the_best_av1_encoder_listed() {

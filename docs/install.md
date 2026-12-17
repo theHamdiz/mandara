@@ -1171,7 +1171,10 @@ WebM, Mandara converts it once with `ffmpeg` (with an AV1 encoder: SVT-AV1,
 libaom or rav1e). The Rust installer includes `ffmpeg` in its optional
 package group (`ffmpeg-free` on Fedora, `media-video/ffmpeg` on Gentoo).
 Without it, Mandara says so when you choose such a clip, and AV1 clips still
-play. See [Video wallpapers](configuration.md#video-wallpapers).
+play. Fedora's `ffmpeg-free` can't read HEVC (most phone clips) and reads
+H.264 only through OpenH264; for those clips, switch to RPM Fusion's full
+ffmpeg (`sudo dnf swap ffmpeg-free ffmpeg --allowerasing`), and Mandara tells
+you so when it meets one. See [Video wallpapers](configuration.md#video-wallpapers).
 
 On NixOS, add `pkgs.restic`, `pkgs.btrfs-progs` and `pkgs.util-linux` to your
 system packages and enable Flatpak separately if you use it. Add `pkgs.ffmpeg`

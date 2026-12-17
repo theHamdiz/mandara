@@ -161,6 +161,10 @@ Mandara can't show now says so instead of failing quietly.
   `mandara msg wallpaper set` explain what's wrong and how to fix it (for
   example, installing ffmpeg), and a wallpaper the desktop can't show is
   reported once with a notification. (#371)
+- **Clips your ffmpeg can't read say what to install.** Some systems'
+  ffmpeg leaves out H.264 and HEVC (Fedora's ffmpeg-free, for one), so
+  converting a phone clip failed with ffmpeg's own error. Mandara now says
+  to install the full ffmpeg, with the command for RPM Fusion's on Fedora.
 
 ## 0.53.1 — 2026-12-16
 

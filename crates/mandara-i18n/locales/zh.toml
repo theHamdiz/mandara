@@ -11647,3 +11647,4 @@
 "The running shell is older than Studio" = "正在运行的 Shell 比 Studio 旧"
 "It couldn't apply {settings}, so it keeps their current values for now. Studio saved them to your settings file, which the shell reads again when it restarts." = "它无法应用 {settings}，因此暂时保留当前值。Studio 已将这些设置保存到你的设置文件中，Shell 重启时会重新读取该文件。"
 "Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "Mandara 无法读取 {settings}（{error}）。文件中的其余内容都能读取，这些值会按原样保留在文件中。"
+"Your ffmpeg can't read this clip's video: some systems' ffmpeg leaves out H.264 and HEVC. Install the full ffmpeg (on Fedora, RPM Fusion's: sudo dnf swap ffmpeg-free ffmpeg --allowerasing), or convert the clip elsewhere: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm" = "你的 ffmpeg 无法读取此片段的视频：有些系统的 ffmpeg 不含 H.264 和 HEVC。请安装完整的 ffmpeg（在 Fedora 上用 RPM Fusion 的：sudo dnf swap ffmpeg-free ffmpeg --allowerasing），或在别处转换片段：ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm"
