@@ -150,8 +150,7 @@ impl StudioView {
             }))
         };
         let switch_row = |id: &'static str, title: SharedString, detail: SharedString, value: bool, flip: fn(&mut EqualizerSettings)| {
-            div()
-                .id(id)
+            super::keyboard::switch_role(div().id(id), title.clone(), value)
                 .row()
                 .items_center()
                 .gap(px(SPACE_12_PX))
