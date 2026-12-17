@@ -100,6 +100,8 @@
 ; if that bind uses wpctl with -l 1.0, volume keys stay at 100% — change it to `mandara msg audio volume up`/`down`, or remove it so Mandara can add its own
 < 1 min
 <1m
+<name> --to <new name>
+<name> [--to <folder or file>]
 A + at the end of the tab strip makes a tab in place
 A .tar.gz of your plugin folder, named after its id.
 A 1 px accent line along the hairline's inner edge
@@ -189,6 +191,7 @@ A full-length slab
 A full-width bottom taskbar: the launcher and your apps centred, a stacked clock on the right
 A full-width strip of bars mirrored round its middle
 A fully rounded field with an accent ring while you type
+A gain or the preamp is out of range (bands −12 … 12 dB, preamp −24 … 6 dB)
 A gentle daily reminder of Paradise: a verse or hadith, its meaning and one good step for today (opt-in)
 A gentle notification once an app has had this much of your day.
 A gentle wave along the fill that flows while you drag
@@ -417,6 +420,7 @@ Add a layout: search “arabic”, “german”, “dvorak”…
 Add a line
 Add a look from a file (checked strictly; nothing in it is run)
 Add a match
+Add a preset from a preset file
 Add a rule for an app: mute, silent, no-history, allow-dnd, low, critical
 Add a shortcut
 Add a sidebar tab (--icon name)
@@ -579,6 +583,7 @@ Allow this connection?
 Allow this device?
 Allow your user once:
 Already bound in your compositor config: {chords}
+Already gone
 Already in your rules below
 Already preparing a share
 Already waiting for the next boot: {packages}
@@ -852,6 +857,8 @@ Asymmetric
 At a glance
 At least one administrator must remain
 At least one display must stay on
+At most {count} outputs can have their own preset
+At most {count} presets can be saved; delete one first
 At most {n} per call
 Atmospheric haze
 Attach a release asset
@@ -890,6 +897,9 @@ Automatic (DHCP)
 Automatic depth split
 Automatic login
 Automatic picks GPU Screen Recorder, then wf-recorder, then the built-in encoder (AV1, no sound)
+Automatic preamp
+Automatic preamp (no clipping), or a fixed preamp in dB for the preset
+Automatic: keeps boosts from clipping
 Automatically hide and show the Dock
 Automatically unlock this keyring whenever I'm logged in
 Autostart is enabled but its generated configuration is not connected. Run `mandara setup` to repair it.
@@ -948,6 +958,7 @@ Bake irregular theme icons into freestanding squircles (disk-cached)
 Balanced
 Band
 Bands
+Bands are numbered 1 to {count}
 Bar
 Bar and sidebar
 Bar app icons
@@ -970,6 +981,7 @@ Bare icons, every item on its own pill, or each group on one island
 Bars
 Bars that move with the sound in the now-playing card
 Base currency
+Bass boost
 Batt.
 Batteries
 Battery
@@ -1215,9 +1227,11 @@ Can't move {path} to the Trash: {error}
 Can't open {file}
 Can't open {path}: {error}
 Can't reach systemd
+Can't read {file}: {error}
 Can't read {path}: {error}
 Can't read {reference}: try `bukhari 1` or `muslim 2699a`
 Can't stop now
+Can't write {file}: {error}
 Cancel
 Cancel Mandara's active storage operation or review
 Cancel an install job (rootless installs roll back)
@@ -1422,6 +1436,7 @@ Choose a model or workspace in Studio
 Choose a non-negative file offset.
 Choose a password for the new keyring
 Choose a photo…
+Choose a preset (for the output you hear when it has its own)
 Choose a profile photo
 Choose a project from this plugin's project list.
 Choose a repository, password file and source folders in Settings. Initialize only a new repository.
@@ -2076,6 +2091,7 @@ Delete every downloaded collection from this computer; nothing is downloaded aga
 Delete files
 Delete notes too
 Delete one of your looks (built-in looks can't be deleted)
+Delete one of your presets
 Delete tab
 Delete task
 Delete tasks too
@@ -2543,6 +2559,9 @@ Entries matching every word: text, kind, language, host, app or collection
 Entries of one kind, optionally matching a search
 Epictetus
 Epistles I.2
+Equalizer
+Equalizer is off
+Equalizer presets
 Erase
 Esc
 Esc cancels and releases the agent
@@ -2594,6 +2613,7 @@ Every output and app is silent
 Every output and app is silent; your own mutes are kept
 Every page of Studio, by group
 Every prayer time today, the next one lit
+Every preset: built-in ones, Custom and yours, with their gains
 Every shortcut: chord, keys, action, description, group and source file (JSON)
 Every step you take toward learning is a step on an easy road.
 Every system package Mandara needs is already part of this system.
@@ -2635,6 +2655,7 @@ Expected a local time as HH:MM
 Expected a number
 Expected a theme, e.g. {example}
 Expected a time such as 45, 30m, 2h or 1d
+Expected auto or a number of dB, got {value}
 Expected key=value, got {value}
 Expected left or right, not {value}
 Expected minutes or off
@@ -2646,6 +2667,7 @@ Expected {want} surahs, got {got}
 Expert
 Explicit sync
 Export
+Export to which folder?
 Export, import & support
 Exported file to import
 Exported to {file}
@@ -2825,6 +2847,7 @@ Five past {hour}
 Five to {hour}
 Fix the errors in the plan first.
 Fixed
+Fixed for this preset
 Fixed schedule: end of the night
 Fixed schedule: start of the night
 Fixed times
@@ -3162,6 +3185,7 @@ GitHub sent something unexpected: {error}
 GitHub's limit for anonymous requests was reached. Try again in {seconds} s.
 GitHub's rate limit was reached; checking again in {minutes} min
 Give an app your own icon (theme icon name or image path; empty restores it)
+Give an output its own preset: headphones and speakers rarely want the same curve
 Give generously
 Give one bar a style preset's look (its items stay), or none for plain
 Give one display its own wallpaper (clear = follow the main one)
@@ -3170,6 +3194,8 @@ Give the bar a style preset's look (your items stay), or none for the plain bar
 Give the edge to the new setting
 Give the file's full path
 Give the item a name
+Give the output you hear its own preset (own), or let it use the main one (shared)
+Give the preset a name
 Give the profile a name
 Give the station a name
 Give time to those who owe you, and let go when you can.
@@ -3630,6 +3656,7 @@ Import a WireGuard (.conf) or OpenVPN (.ovpn) file below — it becomes a Networ
 Import a WireGuard (.conf) or OpenVPN (.ovpn) profile
 Import a local app-template document without enabling new entries
 Import a profile
+Import an equalizer preset
 Import and export
 Imported templates can run app setup commands. Check their instructions before switching them on.
 Imported {added} of {total} feeds
@@ -3638,6 +3665,7 @@ Imported {name} — switch it on above
 Imported · unverified
 Imported — the previous settings are in {folder}
 Importing…
+Import…
 Improved
 In Mandara
 In Mandara: progress in the panel and Mandara's password dialog. In a terminal: the update command opens there
@@ -3849,6 +3877,7 @@ Item style
 Items
 Its items, shape and look. Drag plugins into its groups below.
 Its name (optional)
+Its output didn't appear in time
 Its own speed
 Its people
 Its view breaks a limit: {error}
@@ -4028,6 +4057,7 @@ Language, keyrings and the basics
 Languages
 Lao Tzu
 Laptop panels use the brightness keys. For external monitors, turn on DDC/CI in the monitor's own menu.
+Laptop speakers
 Laptops with a lit keyboard
 Large
 Large clocks and headings
@@ -4372,6 +4402,7 @@ Looks up your location's time zone at open-meteo.com while Weather is on
 Lossless
 Lossless, smallest
 Lossy, smallest
+Loudness
 Louisa May Alcott
 Love is so powerful, it's like unseen flowers under your feet as you walk.
 Love what you recite
@@ -4394,6 +4425,7 @@ Lower lets windows show through popups
 Lower the screen brightness (percent step, default 5)
 Lower values soften bounce; zero makes transitions instant
 Lower volume
+Lowers the level by the largest boost, so boosts never clip
 Lowest
 Lyrics
 Lyrics rows
@@ -4484,6 +4516,7 @@ Mandara can't uninstall itself from here
 Mandara can't update this distribution itself yet; use its own package manager
 Mandara command, e.g. launcher toggle
 Mandara couldn't write where this app goes.
+Mandara equalizer
 Mandara fonts
 Mandara handles idle
 Mandara handles notifications
@@ -4870,10 +4903,12 @@ Name a VPN: no VPN was used yet
 Name a folder, e.g. ~/Documents
 Name a model
 Name an app (desktop id or name)
+Name an output device; see `mandara msg audio devices`
 Name and battery
 Name and strength
 Name at least one file to install
 Name delay
+Name for the curve you hear now
 Name in the launcher (empty keeps the app's own)
 Name label
 Name the app the rule is for
@@ -5116,6 +5151,7 @@ No edge holds a side bar. Choose Side bar for an edge above to set one up.
 No edge holds the sidebar. The settings below also shape the power dock and the cards in panels.
 No entities to show
 No environment variables or arguments
+No equalizer preset named "{name}"; see `mandara msg equalizer presets`
 No exit node matches {query}
 No external monitor answers DDC/CI
 No failed units
@@ -5187,6 +5223,7 @@ No other device to switch to
 No other devices yet
 No output devices
 No output named {output}
+No output to equalize; it starts when one appears
 No output to float the panel on
 No package manager found
 No package manager on this computer can install it.
@@ -5208,6 +5245,7 @@ No plugins in your local folders yet
 No plugins match
 No port matches “{query}”
 No posts here yet
+No preset of yours named "{name}"
 No previous version of {plugin} to roll back to
 No previous version to roll back to ({path} is missing)
 No process matches “{query}”
@@ -5307,14 +5345,17 @@ No {what} to change here
 Node fields
 None
 None of those collections is downloaded
+None yet
 Nord
 Normal
 Normal and critical
+Not a Mandara equalizer preset
 Not a file: {path}
 Not a folder: {path}
 Not a picture ({type})
 Not a picture Mandara can show
 Not a plugin
+Not a readable preset file: {error}
 Not a shelf: {arg} (use a shelf id from `stash list`, `last` or `all`)
 Not a tar archive
 Not a theme archive (expected .tar, .tar.gz, .tar.xz, .tar.zst, .tar.bz2 or .zip)
@@ -5768,6 +5809,9 @@ Override
 Override the unit for wind
 Overview
 Ovid
+Own preset
+Own preset for {device}
+Own preset: {preset}
 Own systemd scope per app
 Owned by another user
 PAIRED
@@ -5894,6 +5938,7 @@ People around you
 People who built Mandara
 People who use this computer
 People, sign-in, lock and privacy
+Per output
 Per-app notification rules, in order
 Per-app output
 Per-app rules
@@ -6036,6 +6081,7 @@ Playback state, levels, preset and sleep timer
 Playful springs that swing past and back
 Playful, bright cursors in bold colors
 Playing
+Playing to {device}
 Playlist
 Plays each sound from your theme at the volume above (even while shell sounds are off). Your own files: `[sounds.files]` in config.toml.
 Plays every animation faster or slower with the same feel
@@ -6126,6 +6172,7 @@ Practice is the best of all instructors.
 Pray on time
 Prayer times
 Prayer times list
+Preamp
 Prebuilt releases require Linux on an x86_64 or aarch64 CPU, or FreeBSD on x86_64.
 Precision
 Preferred apps
@@ -6142,7 +6189,11 @@ Preparing…
 Presentation mode
 Presentation mode watches screen sharing
 Presenting
+Preset
 Preset column widths
+Preset files are at most {count} KiB
+Preset names are at most {count} characters
+Preset names can't start with a dot or contain slashes or control characters
 Presets
 Presets style the dock and wallpaper
 Presets style windows too
@@ -6611,6 +6662,8 @@ Rename a sidebar tab
 Rename a topic (and its folder)
 Rename in the launcher
 Rename one of your looks
+Rename one of your presets
+Renamed
 Renamed to {name}
 Render count and build cost per plugin view since the last reset
 Render the desktop canvas (wallpaper, clock, subject) to a PNG
@@ -6916,6 +6969,7 @@ Save profile
 Save the current arrangement as a profile (applied automatically when the same monitors connect)
 Save the current arrangement; when the same monitors connect again the shell switches to it on its own.
 Save the current settings as a profile (look = appearance only)
+Save the curve you hear as a new preset of yours
 Save the key in the keyring below. AnythingLLM always requires one.
 Save the screen recording
 Save to disk
@@ -6943,6 +6997,7 @@ Saved {count} feeds to {path}
 Saved {name}
 Saved {when}
 Saved — reconnect to apply
+Saved, imported and shared as small files; bands you move on a built-in preset land in Custom
 Saved. Restart this app for the new permissions to take effect.
 Saves captures to ~/Pictures/Screenshots
 Saves setups as profiles you can switch between, and exports or imports your settings
@@ -7196,6 +7251,7 @@ Set as wallpaper
 Set as wallpaper when it's done
 Set microphone volume in percent
 Set one app stream's volume in percent (0-150)
+Set one band's gain in dB (bands 1–10, 31 Hz to 16 kHz)
 Set one bar's layout
 Set output volume in percent (0-150)
 Set per wallpaper while the automatic split is on
@@ -7995,6 +8051,8 @@ Template document
 Template sources
 Templates
 Ten
+Ten bands and presets for everything you hear, per output, run by PipeWire itself
+Ten bands for everything you hear, run by PipeWire. The bands are in the Equalizer panel on the bar.
 Ten past {hour}
 Ten rounded steps
 Ten rounded steps that fill one after another
@@ -8062,6 +8120,7 @@ That isn't an archive Mandara can read (.tar.gz, .tar.xz, .tar.zst, .tar.bz2 or 
 That link is not a GPUI Universe project
 That local time does not exist today
 That made {compositor} report more problems, so it was undone.
+That name belongs to a built-in preset
 That project has no link to open
 That station isn't in your list
 That theme is already in your sounds folder
@@ -8302,6 +8361,12 @@ The endpoint did not answer with an IP address: {reply}
 The engine refused ({status}): {error}
 The entries of a collection, optionally matching a search
 The entry Enter runs right after opening the menu
+The equalizer couldn't start
+The equalizer isn't playing to an output yet; turn it on first
+The equalizer keeps stopping, so it was left off. Details are in the log
+The equalizer needs PipeWire's `pipewire` program, which isn't installed. Install PipeWire (on Arch also pipewire-audio) and try again
+The equalizer needs PipeWire's sound server, which isn't answering
+The equalizer stopped; starting it again
 The feed address
 The feed belongs to another address
 The feed server returned no content
@@ -8445,6 +8510,9 @@ The pointer
 The power dock opens from the edge opposite the sidebar.
 The power menu opens from this edge
 The prayer times of another day (days after today, or before it when negative)
+The preamp is {low} to {high} dB
+The preset has {count} bands; Mandara's equalizer has 10
+The preset's band frequencies aren't Mandara's ten bands
 The private compositor shortcut checker could not start.
 The project is outside the approved folder.
 The provider returned no language list
@@ -8765,6 +8833,7 @@ This plugin has nothing to show here
 This plugin isn't installed any more
 This plugin works without settings.
 This post's text is covered
+This preset is version {version}; update Mandara to read it
 This recorder can't write that format here
 This recording has no microphone
 This request is too large
@@ -8958,6 +9027,7 @@ Trash information is missing or invalid. Inspect the item before cleaning it.
 Trash item
 Tray
 Tray items (role, status, icons, menus)
+Treble boost
 Tries before giving up on a station that dropped
 Trigger size
 Trim is unavailable for this filesystem or mount.
@@ -9041,6 +9111,7 @@ Turn the adapter on or off
 Turn the battery charge limit on or off (UPower 1.90+, polkit may ask)
 Turn the dial
 Turn the dock on or off, or reveal a hidden one for a few seconds
+Turn the equalizer on or off, flip it, or show its state (JSON)
 Turn the left and right side bars of plugin chips on or off (they replace the widget sidebar on their edges)
 Turn the opt-in schedule on or off, or show it; flags: --every 6h, --mode random|variation|reseed, --keep N, --video|--still, --apply|--no-apply
 Turn the screens off
@@ -9148,6 +9219,7 @@ Unknown command {command}; did you mean:
   {suggestions}
 Unknown command {command}; run `mandara commands` for the catalog
 Unknown effect "{effect}"
+Unknown equalizer action {action}; use on, off, toggle or status
 Unknown event
 Unknown filter {filter}
 Unknown format {format}: use lossless, webp, png or jpeg
@@ -9269,6 +9341,7 @@ Urgency
 Urgent
 Usage fades after
 Usage tracking is off
+Usage: equalizer rename <name> --to <new name>
 Use
 Use 8 or more characters; a few words make a strong password
 Use Material You colors from the wallpaper (optionally choosing style and seed)
@@ -9294,6 +9367,7 @@ Use for my theme
 Use hour, day, week, month, year or all
 Use in the boot menu
 Use keys through the authentication agent
+Use main
 Use my image
 Use my wallpaper's colors
 Use one location everywhere
@@ -9312,6 +9386,7 @@ Use up to 128 letters, numbers, hyphens or underscores for the snapshot name.
 Use your own stiffness and damping instead of the global motion settings
 Use {zone}
 Use “{font}”
+Used by every output without its own
 Used by your config
 Used by {tool}
 Used for most text
@@ -9325,6 +9400,7 @@ Usernames can be at most 32 characters
 Users
 Users install it
 Uses the coordinates you set — never GPS
+Uses the main preset
 Uses the picture made with Use my image
 Uses your GPU
 Uses your location from Studio → Date, time & location. Nothing is fetched from the network.
@@ -9402,6 +9478,7 @@ Visualizer preview
 Visualizer style
 Visualizing sound from apps and games
 Vivid
+Vocal
 Voltage
 Voltaire
 Volume
@@ -9748,6 +9825,7 @@ Write Mandara's GRUB settings file
 Write a look (built-in or yours) to a small portable file
 Write a message…
 Write a plugin in Rust
+Write a preset to a preset file (to Downloads unless --to names a folder or file)
 Write a reply…
 Write in Markdown…
 Write it on your heart that every day is the best day in the year.
@@ -9779,6 +9857,7 @@ Yesterday
 Yoshida Kenkō
 You
 You already follow this feed
+You already have a preset with that name
 You already have this station
 You can switch it off again here or in Plugins at any time.
 You can't delete the account you're signed in with
@@ -9883,6 +9962,7 @@ Your picture is ~/.face or your account picture.
 Your picture, name, user@host, uptime and a status
 Your pinned and running apps in the bar
 Your plugin provides these
+Your presets
 Your quotes: text — author | next one (empty: built-in sayings)
 Your recent notes as tabs on the screen's edge
 Your saved verses and hadith, newest first
@@ -9919,6 +9999,7 @@ Zoom
 `{key}` still works, but {compositor} has deprecated it and a future version may drop it.
 `{key}` worked with your previous version, but {compositor} {version} no longer accepts it: it was probably renamed or removed in this update.
 a .mandara-look.toml file
+a .toml preset file
 a Mandara or icon-theme icon name
 a board size 3–6 for new, a direction for move
 a closed shelf's id (see `stash list`)
@@ -9932,6 +10013,7 @@ a fullscreen window is focused
 a generated wallpaper
 a level for new, a cell (row,column) for select, a digit for digit and note
 a path key from `jannah paths`
+a preset from `equalizer presets`
 a reference: bukhari 1, muslim 2699a
 a reference: bukhari 1, muslim 2699a, abudawud 4031
 a section (home, themes, templates, wallpaper, desktop, typography, motion, bars, dock, launcher, window-switcher, notifications, on-screen-displays, displays, audio, network, power, input, keyboard-shortcuts, date, applications, users, login-screen, lock-appearance, privacy, plugins, gpui-universe, compositor, ai-shell-agent, general, profiles, performance, maintenance, about), bars/<bar|sidebars|panels|edges>, desktop/<widgets|cards|context-menu>, power/<part>, plugins/<id>[/settings] or plugins/<installed|marketplace|local>
@@ -9971,6 +10053,7 @@ archive, folder, https link or image, then options: --yes, --background RRGGBB, 
 at {time} · after {prayer} {since}
 auto (DHCP) or manual
 auto or a language code
+auto, or dB from -24 to 6
 autostart entry id
 backup to {folder}: {error}
 bar id or name
@@ -10126,6 +10209,7 @@ id must be a number (see `clipboard list`)
 id must be a number (see `window list`)
 image file
 image, or AV1 video (.webm, .mkv, .ivf)
+imported
 in Diogenes Laërtius
 in Plato's Cratylus
 in {span}
@@ -10278,6 +10362,7 @@ on, off or show
 on, off or toggle
 on, off or toggle (default)
 on, off, toggle or an interval
+one of your presets
 one sound source
 one source only
 only this rule (its position in [[hooks.rules]], from 0), even when off
@@ -10286,6 +10371,7 @@ other packages or the system set still need it
 otpauth://totp/Issuer:name?secret=…
 otpauth://totp/…
 output name (default: the focused one)
+own / shared
 p95 interval {ms}
 p95 {p95} · p99 {p99}
 palette source
@@ -10414,6 +10500,7 @@ the file doesn't match its checksum
 the file to share
 the installed copy isn't the published {version} build
 the new name
+the new preset's name
 the patch couldn't be used ({reason})
 the plugin folder (plugin.toml and plugin.wasm)
 the problem's id from `compositor check`
@@ -10688,6 +10775,7 @@ your default
 {file} is too large for a theme
 {file} is written, but your config doesn't include it yet. Add the include line here, or in Maintenance → Compositor.
 {file} isn't a WebAssembly component (build it for wasm32-wasip2)
+{file} isn't a file
 {file} isn't a sound file
 {file} isn't an app Mandara can install (AppImage, Flatpak, archive or package)
 {file} isn't needed any more
@@ -10871,6 +10959,7 @@ your default
 {preset} components
 {program} exited with status {code}
 {program} is no longer running
+{program} isn't installed, so the equalizer stays off
 {program} timed out
 {program} was interrupted
 {read} of {total} read
@@ -10930,6 +11019,7 @@ your default
 {used} / {total}
 {used} of {total}
 {value} GiB
+{value} dB
 {value} isn't a color: use hex like #1e1e2e
 {value} isn't a colour like 0b1026
 {value} isn't a number
