@@ -6,6 +6,13 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Searching in the launcher takes less work.
+
+### Improved
+
+- **Quicker launcher search.** Ranking the results no longer repeats the
+  same work for every comparison, which helps with many apps installed.
+
 ## 0.54.0 — 2026-12-18
 
 Plugins can offer theme switchers, bar tuners, whole Studio pages and
