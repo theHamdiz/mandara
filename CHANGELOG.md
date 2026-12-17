@@ -120,7 +120,11 @@ and MangoWM's overview settings in Studio now change the overview you open.
   a few times, then again a minute later or when you reopen the picker,
   even while you leave the picker alone, instead of staying blank until
   Mandara restarts. The cache cleanup no longer removes pictures that are
-  still being saved, which made them late. A slice keeps the same
+  still being saved, however long saving one pauses, which made them late.
+  A cached thumbnail that is damaged is made again from the wallpaper
+  instead of leaving its card blank, and a Wallhaven download that
+  finishes late never changes which wallpaper a click on the Arc preview
+  applies. A slice keeps the same
   brightness while its sharper picture fades in, also as the picker opens
   and closes. A wallpaper whose file name holds a line break is named on
   one line, so a click on its name never closes the picker. (#325)

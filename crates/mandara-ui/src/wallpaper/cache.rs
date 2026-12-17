@@ -18,6 +18,24 @@ pub(super) fn is_staging(path: &Path) -> bool {
     path.file_name().map(|n| n.to_string_lossy()).is_some_and(|n| n.starts_with('.') && n.ends_with(".tmp"))
 }
 
+/// The names of the staging files this process's encoders still own
+/// (unique per process: the pid and a counter are in each name).
+static LIVE: std::sync::Mutex<Vec<std::ffi::OsString>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether the staging file at `path` may still be owned by a running
+/// encoder: one of this process's that hasn't finished, or any of another
+/// process that is still running (its pid is in the name). Only a staging
+/// file no running encoder can own is ever removed, however old it is.
+pub(super) fn is_owned(path: &Path) -> bool {
+    let Some(name) = path.file_name() else { return false };
+    let pid = name.to_str().and_then(|n| n.strip_suffix(".tmp")?.rsplit('.').nth(1)?.parse::<i32>().ok());
+    match pid {
+        Some(pid) if pid == std::process::id() as i32 => LIVE.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|n| n == name),
+        Some(pid) => rustix::process::Pid::from_raw(pid).is_some_and(|pid| !matches!(rustix::process::test_kill_process(pid), Err(rustix::io::Errno::SRCH))),
+        None => false,
+    }
+}
+
 /// Starts every error [`write`] returns: the picture was made but could not
 /// be saved (a full disk, a read-only cache), which may pass.
 const WRITE_FAILED: &str = "cache write failed";
@@ -32,11 +50,26 @@ pub(super) fn is_write_failure(err: &str) -> bool {
     err.starts_with(WRITE_FAILED)
 }
 
-struct Pending(PathBuf);
+/// A staging file an encoder owns ([`LIVE`] while it exists); removed when
+/// dropped unless it was published.
+pub(super) struct Pending(PathBuf);
+
+impl Pending {
+    /// Owns the staging file at `path`, just created.
+    pub(super) fn own(path: PathBuf) -> Pending {
+        if let Some(name) = path.file_name() {
+            LIVE.lock().unwrap_or_else(|e| e.into_inner()).push(name.to_os_string());
+        }
+        Pending(path)
+    }
+}
 
 impl Drop for Pending {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+        if let Some(name) = self.0.file_name() {
+            LIVE.lock().unwrap_or_else(|e| e.into_inner()).retain(|n| n != name);
+        }
     }
 }
 
@@ -50,7 +83,7 @@ pub(super) fn write(out: &Path, encode: impl FnOnce(&mut BufWriter<File>) -> Res
         let id = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
         let path = dir.join(format!(".{name}.{}.{id}.tmp", std::process::id()));
         match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => break (Pending(path), file),
+            Ok(file) => break (Pending::own(path), file),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) => return Err(failed(err)),
         }

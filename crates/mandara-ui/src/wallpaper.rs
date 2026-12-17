@@ -213,6 +213,18 @@ pub fn thumbnail_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
     Ok(out)
 }
 
+/// `path`'s thumbnail ([`thumbnail_in`]), decoded. A cached thumbnail that
+/// can't be decoded (cut short, damaged) is made again from the original:
+/// only an original that can't be read or decoded fails for good.
+fn decoded_thumbnail(path: &Path, cache: &Path) -> Result<image::DynamicImage, String> {
+    let cached = thumbnail_in(path, cache)?;
+    if let Ok(img) = image::open(&cached) {
+        return Ok(img);
+    }
+    let _ = std::fs::remove_file(&cached);
+    image::open(thumbnail_in(path, cache)?).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Longest edge of a [`preview`] (a large card at 1.5× fits in it).
 const PREVIEW_EDGE: u32 = 1600;
 /// Re-encode quality of previews.
@@ -435,7 +447,7 @@ pub fn slant(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
     if out.exists() {
         return Ok(out);
     }
-    let src = if thumbnail_serves(path, w, h) { std::sync::Arc::new(image::open(thumbnail(path)?).map_err(|e| format!("{}: {e}", path.display()))?) } else { open_still(path)? };
+    let src = if thumbnail_serves(path, w, h) { std::sync::Arc::new(decoded_thumbnail(path, &mandara_config::paths::cache_dir())?) } else { open_still(path)? };
     let cov = cover(&src, w, h).to_rgba8();
     let off = (h as f32 * SHEAR).round() as u32;
     let size = IntSize::from_wh(w, h).ok_or("bad size")?;
@@ -473,11 +485,12 @@ pub fn slant(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
 static FIT_PRUNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Keeps a cache directory under `limit` bytes, oldest files first.
-/// Returns whether any finished file was removed. Staging files of encodes
-/// still running are neither counted nor removed (removing one failed its
+/// Returns whether any finished file was removed. Staging files are never
+/// counted, and those an encoder may still own ([`cache::is_owned`]) are
+/// never removed, however long it has paused (removing one failed its
 /// encode's publish, so the picture came late); those left behind by a
-/// crash ([`cache::STAGING_STALE`] untouched) are removed whatever the
-/// budget.
+/// crash ([`cache::STAGING_STALE`] untouched, no running encoder) are
+/// removed whatever the budget.
 fn prune(dir: &Path, limit: u64) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else { return false };
     let now = std::time::SystemTime::now();
@@ -487,7 +500,7 @@ fn prune(dir: &Path, limit: u64) -> bool {
             let m = e.metadata().ok()?;
             let (modified, path) = (m.modified().ok()?, e.path());
             if cache::is_staging(&path) {
-                if now.duration_since(modified).is_ok_and(|age| age > cache::STAGING_STALE) {
+                if now.duration_since(modified).is_ok_and(|age| age > cache::STAGING_STALE) && !cache::is_owned(&path) {
                     let _ = std::fs::remove_file(&path);
                 }
                 return None;
@@ -708,7 +721,7 @@ fn picker_image_counted(path: &Path, w: u32, h: u32, framing: Framing, cache: &P
         Framing::Wallpaper => thumbnail_serves(path, w, h),
     };
     let img = if from_thumbnail {
-        let thumb = image::open(thumbnail_in(path, cache)?).map_err(|e| format!("{}: {e}", path.display()))?;
+        let thumb = decoded_thumbnail(path, cache)?;
         cover(&thumb, w, h)
     } else {
         let src = open_still(path)?;
@@ -744,7 +757,7 @@ fn picker_backdrop_counted(path: &Path, cache: &Path) -> Result<(PathBuf, u64), 
     if out.exists() {
         return Ok((out, seen));
     }
-    let src = image::open(thumbnail_in(path, cache)?).map_err(|e| format!("{}: {e}", path.display()))?;
+    let src = decoded_thumbnail(path, cache)?;
     let small = cover(&src, BACKDROP_W, BACKDROP_H).to_rgb8();
     drop(src);
     let blurred = image::imageops::blur(&small, BACKDROP_SIGMA);
@@ -2073,7 +2086,9 @@ pub struct PickerView {
 /// release picks nothing. A press is remembered by the wallpaper (its place
 /// in the whole list) and the element it was on, not by its slot, so a
 /// release over the same slot now holding another wallpaper, or over
-/// another element, picks nothing either.
+/// another element, picks nothing either. The wallpaper itself is checked
+/// too (its identity, [`PickerView::identity`]): a list that changed what a
+/// place holds without a new generation still picks nothing.
 #[derive(Default)]
 struct Presses {
     /// The generation of the list (`all` and `shown`) as it is now.
@@ -2083,12 +2098,13 @@ struct Presses {
 }
 
 /// A wallpaper under a press: the element it was drawn by, the list's
-/// generation then and the wallpaper's index in `all`.
+/// generation then, the wallpaper's index in `all` and its identity.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 struct Pressed {
     on: &'static str,
     list: u64,
     item: usize,
+    wall: u64,
 }
 
 impl Presses {
@@ -2100,8 +2116,9 @@ impl Presses {
 
     /// The wallpaper `slot` of the element `on` showed in a frame drawn from
     /// the list's generation `drawn`: none once the list changed since.
-    fn item(&self, on: &'static str, drawn: u64, slot: Option<usize>, shown: &[usize]) -> Option<Pressed> {
-        slot.filter(|_| drawn == self.list).and_then(|slot| shown.get(slot)).map(|&item| Pressed { on, list: drawn, item })
+    /// `identity` names the wallpaper at an index of `all`.
+    fn item(&self, on: &'static str, drawn: u64, slot: Option<usize>, shown: &[usize], identity: &dyn Fn(usize) -> u64) -> Option<Pressed> {
+        slot.filter(|_| drawn == self.list).and_then(|slot| shown.get(slot)).map(|&item| Pressed { on, list: drawn, item, wall: identity(item) })
     }
 
     /// A press on `slot` of the element `on` (none: on no wallpaper) of a
@@ -2109,18 +2126,18 @@ impl Presses {
     /// closes. Elements under the pointer hear a press in turn, the top one
     /// first; one that holds a wallpaper there keeps the press from the
     /// rest, so the last one that heard it is what it was on.
-    fn press(&mut self, on: &'static str, drawn: u64, slot: Option<usize>, shown: &[usize], closing: bool) {
-        self.pressed = if closing { None } else { self.item(on, drawn, slot, shown) };
+    fn press(&mut self, on: &'static str, drawn: u64, slot: Option<usize>, shown: &[usize], identity: &dyn Fn(usize) -> u64, closing: bool) {
+        self.pressed = if closing { None } else { self.item(on, drawn, slot, shown, identity) };
     }
 
     /// A release on `slot` of the element `on` of a frame drawn from
     /// `drawn`: the slot to pick, when the press was on the same wallpaper
     /// of the same element and the picker is not closing. A release on an
     /// element the press was not on leaves the press to that one.
-    fn release(&mut self, on: &'static str, drawn: u64, slot: Option<usize>, shown: &[usize], closing: bool) -> Option<usize> {
+    fn release(&mut self, on: &'static str, drawn: u64, slot: Option<usize>, shown: &[usize], identity: &dyn Fn(usize) -> u64, closing: bool) -> Option<usize> {
         let pressed = self.pressed.filter(|p| p.on == on)?;
         self.pressed = None;
-        let released = self.item(on, drawn, slot, shown);
+        let released = self.item(on, drawn, slot, shown, identity);
         slot.filter(|_| !closing && Some(pressed) == released)
     }
 }
@@ -2315,12 +2332,21 @@ impl PickerView {
             let full = cx.background_executor().spawn(async move { wallhaven::download(&w) }).await;
             let _ = this.update(cx, |this, cx| {
                 if let Ok(path) = full
-                    && let Some(pos) = this.online.walls.iter().position(|x| x.id == wall.id) {
+                    && let Some(pos) = this.online_slot(&wall.id) {
                         this.all[pos] = path;
                     }
                 cx.notify();
             });
         }));
+    }
+
+    /// Where the Wallhaven result `id` is in `all` now; none once the
+    /// picker shows local wallpapers (or another search without it).
+    fn online_slot(&self, id: &str) -> Option<usize> {
+        if self.source != Source::Wallhaven {
+            return None;
+        }
+        self.online.walls.iter().position(|w| w.id == id).filter(|&i| i < self.all.len())
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -2430,14 +2456,18 @@ impl PickerView {
         if self.source == Source::Wallhaven && !self.all[i].starts_with(wallhaven::download_dir()) {
             let Some(wall) = self.online.walls.get(i).cloned() else { return };
             self.online.applying = Some(wall.id.clone());
+            let id = wall.id.clone();
             cx.spawn(async move |this, cx| {
                 let full = cx.background_executor().spawn(async move { wallhaven::download(&wall) }).await;
                 let _ = this.update(cx, |this, cx| {
                     this.online.applying = None;
                     match full {
                         Ok(path) => {
-                            if let Some(slot) = this.all.get_mut(i) {
-                                *slot = path.clone();
+                            // Into the list only while the same result is
+                            // still there (not after a new search or a
+                            // switch to local wallpapers).
+                            if let Some(slot) = this.online_slot(&id) {
+                                this.all[slot] = path.clone();
                             }
                             apply(path, cx);
                         }
@@ -3070,14 +3100,32 @@ impl PickerView {
     /// A press on `slot` of the element `on`, in a frame drawn from the
     /// list's generation `drawn` ([`Presses`]).
     fn press(&mut self, on: &'static str, drawn: u64, slot: Option<usize>) {
-        self.presses.press(on, drawn, slot, &self.shown, self.closing);
+        let mut presses = std::mem::take(&mut self.presses);
+        presses.press(on, drawn, slot, &self.shown, &|i| self.identity(i), self.closing);
+        self.presses = presses;
+    }
+
+    /// Which wallpaper index `i` of `all` is: a Wallhaven result by its id
+    /// (its preview and its full picture are the same wallpaper), a local
+    /// one by its path.
+    fn identity(&self, i: usize) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        match self.online.walls.get(i).filter(|_| self.source == Source::Wallhaven) {
+            Some(wall) => (0u8, wall.id.as_str()).hash(&mut h),
+            None => (1u8, self.all.get(i)).hash(&mut h),
+        }
+        h.finish()
     }
 
     /// A release on `slot` of the element `on`, in a frame drawn from
     /// `drawn`: picks it when the press was on the same wallpaper there
     /// ([`Presses`]).
     fn release(&mut self, on: &'static str, drawn: u64, slot: Option<usize>, cx: &mut Context<Self>) {
-        if let Some(slot) = self.presses.release(on, drawn, slot, &self.shown, self.closing) {
+        let mut presses = std::mem::take(&mut self.presses);
+        let picked = presses.release(on, drawn, slot, &self.shown, &|i| self.identity(i), self.closing);
+        self.presses = presses;
+        if let Some(slot) = picked {
             self.pick(slot, cx);
         }
     }
@@ -3387,6 +3435,8 @@ impl PickerView {
         if let Some(el) = preview_el {
             let target = preview_target(base, t, drawn[0], drawn[1] && next.is_some());
             let target_path = target.map(|slot| self.all[self.shown[slot]].as_path());
+            // The wallpaper this frame paints there (its identity).
+            let painted = target.map(|slot| self.identity(self.shown[slot]));
             let is_current = target_path.is_some() && f.current == target_path;
             let drawn_list = self.presses.list;
             let el = el
@@ -3411,9 +3461,18 @@ impl PickerView {
                 // The press stays inside the picker even before a picture
                 // shows; only a release on the same wallpaper applies it.
                 .keep_inside()
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.press(ARC_PREVIEW_ID, drawn_list, target)))
+                // Only the wallpaper this frame painted: a press or release
+                // once another is in its place picks nothing.
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| {
+                    let target = target.filter(|&slot| this.shown.get(slot).map(|&i| this.identity(i)) == painted);
+                    this.press(ARC_PREVIEW_ID, drawn_list, target);
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(slot) = this.presses.release(ARC_PREVIEW_ID, drawn_list, target, &this.shown, this.closing) {
+                    let target = target.filter(|&slot| this.shown.get(slot).map(|&i| this.identity(i)) == painted);
+                    let mut presses = std::mem::take(&mut this.presses);
+                    let picked = presses.release(ARC_PREVIEW_ID, drawn_list, target, &this.shown, &|i| this.identity(i), this.closing);
+                    this.presses = presses;
+                    if let Some(slot) = picked {
                         this.apply_slot(slot, cx);
                     }
                     cx.notify();
@@ -4546,41 +4605,49 @@ mod tests {
     fn clicks_pick_the_wallpaper_they_were_pressed_and_released_on() {
         let mut p = Presses::default();
         let shown = [0usize, 1, 2, 3];
+        let same = |i: usize| i as u64;
         let list = p.list;
-        p.press("rays", list, Some(2), &shown, false);
-        assert_eq!(p.release("rays", list, Some(2), &shown, false), Some(2));
-        p.press("rays", list, None, &shown, false);
-        assert_eq!(p.release("rays", list, Some(2), &shown, false), None, "pressed outside every ray");
-        p.press("rays", list, Some(1), &shown, false);
-        assert_eq!(p.release("rays", list, Some(2), &shown, false), None, "released on another");
-        p.press("rays", list, Some(2), &shown, false);
-        assert_eq!(p.release("rays", list, None, &shown, false), None);
-        p.press("rays", list, Some(2), &shown, false);
-        assert_eq!(p.release("rays", list, Some(2), &shown, true), None, "closing");
-        p.press("rays", list, Some(2), &shown, true);
-        assert_eq!(p.release("rays", list, Some(2), &shown, false), None, "pressed while closing");
+        p.press("rays", list, Some(2), &shown, &same, false);
+        assert_eq!(p.release("rays", list, Some(2), &shown, &same, false), Some(2));
+        p.press("rays", list, None, &shown, &same, false);
+        assert_eq!(p.release("rays", list, Some(2), &shown, &same, false), None, "pressed outside every ray");
+        p.press("rays", list, Some(1), &shown, &same, false);
+        assert_eq!(p.release("rays", list, Some(2), &shown, &same, false), None, "released on another");
+        p.press("rays", list, Some(2), &shown, &same, false);
+        assert_eq!(p.release("rays", list, None, &shown, &same, false), None);
+        p.press("rays", list, Some(2), &shown, &same, false);
+        assert_eq!(p.release("rays", list, Some(2), &shown, &same, true), None, "closing");
+        p.press("rays", list, Some(2), &shown, &same, true);
+        assert_eq!(p.release("rays", list, Some(2), &shown, &same, false), None, "pressed while closing");
         // Pressed on A in slot 0; a filter leaves only B, in slot 0 too.
-        p.press("arc-cards", list, Some(0), &shown, false);
+        p.press("arc-cards", list, Some(0), &shown, &same, false);
         p.changed();
         let filtered = [3usize];
-        assert_eq!(p.release("arc-cards", p.list, Some(0), &filtered, false), None, "the same slot, another wallpaper");
+        assert_eq!(p.release("arc-cards", p.list, Some(0), &filtered, &same, false), None, "the same slot, another wallpaper");
         // A listener from a frame drawn before the change finds nothing.
-        p.press("arc-cards", list, Some(0), &filtered, false);
+        p.press("arc-cards", list, Some(0), &filtered, &same, false);
         assert_eq!(p.pressed, None, "a stale frame's slot names nothing");
         // The same wallpaper in another slot after a re-filter still counts
         // only from frames of the list as it is.
-        p.press("arc-cards", p.list, Some(0), &filtered, false);
-        assert_eq!(p.release("arc-cards", p.list, Some(0), &filtered, false), Some(0));
+        p.press("arc-cards", p.list, Some(0), &filtered, &same, false);
+        assert_eq!(p.release("arc-cards", p.list, Some(0), &filtered, &same, false), Some(0));
         // Pressed on the preview: the card layer over it hears the release
         // first and leaves the press to the preview.
-        p.press("arc-cards", p.list, None, &filtered, false);
-        p.press(ARC_PREVIEW_ID, p.list, Some(0), &filtered, false);
-        assert_eq!(p.release("arc-cards", p.list, None, &filtered, false), None);
-        assert_eq!(p.release(ARC_PREVIEW_ID, p.list, Some(0), &filtered, false), Some(0), "the preview applies it");
+        p.press("arc-cards", p.list, None, &filtered, &same, false);
+        p.press(ARC_PREVIEW_ID, p.list, Some(0), &filtered, &same, false);
+        assert_eq!(p.release("arc-cards", p.list, None, &filtered, &same, false), None);
+        assert_eq!(p.release(ARC_PREVIEW_ID, p.list, Some(0), &filtered, &same, false), Some(0), "the preview applies it");
         // Pressed on a card, released on the preview of the same wallpaper.
-        p.press("arc-cards", p.list, Some(0), &filtered, false);
-        assert_eq!(p.release("arc-cards", p.list, None, &filtered, false), None);
-        assert_eq!(p.release(ARC_PREVIEW_ID, p.list, Some(0), &filtered, false), None, "not pressed there");
+        p.press("arc-cards", p.list, Some(0), &filtered, &same, false);
+        assert_eq!(p.release("arc-cards", p.list, None, &filtered, &same, false), None);
+        assert_eq!(p.release(ARC_PREVIEW_ID, p.list, Some(0), &filtered, &same, false), None, "not pressed there");
+        // A late download put another wallpaper where the pressed one was,
+        // in the same generation: the release picks nothing. The same
+        // wallpaper at full size (one identity) still counts.
+        p.press(ARC_PREVIEW_ID, p.list, Some(0), &filtered, &same, false);
+        assert_eq!(p.release(ARC_PREVIEW_ID, p.list, Some(0), &filtered, &|i| i as u64 + 100, false), None, "another wallpaper in its place");
+        p.press(ARC_PREVIEW_ID, p.list, Some(0), &filtered, &same, false);
+        assert_eq!(p.release(ARC_PREVIEW_ID, p.list, Some(0), &filtered, &same, false), Some(0), "the same wallpaper, upgraded");
     }
 
     /// The Arc preview applies the wallpaper it shows most of the pictures
@@ -4726,8 +4793,10 @@ mod tests {
 
     /// The budget pruner leaves the staging files of encodes still running
     /// alone (removing one failed that encode's publish) and does not count
-    /// them, even when they are the oldest; staging files left behind by a
-    /// crash go, whatever the budget.
+    /// them, even when they are the oldest, and even when one has paused
+    /// past the age a left-behind file is known by; staging files left
+    /// behind by a crash (no running encoder owns them) go, whatever the
+    /// budget.
     #[test]
     fn pruning_spares_running_encodes_and_clears_left_behind_ones() {
         let dir = std::env::temp_dir().join(format!("mandara-prune-staging-test-{}", std::process::id()));
@@ -4743,19 +4812,51 @@ mod tests {
         // Finished pictures, a minute old and newer.
         let finished: Vec<_> = (0..4u64).map(|i| file(&format!("{i:016x}.jpg"), 1000, Duration::from_secs(60 - i * 10))).collect();
         // An encode running for two minutes (the oldest file here, and big),
-        // and one a crash left an hour ago.
-        let running = file(&format!(".{:016x}.jpg.{}.7.tmp", 9, std::process::id()), 5000, Duration::from_secs(120));
-        let left = file(".00000000000000aa.jpg.1.3.tmp", 5000, Duration::from_secs(3600));
+        // one of this process's paused for an hour, one of a process still
+        // running (the first one), and ones a crash left an hour ago (a
+        // process that is gone, and this one's own, no longer owned).
+        let pid = std::process::id();
+        let running = file(&format!(".{:016x}.jpg.{pid}.7.tmp", 9), 5000, Duration::from_secs(120));
+        let paused = file(&format!(".{:016x}.jpg.{pid}.8.tmp", 9), 5000, Duration::from_secs(3600));
+        let _owner = cache::Pending::own(paused.clone());
+        let elsewhere = file(".00000000000000bb.jpg.1.4.tmp", 5000, Duration::from_secs(3600));
+        let left = file(".00000000000000aa.jpg.2147483646.3.tmp", 5000, Duration::from_secs(3600));
+        let left_here = file(&format!(".{:016x}.jpg.{pid}.9.tmp", 9), 5000, Duration::from_secs(3600));
         assert!(cache::is_staging(&running) && cache::is_staging(&left) && !cache::is_staging(&finished[0]));
         // Within budget without the staging files: nothing finished goes,
-        // the left-behind staging file does.
+        // the left-behind staging files do.
         assert!(!prune(&dir, 4000), "staging files are not counted");
-        assert!(running.exists() && !left.exists() && finished.iter().all(|f| f.exists()));
+        assert!(running.exists() && !left.exists() && !left_here.exists() && finished.iter().all(|f| f.exists()));
+        assert!(paused.exists() && elsewhere.exists(), "an encoder that may still own its file keeps it");
         // Over budget: the oldest finished pictures go, the running encode stays.
         assert!(prune(&dir, 2500));
         assert!(running.exists(), "a running encode keeps its staging file");
         assert!(!finished[0].exists() && !finished[1].exists() && finished[2].exists() && finished[3].exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A cached thumbnail that can't be decoded (cut short) is made again
+    /// from the readable original: an Arc card and its backdrop come out,
+    /// rather than failing for good.
+    #[test]
+    fn a_damaged_cached_thumbnail_is_made_again_from_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, cache) = (dir.path().join("wall.png"), dir.path().join("cache"));
+        image::RgbImage::from_pixel(1600, 1000, image::Rgb([200, 40, 40])).save(&src).unwrap();
+        let thumb = thumbnail_in(&src, &cache).unwrap();
+        let cut = std::fs::read(&thumb).unwrap()[..20].to_vec();
+        std::fs::write(&thumb, &cut).unwrap();
+        assert!(image::open(&thumb).is_err());
+        let card = picker_image_in(&src, 272, 368, Framing::Thumbnail, &cache).unwrap();
+        assert_eq!(image::open(card).unwrap().width(), 272);
+        assert!(image::open(&thumb).is_ok(), "the thumbnail was made again");
+        std::fs::write(&thumb, &cut).unwrap();
+        let backdrop = picker_backdrop_in(&src, &cache).unwrap();
+        assert_eq!(image::open(backdrop).unwrap().width(), BACKDROP_W);
+        // An original that can't be read still fails.
+        std::fs::write(&thumb, &cut).unwrap();
+        std::fs::write(&src, b"not a picture").unwrap();
+        assert!(picker_image_in(&src, 200, 300, Framing::Thumbnail, &cache).is_err());
     }
 
     #[test]
