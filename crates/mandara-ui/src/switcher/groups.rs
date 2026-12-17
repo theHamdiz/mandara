@@ -146,9 +146,13 @@ pub fn remove(sections: &mut Vec<Section>, index: usize) {
     }
 }
 
-/// Output names in screen order: by position, then the rest by name.
+/// Output names in screen order: by position, then the rest by name. The
+/// compositor's model keeps outputs that were unplugged, so when outputs
+/// are measured only those count (unless none of them is in the model).
 fn output_order<'a>(navigation: &'a HashMap<String, NavigationModel>, positions: &[OutputGeometry]) -> Vec<&'a str> {
-    let mut order: Vec<&str> = navigation.keys().map(String::as_str).collect();
+    let measured = |name: &str| positions.iter().any(|g| g.name == name);
+    let any_measured = navigation.keys().any(|name| measured(name));
+    let mut order: Vec<&str> = navigation.keys().map(String::as_str).filter(|name| !any_measured || measured(name)).collect();
     order.sort_by_cached_key(|name| match positions.iter().find(|g| g.name == *name) {
         Some(g) => (false, g.x, g.y, *name),
         None => (true, 0, 0, *name),
@@ -440,6 +444,26 @@ mod tests {
         // Grouping without the filter still lists mpv under its lowest tag.
         let mut all = vec![window(4, "mpv", "HDMI-A-1")];
         assert_eq!(labels(&group(&mut all, &places, false)), [("Tag 1".into(), Some("HDMI-A-1".into()), false, 0..1)]);
+    }
+
+    /// The compositor's model keeps an unplugged output; with the outputs
+    /// measured, only those count: one screen left reads as one screen
+    /// (no output names, its workspace the focused one).
+    #[test]
+    fn an_unplugged_output_is_left_out() {
+        let mut list = vec![window(1, "zed", "DP-1"), window(2, "firefox", "DP-1")];
+        let clients = [client(1, "zed", "DP-1", &[2]), client(2, "firefox", "DP-1", &[1])];
+        let navigation = HashMap::from([("DP-1".to_string(), workspaces(&[1, 2], 2)), ("HDMI-A-1".to_string(), workspaces(&[1], 1))]);
+        let positions = [geometry("DP-1", 0)];
+        let places = Places { clients: &clients, navigation: &navigation, positions: &positions, focused_output: None };
+        let sections = group(&mut list, &places, false);
+        assert_eq!(labels(&sections), [("Workspace 1".into(), None, false, 0..1), ("Workspace 2".into(), None, true, 1..2)]);
+        let sections = group(&mut list, &places, true);
+        assert_eq!(labels(&sections), [("Workspace 2".into(), None, true, 0..2)]);
+        // Nothing measured yet (or no name in common): the model is all there is.
+        let unmeasured = Places { positions: &[], ..places };
+        assert_eq!(output_order(unmeasured.navigation, unmeasured.positions), ["DP-1", "HDMI-A-1"]);
+        assert_eq!(output_order(&navigation, &[geometry("eDP-1", 0)]), ["DP-1", "HDMI-A-1"]);
     }
 
     /// Two windows with one title get one client each: the focused window
