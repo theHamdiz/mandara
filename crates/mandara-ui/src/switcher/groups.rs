@@ -83,7 +83,10 @@ enum Slot {
 /// Sorts `list` (most recent first) into sections, one per workspace in
 /// order, then "Other"; each section keeps the most-recent-first order.
 /// With `only_current` ("This workspace only", whose filter already chose
-/// the windows) everything is one section: the focused workspace.
+/// the windows) and every window on the output you're on, everything is one
+/// section: the focused workspace. With windows of other outputs too ("All
+/// displays"), each output's shown workspace gets its own section, under
+/// its own label, and a window on several tags goes under a shown one.
 pub fn group(list: &mut Vec<Toplevel>, places: &Places, only_current: bool) -> Vec<Section> {
     if list.is_empty() {
         return Vec::new();
@@ -91,14 +94,15 @@ pub fn group(list: &mut Vec<Toplevel>, places: &Places, only_current: bool) -> V
     let order = output_order(places.navigation, places.positions);
     let several = order.len() > 1;
     let focused_output = places.focused_output.and_then(|f| order.iter().position(|o| *o == f)).or_else(|| (order.len() == 1).then_some(0));
-    if only_current {
+    let all_here = || focused_output.is_some_and(|o| list.iter().all(|w| w.outputs.is_empty() || w.outputs.iter().any(|name| name == order[o])));
+    if only_current && (!several || all_here()) {
         let model = focused_output.map(|o| &places.navigation[order[o]]);
         let label = model.and_then(active_label).unwrap_or_else(|| t("This workspace").into());
         let output = focused_output.filter(|_| several).map(|o| SharedString::from(order[o].to_string()));
         return vec![Section { label, output, focused: true, start: 0, len: list.len() }];
     }
     let mut claimed = vec![false; places.clients.len()];
-    let mut keyed: Vec<(Slot, Toplevel)> = list.drain(..).map(|window| (slot(&window, places, &order, &mut claimed), window)).collect();
+    let mut keyed: Vec<(Slot, Toplevel)> = list.drain(..).map(|window| (slot(&window, places, &order, &mut claimed, only_current), window)).collect();
     // Stable: each section keeps the most-recent-first order.
     keyed.sort_by_key(|(slot, _)| *slot);
     let mut sections: Vec<Section> = Vec::new();
@@ -153,16 +157,16 @@ fn output_order<'a>(navigation: &'a HashMap<String, NavigationModel>, positions:
 }
 
 /// Where `window` is listed: the first of its tags or workspaces in its
-/// output's order, else Other.
-fn slot(window: &Toplevel, places: &Places, order: &[&str], claimed: &mut [bool]) -> Slot {
+/// output's order (the first shown one when `shown`), else Other.
+fn slot(window: &Toplevel, places: &Places, order: &[&str], claimed: &mut [bool], shown: bool) -> Slot {
     let Some(client) = claim(window, places.clients, claimed) else { return Slot::Other };
     if client.tags.is_empty() {
         return Slot::Other;
     }
     let found = match order.iter().position(|o| *o == client.monitor) {
-        Some(output) => position(&places.navigation[order[output]], &client.tags).map(|p| (output, p)),
+        Some(output) => position(&places.navigation[order[output]], &client.tags, shown).map(|p| (output, p)),
         // No output reported (or one without tags): the first output that has one of its workspaces.
-        None => order.iter().enumerate().find_map(|(output, name)| position(&places.navigation[*name], &client.tags).map(|p| (output, p))),
+        None => order.iter().enumerate().find_map(|(output, name)| position(&places.navigation[*name], &client.tags, shown).map(|p| (output, p))),
     };
     found.map_or(Slot::Other, |(output, position)| Slot::Workspace { output, position })
 }
@@ -179,12 +183,14 @@ fn claim<'a>(window: &Toplevel, clients: &'a [ClientInfo], claimed: &mut [bool])
     Some(&clients[i])
 }
 
-/// Position, in the model's order, of the first of `tags` it has.
-fn position(model: &NavigationModel, tags: &[u32]) -> Option<usize> {
-    match model {
-        NavigationModel::BitmaskTags { tags: all, .. } => all.iter().position(|t| tags.contains(&t.id)),
-        NavigationModel::Workspaces { workspaces } => workspaces.iter().position(|w| tags.contains(&w.id)),
-    }
+/// Position, in the model's order, of the first of `tags` it has; with
+/// `shown`, the first that is shown, if any is.
+fn position(model: &NavigationModel, tags: &[u32], shown: bool) -> Option<usize> {
+    let first = |active: bool| match model {
+        NavigationModel::BitmaskTags { tags: all, .. } => all.iter().position(|t| tags.contains(&t.id) && (!active || t.active)),
+        NavigationModel::Workspaces { workspaces } => workspaces.iter().position(|w| tags.contains(&w.id) && (!active || w.active)),
+    };
+    shown.then(|| first(true)).flatten().or_else(|| first(false))
 }
 
 fn entry_active(model: &NavigationModel, position: usize) -> bool {
@@ -406,6 +412,34 @@ mod tests {
         let sections = group(&mut list, &Places { clients: &[], navigation: &none, positions: &[], focused_output: None }, true);
         assert_eq!(labels(&sections), [("This workspace".into(), None, true, 0..3)]);
         assert!(group(&mut Vec::new(), &places, true).is_empty() && group(&mut Vec::new(), &places, false).is_empty());
+    }
+
+    /// "This workspace only" with "All displays" on two outputs: each
+    /// output's shown workspace is its own section under its own label,
+    /// never all of them under the focused output's. A window on a hidden
+    /// and a shown tag goes under the shown one. With every window on the
+    /// output you're on it is still one section.
+    #[test]
+    fn this_workspace_only_on_several_outputs_labels_each_output() {
+        let mut list = vec![window(1, "zed", "DP-1"), window(2, "firefox", "HDMI-A-1"), window(3, "foot", "DP-1"), window(4, "mpv", "HDMI-A-1")];
+        let clients = [client(1, "zed", "DP-1", &[2]), client(2, "firefox", "HDMI-A-1", &[5]), client(3, "foot", "DP-1", &[2]), client(4, "mpv", "HDMI-A-1", &[1, 5])];
+        let navigation = HashMap::from([("DP-1".to_string(), tags(&[2])), ("HDMI-A-1".to_string(), tags(&[5]))]);
+        let positions = [geometry("DP-1", 0), geometry("HDMI-A-1", 1920)];
+        let places = Places { clients: &clients, navigation: &navigation, positions: &positions, focused_output: Some("DP-1") };
+        let sections = group(&mut list, &places, true);
+        assert_eq!(ids(&list), [1, 3, 2, 4]);
+        assert_eq!(
+            labels(&sections),
+            [("Tag 2".into(), Some("DP-1".into()), true, 0..2), ("Tag 5".into(), Some("HDMI-A-1".into()), false, 2..4)],
+            "HDMI-A-1's windows under its own shown tag, mpv under tag 5 (shown), not tag 1"
+        );
+        // Only the focused output's windows: one section, as before.
+        let mut here = vec![window(1, "zed", "DP-1"), window(3, "foot", "DP-1")];
+        let sections = group(&mut here, &places, true);
+        assert_eq!(labels(&sections), [("Tag 2".into(), Some("DP-1".into()), true, 0..2)]);
+        // Grouping without the filter still lists mpv under its lowest tag.
+        let mut all = vec![window(4, "mpv", "HDMI-A-1")];
+        assert_eq!(labels(&group(&mut all, &places, false)), [("Tag 1".into(), Some("HDMI-A-1".into()), false, 0..1)]);
     }
 
     /// Two windows with one title get one client each: the focused window
