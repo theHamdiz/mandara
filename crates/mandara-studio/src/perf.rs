@@ -184,12 +184,14 @@ impl PerfMonitor {
     /// The Performance plugin was switched off or removed with nothing else
     /// showing the figures: the running loop's session ends at once, so a
     /// reading still on its way is dropped (even if the plugin is switched
-    /// straight back on, which starts a new session), and every reading
-    /// taken before goes with its storage.
+    /// straight back on, which starts a new session), and the history goes
+    /// with its storage. The newest reading stays, as when the sampler stops
+    /// ([`Self::release_history`]), so Home's Shell status doesn't flash
+    /// "not running" before its first new sample.
     pub(crate) fn end_session(&mut self) {
         self.session = self.session.wrapping_add(1);
         self.polling = false;
-        self.shell = VecDeque::new();
+        self.release_history();
         self.studio = Usage::default();
     }
 }
@@ -421,7 +423,9 @@ mod tests {
         m.studio.cpu = 5.0;
         m.end_session();
         assert!(!m.current(first), "a reading still on its way is dropped");
-        assert!(m.shell.is_empty() && m.shell.capacity() == 0, "no reading from before the switch-off is kept");
+        assert_eq!(m.shell.len(), 1, "only the newest reading is kept");
+        assert!(m.shell.capacity() < HISTORY, "the history's storage is let go");
+        assert_eq!(m.latest().map(|u| u.cpu), Some((HISTORY - 1) as f32), "Home keeps the newest reading, not \"not running\"");
         assert_eq!(m.studio, Usage::default());
         // Switched straight back on: a new session, and the old loop's
         // session stays over.
