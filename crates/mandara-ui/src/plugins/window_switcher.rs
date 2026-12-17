@@ -1,7 +1,8 @@
 //! Window switcher: a first-party plugin, on by default. It owns the
 //! Alt-Tab overlay ([`crate::switcher`]), its `switcher
-//! next|prev|open|commit|cancel|demo|status|bind` command and Studio →
-//! Window Switcher.
+//! next|prev|open|commit|cancel|demo|status|bind [--grouped]` command
+//! (`--grouped` opens it grouped by workspace, see
+//! [`crate::switcher::groups`]) and Studio → Window Switcher.
 //!
 //! Switched off or removed, an open switcher closes, the window previews it
 //! keeps between openings are dropped and `switcher …` answers that the
