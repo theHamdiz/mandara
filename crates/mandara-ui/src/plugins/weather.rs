@@ -43,7 +43,7 @@ use crate::icons::icon;
 use crate::kit::{card, icon_button, reveal, text, tokens};
 use crate::state::config;
 
-pub const ID: &str = "weather";
+pub const ID: &str = mandara_config::WEATHER_PLUGIN;
 
 /// Scene frame interval: drifting weather reads smoothly at 30 fps and
 /// costs a fraction of a full-rate redraw.

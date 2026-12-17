@@ -846,49 +846,92 @@ fn known_theme(source: &Value) -> Result<(), String> {
 }
 
 /// After a write to the desktop clock's `[wallpaper]` keys: the clock
-/// widget they mirror takes the keys that changed since `before`, and the
-/// mirror is brought in step again. Refused when the clock can't show what
-/// was written (no clock to switch on, or another clock still on).
+/// widget they mirror takes the keys the write changed (any change, however
+/// small), and the mirror is brought in step again. Refused when the clock
+/// can't show what was written (no clock to switch on, or another clock
+/// still on). Only the keys the write changed are compared afterwards: the
+/// others may be stale in the mirror (a date edited in Studio while the
+/// clock was off) and are no part of this write.
 fn follow_depth_clock(cfg: &mut ShellConfig, before: &mandara_config::WallpaperConfig) -> Result<(), String> {
     use mandara_config::desktop_widgets::{ClockFace, DesktopWidget, WidgetKind, sync_depth_clock};
+    /// Rounding noise a position carries back from the widget (its anchor
+    /// plus its offset): only the result is compared with it.
     const SAME: f32 = 1e-4;
     let wanted = cfg.wallpaper.clone();
+    let (on, style, date) = (wanted.desktop_clock != before.desktop_clock, wanted.clock_style != before.clock_style, wanted.show_date != before.show_date);
+    let (x, y, scale) = (wanted.clock_x != before.clock_x, wanted.clock_y != before.clock_y, wanted.clock_scale != before.clock_scale);
     let depth = |w: &DesktopWidget| matches!(&w.kind, WidgetKind::Clock(c) if c.face.depth_style().is_some());
     let items = &mut cfg.desktop.widgets.items;
     // The clock the keys mirror; else the one to switch on.
     let at = items.iter().position(|w| w.enabled && depth(w)).or_else(|| items.iter().position(depth));
     let refused = || "the desktop clock is a desktop widget now: change it in Studio → Desktop → Widgets".to_string();
     if let Some(w) = at.map(|at| &mut items[at]) {
-        if wanted.desktop_clock != before.desktop_clock {
+        if on {
             w.enabled = wanted.desktop_clock;
         }
         let (fx, fy) = w.place.anchor.fraction();
-        if (wanted.clock_x - before.clock_x).abs() > SAME {
+        if x {
             w.place.x = wanted.clock_x - fx;
         }
-        if (wanted.clock_y - before.clock_y).abs() > SAME {
+        if y {
             w.place.y = wanted.clock_y - fy;
         }
-        if (wanted.clock_scale - before.clock_scale).abs() > SAME {
+        if scale {
             w.place.scale = wanted.clock_scale;
         }
         if let WidgetKind::Clock(c) = &mut w.kind {
-            if wanted.clock_style != before.clock_style {
+            if style {
                 c.face = ClockFace::from_depth_style(wanted.clock_style);
             }
-            if wanted.show_date != before.show_date {
+            if date {
                 c.date = wanted.show_date;
             }
         }
-    } else if wanted.desktop_clock {
+    } else if on && wanted.desktop_clock {
         return Err(refused());
     }
     sync_depth_clock(cfg);
     let now = &cfg.wallpaper;
-    let kept = now.desktop_clock == wanted.desktop_clock
-        && (!now.desktop_clock
-            || (now.clock_style == wanted.clock_style && now.show_date == wanted.show_date && (now.clock_x - wanted.clock_x).abs() <= SAME && (now.clock_y - wanted.clock_y).abs() <= SAME && (now.clock_scale - wanted.clock_scale).abs() <= SAME));
+    let near = |now: f32, wanted: f32| (now - wanted).abs() <= SAME;
+    let kept = (!on || now.desktop_clock == wanted.desktop_clock)
+        && (!style || now.clock_style == wanted.clock_style)
+        && (!date || now.show_date == wanted.show_date)
+        && (!x || near(now.clock_x, wanted.clock_x))
+        && (!y || near(now.clock_y, wanted.clock_y))
+        && (!scale || near(now.clock_scale, wanted.clock_scale));
     if kept { Ok(()) } else { Err(refused()) }
+}
+
+/// What a write may change only through its own settings: settings it
+/// doesn't name that follow from it. A grant reaches appearance only, so a
+/// write is refused when it would change the window gaps the compositor
+/// gets (Compositor → Gaps follow the bar), or start the weather requests
+/// for your location (a clock or its date line that shows the weather).
+#[derive(Debug, PartialEq)]
+struct Derived {
+    /// The window gap Mandara writes for your compositor.
+    gap: Option<u32>,
+    /// Whether the forecast is fetched.
+    weather: bool,
+}
+
+impl Derived {
+    fn of(cfg: &ShellConfig) -> Self {
+        Self { gap: cfg.compositor.manage.then(|| cfg.followed_gap()).flatten(), weather: cfg.weather.enabled && cfg.shows_weather() }
+    }
+
+    /// Whether `after` (once written) changes what follows from the
+    /// settings: why it is refused, if it does.
+    fn check(&self, after: &ShellConfig) -> Result<(), String> {
+        let now = Self::of(after);
+        if now.gap != self.gap {
+            return Err("this also changes your windows' gaps (Compositor → Gaps follow the bar is on): plugins can't change the compositor".into());
+        }
+        if now.weather && !self.weather {
+            return Err("this would start fetching the weather for your location (the clock shows it): plugins can't start that".into());
+        }
+        Ok(())
+    }
 }
 
 /// Applies one `set` (one change, or a batch all or none) and returns the
@@ -921,9 +964,12 @@ fn apply_to_copy_with(copy: &mut ShellConfig, scope: &str, changes: &[(String, V
     }
     check_batch(changes)?;
     let batch = changes.len() > 1;
+    let derived = Derived::of(copy);
     for (pointer, value) in changes {
         authorize(scope, pointer).and_then(|()| write_with(copy, pointer, value.clone(), ranges)).map_err(|e| if batch { format!("{pointer}: {e} (nothing was changed)") } else { e })?;
     }
+    // The whole set, as it lands: what follows from it may not change.
+    derived.check(copy).map_err(|e| if batch { format!("{e} (nothing was changed)") } else { e })?;
     changes
         .iter()
         .map(|(pointer, value)| {
@@ -1367,6 +1413,131 @@ mod tests {
         cfg.desktop.widgets.items.retain(|w| !matches!(&w.kind, WidgetKind::Clock(c) if c.face.depth_style().is_some()));
         dw::sync_depth_clock(&mut cfg);
         assert!(write(&mut cfg, "/wallpaper/desktop_clock", serde_json::json!(true)).is_err());
+    }
+
+    /// A clock with its widget, both at the centre.
+    fn centred_clock() -> ShellConfig {
+        let mut cfg = ShellConfig::default();
+        (cfg.wallpaper.desktop_clock, cfg.wallpaper.clock_x, cfg.wallpaper.clock_y, cfg.wallpaper.clock_scale) = (true, 0.5, 0.5, 1.0);
+        mandara_config::desktop_widgets::migrate(&mut cfg);
+        cfg
+    }
+
+    fn unit(_: &str) -> Option<&'static NumberRule> {
+        static UNIT: NumberRule = NumberRule::Range(0.0, 3.0);
+        Some(&UNIT)
+    }
+
+    /// A move smaller than the widget's rounding still moves the widget, so
+    /// the mirror keeps what was written and the answer is what is stored.
+    #[test]
+    fn a_small_clock_move_is_applied_not_rounded_away() {
+        for (pointer, written) in [("/wallpaper/clock_x", 0.50005_f32), ("/wallpaper/clock_y", 0.50005), ("/wallpaper/clock_scale", 1.00005)] {
+            let mut cfg = centred_clock();
+            let stored = apply_with(&mut cfg, "/wallpaper", &[(pointer.into(), serde_json::json!(written))], &unit).unwrap();
+            assert_eq!(stored, [serde_json::json!(written)], "{pointer}: the answer is the value written");
+            let (w, _) = cfg.desktop.widgets.depth_clock().unwrap();
+            let (fx, fy) = w.place.anchor.fraction();
+            let widget = match pointer {
+                "/wallpaper/clock_x" => fx + w.place.x,
+                "/wallpaper/clock_y" => fy + w.place.y,
+                _ => w.place.scale,
+            };
+            assert!((widget - written).abs() < 1e-6, "{pointer}: the widget moved with it ({widget})");
+            // What Studio does after any edit of the widget keeps it.
+            let kept = cfg.clone();
+            mandara_config::desktop_widgets::sync_depth_clock(&mut cfg);
+            assert_eq!(cfg.wallpaper, kept.wallpaper);
+        }
+    }
+
+    /// Only what a write names is compared with the clock afterwards: a
+    /// date changed in Studio while the clock was off (the mirror still
+    /// has the old one) doesn't stop a plugin switching the clock on.
+    #[test]
+    fn a_stale_mirror_never_blocks_the_setting_written() {
+        use mandara_config::desktop_widgets::{DEPTH_CLOCK_ID, WidgetKind};
+        let mut cfg = centred_clock();
+        write(&mut cfg, "/wallpaper/desktop_clock", serde_json::json!(false)).unwrap();
+        let shown = cfg.wallpaper.show_date;
+        // Studio's own date switch on the clock widget, with the clock off.
+        let clock = cfg.desktop.widgets.items.iter_mut().find(|w| w.id == DEPTH_CLOCK_ID).unwrap();
+        let WidgetKind::Clock(c) = &mut clock.kind else { unreachable!() };
+        c.date = !shown;
+        mandara_config::desktop_widgets::sync_depth_clock(&mut cfg);
+        assert_eq!(cfg.wallpaper.show_date, shown, "the mirror keeps the old date while the clock is off");
+        write(&mut cfg, "/wallpaper/desktop_clock", serde_json::json!(true)).unwrap();
+        assert!(cfg.wallpaper.desktop_clock && cfg.desktop.widgets.depth_clock().is_some());
+        assert_eq!(cfg.wallpaper.show_date, !shown, "the clock shows the date it has");
+        // Switching on a clock that doesn't exist is still refused.
+        cfg.desktop.widgets.items.retain(|w| w.id != DEPTH_CLOCK_ID);
+        cfg.wallpaper.desktop_clock = false;
+        assert!(write(&mut cfg, "/wallpaper/desktop_clock", serde_json::json!(true)).is_err());
+    }
+
+    /// While the compositor's gaps follow the bar, a plugin's bar spacing
+    /// can't change them (Mandara would rewrite the compositor's config);
+    /// with following off, Mandara not managing the compositor, or a value
+    /// that gives the same gap, it lands.
+    #[test]
+    fn bar_spacing_never_changes_the_compositors_gaps() {
+        let base = {
+            let mut cfg = ShellConfig::default();
+            (cfg.compositor.manage, cfg.compositor.look.gaps_follow_bar) = (true, true);
+            cfg.bar_mut().side_gap = 8.0;
+            cfg
+        };
+        let set = |cfg: &mut ShellConfig, gap: f64| apply_with(cfg, "/bar", &[("/bar/side_gap".into(), serde_json::json!(gap))], &|_| Some(&NumberRule::Range(0.0, 48.0)));
+        let mut cfg = base.clone();
+        assert!(set(&mut cfg, 12.0).unwrap_err().contains("gaps"));
+        assert_eq!(cfg, base, "nothing of a refused set lands");
+        assert!(set(&mut cfg, 8.2).is_ok(), "the same gap once rounded");
+        for (manage, follow) in [(true, false), (false, true)] {
+            let mut cfg = base.clone();
+            (cfg.compositor.manage, cfg.compositor.look.gaps_follow_bar) = (manage, follow);
+            assert!(set(&mut cfg, 12.0).is_ok(), "manage {manage}, follow {follow}");
+        }
+    }
+
+    /// Showing the clock or its date line can't start the weather requests
+    /// for your location; where the forecast is fetched already (or weather
+    /// is off), it lands.
+    #[test]
+    fn clock_settings_never_start_the_weather() {
+        use mandara_config::desktop_widgets::{DEPTH_CLOCK_ID, WidgetKind};
+        let clock_with = |cfg: &mut ShellConfig, enabled: bool, date: bool| {
+            let clock = cfg.desktop.widgets.items.iter_mut().find(|w| w.id == DEPTH_CLOCK_ID).unwrap();
+            clock.enabled = enabled;
+            let WidgetKind::Clock(c) = &mut clock.kind else { unreachable!() };
+            (c.date, c.weather) = (date, true);
+            mandara_config::desktop_widgets::sync_depth_clock(cfg);
+        };
+        let base = {
+            let mut cfg = centred_clock();
+            cfg.weather.enabled = true;
+            cfg.take_plugin_places(mandara_config::WEATHER_PLUGIN);
+            cfg.desktop.widgets.items.retain(|w| w.id == DEPTH_CLOCK_ID || !w.kind.uses_weather());
+            clock_with(&mut cfg, false, true);
+            assert!(!cfg.shows_weather());
+            cfg
+        };
+        let set = |cfg: &mut ShellConfig, pointer: &str, value: bool| apply_with(cfg, "/wallpaper", &[(pointer.into(), serde_json::json!(value))], &ranges);
+        let mut cfg = base.clone();
+        assert!(set(&mut cfg, "/wallpaper/desktop_clock", true).unwrap_err().contains("weather"));
+        assert_eq!(cfg, base, "nothing of a refused set lands");
+        // The date line, on a clock already showing.
+        let mut on = base.clone();
+        clock_with(&mut on, true, false);
+        assert!(on.wallpaper.desktop_clock && !on.shows_weather());
+        assert!(set(&mut on, "/wallpaper/show_date", true).unwrap_err().contains("weather"));
+        // Weather off, or the forecast already fetched for the bar: no new
+        // requests, so the clock comes on.
+        let mut off = base.clone();
+        off.weather.enabled = false;
+        assert!(set(&mut off, "/wallpaper/desktop_clock", true).is_ok());
+        let mut fetched = base.clone();
+        fetched.bar_mut().right.push(mandara_config::WEATHER_PLUGIN.into());
+        assert!(set(&mut fetched, "/wallpaper/desktop_clock", true).is_ok());
     }
 
     /// What Studio hands the shell is checked again there: the plugin id,
