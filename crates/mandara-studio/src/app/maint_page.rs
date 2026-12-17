@@ -49,6 +49,45 @@ pub struct Maint {
     /// one) when Maintenance goes off. Each job holds its session's flag,
     /// so one started before a quick off and on still stops.
     session: Arc<AtomicBool>,
+    /// The Qur'an's downloads as last read off the UI thread (`None`: not
+    /// read yet), and the plugin's language and translation they were read
+    /// for: a change of either reads them again.
+    quran: Option<QuranDisk>,
+    quran_for: Option<(mandara_i18n::Lang, String)>,
+    quran_generation: u64,
+}
+
+/// What the Qur'an plugin has on disk, read in the background.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct QuranDisk {
+    /// The text's and meanings' size, once the text is saved.
+    installed: Option<u64>,
+    /// The text is saved without the meaning the plugin wants.
+    missing_meaning: bool,
+}
+
+impl QuranDisk {
+    /// A few `stat`s and a directory listing: never on the UI thread.
+    fn read(edition: Option<&str>) -> Self {
+        use mandara_services::quran::store;
+        Self { installed: store::installed_bytes(), missing_meaning: store::missing_meaning(edition) }
+    }
+}
+
+/// The Qur'an row's state: what it shows as installed, and whether it
+/// offers Resume (not while a Qur'an job runs: its one button shows the
+/// progress).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct QuranRow {
+    installed: Option<u64>,
+    done: bool,
+    resume: bool,
+}
+
+fn quran_row(disk: Option<QuranDisk>, running: bool) -> QuranRow {
+    let disk = disk.unwrap_or_default();
+    let resume = disk.installed.is_some() && disk.missing_meaning;
+    QuranRow { installed: disk.installed, done: disk.installed.is_some() && !resume, resume: resume && !running }
 }
 
 /// Whose a job is: stopped with the plugin, or kept running.
@@ -110,10 +149,19 @@ fn settle(result: Result<(String, Vec<Vec<String>>), String>, ended: bool, on_st
     }
 }
 
-/// The meaning edition the Qur'an download fetches for `cfg`.
+/// The Qur'an plugin's own language (its `language` setting, else the
+/// shell's) and chosen translation, as the plugin reads them.
+fn quran_language(cfg: &mandara_config::ShellConfig) -> (mandara_i18n::Lang, &str) {
+    use mandara_ui::plugins::plugin_lang;
+    let lang = plugin_lang::resolved(plugin_lang::own_language(cfg.plugins.setting_str("quran", "language").unwrap_or(plugin_lang::FOLLOW)));
+    (lang, cfg.plugins.setting_str("quran", "translation").unwrap_or(""))
+}
+
+/// The meaning edition the Qur'an plugin shows for `cfg`, which its
+/// download fetches.
 fn quran_edition(cfg: &mandara_config::ShellConfig) -> Option<String> {
-    let chosen: String = cfg.plugins.setting("quran", "translation", String::new());
-    mandara_services::quran::meaning_edition(mandara_i18n::language().code(), &chosen)
+    let (lang, chosen) = quran_language(cfg);
+    mandara_services::quran::meaning_edition(lang.code(), chosen)
 }
 
 /// Downloads the Qur'an's text, then `edition`'s meaning. Stopped once the
@@ -145,6 +193,9 @@ impl Maint {
         self.cache_bytes = None;
         self.backups = Vec::new();
         self.icons = None;
+        self.quran = None;
+        self.quran_for = None;
+        self.quran_generation = self.quran_generation.wrapping_add(1);
     }
 
     /// Discard results from a check that started before the page was invalidated.
@@ -237,6 +288,26 @@ impl StudioView {
         cx.notify();
     }
 
+    /// Reads the Qur'an's downloads in the background for the plugin's
+    /// current edition; an answer for an earlier visit or edition is
+    /// dropped.
+    fn maint_quran_disk(&mut self, cx: &mut Context<Self>) {
+        self.maint.quran_generation = self.maint.quran_generation.wrapping_add(1);
+        let generation = self.maint.quran_generation;
+        let edition = quran_edition(mandara_ui::state::config(cx).read(cx).get());
+        let task = cx.background_executor().spawn(async move { QuranDisk::read(edition.as_deref()) });
+        cx.spawn(async move |this, cx| {
+            let disk = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.maint.quran_generation == generation {
+                    this.maint.quran = Some(disk);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Runs `work` in the background under `key`, showing progress, then
     /// the message and any shell follow-ups; re-checks afterwards. A job
     /// that [`Runs::WithPlugin`] starts only while Maintenance is on and,
@@ -276,6 +347,9 @@ impl StudioView {
             let (result, on_stop) = task.await;
             let Ok(settled) = this.update(cx, |this, cx| {
                 this.maint.jobs.remove(&key);
+                if key == "quran" && maintenance_on(cx) {
+                    this.maint_quran_disk(cx);
+                }
                 let settled = settle(result, stop.load(Ordering::Acquire), on_stop);
                 this.maint.message = Some(settled.message.clone());
                 run_ipc(cx, settled.followups.clone());
@@ -366,6 +440,20 @@ impl StudioView {
             }
             if self.maint.results.is_empty() && !self.maint.checking {
                 self.maint_refresh(cx);
+            }
+            // The Qur'an's files, read again when the plugin's language or
+            // translation changes (compared without allocating).
+            let fresh = {
+                let cfg = mandara_ui::state::config(cx).read(cx).get();
+                let now = quran_language(cfg);
+                let fresh = self.maint.quran_for.as_ref().is_some_and(|(lang, chosen)| (*lang, chosen.as_str()) == now);
+                if !fresh {
+                    self.maint.quran_for = Some((now.0, now.1.to_string()));
+                }
+                fresh
+            };
+            if !fresh {
+                self.maint_quran_disk(cx);
             }
         }
         let stack = self.stack_rows;
@@ -534,13 +622,12 @@ impl StudioView {
         // The Qur'an plugin's text and meaning (downloaded, never bundled).
         {
             use mandara_services::quran::store;
-            let installed = store::installed_bytes();
+            let key = "quran".to_string();
             // The text saved without its meaning (a download stopped
             // part-way): offered to resume, and to remove.
-            let resume = installed.is_some() && store::missing_meaning(quran_edition(mandara_ui::state::config(cx).read(cx).get()).as_deref());
-            let key = "quran".to_string();
+            let QuranRow { installed, done, resume } = quran_row(self.maint.quran, self.maint.jobs.contains_key(&key));
             let size = installed.unwrap_or(store::META_BYTES + store::TEXT_BYTES + store::MEANING_BYTES);
-            let mut row = grouped::row(Some("book"), t("Qur'an")).caption(format!("{} · {}", t("The Tanzil text and its meaning, for the Qur'an plugin (api.alquran.cloud)"), human(size))).trailing(presence(installed.is_some() && !resume));
+            let mut row = grouped::row(Some("book"), t("Qur'an")).caption(format!("{} · {}", t("The Tanzil text and its meaning, for the Qur'an plugin (api.alquran.cloud)"), human(size))).trailing(presence(done));
             if resume {
                 row = row.trailing(button("resume-quran".into(), t("Resume").into(), Some(&key), ButtonKind::Primary).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.maint_quran(true, cx))));
             }
@@ -612,11 +699,40 @@ mod tests {
         assert!(state.results[&CheckId::Icons].is_ok());
     }
 
+    /// The download and Resume follow the Qur'an plugin's own language, not
+    /// Studio's.
+    #[test]
+    fn the_quran_edition_follows_the_plugins_own_language() {
+        let mut cfg = mandara_config::ShellConfig::default();
+        let quran = |toml: &str| toml::from_str::<toml::Table>(toml).unwrap();
+        cfg.plugins.settings.insert("quran".into(), quran("language = \"fr\""));
+        let fr = quran_edition(&cfg).unwrap();
+        assert!(fr.starts_with("fr."), "{fr}");
+        assert_eq!(quran_language(&cfg).0, mandara_i18n::Lang::from_code("fr").unwrap());
+        // Its chosen translation in that language is kept.
+        cfg.plugins.settings.insert("quran".into(), quran("language = \"fr\"\ntranslation = \"fr.other\""));
+        assert_eq!(quran_edition(&cfg).as_deref(), Some("fr.other"));
+    }
+
+    /// Resume only for a text saved without its meaning, and never beside
+    /// a running Qur'an job, whose one button shows the progress.
+    #[test]
+    fn the_quran_row_offers_resume_once_and_not_while_it_runs() {
+        let stopped = Some(QuranDisk { installed: Some(4096), missing_meaning: true });
+        assert_eq!(quran_row(stopped, false), QuranRow { installed: Some(4096), done: false, resume: true });
+        assert!(!quran_row(stopped, true).resume, "a running download shows its progress once");
+        let whole = Some(QuranDisk { installed: Some(8192), missing_meaning: false });
+        assert_eq!(quran_row(whole, false), QuranRow { installed: Some(8192), done: true, resume: false });
+        assert_eq!(quran_row(None, false), QuranRow { installed: None, done: false, resume: false }, "not read yet");
+    }
+
     #[test]
     fn switching_maintenance_off_lets_go_of_everything_it_found() {
-        let mut state = Maint { checking: true, results: HashMap::from([(CheckId::Fonts, Health::Warn("missing".into()))]), cache_bytes: Some(4096), backups: vec!["/backups/a".into()], icons: Some(None), ..Default::default() };
+        let mut state = Maint { checking: true, results: HashMap::from([(CheckId::Fonts, Health::Warn("missing".into()))]), cache_bytes: Some(4096), backups: vec!["/backups/a".into()], icons: Some(None), quran: Some(QuranDisk::default()), quran_for: Some((mandara_i18n::Lang::En, "en.sahih".into())), ..Default::default() };
         let running = state.generation;
+        let reading = state.quran_generation;
         state.release();
+        assert!(state.quran.is_none() && state.quran_for.is_none() && state.quran_generation != reading, "the Qur'an's files are read again on the next visit");
         assert!(state.results.is_empty() && state.results.capacity() == 0);
         assert!(state.cache_bytes.is_none() && state.backups.capacity() == 0 && state.icons.is_none());
         // The check that was running lands in a stale generation.
