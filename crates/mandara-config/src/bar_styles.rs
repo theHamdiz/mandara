@@ -1325,6 +1325,15 @@ pub(crate) struct SideGapMove {
 /// style that owned the gap went and `after` holds the gap it gave back
 /// (a gap you set in the same edit is yours, not a move), or a style that
 /// moves the sides in took the gap over.
+///
+/// Only the two snapshots are compared, so one case reads as a move: you
+/// set the gap to exactly the one the style recorded and then leave the
+/// style, both inside one batch (a single Studio delivery, or edits not
+/// yet saved). `before` and `after` are then the same as for leaving the
+/// style alone, and landing where another writer set the gap since keeps
+/// that gap instead of your equal one. Telling them apart would take every
+/// step of the batch (a diff per edit on the UI thread) or a lasting mark
+/// in the config; neither is worth it for this one setting.
 pub(crate) fn side_gap_moves<'a>(
     before: &'a ShellConfig,
     after: &'a ShellConfig,
@@ -1356,10 +1365,12 @@ pub(crate) fn side_gap_moves<'a>(
 /// Works `moves` out again on `next`, the patch applied to `target`: a
 /// gap given back is the one `target`'s bar gives back (its own gap when
 /// nothing owns it, so a gap set there since stays, and the record of a
-/// style applied there since is honoured); a style that took the gap over
-/// records the gap `target`'s bar had, unless that is still the one the
-/// move found (then the patch's record stands, a gap you set in the same
-/// edit included).
+/// style applied there since is honoured). A style that took the gap over
+/// lands with its own gap, even where the patch carries no gap edit
+/// (Studio's bar already had that gap), and records the gap `target`'s bar
+/// had, unless that is still the one the move found: then the patch's
+/// record stands, a gap you set before it in the same edit included. (A
+/// gap you set after it in the same edit is yours: no move at all.)
 pub(crate) fn reconcile_side_gaps(
     target: &ShellConfig,
     next: &mut ShellConfig,
@@ -1376,8 +1387,14 @@ pub(crate) fn reconcile_side_gaps(
             if owned_side_gap(bar).is_none() {
                 bar.side_gap = own;
             }
-        } else if own != m.found && owned_side_gap(bar).is_some() {
-            bar.style_items.side_gap_was = Some(own);
+        } else if let Some(gap) = bar.style.and_then(BarStyle::side_gap) {
+            let found = if own == m.found {
+                bar.style_items.side_gap_was.unwrap_or(own)
+            } else {
+                own
+            };
+            bar.side_gap = gap;
+            bar.style_items.side_gap_was = Some(found);
         }
     }
 }

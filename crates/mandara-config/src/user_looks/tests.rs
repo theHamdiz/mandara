@@ -336,10 +336,14 @@ fn a_look_that_sets_the_pier_gives_the_receivers_own_gap_back() {
         "the author's record stays theirs"
     );
     let child = UserLook::child(parent, delta, &[], "2026-12-17");
-    let text = child.to_text().unwrap();
+    // Saved, exported, and imported by another person: the file reads back.
+    let dir = tmp("pier-gap");
+    save_in(&dir, &child).unwrap();
+    assert_eq!(find_in(&dir, &child.id).as_ref(), Some(&child), "your saved Look is listed");
+    let text = export_text_in(&dir, &child.id, "2026-12-17").unwrap();
     assert!(!text.contains("side_gap_was"), "{text}");
-    // The file as another person reads it.
-    let shared: UserLook = toml::from_str(&text).unwrap();
+    let shared = import_in(&dir, &text).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
     let mut mine = ShellConfig::default();
     mine.bar_mut().side_gap = 14.0;
     for look in [&child, &shared] {
@@ -375,4 +379,30 @@ fn a_look_that_sets_the_pier_gives_the_receivers_own_gap_back() {
         .expect("a styled look");
     let on = styled.apply(&mine, LookOptions::default());
     assert_eq!((on.bar().side_gap, on.bar().style_items.side_gap_was), (14.0, None));
+}
+
+/// A Look of yours that changes the bar reads back from its file: the
+/// check reads each value where the primary bar is (`bars.<id>`), not under
+/// the portable `bar` name the file uses. A value that doesn't fit is still
+/// refused.
+#[test]
+fn a_look_that_changes_the_bar_reads_back_from_its_file() {
+    let mut c = corniche().apply(&ShellConfig::default(), LookOptions::default());
+    c.bar_mut().position = crate::BarPosition::Bottom;
+    let Customized::Changed { parent, delta } = customized(&c, None) else {
+        panic!("customized")
+    };
+    let child = UserLook::child(parent, delta, &[], "2026-12-17");
+    let text = child.to_text().unwrap();
+    assert!(text.contains("[settings.bar]"), "{text}");
+    assert_eq!(parse(&text).unwrap(), child);
+    let dir = tmp("bar-change");
+    save_in(&dir, &child).unwrap();
+    assert_eq!(list_in(&dir), vec![child.clone()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    // A bar key no version has, or a value it can't hold, is refused.
+    for bad in ["no_such_setting = 3", "height = \"tall\""] {
+        let broken = text.replace("[settings.bar]\n", &format!("[settings.bar]\n{bad}\n"));
+        assert!(parse(&broken).is_err(), "{bad}");
+    }
 }

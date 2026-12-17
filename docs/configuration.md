@@ -985,9 +985,16 @@ when you set it back to the pier's own 12 px. Picking or clearing the
 style from an older copy of your settings (another Studio window, a save
 racing yours) works out the gap it records or gives back from the bar
 as it is when the change lands, so it never puts back a gap set in
-between. A gap you set yourself from an older copy is an ordinary edit:
-the last one saved wins, as for every setting. A Look of yours that sets
-the pier records the gap of the bar it lands on, never its author's.
+between; a gap you set yourself from an older copy is an ordinary edit,
+and the last one saved wins, as for every setting. Mandara tells your gap
+from the pier's by comparing the settings before and after a change, so
+two cases still count as the pier's: a gap you change in the file and put
+back to 12 px before Mandara reads the file again (it sees 12 both
+times), and, from an older copy, a gap you set to the very one the pier
+recorded in the same change that leaves the pier (the same before and
+after as leaving the pier alone, so a gap set in between stays). A Look
+of yours that sets the pier records the gap of the bar it lands on,
+never its author's.
 Studio's presets can lay out their own items too (*Use the preset's
 items*); `bar style` never does.
 

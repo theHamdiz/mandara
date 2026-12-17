@@ -690,7 +690,10 @@ pub fn parse(text: &str) -> Result<UserLook> {
         if ZONES.contains(&path.as_str()) {
             continue;
         }
-        if crate::profiles::get_path(&back, path) != Some(v) {
+        // A Look names the primary bar portably (`bar...`); the config holds
+        // it under its id (`bars.<id>...`).
+        let held = crate::profiles::bar_path(&applied, path);
+        if crate::profiles::get_path(&back, &held) != Some(v) {
             bail!("{path}: this value doesn't fit");
         }
     }

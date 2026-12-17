@@ -211,8 +211,17 @@ impl ConfigPatch {
 
     /// Retain only the latest edit of each field, item or ordering.
     pub fn extend(&mut self, newer: Self) {
-        self.side_gaps
-            .retain(|old| !newer.side_gaps.iter().any(|m| m.bar == old.bar));
+        // A newer move, or a newer edit of the gap itself (or of the whole
+        // bar), retires an older move for that bar: applied one after the
+        // other, the newer one decides the gap.
+        self.side_gaps.retain(|old| {
+            let gap = ["bars", old.bar.as_str(), "side_gap"].map(|k| Part::Key(k.to_string()));
+            !newer.side_gaps.iter().any(|m| m.bar == old.bar)
+                && !newer
+                    .edits
+                    .iter()
+                    .any(|e| e.order.is_none() && gap.starts_with(&e.path))
+        });
         self.side_gaps.extend(newer.side_gaps);
         for edit in newer.edits {
             self.edits.retain(|old| {
@@ -559,5 +568,68 @@ mod tests {
         let there = pier_on(18.0);
         let merged = patch.apply(&there).unwrap();
         assert_eq!(merged.bar().style_items.side_gap_was, Some(18.0));
+    }
+
+    /// Picking the pier where Studio's bar already had its 12 px carries no
+    /// gap edit; it still lands with 12 px and records the gap the bar it
+    /// lands on had. A gap you set after picking it, in the same batch,
+    /// stays yours.
+    #[test]
+    fn the_pier_lands_with_its_own_gap_even_without_a_gap_edit() {
+        use crate::bar_styles::{BarStyle, clear};
+        let pier = BarStyle::MontazaPier.side_gap().unwrap();
+        let mut base = ShellConfig::default();
+        base.bar_mut().side_gap = pier;
+        let patch = sent(&base, &edited(&base, |c| BarStyle::MontazaPier.apply(c)));
+        let shell = edited(&base, |c| c.bar_mut().side_gap = 16.0);
+        let mut merged = patch.apply(&shell).unwrap();
+        assert_eq!((merged.bar().style, merged.bar().side_gap), (Some(BarStyle::MontazaPier), pier));
+        assert_eq!(merged.bar().style_items.side_gap_was, Some(16.0));
+        clear(&mut merged);
+        assert_eq!(merged.bar().side_gap, 16.0);
+        // The pier, then your 16, in one batch: no move, your 16 lands.
+        let mut wide = ShellConfig::default();
+        wide.bar_mut().side_gap = 20.0;
+        let studio = edited(&edited(&wide, |c| BarStyle::MontazaPier.apply(c)), |c| {
+            c.bar_mut().side_gap = 16.0
+        });
+        let patch = sent(&wide, &studio);
+        assert!(patch.side_gaps.is_empty());
+        let merged = patch.apply(&edited(&wide, |c| c.bar_mut().side_gap = 14.0)).unwrap();
+        assert_eq!((merged.bar().style, merged.bar().side_gap), (Some(BarStyle::MontazaPier), 16.0));
+    }
+
+    /// Patches joined with `extend` give what applying them one after the
+    /// other gives: a newer gap edit retires an older move for that bar, a
+    /// newer edit elsewhere keeps it.
+    #[test]
+    fn joined_patches_move_the_gap_as_applied_in_turn() {
+        use crate::bar_styles::{BarStyle, clear};
+        let base = pier_on(20.0);
+        let cleared = edited(&base, clear);
+        let check = |second: ShellConfig, target: &ShellConfig| {
+            let (first, then) = (sent(&base, &cleared), sent(&cleared, &second));
+            let in_turn = then.apply(&first.apply(target).unwrap()).unwrap();
+            let mut joined = first;
+            joined.extend(then);
+            let joined = joined.apply(target).unwrap();
+            assert_eq!(joined.bar().side_gap, in_turn.bar().side_gap);
+            assert_eq!(joined.bar().style, in_turn.bar().style);
+            assert_eq!(joined.bar().style_items.side_gap_was, in_turn.bar().style_items.side_gap_was);
+            joined.bar().side_gap
+        };
+        let newer = edited(&base, |c| c.bar_mut().side_gap = 14.0);
+        // The pier left, then your 16: 16.
+        let sixteen = edited(&cleared, |c| c.bar_mut().side_gap = 16.0);
+        assert_eq!(check(sixteen.clone(), &base), 16.0);
+        assert_eq!(check(sixteen, &newer), 16.0);
+        // The pier left, then something else: the gap given back.
+        let renamed = edited(&cleared, |c| c.bar_mut().name = "Top".into());
+        assert_eq!(check(renamed.clone(), &base), 20.0);
+        assert_eq!(check(renamed, &newer), 14.0);
+        // The pier left, then picked again: what it finds there.
+        let again = edited(&cleared, |c| BarStyle::MontazaPier.apply(c));
+        check(again.clone(), &base);
+        check(again, &newer);
     }
 }
