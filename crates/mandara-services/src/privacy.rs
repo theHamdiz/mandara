@@ -583,7 +583,9 @@ fn camera_inotify(w: &Writer, scan: &dyn Fn(&Writer)) -> Result<(), String> {
 //   call's answer doesn't, nor does a remote-desktop session that shares
 //   no screen).
 // - `Request.Close` and `Session.Close` calls count only from the request's
-//   or session's own creator, addressed to the portal. A `Request.Close`
+//   or session's own creator, addressed to the portal, and only without
+//   arguments: the portal refuses any other (`Close` takes none), and a
+//   refusal nobody waits for is never seen. A `Request.Close`
 //   ends its request only once the portal's reply says it closed it (or
 //   has no such request): a failed close leaves the request exported, and
 //   its grant can still come. A close sent before the portal answered the
@@ -661,10 +663,11 @@ enum PortalEvent {
     /// streams (only a granted `Start` has them).
     Response { sender: String, path: String, code: u32, streams: bool },
     /// A `Request.Close` method call, `serial` its own; `reply`: its caller
-    /// expects an answer (without one, the portal sends none).
-    RequestClose { sender: String, destination: String, serial: u32, path: String, reply: bool },
-    /// A `Session.Close` method call.
-    Close { sender: String, destination: String, path: String },
+    /// expects an answer (without one, the portal sends none); `bare`: it
+    /// carries no arguments, as `Close` takes none (see [`bare`]).
+    RequestClose { sender: String, destination: String, serial: u32, path: String, reply: bool, bare: bool },
+    /// A `Session.Close` method call; `bare` as for `RequestClose`.
+    Close { sender: String, destination: String, path: String, bare: bool },
     /// A `Session.Closed` signal.
     Closed { sender: String, path: String },
     /// `NameOwnerChanged` (`new` is empty when the name was released).
@@ -859,8 +862,8 @@ impl Portal {
                 // unconfirmed session goes; a running share stays.
                 self.tidy();
             }
-            PortalEvent::RequestClose { sender, destination, serial, path, reply } => {
-                if !self.addressed_to_portal(&destination) {
+            PortalEvent::RequestClose { sender, destination, serial, path, reply, bare } => {
+                if !bare || !self.addressed_to_portal(&destination) {
                     return false;
                 }
                 // Only its creator closes it, and only the portal's reply
@@ -880,9 +883,9 @@ impl Portal {
                     self.tidy();
                 }
             }
-            PortalEvent::Close { sender, destination, path } => {
+            PortalEvent::Close { sender, destination, path, bare } => {
                 let creator = self.sessions.get(&path).is_some_and(|s| s.sender == sender);
-                if !creator || !self.addressed_to_portal(&destination) {
+                if !bare || !creator || !self.addressed_to_portal(&destination) {
                     return false;
                 }
                 self.sessions.remove(&path);
@@ -969,6 +972,12 @@ fn spawn_screen(w: Writer) -> std::io::Result<()> {
         }
     });
     Ok(())
+}
+
+/// A `Close` call with no arguments, the only kind the portal accepts.
+/// Another is refused, and a caller that expects no reply never sees it.
+fn bare(msg: &zbus::Message) -> bool {
+    *msg.body().signature() == zbus::zvariant::Signature::Unit
 }
 
 /// Watches the portal until the watcher stops or the bus fails. `ready`
@@ -1068,9 +1077,9 @@ async fn watch_portal(w: &Writer, ready: impl FnOnce()) -> zbus::Result<()> {
             }
             (MethodCall, "Close") if interface == "org.freedesktop.portal.Request" => {
                 let reply = !header.primary().flags().contains(zbus::message::Flags::NoReplyExpected);
-                PortalEvent::RequestClose { sender, destination, serial: header.primary().serial_num().get(), path, reply }
+                PortalEvent::RequestClose { sender, destination, serial: header.primary().serial_num().get(), path, reply, bare: bare(&msg) }
             }
-            (MethodCall, "Close") => PortalEvent::Close { sender, destination, path },
+            (MethodCall, "Close") => PortalEvent::Close { sender, destination, path, bare: bare(&msg) },
             (Signal, "Closed") => PortalEvent::Closed { sender, path },
             (Signal, "NameOwnerChanged") => {
                 let Ok((name, _old, new)) = msg.body().deserialize::<(String, String, String)>() else { continue };
@@ -1188,7 +1197,7 @@ mod tests {
     #[test]
     fn only_a_sessions_creator_closes_it() {
         let (mut p, s) = sharing();
-        let close = |sender: &str, destination: &str| PortalEvent::Close { sender: sender.into(), destination: destination.into(), path: s.clone() };
+        let close = |sender: &str, destination: &str| PortalEvent::Close { sender: sender.into(), destination: destination.into(), path: s.clone(), bare: true };
         assert!(!p.apply(close(ROGUE, PORTAL_NAME)));
         assert!(!p.apply(close(OWNER, PORTAL_NAME)));
         // The creator's call to somebody else isn't a portal call.
@@ -1204,7 +1213,7 @@ mod tests {
         let s = session(APP, "s1");
         let path = request_path(APP, "r1");
         p.apply(start_call(APP, &s, Some("r1"), 1));
-        let close = |sender: &str, destination: &str, serial: u32| PortalEvent::RequestClose { sender: sender.into(), destination: destination.into(), serial, path: path.clone(), reply: true };
+        let close = |sender: &str, destination: &str, serial: u32| PortalEvent::RequestClose { sender: sender.into(), destination: destination.into(), serial, path: path.clone(), reply: true, bare: true };
         p.apply(close(ROGUE, PORTAL_NAME, 2));
         p.apply(close(APP, ":1.77", 2));
         assert_eq!(p.pending.len(), 1);
@@ -1225,7 +1234,7 @@ mod tests {
         let s = session(APP, "s1");
         let path = request_path(APP, "r1");
         p.apply(start_call(APP, &s, Some("r1"), 1));
-        let close = |serial: u32| PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial, path: path.clone(), reply: true };
+        let close = |serial: u32| PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial, path: path.clone(), reply: true, bare: true };
         let failed = |sender: &str, serial: u32, gone: bool| PortalEvent::Reply { sender: sender.into(), destination: APP.into(), serial, answer: Answer::Failed { gone } };
         p.apply(close(2));
         // Somebody else's error reply to that serial changes nothing…
@@ -1285,7 +1294,7 @@ mod tests {
         let s = session(APP, "s1");
         let path = request_path(APP, "r1");
         p.apply(start_call(APP, &s, Some("r1"), 1));
-        p.apply(PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial: 2, path: path.clone(), reply: true });
+        p.apply(PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial: 2, path: path.clone(), reply: true, bare: true });
         assert!(!p.apply(PortalEvent::Reply { sender: OWNER.into(), destination: APP.into(), serial: 2, answer: Answer::Failed { gone: true } }));
         assert_eq!(p.pending.len(), 1, "an early close's error leaves the request");
         p.apply(reply(OWNER, APP, 1, Some(&path)));
@@ -1301,7 +1310,7 @@ mod tests {
         let s = session(APP, "s1");
         let path = request_path(APP, "r1");
         p.apply(start_call(APP, &s, Some("r1"), 1));
-        p.apply(PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial: 2, path: path.clone(), reply: true });
+        p.apply(PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial: 2, path: path.clone(), reply: true, bare: true });
         p.apply(reply(OWNER, APP, 1, Some(&path)));
         assert!(p.awaits_reply(OWNER, APP, 2), "the close is still followed");
         p.apply(PortalEvent::Reply { sender: OWNER.into(), destination: APP.into(), serial: 2, answer: Answer::Done(None) });
@@ -1313,7 +1322,7 @@ mod tests {
         let mut p = Portal::new(Some(OWNER.into()));
         let s = session(APP, "s1");
         let path = request_path(APP, "r1");
-        let close = |serial: u32| PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial, path: path.clone(), reply: false };
+        let close = |serial: u32| PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial, path: path.clone(), reply: false, bare: true };
         p.apply(start_call(APP, &s, Some("r1"), 1));
         // Before the portal answered the `Start`, it may not have had the
         // request yet: the request stays for its grant.
@@ -1325,6 +1334,37 @@ mod tests {
         p.apply(close(3));
         assert!(p.pending.is_empty() && p.sessions.is_empty());
         assert!(!p.apply(response(OWNER, APP, "r1", PORTAL_OK)));
+    }
+
+    /// A `Close` with arguments is refused by the portal, unseen when no
+    /// reply is expected: it neither ends a request whose grant can still
+    /// come nor a running share.
+    #[test]
+    fn a_close_with_arguments_hides_no_share() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        let s = session(APP, "s1");
+        let path = request_path(APP, "r1");
+        p.apply(start_call(APP, &s, Some("r1"), 1));
+        p.apply(reply(OWNER, APP, 1, Some(&path)));
+        for reply in [false, true] {
+            assert!(!p.apply(PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial: 2, path: path.clone(), reply, bare: false }));
+            assert_eq!(p.pending.len(), 1, "reply={reply}");
+            assert!(!p.awaits_reply(OWNER, APP, 2));
+        }
+        assert!(p.apply(response(OWNER, APP, "r1", PORTAL_OK)));
+        assert_eq!(p.active(), vec![app(APP)]);
+        // Nor does a `Session.Close` with arguments end the share.
+        assert!(!p.apply(PortalEvent::Close { sender: APP.into(), destination: PORTAL_NAME.into(), path: s.clone(), bare: false }));
+        assert_eq!(p.active(), vec![app(APP)]);
+    }
+
+    #[test]
+    fn only_a_close_without_arguments_is_bare() {
+        let close = |message: zbus::Result<zbus::Message>| bare(&message.unwrap());
+        let call = || zbus::Message::method_call("/org/freedesktop/portal/desktop/request/1_42/r1", "Close").unwrap();
+        assert!(close(call().build(&())));
+        assert!(!close(call().build(&("x",))));
+        assert!(!close(call().build(&(0u32,))));
     }
 
     #[test]
