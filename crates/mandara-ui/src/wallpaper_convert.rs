@@ -606,8 +606,7 @@ mod tests {
     fn a_playlist_the_slideshow_doesnt_play_shows_nothing() {
         use mandara_config::desktop::SlideshowSource;
         let clip = PathBuf::from("/w/clip.mp4");
-        let mut w = mandara_config::WallpaperConfig::default();
-        w.path = Some(PathBuf::from("/w/dunes.jpg"));
+        let mut w = mandara_config::WallpaperConfig { path: Some(PathBuf::from("/w/dunes.jpg")), ..Default::default() };
         w.slideshow.playlist = vec![clip.clone()];
         for (enabled, source, shown) in [
             (false, SlideshowSource::Playlist, false),
