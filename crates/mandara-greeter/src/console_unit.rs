@@ -66,6 +66,11 @@ impl Change {
 /// isn't Mandara's (it is never replaced or removed).
 pub fn plan(root: &SysRoot, mandara: bool) -> Option<Change> {
     let previous = root.read(DROPIN);
+    // Something there that can't be read as text (not UTF-8, no access, a
+    // folder) isn't known to be ours: left alone, like someone else's file.
+    if previous.is_none() && std::fs::symlink_metadata(root.path(DROPIN)).is_ok() {
+        return None;
+    }
     if previous.as_deref().is_some_and(|p| !ours(p)) {
         return None;
     }
@@ -77,6 +82,12 @@ pub fn plan(root: &SysRoot, mandara: bool) -> Option<Change> {
     }
     let want = contents();
     (previous.as_deref() != Some(want.as_str())).then_some(Change { contents: Some(want), previous })
+}
+
+/// The command that makes systemd read the changed drop-in (`None` where
+/// there is no systemd).
+pub fn reload_command(root: &SysRoot) -> Option<Vec<String>> {
+    (!root.freebsd()).then(|| vec!["systemctl".to_string(), "daemon-reload".to_string()])
 }
 
 /// Carries `change` out under `root`. One log line.
@@ -106,7 +117,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let unit = dir.path().join("usr/lib/systemd/system/greetd.service");
         std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
-        std::fs::write(&unit, "[Unit]\nDescription=Greeter daemon\n[Service]\nType=simple\nExecStart=/usr/bin/greetd\n[Install]\nAlias=display-manager.service\n").unwrap();
+        // No default dependencies: older systemd's `verify` (Ubuntu 24.04)
+        // fails on the missing sysinit.target, basic.target and
+        // shutdown.target a bare root doesn't have.
+        std::fs::write(&unit, "[Unit]\nDescription=Greeter daemon\nDefaultDependencies=no\n[Service]\nType=simple\nExecStart=/usr/bin/greetd\n[Install]\nAlias=display-manager.service\n").unwrap();
         let root = SysRoot::at(dir.path());
         (dir, root)
     }
@@ -146,6 +160,15 @@ mod tests {
         let (_dir, root) = systemd_root();
         std::fs::create_dir_all(root.path(DROPIN_DIR)).unwrap();
         std::fs::write(root.path(DROPIN), "[Service]\nExecStartPre=/usr/local/bin/mine\n").unwrap();
+        assert_eq!(plan(&root, true), None);
+        assert_eq!(plan(&root, false), None);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_never_touched() {
+        let (_dir, root) = systemd_root();
+        std::fs::create_dir_all(root.path(DROPIN_DIR)).unwrap();
+        std::fs::write(root.path(DROPIN), b"[Service]\nExecStartPre=/opt/\xff\xfe\n").unwrap();
         assert_eq!(plan(&root, true), None);
         assert_eq!(plan(&root, false), None);
     }

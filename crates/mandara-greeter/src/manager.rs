@@ -771,6 +771,9 @@ pub struct SwitchPlan {
     /// greetd's console drop-in ([`crate::console_unit`]): in place while
     /// Mandara Login is the greeter, gone otherwise.
     pub console: Option<crate::console_unit::Change>,
+    /// Only refresh Mandara Login where it is still the login screen
+    /// ([`Self::refresh_only`]): never switch display managers.
+    pub refresh_only: bool,
     /// Validation failures: the plan refuses to run while any are set.
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
@@ -876,9 +879,24 @@ impl SwitchPlan {
             undo: if already_active { Vec::new() } else { undo },
             already_active,
             console,
+            refresh_only: false,
             errors,
             warnings,
         })
+    }
+
+    /// Narrows the plan to an update's refresh of Mandara Login: no service
+    /// changes, and the login compositor's own config files are kept when
+    /// they exist (an update replaces the binary, greetd's command and the
+    /// console drop-in, not the person's compositor settings). When it runs,
+    /// it first checks that Mandara Login still is the login screen, and
+    /// otherwise changes nothing ([`Self::perform`]).
+    pub fn refresh_only(mut self, root: &SysRoot) -> SwitchPlan {
+        self.refresh_only = true;
+        self.commands.clear();
+        self.undo.clear();
+        self.writes.retain(|w| w.path == GREETD_CONFIG || std::fs::symlink_metadata(root.path(&w.path)).is_err());
+        self
     }
 
     pub fn describe(&self) -> String {
@@ -959,6 +977,11 @@ impl SwitchPlan {
         if !self.errors.is_empty() {
             return Err(format!("{}\n(nothing was changed)", self.errors.join("\n")));
         }
+        // Checked as root, right before anything changes: a refresh never
+        // turns into a switch when someone picked another login screen.
+        if self.refresh_only && !mandara_selected(root) {
+            return Ok("Mandara Login is no longer the login screen; nothing changed.".into());
+        }
         if self.already_active {
             if self.install_mandara || self.console.is_some() {
                 // An update's refresh: no backup, so `greeter restore latest`
@@ -966,6 +989,10 @@ impl SwitchPlan {
                 let mut log = if self.install_mandara { install_runtime(root.base(), &self.exe, &self.greeter_user)? } else { Vec::new() };
                 if let Some(c) = &self.console {
                     log.push(crate::console_unit::apply(root, c)?);
+                    // systemd reads the drop-in at its next reload.
+                    if apply && let Some(reload) = crate::console_unit::reload_command(root) {
+                        runner.run(&reload)?;
+                    }
                 }
                 return Ok(format!("{}\n{} is already the login screen; its installed copy was refreshed.", log.iter().map(|l| format!("✓ {l}")).collect::<Vec<_>>().join("\n"), self.target.name));
             }
@@ -1008,6 +1035,11 @@ impl SwitchPlan {
                     runner.run(c)?;
                     done += 1;
                 }
+                if self.console.is_some()
+                    && let Some(reload) = crate::console_unit::reload_command(root)
+                {
+                    runner.run(&reload)?;
+                }
             }
             Ok(())
         })();
@@ -1041,6 +1073,12 @@ impl SwitchPlan {
         let _ = write!(s, "Undo: sudo mandara greeter restore {}", backup.id);
         Ok(s)
     }
+}
+
+/// Whether greetd is `root`'s display manager and runs Mandara Login.
+pub fn mandara_selected(root: &SysRoot) -> bool {
+    let d = detect(root);
+    d.display_manager.as_deref() == Some(GREETD) && d.active == Some(MANDARA)
 }
 
 pub(crate) fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
@@ -1413,6 +1451,9 @@ impl RestorePlan {
             let mandara = GreetdConfig::read(root).command.as_deref().and_then(greeter_in_command) == Some(MANDARA);
             if !mandara && let Some(change) = crate::console_unit::plan(root, false) {
                 log.push(crate::console_unit::apply(root, &change)?);
+                if apply && let Some(reload) = crate::console_unit::reload_command(root) {
+                    runner.run(&reload)?;
+                }
             }
         }
         if apply {

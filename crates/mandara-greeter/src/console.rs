@@ -21,8 +21,9 @@ use crate::config::{BackgroundMode, GreeterConfig, SYSTEM_CONFIG};
 pub fn fill_for(cfg: &GreeterConfig) -> Rgb {
     let base = crate::view::palette_for(cfg).surface_dim;
     let colour = if cfg.background.mode == BackgroundMode::Solid { Color::from_hex(cfg.background.solid.trim()).unwrap_or(base) } else { base };
-    // The console has no alpha: what a translucent colour shows over black.
-    let [r, g, b, _] = colour.over(Color::from_rgba8(0, 0, 0, 255)).to_rgba8();
+    // The console has no alpha: a translucent solid shows over the base
+    // surface, as the login screen draws it, and that over black.
+    let [r, g, b, _] = colour.over(base).over(Color::from_rgba8(0, 0, 0, 255)).to_rgba8();
     Rgb { r, g, b }
 }
 
@@ -83,9 +84,27 @@ mod tests {
             } else {
                 crate::view::palette_for(&cfg).surface_dim
             };
-            let [r, g, b, _] = expected.over(Color::from_rgba8(0, 0, 0, 255)).to_rgba8();
+            let base = crate::view::palette_for(&cfg).surface_dim;
+            let [r, g, b, _] = expected.over(base).over(Color::from_rgba8(0, 0, 0, 255)).to_rgba8();
             assert_eq!(fill_for(&cfg), Rgb { r, g, b }, "{id}");
         }
+    }
+
+    /// A transparent solid shows the base surface underneath, as the login
+    /// screen draws it, never black.
+    #[test]
+    fn a_translucent_solid_sits_on_the_base_surface() {
+        let mut cfg = GreeterConfig::default();
+        cfg.background.mode = BackgroundMode::Aurora;
+        let base = fill_for(&cfg);
+        assert_ne!(base, Rgb::BLACK, "the default theme's base isn't black");
+        cfg.background.mode = BackgroundMode::Solid;
+        cfg.background.solid = "#ffffff00".into();
+        assert_eq!(fill_for(&cfg), base);
+        // Half white over the base lands between the two.
+        cfg.background.solid = "#ffffff80".into();
+        let half = fill_for(&cfg);
+        assert!(half.r > base.r && half.g > base.g && half.b > base.b);
     }
 
     #[test]

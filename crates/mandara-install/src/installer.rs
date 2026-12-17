@@ -1342,7 +1342,10 @@ impl<'a> Installer<'a> {
         let hint = self.root_hint(&["mandara", "greeter", "use", "mandara", "--apply"]);
         if self.probe.active() {
             if self.probe.outdated(exe) {
-                if self.as_root(use_mandara(&exe_s).io(Io::Quiet)) {
+                // A refresh only: it never switches display managers or
+                // rewrites the login compositor's existing config.
+                let refresh = Cmd::new(&[exe_s.as_str(), "greeter", "use", "mandara", "--apply", "--refresh-only"]);
+                if self.as_root(refresh.io(Io::Quiet)) {
                     if !self.dry() {
                         self.say(Level::Ok, "Mandara Login updated");
                         self.say(Level::Detail, "the console stays blank in the login screen's colour from boot to desktop");

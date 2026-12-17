@@ -272,6 +272,69 @@ fn plans_greeter_change_within_greetd() {
     assert_eq!(plan.writes.iter().map(|w| w.path.as_str()).collect::<Vec<_>>(), [GREETD_CONFIG, "/etc/mandara/greeter-niri.kdl"]);
 }
 
+/// An update's refresh (`--refresh-only`) checks at the last moment that
+/// Mandara Login still is the login screen, never switches login managers,
+/// keeps the login compositor's own config and reloads systemd for the
+/// drop-in.
+#[test]
+fn a_refresh_only_switch_never_switches_and_keeps_the_kiosk_config() {
+    // SDDM was chosen after the update looked: nothing changes.
+    let f = arch_with_sddm();
+    let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap().refresh_only(&f.root());
+    assert!(plan.commands.is_empty() && plan.undo.is_empty());
+    let mut rec = Recorder::default();
+    assert!(plan.perform(&f.root(), true, &mut rec).unwrap().contains("nothing changed"));
+    assert!(rec.log.is_empty(), "{:?}", rec.log);
+    assert_eq!(f.root().read(GREETD_CONFIG).as_deref(), Some(SDDM_CONFIG));
+    assert!(backups(&f.root()).is_empty());
+    assert!(f.root().read(crate::console_unit::DROPIN).is_none());
+    // Planned while Mandara Login was active, switched away before it ran.
+    f.dm("greetd.service").greetd(&format!("[default_session]\ncommand = {}\n", toml_string(&mandara_command())));
+    let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap().refresh_only(&f.root());
+    f.dm("sddm.service");
+    assert!(plan.perform(&f.root(), true, &mut Recorder::default()).unwrap().contains("nothing changed"));
+    assert!(f.root().read(crate::console_unit::DROPIN).is_none(), "no drop-in for another login screen");
+    // Mandara Login moving to a Niri kiosk: greetd's command is refreshed,
+    // a niri config the person edited stays.
+    f.dm("greetd.service").bins(&["niri"]);
+    let kdl = f.root().path("/etc/mandara/greeter-niri.kdl");
+    std::fs::create_dir_all(kdl.parent().unwrap()).unwrap();
+    std::fs::write(&kdl, "// mine\n").unwrap();
+    let full = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Niri, exe(&f)).unwrap();
+    assert!(full.writes.iter().any(|w| w.path == "/etc/mandara/greeter-niri.kdl"), "a full switch writes it");
+    let plan = full.refresh_only(&f.root());
+    assert_eq!(plan.writes.iter().map(|w| w.path.as_str()).collect::<Vec<_>>(), [GREETD_CONFIG]);
+    let mut rec = Recorder::default();
+    plan.perform(&f.root(), true, &mut rec).unwrap();
+    assert_eq!(std::fs::read_to_string(&kdl).unwrap(), "// mine\n");
+    assert!(f.root().read(GREETD_CONFIG).unwrap().contains(&Kiosk::Niri.command()));
+    assert_eq!(rec.log, ["systemctl daemon-reload"], "no service switched; systemd reads the new drop-in");
+    // Without a niri config yet, the refresh writes the default.
+    std::fs::remove_file(&kdl).unwrap();
+    f.greetd(&format!("[default_session]\ncommand = {}\n", toml_string(&mandara_command())));
+    let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Niri, exe(&f)).unwrap().refresh_only(&f.root());
+    assert_eq!(plan.writes.iter().map(|w| w.path.as_str()).collect::<Vec<_>>(), [GREETD_CONFIG, "/etc/mandara/greeter-niri.kdl"]);
+}
+
+/// The drop-in reaches systemd: a refresh that only writes it reloads.
+#[test]
+fn an_already_active_refresh_reloads_systemd_for_the_drop_in() {
+    let f = arch_with_sddm();
+    f.dm("greetd.service").greetd(&format!("[default_session]\ncommand = {}\n", toml_string(&mandara_command())));
+    let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap();
+    assert!(plan.already_active && plan.console.is_some());
+    let mut rec = Recorder::default();
+    plan.perform(&f.root(), true, &mut rec).unwrap();
+    assert_eq!(rec.log, ["systemctl daemon-reload"]);
+    // Without `--apply` nothing runs; on FreeBSD there is no drop-in.
+    std::fs::remove_file(f.root().path(crate::console_unit::DROPIN)).unwrap();
+    let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap();
+    let mut rec = Recorder::default();
+    plan.perform(&f.root(), false, &mut rec).unwrap();
+    assert!(rec.log.is_empty());
+    assert_eq!(crate::console_unit::reload_command(&f.root().as_freebsd()), None);
+}
+
 /// The up-to-date check reads no binary when the greetd command or the
 /// console drop-in already says "outdated", and compares the copy only
 /// while those are current.
@@ -322,7 +385,8 @@ fn plans_display_manager_switch_and_noops() {
     assert!(plan.describe().contains(OUTDATED));
     let mut rec = Recorder::default();
     assert!(plan.perform(&f.root(), true, &mut rec).unwrap().contains("refreshed"));
-    assert!(rec.log.is_empty() && backups(&f.root()).is_empty());
+    assert_eq!(rec.log, ["systemctl daemon-reload"], "only systemd reads the drop-in");
+    assert!(backups(&f.root()).is_empty());
     let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap();
     assert!(plan.already_active && !plan.install_mandara, "up to date now");
     assert!(plan.perform(&f.root(), true, &mut Recorder::default()).unwrap().contains("nothing changed"));
@@ -372,7 +436,7 @@ fn switch_then_restore_latest() {
     let mut rec = Recorder::default();
     let out = plan.perform(&f.root(), true, &mut rec).unwrap();
     assert!(out.contains("restore 2"), "{out}");
-    assert_eq!(rec.log, ["systemctl disable sddm.service", "systemctl enable greetd.service"]);
+    assert_eq!(rec.log, ["systemctl disable sddm.service", "systemctl enable greetd.service", "systemctl daemon-reload"]);
     assert!(f.read(GREETD_CONFIG).unwrap().contains(&mandara_command()));
     assert!(f.root().path(INSTALLED_EXE).is_file());
     assert!(f.root().path(crate::config::SYSTEM_CONFIG).is_file());

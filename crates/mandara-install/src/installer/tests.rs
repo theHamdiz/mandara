@@ -682,7 +682,7 @@ fn active_login_screen_is_refreshed_when_outdated() {
     let probe = FakeProbe { active: true, outdated: true, ..Default::default() };
     run(&mut host, &probe, f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
     let b = f.home().join(".local/bin/mandara").display().to_string();
-    assert!(host.ran().contains(&format!("sudo {b} greeter use mandara --apply")));
+    assert!(host.ran().contains(&format!("sudo {b} greeter use mandara --apply --refresh-only")), "an update only refreshes: {:#?}", host.ran());
     assert!(host.text().contains("Mandara Login updated"));
     assert!(!host.text().contains("Use Mandara Login as your login screen?"));
 }
