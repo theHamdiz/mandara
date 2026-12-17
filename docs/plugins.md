@@ -495,15 +495,17 @@ effects app.
   filters (a low shelf, eight peaking bands and a high shelf, plus the
   preamp). It adds an output named *Mandara Equalizer* that plays to your
   real output, and makes it the default; the volume keys still change the
-  real output. Turning the equalizer off, or quitting the shell, stops that
-  process and gives the default back. The process can't outlive the shell
+  real output. Turning the equalizer off, or quitting the shell, gives the
+  default back, waits a moment for your apps' sound to follow it (so
+  players keep playing), then stops that process. The process can't outlive the shell
   (it gets SIGTERM when the shell goes), and a leftover from a crash is
   cleaned up at the next start. Its config lives in
   `$XDG_RUNTIME_DIR/mandara/`; nothing is written to `~/.config/pipewire`.
 - **Live changes.** Presets and bands apply at once (`pw-cli set-param`),
   without a gap in the sound; plugging in or switching outputs restarts the
   process on the new output. If it stops unexpectedly it is restarted after
-  1, 2, 4, 8 and 16 s, then a notification says it gave up.
+  1, 2, 4, 8 and 16 s, then a notification says it gave up; like an
+  unplugged output, a crash may pause what was playing.
 - **When it can't run.** Without the `pipewire` program the equalizer stays
   off and says so. The filter-chain module and its biquads come with
   PipeWire on most distributions; where they're split out, `mandara install`

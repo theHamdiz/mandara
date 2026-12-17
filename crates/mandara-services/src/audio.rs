@@ -549,6 +549,16 @@ pub(crate) fn equalizer_snapshot() -> Result<crate::equalizer::route::Snapshot, 
     Ok(crate::equalizer::route::Snapshot { default: default.map(|d| d.to_string_lossy().into_owned()), sinks })
 }
 
+/// How many apps' streams play to the equalizer's sink (its own stream
+/// excluded); 0 when it has none.
+pub(crate) fn streams_on_equalizer() -> Result<usize, String> {
+    let mut p = Pulse::connect("Mandara Equalizer")?;
+    let sinks: protocol::SinkInfoList = p.request(Command::GetSinkInfoList)?;
+    let Some(sink) = sinks.iter().find(|s| heard::is_equalizer(&s.props)).map(|s| s.index) else { return Ok(0) };
+    let inputs: protocol::SinkInputInfoList = p.request(Command::GetSinkInputInfoList)?;
+    Ok(inputs.iter().filter(|i| i.sink_index == sink && !heard::is_equalizer(&i.props)).count())
+}
+
 /// Application streams plus output / input devices, read once.
 pub fn mixer() -> Result<Mixer, String> {
     #[cfg(target_os = "freebsd")]
