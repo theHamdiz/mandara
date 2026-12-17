@@ -725,6 +725,18 @@ fn note_picker_pruned(removed: Vec<PathBuf>) -> u64 {
     count
 }
 
+/// Lets go of the record of removed picker files when the picker lets go
+/// of its pictures (one picker is open at a time, and only it asks for
+/// picker pictures). What was in it is no longer known: a result found
+/// before now is treated as removed ([`picker_pruned_since`]), so it is
+/// asked for again instead of trusted.
+fn release_picker_pruned() {
+    let mut pruned = PICKER_PRUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    pruned.files.clear();
+    pruned.files.shrink_to_fit();
+    pruned.forgotten = PICKER_PRUNES.load(std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Whether a prune removed the picker file at `path` lately (it may have
 /// been made again since).
 fn picker_was_pruned(path: &Path) -> bool {
@@ -2319,6 +2331,7 @@ impl PickerView {
         cx.on_release(|this: &mut Self, cx| {
             // Its waiting pictures will not be shown.
             this.thumbs.update(cx, |t, cx| t.request_window(Vec::new(), cx));
+            release_picker_pruned();
             let mut released = false;
             for path in this.retained.drain() {
                 crate::image_cache::forget_path(&path, cx);
@@ -3831,6 +3844,7 @@ impl Render for PickerView {
         let dt = self.clock.tick(Instant::now());
         let moving = self.appear.step(dt) | self.offset.step(dt);
         if self.closing && self.appear.value() <= 0.01 {
+            release_picker_pruned();
             let mut released = false;
             for path in self.retained.drain() {
                 crate::image_cache::evict_path(&path, window, cx);
@@ -5037,6 +5051,20 @@ mod tests {
         let prunes = note_picker_pruned(vec![again.clone()]);
         assert_eq!(t.finish(plain.clone(), Ok((PathBuf::from("/cache/thumb.jpg"), None)), prunes), None);
         assert!(t.get_job(&job).is_none() && t.get_job(&plain).is_some() && t.get_job(&other) == Some(&other_made));
+        // Once the picker lets go of its pictures the record goes too: what
+        // it held is no longer known, so a result from before is treated as
+        // removed (asked for again, not trusted).
+        let before = note_picker_pruned(vec![root.join("cache/picker/late.jpg")]);
+        release_picker_pruned();
+        {
+            let pruned = PICKER_PRUNED.lock().unwrap();
+            assert!(pruned.files.is_empty() && pruned.files.capacity() == 0, "released");
+        }
+        assert_eq!(picker_pruned_since(before - 1), None, "older results are not trusted");
+        let (late, late_seen) = picker_image_counted(&src, 640, 832, Framing::Wallpaper, &cache).unwrap();
+        assert!(late_seen >= before);
+        assert_eq!(picker_pruned_since(late_seen).map(|removed| removed.is_empty()), Some(true), "newer ones are");
+        assert!(late.exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
