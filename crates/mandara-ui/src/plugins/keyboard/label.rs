@@ -4,6 +4,9 @@ use gpui::SharedString;
 
 /// Letters kept from an unknown layout's name.
 const CODE_LEN: usize = 2;
+/// Reported layouts whose xkb name is kept, so switching back to one is
+/// labelled at once (people switch between a handful).
+const KNOWN_LAYOUTS: usize = 8;
 
 /// "English (US)" → "EN", "Arabic" → "AR"; else the first two letters.
 pub fn short_code(layout: &str) -> String {
@@ -82,6 +85,9 @@ pub(super) struct CustomLabel {
     /// The layout's xkb name from the catalog: `None` until looked up,
     /// `Some(None)` when the catalog has none.
     name: Option<Option<String>>,
+    /// The names already found, by reported layout (oldest first, at most
+    /// [`KNOWN_LAYOUTS`]): a layout switched back to needs no lookup.
+    known: Vec<(String, Option<String>)>,
     /// A catalog lookup for this layout is running.
     pending: bool,
     /// Bumped per reported layout, so a late catalog answer for an older
@@ -98,7 +104,7 @@ impl CustomLabel {
         if self.layout != layout {
             self.layout.clear();
             self.layout.push_str(layout);
-            self.name = None;
+            self.name = self.known.iter().find(|(known, _)| known == layout).map(|(_, name)| name.clone());
             self.pending = false;
             self.generation = self.generation.wrapping_add(1);
         } else if std::ptr::eq(self.config.as_ptr(), config) {
@@ -130,6 +136,10 @@ impl CustomLabel {
         if generation != self.generation {
             return false;
         }
+        if self.known.len() >= KNOWN_LAYOUTS {
+            self.known.remove(0);
+        }
+        self.known.push((self.layout.clone(), name.clone()));
         self.name = Some(name);
         self.pending = false;
         self.config = std::sync::Weak::new();
@@ -178,6 +188,37 @@ mod tests {
         assert_eq!(custom.label(), Some("UK"));
         // The cache holds the config weakly.
         assert_eq!(std::sync::Arc::strong_count(&config), 1);
+    }
+
+    /// Switching back and forth between layouts asks the catalog once per
+    /// layout: the badge shows the custom label at once, never the derived
+    /// code first.
+    #[test]
+    fn a_layout_switched_back_to_is_labelled_without_a_lookup() {
+        let mut config = mandara_config::ShellConfig::default();
+        config.compositor.input.keyboard.labels = [("ara", "ع"), ("us", "EN")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let config = std::sync::Arc::new(config);
+        let mut custom = CustomLabel::default();
+        let arabic = custom.resolve("Arabic", &config, || config.clone()).expect("first time: a lookup");
+        assert!(custom.answer(arabic, Some("ara".into())));
+        let english = custom.resolve("English (US)", &config, || config.clone()).expect("first time: a lookup");
+        assert!(custom.answer(english, Some("us".into())));
+        custom.resolve("English (US)", &config, || config.clone());
+        assert_eq!(custom.label(), Some("EN"));
+        for _ in 0..3 {
+            assert_eq!(custom.resolve("Arabic", &config, || config.clone()), None, "known: no lookup");
+            assert_eq!(custom.label(), Some("ع"));
+            assert_eq!(custom.resolve("English (US)", &config, || config.clone()), None);
+            assert_eq!(custom.label(), Some("EN"));
+        }
+        // Bounded: the oldest layout goes first.
+        for i in 0..KNOWN_LAYOUTS {
+            let layout = format!("Layout {i}");
+            let generation = custom.resolve(&layout, &config, || config.clone()).expect("a lookup");
+            custom.answer(generation, None);
+        }
+        assert_eq!(custom.known.len(), KNOWN_LAYOUTS);
+        assert!(custom.resolve("Arabic", &config, || config.clone()).is_some(), "forgotten: looked up again");
     }
 
     #[test]
