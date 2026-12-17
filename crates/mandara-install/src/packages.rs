@@ -12,7 +12,9 @@
 //!   freedesktop sound theme (event sounds), UDisks2 (drives), UPower +
 //!   power-profiles-daemon (battery, profiles), i2c-tools (DDC/CI monitor
 //!   brightness), NetworkManager + its OpenVPN plugin (Network panel,
-//!   `.ovpn` import), PipeWire + WirePlumber (sound), BlueZ (Bluetooth),
+//!   `.ovpn` import), PipeWire + WirePlumber (sound; plus, where a
+//!   distribution splits them out, the filter-chain biquads and `pw-cli`
+//!   the opt-in equalizer runs on), BlueZ (Bluetooth),
 //!   polkit (admin prompts) and GNOME Keyring with its PAM module (secrets
 //!   unlocked at login, also used by Translator and Home Assistant);
 //! * **greeter** — Mandara Login's runtime: greetd and the cage kiosk.
@@ -67,7 +69,7 @@ const ARCH: PackageSet = PackageSet {
     run: &["libxkbcommon", "wayland", "vulkan-icd-loader", "mesa", "fontconfig", "freetype2"],
     build: &["base-devel", "git", "curl", "pkgconf", "cmake"],
     opt: &["restic", "flatpak", "btrfs-progs", "util-linux", "bash", "xdg-desktop-portal", "xdg-desktop-portal-gtk", "noto-fonts", "noto-fonts-cjk", "inter-font", "ttf-jetbrains-mono", "pipewire-pulse", "pacman-contrib", "noto-fonts-emoji", "papirus-icon-theme", "xdg-utils"],
-    svc: &["accountsservice", "geoclue", "sound-theme-freedesktop", "udisks2", "upower", "power-profiles-daemon", "i2c-tools", "networkmanager-openvpn", "pipewire", "wireplumber", "networkmanager", "bluez", "bluez-utils", "polkit", "gnome-keyring"],
+    svc: &["accountsservice", "geoclue", "sound-theme-freedesktop", "udisks2", "upower", "power-profiles-daemon", "i2c-tools", "networkmanager-openvpn", "pipewire", "pipewire-audio", "wireplumber", "networkmanager", "bluez", "bluez-utils", "polkit", "gnome-keyring"],
     greeter: GREETD_CAGE,
 };
 
@@ -83,7 +85,7 @@ const FEDORA: PackageSet = PackageSet {
     run: &["libxkbcommon", "libwayland-client", "vulkan-loader", "mesa-vulkan-drivers", "fontconfig", "freetype"],
     build: &["gcc", "gcc-c++", "make", "git", "curl", "pkgconf-pkg-config", "cmake", "libxkbcommon-devel", "wayland-devel", "fontconfig-devel", "freetype-devel"],
     opt: &["restic", "flatpak", "btrfs-progs", "util-linux", "bash", "xdg-desktop-portal", "xdg-desktop-portal-gtk", "google-noto-sans-fonts", "google-noto-sans-arabic-fonts", "google-noto-sans-devanagari-fonts", "google-noto-sans-bengali-fonts", "google-noto-sans-telugu-fonts", "google-noto-sans-cjk-fonts", "rsms-inter-fonts", "jetbrains-mono-fonts", "pipewire-pulseaudio", "google-noto-color-emoji-fonts", "papirus-icon-theme", "xdg-utils"],
-    svc: &["accountsservice", "geoclue2", "sound-theme-freedesktop", "udisks2", "upower", "power-profiles-daemon", "i2c-tools", "NetworkManager-openvpn", "pipewire", "wireplumber", "NetworkManager", "bluez", "polkit", "gnome-keyring", "gnome-keyring-pam"],
+    svc: &["accountsservice", "geoclue2", "sound-theme-freedesktop", "udisks2", "upower", "power-profiles-daemon", "i2c-tools", "NetworkManager-openvpn", "pipewire", "pipewire-utils", "wireplumber", "NetworkManager", "bluez", "polkit", "gnome-keyring", "gnome-keyring-pam"],
     greeter: GREETD_CAGE,
 };
 
@@ -108,7 +110,7 @@ const ALPINE: PackageSet = PackageSet {
     run: &["libxkbcommon", "wayland-libs-client", "vulkan-loader", "mesa-dri-gallium", "fontconfig", "freetype"],
     build: &["build-base", "git", "curl", "pkgconf", "cmake", "libxkbcommon-dev", "wayland-dev", "fontconfig-dev", "freetype-dev"],
     opt: &["restic", "flatpak", "btrfs-progs", "fstrim", "bash", "xdg-desktop-portal", "xdg-desktop-portal-gtk", "font-noto", "font-noto-arabic", "font-noto-devanagari", "font-noto-bengali", "font-noto-telugu", "font-noto-cjk", "font-inter", "font-jetbrains-mono", "mesa-vulkan-ati", "mesa-vulkan-intel", "pipewire-pulse", "font-noto-emoji", "papirus-icon-theme", "xdg-utils"],
-    svc: &["accountsservice", "geoclue", "sound-theme-freedesktop", "udisks2", "upower", "power-profiles-daemon", "i2c-tools", "networkmanager-openvpn", "pipewire", "wireplumber", "networkmanager", "bluez", "polkit", "gnome-keyring"],
+    svc: &["accountsservice", "geoclue", "sound-theme-freedesktop", "udisks2", "upower", "power-profiles-daemon", "i2c-tools", "networkmanager-openvpn", "pipewire", "pipewire-filter-graph", "pipewire-filter-graph-builtin", "pipewire-tools", "wireplumber", "networkmanager", "bluez", "polkit", "gnome-keyring"],
     greeter: GREETD_CAGE,
 };
 
@@ -396,6 +398,23 @@ mod tests {
     /// FreeBSD has no NetworkManager, BlueZ, UDisks2 or
     /// power-profiles-daemon (Studio locks those panels); everything else
     /// has a FreeBSD package, plus its own session services.
+    /// The equalizer runs `pipewire -c` with filter-chain biquads and sets
+    /// gains with `pw-cli`; families that split those out of `pipewire`
+    /// get the packages that carry them.
+    #[test]
+    fn the_equalizer_runtime_is_installed_where_it_is_split_out() {
+        for (family, wanted) in [
+            (Family::Arch, &["pipewire-audio"][..]),
+            (Family::Fedora, &["pipewire-utils"][..]),
+            (Family::Alpine, &["pipewire-filter-graph", "pipewire-filter-graph-builtin", "pipewire-tools"][..]),
+        ] {
+            let s = for_family(family).unwrap();
+            for p in wanted {
+                assert!(s.svc.contains(p), "{family}: svc lacks {p}");
+            }
+        }
+    }
+
     #[test]
     fn freebsd_covers_what_it_has() {
         let s = for_family(Family::FreeBSD).unwrap();

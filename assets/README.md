@@ -29,7 +29,7 @@ clean. Pass `--check` in CI when a browser is available to catch stale exports.
 
 ## Plugins
 
-The 100 artwork entries below cover 99 of Mandara’s 100 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
+The 100 artwork entries below cover 99 of Mandara’s 101 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons; Equalizer’s artwork is still to come and shows Studio’s placeholder tile until then. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
 
 | Preview | Files | Notes |
 | --- | --- | --- |

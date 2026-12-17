@@ -16,6 +16,11 @@ const COMPOSITORS: usize = 11;
 /// standalone artwork entry in the embedded plugin-art catalog.
 const APP_ICON_PLUGINS: &[&str] = &["taskbar"];
 
+/// Built-ins whose logo and cover are still to be made: registered and
+/// counted, shown with Studio's placeholder tile until their artwork joins
+/// the catalog (then they leave this list).
+const ART_PENDING: &[&str] = &["equalizer"];
+
 /// Phrases that end in a plugin count: the number comes right before them.
 const PLUGIN_COUNT_BEFORE: &[&str] = &[
     " built-in plugins",
@@ -111,6 +116,20 @@ fn builtin_ids() -> BTreeSet<String> {
         assert!(
             flat.contains("PluginManifest::builtin(ID,"),
             "{id}: the app-icon plugin must still be registered"
+        );
+    }
+    for id in ART_PENDING {
+        assert!(
+            builtins.insert((*id).to_string()),
+            "{id} now has catalog artwork: remove it from ART_PENDING"
+        );
+        let source =
+            std::fs::read_to_string(root.join(format!("crates/mandara-ui/src/plugins/{id}.rs")))
+                .unwrap();
+        let flat: String = source.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(
+            flat.contains("PluginManifest::builtin(ID,"),
+            "{id}: the plugin waiting for artwork must still be registered"
         );
     }
     builtins
@@ -226,9 +245,9 @@ fn public_pages_state_the_real_plugin_and_compositor_counts() {
         .filter(|l| l.trim_start().starts_with("(\""))
         .count();
     assert_eq!(
-        embedded + APP_ICON_PLUGINS.len(),
+        embedded + APP_ICON_PLUGINS.len() + ART_PENDING.len(),
         builtins,
-        "every catalog plugin has embedded art; app-icon plugins are counted separately"
+        "every catalog plugin has embedded art; app-icon plugins and plugins waiting for art are counted separately"
     );
     let mut wrong = Vec::new();
     let (mut plugin_mentions, mut compositor_mentions, mut language_mentions) = (0, 0, 0);

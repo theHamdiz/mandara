@@ -11,6 +11,16 @@ can switch off in Studio → Plugins without losing a setting.
 
 ### New
 
+- **A ten-band equalizer, with nothing else to install (#376).** The new
+  Equalizer plugin (opt-in, in Studio → Plugins) shapes everything you
+  hear through PipeWire itself. Pick Flat, Bass boost, Vocal, Night,
+  Treble boost, Loudness or Laptop speakers, move the bands to make your
+  own, and save, rename, import or export them as small preset files. Give
+  your headphones and your speakers their own presets, and the curve
+  follows when you switch. The bar panel shows the response curve, and an
+  automatic preamp keeps boosts from clipping. It's also in Studio → Audio
+  & Media, in the launcher, and in `mandara msg equalizer on|off|toggle|preset|status`.
+  Off, nothing runs at all.
 - **Privacy center is a plugin.** Studio → Privacy now belongs to the
   Privacy center plugin, on by default. Its page starts with what shows
   your privacy indicators, with the Privacy chip's switch right there and
