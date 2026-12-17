@@ -197,11 +197,11 @@ fn forward(
                 unsettled.push(id.clone());
             }
         }
-        let planned = if members.refused { whole_steps(&request) } else { steps(&request, &unsettled) };
+        let planned = if members.refused { whole_steps(&request, &unsettled) } else { steps(&request, &unsettled) };
         let (mut ok, old_shell) = planned.map_or((false, false), |steps| members.send(steps, &mut deliver));
         if old_shell {
             // Whole plugin lists, as Studio has them, settle the rest too.
-            ok = whole_steps(&request).is_some_and(|steps| members.send(steps, &mut deliver).0);
+            ok = whole_steps(&request, &unsettled).is_some_and(|steps| members.send(steps, &mut deliver).0);
         }
         if ok {
             unsettled.clear();
@@ -240,8 +240,19 @@ fn steps(request: &Request, unsettled: &[String]) -> Option<Vec<ConfigPatch>> {
 }
 
 /// [`steps`] for a shell older than member edits: whole values, the cycle
-/// through a copy of `after` with its plugins off.
-fn whole_steps(request: &Request) -> Option<Vec<ConfigPatch>> {
+/// through a copy of `after` with its plugins off. While any plugin is
+/// `unsettled`, the last patch carries Studio's whole plugin lists, so an
+/// edit that leaves the lists alone still brings it back.
+fn whole_steps(request: &Request, unsettled: &[String]) -> Option<Vec<ConfigPatch>> {
+    let mut steps = whole_cycle(request)?;
+    if let Some(last) = steps.last_mut().filter(|_| !unsettled.is_empty()) {
+        last.extend(whole_lists(&request.after));
+    }
+    Some(steps)
+}
+
+/// [`whole_steps`] without what an earlier delivery left unsettled.
+fn whole_cycle(request: &Request) -> Option<Vec<ConfigPatch>> {
     if request.cycled.is_empty() {
         return Some(vec![ConfigPatch::between(&request.before, &request.after).ok()?]);
     }
@@ -661,6 +672,41 @@ mod tests {
         assert_eq!(seen, [(false, true), (true, false), (true, false), (false, true), (true, false)]);
         assert_eq!(shell.bar().height, 41.0);
         assert!(mirror.alive.load(Ordering::Relaxed));
+    }
+
+    /// An older shell takes a cycle's first whole patch (the plugin off),
+    /// loses the second, and gets a plain edit before the retry: that edit
+    /// brings the plugin back, though its own lists don't change.
+    #[test]
+    fn an_older_shell_settles_a_lost_cycle_with_a_later_plain_edit() {
+        let (before, off, back, mut shell) = cycle_with_independent_offs();
+        let (mirror, requests) = fixture(true);
+        queue(&mirror, &before, &off);
+        let first = queue(&mirror, &off, &back).unwrap();
+        let mut taller = back.clone();
+        taller.bar_mut().height = 41.0;
+        let (mut taken, mut lost) = (0, false);
+        let mut later = None;
+        forward_bounded(requests, &mirror, |patch| {
+            if patch.has_members() {
+                return Delivery::Refused;
+            }
+            if taken == 1 && !lost {
+                // The second step: lost, and the user edits on meanwhile.
+                lost = true;
+                later = queue(&mirror, &back, &taller);
+                mirror.requests.close();
+                return Delivery::Lost;
+            }
+            shell = patch.apply(&shell).unwrap();
+            taken += 1;
+            Delivery::Taken
+        });
+        assert!(lost);
+        assert_eq!(first.recv_blocking(), Ok(false));
+        assert_eq!(later.unwrap().recv_blocking(), Ok(true));
+        assert_eq!(state(&shell, "screen-time"), (true, false), "the plain edit brought the plugin back");
+        assert_eq!(shell.bar().height, 41.0);
     }
 
     #[test]
