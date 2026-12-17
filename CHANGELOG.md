@@ -220,9 +220,12 @@ can switch off in Studio → Plugins without losing a setting.
   or stops a shortcut; only the editing waits for the plugin, and an
   edit you hadn't saved is let go at once. A compositor shortcut Save
   or Undo still waiting to write when you switch it off, in Studio or
-  from the terminal, now changes nothing, even if you switch it straight
-  back on; one already writing finishes whole and can still be undone
-  once the plugin is back on. The
+  from the terminal, now writes nothing of its own, even if you switch it
+  straight back on or the running shell is older than the plugin; one
+  already writing is published whole or rolled back and can still be
+  undone once the plugin is back on. A change a crash or a failed
+  rollback left half done is still put back first, and a failure after
+  the switch-off still reaches you as a notification. The
   shortcuts cheatsheet stays its own plugin. Mandara now has 100
   built-in plugins. (#336)
 

@@ -93,13 +93,19 @@ The **Compositor** tab edits existing native bindings from the compositor
 running this session, including supported included files. Select a row and
 edit its individual values; changes wait for **Save**. Mandara preserves the
 rest of the file, comments and symlinks, takes a timestamped backup, checks
-the edit and offers **Undo**. Files changed since the scan must be refreshed
+the edit and offers **Undo** (an edit that applied but whose transaction
+record couldn't be removed reports that error instead, with no **Undo**).
+Files changed since the scan must be refreshed
 before saving. Bindings built by executable code stay read-only; scanning
 never runs your configuration scripts. Switching the Keyboard shortcuts
 plugin off (or off and back on) stops a **Save** or **Undo** that is still
-waiting to write, and nothing is changed; one already writing finishes
-completely, never half-written, and its **Undo** still works once the plugin
-is back on. See [Studio's shortcut editor](studio.md#system).
+waiting to write, and nothing of it is written; one already writing is
+published completely or rolled back, and its **Undo** still works once the
+plugin is back on. If a file can't be put back, the transaction record is
+kept and the next save or undo puts it back first (even one the switch-off
+stops); its error, with the backup, reaches you even after the plugin went
+off. For River, the native mappings are applied live and `init` is left
+unchanged. See [Studio's shortcut editor](studio.md#system).
 
 Discovery follows the compositor's launch arguments and environment, including
 Niri's `NIRI_CONFIG`, Sway's reported active file and labwc's merged config
