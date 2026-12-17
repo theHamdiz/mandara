@@ -31,6 +31,7 @@ pub mod pacing;
 pub mod power;
 pub mod power_rule;
 pub mod refresh;
+pub mod same_copy;
 pub mod session_log;
 pub mod sessions;
 pub mod users;

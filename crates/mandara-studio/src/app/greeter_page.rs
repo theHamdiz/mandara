@@ -346,7 +346,7 @@ impl GreeterPage {
             save_soon: None,
             themes: None,
             manager: manager::ManagerState::detecting(),
-            login_copy: login_copy::LoginCopy::default(),
+            login_copy: login_copy::LoginCopy::remembered(),
         }
     }
 

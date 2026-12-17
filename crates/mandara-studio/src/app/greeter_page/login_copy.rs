@@ -5,9 +5,13 @@
 //! password, or one from before updates refreshed it).
 //!
 //! Detection and the refresh are [`mandara_greeter::refresh`], the same
-//! code every update path runs; both happen off the UI thread.
+//! code every update path runs; both happen off the UI thread. The page is
+//! rebuilt on every visit, so the last answer is kept outside it ([`LAST`])
+//! and shows at once; the re-check behind it reads no binary unless one
+//! changed ([`mandara_greeter::same_copy`]).
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px};
 use mandara_core::ToGpui;
@@ -19,6 +23,13 @@ use mandara_ui::icons::icon;
 
 use super::GreeterPage;
 use crate::tokens::*;
+
+/// The last answer, kept across page rebuilds (`None`: not checked yet).
+static LAST: Mutex<Option<Option<PathBuf>>> = Mutex::new(None);
+
+fn remember(outdated: Option<PathBuf>) {
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(outdated);
+}
 
 /// The row's state.
 #[derive(Default)]
@@ -32,6 +43,11 @@ pub(super) struct LoginCopy {
 }
 
 impl LoginCopy {
+    /// The state a rebuilt page starts with: the last answer.
+    pub(super) fn remembered() -> LoginCopy {
+        LoginCopy { outdated: LAST.lock().unwrap_or_else(|e| e.into_inner()).clone().flatten(), busy: false }
+    }
+
     /// A refresh is running (keeps the page alive).
     pub(super) fn busy(&self) -> bool {
         self.busy
@@ -43,6 +59,7 @@ pub(super) fn spawn_check(cx: &mut Context<GreeterPage>) {
     let task = cx.background_executor().spawn(async move { refresh::installed_exe().filter(|exe| refresh::outdated(exe)) });
     cx.spawn(async move |this, cx| {
         let outdated = task.await;
+        remember(outdated.clone());
         let _ = this.update(cx, |this, cx| {
             this.login_copy.outdated = outdated;
             cx.notify();

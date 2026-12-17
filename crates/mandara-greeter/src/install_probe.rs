@@ -21,8 +21,11 @@ pub struct InstallerProbe;
 
 impl InstallerProbe {
     fn plan(exe: &Path) -> Result<SwitchPlan, String> {
-        let root = SysRoot::system();
-        let detection = manager::detect(&root);
+        Self::plan_in(&SysRoot::system(), exe, &crate::same_copy::same_contents)
+    }
+
+    fn plan_in(root: &SysRoot, exe: &Path, same_contents: &dyn Fn(&Path, &Path) -> bool) -> Result<SwitchPlan, String> {
+        let detection = manager::detect(root);
         // Compare the installed command against the compositor greetd runs now,
         // not against a hard-coded cage: a Niri or Hyprland login is stale when
         // it still runs an older command of *that* kiosk.
@@ -32,7 +35,7 @@ impl InstallerProbe {
             .as_deref()
             .and_then(Kiosk::in_command)
             .unwrap_or(Kiosk::Cage);
-        SwitchPlan::build(&root, MANDARA, kiosk, PathBuf::from(exe))
+        SwitchPlan::build_with(root, MANDARA, kiosk, PathBuf::from(exe), same_contents)
     }
 }
 
@@ -43,9 +46,9 @@ impl LoginProbe for InstallerProbe {
     }
 
     fn outdated(&self, exe: &Path) -> bool {
-        // An older copy, an older greetd command (one that flashes the
-        // console), or greetd's console drop-in missing.
-        Self::plan(exe).is_ok_and(|p| (p.already_active && p.install_mandara) || p.console.is_some() || p.detection.greetd.command.as_deref().is_some_and(|c| p.kiosk.outdated_command(c)))
+        // The binaries are compared once per version and file identity, not
+        // on every shell start or Studio visit.
+        outdated_in(&SysRoot::system(), exe, &crate::same_copy::same_contents)
     }
 
     fn switch_plan(&self, exe: &Path, after_packages: bool) -> String {
@@ -75,4 +78,16 @@ impl LoginProbe for InstallerProbe {
         }
         Ok(plan.changes().then(|| plan.describe()))
     }
+}
+
+/// Whether Mandara Login on `root` runs something older than `exe`: an
+/// older greetd command (one that flashes the console) or no console
+/// drop-in, both read fresh without touching a binary, or else an
+/// installed copy whose bytes differ (`same_contents`).
+pub(crate) fn outdated_in(root: &SysRoot, exe: &Path, same_contents: &dyn Fn(&Path, &Path) -> bool) -> bool {
+    let Ok(plan) = InstallerProbe::plan_in(root, exe, &|_, _| true) else { return false };
+    if plan.console.is_some() || plan.detection.greetd.command.as_deref().is_some_and(|c| plan.kiosk.outdated_command(c)) {
+        return true;
+    }
+    plan.already_active && !same_contents(exe, &root.path(crate::install::INSTALLED_EXE))
 }

@@ -272,6 +272,38 @@ fn plans_greeter_change_within_greetd() {
     assert_eq!(plan.writes.iter().map(|w| w.path.as_str()).collect::<Vec<_>>(), [GREETD_CONFIG, "/etc/mandara/greeter-niri.kdl"]);
 }
 
+/// The up-to-date check reads no binary when the greetd command or the
+/// console drop-in already says "outdated", and compares the copy only
+/// while those are current.
+#[test]
+fn outdated_reads_the_binaries_only_when_command_and_drop_in_are_current() {
+    use crate::install_probe::outdated_in;
+    use std::cell::Cell;
+    let f = arch_with_sddm();
+    f.dm("greetd.service").greetd(&format!("[default_session]\ncommand = {}\n", toml_string(&mandara_command())));
+    let reads = Cell::new(0);
+    let same = |answer: bool| {
+        let reads = &reads;
+        move |_: &Path, _: &Path| {
+            reads.set(reads.get() + 1);
+            answer
+        }
+    };
+    // Current command, but no drop-in yet: outdated without a byte read.
+    assert!(outdated_in(&f.root(), &exe(&f), &same(true)));
+    assert_eq!(reads.get(), 0);
+    // Drop-in in place: only the copy decides.
+    let change = crate::console_unit::plan(&f.root(), true).expect("a drop-in to write");
+    crate::console_unit::apply(&f.root(), &change).unwrap();
+    assert!(!outdated_in(&f.root(), &exe(&f), &same(true)));
+    assert!(outdated_in(&f.root(), &exe(&f), &same(false)));
+    assert_eq!(reads.get(), 2);
+    // An older greetd command: outdated, again without reading a binary.
+    f.greetd("[default_session]\ncommand = \"cage -s -- /usr/local/lib/mandara/mandara-greeter greeter\"\n");
+    assert!(outdated_in(&f.root(), &exe(&f), &same(true)));
+    assert_eq!(reads.get(), 2);
+}
+
 #[test]
 fn plans_display_manager_switch_and_noops() {
     let f = arch_with_sddm();

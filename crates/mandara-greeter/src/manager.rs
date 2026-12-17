@@ -779,6 +779,12 @@ pub struct SwitchPlan {
 impl SwitchPlan {
     /// Plans switching `root` to the login manager `id`.
     pub fn build(root: &SysRoot, id: &str, kiosk: Kiosk, exe: PathBuf) -> Result<SwitchPlan, String> {
+        Self::build_with(root, id, kiosk, exe, &mandara_config::admin::same_contents)
+    }
+
+    /// [`Self::build`] with how two binaries are compared: the up-to-date
+    /// check remembers it ([`crate::same_copy`]); `--apply` reads both.
+    pub fn build_with(root: &SysRoot, id: &str, kiosk: Kiosk, exe: PathBuf, same_contents: &dyn Fn(&Path, &Path) -> bool) -> Result<SwitchPlan, String> {
         let target = find(id).ok_or_else(|| {
             let ids: Vec<&str> = MANAGERS.iter().map(|m| m.id).collect();
             format!("unknown login manager {id:?} (one of: {})", ids.join(", "))
@@ -863,7 +869,7 @@ impl SwitchPlan {
             greeter_user,
             // An upgrade refreshes an outdated installed copy even when
             // Mandara Login is already the login screen.
-            install_mandara: target.is_mandara() && (!already_active || !mandara_config::admin::same_contents(&exe_path, &root.path(INSTALLED_EXE))),
+            install_mandara: target.is_mandara() && (!already_active || !same_contents(&exe_path, &root.path(INSTALLED_EXE))),
             writes,
             new_unit,
             commands: if already_active { Vec::new() } else { commands },
