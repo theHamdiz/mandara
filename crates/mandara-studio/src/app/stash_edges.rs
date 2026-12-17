@@ -267,7 +267,7 @@ impl StudioView {
                 .rounded(px(RADIUS_12_PX))
                 .bg(if expanded { p.warning_amber.with_alpha(WASH_ALPHA).hsla() } else { p.surface_container.with_alpha(0.0).hsla() })
                 .child(
-                    super::keyboard::key_row(super::keyboard::switch_role(div().id(SharedString::from(format!("stash-edge-{}", edge.id()))), tr(edge.label()), on), p)
+                    super::keyboard::key_row(super::keyboard::switch_role(div().id(SharedString::from(format!("stash-edge-{}", edge.id()))), t(edge.label()), on), p)
                         .rounded(px(RADIUS_9_PX))
                         .row()
                         .items_center()

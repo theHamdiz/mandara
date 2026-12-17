@@ -2039,13 +2039,13 @@ fn row(p: &MandaraPalette, label: &str, control: AnyElement) -> AnyElement {
 }
 
 /// A setting row with a switch, named by the row's `label`.
-fn toggle_row(p: &MandaraPalette, label: &str, id: &str, what: &str, on: bool, set: Set<bool>, cx: &mut Context<StudioView>) -> AnyElement {
+fn toggle_row(p: &MandaraPalette, label: &'static str, id: &str, what: &str, on: bool, set: Set<bool>, cx: &mut Context<StudioView>) -> AnyElement {
     row(p, label, toggle(label, id, what, on, set, p, cx))
 }
 
-fn toggle(label: &str, id: &str, what: &str, on: bool, set: Set<bool>, p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
+fn toggle(label: &'static str, id: &str, what: &str, on: bool, set: Set<bool>, p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
     let id = id.to_string();
-    super::keyboard::switch(SharedString::from(format!("dw-t-{what}-{id}")), SharedString::from(label.to_string()), on, p)
+    super::keyboard::switch(SharedString::from(format!("dw-t-{what}-{id}")), label, on, p)
         .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
             let set = set.clone();
             edit(cx, &id, move |w| set(w, !on));
