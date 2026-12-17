@@ -89,8 +89,10 @@ const SETUP_LOG: (&str, &str) = ("RUST_LOG", "warn");
 pub trait LoginProbe {
     /// Mandara Login is the login screen (greetd runs it).
     fn active(&self) -> bool;
-    /// It is active and its installed copy differs from `exe` (an upgrade
-    /// refreshes it).
+    /// It is active and runs something older than `exe`: another build of
+    /// its installed copy, an older greetd command, or no greetd console
+    /// drop-in (an upgrade refreshes all three, so sign-in and sign-out
+    /// never flash the text console).
     fn outdated(&self, exe: &Path) -> bool;
     /// What `greeter use mandara` would change (the dry-run plan);
     /// `after_packages`: greetd and cage get installed first, so their
@@ -1343,6 +1345,7 @@ impl<'a> Installer<'a> {
                 if self.as_root(use_mandara(&exe_s).io(Io::Quiet)) {
                     if !self.dry() {
                         self.say(Level::Ok, "Mandara Login updated");
+                        self.say(Level::Detail, "the console stays blank in the login screen's colour from boot to desktop");
                     }
                 } else {
                     self.say(Level::Warn, format!("could not update Mandara Login; run: {hint}"));

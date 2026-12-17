@@ -165,6 +165,23 @@ Mandara can't show now says so instead of failing quietly.
   ffmpeg leaves out H.264 and HEVC (Fedora's ffmpeg-free, for one), so
   converting a phone clip failed with ffmpeg's own error. Mandara now says
   to install the full ffmpeg, with the command for RPM Fusion's on Fedora.
+### Fixed
+
+- **Signing in and out no longer flashes the text console.** Between Mandara
+  Login and your desktop, and when you sign out, restart or shut down, the
+  screen now fades to the login screen's own colour instead of showing
+  terminal text or a blinking cursor, on MangoWM, Niri, Hyprland, Umbriel
+  and every other compositor.
+- **Updates now keep the login screen current.** Update now in Studio, like
+  `mandara update apply`, brings Mandara Login up to the new version too
+  (with one password prompt). If that didn't happen, Studio → Login & Lock
+  Screens → Login shows **Update login screen**.
+
+### Under the hood
+
+- The login screen's compositor and your session now log to the journal
+  (`journalctl -t mandara-greeter`, `journalctl -t mandara-session`) instead
+  of being discarded.
 
 ## 0.53.1 — 2026-12-16
 

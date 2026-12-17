@@ -52,6 +52,19 @@ greeter binary when it's out of date. You can switch back any time with
 Studio → Login & Lock Screens → Login → **Login manager** or `sudo mandara greeter restore
 latest`.
 
+### Updates keep it current
+
+greetd runs Mandara Login's own root-owned copy
+(`/usr/local/lib/mandara/mandara-greeter`), its greetd command and a small
+greetd drop-in, so a new `mandara` alone doesn't reach the login screen.
+Every update brings them along: **Studio → About → Update now** and
+`mandara update apply` both refresh an active, outdated Mandara Login with
+one password prompt, once per version. If you dismiss the prompt, the update
+still installs; Studio → Login & Lock Screens → Login then shows **"The
+login screen runs an older copy of Mandara"** with an **Update login screen**
+button, and the shell offers the same once in a notification. In a
+terminal, `sudo mandara greeter use mandara --apply` does the same.
+
 ## Switch login screens: `greeter list` / `use` / `restore`
 
 ```sh
@@ -818,15 +831,36 @@ under the field, follow-up prompts (OTP codes, "new password") reuse it.
 * **Black screen / greetd falls back to a text prompt** — check
   `journalctl -u greetd -b`. Make sure `cage` is installed and that
   `/usr/local/lib/mandara/mandara-greeter greeter` exists and is executable.
-* **A TTY/terminal flashes around login, restart or shutdown** — Mandara
-  wraps the login compositor and every Wayland and X11 session with
-  `mandara greeter handoff`, which keeps the login VT in graphics mode until
-  the display takes over. Power actions blank the console before logind
-  switches it back to text. Update Mandara and refresh the installed greeter
-  with `sudo mandara greeter use mandara --apply` so the new handoff is on the
-  path greetd runs. Other login managers and display managers start their own
-  sessions outside this handoff, and kernel shutdown messages after logind
-  are outside the shell's control.
+* **A TTY/terminal flashes around login, sign-out, restart or shutdown** —
+  Mandara keeps the login VT empty, without a cursor and in the login
+  screen's own colour (the solid background colour when
+  `[background] mode = "solid"`, otherwise the chosen look's base colour,
+  read from `/etc/mandara/greeter.toml`) at every step:
+  * greetd's drop-in `/etc/systemd/system/greetd.service.d/50-mandara-console.conf`
+    runs `mandara-greeter greeter prepare-console` before greetd starts, so
+    boot messages are gone before the login compositor comes up;
+  * `mandara greeter handoff` wraps the login compositor (cage, Niri or
+    Hyprland) and every Wayland and X11 session, and paints the console
+    again before the compositor takes the display;
+  * after a successful sign-in the login screen fades to that colour before
+    it hands over (a plain text session gets the normal console back);
+  * signing out, restarting and shutting down fade every screen to that
+    colour and blank the console before the compositor or logind ends the
+    session, on every compositor.
+
+  The drop-in is removed when you switch to another login screen or
+  uninstall Mandara Login. If the flash is still there, the login screen
+  runs an older copy: use **Update login screen** in Studio → Login & Lock
+  Screens → Login (or `sudo mandara greeter use mandara --apply`). Other
+  login managers start their sessions outside this handoff. Kernel messages
+  during boot and after shutdown are the kernel's own; if you want them
+  quieter too, adding `loglevel=3 vt.global_cursor_default=0` to your kernel
+  command line hides most of them and the boot cursor. Mandara never changes
+  kernel parameters or your boot loader for you.
+* **Where did the session's output go?** — the login compositor and your
+  session write to the journal, not the console: `journalctl -b -t
+  mandara-greeter` shows the login screen's compositor, `journalctl -b -t
+  mandara-session` your session's own output (standard error as errors).
 * **"Calling import-environment without a list of variable names is
   deprecated" at login** — Niri's `niri-session` wrapper still uses the bare
   `systemctl --user import-environment` call. When Mandara Login starts a Niri
