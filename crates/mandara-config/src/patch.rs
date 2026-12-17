@@ -308,10 +308,13 @@ impl ConfigPatch {
 const SMALL_BATCH: usize = 16;
 /// Inside a larger batch, groups this small go edit by edit.
 const ONE_BY_ONE: usize = 4;
+/// Reads of the config [`contain`] may spend beyond one per edit.
+const SPARE_READS: usize = 8;
 
 /// Takes what reads of a patch's `edits` (which don't read together), in
 /// order, and leaves the edits that don't read `rejected`: a small batch
-/// edit by edit, a larger one by [`contain`].
+/// edit by edit, a larger one by [`contain`]. Either way it reads the
+/// config at most `edits.len() + SPARE_READS` times.
 fn unreadable<'e>(
     edits: &[&'e Edit],
     take: &mut impl FnMut(&[&'e Edit]) -> bool,
@@ -320,36 +323,52 @@ fn unreadable<'e>(
     if edits.len() <= SMALL_BATCH {
         one_by_one(edits, take, rejected);
     } else {
-        contain(edits, take, rejected);
+        let mut spare = SPARE_READS;
+        contain(edits, take, rejected, &mut spare);
     }
 }
 
 /// Takes what reads of `edits` (which don't read together), in order, and
 /// leaves the edits that don't read `rejected`. A large group is halved:
 /// with k such edits among n, about 2·k·log2(n) reads of the config rather
-/// than one per edit. A small group, or the rest of one whose first half
-/// mostly didn't read, goes edit by edit, so a batch of mostly unreadable
-/// edits costs about what reading each once does.
+/// than one per edit. `spare` is how many reads beyond one per edit still
+/// left are allowed: a half that reads gives back all but one, one that
+/// doesn't costs one. Once none is left, and in small groups, it goes edit
+/// by edit, so no batch costs more than `spare` reads over one per edit.
 fn contain<'e>(
     edits: &[&'e Edit],
     take: &mut impl FnMut(&[&'e Edit]) -> bool,
     rejected: &mut Vec<&'e Edit>,
+    spare: &mut usize,
 ) {
-    if edits.len() <= ONE_BY_ONE {
+    if edits.len() <= ONE_BY_ONE || *spare == 0 {
         return one_by_one(edits, take, rejected);
     }
     let (first, second) = edits.split_at(edits.len() / 2);
-    if take(first) {
+    if group(first, take, spare) {
         // The group didn't read, so its second half doesn't either.
-        return contain(second, take, rejected);
+        return contain(second, take, rejected, spare);
     }
-    let before = rejected.len();
-    contain(first, take, rejected);
-    if 2 * (rejected.len() - before) > first.len() {
+    contain(first, take, rejected, spare);
+    if *spare == 0 {
         one_by_one(second, take, rejected);
-    } else if !take(second) {
-        contain(second, take, rejected);
+    } else if !group(second, take, spare) {
+        contain(second, take, rejected, spare);
     }
+}
+
+/// Takes `edits` at once if they read, accounting the read in `spare`.
+fn group<'e>(
+    edits: &[&'e Edit],
+    take: &mut impl FnMut(&[&'e Edit]) -> bool,
+    spare: &mut usize,
+) -> bool {
+    *spare -= 1;
+    let read = take(edits);
+    if read {
+        *spare += edits.len();
+    }
+    read
 }
 
 fn one_by_one<'e>(
@@ -602,19 +621,24 @@ mod tests {
         assert_eq!(whole.config, edited);
     }
 
-    /// Finding the edits this version can't read never reads the config
-    /// much more often than trying each edit once (a small batch, or one
-    /// where most edits don't read), and far less often in a large batch
-    /// with a few; every other edit applies, in order.
+    /// Finding the edits this version can't read reads the config at most
+    /// [`SPARE_READS`] times more than trying each edit once, however the
+    /// edits that don't read are spread (a small batch is tried edit by
+    /// edit), and far less often in a large batch with a few; every other
+    /// edit applies, in order.
     #[test]
     fn finding_the_edits_that_dont_read_takes_few_reads() {
-        let cases: [(usize, Vec<usize>, usize); 6] = [
+        let cases: [(usize, Vec<usize>, usize); 10] = [
             (3, vec![1], 3),
             (3, vec![2], 3),
             (10, vec![0, 1, 3, 4, 5, 6, 8, 9], 10),
             (101, vec![50], 2 * 7),
             (128, vec![0, 64, 127], 3 * 2 * 7),
-            (128, (0..128).collect(), 128 + 7),
+            (128, (0..128).collect(), 128 + SPARE_READS),
+            (20, (0..20).step_by(2).collect(), 20 + SPARE_READS),
+            (20, vec![0, 2, 5, 7, 10, 12, 15, 17], 20 + SPARE_READS),
+            (17, vec![0, 4, 8, 12, 14], 17 + SPARE_READS),
+            (128, (0..128).step_by(2).collect(), 128 + SPARE_READS),
         ];
         for (n, bad, most) in cases {
             let edits: Vec<Edit> = (0..n)
