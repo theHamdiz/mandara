@@ -16,11 +16,20 @@
 //! the stream, so programs that log to the journal natively (the shell
 //! does) know their stderr is already the journal and don't store each
 //! message twice.
+//!
+//! Opening the stream never holds up a login: the connect and the header
+//! are non-blocking and given [`OPEN_LIMIT`] in all, after which the
+//! output goes to `/dev/null`. Once open, the stream blocks like a systemd
+//! service's own stdout: a non-blocking stdout or stderr would hand
+//! programs `EAGAIN` whenever journald falls behind, which drops lines at
+//! best and, for programs that treat a failed print as fatal, ends the
+//! session.
 
 use std::io::{self, Write as _};
-use std::os::fd::IntoRawFd as _;
+use std::os::fd::{AsRawFd as _, FromRawFd as _, IntoRawFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// systemd's stdout stream socket.
 pub const JOURNAL_STDOUT: &str = "/run/systemd/journal/stdout";
@@ -34,6 +43,10 @@ pub const GREETER_IDENTIFIER: &str = "mandara-greeter";
 /// syslog priority of a line without a `<n>` prefix: informational, as
 /// systemd gives a service's stdout and stderr.
 const PRIORITY: u8 = 6;
+/// The longest opening the journal stream may take (connect and header).
+pub const OPEN_LIMIT: Duration = Duration::from_millis(250);
+/// How soon a connect refused for a full backlog is tried again.
+const RETRY: Duration = Duration::from_millis(10);
 
 /// The header that opens a journal stdout stream (systemd's
 /// `sd_journal_stream_fd` protocol): the identifier, an empty unit id, the
@@ -45,11 +58,104 @@ pub fn header(identifier: &str, priority: u8) -> Vec<u8> {
 
 /// Opens a journal stream at `socket` for `identifier` at `priority`.
 fn stream(socket: &Path, identifier: &str, priority: u8) -> io::Result<UnixStream> {
-    let mut stream = UnixStream::connect(socket)?;
-    stream.write_all(&header(identifier, priority))?;
+    stream_within(socket, identifier, priority, OPEN_LIMIT)
+}
+
+/// [`stream`] that gives up after `limit`: a journal that doesn't take the
+/// connection or the header in time is treated as no journal.
+fn stream_within(socket: &Path, identifier: &str, priority: u8, limit: Duration) -> io::Result<UnixStream> {
+    let deadline = Instant::now() + limit;
+    let stream = connect_by(socket, deadline)?;
+    let header = header(identifier, priority);
+    let mut sent = 0;
+    while sent < header.len() {
+        match (&stream).write(&header[sent..]) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => sent += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => wait_writable(&stream, deadline)?,
+            Err(e) => return Err(e),
+        }
+    }
+    // From here on it blocks like any service's stdout (see the module).
+    stream.set_nonblocking(false)?;
     // Only written to: the journal never answers.
     stream.shutdown(std::net::Shutdown::Read)?;
     Ok(stream)
+}
+
+/// A non-blocking connect to `socket`, retried while the listener's backlog
+/// is full, until `deadline`.
+fn connect_by(socket: &Path, deadline: Instant) -> io::Result<UnixStream> {
+    use std::os::unix::ffi::OsStrExt as _;
+    // SAFETY: a plain socket(2) call; the fd is owned right away.
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was just returned by socket(2) and nothing else owns it.
+    let stream = UnixStream::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    // SAFETY: sockaddr_un is plain data; all zeroes is a valid value.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    let path = socket.as_os_str().as_bytes();
+    if path.len() >= addr.sun_path.len() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "journal socket path too long"));
+    }
+    for (to, from) in addr.sun_path.iter_mut().zip(path) {
+        *to = *from as libc::c_char;
+    }
+    let len = std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t;
+    loop {
+        // SAFETY: `addr` is a filled sockaddr_un of `len` bytes.
+        if unsafe { libc::connect(stream.as_raw_fd(), (&raw const addr).cast(), len) } == 0 {
+            return Ok(stream);
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error() {
+            Some(libc::EINTR) => {}
+            // Linux: the journal's backlog is full. Again shortly.
+            Some(libc::EAGAIN) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "the journal didn't take the connection in time"));
+                }
+                std::thread::sleep(RETRY.min(left));
+            }
+            // Elsewhere a pending connect completes in the background.
+            Some(libc::EINPROGRESS) => {
+                wait_writable(&stream, deadline)?;
+                return match stream.take_error()? {
+                    Some(error) => Err(error),
+                    None => Ok(stream),
+                };
+            }
+            _ => return Err(error),
+        }
+    }
+}
+
+/// Waits until `stream` takes more bytes, until `deadline`.
+fn wait_writable(stream: &UnixStream, deadline: Instant) -> io::Result<()> {
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the journal didn't take the stream in time"));
+        }
+        let mut fds = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+        let ms = libc::c_int::try_from(left.as_millis().max(1)).unwrap_or(libc::c_int::MAX);
+        // SAFETY: one pollfd that lives across the call.
+        match unsafe { libc::poll(&raw mut fds, 1, ms) } {
+            n if n > 0 => return Ok(()),
+            0 => {}
+            _ => {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        }
+    }
 }
 
 /// `JOURNAL_STREAM`'s value for `stream`: its `<device>:<inode>`, as
@@ -132,5 +238,42 @@ mod tests {
     fn no_journal_is_an_error_not_a_hang() {
         let dir = tempfile::tempdir().unwrap();
         assert!(stream(&dir.path().join("missing"), SESSION_IDENTIFIER, PRIORITY).is_err());
+    }
+
+    /// The stream the session writes to blocks like a service's stdout:
+    /// programs never see `EAGAIN` on stdout or stderr.
+    #[test]
+    fn the_open_stream_blocks() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("stdout");
+        let _listener = UnixListener::bind(&socket).unwrap();
+        let client = stream(&socket, SESSION_IDENTIFIER, PRIORITY).unwrap();
+        // SAFETY: F_GETFL on an fd the test owns.
+        let flags = unsafe { libc::fcntl(client.as_raw_fd(), libc::F_GETFL) };
+        assert_eq!(flags & libc::O_NONBLOCK, 0);
+    }
+
+    /// A journal that never takes the connection (its backlog full and
+    /// nothing accepting) is given up on in time: the login goes on.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stuck_journal_never_holds_up_the_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("stdout");
+        let listener = UnixListener::bind(&socket).unwrap();
+        // SAFETY: listen(2) on the test's own socket: a backlog of one.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let limit = Duration::from_millis(150);
+        let mut held = Vec::new();
+        let stuck = loop {
+            let started = Instant::now();
+            match stream_within(&socket, SESSION_IDENTIFIER, PRIORITY, limit) {
+                Ok(s) => held.push(s),
+                Err(e) => break (e, started.elapsed()),
+            }
+            assert!(held.len() < 64, "the backlog never filled");
+        };
+        assert_eq!(stuck.0.kind(), io::ErrorKind::TimedOut, "{}", stuck.0);
+        assert!((limit..limit * 10).contains(&stuck.1), "gave up after {:?}", stuck.1);
     }
 }
