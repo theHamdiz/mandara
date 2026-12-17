@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The resource check no longer passes on a reading it could not take.
+
+### Under the hood
+
+- **Stricter `cargo xtask resource-check`.** A value it can't read, or a
+  shell that exits while it is measured, now fails the check, and it prints
+  the idle wakeups per second.
+
 ## 0.54.0 — 2026-12-18
 
 Plugins can offer theme switchers, bar tuners, whole Studio pages and
