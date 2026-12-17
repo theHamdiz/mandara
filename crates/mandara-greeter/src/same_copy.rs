@@ -117,11 +117,17 @@ mod tests {
         let (a, b, memo) = (dir.path().join("mandara"), dir.path().join("mandara-greeter"), dir.path().join("state/same-copy.json"));
         std::fs::write(&a, "build 1").unwrap();
         std::fs::write(&b, "build 1").unwrap();
-        let last = Mutex::new(None);
         let reads = Cell::new(0);
-        assert!(same_with(&last, Some(&memo), "0.54.0", &a, &b, counting(&reads)));
-        assert!(same_with(&last, Some(&memo), "0.54.0", &a, &b, counting(&reads)));
+        // In memory alone (no state folder): Studio's next visit.
+        let alone = Mutex::new(None);
+        assert!(same_with(&alone, None, "0.54.0", &a, &b, counting(&reads)));
+        assert!(same_with(&alone, None, "0.54.0", &a, &b, counting(&reads)));
         assert_eq!(reads.get(), 1, "remembered in memory");
+        reads.set(0);
+        let last = Mutex::new(None);
+        assert!(same_with(&last, Some(&memo), "0.54.0", &a, &b, counting(&reads)));
+        assert!(same_with(&last, Some(&memo), "0.54.0", &a, &b, counting(&reads)));
+        assert_eq!(reads.get(), 1);
         // A new process (a shell restart) remembers it from the state folder.
         assert!(same_with(&Mutex::new(None), Some(&memo), "0.54.0", &a, &b, counting(&reads)));
         assert_eq!(reads.get(), 1, "remembered on disk");
