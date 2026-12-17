@@ -667,7 +667,7 @@ mod tests {
         let v = status_json(&s, &status);
         assert_eq!((v["preset"].as_str(), v["own_preset"].as_bool(), v["device_name"].as_str()), (Some("night"), Some(true), Some("TV")));
         assert_eq!(v["gains_db"].as_array().map(Vec::len), Some(BAND_COUNT));
-        assert_eq!(v["preamp_db"].as_f64(), Some(-1.5));
+        assert!((v["preamp_db"].as_f64().unwrap() + 1.6).abs() < 0.01, "{}", v["preamp_db"]);
         let list = presets_json(&s, Some("hdmi"));
         let selected: Vec<&str> = list.as_array().unwrap().iter().filter(|p| p["selected"] == true).filter_map(|p| p["name"].as_str()).collect();
         assert_eq!(selected, ["night"]);

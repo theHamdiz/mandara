@@ -483,7 +483,7 @@ effects app.
   switching outputs switches the curve.
 - **The panel.** On / off, the presets, the response curve of the curve you
   hear, ten upright band sliders and the preamp. *Automatic preamp* (on by
-  default) lowers the level by the largest boost, so a boost never clips;
+  default) lowers the level by the curve's highest point, so a boost never clips;
   switch it off to set the preamp yourself. Right-click the bar icon to
   turn the equalizer on or off.
 - **Studio → Audio & Media → Equalizer** holds the same switches, the
