@@ -11348,3 +11348,5 @@
 "Offers animation presets with a live preview, plus choreography and per-surface speeds" = "లైవ్ ప్రివ్యూతో యానిమేషన్ ప్రీసెట్‌లు, కొరియోగ్రఫీ, ప్రతి ఉపరితల వేగాన్ని అందిస్తుంది"
 "Answers the motion preset commands" = "మోషన్ ప్రీసెట్ కమాండ్‌లకు స్పందిస్తుంది"
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "ఆఫ్ చేసినప్పుడు డెస్క్‌టాప్ కదలికను మార్చడం, లేదా యాక్సెసిబిలిటీ స్విచ్‌లను దాచడం"
+"The running shell predates the Motion plugin" = "నడుస్తున్న షెల్ మోషన్ ప్లగిన్ కంటే పాతది"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "మోషన్ ఆఫ్‌లో ఉన్నా అది మోషన్ ప్రీసెట్ ఆదేశాలకు ఇంకా స్పందిస్తుంది. నవీకరించడానికి షెల్‌ను పునఃప్రారంభించండి."

@@ -3825,6 +3825,7 @@ It reads Linux's socket tables in /proc/net, which FreeBSD doesn't have; socksta
 It runs commands without being asked ({command})
 It runs the program directly with its arguments, never through a shell. Quote an argument that holds spaces.
 It shows nothing: its bar item, panel, sidebar card, desktop widgets, Studio tabs and launcher results are all empty
+It still answers the motion preset commands while Motion is off. Restart the shell to update it.
 It's Mandara's {example} example, republished unchanged
 It's the unchanged plugin template (still named {name})
 It's time for {prayer}
@@ -4100,6 +4101,7 @@ Let your life lightly dance on the edges of Time like dew on the tip of a leaf.
 Let your love for the Qur'an grow; that love is itself a way.
 Let your neighbours feel safe from your words and your hands.
 Let your word be true, even when it costs you something.
+Lets Notifications watch the screen-cast portal themselves, so any app sharing your screen turns do not disturb on, even with Privacy center and Presentation mode not watching. Off until you switch it on; only the screen is watched
 Lets you choose its style, which windows it lists and how a switch ends
 Lets you choose the interface, display, Arabic and monospace fonts, their size and weight
 Lets you choose which devices are watched and which apps are never reported
@@ -6256,11 +6258,9 @@ Quiet hours end
 Quiet hours start
 Quiet in do not disturb
 Quiet while a fullscreen app is focused
-Quiet while your screen is shared or recorded: by Mandara's recorder, or through the screen-cast portal while something watches it (Privacy center, Presentation mode or “Watch for screen sharing”). Applies to shares that start after it's on and the shell is running
-Watch for screen sharing
-Lets Notifications watch the screen-cast portal themselves, so any app sharing your screen turns do not disturb on, even with Privacy center and Presentation mode not watching. Off until you switch it on; only the screen is watched
 Quiet while media plays
 Quiet while your screen is shared
+Quiet while your screen is shared or recorded: by Mandara's recorder, or through the screen-cast portal while something watches it (Privacy center, Presentation mode or “Watch for screen sharing”). Applies to shares that start after it's on and the shell is running
 Quiet, awake and tidy in one click
 Quit
 Quit Mandara
@@ -8463,6 +8463,7 @@ The running job (progress, time), the last result and the schedule
 The running kernel was replaced
 The running or last system update: phase, progress, recent log lines and summary
 The running shell predates Privacy center
+The running shell predates the Motion plugin
 The sages were not ashamed to find themselves convinced; for they knew, being wise, that their knowledge was not infinite.
 The same as a grid of tiles
 The same message from the same app replaces the earlier one with a ×2 badge
@@ -9448,6 +9449,7 @@ Warning before the action
 Wash strength
 Wash with care, then pray two rak'ahs with your whole heart.
 Washi tape
+Watch for screen sharing
 Watches the desktop portal's screen-sharing requests on the session bus
 Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill
 Watches your sites and services and tells you when one goes down

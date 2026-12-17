@@ -133,8 +133,9 @@ can switch off in Studio → Plugins without losing a setting.
   Switching it off never changes how your desktop moves: what you chose
   keeps applying, the preset commands stop, and the accessibility
   switches, the dock's animations and the window animation style and
-  speed stay right on the page. Mandara now has 97 built-in plugins.
-  (#333)
+  speed stay right on the page. A shell still running from before the
+  update keeps answering the preset commands, and the page says so,
+  with Restart shell. Mandara now has 97 built-in plugins. (#333)
 
 
 ### Improved
