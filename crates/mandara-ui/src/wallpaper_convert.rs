@@ -133,6 +133,39 @@ impl Conversions {
         }
         self.told.insert(path.to_path_buf())
     }
+
+    /// Carries out `plan` for a request for `source` (`apply`: you chose
+    /// it; `current`: the wallpaper now). `true`: start converting it.
+    /// Whatever starts or joins leaves the waiting line, so it never
+    /// converts a second time from there.
+    fn request(&mut self, plan: Plan, source: &Path, apply: bool, current: Option<PathBuf>) -> bool {
+        let start = match plan {
+            Plan::Join => {
+                // Chosen again: it becomes the wallpaper when ready.
+                if let Some(job) = self.job.as_mut().filter(|_| apply) {
+                    job.apply = true;
+                    job.was = current;
+                }
+                false
+            }
+            Plan::Wait => {
+                self.waiting.push(source.to_path_buf());
+                return false;
+            }
+            Plan::Replace(requeue) => {
+                if let Some(old) = self.job.take() {
+                    old.cancel.store(true, Ordering::Release);
+                }
+                if let Some(path) = requeue {
+                    self.waiting.push(path);
+                }
+                true
+            }
+            Plan::Start => true,
+        };
+        self.waiting.remove(source);
+        start
+    }
 }
 
 enum Msg {
@@ -183,6 +216,11 @@ impl Waiting {
             self.0.remove(0);
         }
         self.0.push(path);
+    }
+
+    /// Drops `path`: it converts now, or is done.
+    pub fn remove(&mut self, path: &Path) {
+        self.0.retain(|waiting| waiting != path);
     }
 
     /// The next one still in use (others are dropped: you chose another
@@ -398,28 +436,9 @@ fn start(source: PathBuf, apply: bool, cx: &mut App) {
     let current = crate::state::config(cx).read(cx).get().wallpaper.path.clone();
     let used = in_use(cx);
     let state = cx.default_global::<Conversions>();
-    match plan(state.job.as_ref().map(|j| (j.source.as_path(), j.apply)), &source, apply, &used) {
-        Plan::Join => {
-            // Chosen again: it becomes the wallpaper when ready.
-            if let Some(job) = state.job.as_mut().filter(|_| apply) {
-                job.apply = true;
-                job.was = current;
-            }
-            return;
-        }
-        Plan::Wait => {
-            state.waiting.push(source);
-            return;
-        }
-        Plan::Replace(requeue) => {
-            if let Some(old) = state.job.take() {
-                old.cancel.store(true, Ordering::Release);
-            }
-            if let Some(path) = requeue {
-                state.waiting.push(path);
-            }
-        }
-        Plan::Start => {}
+    let plan = plan(state.job.as_ref().map(|j| (j.source.as_path(), j.apply)), &source, apply, &used);
+    if !state.request(plan, &source, apply, current.clone()) {
+        return;
     }
     state.generation += 1;
     let generation = state.generation;
@@ -520,6 +539,8 @@ fn on_msg(source: PathBuf, generation: u64, msg: Msg, cx: &mut App) {
 /// The converted copy of `source` is ready: forget what failed before it
 /// existed, then show it.
 fn finished(source: &Path, apply: bool, cx: &mut App) {
+    // Its copy exists now: nothing waits to convert it again.
+    cx.default_global::<Conversions>().waiting.remove(source);
     crate::wallpaper::forget_failures(source, cx);
     crate::backdrop::retry(source, cx);
     if apply {
@@ -598,6 +619,28 @@ mod tests {
         assert_eq!(plan(Some((b, true)), a, true, none), Plan::Replace(None));
         // Your earlier choice goes back in line too while a display shows it.
         assert_eq!(plan(Some((b, true)), a, true, &[b.to_path_buf()]), Plan::Replace(Some(b.to_path_buf())));
+    }
+
+    /// A clip of yours put back in line, then chosen again, leaves the line
+    /// as it starts, so it isn't converted a second time after.
+    #[test]
+    fn a_clip_chosen_again_leaves_the_waiting_line() {
+        let (a, b) = (Path::new("/w/a.mp4"), Path::new("/w/b.mp4"));
+        let job = |source: &Path| Job { source: source.to_path_buf(), apply: true, was: None, generation: 0, cancel: Arc::default(), progress: None };
+        let used = [b.to_path_buf()];
+        let mut state = Conversions { job: Some(job(b)), ..Default::default() };
+        // You choose `a`: `b`, which a display shows, goes back in line.
+        let then = plan(Some((b, true)), a, true, &used);
+        assert_eq!(then, Plan::Replace(Some(b.to_path_buf())));
+        assert!(state.request(then, a, true, None));
+        state.job = Some(job(a));
+        // You choose `b` again: it starts and leaves the line.
+        let then = plan(Some((a, true)), b, true, &used);
+        assert!(state.request(then, b, true, None));
+        assert_eq!(state.waiting.next(&used), None, "b doesn't convert again after");
+        // The desktop asking for it while `a` runs still waits in line.
+        assert!(!state.request(Plan::Wait, b, false, None));
+        assert_eq!(state.waiting.next(&used), Some(b.to_path_buf()));
     }
 
     /// The slideshow's playlist counts as shown only while the slideshow
