@@ -11459,3 +11459,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "GTK، Qt، پایانه‌ها و برنامه‌های انتخابی شما را با تغییر پالت، هم‌رنگ آن نگه می‌دارد"
 "Lets you browse and review app templates, write your own and edit their sources" = "به شما امکان می‌دهد الگوها را مرور و بررسی کنید، الگوی خود را بنویسید و منابع را ویرایش کنید"
 "Undo the colours apps already have, or forget the templates you chose" = "رنگ‌هایی را که برنامه‌ها دارند برگرداند، یا الگوهای انتخابی شما را فراموش کند"
+"App templates was switched off" = "الگوهای برنامه خاموش شد"
+"It was switched back on, so it was not undone" = "دوباره روشن شد، پس بازگردانده نشد"

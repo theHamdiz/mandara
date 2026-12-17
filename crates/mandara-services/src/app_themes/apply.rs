@@ -318,10 +318,15 @@ pub fn retire_disabled(
     superseded: &dyn Fn() -> bool,
 ) -> Result<Report> {
     config.validate()?;
-    if !super::file_io::present(&locations.applied())? {
-        return Ok(Report::default());
-    }
     let mut report = Report::default();
+    // A template switched back on since it was named stays as it is, and
+    // its caller hears so rather than a success.
+    for template in templates.iter().filter(|template| still_on(config, template)) {
+        report.errors.insert(template.clone(), STILL_ON.into());
+    }
+    if !super::file_io::present(&locations.applied())? {
+        return Ok(report);
+    }
     let mut post_hooks = super::post_hooks::Hooks::new(cancel);
     let mut ledger = Ledger::read(&locations.ledger())?;
     let mut applied = read_applied(locations)?;
@@ -354,6 +359,18 @@ pub fn retire_disabled(
     report.files.sort();
     report.files.dedup();
     Ok(report)
+}
+
+/// Why a template named for undoing was left applied (translated where it
+/// is shown).
+pub const STILL_ON: &str = mandara_i18n::tk("It was switched back on, so it was not undone");
+
+/// Whether template `template` (`source:app`) is switched on in `config`.
+fn still_on(config: &AppThemesConfig, template: &str) -> bool {
+    match template.split_once(':') {
+        Some(("user", app)) => config.user.get(app).is_some_and(|entry| entry.enabled),
+        _ => config.enabled.iter().any(|enabled| enabled == template),
+    }
 }
 
 /// Whether `template` (`source:app`) names the applied entry `package/entry`:
@@ -736,9 +753,10 @@ mod tests {
         let applied = read_applied(&locations).unwrap();
         assert!(!applied.entries.contains_key("user/off"));
         assert!(applied.entries.contains_key("user/stale") && applied.entries.contains_key("user/kept"));
-        // Naming a template still enabled undoes nothing.
+        // Naming a template still enabled undoes nothing, and says so.
         let report = retire_disabled(&config, &["user:kept".into()], &locations, &cancel, &|| false).unwrap();
-        assert!(report.files.is_empty() && report.errors.is_empty());
+        assert!(report.files.is_empty());
+        assert_eq!(report.errors.get("user:kept").map(String::as_str), Some(STILL_ON));
         assert!(read_applied(&locations).unwrap().entries.contains_key("user/kept"));
         // Its own name undoes the waiting one.
         assert!(retire_disabled(&config, &["user:stale".into()], &locations, &cancel, &|| false).unwrap().errors.is_empty());

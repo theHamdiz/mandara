@@ -11458,3 +11458,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "팔레트가 바뀌면 GTK, Qt, 터미널과 고른 앱도 함께 맞춥니다"
 "Lets you browse and review app templates, write your own and edit their sources" = "앱 템플릿을 둘러보고 검토하며, 직접 쓰고 출처를 편집할 수 있습니다"
 "Undo the colours apps already have, or forget the templates you chose" = "앱에 이미 적용된 색을 되돌리거나 고른 템플릿을 잊는 일"
+"App templates was switched off" = "앱 템플릿이 꺼졌습니다"
+"It was switched back on, so it was not undone" = "다시 켜져서 되돌리지 않았습니다"

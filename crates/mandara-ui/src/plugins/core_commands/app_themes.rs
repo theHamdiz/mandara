@@ -138,7 +138,6 @@ pub(super) fn register(registry: &mut PluginRegistry) {
                 let (source, app) = id(&arguments.0)?;
                 // Undoing always works: with App templates off only the
                 // undo runs, and no app theme is written.
-                let plugin_on = crate::plugins::app_templates::on_in(&config(cx).read(cx).get().plugins, cx);
                 update_config(cx, |config| {
                     if source == "user" {
                         if let Some(entry) = config.integrations.app_themes.user.get_mut(app) {
@@ -149,20 +148,13 @@ pub(super) fn register(registry: &mut PluginRegistry) {
                     }
                 });
                 let qualified = arguments.0[0].clone();
-                // With the plugin off, the undo covers this template alone;
-                // with it on, the export undoes it (or, should a switch-off
-                // stop that export, an undo of it alone).
+                // Whether the plugin is on is read as the request is
+                // submitted: off, the undo covers this template alone; on,
+                // the export undoes it (or, should a switch-off stop that
+                // export, an undo of it alone).
                 let template = qualified.clone();
                 let task = cx.spawn(async move |cx| {
-                    let report = cx
-                        .update(|cx| {
-                            if plugin_on {
-                                crate::state::export_app_themes_disabling(template, cx)
-                            } else {
-                                crate::state::undo_disabled_app_themes(template, cx)
-                            }
-                        })
-                        .await;
+                    let report = cx.update(|cx| crate::state::export_app_themes_disabling(template, cx)).await;
                     Ok(json!({"id":qualified,"enabled":false,"result":report}))
                 });
                 Ok(pending(task, cx))

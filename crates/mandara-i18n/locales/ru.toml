@@ -11699,3 +11699,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Поддерживает GTK, Qt, терминалы и выбранные приложения в вашей палитре при её смене"
 "Lets you browse and review app templates, write your own and edit their sources" = "Позволяет просматривать и проверять шаблоны, писать свои и править их источники"
 "Undo the colours apps already have, or forget the templates you chose" = "Отменять цвета, которые уже есть у приложений, или забывать выбранные шаблоны"
+"App templates was switched off" = "Шаблоны приложений были выключены"
+"It was switched back on, so it was not undone" = "Его снова включили, поэтому отмена не выполнена"

@@ -707,6 +707,7 @@ App permissions are available for Flatpak apps on Linux.
 App permissions supports up to 512 installed Flatpak apps.
 App templates
 App templates and their sources
+App templates was switched off
 App theme files
 App themes
 App tiles per row; fewer fit a narrower launcher
@@ -3827,6 +3828,7 @@ It runs commands without being asked ({command})
 It runs the program directly with its arguments, never through a shell. Quote an argument that holds spaces.
 It shows nothing: its bar item, panel, sidebar card, desktop widgets, Studio tabs and launcher results are all empty
 It still answers the motion preset commands while Motion is off. Restart the shell to update it.
+It was switched back on, so it was not undone
 It's Mandara's {example} example, republished unchanged
 It's the unchanged plugin template (still named {name})
 It's time for {prayer}

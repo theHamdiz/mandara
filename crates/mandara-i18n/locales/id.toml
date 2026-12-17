@@ -11459,3 +11459,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Menjaga GTK, Qt, terminal, dan aplikasi pilihan Anda tetap mengikuti palet saat berubah"
 "Lets you browse and review app templates, write your own and edit their sources" = "Memungkinkan Anda menjelajah dan meninjau templat, menulis milik Anda, dan menyunting sumbernya"
 "Undo the colours apps already have, or forget the templates you chose" = "Membatalkan warna yang sudah dimiliki aplikasi, atau melupakan templat pilihan Anda"
+"App templates was switched off" = "Templat aplikasi dimatikan"
+"It was switched back on, so it was not undone" = "Templat dinyalakan lagi, jadi tidak dibatalkan"

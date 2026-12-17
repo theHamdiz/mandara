@@ -11695,3 +11695,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "配色变化时，让 GTK、Qt、终端和你选择的应用随之更新"
 "Lets you browse and review app templates, write your own and edit their sources" = "可浏览并审核应用模板、编写自己的模板并编辑其来源"
 "Undo the colours apps already have, or forget the templates you chose" = "撤销应用已有的颜色，或忘记你选择的模板"
+"App templates was switched off" = "应用模板已关闭"
+"It was switched back on, so it was not undone" = "它已重新打开，因此未撤销"

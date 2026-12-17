@@ -11359,3 +11359,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "ప్యాలెట్ మారినప్పుడు GTK, Qt, టెర్మినల్‌లు, మీరు ఎంచుకున్న యాప్‌లను దానికి అనుగుణంగా ఉంచుతుంది"
 "Lets you browse and review app templates, write your own and edit their sources" = "యాప్ టెంప్లేట్‌లను బ్రౌజ్ చేసి సమీక్షించడానికి, మీవి రాయడానికి, వాటి మూలాలను సవరించడానికి వీలిస్తుంది"
 "Undo the colours apps already have, or forget the templates you chose" = "యాప్‌లకు ఇప్పటికే ఉన్న రంగులను రద్దు చేయడం, లేదా మీరు ఎంచుకున్న టెంప్లేట్‌లను మర్చిపోవడం"
+"App templates was switched off" = "యాప్ టెంప్లేట్‌లు ఆఫ్ చేయబడ్డాయి"
+"It was switched back on, so it was not undone" = "అది మళ్లీ ఆన్ చేయబడింది, కాబట్టి రద్దు చేయలేదు"

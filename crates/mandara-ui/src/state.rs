@@ -563,7 +563,7 @@ pub fn init_state(config_store: ConfigStore, cx: &mut App) -> (Entity<ConfigStor
 mod app_themes;
 pub use app_themes::{
     app_theme_status, app_theme_targets, export_app_themes, export_app_themes_report,
-    export_app_themes_disabling, init_app_theme_sync, stop_app_theme_exports, undo_disabled_app_themes,
+    export_app_themes_disabling, init_app_theme_sync, stop_app_theme_exports,
     };
 
 #[cfg(test)]

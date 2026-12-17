@@ -11700,3 +11700,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Garde GTK, Qt, les terminaux et les apps choisies aux couleurs de votre palette quand elle change"
 "Lets you browse and review app templates, write your own and edit their sources" = "Vous parcourez et examinez des modèles, écrivez les vôtres et modifiez leurs sources"
 "Undo the colours apps already have, or forget the templates you chose" = "Annuler les couleurs déjà appliquées aux apps, ni oublier les modèles choisis"
+"App templates was switched off" = "Les modèles d'applications ont été désactivés"
+"It was switched back on, so it was not undone" = "Il a été réactivé, il n'a donc pas été annulé"

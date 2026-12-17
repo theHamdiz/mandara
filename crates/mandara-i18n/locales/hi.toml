@@ -11702,3 +11702,5 @@
 "Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "पैलेट बदलने पर GTK, Qt, टर्मिनल और आपके चुने ऐप्स को उसी पैलेट में रखता है"
 "Lets you browse and review app templates, write your own and edit their sources" = "ऐप टेम्पलेट ब्राउज़ और समीक्षा करने, अपने लिखने और उनके स्रोत संपादित करने देता है"
 "Undo the colours apps already have, or forget the templates you chose" = "ऐप्स के मौजूदा रंग पलटना, या आपके चुने टेम्पलेट भूल जाना"
+"App templates was switched off" = "ऐप टेम्पलेट बंद कर दिए गए"
+"It was switched back on, so it was not undone" = "इसे फिर से चालू किया गया, इसलिए इसे पूर्ववत नहीं किया गया"
