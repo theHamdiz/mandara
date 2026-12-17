@@ -68,7 +68,7 @@ the overview you open.
   saved to disk is reported as installed, not as kept, and the install
   tells you how to bring back an agent it had to undo, or how to install
   the shell alone beside an agent from another build, with that Mandara's
-  own path. (#320)
+  own path, quoted so a folder with spaces works. (#320)
 
 ### Fixed
 

@@ -921,7 +921,7 @@ impl<'a> Installer<'a> {
         let shell = self.paths.binary();
         let plain = shell.symlink_metadata().is_ok_and(|m| m.is_file());
         let asked = self.args.companion.iter().any(|id| id == c.id);
-        (plain && !asked && self.companion_path(c).is_file()).then(|| format!("{} companion remove {}", shell.display(), c.id))
+        (plain && !asked && self.companion_path(c).is_file()).then(|| format!("{} companion remove {}", shell_word(&shell.to_string_lossy()), c.id))
     }
 
     /// Companions for the running binary: a local build's from beside it,
@@ -2354,6 +2354,17 @@ fn compositor_rows(host: &dyn Host, chosen: Option<&str>) -> (Vec<&'static str>,
 /// A yes/no setting as the setup screen shows it.
 fn yes_no(value: bool) -> &'static str {
     if value { t("yes") } else { t("no") }
+}
+
+/// `s` as one POSIX shell word, so a path with spaces (or quotes) pasted
+/// into a terminal stays one argument: single-quoted when it needs any
+/// quoting (as `mandara_config::compositor::shell_quote`).
+fn shell_word(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+=:,@%".contains(c)) {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
 }
 
 #[cfg(test)]

@@ -426,7 +426,7 @@ fn commit_with(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn 
         match access(dest) {
             Access::Run => return Ok(placed(dest, sync(dir))),
             Access::Repair => {
-                std::fs::set_permissions(dest, std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
+                repair_mode(dest)?;
                 if access(dest) == Access::Run {
                     return Ok(placed(dest, sync(dir)));
                 }
@@ -462,6 +462,20 @@ fn commit_with(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn 
     sync(dir)?;
     staged.persist(dest).map_err(|e| e.error)?;
     Ok(placed(dest, sync(dir)))
+}
+
+/// Puts back the permission to run the file at `path` (yours, which lost
+/// it), on the very file (no copy, the same inode), and syncs it so the
+/// repair is on disk before it counts: opened without waiting (a FIFO
+/// put there would never answer), changed only when it is a regular file.
+fn repair_mode(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tf("{path} isn't a regular file", &[("path", &path.display())])));
+    }
+    file.set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
+    file.sync_all()
 }
 
 /// How a companion in place at `dest` ended, its folder `synced` or not
@@ -633,7 +647,7 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
             (Some(_), None) => Err(tf("Mandara {version} has no {title} for {target}", &[("version", &info.latest), ("title", &tr(companion.title)), ("target", &info.target)])),
             (Some(shell), Some(d)) => fetch_binary(companion, d, sums, progress).and_then(|bin| {
                 progress(Progress::Step(tf("Installing {title}…", &[("title", &tr(companion.title))])));
-                update_one(companion, exe, shell, &path, before.as_deref(), &bin, &same_release)
+                update_one(companion, exe, shell, &path, before.as_deref(), &bin, &same_release, &install::fsync_dir)
             }),
         };
         match result {
@@ -665,9 +679,9 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
 /// slot that update reassigned, not the copy of the shell this one
 /// replaced); only while `exe` is still `shell`. `None`: the companion
 /// was removed while it downloaded (it was `before` then), and stays
-/// removed; else how it was put in place ([`commit`]). `same` is
-/// [`same_release`] (tests answer for it).
-fn update_one(companion: &Companion, exe: &Path, shell: &str, path: &Path, before: Option<&str>, bin: &[u8], same: &dyn Fn(&Companion, &Path, &Path) -> bool) -> Result<Option<install::Replaced>, String> {
+/// removed; else how it was put in place ([`commit`]), folders synced
+/// with `sync`. `same` is [`same_release`] (tests answer for both).
+fn update_one(companion: &Companion, exe: &Path, shell: &str, path: &Path, before: Option<&str>, bin: &[u8], same: &dyn Fn(&Companion, &Path, &Path) -> bool, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<Option<install::Replaced>, String> {
     let _lock = lock_for(exe)?;
     settle(companion, exe)?;
     if identity(exe).as_deref() != Some(shell) {
@@ -676,9 +690,11 @@ fn update_one(companion: &Companion, exe: &Path, shell: &str, path: &Path, befor
     let Some(now) = slot(path)? else { return Ok(None) };
     let shell_backup = install::backup_path(exe);
     if Some(now.as_str()) == before {
-        commit(path, bin, &shell_backup, &|| same(companion, path, &shell_backup)).map(Some).map_err(|e| format!("{}: {e}", path.display()))
+        commit_with(path, bin, &shell_backup, &|| same(companion, path, &shell_backup), &access, sync).map(Some).map_err(|e| format!("{}: {e}", path.display()))
     } else if replaced_with(path, bin, &access) {
-        Ok(Some(install::Replaced::Done))
+        // Put there by another install, whose own folder sync may have
+        // failed: synced again before it counts.
+        Ok(Some(placed(path, sync(path.parent().unwrap_or(Path::new("."))))))
     } else {
         Err(tf("another install changed {path} meanwhile", &[("path", &path.display())]))
     }
@@ -1108,7 +1124,7 @@ mod tests {
         install::replace(&exe, b"\x7fELF shell 2").unwrap();
         let (shell, before) = (identity(&exe).unwrap(), identity(&agent));
         install::replace_stopped_before_the_switch(&exe, b"\x7fELF shell 3");
-        assert_eq!(update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap(), Some(install::Replaced::Done));
+        assert_eq!(update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same, &install::fsync_dir).unwrap(), Some(install::Replaced::Done));
         assert_eq!(std::fs::read(&shell_backup).unwrap(), b"\x7fELF shell 1");
         assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
         assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 1");
@@ -1142,9 +1158,9 @@ mod tests {
         std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
         let (shell, before) = (identity(&exe).unwrap(), identity(&agent));
         std::fs::remove_file(&agent).unwrap();
-        assert_eq!(update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap(), None, "removed: stays removed");
+        assert_eq!(update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same, &install::fsync_dir).unwrap(), None, "removed: stays removed");
         std::fs::create_dir(&agent).unwrap();
-        let error = update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap_err();
+        let error = update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same, &install::fsync_dir).unwrap_err();
         assert!(error.contains("changed") && error.contains(&agent.display().to_string()), "{error}");
         assert!(agent.is_dir(), "left as it is");
         std::fs::remove_dir(&agent).unwrap();
@@ -1163,7 +1179,7 @@ mod tests {
         // A link that leads nowhere is something there, not a removal.
         std::fs::remove_file(&agent).unwrap();
         std::os::unix::fs::symlink(agent.with_file_name("gone"), &agent).unwrap();
-        let error = update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap_err();
+        let error = update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same, &install::fsync_dir).unwrap_err();
         assert!(error.contains("changed"), "{error}");
         assert!(agent.symlink_metadata().unwrap().is_symlink(), "left as it is");
     }
@@ -1192,6 +1208,35 @@ mod tests {
         assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent 2");
         assert!(matches!(commit_with(&agent, b"\x7fELF agent 2", &shell_backup, &|| true, &access, &failing).unwrap(), install::Replaced::NotSynced(_)), "already in place: synced again");
         assert_eq!(commit_with(&agent, b"\x7fELF agent 2", &shell_backup, &|| true, &access, &install::fsync_dir).unwrap(), install::Replaced::Done);
+        // One that lost its permission to run: repaired on the very file
+        // (no copy kept), and its folder synced again too.
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let inode = std::fs::metadata(&agent).unwrap().ino();
+        assert!(matches!(commit_with(&agent, b"\x7fELF agent 2", &shell_backup, &|| true, &access, &failing).unwrap(), install::Replaced::NotSynced(_)));
+        let meta = std::fs::metadata(&agent).unwrap();
+        assert_eq!((meta.ino(), meta.permissions().mode() & 0o777), (inode, MODE_EXECUTABLE));
+        assert!(!install::backup_path(&agent).exists());
+    }
+
+    /// The very file the update would write, put there by another install
+    /// meanwhile, counts as updated only once its folder is synced again.
+    #[test]
+    fn a_matching_replacement_is_synced_again() {
+        let same = |_: &Companion, _: &Path, _: &Path| true;
+        let failing = |_: &Path| Err(std::io::Error::other("sync failed"));
+        let (_dir, exe, agent) = shell_with_agent();
+        std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
+        let (shell, before) = (identity(&exe).unwrap(), identity(&agent));
+        // Another install puts exactly agent 2 there meanwhile.
+        let other = agent.with_file_name("other");
+        std::fs::write(&other, b"\x7fELF agent 2").unwrap();
+        std::fs::set_permissions(&other, std::os::unix::fs::PermissionsExt::from_mode(MODE_EXECUTABLE)).unwrap();
+        std::fs::rename(&other, &agent).unwrap();
+        assert_ne!(identity(&agent), before);
+        let done = update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same, &failing).unwrap();
+        assert!(matches!(done, Some(install::Replaced::NotSynced(_))), "{done:?}");
+        assert_eq!(update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same, &install::fsync_dir).unwrap(), Some(install::Replaced::Done));
     }
 
     /// Scenario 1: after a full update, a standalone install keeps the

@@ -1386,6 +1386,25 @@ fn a_built_companion_of_another_version_is_refused_before_anything_changes() {
     assert!(host.text().contains("(companion: AI Shell Agent)"), "{}", host.text());
 }
 
+/// A prefix with a space: the removal hint names the destination shell as
+/// one shell word, so pasting it runs that very Mandara.
+#[test]
+fn the_removal_hint_quotes_a_prefix_with_spaces() {
+    let f = Fixture::new();
+    let prefix = f.dir.path().join("my prefix");
+    let bin = prefix.join("bin/mandara");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"\x7fELF installed").unwrap();
+    std::fs::write(bin.with_file_name("mandara-agent"), b"\x7fELF agent installed").unwrap();
+    std::fs::write(f.exe().with_file_name("mandara-agent"), b"\x7fELF agent stale").unwrap();
+    let args = InstallArgs { yes: true, no_deps: true, no_greeter: true, prefix: Some(prefix.clone()), ..Default::default() };
+    let mut host = FakeHost { companion_info: Some(registry::AGENT.info_json("0.0.1")), ..FakeHost::with(&["pacman", "sudo"]) };
+    let error = run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args).unwrap_err();
+    assert!(error.contains(&format!("`'{}' companion remove agent`", bin.display())), "{error}");
+    assert_eq!(shell_word("/opt/m/bin/mandara"), "/opt/m/bin/mandara");
+    assert_eq!(shell_word("/tmp/it's here/mandara"), "'/tmp/it'\\''s here/mandara'");
+}
+
 /// An install stopped halfway left this very binary as the installed
 /// shell; running it to install again undoes that switch first, which
 /// removes the file (a fresh install) or puts the older shell at its path

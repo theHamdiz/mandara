@@ -169,8 +169,10 @@ replaced, so an older `mandara-agent` left beside a newer `mandara` stops
 the install with nothing changed: build the agent too, or remove the
 installed one first (`<prefix>/bin/mandara companion remove agent`, with
 the Mandara being installed, which the install names) to install the
-shell alone. When you asked for the agent (`--companion agent`), building
-the matching one is the only way on.
+shell alone. That removal works only when `<prefix>/bin/mandara` is a
+plain file: a link finds its companions beside its target, so there (and
+when you asked for the agent with `--companion agent`) building the
+matching `mandara-agent` is the only way on.
 
 ### Languages
 
