@@ -205,7 +205,7 @@ fn fsync_dir(dir: &Path) {
 /// ([`recover`]). A running process keeps its old inode until it restarts.
 /// Call with the shell locked.
 pub fn replace(exe: &Path, new: &[u8]) -> std::io::Result<()> {
-    replace_with(exe, new, &|_| true)
+    replace_with(exe, new, &|_| true, true)
 }
 
 /// Where [`replace`] stands, for tests that stop it there.
@@ -223,8 +223,9 @@ enum Point {
 
 /// [`replace`], asking `go_on` at each [`Point`] whether to carry on:
 /// `false` stops it right there as a kill would (nothing more of it runs,
-/// nothing is cleaned up), for tests.
-fn replace_with(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool) -> std::io::Result<()> {
+/// nothing is cleaned up), for tests. `hard_links: false` copies where a
+/// hard link would be made, as on a filesystem without them (tests).
+fn replace_with(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_links: bool) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     if !new.starts_with(ELF_MAGIC) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not an executable"));
@@ -252,11 +253,11 @@ fn replace_with(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool) -> std::i
         at(Point::Staged)?;
         if exe.exists() {
             if backup.is_file() {
-                link_or_copy(&backup, &sibling(exe, BACKUP_HELD_SUFFIX))?;
+                link_or_copy(&backup, &sibling(exe, BACKUP_HELD_SUFFIX), hard_links)?;
             }
             at(Point::Held)?;
             let copy = sibling(exe, BACKUP_STAGED_SUFFIX);
-            link_or_copy(exe, &copy)?;
+            link_or_copy(exe, &copy, hard_links)?;
             std::fs::rename(&copy, &backup)?;
             fsync_dir(dir);
         }
@@ -278,21 +279,61 @@ fn replace_with(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool) -> std::i
     }
 }
 
-/// `file` at `path` too, in place of anything there: a hard link, or a
-/// copy where links aren't possible. The copy is written under a name of
-/// its own and renamed to `path` once complete, so `path` is never a part
-/// of `file` ([`recover`] may put it back as the rollback copy).
-fn link_or_copy(file: &Path, path: &Path) -> std::io::Result<()> {
+/// `file` at `path` too, in place of anything there: a hard link (when
+/// `hard_link`), or a copy where links aren't possible. The copy is
+/// written under a name of its own ([`PART_PREFIX`]…[`PART_SUFFIX`]) and
+/// renamed to `path` once complete, so `path` is never a part of `file`
+/// ([`recover`] may put it back as the rollback copy, and sweeps a part a
+/// kill left behind).
+fn link_or_copy(file: &Path, path: &Path, hard_link: bool) -> std::io::Result<()> {
     gone(path)?;
-    if std::fs::hard_link(file, path).is_err() {
+    if !hard_link || std::fs::hard_link(file, path).is_err() {
         let dir = path.parent().unwrap_or(Path::new("."));
-        let mut part = tempfile::Builder::new().prefix(".mandara.").suffix(".part").tempfile_in(dir)?;
+        let mut part = tempfile::Builder::new().prefix(PART_PREFIX).suffix(PART_SUFFIX).rand_bytes(PART_RAND).tempfile_in(dir)?;
         std::io::copy(&mut std::fs::File::open(file)?, part.as_file_mut())?;
         part.as_file().set_permissions(std::fs::metadata(file)?.permissions())?;
         part.as_file().sync_all()?;
         part.persist(path).map_err(|e| e.error)?;
     }
     Ok(())
+}
+
+/// Start of a copy's name while [`link_or_copy`] writes it.
+const PART_PREFIX: &str = ".mandara.";
+/// End of that name.
+const PART_SUFFIX: &str = ".part";
+/// Random characters between the two.
+const PART_RAND: usize = 6;
+
+/// Whether `name` is one of [`link_or_copy`]'s copies being written:
+/// exactly its pattern, nothing else that merely looks alike.
+fn is_part(name: &str) -> bool {
+    name.strip_prefix(PART_PREFIX).and_then(|n| n.strip_suffix(PART_SUFFIX)).is_some_and(|r| r.len() == PART_RAND && r.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// Whether the files at `a` and `b` hold the same bytes (read in step,
+/// never whole in memory). Either missing: no.
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    use std::io::Read as _;
+    let (Ok(fa), Ok(fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+    if fa.metadata().ok().map(|m| m.len()) != fb.metadata().ok().map(|m| m.len()) {
+        return false;
+    }
+    let (mut ra, mut rb) = (std::io::BufReader::new(fa), std::io::BufReader::new(fb));
+    let (mut ba, mut bb) = ([0u8; 8192], [0u8; 8192]);
+    loop {
+        let n = match ra.read(&mut ba) {
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        if n == 0 {
+            // Same length: `b` is done too.
+            return true;
+        }
+        if rb.read_exact(&mut bb[..n]).is_err() || ba[..n] != bb[..n] {
+            return false;
+        }
+    }
 }
 
 /// Removes `path`; one already gone counts as removed.
@@ -320,13 +361,16 @@ fn stopped_halfway(exe: &Path) -> bool {
 ///
 /// - stopped before its switch (`mandara.new` is still there): it didn't
 ///   happen, so the earlier rollback copy it held (`mandara.old.prev`) is
-///   put back; with none held, a `mandara.old` that is the installed binary
-///   itself (made by that update) goes;
+///   put back (unless `mandara.old` still is that copy, which then keeps
+///   its identity, and the companions' pairing with it); with none held, a
+///   `mandara.old` that is the installed binary itself (made by that
+///   update: a link to it, or a copy of the same bytes) goes;
 /// - stopped after its switch: `mandara.old` already is the binary it
 ///   replaced, and the held copy goes.
 ///
-/// Leftover staging files go either way; with nothing left over, nothing
-/// changes. Call with the shell locked.
+/// Leftover staging files go either way, and so do copies a kill left half
+/// written ([`is_part`]); with nothing left over, nothing changes. Call
+/// with the shell locked.
 fn recover(exe: &Path) -> std::io::Result<()> {
     if !stopped_halfway(exe) {
         return Ok(());
@@ -335,12 +379,12 @@ fn recover(exe: &Path) -> std::io::Result<()> {
     let there = |p: &Path| p.symlink_metadata().is_ok();
     if there(&staged) {
         if there(&held) {
-            if same_inode(&held, &backup) {
+            if same_inode(&held, &backup) || same_bytes(&held, &backup) {
                 gone(&held)?;
             } else {
                 std::fs::rename(&held, &backup).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", backup.display())))?;
             }
-        } else if same_inode(&backup, exe) {
+        } else if same_inode(&backup, exe) || same_bytes(&backup, exe) {
             gone(&backup)?;
         }
         gone(&staged)?;
@@ -348,7 +392,15 @@ fn recover(exe: &Path) -> std::io::Result<()> {
         gone(&held)?;
     }
     gone(&copy)?;
-    fsync_dir(exe.parent().unwrap_or(Path::new(".")));
+    let dir = exe.parent().unwrap_or(Path::new("."));
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_str().is_some_and(is_part) && entry.file_type().is_ok_and(|t| t.is_file()) {
+                gone(&entry.path())?;
+            }
+        }
+    }
+    fsync_dir(dir);
     Ok(())
 }
 
@@ -551,7 +603,7 @@ mod tests {
             }
             true
         };
-        let error = replace_with(&exe, b"\x7fELF version two", &taken).unwrap_err();
+        let error = replace_with(&exe, b"\x7fELF version two", &taken, true).unwrap_err();
         assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF version one", "{error}");
         // The folder is still in the way of putting the earlier copy back;
         // once it is gone, that copy is `mandara.old` again.
@@ -565,9 +617,42 @@ mod tests {
     /// leaves a rollback to exactly the release it replaced once it
     /// switched, and to the earlier copy when it didn't; never an older
     /// one, and nothing is left behind once the next rollback or update
-    /// settles it.
+    /// settles it. The same holds where hard links fall back to copies: a
+    /// copy of the installed binary made before a switch that never
+    /// happened is no rollback copy (a rollback to it would change
+    /// nothing), and an earlier copy only held is left as it was.
     #[test]
     fn an_update_stopped_anywhere_rolls_back_to_the_release_it_replaced() {
+        for hard_links in [true, false] {
+            stopped_anywhere(hard_links);
+        }
+    }
+
+    /// A copy a kill left half written (only where hard links fall back to
+    /// copies) goes with the rest of the update it belonged to; files that
+    /// merely look alike stay.
+    #[test]
+    fn half_written_copies_are_swept_but_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("mandara");
+        std::fs::write(&exe, b"\x7fELF one").unwrap();
+        std::fs::write(sibling(&exe, STAGED_SUFFIX), b"\x7fELF two").unwrap();
+        let own = ".mandara.a1B2c3.part";
+        let alike = [".mandara-agent.a1B2c3.part", ".mandara.a1B2c3.part.keep", ".mandara.notes.txt.part", "mandara.a1B2c3.part"];
+        for name in std::iter::once(&own).chain(&alike) {
+            std::fs::write(dir.path().join(name), b"half").unwrap();
+        }
+        recover(&exe).unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        let mut kept: Vec<String> = alike.iter().map(|n| n.to_string()).chain(["mandara".to_string()]).collect();
+        kept.sort();
+        assert_eq!(names, kept);
+        assert!(is_part(own) && alike.iter().all(|n| !is_part(n)));
+    }
+
+    fn stopped_anywhere(hard_links: bool) {
+        use std::os::unix::fs::MetadataExt as _;
         let stop_at = |earlier: bool, point: Point| {
             let dir = tempfile::tempdir().unwrap();
             let exe = dir.path().join("mandara");
@@ -575,7 +660,7 @@ mod tests {
             if earlier {
                 std::fs::write(backup_path(&exe), b"\x7fELF zero").unwrap();
             }
-            let error = replace_with(&exe, b"\x7fELF two", &|p| p != point).unwrap_err();
+            let error = replace_with(&exe, b"\x7fELF two", &|p| p != point, hard_links).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
             (dir, exe)
         };
@@ -586,8 +671,15 @@ mod tests {
         };
         for earlier in [true, false] {
             for point in [Point::Staged, Point::Held, Point::Kept, Point::Switched] {
-                let case = format!("earlier: {earlier}, stopped at {point:?}");
+                let case = format!("hard links: {hard_links}, earlier: {earlier}, stopped at {point:?}");
                 let (dir, exe) = stop_at(earlier, point);
+                // An earlier copy only held (not yet replaced) stays the
+                // very file it was, so what is paired with it still is.
+                if earlier && point == Point::Held {
+                    let inode = std::fs::metadata(backup_path(&exe)).unwrap().ino();
+                    recover(&exe).unwrap();
+                    assert_eq!(std::fs::metadata(backup_path(&exe)).unwrap().ino(), inode, "{case}");
+                }
                 let switched = point == Point::Switched;
                 assert_eq!(std::fs::read(&exe).unwrap(), if switched { b"\x7fELF two".as_slice() } else { b"\x7fELF one" }, "{case}");
                 match rollback(&exe) {
