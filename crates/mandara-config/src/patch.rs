@@ -242,6 +242,10 @@ impl ConfigPatch {
     /// doesn't fit its setting, keeps that setting's current value. A patch
     /// whose edits all read costs what [`ConfigPatch::apply`] does; only a
     /// failing one is retried edit by edit.
+    ///
+    /// An entry of a list whose entries run commands ([`policy_entry`]) is
+    /// one unit: when any edit of it doesn't read, none of it applies, so a
+    /// new command never runs under the conditions it replaces.
     pub fn apply_contained(&self, config: &ShellConfig) -> Result<Applied> {
         if let Ok(config) = self.apply(config) {
             return Ok(Applied {
@@ -249,7 +253,30 @@ impl ConfigPatch {
                 rejected: Vec::new(),
             });
         }
-        let mut root = serde_json::to_value(config)?;
+        let start = serde_json::to_value(config)?;
+        let mut held: Vec<&[Part]> = Vec::new();
+        loop {
+            let (next, rejected) = self.contained(config, &start, &held);
+            let before = held.len();
+            for entry in rejected.iter().filter_map(|edit| policy_entry(edit)) {
+                if !held.contains(&entry) {
+                    held.push(entry);
+                }
+            }
+            if held.len() == before {
+                return Ok(Applied {
+                    config: next,
+                    rejected: rejected.iter().map(|edit| edit.describe()).collect(),
+                });
+            }
+            // Some of a held entry may have applied: again without any of it.
+        }
+    }
+
+    /// Applies the edits that read, but none of the entries `held`; returns
+    /// the config and the edits left out, in the patch's order.
+    fn contained<'e>(&'e self, config: &ShellConfig, start: &Value, held: &[&[Part]]) -> (ShellConfig, Vec<&'e Edit>) {
+        let mut root = start.clone();
         let mut next = config.clone();
         // Takes `edits` together when the config reads after them all.
         let mut take = |edits: &[&Edit]| {
@@ -267,7 +294,8 @@ impl ConfigPatch {
             (root, next) = (trial, read);
             true
         };
-        let edits: Vec<&Edit> = self.edits.iter().collect();
+        let is_held = |edit: &Edit| policy_entry(edit).is_some_and(|entry| held.contains(&entry));
+        let edits: Vec<&Edit> = self.edits.iter().filter(|edit| !is_held(edit)).collect();
         let mut rejected = Vec::new();
         unreadable(&edits, &mut take, &mut rejected);
         // One more try for an edit that only fits after a later one.
@@ -286,10 +314,12 @@ impl ConfigPatch {
                 take(&orders);
             }
         }
-        Ok(Applied {
-            config: next,
-            rejected: rejected.iter().map(|edit| edit.describe()).collect(),
-        })
+        let left_out = self
+            .edits
+            .iter()
+            .filter(|edit| is_held(edit) || rejected.iter().any(|no| std::ptr::eq(*no, *edit)))
+            .collect();
+        (next, left_out)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -315,6 +345,17 @@ impl ConfigPatch {
             self.edits.push(edit);
         }
     }
+}
+
+/// The entry an edit changes, when it is one of a list whose entries run a
+/// command on their own (`idle.behaviors`, `hooks.rules`): the path up to
+/// and including the entry.
+fn policy_entry(edit: &Edit) -> Option<&[Part]> {
+    let entry = edit.path.get(..3)?;
+    let listed = crate::salvage::RUNS_COMMANDS.iter().any(|list| {
+        entry[..2].iter().zip(list).all(|(part, key)| matches!(part, Part::Key(have) if have == key))
+    });
+    (listed && matches!(entry[2], Part::Item { .. })).then_some(entry)
 }
 
 /// Batches this small are tried edit by edit: halving them would read the
@@ -644,6 +685,44 @@ mod tests {
             .unwrap();
         assert!(whole.rejected.is_empty());
         assert_eq!(whole.config, edited);
+    }
+
+    /// A newer Studio's idle behaviour gets a new command and a power
+    /// source this version can't read: neither applies, so the new command
+    /// never runs on the power source it was meant to avoid. The other
+    /// behaviour's edit, and the rest of the batch, still apply.
+    #[test]
+    fn an_idle_behaviour_applies_whole_or_not_at_all() {
+        use crate::power::IdleBehavior;
+        let behavior = |name: &str| IdleBehavior {
+            name: name.into(),
+            command: "lock".into(),
+            timeout_s: 60,
+            ..Default::default()
+        };
+        let mut current = ShellConfig::default();
+        current.idle.behaviors = vec![behavior("dim"), behavior("away")];
+        let mut edited = current.clone();
+        edited.idle.behaviors[0].command = "systemctl suspend".into();
+        edited.idle.behaviors[0].timeout_s = 90;
+        edited.idle.behaviors[1].timeout_s = 120;
+        edited.bar_mut().height = 41.0;
+        let mut patch = serde_json::to_value(ConfigPatch::between(&current, &edited).unwrap()).unwrap();
+        patch["edits"].as_array_mut().unwrap().push(serde_json::json!({
+            "path": ["idle", "behaviors", {"field": "name", "id": "dim"}, "power"],
+            "value": "from-a-newer-mandara",
+        }));
+        let patch: ConfigPatch = serde_json::from_value(patch).unwrap();
+        let applied = patch.apply_contained(&current).unwrap();
+        let mut rejected = applied.rejected.clone();
+        rejected.sort();
+        assert_eq!(
+            rejected,
+            ["idle.behaviors[dim].command", "idle.behaviors[dim].power", "idle.behaviors[dim].timeout_s"]
+        );
+        assert_eq!(applied.config.idle.behaviors[0], current.idle.behaviors[0], "none of it");
+        assert_eq!(applied.config.idle.behaviors[1].timeout_s, 120);
+        assert_eq!(applied.config.bar().height, 41.0);
     }
 
     /// Finding the edits this version can't read reads the config at most

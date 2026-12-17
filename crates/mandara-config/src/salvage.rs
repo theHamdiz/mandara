@@ -171,6 +171,11 @@ impl Work<'_> {
 
     /// The config in use's value at `raw`, a path into the file.
     fn fallback(&self, raw: &[Step]) -> Option<Value> {
+        self.in_use(raw).or_else(|| closed(raw))
+    }
+
+    /// The config in use's value at `raw`.
+    fn in_use(&self, raw: &[Step]) -> Option<Value> {
         let (first, rest) = raw.split_first()?;
         let Step::Key(section) = first else {
             return None;
@@ -375,12 +380,28 @@ fn skeletons(count: usize) -> impl Iterator<Item = Skeleton> {
     all_but_one.chain(pairs).chain(singles).chain(std::iter::once(Skeleton::Only(Vec::new())))
 }
 
+/// Switches that let commands run on their own: one this version can't
+/// read, with no value in use to keep (a first start), is off rather than
+/// at its default (on).
+const FAILS_CLOSED: [[&str; 2]; 1] = [["hooks", "enabled"]];
+
+/// The value a switch in [`FAILS_CLOSED`] takes when it can't be read.
+fn closed(raw: &[Step]) -> Option<Value> {
+    FAILS_CLOSED
+        .iter()
+        .any(|switch| {
+            raw.len() == switch.len()
+                && raw.iter().zip(switch).all(|(step, key)| matches!(step, Step::Key(have) if have == key))
+        })
+        .then_some(Value::Boolean(false))
+}
+
 /// Lists whose entries run a command on their own (an idle behaviour, an
 /// event hook): an entry with a value this version can't read keeps the
 /// entry in use under its identity, or is left out. A default in its place
 /// (any power source, an enabled switch, another event) could run the
 /// command where it never ran before.
-const RUNS_COMMANDS: [[&str; 2]; 2] = [["idle", "behaviors"], ["hooks", "rules"]];
+pub(crate) const RUNS_COMMANDS: [[&str; 2]; 2] = [["idle", "behaviors"], ["hooks", "rules"]];
 
 fn runs_commands(raw: &[Step]) -> bool {
     RUNS_COMMANDS.iter().any(|list| {
@@ -390,7 +411,7 @@ fn runs_commands(raw: &[Step]) -> bool {
 }
 
 /// Each entry's identity, as preference patches address entries: its `id`,
-/// else its `name` (the first field every entry sets), when it is as
+/// else its `name` (the first field any entry sets), when it is set, as
 /// loading keeps it (a padded one is trimmed, so a save would no longer
 /// find it) and no other entry's comes to the same once trimmed. An entry
 /// without one is never matched with another: its list is carried over as
@@ -398,14 +419,18 @@ fn runs_commands(raw: &[Step]) -> bool {
 /// A field that gives every entry an identity wins over one that doesn't.
 pub(crate) fn identities(items: &[Value]) -> Vec<Option<(&'static str, String)>> {
     let by = |field: &'static str| {
-        let ids: Vec<&str> = items.iter().filter_map(|item| item.get(field)?.as_str()).collect();
-        if ids.len() != items.len() || ids.iter().any(|id| id.trim().is_empty()) {
+        // A blank or missing one is no identity, for that entry alone.
+        let ids: Vec<Option<&str>> = items
+            .iter()
+            .map(|item| item.get(field).and_then(Value::as_str).filter(|id| !id.trim().is_empty()))
+            .collect();
+        if ids.iter().all(Option::is_none) {
             return None;
         }
-        let shared = |id: &str| ids.iter().filter(|other| other.trim() == id).count() > 1;
+        let shared = |id: &str| ids.iter().flatten().filter(|other| other.trim() == id).count() > 1;
         Some(
             ids.iter()
-                .map(|id| (id.trim() == *id && !shared(id)).then(|| (field, id.to_string())))
+                .map(|id| id.filter(|id| id.trim() == *id && !shared(id)).map(|id| (field, id.to_string())))
                 .collect::<Vec<_>>(),
         )
     };
@@ -528,24 +553,35 @@ pub(crate) fn preserved(file: &Table, repairs: &[Repair]) -> Vec<Repair> {
             units.push(unit);
         }
     }
-    // A list carried over whole already has every value under it as
-    // written: a unit inside it, put back first, would make the list differ
-    // from the one read and keep the whole list from being written back.
-    let whole: Vec<Vec<Step>> = repairs
+    // A list carried over whole goes back first ([`restore`]): a unit
+    // inside it, put back before it, would make the list differ from the
+    // one read and keep the whole list from being written back.
+    let whole = whole_lists(repairs);
+    units.sort_by_key(|unit| !whole.contains(&unit.steps));
+    units
+}
+
+/// The lists `repairs` carry over whole: those with an entry that has no
+/// identity.
+fn whole_lists(repairs: &[Repair]) -> Vec<Vec<Step>> {
+    repairs
         .iter()
         .filter_map(|repair| {
             let list = repair.steps.iter().position(|step| matches!(step, Step::Item { id: None, .. }))?;
             Some(repair.steps[..list].to_vec())
         })
-        .collect();
-    units.retain(|unit| !whole.iter().any(|list| unit.steps.len() > list.len() && unit.steps.starts_with(list)));
-    units
+        .collect()
 }
 
 /// Writes the file's text of each repaired value ([`preserved`]) back into
 /// `out` (the config being saved) where you haven't changed that setting:
 /// where `out` still equals `saved`, the config as read from the file.
 /// Returns the values it wrote back, which the saved file holds again.
+///
+/// A list carried over whole goes first ([`preserved`]): once it is back,
+/// the units inside it find their values differ from the ones read and are
+/// left as they are. When you changed the list, it doesn't go back, and
+/// each value with its own identity in it still goes back on its own.
 pub(crate) fn restore(out: &mut Table, saved: &Table, units: &[Repair]) -> Vec<Repair> {
     let mut written = Vec::new();
     for unit in units {
@@ -945,7 +981,8 @@ mod tests {
     fn a_list_whose_ids_dont_tell_entries_apart_is_kept_whole() {
         let cases = [
             ("a shared id", "a", ["desktop.widgets.items[1].place.anchor", "desktop.widgets.items[b].place.anchor"]),
-            ("an entry without an id", "", ["desktop.widgets.items[1].place.anchor", "desktop.widgets.items[2].place.anchor"]),
+            // A blank id is no identity for that entry alone.
+            ("an entry without an id", "", ["desktop.widgets.items[1].place.anchor", "desktop.widgets.items[b].place.anchor"]),
         ];
         for (what, second, expected) in cases {
             let text = format!(
@@ -1146,12 +1183,63 @@ mod tests {
         let file: Table = toml::from_str(&text).unwrap();
         let salvaged = salvage(&text, None).unwrap();
         let units = preserved(&file, &salvaged.repairs);
-        assert_eq!(units.len(), 1, "only the whole list: {:?}", units.iter().map(Repair::path).collect::<Vec<_>>());
+        assert_eq!(units[0].path(), "idle.behaviors", "the whole list first");
         let after = crate::profiles::to_table(&salvaged.config).unwrap();
         let mut out = after.clone();
         let written = restore(&mut out, &after, &units);
-        assert_eq!(written.len(), 1);
+        assert_eq!(written.len(), 1, "the list, and nothing inside it again");
         assert_eq!(out["idle"]["behaviors"], file["idle"]["behaviors"]);
+    }
+
+    /// With ids `a`, `a` and `b`, an edit to the first widget keeps the
+    /// list from going back whole, but `b`'s anchor, which you left alone,
+    /// still goes back as written.
+    #[test]
+    fn a_named_value_goes_back_when_its_list_cant() {
+        let text = format!(
+            "[[desktop.widgets.items]]\nid = \"a\"\nkind = \"clock\"\n[desktop.widgets.items.place]\nx = 0.1\n\
+             [[desktop.widgets.items]]\nid = \"a\"\nkind = \"clock\"\n[desktop.widgets.items.place]\nanchor = \"{FUTURE}\"\n\
+             [[desktop.widgets.items]]\nid = \"b\"\nkind = \"clock\"\n[desktop.widgets.items.place]\nanchor = \"{FUTURE}\"\n"
+        );
+        let file: Table = toml::from_str(&text).unwrap();
+        let salvaged = salvage(&text, None).unwrap();
+        let saved = crate::profiles::to_table(&salvaged.config).unwrap();
+        let mut edited = salvaged.config.clone();
+        edited.desktop.widgets.items[0].place.x = 0.5;
+        let mut out = crate::profiles::to_table(&edited).unwrap();
+        restore(&mut out, &saved, &preserved(&file, &salvaged.repairs));
+        let items = out["desktop"]["widgets"]["items"].as_array().unwrap();
+        assert_eq!(items[0]["place"]["x"].as_float(), Some(0.5), "your edit");
+        assert_eq!(items[2]["place"]["anchor"].as_str(), Some(FUTURE), "b's value, as written");
+    }
+
+    /// A blank id is no identity for that widget alone: the others keep
+    /// theirs, and their values in use.
+    #[test]
+    fn a_blank_id_leaves_the_other_widgets_their_identity() {
+        let text = format!(
+            "[[desktop.widgets.items]]\nid = \"\"\nkind = \"clock\"\n\
+             [[desktop.widgets.items]]\nkind = \"clock\"\n\
+             [[desktop.widgets.items]]\nid = \"monitor-1\"\nkind = \"monitor\"\n\
+             [desktop.widgets.items.place]\nanchor = \"{FUTURE}\"\n"
+        );
+        let file: Table = toml::from_str(&text).unwrap();
+        let ids = identities(file["desktop"]["widgets"]["items"].as_array().unwrap());
+        assert_eq!(ids, [None, None, Some(("id", "monitor-1".to_string()))]);
+    }
+
+    /// The hooks switch fails closed: unreadable at a first start, it is
+    /// off (the hooks stay as written, and don't run); on a reload it keeps
+    /// the value in use.
+    #[test]
+    fn an_unreadable_hooks_switch_is_off_until_it_reads() {
+        let text = format!("[hooks]\nenabled = \"{FUTURE}\"\n[[hooks.rules]]\nevent = \"started\"\ncommand = \"backup\"\n");
+        let salvaged = salvage(&text, None).unwrap();
+        assert!(!salvaged.config.hooks.enabled);
+        assert_eq!(salvaged.config.hooks.rules.len(), 1);
+        assert_eq!(salvaged.repairs.iter().map(Repair::path).collect::<Vec<_>>(), ["hooks.enabled"]);
+        let salvaged = salvage(&text, Some(&ShellConfig::default())).unwrap();
+        assert!(salvaged.config.hooks.enabled, "the value in use");
     }
 
     #[test]

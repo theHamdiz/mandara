@@ -242,17 +242,12 @@ impl ConfigStore {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("config.toml");
-        let mut key = String::new();
-        for repair in repairs {
-            key.push_str(&repair.path());
-            key.push('\0');
-            key.push_str(&repair.raw().to_string());
-            key.push('\0');
-        }
-        let copy = self
-            .path
-            .with_file_name(format!("{name}.invalid-{:016x}", hash_bytes(key.as_bytes())));
-        let new = publish_copy(&copy, bytes, |file, bytes| file.write_all(bytes))
+        let key = copy_key(repairs);
+        let copy = self.path.with_file_name(format!("{name}.invalid-{key:016x}"));
+        // A copy already there is relied on only when it holds this set: an
+        // earlier build may have left part of one.
+        let holds_this_set = |kept: &[u8]| parse_contained(kept, None).is_ok_and(|read| copy_key(&read.repairs) == key);
+        let new = publish_copy(&copy, bytes, holds_this_set, |file, bytes| file.write_all(bytes), |part, copy| fs::hard_link(part, copy))
             .with_context(|| format!("creating {}", copy.display()))?;
         if new {
             remove_old_damaged_copies(&self.path, name, &copy);
@@ -1063,41 +1058,102 @@ fn remove_old_damaged_copies(config: &Path, file_name: &str, keep: &Path) {
     }
 }
 
-/// Unpublished config bytes stay private before final permissions are restored.
+/// The set of unreadable values a damaged copy is kept for.
+fn copy_key(repairs: &[crate::salvage::Repair]) -> u64 {
+    let mut key = String::new();
+    for repair in repairs {
+        key.push_str(&repair.path());
+        key.push('\0');
+        key.push_str(&repair.raw().to_string());
+        key.push('\0');
+    }
+    hash_bytes(key.as_bytes())
+}
+
+/// Staging files of one process never share a name, even when an attempt
+/// of an earlier process with the same pid left one behind.
+static COPY_ATTEMPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Puts `bytes` at `copy` (private) only once all of them are written and
 /// synced, so a copy under that name is always whole: a write that fails
 /// (a full disk, a file size limit) leaves no copy, and the next save tries
-/// again instead of taking a part of one as kept. `Ok(false)` when the copy
-/// is already there.
+/// again instead of taking a part of one as kept. `Ok(false)` when a copy
+/// is already there that holds `bytes` or that `kept` accepts; one that
+/// doesn't (empty, or part of one an earlier build left) is replaced.
+///
+/// Every copy is published under the directory's write lock, so while it is
+/// held a copy found missing stays missing: where the filesystem has no
+/// hard links (`link`), the staging file is renamed into place instead.
 fn publish_copy(
     copy: &Path,
     bytes: &[u8],
+    kept: impl FnOnce(&[u8]) -> bool,
     write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>,
+    link: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<bool> {
-    match fs::symlink_metadata(copy) {
-        // An empty one is what a failed write of an earlier version left.
-        Ok(meta) if meta.len() > 0 || bytes.is_empty() => return Ok(false),
-        Ok(_) => fs::remove_file(copy)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+    use std::io::ErrorKind;
+    let directory = copy.parent().ok_or_else(|| std::io::Error::other("copy has no parent directory"))?;
+    let _lock = mandara_theme::templates::WriteLock::new(copy)?;
+    let replace = match fs::symlink_metadata(copy) {
+        Ok(meta) if meta.is_file() && meta.len() > 0 => {
+            let existing = fs::read(copy)?;
+            if existing == bytes || kept(&existing) {
+                // Its publisher may have stopped before syncing the name.
+                publication::sync_directory(directory)?;
+                return Ok(false);
+            }
+            true
+        }
+        Ok(_) => true,
+        Err(error) if error.kind() == ErrorKind::NotFound => false,
         Err(error) => return Err(error),
+    };
+    if bytes.is_empty() {
+        return Ok(false);
     }
     let name = copy.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
-    let part = copy.with_file_name(format!(".{name}.{}.part", std::process::id()));
-    // One left by a process with the same pid that stopped half way.
-    let _ = fs::remove_file(&part);
+    remove_stale_parts(directory, &name);
+    let attempt = COPY_ATTEMPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let part = copy.with_file_name(format!(".{name}.{}.{attempt}.part", std::process::id()));
     let mut file = private_temporary(&part)?;
-    let published = write(&mut file, bytes)
-        .and_then(|()| file.sync_all())
-        // Never over a copy another process published meanwhile.
-        .and_then(|()| fs::hard_link(&part, copy));
+    let published = write(&mut file, bytes).and_then(|()| file.sync_all()).and_then(|()| {
+        if replace {
+            return fs::rename(&part, copy);
+        }
+        match link(&part, copy) {
+            Err(error) if error.kind() != ErrorKind::AlreadyExists => match fs::symlink_metadata(copy) {
+                // No hard links here: still missing under the lock.
+                Err(missing) if missing.kind() == ErrorKind::NotFound => fs::rename(&part, copy),
+                _ => Err(error),
+            },
+            linked => linked,
+        }
+    });
     let _ = fs::remove_file(&part);
     match published {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Ok(()) => publication::sync_directory(directory).map(|()| true),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => publication::sync_directory(directory).map(|()| false),
         Err(error) => Err(error),
     }
 }
 
+/// Staging files for `copy_name` left by a process that stopped half way:
+/// while the write lock is held, no other is being written.
+fn remove_stale_parts(directory: &Path, copy_name: &str) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    let prefix = format!(".{copy_name}.");
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let file_name = file_name.to_string_lossy();
+        if file_name.starts_with(&prefix) && file_name.ends_with(".part") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Unpublished config bytes stay private before final permissions are restored.
 fn private_temporary(path: &Path) -> std::io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt as _;
     fs::OpenOptions::new()
@@ -1594,17 +1650,63 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let copy = root.path().join("config.toml.invalid-0123456789abcdef");
         let full = |_: &mut fs::File, _: &[u8]| Err(std::io::Error::from_raw_os_error(27));
-        assert!(publish_copy(&copy, b"[bar]\n", full).is_err());
+        let link = |part: &Path, copy: &Path| fs::hard_link(part, copy);
+        let never = |_: &[u8]| false;
+        assert!(publish_copy(&copy, b"[bar]\n", never, full, link).is_err());
         assert!(!copy.exists(), "no part of a copy under its name");
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0, "nor anywhere else");
         let write = |file: &mut fs::File, bytes: &[u8]| file.write_all(bytes);
-        assert!(publish_copy(&copy, b"[bar]\n", write).unwrap());
+        assert!(publish_copy(&copy, b"[bar]\n", never, write, link).unwrap());
         assert_eq!(fs::read(&copy).unwrap(), b"[bar]\n");
-        assert!(!publish_copy(&copy, b"[bar]\n", write).unwrap(), "kept once");
+        assert!(!publish_copy(&copy, b"[bar]\n", never, write, link).unwrap(), "kept once");
         // What a failed write of an earlier version left is made again.
         fs::write(&copy, "").unwrap();
-        assert!(publish_copy(&copy, b"[bar]\n", write).unwrap());
+        assert!(publish_copy(&copy, b"[bar]\n", never, write, link).unwrap());
         assert_eq!(fs::read(&copy).unwrap(), b"[bar]\n");
+    }
+
+    /// A copy an earlier build left that doesn't hold the set is replaced;
+    /// one that does (other bytes, the same unreadable values) is kept.
+    #[test]
+    fn an_old_copy_is_relied_on_only_when_it_holds_the_set() {
+        let root = tempfile::tempdir().unwrap();
+        let copy = root.path().join("config.toml.invalid-0123456789abcdef");
+        let write = |file: &mut fs::File, bytes: &[u8]| file.write_all(bytes);
+        let link = |part: &Path, copy: &Path| fs::hard_link(part, copy);
+        fs::write(&copy, "[ba").unwrap();
+        assert!(publish_copy(&copy, b"[bar]\n", |_| false, write, link).unwrap());
+        assert_eq!(fs::read(&copy).unwrap(), b"[bar]\n", "the partial one replaced");
+        fs::write(&copy, "[bar]\n# edited\n").unwrap();
+        assert!(!publish_copy(&copy, b"[bar]\n", |_| true, write, link).unwrap());
+        assert_eq!(fs::read(&copy).unwrap(), b"[bar]\n# edited\n", "kept");
+        // Through the store: a part of the copy for this set is replaced.
+        let path = root.path().join("config.toml");
+        let text = format!("[general]\nlanguage = \"en\"\nlock_screen = \"{FUTURE_LAYOUT}\"\n");
+        fs::write(&path, &text).unwrap();
+        let first = ConfigStore::open(&path).unwrap().repaired().unwrap().backup.clone();
+        fs::write(&first, &text[..10]).unwrap();
+        let store = ConfigStore::open(&path).unwrap();
+        let again = store.repaired().unwrap();
+        assert!(again.new, "made again");
+        assert_eq!(fs::read_to_string(&again.backup).unwrap(), text);
+        fs::write(&path, format!("{text}# a comment\n")).unwrap();
+        assert!(!ConfigStore::open(&path).unwrap().repaired().unwrap().new, "the same set");
+    }
+
+    /// Where the filesystem has no hard links, the copy is renamed into
+    /// place, never over one that is there; staging files are never shared.
+    #[test]
+    fn a_copy_is_published_without_hard_links() {
+        let root = tempfile::tempdir().unwrap();
+        let copy = root.path().join("config.toml.invalid-0123456789abcdef");
+        let write = |file: &mut fs::File, bytes: &[u8]| file.write_all(bytes);
+        let unsupported = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+        let stale = root.path().join(format!(".config.toml.invalid-0123456789abcdef.{}.part", std::process::id()));
+        fs::write(&stale, "half").unwrap();
+        assert!(publish_copy(&copy, b"[bar]\n", |_| false, write, unsupported).unwrap());
+        assert_eq!(fs::read(&copy).unwrap(), b"[bar]\n");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1, "no staging file left, stale or new");
+        assert!(!publish_copy(&copy, b"[bar]\n", |_| false, write, unsupported).unwrap());
     }
 
     /// Fields a newer version added inside a list inside a list entry

@@ -54,18 +54,23 @@ shell. So is an idle behaviour (`[[idle.behaviors]]`) or event hook
 (`[[hooks.rules]]`) with a value Mandara can't read and has no value in use
 to keep for, at start too: a default in its place (any power source,
 switched on, another event) could run its command where it never ran
-before. Mandara names each such setting once in its log, with the kind of
-value but never the value itself.
+before. For the same reason, a `[hooks]` `enabled` it can't read is off at
+start (no hook runs until it reads) and keeps the value in use after the
+file changed. Mandara names each such setting once in its log, with the
+kind of value but never the value itself.
 
 Mandara keeps the file as it was beside it as `config.toml.invalid-<hash>`,
 once for each set of such values: the first time it meets that set, at
 start or after the file changed, and before it saves anything over the
 file. A file you edit later that still has the same values isn't copied
 again, so that copy doesn't have your newest comments or layout. The first
-such copy and the two newest are kept. The shell tells you about each set
-of such values once, in a notification naming them, also when Studio or
-`mandara setup` met them first. Later starts with the same values stay
-quiet.
+such copy and the two newest are kept; one an earlier version left only
+part of is made again. The shell tells you about each set of such values
+once, in a notification naming them, when it starts with them in the file,
+also when Studio or `mandara setup` met them first. A set it first meets
+while running (the file changed) only goes in its log: the notification
+comes at the next start, if the values are still there. Later starts with
+the same values stay quiet, once the notification was posted.
 
 The value itself stays in the file as written: saving carries its text
 over for as long as you leave that setting alone, so upgrading again finds
@@ -79,8 +84,9 @@ Inside a list, the value is found again by its entry's `id` (or `name`)
 when that entry has its own: set, used by no other entry, and without
 spaces around it. For an entry without one (two with the same id, or none
 at all), the value is kept only while you leave the whole list alone: the
-first change anywhere in that list saves it with the values Mandara shows,
-and the copy beside the config still has the old one. Studio → Maintenance
+first change anywhere in that list saves that entry with the values
+Mandara shows, and the copy beside the config still has the old one.
+Values in the list's entries that have their own id still go back. Studio → Maintenance
 → Config names these values too, and its Repair rewrites the file without
 them.
 
@@ -96,10 +102,12 @@ are not kept: Mandara rewrites it on every save.
 be the new version while the shell still runs the old one until it
 restarts. Studio sends each change to the shell, which applies everything
 it can read and names the rest; those settings keep their current value in
-the running shell. Studio then saves the change to the file itself and,
+the running shell. An idle behaviour or event hook is taken whole or not at
+all: a new command never runs under conditions it doesn't replace. Studio
+then saves the change to the file itself and,
 once it is saved, shows which settings wait for the shell, with a **Restart
-shell** button. That button saves Studio's changes first; the notice goes
-once the restarted shell answers (`mandara msg info` gives each shell
+shell** button. That button saves Studio's changes first, including any the
+shell declines meanwhile; the notice goes once the restarted shell answers (`mandara msg info` gives each shell
 process its own `instance`, also when it restarts in place). This needs a
 running shell that already does this: a shell from before it turns down the
 whole change and names nothing, so after updating from such a version,
