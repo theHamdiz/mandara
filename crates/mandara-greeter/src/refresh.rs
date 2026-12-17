@@ -59,8 +59,33 @@ pub fn installed_exe() -> Option<PathBuf> {
 
 /// argv run as root: the same `greeter use` call as Studio's switch. The
 /// admin helper copies the running binary, so the subcommand comes first.
+/// `--refresh-only`: root checks at the last moment that Mandara Login
+/// still is the login screen, never switches display managers and keeps the
+/// login compositor's own config files.
 fn refresh_argv() -> Vec<OsString> {
-    ["greeter", "use", "mandara", "--apply"].map(OsString::from).to_vec()
+    ["greeter", "use", "mandara", "--apply", "--refresh-only"].map(OsString::from).to_vec()
+}
+
+/// The exit status of `mandara update refresh-greeter` when another process
+/// already refreshes this version (`EX_TEMPFAIL`).
+pub const ALREADY_CLAIMED_EXIT: i32 = 75;
+
+/// The exit status `mandara update refresh-greeter` ends with for `outcome`.
+pub fn exit_code(outcome: &Outcome) -> i32 {
+    match outcome {
+        Outcome::NotNeeded | Outcome::Refreshed => 0,
+        Outcome::AlreadyClaimed => ALREADY_CLAIMED_EXIT,
+        Outcome::Failed(_) => 1,
+    }
+}
+
+/// What the new binary's `refresh-greeter` reported, from its exit status.
+fn child_outcome(code: Option<i32>, output: impl FnOnce() -> String) -> Outcome {
+    match code {
+        Some(0) => Outcome::Refreshed,
+        Some(ALREADY_CLAIMED_EXIT) => Outcome::AlreadyClaimed,
+        _ => Outcome::Failed(output()),
+    }
 }
 
 /// The per-version record that the login screen was refreshed (or is
@@ -73,34 +98,65 @@ fn stamp_in(state: &Path, version: &str) -> PathBuf {
     state.join("greeter-refresh").join(version)
 }
 
-/// Claims the stamp with exclusive creation (`O_EXCL`), or overwrites it
-/// with `retry` (someone asked again on purpose). `Ok(true)`: this process
-/// refreshes; `Ok(false)`: another one already claimed it; `Err(())`: I/O
-/// failure.
-fn claim_stamp_at(stamp: &Path, version: &str, retry: bool) -> Result<bool, ()> {
-    use std::io::Write as _;
-    let Some(parent) = stamp.parent() else {
-        return Err(());
-    };
-    std::fs::create_dir_all(parent).map_err(|_| ())?;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true);
-    if retry {
-        options.create(true).truncate(true);
-    } else {
-        options.create_new(true);
+/// One attempt's claim on a version's stamp: the stamp holds the version
+/// and this token, so only the attempt that owns it now releases it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Claim(String);
+
+impl Claim {
+    fn new() -> Claim {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        Claim(format!("{}-{nanos}", std::process::id()))
     }
-    let mut file = match options.open(stamp) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
-        Err(_) => return Err(()),
-    };
-    if file.write_all(version.as_bytes()).is_err() {
-        // Don't leave an empty exclusive stamp that blocks later retries.
-        let _ = std::fs::remove_file(stamp);
+
+    fn contents(&self, version: &str) -> String {
+        format!("{version}\n{}\n", self.0)
+    }
+}
+
+/// Runs `f` holding the stamps' folder lock (`flock` on `.lock`), so a claim,
+/// a retry and a release never interleave.
+fn locked<T>(dir: &Path, f: impl FnOnce() -> T) -> Result<T, ()> {
+    use std::os::fd::AsRawFd as _;
+    std::fs::create_dir_all(dir).map_err(|_| ())?;
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(".lock")).map_err(|_| ())?;
+    // SAFETY: flock on a file this function owns; released when it closes.
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
         return Err(());
     }
-    Ok(true)
+    Ok(f())
+}
+
+/// Claims the stamp when it is free, or takes it over with `retry`
+/// (someone asked again on purpose). `Ok(Some)`: this attempt refreshes and
+/// owns the stamp; `Ok(None)`: another one already claimed it; `Err(())`:
+/// I/O failure.
+fn claim_stamp_at(stamp: &Path, version: &str, retry: bool) -> Result<Option<Claim>, ()> {
+    let dir = stamp.parent().ok_or(())?;
+    locked(dir, || {
+        if !retry && std::fs::symlink_metadata(stamp).is_ok() {
+            return Ok(None);
+        }
+        let claim = Claim::new();
+        // Written whole and renamed into place: a reader never sees half.
+        let tmp = stamp.with_extension(format!("claim-{}", claim.0));
+        std::fs::write(&tmp, claim.contents(version)).map_err(|_| ())?;
+        std::fs::rename(&tmp, stamp).map_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
+        Ok(Some(claim))
+    })?
+}
+
+/// Frees the stamp for the next try, only while `claim` still owns it: a
+/// retry that took it over keeps it.
+fn release_stamp_at(stamp: &Path, version: &str, claim: &Claim) {
+    let Some(dir) = stamp.parent() else { return };
+    let _ = locked(dir, || {
+        if std::fs::read_to_string(stamp).is_ok_and(|text| text == claim.contents(version)) {
+            let _ = std::fs::remove_file(stamp);
+        }
+    });
 }
 
 /// This process's own image: the inode root copies through
@@ -137,18 +193,18 @@ pub fn elevate(version: &str, retry: bool) -> Outcome {
 
 /// [`elevate`] with the elevated step injected (tests).
 fn elevate_with(stamp: &Path, version: &str, retry: bool, run: impl FnOnce() -> Result<(), String>) -> Outcome {
-    match claim_stamp_at(stamp, version, retry) {
-        Ok(true) => {}
-        Ok(false) => return Outcome::AlreadyClaimed,
+    let claim = match claim_stamp_at(stamp, version, retry) {
+        Ok(Some(claim)) => claim,
+        Ok(None) => return Outcome::AlreadyClaimed,
         Err(()) => return Outcome::Failed(format!("could not record the login screen refresh in {}", stamp.display())),
-    }
+    };
     match run() {
         Ok(()) => {
             tracing::info!("refreshed the installed Mandara Login copy for {version}");
             Outcome::Refreshed
         }
         Err(error) => {
-            let _ = std::fs::remove_file(stamp);
+            release_stamp_at(stamp, version, &claim);
             tracing::warn!("could not refresh Mandara Login: {error}");
             Outcome::Failed(error)
         }
@@ -174,8 +230,7 @@ pub fn refresh(exe: &Path, version: &str, retry: bool) -> Outcome {
         args.push(OsStr::new("--retry"));
     }
     match Command::new(exe).args(args).stdin(Stdio::null()).output() {
-        Ok(out) if out.status.success() => Outcome::Refreshed,
-        Ok(out) => Outcome::Failed(tail(&out)),
+        Ok(out) => child_outcome(out.status.code(), || tail(&out)),
         Err(error) => Outcome::Failed(format!("{}: {error}", exe.display())),
     }
 }
@@ -183,6 +238,16 @@ pub fn refresh(exe: &Path, version: &str, retry: bool) -> Outcome {
 /// The per-version record that the shell offered the refresh already.
 fn offer_stamp_in(state: &Path, version: &str) -> PathBuf {
     state.join("greeter-refresh-offered").join(version)
+}
+
+/// Takes back the offer of `version`, when its notification couldn't be
+/// shown: the next start offers it again.
+pub fn withdraw_offer(version: &str) {
+    withdraw_offer_in(&mandara_config::paths::state_dir(), version);
+}
+
+fn withdraw_offer_in(state: &Path, version: &str) {
+    let _ = std::fs::remove_file(offer_stamp_in(state, version));
 }
 
 /// For the shell at start: the binary to refresh the login screen from,
@@ -209,10 +274,37 @@ fn offer_due_in(state: &Path, version: &str, outdated: impl FnOnce() -> bool) ->
 mod tests {
     use super::*;
 
+    /// Root only refreshes: it never switches display managers.
     #[test]
-    fn root_runs_the_same_switch_studio_does() {
+    fn root_runs_a_refresh_only_switch() {
         let argv = refresh_argv();
-        assert_eq!(argv.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["greeter", "use", "mandara", "--apply"]);
+        assert_eq!(argv.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["greeter", "use", "mandara", "--apply", "--refresh-only"]);
+    }
+
+    /// The new binary's answer survives the process boundary: "someone else
+    /// refreshes this version" is never reported as done.
+    #[test]
+    fn the_childs_outcome_crosses_the_process_boundary() {
+        for outcome in [Outcome::Refreshed, Outcome::AlreadyClaimed, Outcome::Failed("Request dismissed".into())] {
+            assert_eq!(child_outcome(Some(exit_code(&outcome)), || "Request dismissed".into()), outcome);
+        }
+        assert_eq!(child_outcome(None, || "killed".into()), Outcome::Failed("killed".into()));
+    }
+
+    /// A retry that took over the stamp keeps it when the attempt it
+    /// replaced fails, so a third, automatic refresh doesn't start.
+    #[test]
+    fn a_retry_keeps_its_claim_when_an_older_attempt_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = stamp_in(dir.path(), "0.54.0");
+        let first = claim_stamp_at(&stamp, "0.54.0", false).unwrap().expect("free");
+        let retry = claim_stamp_at(&stamp, "0.54.0", true).unwrap().expect("a retry takes over");
+        assert_ne!(first, retry);
+        release_stamp_at(&stamp, "0.54.0", &first);
+        assert!(stamp.exists(), "the retry still owns it");
+        assert_eq!(claim_stamp_at(&stamp, "0.54.0", false).unwrap(), None, "no third attempt");
+        release_stamp_at(&stamp, "0.54.0", &retry);
+        assert!(!stamp.exists(), "the owner frees it");
     }
 
     #[test]
@@ -227,10 +319,11 @@ mod tests {
     fn claiming_is_exclusive_unless_retrying() {
         let dir = tempfile::tempdir().unwrap();
         let stamp = stamp_in(dir.path(), "0.42.3");
-        assert_eq!(claim_stamp_at(&stamp, "0.42.3", false), Ok(true));
-        assert_eq!(std::fs::read_to_string(&stamp).unwrap(), "0.42.3");
-        assert_eq!(claim_stamp_at(&stamp, "0.42.3", false), Ok(false));
-        assert_eq!(claim_stamp_at(&stamp, "0.42.3", true), Ok(true));
+        let claim = claim_stamp_at(&stamp, "0.42.3", false).unwrap().expect("free");
+        assert_eq!(std::fs::read_to_string(&stamp).unwrap(), claim.contents("0.42.3"));
+        assert!(std::fs::read_to_string(&stamp).unwrap().starts_with("0.42.3\n"));
+        assert_eq!(claim_stamp_at(&stamp, "0.42.3", false), Ok(None));
+        assert!(claim_stamp_at(&stamp, "0.42.3", true).unwrap().is_some());
     }
 
     #[test]
@@ -270,6 +363,10 @@ mod tests {
         }));
         assert!(!checked, "an offered version isn't checked again");
         assert!(offer_due_in(dir.path(), "0.53.3", || true));
+        // A notification that couldn't be shown gives the offer back.
+        withdraw_offer_in(dir.path(), "0.53.3");
+        assert!(offer_due_in(dir.path(), "0.53.3", || true));
+        assert!(offer_stamp_in(dir.path(), "0.53.2").exists(), "only that version's offer");
     }
 
     #[test]

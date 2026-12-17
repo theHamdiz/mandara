@@ -223,15 +223,16 @@ pub fn main(args: UpdateArgs) -> Result<()> {
             Ok(())
         }
         Action::RefreshGreeter { version, retry } => {
-            // Invoked by `refresh::refresh` from an older running image.
-            // Non-zero exit lets the parent report it without failing the
-            // shell update.
-            match refresh::elevate(&version, retry) {
-                Outcome::Failed(why) => {
-                    eprintln!("{why}");
-                    std::process::exit(1)
-                }
-                _ => Ok(()),
+            // Invoked by `refresh::refresh` from an older running image,
+            // which reads the outcome back from the exit status (a refresh
+            // another process already runs is not "done").
+            let outcome = refresh::elevate(&version, retry);
+            if let Outcome::Failed(why) = &outcome {
+                eprintln!("{why}");
+            }
+            match refresh::exit_code(&outcome) {
+                0 => Ok(()),
+                code => std::process::exit(code),
             }
         }
         Action::Plugins { action } => plugins_main(action.unwrap_or(PluginAction::Check { json: false })),
