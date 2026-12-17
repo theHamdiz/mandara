@@ -12,6 +12,11 @@ static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 /// within seconds.
 pub(super) const STAGING_STALE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+/// How long a staging file may go unwritten before it is removed whoever
+/// seems to own it: a crashed encoder's process id can be taken by a later,
+/// unrelated process, and no running encode leaves its file a day untouched.
+pub(super) const STAGING_ABANDONED: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 /// Whether `path` is a staging file [`write`] encodes into before it
 /// publishes the finished file (`.<name>.<pid>.<n>.tmp`, next to it).
 pub(super) fn is_staging(path: &Path) -> bool {

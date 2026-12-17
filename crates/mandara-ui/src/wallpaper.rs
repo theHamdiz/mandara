@@ -490,7 +490,9 @@ static FIT_PRUNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// never removed, however long it has paused (removing one failed its
 /// encode's publish, so the picture came late); those left behind by a
 /// crash ([`cache::STAGING_STALE`] untouched, no running encoder) are
-/// removed whatever the budget.
+/// removed whatever the budget, and so is any left
+/// [`cache::STAGING_ABANDONED`] untouched, even where its process id now
+/// belongs to another process.
 fn prune(dir: &Path, limit: u64) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else { return false };
     let now = std::time::SystemTime::now();
@@ -500,7 +502,8 @@ fn prune(dir: &Path, limit: u64) -> bool {
             let m = e.metadata().ok()?;
             let (modified, path) = (m.modified().ok()?, e.path());
             if cache::is_staging(&path) {
-                if now.duration_since(modified).is_ok_and(|age| age > cache::STAGING_STALE) && !cache::is_owned(&path) {
+                let age = now.duration_since(modified).unwrap_or_default();
+                if age > cache::STAGING_ABANDONED || (age > cache::STAGING_STALE && !cache::is_owned(&path)) {
                     let _ = std::fs::remove_file(&path);
                 }
                 return None;
@@ -4822,12 +4825,16 @@ mod tests {
         let elsewhere = file(".00000000000000bb.jpg.1.4.tmp", 5000, Duration::from_secs(3600));
         let left = file(".00000000000000aa.jpg.2147483646.3.tmp", 5000, Duration::from_secs(3600));
         let left_here = file(&format!(".{:016x}.jpg.{pid}.9.tmp", 9), 5000, Duration::from_secs(3600));
+        // A crash's file left two days ago whose process id a running
+        // process (the first one) has since taken.
+        let reused = file(".00000000000000cc.jpg.1.5.tmp", 5000, Duration::from_secs(2 * 24 * 3600));
         assert!(cache::is_staging(&running) && cache::is_staging(&left) && !cache::is_staging(&finished[0]));
         // Within budget without the staging files: nothing finished goes,
         // the left-behind staging files do.
         assert!(!prune(&dir, 4000), "staging files are not counted");
         assert!(running.exists() && !left.exists() && !left_here.exists() && finished.iter().all(|f| f.exists()));
         assert!(paused.exists() && elsewhere.exists(), "an encoder that may still own its file keeps it");
+        assert!(!reused.exists(), "a day untouched, a staging file goes whoever has its process id");
         // Over budget: the oldest finished pictures go, the running encode stays.
         assert!(prune(&dir, 2500));
         assert!(running.exists(), "a running encode keeps its staging file");
