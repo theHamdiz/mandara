@@ -8333,7 +8333,11 @@ The local agent could not compile this command
 The location you add here is public and allows weather requests on this screen. Studio previews do not contact the weather service.
 The lock screen did not confirm that the session is locked
 The lock screen's text
+The login screen is up to date
 The login screen isn't allowed to do this ({error}). See {doc}
+The login screen runs an older copy of Mandara
+The login screen wasn't updated
+The login screen wasn't updated: {reason}
 The main menu is see-through glass with solid cards on it
 The main menu opens from the bar only
 The managed compositor file has changed. Run Config doctor before editing shortcuts.
@@ -9187,7 +9191,10 @@ Update
 Update all
 Update cancelled
 Update installed
+Update it from Login & Lock Screens → Login.
 Update it from Studio → Plugins.
+Update it so signing in and out stays smooth. Your password is asked once.
+Update login screen
 Update now
 Update template
 Update the system in Mandara, with progress and Mandara's password dialog (system, AUR and Flatpak, or one)
@@ -9200,6 +9207,7 @@ Updates install as small binary patches against the version you have, checked by
 Updates: Studio → About → Update now
 Updating Flatpak apps
 Updating Mandara…
+Updating the login screen…
 Updating…
 Upload
 Upload in the bar

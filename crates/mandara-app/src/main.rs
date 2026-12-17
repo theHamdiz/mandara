@@ -24,6 +24,7 @@ mod ipc;
 mod plugin_relay;
 mod journal;
 mod logging;
+mod login_refresh;
 mod setup_cli;
 mod supervisor;
 mod surfaces;
@@ -563,6 +564,8 @@ fn run_shell() -> Result<()> {
             })
             .detach();
         }
+        // Mandara Login still on an older copy: offered once per version.
+        login_refresh::start();
         mandara_ui::hub::init_hub(cx);
         cx.set_global(mandara_ui::overlays::Outputs(outputs.clone()));
         mandara_ui::overlays::init_overlays(cx);

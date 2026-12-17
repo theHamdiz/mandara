@@ -2,13 +2,11 @@
 //! Binary patches are the main method; the full download is the fallback
 //! (logic in `mandara_services::self_update`).
 
-use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::Path;
 
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
-use mandara_install::LoginProbe as _;
+use mandara_greeter::refresh::{self, Outcome};
 use mandara_services::marketplace::{Finding, Vetting};
 use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Method, Progress, install, plugins};
 
@@ -57,6 +55,9 @@ enum Action {
     RefreshGreeter {
         /// The just-installed release (per-version stamp key).
         version: String,
+        /// Ask again even when this version was tried already.
+        #[arg(long)]
+        retry: bool,
     },
     /// Marketplace plugin updates (first-party plugins update with the shell).
     Plugins {
@@ -127,123 +128,15 @@ fn restart_shell(exe: &std::path::Path) {
     }
 }
 
-/// argv for refreshing an already installed Mandara Login copy.
-///
-/// Same form as Studio's `greeter use` calls: the admin helper already
-/// copies the running binary, so the subcommand comes first.
-fn greeter_refresh_argv() -> Vec<OsString> {
-    [OsStr::new("greeter").to_owned(), OsStr::new("use").to_owned(), OsStr::new("mandara").to_owned(), OsStr::new("--apply").to_owned()].to_vec()
-}
-
-/// A fresh install is handled by `mandara install`. This only refreshes a
-/// login screen that is already active, so updates take effect at the next
-/// login without a separate manual step. Best effort: a missing privilege
-/// helper or a refusal leaves the old greeter in place and is logged.
-fn greeter_refresh_stamp(version: &str) -> PathBuf {
-    mandara_config::paths::state_dir().join("greeter-refresh").join(version)
-}
-
-/// This process's own image: the inode root will copy through
-/// [`mandara_config::admin::setup_and_run`].
-fn running_image() -> PathBuf {
-    #[cfg(target_os = "linux")]
-    {
-        PathBuf::from(format!("/proc/{}/exe", std::process::id()))
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        std::env::current_exe().unwrap_or_default()
-    }
-}
-
-/// Claim the per-version stamp with exclusive creation (`O_EXCL`).
-/// `Ok(true)` — we own the refresh; `Ok(false)` — another process already
-/// claimed it; `Err(())` — I/O failure.
-fn claim_greeter_refresh_stamp_at(stamp: &Path, version: &str) -> Result<bool, ()> {
-    use std::io::Write as _;
-    let Some(parent) = stamp.parent() else {
-        return Err(());
-    };
-    std::fs::create_dir_all(parent).map_err(|_| ())?;
-    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(stamp) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
-        Err(_) => return Err(()),
-    };
-    if file.write_all(version.as_bytes()).is_err() {
-        // Don't leave an empty exclusive stamp that blocks later retries.
-        let _ = std::fs::remove_file(stamp);
-        return Err(());
-    }
-    Ok(true)
-}
-
-fn claim_greeter_refresh_stamp(version: &str) -> Result<bool, ()> {
-    claim_greeter_refresh_stamp_at(&greeter_refresh_stamp(version), version)
-}
-
-fn release_greeter_refresh_stamp(version: &str) {
-    let _ = std::fs::remove_file(greeter_refresh_stamp(version));
-}
-
-/// Elevate from this running image so root copies its inode into Mandara Login.
-///
-/// Returns `true` when the refresh succeeded or another process already
-/// claimed it; `false` when this attempt failed (stamp released for retry).
-fn elevate_greeter_refresh(version: &str) -> bool {
-    // The stamp is claimed before the elevated call: if the update CLI is
-    // invoked again (a supervised shell restarting, a retry), we must not
-    // prompt for authorization or touch the login screen a second time.
-    // Exclusive creation makes concurrent Apply processes race-safe. A
-    // failed elevate releases the stamp so a later retry can try again.
-    match claim_greeter_refresh_stamp(version) {
-        Ok(true) => {}
-        Ok(false) => return true,
-        Err(()) => {
-            tracing::warn!("could not record the Mandara Login refresh for {version}");
-            return false;
-        }
-    }
-    let Ok((program, argv)) = mandara_config::admin::setup_and_run(greeter_refresh_argv()) else {
-        release_greeter_refresh_stamp(version);
-        tracing::warn!("could not prepare the admin helper to refresh Mandara Login");
-        return false;
-    };
-    match Command::new(program).args(argv).stdout(Stdio::null()).stderr(Stdio::null()).status() {
-        Ok(status) if status.success() => {
-            tracing::info!("refreshed the installed Mandara Login copy");
-            true
-        }
-        Ok(status) => {
-            release_greeter_refresh_stamp(version);
-            tracing::warn!("Mandara Login refresh exited with {status}");
-            false
-        }
-        Err(error) => {
-            release_greeter_refresh_stamp(version);
-            tracing::warn!("could not refresh Mandara Login: {error}");
-            false
-        }
-    }
-}
-
+/// Mandara Login runs a separate root-owned copy: keeps it on `version`
+/// (just installed as `exe`) when it is already the login screen. A
+/// refusal never fails the update; it says how to retry.
 fn refresh_installed_greeter(exe: &Path, version: &str) {
-    let probe = mandara_greeter::install_probe::InstallerProbe;
-    if !probe.active() || !probe.outdated(exe) {
-        return;
+    match refresh::refresh(exe, version, false) {
+        Outcome::NotNeeded | Outcome::AlreadyClaimed => {}
+        Outcome::Refreshed => println!("updated the login screen (Mandara Login) to {version}"),
+        Outcome::Failed(why) => println!("the login screen still runs an older copy of Mandara ({why}); update it from Studio → Login & Lock Screens → Login, or run `mandara update apply` again"),
     }
-    // Root copies this process's inode via `/proc/<pid>/exe`. After an
-    // update the still-running process is the old image, so re-invoke the
-    // just-installed binary to elevate from the new one.
-    if !mandara_config::admin::same_contents(&running_image(), exe) {
-        match Command::new(exe).args(["update", "refresh-greeter", version]).stdout(Stdio::null()).stderr(Stdio::null()).status() {
-            Ok(status) if status.success() => {}
-            Ok(status) => tracing::warn!("Mandara Login refresh exited with {status}"),
-            Err(error) => tracing::warn!("could not refresh Mandara Login: {error}"),
-        }
-        return;
-    }
-    let _ = elevate_greeter_refresh(version);
 }
 
 pub fn main(args: UpdateArgs) -> Result<()> {
@@ -329,10 +222,17 @@ pub fn main(args: UpdateArgs) -> Result<()> {
             }
             Ok(())
         }
-        Action::RefreshGreeter { version } => {
-            // Invoked only by `update apply` after installing this binary.
-            // Non-zero exit lets the parent warn without failing the shell update.
-            if elevate_greeter_refresh(&version) { Ok(()) } else { std::process::exit(1) }
+        Action::RefreshGreeter { version, retry } => {
+            // Invoked by `refresh::refresh` from an older running image.
+            // Non-zero exit lets the parent report it without failing the
+            // shell update.
+            match refresh::elevate(&version, retry) {
+                Outcome::Failed(why) => {
+                    eprintln!("{why}");
+                    std::process::exit(1)
+                }
+                _ => Ok(()),
+            }
         }
         Action::Plugins { action } => plugins_main(action.unwrap_or(PluginAction::Check { json: false })),
     }
@@ -394,46 +294,4 @@ fn vetting_check() -> impl Fn(&std::path::Path, &str) -> Result<(), Finding> {
     mandara_ui::plugins::register_builtin(&mut registry);
     let reserved = mandara_plugins::vet::builtin_ids(&registry);
     move |dir, repo| mandara_plugins::vet::vet(dir, &reserved.iter().map(String::as_str).collect::<Vec<_>>(), Some(repo))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn greeter_refresh_argv_starts_with_the_subcommand() {
-        let argv = greeter_refresh_argv();
-        assert_eq!(argv.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["greeter", "use", "mandara", "--apply"]);
-    }
-
-    #[test]
-    fn greeter_refresh_stamp_is_per_version() {
-        let first = greeter_refresh_stamp("0.42.3");
-        let second = greeter_refresh_stamp("0.42.4");
-        assert_ne!(first, second);
-        assert!(first.ends_with("0.42.3"));
-    }
-
-    #[test]
-    fn greeter_refresh_stamp_claim_is_exclusive() {
-        let dir = tempfile::tempdir().unwrap();
-        let stamp = dir.path().join("greeter-refresh").join("0.42.3");
-        assert_eq!(claim_greeter_refresh_stamp_at(&stamp, "0.42.3"), Ok(true));
-        assert_eq!(std::fs::read_to_string(&stamp).unwrap(), "0.42.3");
-        assert_eq!(claim_greeter_refresh_stamp_at(&stamp, "0.42.3"), Ok(false));
-    }
-
-    /// A directory where the stamp path should be a file makes `write_all`
-    /// fail after `create_new` cannot apply; the claim must not leave a
-    /// blocking entry. Simulated by claiming onto a path whose parent is a
-    /// file (create_dir_all fails) — and separately by removing after a
-    /// successful claim to show release clears the way for a retry.
-    #[test]
-    fn greeter_refresh_stamp_release_allows_retry() {
-        let dir = tempfile::tempdir().unwrap();
-        let stamp = dir.path().join("greeter-refresh").join("0.42.3");
-        assert_eq!(claim_greeter_refresh_stamp_at(&stamp, "0.42.3"), Ok(true));
-        let _ = std::fs::remove_file(&stamp);
-        assert_eq!(claim_greeter_refresh_stamp_at(&stamp, "0.42.3"), Ok(true));
-    }
 }
