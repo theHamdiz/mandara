@@ -43,6 +43,19 @@ pub(crate) fn reconcile(before: &PluginsConfig, after: &mut PluginsConfig) {
     }
 }
 
+/// Raises `merged`'s counts to at least `disk`'s: local edits replayed onto
+/// a newer file (a reload, or a save or read finishing) can't lower a count
+/// another writer raised meanwhile, so a reader still sees its switch-off.
+/// Nothing is copied unless a count is raised.
+pub(crate) fn keep_greater(disk: &PluginsConfig, merged: &mut std::sync::Arc<crate::ShellConfig>) {
+    if disk.switch_offs.iter().any(|(id, &count)| merged.plugins.switch_offs(id) < count) {
+        let plugins = &mut std::sync::Arc::make_mut(merged).plugins;
+        for (id, &count) in &disk.switch_offs {
+            raise(plugins, id, count);
+        }
+    }
+}
+
 /// Raises `id`'s count in `after` to at least `count`.
 fn raise(after: &mut PluginsConfig, id: &str, count: u32) {
     match after.switch_offs.get_mut(id) {
