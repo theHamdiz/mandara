@@ -17,6 +17,10 @@ pub struct ConfigPatch {
 enum Part {
     Key(String),
     Item { field: String, id: String },
+    /// One string of a plain list, last in a path: its edit's value says
+    /// whether the list holds it. A build without this part refuses the
+    /// whole patch rather than misread it as removing the list.
+    Member { member: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -189,12 +193,35 @@ impl ConfigPatch {
                         (None, None) => {}
                     }
                 }
+                Part::Member { member } => {
+                    let array = parent
+                        .as_array_mut()
+                        .ok_or_else(|| anyhow::anyhow!("preference parent is not a list"))?;
+                    let present = edit.value.as_ref().and_then(Value::as_bool);
+                    ensure!(present.is_some(), "a list member edit says whether it is present");
+                    if present == Some(true) {
+                        if !array.iter().any(|item| item.as_str() == Some(member)) {
+                            array.push(Value::String(member.clone()));
+                        }
+                    } else {
+                        array.retain(|item| item.as_str() != Some(member));
+                    }
+                }
             }
         }
         let mut next: ShellConfig = serde_json::from_value(root)?;
         crate::plugin_grants::reconcile(&config.plugins, &mut next.plugins);
         next.integrations.app_themes.validate()?;
         Ok(next)
+    }
+
+    /// Puts `member` into the string list at `path` (`present`) or takes
+    /// every copy out, leaving the entries others put there since as they
+    /// are (a list edit from [`Self::between`] replaces the whole list).
+    pub fn member(&mut self, path: &[&str], member: &str, present: bool) {
+        let mut path: Vec<Part> = path.iter().map(|key| Part::Key((*key).into())).collect();
+        path.push(Part::Member { member: member.into() });
+        self.edit(&path, Some(Value::Bool(present)));
     }
 
     pub fn is_empty(&self) -> bool {
@@ -243,6 +270,7 @@ fn at<'a>(mut value: &'a mut Value, path: &[Part]) -> Result<Option<&'a mut Valu
                 };
                 value = item;
             }
+            Part::Member { .. } => anyhow::bail!("a list member ends its path"),
         }
     }
     Ok(Some(value))
@@ -252,6 +280,29 @@ fn at<'a>(mut value: &'a mut Value, path: &[Part]) -> Result<Option<&'a mut Valu
 mod tests {
     use super::*;
     use crate::desktop_widgets::{DesktopWidget, MonitorWidget, WidgetKind};
+
+    /// A member edit moves one string in or out of a plain list and keeps
+    /// what others put there; a build that doesn't know it refuses it.
+    #[test]
+    fn a_member_edit_moves_only_its_own_entry() {
+        let mut latest = ShellConfig::default();
+        latest.plugins.disabled = vec!["window-switcher".into(), "clock".into()];
+        let mut patch = ConfigPatch::default();
+        patch.member(&["plugins", "disabled"], "screen-time", true);
+        patch.member(&["plugins", "disabled"], "clock", false);
+        patch.member(&["plugins", "enabled"], "screen-time", false);
+        let next = patch.apply(&latest).unwrap();
+        assert_eq!(next.plugins.disabled, ["window-switcher", "screen-time"]);
+        let again = patch.apply(&next).unwrap();
+        assert_eq!(again.plugins.disabled, next.plugins.disabled, "idempotent");
+        // Through the wire, unchanged.
+        let wire: ConfigPatch = serde_json::from_str(&serde_json::to_string(&patch).unwrap()).unwrap();
+        assert_eq!(wire.apply(&latest).unwrap(), next);
+        // An older build knows only a key (a string) or an item (`field`
+        // and `id`): neither reads this part, so it refuses the patch.
+        let json = serde_json::to_value(&patch).unwrap();
+        assert_eq!(json["edits"][0]["path"][2], serde_json::json!({ "member": "screen-time" }));
+    }
 
     #[test]
     fn renaming_a_profile_preserves_concurrent_output_edits() {
