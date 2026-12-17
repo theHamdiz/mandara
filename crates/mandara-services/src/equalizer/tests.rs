@@ -25,12 +25,14 @@ struct FakeAudio {
     on_eq: usize,
     leave_after: Option<usize>,
     naps: usize,
+    /// How often the server was asked.
+    snapshots: usize,
 }
 
 impl FakeAudio {
     fn new(log: Rc<RefCell<Log>>) -> Self {
         let sinks = vec![device("speakers", 1000), device("hdmi", 500)];
-        Self { log, default: Some("speakers".into()), sinks, server: true, sink_appears: true, live_ok: true, defaults: Vec::new(), live: Vec::new(), on_eq: 0, leave_after: Some(0), naps: 0 }
+        Self { log, default: Some("speakers".into()), sinks, server: true, sink_appears: true, live_ok: true, defaults: Vec::new(), live: Vec::new(), on_eq: 0, leave_after: Some(0), naps: 0, snapshots: 0 }
     }
 
     fn eq_up(&self) -> bool {
@@ -44,6 +46,7 @@ fn device(name: &str, priority: i64) -> Sink {
 
 impl Audio for &mut FakeAudio {
     fn snapshot(&mut self) -> Result<Snapshot, String> {
+        self.snapshots += 1;
         if !self.server {
             return Err("connection refused".into());
         }
@@ -281,4 +284,93 @@ fn nothing_to_clean_is_only_a_file_check() {
     // No files: returns without starting anything (no thread to wait for).
     clean_after_crash_in(&Files::in_dir(dir.path()));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn the_loop_fails_a_process_whose_sink_never_appears_without_any_server_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut audio = FakeAudio::new(Rc::default());
+    audio.sink_appears = false;
+    let now = Instant::now();
+    let mut ev = Vec::new();
+    with_worker(dir.path(), &mut audio, settings(), |w, log| {
+        w.step(now, true, &mut ev);
+        assert_eq!(ev, vec![Event::Started(1001)]);
+        // Only the timer wakes the loop from now on: no message, no event.
+        ev.clear();
+        w.step(now + CHECK_EVERY, false, &mut ev);
+        assert!(ev.is_empty(), "give it time");
+        w.step(now + SINK_TIMEOUT, false, &mut ev);
+        assert!(matches!(&ev[..], [Event::Died { .. }]), "{ev:?}");
+        assert!(matches!(w.status().problem, Some(Problem::Retrying(_))));
+        assert_eq!(log.borrow().alive(), 0);
+    });
+}
+
+#[test]
+fn the_loop_picks_up_a_sink_that_came_before_the_mixer_watch_and_then_rests() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut audio = FakeAudio::new(Rc::default());
+    let now = Instant::now();
+    let mut ev = Vec::new();
+    with_worker(dir.path(), &mut audio, settings(), |w, _| {
+        w.step(now, true, &mut ev);
+        assert!(!w.status().running, "its sink isn't there yet");
+        // The sink's arrival was missed: the next tick still takes the default.
+        ev.clear();
+        w.step(now + CHECK_EVERY, false, &mut ev);
+        assert!(w.status().running);
+        assert_eq!(w.audio.default.as_deref(), Some(conf::SINK_NAME));
+        // Settled, a tick doesn't even ask the server.
+        let asked = w.audio.snapshots;
+        w.step(now + CHECK_EVERY * 2, false, &mut ev);
+        assert_eq!(w.audio.snapshots, asked);
+    });
+}
+
+#[test]
+fn on_off_on_never_runs_two_equalizers_on_the_same_files() {
+    static FILES: Mutex<()> = Mutex::new(());
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let (started_tx, started) = mpsc::channel();
+    let until_stopped = |rx: &mpsc::Receiver<Msg>| while !matches!(rx.recv(), Ok(Msg::Stop) | Err(_)) {};
+    // On.
+    let first = {
+        let order = order.clone();
+        Equalizer::spawn(&FILES, move |rx, _| {
+            order.lock().unwrap().push("first runs");
+            started_tx.send(()).unwrap();
+            until_stopped(&rx);
+            // Handing the apps' sound over takes a while.
+            std::thread::sleep(HANDOVER_POLL * 4);
+            order.lock().unwrap().push("first ended");
+        })
+        .unwrap()
+    };
+    started.recv().unwrap();
+    // Off: returns at once, the hand-over goes on on the worker's thread.
+    let asked = Instant::now();
+    first.stop(None);
+    assert!(asked.elapsed() < HANDOVER_POLL * 2, "off never waits on the caller's thread");
+    // On again, right away.
+    let second = {
+        let order = order.clone();
+        Equalizer::spawn(&FILES, move |rx, _| {
+            order.lock().unwrap().push("second runs");
+            until_stopped(&rx);
+        })
+        .unwrap()
+    };
+    second.stop(Some(Duration::from_secs(5)));
+    assert_eq!(*order.lock().unwrap(), ["first runs", "first ended", "second runs"]);
+}
+
+#[test]
+fn an_equalizer_stopped_before_its_turn_starts_nothing() {
+    let (tx, rx) = mpsc::channel();
+    tx.send(Msg::Settings(Box::new(EqualizerSettings { preset: "night".into(), ..settings() }))).unwrap();
+    assert_eq!(asked_while_waiting(&rx, settings()).map(|s| s.preset), Some("night".to_string()), "the latest settings count");
+    tx.send(Msg::Changed).unwrap();
+    tx.send(Msg::Stop).unwrap();
+    assert!(asked_while_waiting(&rx, settings()).is_none());
 }

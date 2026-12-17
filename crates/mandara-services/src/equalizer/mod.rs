@@ -21,9 +21,8 @@ pub mod route;
 pub mod supervisor;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use mandara_config::equalizer::EqualizerSettings;
@@ -49,6 +48,13 @@ const HANDOVER_POLL: Duration = Duration::from_millis(50);
 /// How often a waiting `stop` checks that the worker is done (shell exit
 /// only; never user-perceivable).
 const STOP_POLL: Duration = Duration::from_millis(10);
+
+/// The runtime files (configuration, state) belong to one equalizer
+/// thread at a time. A new one (on again within a second of off, or the
+/// crash cleanup) waits for its turn on its own thread, never the caller's,
+/// so it never ends the process the last one is still handing over, and
+/// the last one never removes the new one's files.
+static RUNTIME: Mutex<()> = Mutex::new(());
 
 /// `pipewire` on `$PATH`.
 pub fn find_program() -> Option<PathBuf> {
@@ -225,6 +231,24 @@ impl<S: Spawner, A: Audio> Worker<S, A> {
         self.update_status(&snap, sink.is_some());
     }
 
+    /// One turn of the thread's loop once its messages are read: notices
+    /// deaths and due retries, and reconciles when something changed, or
+    /// while a running process's sink hasn't shown up. No server event may
+    /// ever come for that: it is failed after [`SINK_TIMEOUT`], and a sink
+    /// that came before the mixer watch did is still picked up.
+    pub fn step(&mut self, now: Instant, dirty: bool, events: &mut Vec<Event>) {
+        self.tick(now, events);
+        if dirty || !events.is_empty() || self.waiting_for_sink() {
+            self.reconcile(now, events);
+            self.note(events);
+        }
+    }
+
+    /// A process runs, but its sink isn't in use yet.
+    fn waiting_for_sink(&self) -> bool {
+        self.sup.running_pid().is_some() && !self.status.running
+    }
+
     /// Notices a dead process or a due retry.
     pub fn tick(&mut self, now: Instant, events: &mut Vec<Event>) {
         self.sup.tick(now, events);
@@ -299,13 +323,23 @@ impl Equalizer {
     /// Starts the equalizer with `program` (from [`find_program`]);
     /// `on_status` is called from its thread whenever the status changes.
     pub fn start(program: PathBuf, settings: EqualizerSettings, on_status: impl Fn(Status) + Send + 'static) -> std::io::Result<Self> {
-        let (tx, rx) = mpsc::channel();
-        let events_tx = tx.clone();
-        let thread = std::thread::Builder::new().name("mandara-equalizer".into()).spawn(move || {
+        Self::spawn(&RUNTIME, move |rx, tx| {
+            let Some(settings) = asked_while_waiting(&rx, settings) else { return };
             let sup = Supervisor::new(process::Real, Files::runtime(), program);
             let audio = RealAudio { cli: crate::updates::find_program(CLI) };
             let worker = Worker::new(sup, audio, settings);
-            run(worker, rx, events_tx, &on_status);
+            run(worker, rx, tx, &on_status);
+        })
+    }
+
+    /// Runs `body` on the equalizer's thread once it holds `files`, the
+    /// lease on the runtime files.
+    fn spawn(files: &'static Mutex<()>, body: impl FnOnce(mpsc::Receiver<Msg>, mpsc::Sender<Msg>) + Send + 'static) -> std::io::Result<Self> {
+        let (tx, rx) = mpsc::channel();
+        let events_tx = tx.clone();
+        let thread = std::thread::Builder::new().name("mandara-equalizer".into()).spawn(move || {
+            let _turn = files.lock().unwrap_or_else(PoisonError::into_inner);
+            body(rx, events_tx);
         })?;
         Ok(Self { tx, thread: Some(thread) })
     }
@@ -338,6 +372,19 @@ impl Drop for Equalizer {
     fn drop(&mut self) {
         let _ = self.tx.send(Msg::Stop);
     }
+}
+
+/// What was asked while the thread waited for its turn: `None` when it
+/// was stopped already (nothing starts), else the latest settings.
+fn asked_while_waiting(rx: &mpsc::Receiver<Msg>, mut settings: EqualizerSettings) -> Option<EqualizerSettings> {
+    for msg in rx.try_iter() {
+        match msg {
+            Msg::Stop => return None,
+            Msg::Settings(s) => settings = *s,
+            Msg::Changed | Msg::Refresh => {}
+        }
+    }
+    Some(settings)
 }
 
 fn run<S: Spawner, A: Audio>(mut w: Worker<S, A>, rx: mpsc::Receiver<Msg>, tx: mpsc::Sender<Msg>, on_status: &dyn Fn(Status)) {
@@ -380,12 +427,7 @@ fn run<S: Spawner, A: Audio>(mut w: Worker<S, A>, rx: mpsc::Receiver<Msg>, tx: m
             return;
         }
         let before = w.status().clone();
-        let now = Instant::now();
-        w.tick(now, &mut events);
-        if dirty || !events.is_empty() {
-            w.reconcile(now, &mut events);
-            w.note(&events);
-        }
+        w.step(Instant::now(), dirty, &mut events);
         if *w.status() != before {
             on_status(w.status().clone());
         }
@@ -405,6 +447,7 @@ fn clean_after_crash_in(files: &Files) {
     }
     let files = files.clone();
     let _ = std::thread::Builder::new().name("mandara-equalizer-cleanup".into()).spawn(move || {
+        let _turn = RUNTIME.lock().unwrap_or_else(PoisonError::into_inner);
         let sup = Supervisor::new(process::Real, files, Path::new(PROGRAM).to_path_buf());
         let mut w = Worker::new(sup, RealAudio { cli: None }, EqualizerSettings::default());
         w.clean_stale();
