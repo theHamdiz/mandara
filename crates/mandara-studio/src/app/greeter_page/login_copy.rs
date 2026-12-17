@@ -86,6 +86,9 @@ impl GreeterPage {
                 this.login_copy.busy = false;
                 this.message = Some(match outcome {
                     Outcome::Failed(why) => (false, tf("The login screen wasn't updated: {reason}", &[("reason", &why)])),
+                    // Another login screen was chosen meanwhile: the row
+                    // goes with the next check.
+                    Outcome::Skipped => (false, t("The login screen wasn't updated").to_string()),
                     _ => (true, t("The login screen is up to date").to_string()),
                 });
                 spawn_check(cx);

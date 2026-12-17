@@ -701,6 +701,21 @@ fn a_failed_refresh_suggests_a_refresh_only_command() {
     assert!(text.contains("could not update Mandara Login; run: sudo mandara greeter use mandara --apply --refresh-only\n"), "{text}");
 }
 
+/// A refresh root skipped (another login screen chosen meanwhile) is
+/// neither reported as done nor as a failure.
+#[test]
+fn a_skipped_refresh_is_not_reported_as_an_update() {
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo", "greetd", "cage"]);
+    let b = f.home().join(".local/bin/mandara").display().to_string();
+    host.codes.insert(format!("sudo {b} greeter use mandara --apply --refresh-only"), super::LOGIN_REFRESH_SKIPPED);
+    let probe = FakeProbe { active: true, outdated: true, ..Default::default() };
+    run(&mut host, &probe, f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
+    let text = host.text();
+    assert!(!text.contains("Mandara Login updated") && !text.contains("could not update Mandara Login"), "{text}");
+    assert!(text.contains("another login screen was chosen meanwhile"), "{text}");
+}
+
 /// Where Mandara Login isn't the login screen yet, the hint is the switch.
 #[test]
 fn an_inactive_login_screen_suggests_the_switch() {

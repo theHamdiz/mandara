@@ -135,6 +135,7 @@ fn refresh_installed_greeter(exe: &Path, version: &str) {
     match refresh::refresh(exe, version, false) {
         Outcome::NotNeeded | Outcome::AlreadyClaimed => {}
         Outcome::Refreshed => println!("updated the login screen (Mandara Login) to {version}"),
+        Outcome::Skipped => println!("another login screen was chosen meanwhile; Mandara Login was left as it is"),
         Outcome::Failed(why) => println!("the login screen still runs an older copy of Mandara ({why}); update it from Studio → Login & Lock Screens → Login, or run `mandara update apply` again"),
     }
 }

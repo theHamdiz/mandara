@@ -283,7 +283,7 @@ fn a_refresh_only_switch_never_switches_and_keeps_the_kiosk_config() {
     let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap().refresh_only(&f.root());
     assert!(plan.commands.is_empty() && plan.undo.is_empty());
     let mut rec = Recorder::default();
-    assert!(plan.perform(&f.root(), true, &mut rec).unwrap().contains("nothing changed"));
+    assert!(matches!(plan.perform_outcome(&f.root(), true, &mut rec), Ok(Applied::Skipped(_))));
     assert!(rec.log.is_empty(), "{:?}", rec.log);
     assert_eq!(f.root().read(GREETD_CONFIG).as_deref(), Some(SDDM_CONFIG));
     assert!(backups(&f.root()).is_empty());
@@ -332,6 +332,13 @@ fn an_already_active_refresh_reloads_systemd_for_the_drop_in() {
     let mut rec = Recorder::default();
     plan.perform(&f.root(), false, &mut rec).unwrap();
     assert!(rec.log.is_empty());
+    // The drop-in is now written but systemd never reloaded: the next
+    // applied run reloads although there is nothing to write.
+    let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap();
+    assert!(plan.console.is_none() && !plan.install_mandara);
+    let mut rec = Recorder::default();
+    assert!(plan.perform(&f.root(), true, &mut rec).unwrap().contains("nothing changed"));
+    assert_eq!(rec.log, ["systemctl daemon-reload"]);
     assert_eq!(crate::console_unit::reload_command(&f.root().as_freebsd()), None);
 }
 
@@ -450,8 +457,101 @@ fn switch_then_restore_latest() {
     let mut rec = Recorder::default();
     restore.perform(&f.root(), true, &mut rec).unwrap();
     assert_eq!(f.read(GREETD_CONFIG).as_deref(), Some(SDDM_CONFIG));
-    assert_eq!(rec.log, ["systemctl disable greetd.service", "systemctl enable sddm.service"]);
+    // The backup removed the drop-in the switch added: systemd reloads.
+    assert!(f.root().read(crate::console_unit::DROPIN).is_none());
+    assert_eq!(rec.log, ["systemctl disable greetd.service", "systemctl enable sddm.service", "systemctl daemon-reload"]);
     assert!(RestorePlan::build(&f.root(), "1999").unwrap_err().contains(&ids[0]));
+}
+
+/// The previous login manager comes back even when the console drop-in's
+/// reload fails; that is reported after.
+#[test]
+fn restore_switches_back_before_tidying_the_drop_in() {
+    let f = arch_with_sddm();
+    SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap().perform(&f.root(), true, &mut Recorder::default()).unwrap();
+    let restore = RestorePlan::build(&f.root(), "latest").unwrap();
+    let mut rec = Recorder { fail_on: Some("systemctl daemon-reload".into()), ..Recorder::default() };
+    let err = restore.perform(&f.root(), true, &mut rec).unwrap_err();
+    assert_eq!(rec.log, ["systemctl disable greetd.service", "systemctl enable sddm.service", "systemctl daemon-reload"]);
+    assert!(err.contains("display manager switched back") && err.contains("Restored, but"), "{err}");
+    assert_eq!(f.read(GREETD_CONFIG).as_deref(), Some(SDDM_CONFIG));
+}
+
+/// Only the Mandara program running `greeter`, or a compositor given
+/// Mandara's login config, is Mandara Login; a Mandara path elsewhere in
+/// another greeter's command is not.
+#[test]
+fn mandara_login_is_told_by_its_program() {
+    for command in [
+        mandara_command(),
+        Kiosk::Niri.command(),
+        Kiosk::Hyprland.command(),
+        "cage -s -- /usr/local/lib/mandara/mandara-greeter greeter".to_string(),
+        "cage -s -m last -- /usr/local/lib/mandara/mandara-greeter greeter".to_string(),
+        "niri -c /etc/mandara/greeter-niri.kdl".to_string(),
+        "Hyprland --config /etc/mandara/greeter-hyprland.conf".to_string(),
+        "Hyprland --config=/etc/mandara/greeter-hyprland.lua".to_string(),
+        "env WLR_RENDERER=gles2 cage -s -- /home/me/.local/bin/mandara greeter".to_string(),
+        "cage -s -- \"/usr/local/lib/mandara/mandara-greeter\" greeter".to_string(),
+    ] {
+        assert_eq!(greeter_in_command(&command), Some(MANDARA), "{command}");
+    }
+    for (command, greeter) in [
+        ("env XDG_CONFIG_HOME=/etc/mandara cage -s -- regreet", Some("regreet")),
+        ("cage -s -- regreet --config /etc/mandara/regreet.toml", Some("regreet")),
+        ("tuigreet --greeting mandara --time", Some("tuigreet")),
+        ("/usr/local/lib/mandara/mandara-greeter greeter handoff -- cage -s -- gtkgreet", Some("gtkgreet")),
+        ("cage -s -- /opt/mandara/kiosk", None),
+    ] {
+        assert_eq!(greeter_in_command(command), greeter, "{command}");
+    }
+}
+
+/// A refresh never puts Mandara Login back over a switch that finished
+/// while it waited, nor writes over a file that changed meanwhile.
+#[test]
+fn a_refresh_respects_a_switch_that_finished_meanwhile() {
+    let f = arch_with_sddm();
+    f.dm("greetd.service").greetd("[default_session]\ncommand = \"cage -s -- /usr/local/lib/mandara/mandara-greeter greeter\"\n");
+    let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap().refresh_only(&f.root());
+    assert!(!plan.already_active, "an older command to migrate");
+    // Someone switched to tuigreet after the refresh was planned.
+    let tuigreet = "[default_session]\ncommand = \"tuigreet --time\"\n";
+    f.greetd(tuigreet);
+    let mut rec = Recorder::default();
+    assert_eq!(plan.perform_outcome(&f.root(), true, &mut rec), Ok(Applied::Skipped("Mandara Login is no longer the login screen; nothing changed.".into())));
+    assert_eq!(f.read(GREETD_CONFIG).as_deref(), Some(tuigreet));
+    assert!(rec.log.is_empty() && backups(&f.root()).is_empty());
+    // Still Mandara Login, but greetd's config changed meanwhile: refused.
+    f.greetd("[default_session]\ncommand = \"cage -s -- /usr/local/lib/mandara/mandara-greeter greeter\"\n");
+    let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap().refresh_only(&f.root());
+    let edited = "# edited\n[default_session]\ncommand = \"cage -s -- /usr/local/lib/mandara/mandara-greeter greeter\"\n";
+    f.greetd(edited);
+    let err = plan.perform_outcome(&f.root(), true, &mut Recorder::default()).unwrap_err();
+    assert!(err.contains("changed while") && err.contains("nothing was changed"), "{err}");
+    assert_eq!(f.read(GREETD_CONFIG).as_deref(), Some(edited));
+}
+
+/// A refresh's backup keeps the files, but `restore latest` still undoes
+/// the switch that made Mandara Login the login screen.
+#[test]
+fn restore_latest_passes_over_refresh_backups() {
+    let f = arch_with_sddm();
+    SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap().perform(&f.root(), true, &mut Recorder::default()).unwrap();
+    let [switch] = backups(&f.root()).try_into().unwrap();
+    // An older greetd command: the refresh migrates it, with a backup.
+    f.dm("greetd.service").greetd("[default_session]\ncommand = \"cage -s -- /usr/local/lib/mandara/mandara-greeter greeter\"\n");
+    let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap().refresh_only(&f.root());
+    let out = plan.perform(&f.root(), true, &mut Recorder::default()).unwrap();
+    assert!(out.contains("Undo: sudo mandara greeter restore"), "{out}");
+    let ids = backups(&f.root());
+    assert_eq!(ids.len(), 2);
+    let refresh = ids.iter().find(|id| **id != switch).unwrap().clone();
+    let latest = RestorePlan::build(&f.root(), "latest").unwrap();
+    assert_eq!(latest.id, switch, "latest is the switch, not the refresh");
+    assert!(latest.manifest.units_switched);
+    let by_id = RestorePlan::build(&f.root(), &refresh).unwrap();
+    assert!(by_id.manifest.refresh && by_id.describe().contains("refresh"), "{}", by_id.describe());
 }
 
 #[test]

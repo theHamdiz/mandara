@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use mandara_install::LoginProbe as _;
+use mandara_install::installer::LOGIN_REFRESH_SKIPPED;
 
 /// How a refresh went.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +26,8 @@ pub enum Outcome {
     Refreshed,
     /// Another process already refreshes this version.
     AlreadyClaimed,
+    /// Root found another login screen chosen meanwhile and changed nothing.
+    Skipped,
     /// It couldn't: no admin helper, the password prompt was refused or
     /// dismissed, or the elevated step failed. The text says why.
     Failed(String),
@@ -75,6 +78,7 @@ pub fn exit_code(outcome: &Outcome) -> i32 {
     match outcome {
         Outcome::NotNeeded | Outcome::Refreshed => 0,
         Outcome::AlreadyClaimed => ALREADY_CLAIMED_EXIT,
+        Outcome::Skipped => LOGIN_REFRESH_SKIPPED,
         Outcome::Failed(_) => 1,
     }
 }
@@ -84,6 +88,7 @@ fn child_outcome(code: Option<i32>, output: impl FnOnce() -> String) -> Outcome 
     match code {
         Some(0) => Outcome::Refreshed,
         Some(ALREADY_CLAIMED_EXIT) => Outcome::AlreadyClaimed,
+        Some(LOGIN_REFRESH_SKIPPED) => Outcome::Skipped,
         _ => Outcome::Failed(output()),
     }
 }
@@ -187,21 +192,39 @@ pub fn elevate(version: &str, retry: bool) -> Outcome {
     elevate_with(&stamp(version), version, retry, || {
         let (program, argv) = mandara_config::admin::setup_and_run(refresh_argv()).map_err(|e| format!("could not prepare the admin helper: {e}"))?;
         let out = Command::new(program).args(argv).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
-        if out.status.success() { Ok(()) } else { Err(format!("{} ({})", tail(&out), out.status)) }
+        match out.status.code() {
+            Some(0) => Ok(Ran::Refreshed),
+            Some(LOGIN_REFRESH_SKIPPED) => Ok(Ran::Skipped),
+            _ => Err(format!("{} ({})", tail(&out), out.status)),
+        }
     })
 }
 
+/// What the elevated `greeter use mandara --refresh-only` did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ran {
+    Refreshed,
+    /// Another login screen is chosen: nothing changed.
+    Skipped,
+}
+
 /// [`elevate`] with the elevated step injected (tests).
-fn elevate_with(stamp: &Path, version: &str, retry: bool, run: impl FnOnce() -> Result<(), String>) -> Outcome {
+fn elevate_with(stamp: &Path, version: &str, retry: bool, run: impl FnOnce() -> Result<Ran, String>) -> Outcome {
     let claim = match claim_stamp_at(stamp, version, retry) {
         Ok(Some(claim)) => claim,
         Ok(None) => return Outcome::AlreadyClaimed,
         Err(()) => return Outcome::Failed(format!("could not record the login screen refresh in {}", stamp.display())),
     };
     match run() {
-        Ok(()) => {
+        Ok(Ran::Refreshed) => {
             tracing::info!("refreshed the installed Mandara Login copy for {version}");
             Outcome::Refreshed
+        }
+        // Not a refresh: nothing is recorded as done.
+        Ok(Ran::Skipped) => {
+            release_stamp_at(stamp, version, &claim);
+            tracing::info!("left the login screen alone: Mandara Login is no longer chosen");
+            Outcome::Skipped
         }
         Err(error) => {
             release_stamp_at(stamp, version, &claim);
@@ -285,7 +308,7 @@ mod tests {
     /// refreshes this version" is never reported as done.
     #[test]
     fn the_childs_outcome_crosses_the_process_boundary() {
-        for outcome in [Outcome::Refreshed, Outcome::AlreadyClaimed, Outcome::Failed("Request dismissed".into())] {
+        for outcome in [Outcome::Refreshed, Outcome::AlreadyClaimed, Outcome::Skipped, Outcome::Failed("Request dismissed".into())] {
             assert_eq!(child_outcome(Some(exit_code(&outcome)), || "Request dismissed".into()), outcome);
         }
         assert_eq!(child_outcome(None, || "killed".into()), Outcome::Failed("killed".into()));
@@ -334,20 +357,33 @@ mod tests {
         assert_eq!(refused, Outcome::Failed("Request dismissed".into()));
         assert!(!refused.ok());
         assert!(!stamp.exists(), "a refusal must not block the next try");
-        assert_eq!(elevate_with(&stamp, "0.53.2", false, || Ok(())), Outcome::Refreshed);
+        assert_eq!(elevate_with(&stamp, "0.53.2", false, || Ok(Ran::Refreshed)), Outcome::Refreshed);
         assert!(stamp.exists());
         // Done for this version: a second update process never prompts.
         let mut asked = false;
         assert_eq!(
             elevate_with(&stamp, "0.53.2", false, || {
                 asked = true;
-                Ok(())
+                Ok(Ran::Refreshed)
             }),
             Outcome::AlreadyClaimed
         );
         assert!(!asked);
         // A deliberate retry asks again.
-        assert_eq!(elevate_with(&stamp, "0.53.2", true, || Ok(())), Outcome::Refreshed);
+        assert_eq!(elevate_with(&stamp, "0.53.2", true, || Ok(Ran::Refreshed)), Outcome::Refreshed);
+    }
+
+    /// Root skipping the refresh (another login screen chosen) is neither
+    /// done nor failed, and records nothing as done for the version.
+    #[test]
+    fn a_skipped_refresh_records_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = stamp_in(dir.path(), "0.54.1");
+        let skipped = elevate_with(&stamp, "0.54.1", false, || Ok(Ran::Skipped));
+        assert_eq!(skipped, Outcome::Skipped);
+        assert!(!stamp.exists(), "a skipped refresh isn't a completed one");
+        assert_eq!(child_outcome(Some(exit_code(&Outcome::Skipped)), String::new), Outcome::Skipped);
+        assert_ne!(exit_code(&Outcome::Skipped), 0);
     }
 
     #[test]

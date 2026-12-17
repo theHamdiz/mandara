@@ -84,6 +84,11 @@ pub fn plan(root: &SysRoot, mandara: bool) -> Option<Change> {
     (previous.as_deref() != Some(want.as_str())).then_some(Change { contents: Some(want), previous })
 }
 
+/// Whether Mandara's drop-in is in place under `root`.
+pub fn installed(root: &SysRoot) -> bool {
+    root.read(DROPIN).is_some_and(|text| ours(&text))
+}
+
 /// The command that makes systemd read the changed drop-in (`None` where
 /// there is no systemd).
 pub fn reload_command(root: &SysRoot) -> Option<Vec<String>> {

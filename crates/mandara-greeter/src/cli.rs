@@ -228,7 +228,7 @@ pub fn main(args: GreeterArgs) -> Result<()> {
             }
             if refresh_only && !manager::mandara_selected(&root) {
                 println!("Mandara Login isn't the login screen; nothing changed.");
-                return Ok(());
+                std::process::exit(mandara_install::installer::LOGIN_REFRESH_SKIPPED);
             }
             // A refresh without `--compositor` must keep Niri/Hyprland logins
             // on that kiosk: defaulting to Cage would replace a working one.
@@ -268,7 +268,15 @@ pub fn main(args: GreeterArgs) -> Result<()> {
                     plan = plan.refresh_only(&root);
                 }
             }
-            println!("{}", plan.execute(&root, apply, &mut SystemRunner).map_err(anyhow::Error::msg)?);
+            match plan.execute(&root, apply, &mut SystemRunner).map_err(anyhow::Error::msg)? {
+                manager::Applied::Done(text) => println!("{text}"),
+                // Callers (updates, the installer) tell "skipped" from "done"
+                // by the exit status.
+                manager::Applied::Skipped(text) => {
+                    println!("{text}");
+                    std::process::exit(mandara_install::installer::LOGIN_REFRESH_SKIPPED);
+                }
+            }
             Ok(())
         }
         Some(GreeterAction::Restore { which, dry_run, apply }) => {

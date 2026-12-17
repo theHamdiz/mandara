@@ -85,6 +85,11 @@ pub const SETUP_AVAILABILITY: i32 = 13;
 /// The quiet log level for the setup commands the installer runs.
 const SETUP_LOG: (&str, &str) = ("RUST_LOG", "warn");
 
+/// The exit status of `mandara greeter use mandara --refresh-only` when it
+/// changed nothing because another login screen is chosen: neither done nor
+/// failed.
+pub const LOGIN_REFRESH_SKIPPED: i32 = 79;
+
 /// Mandara Login's state, asked in-process (the greeter crate implements it).
 pub trait LoginProbe {
     /// Mandara Login is the login screen (greetd runs it).
@@ -1347,13 +1352,17 @@ impl<'a> Installer<'a> {
                 let refresh = Cmd::new(&[exe_s.as_str(), "greeter", "use", "mandara", "--apply", "--refresh-only"]);
                 // The command to run by hand refreshes the same way.
                 let hint = self.root_hint(&["mandara", "greeter", "use", "mandara", "--apply", "--refresh-only"]);
-                if self.as_root(refresh.io(Io::Quiet)) {
-                    if !self.dry() {
-                        self.say(Level::Ok, "Mandara Login updated");
-                        self.say(Level::Detail, "the console stays blank in the login screen's colour from boot to desktop");
-                    }
+                if self.dry() {
+                    self.as_root(refresh.io(Io::Quiet));
                 } else {
-                    self.say(Level::Warn, format!("could not update Mandara Login; run: {hint}"));
+                    match self.root_output(refresh.io(Io::Quiet)) {
+                        Some(out) if out.success => {
+                            self.say(Level::Ok, "Mandara Login updated");
+                            self.say(Level::Detail, "the console stays blank in the login screen's colour from boot to desktop");
+                        }
+                        Some(out) if out.code == Some(LOGIN_REFRESH_SKIPPED) => self.say(Level::Info, "another login screen was chosen meanwhile; Mandara Login left as it is"),
+                        _ => self.say(Level::Warn, format!("could not update Mandara Login; run: {hint}")),
+                    }
                 }
             } else {
                 self.say(Level::Ok, "Mandara Login is your login screen");
