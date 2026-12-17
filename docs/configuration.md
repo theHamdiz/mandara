@@ -395,7 +395,8 @@ clock and the cards too — without switching any off (the desktop menu's
 desktop edit mode shows them anyway. `desktop.widgets.animate_while_covered
 = true` keeps the widgets sampling and drawing while tiled or fullscreen
 windows cover the desktop (the audio visualizer and the depth clock's
-audio ring included); off, the default, they hold their last frame and the
+audio ring included), though never while the session is locked or the
+screens are off; off, the default, they hold their last frame and the
 spectrum tap stops, which is what saves the GPU while they can't be seen.
 Live wallpapers ([Video wallpapers](#video-wallpapers)) and the online
 feeds (`GitHub`, exchange rates, AI usage, games) pause under windows

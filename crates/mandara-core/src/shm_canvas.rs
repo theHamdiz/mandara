@@ -1285,6 +1285,20 @@ impl Host {
             .is_none_or(|c| c.frame_pending.is_none_or(|t| t.elapsed() >= FRAME_TIMEOUT))
     }
 
+    /// How long until [`Host::frame_ready`] turns true without a frame
+    /// callback: zero when none is outstanding (or it timed out), else what
+    /// is left of [`FRAME_TIMEOUT`]. A callback that does arrive wakes
+    /// [`Host::wait`] sooner, so this is the latest a caller must sleep.
+    pub fn frame_wait(&self, id: u32) -> Duration {
+        self.state
+            .outputs
+            .iter()
+            .find(|o| o.global == id)
+            .and_then(|o| o.canvas.as_ref())
+            .and_then(|c| c.frame_pending)
+            .map_or(Duration::ZERO, |t| FRAME_TIMEOUT.saturating_sub(t.elapsed()))
+    }
+
     /// How long a requested frame callback has gone unanswered (`None` when
     /// none is outstanding). Compositors only send them to surfaces that
     /// are visible, so a long wait means the output's desktop is covered:

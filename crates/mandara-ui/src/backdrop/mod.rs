@@ -606,7 +606,8 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
     let date = (w.enabled && w.desktop_clock && w.show_date).then(|| desktop::date_line(&cfg, w.show_weather, cx));
     let video_play = video_outputs(&cfg, outputs, dark, cx);
     let ring = if w.enabled && w.desktop_clock && w.audio_ring && crate::wallpaper::audio_playing(cx) {
-        outputs.iter().filter(|o| cfg.desktop.widgets.animate_while_covered || crate::wallpaper::desktop_visible(o, cx)).cloned().collect()
+        let covered = live_while_covered(&cfg, || session_held(cx));
+        outputs.iter().filter(|o| covered || crate::wallpaper::desktop_visible(o, cx)).cloned().collect()
     } else {
         Vec::new()
     };
@@ -1930,7 +1931,7 @@ impl Renderer {
                 at(p.deadline.saturating_duration_since(now));
             }
             if out.ring > 0.0 {
-                at(out.ring_painted.map_or(Duration::ZERO, |t| RING_FRAME.saturating_sub(now.saturating_duration_since(t))));
+                at(frame_wake(RING_FRAME, out.ring_painted, host.frame_wait(out.id), now));
             } else if scene.ring.contains(&out.name) && scene.wallpaper.audio_ring {
                 at(RING_POLL);
             }
@@ -1939,13 +1940,37 @@ impl Renderer {
             }
             if !scene.widgets.items.is_empty() && out.geom.is_some() {
                 let names: Vec<&str> = out.aliases.iter().map(String::as_str).collect();
-                if let Some(d) = widgets::next_wake(&out.widgets, &names, &scene.widgets, &self.wshared, chrono::Local::now(), now) {
+                if let Some(d) = widgets::next_wake(&out.widgets, &names, &scene.widgets, &self.wshared, chrono::Local::now(), now, host.frame_wait(out.id)) {
                     at(d);
                 }
             }
         }
         wake
     }
+}
+
+/// Widgets, and the depth clock's audio ring, stay live on an output a
+/// window covers: the user asked for it
+/// (`desktop.widgets.animate_while_covered`) and the session isn't `held`
+/// (see [`session_held`]). Off, nothing else is read.
+pub(crate) fn live_while_covered(cfg: &mandara_config::ShellConfig, held: impl FnOnce() -> bool) -> bool {
+    cfg.desktop.widgets.animate_while_covered && !held()
+}
+
+/// The session is locked or its screens are off: no desktop can be seen,
+/// covered or not.
+pub(crate) fn session_held(cx: &App) -> bool {
+    crate::lock::is_locked() || crate::powerctl::idle::manager(cx).is_some_and(|m| m.read(cx).screens_off())
+}
+
+/// When a live plane painted at `last` (every `period`) next needs a step:
+/// a period after its last paint, but never before the compositor can take
+/// a frame. `frame_wait` is [`Host::frame_wait`], zero once the last frame
+/// callback came or timed out. A covered output whose callbacks are
+/// withheld would otherwise get a zero wait on every pass and spin until
+/// the timeout; a callback that does arrive wakes the loop sooner.
+pub(crate) fn frame_wake(period: Duration, last: Option<Instant>, frame_wait: Duration, now: Instant) -> Duration {
+    last.map_or(Duration::ZERO, |t| period.saturating_sub(now.saturating_duration_since(t))).max(frame_wait)
 }
 
 /// The ready depth mask for `want`, if depth applies to it.
@@ -2951,6 +2976,44 @@ mod tests {
 
     fn geom() -> Geom {
         Geom { logical: (2560, 1440), physical: (3840, 2160), scale120: 180 }
+    }
+
+    /// A covered output whose frame callbacks are withheld: the ring and a
+    /// visualizer that are due must sleep until the compositor can take a
+    /// frame, never get a zero wait (a busy loop until the timeout).
+    #[test]
+    fn a_due_frame_never_spins_while_its_callback_is_outstanding() {
+        let start = Instant::now();
+        let now = start + Duration::from_secs(1);
+        let visualizer_60 = Duration::from_secs_f32(1.0 / 60.0);
+        for period in [RING_FRAME, visualizer_60] {
+            for last in [None, Some(start), Some(now - period), Some(now)] {
+                for wait in [Duration::from_millis(1), FRAME_TIMEOUT / 2, FRAME_TIMEOUT] {
+                    let d = frame_wake(period, last, wait, now);
+                    assert!(!d.is_zero() && d >= wait, "{period:?} {last:?} {wait:?} → {d:?}");
+                }
+            }
+        }
+        // Callbacks arriving normally keep the configured frame period.
+        let ready = Duration::ZERO;
+        assert_eq!(frame_wake(RING_FRAME, Some(now), ready, now), RING_FRAME);
+        assert_eq!(frame_wake(RING_FRAME, Some(now - Duration::from_millis(10)), ready, now), RING_FRAME - Duration::from_millis(10));
+        assert_eq!(frame_wake(visualizer_60, Some(now), ready, now), visualizer_60);
+        // Due with nothing outstanding: paint at once.
+        assert_eq!(frame_wake(RING_FRAME, Some(start), ready, now), Duration::ZERO);
+        assert_eq!(frame_wake(RING_FRAME, None, ready, now), Duration::ZERO);
+    }
+
+    /// Covered outputs stay live only when asked, and never while the
+    /// session is locked or its screens are off; off, the session isn't
+    /// even looked at.
+    #[test]
+    fn covered_outputs_stay_live_only_when_asked_and_seen() {
+        let mut cfg = mandara_config::ShellConfig::default();
+        assert!(!live_while_covered(&cfg, || panic!("off reads nothing")));
+        cfg.desktop.widgets.animate_while_covered = true;
+        assert!(live_while_covered(&cfg, || false));
+        assert!(!live_while_covered(&cfg, || true), "locked or screens off");
     }
 
     #[test]

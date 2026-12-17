@@ -783,6 +783,16 @@ pub fn live_on(output: &str) -> bool {
     crate::plugins::external::live::covers(output)
 }
 
+/// Painted visualizers listen to the spectrum: one is painted, sound plays,
+/// and the desktop is in sight, or widgets keep animating while covered
+/// ([`crate::backdrop::live_while_covered`], the rule the widget scene shows
+/// them by). The depth clock's ring keeps its own rule (`clock_layer`).
+fn visualizers_listen(cfg: &mandara_config::ShellConfig, audio: impl FnOnce() -> bool, visible: impl FnOnce() -> bool, held: impl FnOnce() -> bool) -> bool {
+    cfg.desktop.widgets.painted().any(|w| matches!(w.kind, mandara_config::desktop_widgets::WidgetKind::Visualizer(_)))
+        && audio()
+        && (visible() || crate::backdrop::live_while_covered(cfg, held))
+}
+
 fn clock_visible(cfg: &mandara_config::ShellConfig, monitor: Option<&str>, editing: bool, enabled: bool) -> bool {
     cfg.wallpaper.enabled && cfg.wallpaper.desktop_clock && enabled
         && (!cfg.desktop.widgets.hidden || editing)
@@ -1163,10 +1173,7 @@ impl Render for WallpaperView {
             // Own the tap once when both the depth clock and painted widgets
             // may listen; otherwise let clock_layer open it for the ring alone.
             let spectrum = if show_clock || paint_widgets {
-                let want_vis = paint_widgets
-                    && cfg.desktop.widgets.painted().any(|w| matches!(w.kind, mandara_config::desktop_widgets::WidgetKind::Visualizer(_)))
-                    && Self::audio_playing(cx)
-                    && self.desktop_visible(cx);
+                let want_vis = paint_widgets && visualizers_listen(&cfg, || Self::audio_playing(cx), || self.desktop_visible(cx), || crate::backdrop::session_held(cx));
                 let keep_ring = show_clock && cfg.wallpaper.audio_ring && Self::audio_playing(cx) && self.desktop_visible(cx);
                 crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis || keep_ring, cx)
             } else {
@@ -1290,9 +1297,7 @@ impl Render for WallpaperView {
         self.sync_cutout(request, cx);
         // One SpectrumTap request per frame: the audio ring and painted
         // visualizers share it; a lone `false` would clear the other.
-        let want_vis = cfg.desktop.widgets.painted().any(|w| matches!(w.kind, mandara_config::desktop_widgets::WidgetKind::Visualizer(_)))
-            && Self::audio_playing(cx)
-            && self.desktop_visible(cx);
+        let want_vis = visualizers_listen(&cfg, || Self::audio_playing(cx), || self.desktop_visible(cx), || crate::backdrop::session_held(cx));
         let keep_ring = cfg.wallpaper.audio_ring && Self::audio_playing(cx) && self.desktop_visible(cx);
         let spectrum = crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis || keep_ring, cx);
         let bands = spectrum.map(|b| b.to_vec()).unwrap_or_default();
@@ -2404,6 +2409,27 @@ impl Render for PickerView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GPUI-painted visualizers on a covered output: the spectrum is asked
+    /// for when widgets keep animating while covered (else the bars stay
+    /// flat), still not while locked or with the screens off, and exactly
+    /// as before with the setting off.
+    #[test]
+    fn covered_painted_visualizers_ask_for_the_spectrum_only_when_asked() {
+        use mandara_config::desktop_widgets::{DesktopWidget, PlaneVisualizer, WidgetKind};
+        let mut cfg = mandara_config::ShellConfig::default();
+        let (sound, covered, seen, held) = (|| true, || false, || true, || true);
+        let free = || false;
+        assert!(!visualizers_listen(&cfg, sound, seen, free), "no visualizer, no tap");
+        cfg.desktop.widgets.items.push(DesktopWidget { kind: WidgetKind::Visualizer(PlaneVisualizer::default()), ..Default::default() });
+        assert!(visualizers_listen(&cfg, sound, seen, free));
+        assert!(!visualizers_listen(&cfg, || false, seen, free), "silence");
+        assert!(!visualizers_listen(&cfg, sound, covered, free), "covered, setting off");
+        cfg.desktop.widgets.animate_while_covered = true;
+        assert!(visualizers_listen(&cfg, sound, covered, free), "covered, setting on");
+        assert!(!visualizers_listen(&cfg, sound, covered, held), "locked or screens off");
+        assert!(!visualizers_listen(&cfg, || false, covered, free), "silence");
+    }
 
     /// Large shrinks box-average without a cropped copy; small ones still
     /// resample. Both land exactly on the asked size and keep the colours.

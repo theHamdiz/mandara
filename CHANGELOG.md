@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Desktop widgets can keep moving behind your windows, when you ask them to.
+
 ### New
 
 - **Desktop widgets can keep moving behind windows.** Studio → Desktop →
@@ -13,7 +15,16 @@ About → What's new shows it too.
   off by default) keeps the widgets and their audio visualizers sampling and
   drawing while tiled or fullscreen windows cover the desktop, so the
   visualizer no longer freezes in its last frame under a full tiling layout.
-  Live wallpapers and the online feeds still pause under windows.
+  Covered widgets still rest while the screen is locked or off, and live
+  wallpapers and the online feeds still pause under windows. Thanks to
+  @type3demo (#318).
+
+### Under the hood
+
+- **The desktop's audio ring and visualizers wait for the compositor.**
+  When a frame is due but the compositor hasn't taken the last one yet (it
+  often holds back frames for a covered desktop), they now sleep until it
+  can, instead of waking the desktop renderer over and over.
 
 ## 0.53.1 — 2026-12-16
 
