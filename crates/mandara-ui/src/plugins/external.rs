@@ -602,11 +602,21 @@ fn refused(reason: &str, palette: &MandaraPalette) -> AnyElement {
 /// `refresh-ms` (clamped; `0` stays event-driven). Every renderer of a
 /// plugin's view calls it, so a view refreshes wherever it is visible and
 /// stops when it is no longer drawn.
-fn follow_refresh(plugin: &Shared, window: &mut gpui::Window, cx: &mut App) {
+fn follow_refresh(plugin: &Shared, surface: SurfaceKind, window: &mut gpui::Window, cx: &mut App) {
     let refresh = plugin.borrow_mut().as_mut().map(|p| p.refresh_ms()).unwrap_or(0);
     if let Some(every) = plugin_refresh_interval(refresh, cx) {
-        redraw_in(every, window, cx);
+        redraw_in(refresh_on(surface, every), window, cx);
     }
+}
+
+/// How often a view on `surface` redraws for a plugin asking for `every`.
+/// A shell surface is its own small window and redraws alone. Studio draws
+/// a plugin's page or tab inside its one window, and GPUI redraws every
+/// view above a changed one, so each tick there rebuilds the whole Studio
+/// window (sidebar, header, the page around it): Studio refreshes a plugin
+/// at most every [`MIN_REFRESH_MS`], as reduce motion does everywhere.
+fn refresh_on(surface: SurfaceKind, every: Duration) -> Duration {
+    if surface == SurfaceKind::Studio { every.max(Duration::from_millis(MIN_REFRESH_MS)) } else { every }
 }
 
 /// The frame an extension view of `d` draws in.
@@ -642,7 +652,7 @@ fn surface_view(d: &Discovered, which: Surface, views: ViewSet, window: &mut gpu
             // bar item, panel or card draws the fresh instance at once
             // instead of the one it was created with.
             let plugin = instance(&declared, cx);
-            follow_refresh(&plugin, window, cx);
+            follow_refresh(&plugin, which.kind(), window, cx);
             follow_config(&declared, &plugin, cx);
             let bounds = window.viewport_size();
             let context = RenderContext { surface: which.kind(), outlet: String::new(), instance: String::new(), width: f32::from(bounds.width), height: f32::from(bounds.height), numerals: String::new(), calendar: String::new(), language: String::new() };
@@ -787,7 +797,7 @@ pub fn desktop_card_view(card: &str, placed: String, size: (f32, f32), window: &
             views.track(window);
             plugin_views.track(window);
             let plugin = instance(&d, cx);
-            follow_refresh(&plugin, window, cx);
+            follow_refresh(&plugin, SurfaceKind::Desktop, window, cx);
             follow_config(&d, &plugin, cx);
             // The person's choices for the widget's digits, dates and language.
             let opts: dc::PluginCardOptions = config(cx).read(cx).get().desktop.widgets.get(&placed).and_then(dc::as_card).map(dc::options).unwrap_or_default();
@@ -964,7 +974,7 @@ pub fn studio_tab_view(plugin: &str, tab: &str, width: f32, palette: &MandaraPal
     watch_grants(cx);
     let shared = instance(&d, cx);
     // Studio's pages and tabs refresh like the shell's surfaces do.
-    follow_refresh(&shared, window, cx);
+    follow_refresh(&shared, SurfaceKind::Studio, window, cx);
     follow_config(&d, &shared, cx);
     let context = RenderContext { surface: SurfaceKind::Studio, outlet: tab.to_string(), instance: String::new(), width, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() };
     if let Some(el) = draw_extension(&d, &shared, context, format!("plg-{plugin}-studio-{tab}"), palette, window, cx) {
@@ -1316,6 +1326,20 @@ mod tests {
         assert_eq!(super::clamp_plugin_refresh_ms(10, false), Some(super::REFRESH_MIN_MOTION_MS));
         assert_eq!(super::plugin_refresh_floor(true), super::MIN_REFRESH_MS);
         assert_eq!(super::plugin_refresh_floor(false), super::REFRESH_MIN_MOTION_MS);
+    }
+
+    /// A plugin's page or tab in Studio redraws the whole Studio window on
+    /// every tick, so Studio refreshes it at most every 250 ms; the shell's
+    /// own small surfaces keep the plugin's rate.
+    #[test]
+    fn studio_refreshes_plugin_views_at_a_bounded_rate() {
+        use std::time::Duration;
+        let fast = Duration::from_millis(super::REFRESH_MIN_MOTION_MS);
+        assert_eq!(super::refresh_on(super::SurfaceKind::Studio, fast), Duration::from_millis(super::MIN_REFRESH_MS));
+        assert_eq!(super::refresh_on(super::SurfaceKind::Studio, Duration::from_secs(2)), Duration::from_secs(2));
+        for shell in [super::SurfaceKind::Bar, super::SurfaceKind::Panel, super::SurfaceKind::Sidebar, super::SurfaceKind::Desktop] {
+            assert_eq!(super::refresh_on(shell, fast), fast);
+        }
     }
 
     /// `[plugins.settings]` edits are what wake desktop widgets: grants and
