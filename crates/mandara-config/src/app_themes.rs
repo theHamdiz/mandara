@@ -282,11 +282,13 @@ impl AppThemesConfig {
                 "app-template source metadata is too large"
             );
             if source.kind == CatalogKind::Builtin {
+                // Only the shipped catalogs: each has the form older
+                // versions read, so the file stays readable by them.
                 anyhow::ensure!(
-                    source.builtin_catalog().is_some_and(valid_id)
+                    source.builtin_catalog().is_some_and(|catalog| LEGACY_DEFAULTS.iter().any(|legacy| legacy.catalog == catalog))
                         && source.files_url.is_empty()
                         && source.directory_url.is_empty(),
-                    "a built-in app-template catalog is named builtin:<catalog> and has no file URLs"
+                    "a built-in app-template catalog is builtin:community or builtin:official and has no file URLs"
                 );
                 continue;
             }
@@ -500,6 +502,16 @@ mod tests {
         config = AppThemesConfig::default();
         config.sources[0].index_url = "builtin:../outside".into();
         assert!(config.validate().is_err());
+        // Only the shipped catalogs, which keep a form older versions read;
+        // another folder of the built-in assets is no catalog.
+        for catalog in ["assets", "comunity"] {
+            config = AppThemesConfig::default();
+            config.sources[0].index_url = format!("builtin:{catalog}");
+            assert!(config.validate().is_err(), "builtin:{catalog}");
+        }
+        config = AppThemesConfig::default();
+        config.sources.reverse();
+        config.validate().unwrap();
         config = AppThemesConfig::default();
         config.sources[0].kind = CatalogKind::Index;
         assert!(config.validate().is_err(), "builtin: is not an HTTPS URL");
