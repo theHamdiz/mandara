@@ -117,8 +117,9 @@ can switch off in Studio → Plugins without losing a setting.
   Switched off, even while you're on the page, it stops measuring at once
   and lets go of its graphs (a reading still on its way is thrown away,
   even if you switch it straight back on, and Home's Shell status keeps
-  its last figure instead of blinking "Not running"), then offers the
-  plugin, while
+  its last figure instead of blinking "Not running"; switched off while
+  Home shows, Home keeps its CPU trend but Performance, back on, graphs
+  nothing older than that last figure), then offers the plugin, while
   Restart and Quit stay right there and `diagnostics …` keeps answering
   for bug reports. Mandara now has 94 built-in plugins. (#330)
 

@@ -2539,9 +2539,9 @@ impl StudioView {
             )
             .into_any_element();
         };
-        let cpu_hist: Vec<f32> = m.shell.iter().map(|u| u.cpu).collect();
-        let mem_hist: Vec<f32> = m.shell.iter().map(|u| u.rss_mib).collect();
-        let vram_hist: Vec<f32> = m.shell.iter().map(|u| u.vram_mib.unwrap_or(0.0)).collect();
+        let cpu_hist: Vec<f32> = m.performance_history().map(|u| u.cpu).collect();
+        let mem_hist: Vec<f32> = m.performance_history().map(|u| u.rss_mib).collect();
+        let vram_hist: Vec<f32> = m.performance_history().map(|u| u.vram_mib.unwrap_or(0.0)).collect();
         let tile =
             |label: &'static str,
              icon_name: &'static str,

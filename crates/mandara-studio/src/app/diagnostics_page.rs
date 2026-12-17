@@ -134,12 +134,16 @@ impl StudioView {
     /// let go of the frames, memory profile and GPU sample at once, not when
     /// the loop next looks. A poll still on its way lands in the ended
     /// session and is dropped. The shared CPU and memory sampler ends too,
-    /// unless Home, which keeps its own sample, is the page showing.
+    /// unless Home, which keeps its own sample, is the page showing: then
+    /// only Performance's view of its history goes.
     pub(super) fn release_performance(&mut self, cx: &mut Context<Self>) {
         if cx.has_global::<Diagnostics>() {
             cx.global_mut::<Diagnostics>().release();
         }
-        if !super::activity::visible_page(self.section, &[Section::Home], !self.query.is_empty(), true) {
+        if super::activity::visible_page(self.section, &[Section::Home], !self.query.is_empty(), true) {
+            // Home's CPU trend stays; Performance's history goes.
+            self.perf.update(cx, |m, _| m.forget_for_performance());
+        } else {
             self.perf.update(cx, |m, _| m.end_session());
         }
     }
