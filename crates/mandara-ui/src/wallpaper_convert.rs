@@ -321,19 +321,47 @@ pub fn applied(path: &Path, cx: &mut App) {
     let used = in_use(cx);
     let state = cx.global_mut::<Conversions>();
     state.problem = None;
-    if let Some(job) = state.job.take_if(|j| unwanted((&j.source, j.apply), path, &used)) {
-        job.cancel.store(true, Ordering::Release);
+    match state.job.as_ref().map(|j| after_choice((&j.source, j.apply), path, &used)) {
+        Some(Then::Cancel) => {
+            if let Some(job) = state.job.take() {
+                job.cancel.store(true, Ordering::Release);
+            }
+        }
+        Some(Then::Unchoose) => {
+            if let Some(job) = state.job.as_mut() {
+                job.apply = false;
+                job.was = None;
+            }
+        }
+        Some(Then::Keep) | None => {}
     }
     next_waiting(cx);
 }
 
-/// Whether the running conversion (its clip, and whether you chose it) is
-/// unwanted once `path` is the wallpaper. Your earlier choice is replaced;
-/// the desktop's own request keeps running while another display, a
-/// variant or the slideshow still shows its clip (`in_use`), rather than
-/// starting over.
-fn unwanted((clip, chosen): (&Path, bool), path: &Path, in_use: &[PathBuf]) -> bool {
-    clip != path && (chosen || !in_use.iter().any(|used| used == clip))
+/// What becomes of the running conversion once `path` is the wallpaper.
+#[derive(Debug, PartialEq, Eq)]
+enum Then {
+    Keep,
+    /// Nothing shows its clip any more.
+    Cancel,
+    /// You chose its clip before, and another display, a variant or the
+    /// slideshow still shows it: it converts on for them, rather than
+    /// starting over, but no longer becomes the wallpaper.
+    Unchoose,
+}
+
+/// [`Then`] for the running conversion (its clip, and whether you chose
+/// it) once `path` is the wallpaper and `in_use` is what the config shows.
+fn after_choice((clip, chosen): (&Path, bool), path: &Path, in_use: &[PathBuf]) -> Then {
+    if clip == path {
+        Then::Keep
+    } else if !in_use.iter().any(|used| used == clip) {
+        Then::Cancel
+    } else if chosen {
+        Then::Unchoose
+    } else {
+        Then::Keep
+    }
 }
 
 /// Whether `source` is on screen now: the wallpaper a display shows (its
@@ -564,10 +592,13 @@ mod tests {
         let (old, clip, dunes) = (Path::new("/w/old.mp4"), Path::new("/w/clip.mp4"), Path::new("/w/dunes.jpg"));
         // The config already holds dunes.jpg: the clip it replaced is gone.
         let used = [dunes.to_path_buf(), clip.to_path_buf()];
-        assert!(unwanted((old, false), dunes, &used), "the replaced clip stops");
-        assert!(!unwanted((clip, false), dunes, &used), "another display still shows it");
-        assert!(unwanted((clip, true), dunes, &used), "your earlier choice is replaced");
-        assert!(!unwanted((dunes, true), dunes, &used));
+        assert_eq!(after_choice((old, false), dunes, &used), Then::Cancel, "the replaced clip stops");
+        assert_eq!(after_choice((old, true), dunes, &used), Then::Cancel, "your earlier choice nothing else shows stops");
+        assert_eq!(after_choice((clip, false), dunes, &used), Then::Keep, "another display still shows it");
+        // You chose a clip another display also waits for, then chose
+        // dunes.jpg: it converts on for that display, no longer as your pick.
+        assert_eq!(after_choice((clip, true), dunes, &used), Then::Unchoose);
+        assert_eq!(after_choice((dunes, true), dunes, &used), Then::Keep);
     }
 
     /// The ready notice says a clip plays when a display shows it, also
