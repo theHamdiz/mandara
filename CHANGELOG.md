@@ -54,7 +54,12 @@ the overview you open.
   itself keeps what the next one needs to undo it, one that can't be
   undone says why, an agent that is a link is recognized and kept as a
   link, and a Mandara that is a link to another folder no longer blocks an
-  install that replaces it. (#320)
+  install that replaces it. Undoing a stopped first install no longer
+  loses the agent it was bringing, never removes a file that took a saved
+  copy's place, and never waits on a pipe beside the binary; saved copies
+  reach the disk before anything is switched, and an update's agent step
+  settles a stopped update first, so an earlier rollback copy is never
+  mistaken for the update's own. (#320)
 
 ### Fixed
 

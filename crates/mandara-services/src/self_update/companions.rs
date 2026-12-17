@@ -522,7 +522,7 @@ pub fn install_with(api: &str, version: &str, target: &str, companion: &Companio
 /// the shell is still the one asked for.
 fn commit_settled(companion: &Companion, shell: &Path, dest: &Path, bin: &[u8], still_current: &dyn Fn() -> Result<(), String>, same_release: &dyn Fn() -> bool) -> Result<(), String> {
     let _lock = lock_for(shell)?;
-    install::recover(shell).map_err(|e| tf("An update that was stopped halfway couldn't be settled ({error}), so the {title} wasn't installed", &[("error", &e), ("title", &tr(companion.title))]))?;
+    settle(companion, shell)?;
     still_current()?;
     commit(dest, bin, &install::backup_path(shell), same_release).map_err(|e| format!("{}: {e}", dest.display()))
 }
@@ -604,20 +604,7 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
             (Some(_), None) => Err(tf("Mandara {version} has no {title} for {target}", &[("version", &info.latest), ("title", &tr(companion.title)), ("target", &info.target)])),
             (Some(shell), Some(d)) => fetch_binary(companion, d, sums, progress).and_then(|bin| {
                 progress(Progress::Step(tf("Installing {title}…", &[("title", &tr(companion.title))])));
-                let _lock = lock_for(exe)?;
-                if identity(exe).as_deref() != Some(shell) {
-                    return Err(tf("{path} changed while its companions were updating", &[("path", &exe.display())]));
-                }
-                let now = identity(&path);
-                if now.is_none() {
-                    return Ok(false);
-                }
-                if now == before {
-                    commit(&path, &bin, &shell_backup, &|| same_release(companion, &path, &shell_backup)).map_err(|e| format!("{}: {e}", path.display()))?;
-                } else if !replaced_with(&path, &bin, &access) {
-                    return Err(tf("another install changed {path} meanwhile", &[("path", &path.display())]));
-                }
-                Ok(true)
+                update_one(companion, exe, shell, &path, before.as_deref(), &bin, &same_release)
             }),
         };
         match result {
@@ -626,7 +613,7 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
             Err(e) => {
                 tracing::warn!("{} wasn't updated: {e}", companion.binary);
                 // A stale copy that couldn't be dropped is reported too.
-                let e = match shell.map(|shell| drop_stale_backup(exe, shell, &path, &shell_backup)) {
+                let e = match shell.map(|shell| drop_stale_backup(companion, exe, shell, &path, &shell_backup)) {
                     Some(Err(kept)) => format!("{e}; {kept}"),
                     _ => e,
                 };
@@ -635,6 +622,40 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
         }
     }
     out
+}
+
+/// The downloaded companion `bin` written at `path` beside the shell at
+/// `exe`, under the shell's lock, once an update of the shell stopped
+/// halfway is settled ([`settle`]: until then `mandara.old` may be the
+/// slot that update reassigned, not the copy of the shell this one
+/// replaced); only while `exe` is still `shell`. `false`: the companion
+/// was removed while it downloaded (it was `before` then), and stays
+/// removed. `same` is [`same_release`] (tests answer for it).
+fn update_one(companion: &Companion, exe: &Path, shell: &str, path: &Path, before: Option<&str>, bin: &[u8], same: &dyn Fn(&Companion, &Path, &Path) -> bool) -> Result<bool, String> {
+    let _lock = lock_for(exe)?;
+    settle(companion, exe)?;
+    if identity(exe).as_deref() != Some(shell) {
+        return Err(tf("{path} changed while its companions were updating", &[("path", &exe.display())]));
+    }
+    let now = identity(path);
+    if now.is_none() {
+        return Ok(false);
+    }
+    let shell_backup = install::backup_path(exe);
+    if now.as_deref() == before {
+        commit(path, bin, &shell_backup, &|| same(companion, path, &shell_backup)).map_err(|e| format!("{}: {e}", path.display()))?;
+    } else if !replaced_with(path, bin, &access) {
+        return Err(tf("another install changed {path} meanwhile", &[("path", &path.display())]));
+    }
+    Ok(true)
+}
+
+/// Settles an update of the shell at `exe` that stopped halfway
+/// ([`install::recover`]), so `mandara.old` is the copy of the shell the
+/// last update that switched replaced, before a companion's rollback copy
+/// is decided by it. Call with the shell locked.
+fn settle(companion: &Companion, exe: &Path) -> Result<(), String> {
+    install::recover(exe).map_err(|e| tf("An update that was stopped halfway couldn't be settled ({error}), so the {title} wasn't installed", &[("error", &e), ("title", &tr(companion.title))]))
 }
 
 /// Whether another install that replaced the companion at `path` while
@@ -699,8 +720,11 @@ fn holds(path: &Path, bytes: &[u8]) -> bool {
 /// a retry that succeeded meanwhile paired the copy with the shell's. When
 /// the lock can't be taken or the copy can't be removed, it stays, and why
 /// is returned.
-fn drop_stale_backup(exe: &Path, shell: &str, path: &Path, shell_backup: &Path) -> Result<(), String> {
+fn drop_stale_backup(companion: &Companion, exe: &Path, shell: &str, path: &Path, shell_backup: &Path) -> Result<(), String> {
     let dropped = lock_for(exe).and_then(|lock| {
+        // Stale only next to the shell's own rollback copy: an update of it
+        // stopped halfway is settled first ([`settle`]).
+        settle(companion, exe)?;
         if identity(exe).as_deref() == Some(shell) && backup_of(path, shell_backup) == Backup::Stale {
             drop_backup(path).map_err(|e| e.to_string())?;
         }
@@ -1010,6 +1034,46 @@ mod tests {
         assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent A");
     }
 
+    /// The updater's companion step, in both its branches, settles an
+    /// update of the shell stopped halfway before it looks at the shell's
+    /// rollback copy: until then `mandara.old` is the slot that update
+    /// reassigned to the shell installed now. A delayed download of the
+    /// agent for that shell keeps the agent it replaces, paired with the
+    /// shell it goes with; a failed one never drops that agent's copy.
+    #[test]
+    fn the_updaters_companion_step_settles_a_stopped_update_first() {
+        // What each release answers: the last byte is its version.
+        let same = |_: &Companion, a: &Path, s: &Path| std::fs::read(a).unwrap().last() == std::fs::read(s).unwrap().last();
+        // Shell 1 → 2; agent 1 is still to follow.
+        let (_dir, exe, agent) = shell_with_agent();
+        let shell_backup = install::backup_path(&exe);
+        std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
+        install::replace(&exe, b"\x7fELF shell 2").unwrap();
+        let (shell, before) = (identity(&exe).unwrap(), identity(&agent));
+        install::replace_stopped_before_the_switch(&exe, b"\x7fELF shell 3");
+        assert!(update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap());
+        assert_eq!(std::fs::read(&shell_backup).unwrap(), b"\x7fELF shell 1");
+        assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
+        assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 1");
+        // The rollback reaches shell 1 and its agent together.
+        assert_eq!(install::rollback(&exe).unwrap(), Vec::<String>::new());
+        assert_eq!((std::fs::read(&exe).unwrap(), std::fs::read(&agent).unwrap()), (b"\x7fELF shell 1".to_vec(), b"\x7fELF agent 1".to_vec()));
+        // Shell 2 with agent 2 (agent 1 kept with shell 1, as a repair
+        // keeps it); a newer update stops halfway, and the next agent
+        // download fails.
+        let (_dir, exe, agent) = shell_with_agent();
+        let shell_backup = install::backup_path(&exe);
+        std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
+        install::replace(&exe, b"\x7fELF shell 2").unwrap();
+        commit(&agent, b"\x7fELF agent 2", &shell_backup).unwrap();
+        assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
+        let shell = identity(&exe).unwrap();
+        install::replace_stopped_before_the_switch(&exe, b"\x7fELF shell 3");
+        drop_stale_backup(&AGENT, &exe, &shell, &agent, &shell_backup).unwrap();
+        assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
+        assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 1");
+    }
+
     /// Scenario 1: after a full update, a standalone install keeps the
     /// companion copy that goes with `mandara.old`. Scenario 2: after an
     /// update whose companion failed, it keeps the companion it replaces.
@@ -1150,16 +1214,16 @@ mod tests {
         install::replace(&exe, b"\x7fELF shell 3").unwrap();
         let shell = identity(&exe).unwrap();
         // The shell changed again since: the copy stays.
-        assert!(drop_stale_backup(&exe, "another shell", &agent, &shell_backup).is_ok());
+        assert!(drop_stale_backup(&AGENT, &exe, "another shell", &agent, &shell_backup).is_ok());
         assert!(install::backup_path(&agent).is_file());
         // A retry paired a copy with the shell's: it stays.
         commit(&agent, b"\x7fELF agent 3", &shell_backup).unwrap();
         assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
-        drop_stale_backup(&exe, &shell, &agent, &shell_backup).unwrap();
+        drop_stale_backup(&AGENT, &exe, &shell, &agent, &shell_backup).unwrap();
         assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 2");
         // Stale, with the shell unchanged: dropped, record and all.
         std::fs::remove_file(pair_path(&agent)).unwrap();
-        drop_stale_backup(&exe, &shell, &agent, &shell_backup).unwrap();
+        drop_stale_backup(&AGENT, &exe, &shell, &agent, &shell_backup).unwrap();
         assert!(!install::backup_path(&agent).exists() && !pair_path(&agent).exists());
     }
 

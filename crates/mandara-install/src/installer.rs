@@ -262,6 +262,16 @@ struct Kept {
     companions: Vec<(&'static str, PathBuf)>,
 }
 
+/// The regular file at `path`, opened for reading without waiting on it:
+/// anything else there (a FIFO with no writer, a device) is never read,
+/// and `None` is returned, as for nothing at all.
+fn open_regular(path: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    // Non-blocking makes no difference to reading a regular file.
+    file.metadata().is_ok_and(|m| m.is_file()).then_some(file)
+}
+
 /// The packs inside a release tarball for `version`.
 fn archive_packs(archive: &[u8], version: &str) -> Result<Vec<(Lang, Vec<u8>)>, String> {
     let mut out = Vec::new();
@@ -294,6 +304,12 @@ pub struct Installer<'a> {
     layer: Layer,
     /// The admin helper and Mandara Login were skipped (said once).
     root_files_skipped: bool,
+    /// Companions this run's undo of an install stopped halfway removed
+    /// (that install brought them; [`Self::undo_locked`]): still wanted,
+    /// as it meant them to be. One you removed is never here: the undo
+    /// leaves a file already gone as it is, and one it put back that you
+    /// remove later isn't counted.
+    undone: Vec<&'static str>,
 }
 
 /// The answers taken on the interactive setup screen, so the steps below
@@ -325,7 +341,7 @@ impl<'a> Installer<'a> {
         let prefix = args.prefix.as_deref().map(|p| facts.cwd.join(p));
         let paths = Paths::new(prefix.as_deref(), &facts.home, xdg);
         let privilege = Privilege::detect(facts.is_root, |p| host.has_program(p));
-        Installer { host, probe, facts, args, paths, privilege, tmp: None, kept: None, synced: false, setup: None, layer: Layer::default(), root_files_skipped: false }
+        Installer { host, probe, facts, args, paths, privilege, tmp: None, kept: None, synced: false, setup: None, layer: Layer::default(), root_files_skipped: false, undone: Vec::new() }
     }
 
     pub fn paths(&self) -> &Paths {
@@ -890,11 +906,12 @@ impl<'a> Installer<'a> {
         Ok(stage)
     }
 
-    /// The companions to install: those asked for (`--companion`) and
-    /// every one already installed in the prefix, which is kept at the
-    /// shell's version.
+    /// The companions to install: those asked for (`--companion`), every
+    /// one already installed in the prefix, which is kept at the shell's
+    /// version, and every one an undo in this run removed
+    /// ([`Self::undone`]).
     fn wanted_companions(&self) -> Vec<&'static Companion> {
-        registry::ALL.iter().copied().filter(|c| self.args.companion.iter().any(|id| id == c.id) || self.companion_path(c).is_file()).collect()
+        registry::ALL.iter().copied().filter(|c| self.args.companion.iter().any(|id| id == c.id) || self.undone.contains(&c.id) || self.companion_path(c).is_file()).collect()
     }
 
     /// Where the installed shell finds `c`: beside it
@@ -1451,7 +1468,7 @@ impl<'a> Installer<'a> {
             images.push(PathBuf::from("/proc/self/exe"));
         }
         images.extend(files::kept_copies(&self.paths.binary()));
-        let mut source = images.iter().filter_map(|p| std::fs::File::open(p).ok()).find(|f| f.metadata().ok().as_ref().and_then(registry::identity_of).as_ref() == Some(&running)).ok_or_else(refused)?;
+        let mut source = images.iter().filter_map(|p| open_regular(p)).find(|f| f.metadata().ok().as_ref().and_then(registry::identity_of).as_ref() == Some(&running)).ok_or_else(refused)?;
         let tmp = self.tmp()?;
         let copy = |source: &mut std::fs::File, path: &Path| {
             (|| {
@@ -1467,11 +1484,7 @@ impl<'a> Installer<'a> {
         let mut companions = Vec::new();
         if self.facts.exe_checkout.is_some() || !self.facts.fingerprinted {
             for c in registry::ALL {
-                let beside = exe.with_file_name(c.binary);
-                let Ok(mut file) = std::fs::File::open(&beside) else { continue };
-                if !file.metadata().is_ok_and(|m| m.is_file()) {
-                    continue;
-                }
+                let Some(mut file) = open_regular(&exe.with_file_name(c.binary)) else { continue };
                 let kept = tmp.join(c.binary);
                 copy(&mut file, &kept)?;
                 companions.push((c.id, kept));
@@ -1489,6 +1502,21 @@ impl<'a> Installer<'a> {
             return Ok(false);
         }
         let undo = files::undo_interrupted(bin).map_err(|e| tf("An install that was stopped halfway couldn't be undone ({error}); nothing else was changed", &[("error", &e)]))?;
+        // The companions it removed stay wanted (that install brought
+        // them): removed by the undo, not by you.
+        let undone: Vec<&'static str> = registry::ALL
+            .iter()
+            .filter(|c| {
+                let path = self.companion_path(c);
+                undo.restored.contains(&path) && path.symlink_metadata().is_err()
+            })
+            .map(|c| c.id)
+            .collect();
+        for id in undone {
+            if !self.undone.contains(&id) {
+                self.undone.push(id);
+            }
+        }
         if !undo.restored.is_empty() {
             let paths: Vec<String> = undo.restored.iter().map(|p| p.display().to_string()).collect();
             self.say(Level::Warn, tf("An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}", &[("paths", &paths.join(", "))]));
@@ -1517,8 +1545,9 @@ impl<'a> Installer<'a> {
     ///   release over what an update just installed);
     /// - when the installed shell is kept (the stage is that file itself),
     ///   it must still be the shell the companions were staged for;
-    /// - a staged companion that was only kept in step (not asked for) and
-    ///   was removed since stays removed;
+    /// - a staged companion that was only kept in step (not asked for, nor
+    ///   removed by this run's undo, [`Self::undone`]) and was removed since
+    ///   stays removed;
     /// - a companion installed since, which wasn't staged, would stay on an
     ///   older version beside the new shell: nothing is changed.
     fn companions_under_lock<'s>(&mut self, stage: &'s Stage, bin: &Path, installed: Option<&str>) -> Result<Vec<(&'static Companion, &'s Path)>, String> {
@@ -1531,7 +1560,7 @@ impl<'a> Installer<'a> {
         for c in registry::ALL.iter().copied() {
             let path = self.companion_path(c);
             let present = path.is_file();
-            let asked = self.args.companion.iter().any(|id| id == c.id);
+            let asked = self.args.companion.iter().any(|id| id == c.id) || self.undone.contains(&c.id);
             let title = mandara_i18n::tr(c.title);
             match stage.companions.iter().find(|(s, _)| s.id == c.id) {
                 Some((_, staged)) if asked || present => out.push((c, staged.as_path())),

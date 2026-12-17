@@ -161,7 +161,9 @@ always put things back. When a saved copy it needs is missing (or
 something else is in its place), the files stay as that install left
 them, and the install or uninstall names the copy and goes on from
 there. When another install or update changed one of those files since,
-its newer files stand. A companion from
+its newer files stand. A companion that undo removes (a first install
+that brought it) is installed again with the shell, while one you
+removed yourself stays removed. A companion from
 a local build must answer for the shell's version before anything is
 replaced, so an older `mandara-agent` left beside a newer `mandara` stops
 the install with nothing changed.

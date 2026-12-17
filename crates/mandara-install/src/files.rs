@@ -299,7 +299,8 @@ fn journal_path(first: &Path) -> PathBuf {
 
 /// Writes the journal of `entries` beside `first` atomically (synced, then
 /// renamed into place without replacing one already there, the folder
-/// synced). Each line, hex-encoded and `-` for none: the destination's,
+/// synced, which must succeed: the kept copies it names were made in that
+/// folder, their contents already synced). Each line, hex-encoded and `-` for none: the destination's,
 /// its staged file's and its kept copy's file names; then the identities
 /// the destination can have: its staged file's (which it keeps once
 /// renamed into place), the file's it replaces (`before`) and its kept
@@ -321,10 +322,24 @@ fn write_journal(first: &Path, entries: &[(tempfile::TempPath, &Path, Option<tem
     tmp.write_all(text.as_bytes())?;
     tmp.as_file().sync_all()?;
     tmp.persist_noclobber(&path).map_err(|e| e.error)?;
-    if let Ok(d) = std::fs::File::open(parent(first)) {
-        let _ = d.sync_all();
+    // The journal and the kept copies it names must be on disk before any
+    // file switches: when the folder can't be synced, nothing switches
+    // (and the journal goes again).
+    if let Err(e) = sync_folder(parent(first)) {
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
     }
     Ok(path)
+}
+
+/// Syncs the folder `dir` (its entries: names created, renamed or
+/// removed). A filesystem that can't sync folders at all (`EINVAL`) has
+/// nothing more to do.
+fn sync_folder(dir: &Path) -> std::io::Result<()> {
+    match std::fs::File::open(dir)?.sync_all() {
+        Err(e) if e.raw_os_error() == Some(libc::EINVAL) => Ok(()),
+        other => other,
+    }
 }
 
 /// Removes the journal (one already gone counts as removed).
@@ -503,8 +518,9 @@ pub fn kept_copies(first: &Path) -> Vec<PathBuf> {
 /// followed); one that can't be looked at stops the undo with an error and
 /// the journal stays. A switched destination whose kept copy is gone, or
 /// was replaced by something else, can't be put back, so the switch then
-/// stands as it is, an entry where a kept copy was is left alone, and
-/// [`Undo::not_restored`] names each.
+/// stands as it is and [`Undo::not_restored`] names each. An entry that
+/// took the place of any kept copy (its destination switched or not) is
+/// left alone: only the very copy the switch kept is ever removed.
 pub fn undo_interrupted(first: &Path) -> std::io::Result<Undo> {
     let journal = journal_path(first);
     let text = match std::fs::read_to_string(&journal) {
@@ -522,11 +538,13 @@ pub fn undo_interrupted(first: &Path) -> std::io::Result<Undo> {
     // else, can't be put back: the switch then stands as it is, as when
     // something changed since, rather than leave a journal no undo can
     // finish; each is reported, and what is there now is left alone.
+    // Every kept copy is checked, whether its destination was switched or
+    // not: an entry that took its place is never removed.
     let mut not_restored = Vec::new();
     let mut foreign = Vec::new();
-    for (e, _) in entries.iter().zip(&stands).filter(|(_, s)| **s == Stands::New) {
+    for (e, s) in entries.iter().zip(&stands) {
         let (Some(kept), r) = (&e.kept, e.restorable()?) else { continue };
-        if r != Restorable::Yes {
+        if *s == Stands::New && r != Restorable::Yes {
             not_restored.push(NotRestored { dst: e.dst.clone(), kept: kept.clone(), replaced: r == Restorable::Replaced });
         }
         if r == Restorable::Replaced {
@@ -601,7 +619,10 @@ fn keep_with(file: &Path, hard_link: bool) -> std::io::Result<tempfile::TempPath
             let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
             let copied = (|| {
                 std::io::copy(&mut std::fs::File::open(file)?, &mut out)?;
-                out.set_permissions(std::fs::metadata(file)?.permissions())
+                out.set_permissions(std::fs::metadata(file)?.permissions())?;
+                // On disk before the journal that names it is: a crash
+                // never leaves a short copy to put back.
+                out.sync_all()
             })();
             if copied.is_err() {
                 let _ = std::fs::remove_file(path);
@@ -1194,6 +1215,28 @@ mod tests {
         assert_eq!(undo, Undo { restored: Vec::new(), not_restored: vec![NotRestored { dst: shell.clone(), kept: kept.clone(), replaced: true }] });
         assert!(!interrupted(&shell));
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 2".to_vec(), b"agent 1".to_vec()));
+        assert_eq!(std::fs::read(&kept).unwrap(), b"something else");
+        let mut want = vec!["mandara".to_string(), "mandara-agent".to_string(), name];
+        want.sort();
+        assert_eq!(names(&bin), want);
+    }
+
+    /// An entry that took the place of the kept copy of a destination the
+    /// switch never reached stays too, and doesn't stop the shell from
+    /// being put back: only the very copies the switch kept are removed.
+    #[test]
+    fn a_replaced_kept_copy_of_an_unswitched_file_stays() {
+        let (_dir, bin, src) = pair_fixture();
+        let (shell, agent) = (bin.join("mandara"), bin.join("mandara-agent"));
+        stopped_after_the_shell(&src, &shell, &agent);
+        let name = names(&bin).into_iter().find(|n| n.starts_with(".mandara-agent.") && n.ends_with(KEPT_SUFFIX)).unwrap();
+        let kept = bin.join(&name);
+        std::fs::remove_file(&kept).unwrap();
+        std::fs::write(&kept, b"something else").unwrap();
+        let undo = undo_interrupted(&shell).unwrap();
+        assert_eq!(undo, Undo { restored: vec![shell.clone()], not_restored: Vec::new() });
+        assert!(!interrupted(&shell));
+        assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
         assert_eq!(std::fs::read(&kept).unwrap(), b"something else");
         let mut want = vec!["mandara".to_string(), "mandara-agent".to_string(), name];
         want.sort();

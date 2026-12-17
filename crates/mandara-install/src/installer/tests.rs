@@ -1386,6 +1386,86 @@ fn undoing_a_stopped_install_keeps_this_binary_to_install() {
     }
 }
 
+/// A first install that brought the agent and stopped after both renames
+/// is undone by a plain `mandara install` run as that shell: the agent the
+/// undo removed is still wanted, so it is installed again with the shell.
+/// One you removed yourself before that stays removed.
+#[test]
+fn a_stopped_first_install_still_brings_its_agent() {
+    for removed_by_you in [false, true] {
+        let f = Fixture::new();
+        let bin = f.home().join(".local/bin/mandara");
+        let agent = bin.with_file_name("mandara-agent");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        let src = f.dir.path().join("dl2");
+        std::fs::create_dir_all(&src).unwrap();
+        let (this, new_agent) = (src.join("mandara"), src.join("mandara-agent"));
+        std::fs::write(&this, b"\x7fELF this one").unwrap();
+        std::fs::write(&new_agent, b"\x7fELF agent new").unwrap();
+        let switch = crate::files::prepare(&[(this.as_path(), bin.as_path()), (new_agent.as_path(), agent.as_path())]).unwrap();
+        for (staged, dst, _) in &switch.entries {
+            std::fs::rename(staged, dst).unwrap();
+        }
+        std::mem::forget(switch);
+        if removed_by_you {
+            std::fs::remove_file(&agent).unwrap();
+        }
+        let facts = Facts { exe: bin.clone(), exe_identity: registry::identity(&bin), ..f.facts(Family::Arch) };
+        let mut host = local_host();
+        run(&mut host, &FakeProbe::default(), facts, InstallArgs { yes: true, no_deps: true, no_greeter: true, ..Default::default() }).unwrap_or_else(|e| panic!("removed by you: {removed_by_you}: {e}\n{}", host.text()));
+        assert!(host.text().contains("stopped halfway was undone"), "{}", host.text());
+        assert!(!crate::files::interrupted(&bin));
+        assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF this one");
+        if removed_by_you {
+            assert!(!agent.exists(), "the agent you removed stays removed");
+            assert_eq!(names_in(bin.parent().unwrap()), ["mandara"]);
+        } else {
+            assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent new");
+            assert_eq!(names_in(bin.parent().unwrap()), ["mandara", "mandara-agent"]);
+        }
+    }
+}
+
+/// Keeping a local build's companions before an undo never waits on
+/// whatever is beside it: a FIFO where the agent would be (no writer) is
+/// skipped, not opened until something writes to it.
+#[test]
+fn a_fifo_beside_this_binary_is_never_waited_on() {
+    use std::os::unix::fs::FileTypeExt as _;
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    let agent = bin.with_file_name("mandara-agent");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"\x7fELF older").unwrap();
+    let src = f.dir.path().join("dl2");
+    std::fs::create_dir_all(&src).unwrap();
+    let (this, new_agent) = (src.join("mandara"), src.join("mandara-agent"));
+    std::fs::write(&this, b"\x7fELF this one").unwrap();
+    std::fs::write(&new_agent, b"\x7fELF agent new").unwrap();
+    let switch = crate::files::prepare(&[(this.as_path(), bin.as_path()), (new_agent.as_path(), agent.as_path())]).unwrap();
+    let (staged, dst, _) = &switch.entries[0];
+    std::fs::rename(staged, dst).unwrap();
+    std::mem::forget(switch);
+    let fifo = std::ffi::CString::new(agent.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let facts = Facts { exe: bin.clone(), exe_identity: registry::identity(&bin), ..f.facts(Family::Arch) };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut host = local_host();
+        let result = run(&mut host, &FakeProbe::default(), facts, InstallArgs { yes: true, no_deps: true, no_greeter: true, ..Default::default() });
+        let _ = tx.send((result, host.text()));
+    });
+    let (result, text) = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| {
+        // Lets a waiting open go (it then reads nothing) before failing.
+        drop(std::fs::OpenOptions::new().write(true).open(&agent));
+        panic!("the install waited on the FIFO beside it");
+    });
+    result.unwrap_or_else(|e| panic!("{e}\n{text}"));
+    assert!(text.contains("a copy of this binary is installed instead"), "{text}");
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF this one");
+    assert!(agent.symlink_metadata().unwrap().file_type().is_fifo(), "left as it is");
+}
+
 /// Whether there is an install stopped halfway to undo, and keeping this
 /// binary before that undo, are decided under the writers' lock: an
 /// install stopped while this one waited for that lock is seen, and this
