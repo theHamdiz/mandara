@@ -248,6 +248,8 @@ pub struct StudioView {
     page_dialog: Option<gpui::FocusHandle>,
     /// The scope Applications' and Boot's dialogs track.
     page_dialog_scope: gpui::FocusHandle,
+    /// The scope the Stash collision question tracks.
+    stash_dialog_scope: gpui::FocusHandle,
     /// Where Tab walks while a page dialog is the only one open: its
     /// controls, never the page under its scrim.
     dialog_tab_scope: Option<gpui::FocusHandle>,
@@ -405,6 +407,7 @@ impl StudioView {
             overlay_open: false,
             page_dialog: None,
             page_dialog_scope: cx.focus_handle(),
+            stash_dialog_scope: cx.focus_handle(),
             dialog_tab_scope: None,
             nav_scroll: Default::default(),
             ui: cx
@@ -3097,7 +3100,12 @@ impl Render for StudioView {
         let template_review = self.template_review_layer(&p, window, cx);
         let layers = [modal.is_some(), edge_choice.is_some(), dock_picker.is_some(), template_review.is_some()];
         self.overlay_open = dialog_covers_page(layers, self.page_dialog.is_some());
-        self.dialog_tab_scope = self.page_dialog.clone().filter(|_| !layers.contains(&true));
+        self.dialog_tab_scope = tab_scope(layers, self.page_dialog.clone(), &self.stash_dialog_scope);
+        // The Stash question takes focus as it opens, so Tab and Escape
+        // reach it, not the control that raised it.
+        if edge_choice.is_some() && self.dialog_tab_scope.is_some() && !self.stash_dialog_scope.contains_focused(window, cx) {
+            window.focus(&self.stash_dialog_scope, cx);
+        }
         // Right-to-left languages mirror everything (`mandara_ui::bidi`):
         // the sidebar sits on the right and text aligns to the right.
         div()
@@ -3163,6 +3171,18 @@ const TWO_DECIMAL_STEP: f64 = 0.05;
 /// dialog instead of reaching a control under it.
 fn dialog_covers_page(layers: [bool; 4], page_dialog: bool) -> bool {
     page_dialog || layers.contains(&true)
+}
+
+/// Where Tab walks while a dialog covers the page: the Stash question's
+/// controls when it is the only one of Studio's `layers` open (plugin
+/// details, it, the dock picker, template review), a page's dialog when
+/// none is; else nowhere (the open layer keeps Tab itself).
+fn tab_scope<T: Clone>(layers: [bool; 4], page_dialog: Option<T>, stash: &T) -> Option<T> {
+    match layers {
+        [false, true, false, false] => Some(stash.clone()),
+        [false, false, false, false] => page_dialog,
+        _ => None,
+    }
 }
 
 /// A setting slider's value at fraction `f` of its track, snapped to its
@@ -3407,6 +3427,18 @@ mod group_order_tests {
         // Applications' uninstall dialog, say, drawn over a tab whose rows
         // are tab stops.
         assert!(dialog_covers_page([false; 4], true));
+    }
+
+    /// The Stash question keeps Tab among its own buttons, like a page's
+    /// dialog; any other layer of Studio's keeps Tab itself.
+    #[test]
+    fn the_stash_question_holds_tab() {
+        assert_eq!(tab_scope([false, true, false, false], None, &"stash"), Some("stash"));
+        assert_eq!(tab_scope([false, true, false, false], Some("page"), &"stash"), Some("stash"));
+        assert_eq!(tab_scope([false; 4], Some("page"), &"stash"), Some("page"));
+        assert_eq!(tab_scope([false; 4], None, &"stash"), None);
+        assert_eq!(tab_scope([true, true, false, false], Some("page"), &"stash"), None, "plugin details over it keep Tab");
+        assert_eq!(tab_scope([false, false, true, false], Some("page"), &"stash"), None);
     }
 
     #[test]
