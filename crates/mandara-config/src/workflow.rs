@@ -750,6 +750,9 @@ pub struct SwitcherConfig {
     pub show_count: bool,
     /// Only windows on the focused workspace / tags.
     pub current_workspace: bool,
+    /// One labelled section per workspace (MangoWM and River: per tag,
+    /// each window under its lowest one), in workspace order.
+    pub group_by_workspace: bool,
     /// Windows of every output (off: the focused output only).
     pub all_outputs: bool,
     pub include_minimized: bool,
@@ -770,6 +773,7 @@ impl Default for SwitcherConfig {
             captions: true,
             show_count: true,
             current_workspace: false,
+            group_by_workspace: false,
             all_outputs: true,
             include_minimized: true,
             group_by_app: false,
@@ -1124,6 +1128,25 @@ mod tests {
             wide.clipboard.preview_lines(),
             defaults::CLIPBOARD_PREVIEW_LINES_RANGE.1
         );
+    }
+
+    /// "Group by workspace" starts off, survives a save, and a switcher
+    /// table written before it existed loads with it off and its other
+    /// keys kept (#377).
+    #[test]
+    fn switcher_group_by_workspace_defaults_off_and_round_trips() {
+        assert!(!SwitcherConfig::default().group_by_workspace);
+        let mut cfg = ShellConfig::default();
+        cfg.switcher.group_by_workspace = true;
+        cfg.switcher.current_workspace = true;
+        let text = toml::to_string(&cfg).unwrap();
+        assert!(text.contains("group_by_workspace = true"), "{text}");
+        let back: ShellConfig = toml::from_str(&text).unwrap();
+        assert_eq!(back.switcher, cfg.switcher);
+        let old: ShellConfig = toml::from_str("[switcher]\ncurrent_workspace = true\nmax_columns = 4\n").unwrap();
+        assert!(!old.switcher.group_by_workspace);
+        assert!(old.switcher.current_workspace);
+        assert_eq!(old.switcher.max_columns, 4);
     }
 
     #[test]
