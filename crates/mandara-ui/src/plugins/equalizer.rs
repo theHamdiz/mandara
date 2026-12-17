@@ -22,9 +22,10 @@
 
 mod panel;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Subscription, Task, div, px, size};
@@ -36,6 +37,7 @@ use serde_json::{Value, json};
 
 use super::domain_view_observing;
 use super::panel_fx::readable;
+use super::settings_cache::{ConfigSettings, SettingsCache};
 use crate::hub::Domains;
 use crate::icons::icon;
 use crate::state::{config, update_config};
@@ -82,17 +84,37 @@ pub fn enabled(cx: &App) -> bool {
     super::lifecycle::is_on(ID, cx)
 }
 
-pub fn settings(cx: &App) -> EqualizerSettings {
-    EqualizerSettings::from_plugins(&config(cx).read(cx).get().plugins)
+/// The settings, resolved once per config change (parsing the TOML table
+/// is not for every frame or slider move).
+struct Resolved(Rc<EqualizerSettings>);
+
+impl ConfigSettings for Resolved {
+    type Scope = ();
+
+    fn resolve(config: &mandara_config::ShellConfig, _: mandara_i18n::Lang, (): ()) -> Self {
+        Self(Rc::new(EqualizerSettings::from_plugins(&config.plugins)))
+    }
+}
+
+thread_local! {
+    static SETTINGS: RefCell<SettingsCache<Resolved>> = const { RefCell::new(SettingsCache::new()) };
+}
+
+fn settings_of(config: &Arc<mandara_config::ShellConfig>) -> Rc<EqualizerSettings> {
+    SETTINGS.with(|c| c.borrow_mut().get(config, mandara_i18n::language(), ()).0.clone())
+}
+
+/// The settings (shared; parsed only when the config changed).
+pub fn settings(cx: &App) -> Rc<EqualizerSettings> {
+    settings_of(&config(cx).read(cx).snapshot())
 }
 
 /// Edits the settings (one config write).
 pub fn update_settings(cx: &mut App, f: impl FnOnce(&mut EqualizerSettings)) {
-    update_config(cx, |c| {
-        let mut s = EqualizerSettings::from_plugins(&c.plugins);
-        f(&mut s);
-        s.sanitized().store(&mut c.plugins);
-    });
+    // From the cache: one parse per config change, not one per edit.
+    let mut s = (*settings(cx)).clone();
+    f(&mut s);
+    update_config(cx, |c| s.sanitized().store(&mut c.plugins));
 }
 
 /// The output the equalizer plays to now, if it is running.
@@ -107,6 +129,7 @@ pub fn sync(cx: &mut App) {
         if let Some(e) = existing(cx) {
             e.update(cx, |e, cx| e.shut(None, cx));
             cx.remove_global::<GlobalEq>();
+            SETTINGS.with(|c| c.borrow_mut().clear());
         }
         return;
     }
@@ -151,15 +174,15 @@ fn notify(cx: &mut App, summary: String, body: String) {
 }
 
 impl Eq {
-    fn apply(&mut self, s: EqualizerSettings, cx: &mut Context<Self>) {
+    fn apply(&mut self, s: Rc<EqualizerSettings>, cx: &mut Context<Self>) {
         if !s.on {
             self.shut(None, cx);
             return;
         }
         if let Some(w) = &self.worker {
-            if self.sent.as_ref() != Some(&s) {
-                w.set(s.clone());
-                self.sent = Some(s);
+            if self.sent.as_ref() != Some(&*s) {
+                w.set((*s).clone());
+                self.sent = Some((*s).clone());
             }
             return;
         }
@@ -170,12 +193,12 @@ impl Eq {
             return;
         };
         let (tx, rx) = async_channel::unbounded::<Status>();
-        match Equalizer::start(program, s.clone(), move |status| {
+        match Equalizer::start(program, (*s).clone(), move |status| {
             let _ = tx.try_send(status);
         }) {
             Ok(w) => {
                 self.worker = Some(w);
-                self.sent = Some(s);
+                self.sent = Some((*s).clone());
                 self._updates = Some(cx.spawn(async move |this, cx| {
                     while let Ok(status) = rx.recv().await {
                         if this.update(cx, |e, cx| e.on_status(status, cx)).is_err() {
@@ -373,7 +396,7 @@ fn status_now(cx: &App) -> Value {
 /// Edits the settings with `f`, which may refuse; answers the status.
 fn edit(cx: &mut App, f: impl FnOnce(&mut EqualizerSettings, Option<&str>) -> Result<(), String>) -> Result<Value, String> {
     let device = current_device(cx);
-    let mut s = settings(cx);
+    let mut s = (*settings(cx)).clone();
     f(&mut s, device.as_deref())?;
     update_config(cx, |c| s.store(&mut c.plugins));
     Ok(status_now(cx))
@@ -560,6 +583,19 @@ fn choose(name: &str, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_are_parsed_once_per_config_change() {
+        let mut cfg = mandara_config::ShellConfig::default();
+        let before = Arc::new(cfg.clone());
+        let first = settings_of(&before);
+        assert!(Rc::ptr_eq(&first, &settings_of(&before)), "frames and slider moves reuse the parsed settings");
+        EqualizerSettings { on: true, ..EqualizerSettings::default() }.store(&mut cfg.plugins);
+        let after = settings_of(&Arc::new(cfg));
+        assert!(!Rc::ptr_eq(&first, &after) && after.on, "a config change is read again");
+        SETTINGS.with(|c| c.borrow_mut().clear());
+        assert!(!Rc::ptr_eq(&first, &settings_of(&before)), "off clears the cache");
+    }
 
     fn registry() -> PluginRegistry {
         let mut r = PluginRegistry::default();
