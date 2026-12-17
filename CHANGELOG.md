@@ -39,7 +39,15 @@ can switch off in Studio → Plugins without losing a setting.
   it can. Shares from apps that don't name their request are seen too, and
   a share from an app on the "Never report" list still turns on do not
   disturb, while staying out of the indicators. One app can no longer
-  crowd out another's screen-sharing request. The screen-sharing settings now
+  crowd out another's screen-sharing request, and requests nobody answered
+  are forgotten after an hour even on a busy system, so they can't block a
+  new one. A share whose picker failed to close is still seen when it's
+  granted after all. Do not disturb now follows whether a share is running
+  at the moment the notification service applies it, so a share that ends
+  just as it starts can't hide your popups afterwards, or let them through
+  during the next share. If the camera or microphone watcher can't start,
+  its indicator clears and Mandara tries again the next time you change a
+  privacy setting. The screen-sharing settings now
   say that they apply to shares that start while they're on and the shell
   is running. Offline mode stays where it is and keeps its setting, so
   switching the plugin off never takes Mandara back online. Mandara now

@@ -10,7 +10,7 @@
 use gpui::{App, AppContext as _, Entity, Global};
 use mandara_config::ShellConfig;
 use mandara_i18n::{t, tf};
-use mandara_services::notifications::AutoDnd;
+use mandara_services::notifications::{AutoDnd, AutoWish};
 use mandara_services::privacy::{PrivacyMonitor, PrivacyState};
 use mandara_services::sounds::{self, SoundEvent};
 use mandara_services::system_events::{self, SystemEvent};
@@ -359,9 +359,12 @@ const AUTO_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(30);
 /// notification service owns the applied state, so the shell sends one
 /// command at a time and learns where it stands from that command's answer
 /// (or, with none out, the service's snapshot); whatever still differs from
-/// the latest wish is sent again. A share that starts and stops before the
-/// first answer can't leave do not disturb stuck either way, and a failed
-/// send is retried with a growing delay until one gets through.
+/// the latest wish is sent again. The command carries the shared
+/// [`AutoWish`], so the service applies the wish current when it runs it,
+/// not a value that went stale in its queue. A share that starts and stops
+/// before the first answer can't leave do not disturb stuck either way,
+/// and a failed send is retried with a growing delay until one gets
+/// through.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct AutoReason {
     want: bool,
@@ -407,11 +410,13 @@ impl AutoReason {
         self.next()
     }
 
-    /// The service answered the command on its way (`ok`: it applied it).
-    fn answered(&mut self, ok: bool) -> AutoStep {
-        let sent = self.sending.take();
-        if ok {
-            self.applied = sent;
+    /// The service answered the command on its way: `Some(on)` it applied
+    /// `on` (the wish current when it ran the command, which can be newer
+    /// than the one sent), `None` it failed.
+    fn answered(&mut self, applied: Option<bool>) -> AutoStep {
+        self.sending = None;
+        if let Some(on) = applied {
+            self.applied = Some(on);
             self.failures = 0;
             return self.next().map_or(AutoStep::Idle, AutoStep::Send);
         }
@@ -447,38 +452,51 @@ impl AutoReason {
 #[derive(Default)]
 struct AutoDndSync {
     reasons: [AutoReason; 2],
+    /// Each reason's latest wish, shared with the commands on their way.
+    wishes: [AutoWish; 2],
     /// A reason's retry timer; it exists only between a failed send and
     /// its retry (a newer wish or snapshot drops it).
     retry: [Option<gpui::Task<()>>; 2],
 }
 impl Global for AutoDndSync {}
 
-/// Runs `f` on reason `i`, then sends what it asks for. A retry timer
-/// outlives it only while the reason still waits for one.
-fn update_auto(i: usize, f: impl FnOnce(&mut AutoReason) -> Option<bool>, cx: &mut App) {
-    let sync = cx.default_global::<AutoDndSync>();
-    let send = f(&mut sync.reasons[i]);
-    if !sync.reasons[i].waiting {
-        sync.retry[i] = None;
-    }
-    if let Some(on) = send {
-        send_auto(i, on, cx);
+impl AutoDndSync {
+    /// Runs `f` on reason `i` and keeps its shared wish current (also while
+    /// a command is on its way: that command then applies it). Returns
+    /// whether to send.
+    fn update(&mut self, i: usize, f: impl FnOnce(&mut AutoReason) -> Option<bool>) -> bool {
+        let send = f(&mut self.reasons[i]);
+        self.wishes[i].set(self.reasons[i].want);
+        if !self.reasons[i].waiting {
+            self.retry[i] = None;
+        }
+        send.is_some()
     }
 }
 
-fn send_auto(i: usize, on: bool, cx: &mut App) {
+/// Runs `f` on reason `i`, then sends what it asks for. A retry timer
+/// outlives it only while the reason still waits for one.
+fn update_auto(i: usize, f: impl FnOnce(&mut AutoReason) -> Option<bool>, cx: &mut App) {
+    if cx.default_global::<AutoDndSync>().update(i, f) {
+        send_auto(i, cx);
+    }
+}
+
+/// Sends reason `i`'s command; it carries the shared wish, not a value.
+fn send_auto(i: usize, cx: &mut App) {
     let Some(service) = hub(cx).read(cx).notification_service.clone() else {
         // Sent once the service shows up (its first snapshot).
         cx.default_global::<AutoDndSync>().reasons[i].sending = None;
         return;
     };
-    let answer = service.request(NotificationCommand::Auto(SHELL_AUTO[i], on));
+    let wish = cx.default_global::<AutoDndSync>().wishes[i].clone();
+    let answer = service.request(NotificationCommand::Auto(SHELL_AUTO[i], wish.clone()));
     cx.spawn(async move |cx| {
-        let ok = matches!(answer.recv().await, Ok(Ok(_)));
+        let applied = matches!(answer.recv().await, Ok(Ok(_))).then(|| wish.applied());
         cx.update(|cx| {
-            let step = cx.default_global::<AutoDndSync>().reasons[i].answered(ok);
+            let step = cx.default_global::<AutoDndSync>().reasons[i].answered(applied);
             match step {
-                AutoStep::Send(on) => send_auto(i, on, cx),
+                AutoStep::Send(_) => send_auto(i, cx),
                 AutoStep::Retry(delay) => {
                     let timer = cx.spawn(async move |cx| {
                         cx.background_executor().timer(delay).await;
@@ -833,18 +851,39 @@ mod tests {
         // and a snapshot from before the command doesn't count.
         assert_eq!(r.want(false), None);
         assert_eq!(r.observed(false), None);
-        // The answer says "on", which is no longer wanted: "off" follows.
-        assert_eq!(r.answered(true), AutoStep::Send(false));
-        assert_eq!(r.answered(true), AutoStep::Idle);
+        // The service ran it before the share ended, so it answers "on",
+        // which is no longer wanted: "off" follows.
+        assert_eq!(r.answered(Some(true)), AutoStep::Send(false));
+        assert_eq!(r.answered(Some(false)), AutoStep::Idle);
         assert_eq!(r.applied, Some(false));
         // The reverse: stop, start again before the answer.
         let mut r = AutoReason { want: true, applied: Some(true), ..Default::default() };
         assert_eq!(r.want(false), Some(false));
         assert_eq!(r.want(true), None);
-        assert_eq!(r.answered(true), AutoStep::Send(true));
-        assert_eq!(r.answered(true), AutoStep::Idle);
+        assert_eq!(r.answered(Some(false)), AutoStep::Send(true));
+        assert_eq!(r.answered(Some(true)), AutoStep::Idle);
         // A wish already applied sends nothing.
         assert_eq!(r.want(true), None);
+    }
+
+    #[test]
+    fn a_command_on_its_way_applies_the_latest_wish() {
+        let mut sync = AutoDndSync::default();
+        // Sharing starts: the command goes out carrying the shared wish…
+        assert!(sync.update(0, |r| r.want(true)));
+        let carried = sync.wishes[0].clone();
+        assert!(carried.wanted());
+        // …and the share ends before the service ran it: nothing more is
+        // sent, but the command on its way now asks for "off".
+        assert!(!sync.update(0, |r| r.want(false)));
+        assert!(!carried.wanted());
+        // The service applied "off" (never a stale "on" that would hide or
+        // drop popups after the share): its answer settles the reason.
+        assert_eq!(sync.reasons[0].answered(Some(false)), AutoStep::Idle);
+        assert_eq!(sync.reasons[0].applied, Some(false));
+        // The other reason keeps its own wish.
+        assert!(sync.update(1, |r| r.want(true)));
+        assert!(sync.wishes[1].wanted() && !sync.wishes[0].wanted());
     }
 
     #[test]
@@ -852,7 +891,7 @@ mod tests {
         let mut r = AutoReason { want: true, applied: Some(true), ..Default::default() };
         // The service lost it (restarted, or a snapshot disagrees): sent again.
         assert_eq!(r.observed(false), Some(true));
-        assert_eq!(r.answered(true), AutoStep::Idle);
+        assert_eq!(r.answered(Some(true)), AutoStep::Idle);
         assert_eq!(r.observed(true), None);
     }
 
@@ -864,7 +903,7 @@ mod tests {
         assert_eq!(r.want(false), Some(false));
         let mut delays = Vec::new();
         for _ in 0..8 {
-            let AutoStep::Retry(d) = r.answered(false) else { panic!("a failure retries") };
+            let AutoStep::Retry(d) = r.answered(None) else { panic!("a failure retries") };
             delays.push(d.as_secs());
             assert!(r.waiting && r.sending.is_none());
             // Waiting: the same wish again doesn't jump the queue.
@@ -874,14 +913,14 @@ mod tests {
         assert_eq!(delays, [1, 2, 4, 8, 16, 30, 30, 30]);
         // A newer wish during the wait replaces the pending one: the retry
         // sends it.
-        assert_eq!(r.answered(false), AutoStep::Retry(secs(30)));
+        assert_eq!(r.answered(None), AutoStep::Retry(secs(30)));
         assert_eq!(r.want(true), None);
         assert_eq!(r.retry(), Some(true));
         // Success resets the backoff and sends a wish that changed meanwhile.
         assert_eq!(r.want(false), None);
-        assert_eq!(r.answered(true), AutoStep::Send(false));
+        assert_eq!(r.answered(Some(true)), AutoStep::Send(false));
         assert_eq!(r.failures, 0);
-        assert_eq!(r.answered(false), AutoStep::Retry(secs(1)));
+        assert_eq!(r.answered(None), AutoStep::Retry(secs(1)));
         // A snapshot showing the wish applied ends the wait: nothing is
         // pending, so no retry (the timer is dropped).
         assert_eq!(r.observed(false), None);
@@ -889,17 +928,17 @@ mod tests {
         assert_eq!(r.retry(), None);
         // Confirmed applied, the next failure starts from 1 s again.
         assert_eq!(r.want(true), Some(true));
-        assert!(matches!(r.answered(false), AutoStep::Retry(_)));
+        assert!(matches!(r.answered(None), AutoStep::Retry(_)));
         assert_eq!(r.retry(), Some(true));
-        assert_eq!(r.answered(false), AutoStep::Retry(secs(2)));
+        assert_eq!(r.answered(None), AutoStep::Retry(secs(2)));
         assert_eq!(r.observed(true), None);
         assert_eq!(r.failures, 0);
         assert_eq!(r.want(false), Some(false));
-        assert_eq!(r.answered(false), AutoStep::Retry(secs(1)));
+        assert_eq!(r.answered(None), AutoStep::Retry(secs(1)));
         // So does a wish that matches what is known to be applied.
         let mut r = AutoReason { want: true, applied: Some(false), ..Default::default() };
         assert_eq!(r.next(), Some(true));
-        assert!(matches!(r.answered(false), AutoStep::Retry(_)));
+        assert!(matches!(r.answered(None), AutoStep::Retry(_)));
         assert_eq!(r.observed(false), None);
         assert!(r.waiting, "still differs: the retry stays");
         assert_eq!(r.want(false), None);

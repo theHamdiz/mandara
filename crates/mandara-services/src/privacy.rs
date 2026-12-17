@@ -22,7 +22,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mandara_config::alerts::PrivacyConfig;
 use parking_lot::Mutex;
@@ -44,6 +44,9 @@ const RECONNECT: Duration = Duration::from_secs(3);
 const RECONNECT_MAX: Duration = Duration::from_secs(60);
 /// A portal request nobody answered is forgotten after this long.
 const REQUEST_TTL: Duration = Duration::from_secs(3600);
+/// Forgotten requests are swept at least this often, busy bus or not (a
+/// full table also sweeps before it refuses a new one).
+const EXPIRE_EVERY: Duration = Duration::from_secs(60);
 /// Portal requests awaiting an answer, at most, per app (its own oldest
 /// goes first) and overall (new ones are refused, never another app's
 /// evicted).
@@ -63,6 +66,10 @@ const PORTAL_NAME: &str = "org.freedesktop.portal.Desktop";
 const BUS_NAME: &str = "org.freedesktop.DBus";
 /// pavucontrol & co. open peak-detect streams to draw meters.
 const PEAK_RESAMPLER: &str = "peaks";
+/// Errors meaning the portal has no such object / method: a request it
+/// answers so no longer exists there.
+const UNKNOWN_OBJECT: &str = "org.freedesktop.DBus.Error.UnknownObject";
+const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
 /// Portal response code for "the user allowed it".
 const PORTAL_OK: u32 = 0;
 
@@ -322,13 +329,17 @@ impl Drop for PrivacyMonitor {
 }
 
 /// Starts or stops one device's watcher. A started watcher gets a new
-/// generation; a stopped one's generation retires.
-fn toggle(slot: &mut Option<Watcher>, want: bool, shared: &Arc<Shared>, device: Device, start: impl FnOnce(Writer)) {
+/// generation; a stopped one's generation retires. A watcher whose thread
+/// could not start retires at once and leaves the slot empty: its list is
+/// cleared and the next `configure` tries again.
+fn toggle(slot: &mut Option<Watcher>, want: bool, shared: &Arc<Shared>, device: Device, start: impl FnOnce(Writer) -> std::io::Result<()>) {
     match (slot.is_some(), want) {
         (false, true) => {
             let watcher = Watcher::new(shared, device);
-            start(watcher.writer());
-            *slot = Some(watcher);
+            match start(watcher.writer()) {
+                Ok(()) => *slot = Some(watcher),
+                Err(err) => tracing::warn!("privacy: the {device:?} watcher could not start: {err}"),
+            }
         }
         (true, false) => *slot = None,
         _ => {}
@@ -361,8 +372,8 @@ fn read_mic(p: &mut Pulse) -> Result<Vec<AppUse>, String> {
     Ok(apps)
 }
 
-fn spawn_mic(w: Writer) {
-    let _ = std::thread::Builder::new().name("mandara-privacy-mic".into()).spawn(move || {
+fn spawn_mic(w: Writer) -> std::io::Result<()> {
+    std::thread::Builder::new().name("mandara-privacy-mic".into()).spawn(move || {
         let mut backoff = crate::runtime::Backoff::new(RECONNECT, RECONNECT_MAX);
         let mut warned = false;
         while w.running() {
@@ -408,7 +419,8 @@ fn spawn_mic(w: Writer) {
         // A no-op once stopped: the clear is `configure`'s, or the
         // replacement's list stands.
         w.clear();
-    });
+    })?;
+    Ok(())
 }
 
 // ── Camera ───────────────────────────────────────────────────────────────
@@ -465,8 +477,8 @@ pub fn camera_users() -> Vec<AppUse> {
     apps
 }
 
-fn spawn_camera(w: Writer, poll: Duration) {
-    let _ = std::thread::Builder::new().name("mandara-privacy-camera".into()).spawn(move || {
+fn spawn_camera(w: Writer, poll: Duration) -> std::io::Result<()> {
+    std::thread::Builder::new().name("mandara-privacy-camera".into()).spawn(move || {
         let scan = |w: &Writer| {
             let users = camera_users();
             w.set(users);
@@ -485,7 +497,8 @@ fn spawn_camera(w: Writer, poll: Duration) {
             }
         }
         w.clear();
-    });
+    })?;
+    Ok(())
 }
 
 /// Device-node open notifications are inotify's; elsewhere the watcher
@@ -570,12 +583,16 @@ fn camera_inotify(w: &Writer, scan: &dyn Fn(&Writer)) -> Result<(), String> {
 //   call's answer doesn't, nor does a remote-desktop session that shares
 //   no screen).
 // - `Request.Close` and `Session.Close` calls count only from the request's
-//   or session's own creator, addressed to the portal.
+//   or session's own creator, addressed to the portal. A `Request.Close`
+//   ends its request only once the portal's reply says it closed it (or
+//   has no such request): a failed close leaves the request exported, and
+//   its grant can still come.
 // - The portal restarting (or leaving) ends every session it held; an app
 //   leaving ends its own.
 // - Pending requests are bounded per app (one app's pile drops only its own
-//   oldest) and overall (a full table refuses new ones instead of evicting
-//   another app's).
+//   oldest) and overall (a full table first forgets requests unanswered for
+//   `REQUEST_TTL`, then refuses new ones instead of evicting another app's).
+//   The same expiry also runs on its own deadline, however busy the bus.
 //
 // A share that started before the watcher did is not seen: the bus offers
 // no list of running screen casts (portal session objects don't say what
@@ -598,7 +615,30 @@ struct Pending {
     /// The request object the answer comes on: the portal's reply, else the
     /// path its token predicts.
     path: Option<String>,
-    at: std::time::Instant,
+    /// The serial of its creator's `Request.Close` call while the portal's
+    /// reply to it is awaited: only a successful close ends the request (a
+    /// failed one leaves it exported, and a grant can still follow).
+    closing: Option<u32>,
+    at: Instant,
+}
+
+impl Pending {
+    /// Its creator's call `serial` (the `Start`, or a `Request.Close`)
+    /// awaits the portal's reply.
+    fn awaits(&self, serial: u32) -> bool {
+        self.serial == Some(serial) || self.closing == Some(serial)
+    }
+}
+
+/// What a portal reply says.
+#[derive(Debug)]
+enum Answer {
+    /// A method return; for `Start`, the request handle it names (when it
+    /// reads as one).
+    Done(Option<String>),
+    /// An error. `gone`: the portal has no such object or method, so the
+    /// request it was about no longer exists there.
+    Failed { gone: bool },
 }
 
 /// One bus message the screen watcher saw, reduced to what it decides on.
@@ -607,14 +647,14 @@ struct Pending {
 enum PortalEvent {
     /// An app called `ScreenCast.Start` / `RemoteDesktop.Start`.
     Start { sender: String, destination: String, serial: u32, session: String, token: Option<String>, app: AppUse },
-    /// A reply to the call `serial` of `destination`: the request handle it
-    /// returned, `None` for an error.
-    Reply { sender: String, destination: String, serial: u32, handle: Option<String> },
+    /// A reply to the call `serial` of `destination` (a `Start` or a
+    /// `Request.Close`).
+    Reply { sender: String, destination: String, serial: u32, answer: Answer },
     /// A `Request.Response` signal; `streams`: its results list screen
     /// streams (only a granted `Start` has them).
     Response { sender: String, path: String, code: u32, streams: bool },
-    /// A `Request.Close` method call.
-    RequestClose { sender: String, destination: String, path: String },
+    /// A `Request.Close` method call, `serial` its own.
+    RequestClose { sender: String, destination: String, serial: u32, path: String },
     /// A `Session.Close` method call.
     Close { sender: String, destination: String, path: String },
     /// A `Session.Closed` signal.
@@ -671,7 +711,7 @@ impl Portal {
     /// Whether a reply from `sender` to `destination`'s call `serial` is
     /// awaited (its body is read only then).
     fn awaits_reply(&self, sender: &str, destination: &str, serial: u32) -> bool {
-        self.is_portal(sender) && self.pending.iter().any(|p| p.sender == destination && p.serial == Some(serial))
+        self.is_portal(sender) && self.pending.iter().any(|p| p.sender == destination && p.awaits(serial))
     }
 
     fn active(&self) -> Vec<AppUse> {
@@ -694,16 +734,22 @@ impl Portal {
         self.sessions.retain(|path, s| s.active || pending.iter().any(|p| &p.session == path));
     }
 
-    /// A request nobody answered must not pin its entry.
-    fn expire(&mut self) {
-        self.pending.retain(|p| p.at.elapsed() < REQUEST_TTL);
-        self.tidy();
+    /// A request nobody answered (nor a close of it) must not pin its entry.
+    fn expire(&mut self, now: Instant) {
+        let before = self.pending.len();
+        self.pending.retain(|p| now.saturating_duration_since(p.at) < REQUEST_TTL);
+        if self.pending.len() != before {
+            self.tidy();
+        }
     }
 
-    /// Room for one more pending `Start` of `sender`: its own oldest go
-    /// first; another app's never do. `false` when the table is full of
-    /// other apps' requests.
-    fn make_room(&mut self, sender: &str) -> bool {
+    /// Room for one more pending `Start` of `sender`: forgotten requests go
+    /// first, then its own oldest; another app's live ones never do.
+    /// `false` when the table is full of other apps' live requests.
+    fn make_room(&mut self, sender: &str, now: Instant) -> bool {
+        if self.pending.len() >= MAX_REQUESTS {
+            self.expire(now);
+        }
         let own = self.pending.iter().filter(|p| p.sender == sender).count();
         if (own >= MAX_REQUESTS_PER_APP || (self.pending.len() >= MAX_REQUESTS && own > 0))
             && let Some(i) = self.pending.iter().position(|p| p.sender == sender)
@@ -714,12 +760,18 @@ impl Portal {
         self.pending.len() < MAX_REQUESTS
     }
 
-    /// Applies one message; `true` when the active apps changed.
+    /// Applies one message seen now; `true` when the active apps changed.
+    #[cfg(test)]
     fn apply(&mut self, event: PortalEvent) -> bool {
+        self.apply_at(event, Instant::now())
+    }
+
+    /// Applies one message seen at `now`; `true` when the active apps changed.
+    fn apply_at(&mut self, event: PortalEvent, now: Instant) -> bool {
         let before = self.active();
         match event {
             PortalEvent::Start { sender, destination, serial, session, token, app } => {
-                if !self.considers_start(&sender, &destination, &session) || !self.make_room(&sender) {
+                if !self.considers_start(&sender, &destination, &session) || !self.make_room(&sender, now) {
                     return false;
                 }
                 let mut path = token.map(|t| request_path(&sender, &t));
@@ -734,25 +786,42 @@ impl Portal {
                     }
                     path = None;
                 }
-                self.pending.push(Pending { sender: sender.clone(), session: session.clone(), serial: Some(serial), path, at: std::time::Instant::now() });
+                self.pending.push(Pending { sender: sender.clone(), session: session.clone(), serial: Some(serial), path, closing: None, at: now });
                 self.sessions.entry(session).or_insert(Session { sender, app, active: false });
             }
-            PortalEvent::Reply { sender, destination, serial, handle } => {
+            PortalEvent::Reply { sender, destination, serial, answer } => {
                 if !self.is_portal(&sender) {
                     return false;
                 }
-                let Some(i) = self.pending.iter().position(|p| p.sender == destination && p.serial == Some(serial)) else { return false };
-                match handle {
-                    Some(handle) => {
+                let Some(i) = self.pending.iter().position(|p| p.sender == destination && p.awaits(serial)) else { return false };
+                if self.pending[i].closing == Some(serial) {
+                    // The answer to its creator's `Request.Close`: the request
+                    // ends once the portal closed it (or never had it); a
+                    // failed close leaves it exported, still to be answered.
+                    if matches!(answer, Answer::Done(_) | Answer::Failed { gone: true }) {
+                        self.pending.remove(i);
+                        self.tidy();
+                    } else {
+                        self.pending[i].closing = None;
+                    }
+                    return self.active() != before;
+                }
+                match answer {
+                    Answer::Done(Some(handle)) => {
                         // The portal's word replaces any prediction of that path.
                         for other in self.pending.iter_mut().filter(|o| o.path.as_ref() == Some(&handle)) {
                             other.path = None;
                         }
                         let p = &mut self.pending[i];
                         p.serial = None;
+                        // A close sent to the predicted path is not about
+                        // the request the portal named instead.
+                        if p.path.as_ref() != Some(&handle) {
+                            p.closing = None;
+                        }
                         p.path = Some(handle);
                     }
-                    None => {
+                    Answer::Done(None) | Answer::Failed { .. } => {
                         self.pending.remove(i);
                         self.tidy();
                     }
@@ -774,13 +843,14 @@ impl Portal {
                 // unconfirmed session goes; a running share stays.
                 self.tidy();
             }
-            PortalEvent::RequestClose { sender, destination, path } => {
+            PortalEvent::RequestClose { sender, destination, serial, path } => {
                 if !self.addressed_to_portal(&destination) {
                     return false;
                 }
-                let Some(i) = self.pending.iter().position(|p| p.sender == sender && p.path.as_ref() == Some(&path)) else { return false };
-                self.pending.remove(i);
-                self.tidy();
+                // Only its creator closes it, and only the portal's reply
+                // says whether it did: until then the request stands.
+                let Some(p) = self.pending.iter_mut().find(|p| p.sender == sender && p.path.as_ref() == Some(&path)) else { return false };
+                p.closing = Some(serial);
             }
             PortalEvent::Close { sender, destination, path } => {
                 let creator = self.sessions.get(&path).is_some_and(|s| s.sender == sender);
@@ -845,13 +915,14 @@ async fn portal_owner(conn: &zbus::Connection) -> zbus::Result<Option<String>> {
     }
 }
 
-fn spawn_screen(w: Writer) {
+/// Runs on the shared executor (spawning there cannot fail).
+fn spawn_screen(w: Writer) -> std::io::Result<()> {
     crate::runtime::spawn("privacy-screen", async move {
         let mut backoff = crate::runtime::Backoff::new(RECONNECT, RECONNECT_MAX);
         let mut warned = false;
         while w.running() {
             let started = std::time::Instant::now();
-            if let Err(err) = watch_portal(&w).await {
+            if let Err(err) = watch_portal(&w, || {}).await {
                 if std::mem::replace(&mut warned, true) {
                     tracing::debug!("privacy: screen-share watcher: {err}");
                 } else {
@@ -869,9 +940,13 @@ fn spawn_screen(w: Writer) {
             }
         }
     });
+    Ok(())
 }
 
-async fn watch_portal(w: &Writer) -> zbus::Result<()> {
+/// Watches the portal until the watcher stops or the bus fails. `ready`
+/// runs once the match rules are installed and the portal's owner is
+/// known: every `Start` sent after it is seen.
+async fn watch_portal(w: &Writer, ready: impl FnOnce()) -> zbus::Result<()> {
     use futures::{FutureExt as _, StreamExt as _};
     // A normal connection for lookups; a separate one becomes the monitor.
     let lookup = crate::runtime::session().await?;
@@ -898,19 +973,25 @@ async fn watch_portal(w: &Writer) -> zbus::Result<()> {
     // Asked once the monitor runs: owner changes from here on arrive in
     // order on the stream.
     let mut portal = Portal::new(portal_owner(&lookup).await?);
+    ready();
+    // A deadline of its own: a busy bus (messages more often than the idle
+    // check) must not put the sweep off.
+    let mut expire_at = Instant::now() + EXPIRE_EVERY;
     loop {
         let msg = futures::select! {
-            m = stream.next() => match m { Some(Ok(m)) => m, Some(Err(e)) => return Err(e), None => return Ok(()) },
-            _ = crate::runtime::sleep(ALIVE_CHECK).fuse() => {
-                if !w.running() { return Ok(()) }
-                portal.expire();
-                continue;
-            }
+            m = stream.next() => match m { Some(Ok(m)) => Some(m), Some(Err(e)) => return Err(e), None => return Ok(()) },
+            _ = crate::runtime::sleep(ALIVE_CHECK).fuse() => None,
         };
         // A stopped watcher stops at once, also on a busy bus.
         if !w.running() {
             return Ok(());
         }
+        let now = Instant::now();
+        if now >= expire_at {
+            portal.expire(now);
+            expire_at = now + EXPIRE_EVERY;
+        }
+        let Some(msg) = msg else { continue };
         let header = msg.header();
         // Every portal reply on the bus arrives here: only the awaited ones
         // are looked at further (checked before anything is copied).
@@ -946,14 +1027,18 @@ async fn watch_portal(w: &Writer) -> zbus::Result<()> {
                 if !portal.awaits_reply(&sender, &destination, serial) {
                     continue;
                 }
-                let handle = if kind == MethodReturn { msg.body().deserialize::<(zbus::zvariant::OwnedObjectPath,)>().ok().map(|(h,)| h.as_str().to_string()) } else { None };
-                PortalEvent::Reply { sender, destination, serial, handle }
+                let answer = if kind == MethodReturn {
+                    Answer::Done(msg.body().deserialize::<(zbus::zvariant::OwnedObjectPath,)>().ok().map(|(h,)| h.as_str().to_string()))
+                } else {
+                    Answer::Failed { gone: header.error_name().is_some_and(|e| matches!(e.as_str(), UNKNOWN_OBJECT | UNKNOWN_METHOD)) }
+                };
+                PortalEvent::Reply { sender, destination, serial, answer }
             }
             (Signal, "Response") => {
                 let (code, streams) = msg.body().deserialize::<(u32, HashMap<String, zbus::zvariant::OwnedValue>)>().map(|(c, results)| (c, results.contains_key("streams"))).unwrap_or((u32::MAX, false));
                 PortalEvent::Response { sender, path, code, streams }
             }
-            (MethodCall, "Close") if interface == "org.freedesktop.portal.Request" => PortalEvent::RequestClose { sender, destination, path },
+            (MethodCall, "Close") if interface == "org.freedesktop.portal.Request" => PortalEvent::RequestClose { sender, destination, serial: header.primary().serial_num().get(), path },
             (MethodCall, "Close") => PortalEvent::Close { sender, destination, path },
             (Signal, "Closed") => PortalEvent::Closed { sender, path },
             (Signal, "NameOwnerChanged") => {
@@ -962,7 +1047,7 @@ async fn watch_portal(w: &Writer) -> zbus::Result<()> {
             }
             _ => continue,
         };
-        if portal.apply(event) && !w.set(portal.active()) {
+        if portal.apply_at(event, Instant::now()) && !w.set(portal.active()) {
             return Ok(());
         }
     }
@@ -990,9 +1075,14 @@ mod tests {
         PortalEvent::Start { sender: sender.into(), destination: PORTAL_NAME.into(), serial, session: session.into(), token: token.map(Into::into), app: app(sender) }
     }
 
-    /// The portal's reply to `to`'s call `serial`, naming `handle`.
+    /// The portal's reply to `to`'s call `serial`, naming `handle` (`None`:
+    /// an error).
     fn reply(sender: &str, to: &str, serial: u32, handle: Option<&str>) -> PortalEvent {
-        PortalEvent::Reply { sender: sender.into(), destination: to.into(), serial, handle: handle.map(Into::into) }
+        let answer = match handle {
+            Some(h) => Answer::Done(Some(h.into())),
+            None => Answer::Failed { gone: false },
+        };
+        PortalEvent::Reply { sender: sender.into(), destination: to.into(), serial, answer }
     }
 
     /// The portal's answer on `path` (granted `Start`s list their streams).
@@ -1083,14 +1173,66 @@ mod tests {
         let s = session(APP, "s1");
         let path = request_path(APP, "r1");
         p.apply(start_call(APP, &s, Some("r1"), 1));
-        let close = |sender: &str, destination: &str| PortalEvent::RequestClose { sender: sender.into(), destination: destination.into(), path: path.clone() };
-        p.apply(close(ROGUE, PORTAL_NAME));
-        p.apply(close(APP, ":1.77"));
+        let close = |sender: &str, destination: &str, serial: u32| PortalEvent::RequestClose { sender: sender.into(), destination: destination.into(), serial, path: path.clone() };
+        p.apply(close(ROGUE, PORTAL_NAME, 2));
+        p.apply(close(APP, ":1.77", 2));
         assert_eq!(p.pending.len(), 1);
-        // The picker was dismissed: the request and its session are gone.
-        p.apply(close(APP, PORTAL_NAME));
+        assert!(!p.awaits_reply(OWNER, ROGUE, 2) && !p.awaits_reply(OWNER, APP, 2), "nobody else's close is followed");
+        // The picker was dismissed: once the portal confirms the close, the
+        // request and its session are gone.
+        p.apply(close(APP, PORTAL_NAME, 3));
+        assert_eq!(p.pending.len(), 1, "a close stands only once the portal confirms it");
+        assert!(p.awaits_reply(OWNER, APP, 3));
+        p.apply(PortalEvent::Reply { sender: OWNER.into(), destination: APP.into(), serial: 3, answer: Answer::Done(None) });
         assert!(p.pending.is_empty() && p.sessions.is_empty());
         assert!(!p.apply(response(OWNER, APP, "r1", PORTAL_OK)));
+    }
+
+    #[test]
+    fn a_failed_request_close_keeps_the_request_for_its_grant() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        let s = session(APP, "s1");
+        let path = request_path(APP, "r1");
+        p.apply(start_call(APP, &s, Some("r1"), 1));
+        let close = |serial: u32| PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial, path: path.clone() };
+        let failed = |sender: &str, serial: u32, gone: bool| PortalEvent::Reply { sender: sender.into(), destination: APP.into(), serial, answer: Answer::Failed { gone } };
+        p.apply(close(2));
+        // Somebody else's error reply to that serial changes nothing…
+        assert!(!p.apply(failed(ROGUE, 2, true)));
+        assert_eq!(p.pending.len(), 1);
+        // …the backend refusing the close leaves the request exported, and
+        // its grant still shares the screen.
+        assert!(!p.apply(failed(OWNER, 2, false)));
+        assert_eq!(p.pending.len(), 1);
+        assert!(!p.awaits_reply(OWNER, APP, 2), "that close is answered");
+        assert!(p.apply(response(OWNER, APP, "r1", PORTAL_OK)));
+        assert_eq!(p.active(), vec![app(APP)]);
+        // A close of a request the portal no longer has ends it too.
+        let mut p = Portal::new(Some(OWNER.into()));
+        p.apply(start_call(APP, &s, Some("r1"), 1));
+        p.apply(close(4));
+        p.apply(failed(OWNER, 4, true));
+        assert!(p.pending.is_empty() && p.sessions.is_empty());
+        // A close that never gets its reply still expires with its request.
+        let t0 = Instant::now();
+        let mut p = Portal::new(Some(OWNER.into()));
+        p.apply_at(start_call(APP, &s, Some("r1"), 1), t0);
+        p.apply_at(close(5), t0);
+        p.expire(t0 + REQUEST_TTL - Duration::from_secs(1));
+        assert_eq!(p.pending.len(), 1);
+        p.expire(t0 + REQUEST_TTL);
+        assert!(p.pending.is_empty() && p.sessions.is_empty());
+        // A close of the predicted path, before the portal named another
+        // one, is not a close of the named request: the "no such object"
+        // that answers it leaves the request to its grant.
+        let mut p = Portal::new(Some(OWNER.into()));
+        let handle = format!("{PORTAL_PATH_REQUEST}/1_42/elsewhere");
+        p.apply(start_call(APP, &s, Some("r1"), 1));
+        p.apply(close(6));
+        p.apply(reply(OWNER, APP, 1, Some(&handle)));
+        assert!(!p.apply(failed(OWNER, 6, true)));
+        assert_eq!(p.pending.len(), 1);
+        assert!(p.apply(answer(OWNER, &handle, PORTAL_OK)));
     }
 
     #[test]
@@ -1168,6 +1310,34 @@ mod tests {
     }
 
     #[test]
+    fn forgotten_requests_make_room_in_a_full_table() {
+        // A table filled with requests nobody answered (the bus never went
+        // quiet long enough for an idle sweep)…
+        let t0 = Instant::now();
+        let mut p = Portal::new(Some(OWNER.into()));
+        for a in 0..MAX_REQUESTS / MAX_REQUESTS_PER_APP {
+            let who = format!(":2.{a}");
+            for i in 0..MAX_REQUESTS_PER_APP {
+                p.apply_at(start_call(&who, &session(&who, &format!("s{i}")), Some(&format!("r{i}")), i as u32 + 1), t0);
+            }
+        }
+        assert_eq!(p.pending.len(), MAX_REQUESTS);
+        // …still refuses a newcomer while they are live…
+        let late = ":3.1";
+        let just_before = t0 + REQUEST_TTL - Duration::from_secs(1);
+        p.apply_at(start_call(late, &session(late, "s"), Some("r"), 1), just_before);
+        assert!(p.pending.iter().all(|q| q.sender != late));
+        // …but once they have expired, the newcomer's Start reclaims them
+        // and its grant shares the screen.
+        let later = t0 + REQUEST_TTL;
+        p.apply_at(start_call(late, &session(late, "s"), Some("r"), 2), later);
+        assert_eq!(p.pending.len(), 1);
+        assert!(p.apply_at(response(OWNER, late, "r", PORTAL_OK), later));
+        assert_eq!(p.active(), vec![app(late)]);
+        assert_eq!(p.sessions.len(), 1, "the forgotten requests' sessions went with them");
+    }
+
+    #[test]
     fn only_the_bus_moves_the_portal_and_a_restart_ends_its_sessions() {
         let owner_changed = |sender: &str, name: &str, new: &str| PortalEvent::OwnerChanged { sender: sender.into(), name: name.into(), new: new.into() };
         let (mut p, _) = sharing();
@@ -1193,9 +1363,38 @@ mod tests {
         assert!(!p.apply(response(":1.11", APP, "r5", PORTAL_OK)));
     }
 
+    /// The token whose request refuses to close (and is granted after).
+    const REFUSE_CLOSE: &str = "refuseclose";
+
+    /// The stand-in portal grants the request on `path` a moment from now.
+    fn grant_soon(conn: &zbus::Connection, path: String) {
+        let conn = conn.clone();
+        crate::runtime::spawn("test-portal-grant", async move {
+            crate::runtime::sleep(Duration::from_millis(100)).await;
+            let results: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::from([("streams", zbus::zvariant::Value::from(1u32))]);
+            let _ = conn.emit_signal(None::<()>, path.as_str(), "org.freedesktop.portal.Request", "Response", &(PORTAL_OK, results)).await;
+        });
+    }
+
     /// A stand-in portal: `Start` returns a handle of its own choosing (not
-    /// the token's) and grants it a moment later.
+    /// the token's) and grants it a moment later. A `Start` with the
+    /// `REFUSE_CLOSE` token is answered on its token's path and waits for a
+    /// `Request.Close`, which fails, and is granted after that.
     struct FakeScreenCast;
+
+    /// A request whose backend refuses `Close`: it stays exported and is
+    /// granted anyway.
+    struct FakeRequest {
+        path: String,
+    }
+
+    #[zbus::interface(name = "org.freedesktop.portal.Request")]
+    impl FakeRequest {
+        async fn close(&self, #[zbus(connection)] conn: &zbus::Connection) -> zbus::fdo::Result<()> {
+            grant_soon(conn, self.path.clone());
+            Err(zbus::fdo::Error::Failed("the backend refused to close".into()))
+        }
+    }
 
     #[zbus::interface(name = "org.freedesktop.portal.ScreenCast")]
     impl FakeScreenCast {
@@ -1205,16 +1404,17 @@ mod tests {
             #[zbus(header)] header: zbus::message::Header<'_>,
             _session: zbus::zvariant::OwnedObjectPath,
             _parent: String,
-            _options: HashMap<String, zbus::zvariant::OwnedValue>,
+            options: HashMap<String, zbus::zvariant::OwnedValue>,
         ) -> zbus::zvariant::OwnedObjectPath {
             let caller = header.sender().map(|s| s.to_string()).unwrap_or_default();
-            let handle = format!("{PORTAL_PATH_REQUEST}/{}/granted1", escaped(&caller));
-            let (conn, path) = (conn.clone(), handle.clone());
-            crate::runtime::spawn("test-portal-grant", async move {
-                crate::runtime::sleep(Duration::from_millis(100)).await;
-                let results: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::from([("streams", zbus::zvariant::Value::from(1u32))]);
-                let _ = conn.emit_signal(None::<()>, path.as_str(), "org.freedesktop.portal.Request", "Response", &(PORTAL_OK, results)).await;
-            });
+            let token = options.get("handle_token").and_then(|v| String::try_from(v.try_clone().ok()?).ok());
+            let handle = if token.as_deref() == Some(REFUSE_CLOSE) {
+                request_path(&caller, REFUSE_CLOSE)
+            } else {
+                let handle = format!("{PORTAL_PATH_REQUEST}/{}/granted1", escaped(&caller));
+                grant_soon(conn, handle.clone());
+                handle
+            };
             zbus::zvariant::OwnedObjectPath::try_from(handle).expect("a valid path")
         }
     }
@@ -1242,12 +1442,27 @@ mod tests {
             let shared = Arc::new(Shared::new(tx));
             let mut slot = None;
             let w = start(&mut slot, &shared, Device::Screen);
-            let (done_tx, done) = async_channel::bounded::<()>(1);
+            let (done_tx, done) = async_channel::bounded::<zbus::Result<()>>(1);
+            let (ready_tx, ready) = async_channel::bounded::<()>(1);
             crate::runtime::spawn("test-watch", async move {
-                let _ = watch_portal(&w).await;
-                let _ = done_tx.send(()).await;
+                let result = watch_portal(&w, move || {
+                    let _ = ready_tx.try_send(());
+                })
+                .await;
+                let _ = done_tx.send(result).await;
             });
-            crate::runtime::sleep(Duration::from_millis(500)).await;
+            // The only Start goes out once the monitor's rules are installed
+            // and the portal's owner is known; a failed setup says which step.
+            {
+                use futures::FutureExt as _;
+                futures::select! {
+                    r = ready.recv().fuse() => if r.is_err() {
+                        panic!("the watcher ended before it was ready (BecomeMonitor or the portal owner lookup failed): {:?}", done.recv().await);
+                    },
+                    r = done.recv().fuse() => panic!("the watcher ended before it was ready (BecomeMonitor or the portal owner lookup failed): {r:?}"),
+                    _ = crate::runtime::sleep(Duration::from_secs(10)).fuse() => panic!("the watcher was not ready within 10 s (BecomeMonitor or the portal owner lookup hung)"),
+                }
+            }
 
             // A Start without a token: the portal's reply names the request.
             let client = crate::runtime::connect(builder()).await.unwrap();
@@ -1266,6 +1481,19 @@ mod tests {
 
             // …the portal's own does.
             _portal.emit_signal(None::<()>, &session, "org.freedesktop.portal.Session", "Closed", &()).await.unwrap();
+            assert_eq!(next_screen(&rx).await, Some(Vec::new()));
+
+            // A picker whose close the backend refuses stays a request: its
+            // later grant still shares the screen.
+            let path = request_path(&me, REFUSE_CLOSE);
+            _portal.object_server().at(path.as_str(), FakeRequest { path: path.clone() }).await.unwrap();
+            let session2 = zbus::zvariant::ObjectPath::try_from(format!("{}s2", session_prefix(&me))).unwrap();
+            let options: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::from([("handle_token", zbus::zvariant::Value::from(REFUSE_CLOSE))]);
+            client.call_method(Some(PORTAL_NAME), "/org/freedesktop/portal/desktop", Some("org.freedesktop.portal.ScreenCast"), "Start", &(&session2, "", options)).await.unwrap();
+            let refused = client.call_method(Some(PORTAL_NAME), path.as_str(), Some("org.freedesktop.portal.Request"), "Close", &()).await;
+            assert!(refused.is_err(), "the stand-in backend refuses the close");
+            assert_eq!(next_screen(&rx).await.map(|s| s.len()), Some(1), "the grant after a failed close is seen");
+            _portal.emit_signal(None::<()>, &session2, "org.freedesktop.portal.Session", "Closed", &()).await.unwrap();
             assert_eq!(next_screen(&rx).await, Some(Vec::new()));
 
             // Stopped while the bus stays busy (a message every 100 ms, under
@@ -1324,8 +1552,50 @@ mod tests {
     /// Starts a watcher without its thread, handing its writer out.
     fn start(slot: &mut Option<Watcher>, shared: &Arc<Shared>, device: Device) -> Writer {
         let mut writer = None;
-        toggle(slot, true, shared, device, |w| writer = Some(w));
+        toggle(slot, true, shared, device, |w| {
+            writer = Some(w);
+            Ok(())
+        });
         writer.expect("a stopped slot starts a watcher")
+    }
+
+    #[test]
+    fn a_watcher_whose_thread_cannot_start_leaves_its_slot_empty() {
+        let (tx, _rx) = async_channel::bounded(UPDATE_QUEUE);
+        let shared = Arc::new(Shared::new(tx));
+        let mut slot = None;
+        let mut handed = None;
+        toggle(&mut slot, true, &shared, Device::Camera, |w| {
+            handed = Some(w);
+            Err(std::io::Error::other("no more threads"))
+        });
+        // Nothing runs: the slot stays empty, so `configure` clears the list
+        // and its next call tries again…
+        assert!(slot.is_none());
+        // …and the writer the failed start held can never write.
+        let handed = handed.expect("the start was tried");
+        assert!(!handed.running());
+        assert!(!handed.set(vec![app("Late")]));
+        // The retry starts a watcher whose findings count, which a retired
+        // one still cannot overwrite.
+        let retry = start(&mut slot, &shared, Device::Camera);
+        assert!(retry.set(vec![app("Meet")]));
+        assert!(!handed.clear());
+        assert_eq!(shared.raw.lock().state.camera, vec![app("Meet")]);
+    }
+
+    #[test]
+    fn a_monitor_whose_watcher_failed_to_start_clears_its_list() {
+        let off = PrivacyConfig { indicators: false, ..PrivacyConfig::default() };
+        let mut m = PrivacyMonitor::new(&off);
+        m.shared.set(|s| s.camera = vec![app("Meet")]);
+        // A camera watcher that never started leaves the slot empty; the
+        // next `configure` clears what it would have reported.
+        let shared = m.shared.clone();
+        toggle(&mut m.camera, true, &shared, Device::Camera, |_| Err(std::io::Error::other("no more threads")));
+        assert!(m.camera.is_none());
+        m.configure(&off);
+        assert!(shared.raw.lock().state.camera.is_empty());
     }
 
     #[test]
@@ -1337,7 +1607,7 @@ mod tests {
         assert!(old.set(vec![app("Recorder")]));
         assert_eq!(rx.try_recv().unwrap().microphone, vec![app("Recorder")]);
         // Stopped (Privacy center off): its thread is still winding down.
-        toggle(&mut slot, false, &shared, Device::Microphone, |_| unreachable!());
+        toggle(&mut slot, false, &shared, Device::Microphone, |_| unreachable!("stopping starts nothing"));
         assert!(!old.running());
         assert!(!old.set(vec![app("Late")]), "the stopped watcher's event update is dropped");
         // Started again before the old thread exited: the replacement
