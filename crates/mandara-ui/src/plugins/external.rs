@@ -1340,6 +1340,10 @@ mod tests {
         assert_eq!(super::refresh_on(super::SurfaceKind::Studio, Duration::from_secs(2)), Duration::from_secs(2));
         for shell in [super::SurfaceKind::Bar, super::SurfaceKind::Panel, super::SurfaceKind::Sidebar, super::SurfaceKind::Desktop] {
             assert_eq!(super::refresh_on(shell, fast), fast);
+        }        // Plugin authors read the same limit in the guide and the contract.
+        let limit = format!("every {} ms", super::MIN_REFRESH_MS);
+        for (doc, text) in [("PLUGINS.md", include_str!("../../../../PLUGINS.md")), ("plugin.wit", mandara_plugins::authoring::WIT)] {
+            assert!(text.contains(&limit), "{doc} must say Studio refreshes plugin views at most {limit}");
         }
     }
 
