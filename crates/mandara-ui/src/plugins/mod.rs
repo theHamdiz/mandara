@@ -6,6 +6,7 @@ pub mod app_permissions;
 pub mod app_templates;
 pub mod backups;
 pub mod audio;
+pub mod equalizer;
 pub mod bluetooth;
 pub mod bar_chip;
 pub mod clipboard;
@@ -197,6 +198,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     crate::bt_pairing::register(registry);
     crate::nm_secrets::register(registry);
     audio::register(registry);
+    equalizer::register(registry);
     quick_settings::register(registry);
     screenshot::register(registry);
     clipboard::register(registry);

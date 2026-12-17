@@ -11,7 +11,7 @@
 //! * clipboard history and the CPU / memory sampler: [`crate::hub`];
 //! * weather requests: `hub::ensure_weather`;
 //! * privacy monitor (Privacy center and the indicators): `alerts::configure_privacy`;
-//! * tray host, soundscapes playback and the Pomodoro timer: [`sync`] here;
+//! * tray host, soundscapes playback, the equalizer and the Pomodoro timer: [`sync`] here;
 //! * the Alt-Tab switcher's overlay and previews: [`super::window_switcher::stop`];
 //! * screen-time tracking and the dock check the registry themselves.
 
@@ -95,6 +95,7 @@ pub fn apply(id: &str, action: Action, cx: &mut App) -> Result<(), String> {
 /// Installs the command gate and starts following plugin switches.
 pub fn init(cx: &mut App) {
     cx.set_global(CommandGate(Rc::new(off_reason)));
+    super::equalizer::startup(cx);
     sync(cx);
     cx.observe(&config(cx), |_, cx| sync(cx)).detach();
     // Radio's player lives outside its views, and a sidebar card is built
@@ -110,6 +111,8 @@ thread_local! {
 /// Stops what an off plugin owns outside its views. Runs on every config
 /// change; returns at once unless the plugin switches moved.
 fn sync(cx: &mut App) {
+    // Follows its settings while on; off, only checks the switch.
+    super::equalizer::sync(cx);
     if !is_on(super::backups::ID, cx) { super::backups::stop(); }
     if !is_on(super::app_permissions::ID, cx) { super::app_permissions::stop(); }
     // Stash follows its settings (shake level) on every config change.
@@ -200,6 +203,7 @@ mod tests {
         "cursors",
         "dock",
         "drives",
+        "equalizer",
         "feeds",
         "git-repos",
         "hadith",

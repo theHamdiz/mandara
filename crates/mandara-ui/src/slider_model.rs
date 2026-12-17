@@ -555,11 +555,42 @@ pub fn nudge(key: &ElementId, value: f32, writer: Writer, window: &mut Window, c
 /// pointer anywhere in the window until release, with the drag model above.
 /// `key` must be the element's id; `on_change` writes a value (`0..=1`).
 pub fn bind<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
-    let rtl = crate::bidi::rtl();
+    bind_on(el, key, track, Axis::Horizontal { rtl: crate::bidi::rtl() }, on_change)
+}
+
+/// [`bind`] for an upright slider: value 0 at the bottom, 1 at the top
+/// (the same in either reading direction; `track`'s start is the bottom).
+pub fn bind_vertical<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
+    bind_on(el, key, track, Axis::Vertical, on_change)
+}
+
+/// Which way a slider's values run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Axis {
+    /// From the reading start (left, or right in right-to-left text).
+    Horizontal { rtl: bool },
+    /// Bottom to top.
+    Vertical,
+}
+
+impl Axis {
+    /// The value under a pointer at `p` on a track with bounds `(origin, size)`.
+    pub fn value_at(self, track: Track, p: (f32, f32), origin: (f32, f32), size: (f32, f32)) -> f32 {
+        match self {
+            Axis::Horizontal { rtl } => track.value_at(p.0, origin.0, size.0, rtl),
+            // Mirrored like right-to-left: value 0 at the far (bottom) end.
+            Axis::Vertical => track.value_at(p.1, origin.1, size.1, true),
+        }
+    }
+}
+
+fn bind_on<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, axis: Axis, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
     let writer: Writer = Rc::new(move |v, window, cx| on_change(v, window, cx).into_write());
     let bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>> = Rc::default();
     let view: Rc<Cell<Option<EntityId>>> = Rc::default();
-    let value_at = move |x: gpui::Pixels, b: gpui::Bounds<gpui::Pixels>| track.value_at(f32::from(x), f32::from(b.origin.x), f32::from(b.size.width), rtl);
+    let value_at = move |p: gpui::Point<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>| {
+        axis.value_at(track, (f32::from(p.x), f32::from(p.y)), (f32::from(b.origin.x), f32::from(b.origin.y)), (f32::from(b.size.width), f32::from(b.size.height)))
+    };
     let (paint_key, paint_writer, paint_bounds, paint_view) = (key.clone(), writer.clone(), bounds.clone(), view.clone());
     el.child(
         canvas(
@@ -585,10 +616,10 @@ pub fn bind<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: 
                         TouchPhase::Started if hitbox.is_hovered(window) && !window.default_prevented() => {
                             window.prevent_default();
                             cx.stop_propagation();
-                            press(&touch_key, value_at(e.start_position.x, b), touch_view.get(), touch_writer.clone(), window, cx);
+                            press(&touch_key, value_at(e.start_position, b), touch_view.get(), touch_writer.clone(), window, cx);
                         }
                         TouchPhase::Moved if dragging(&touch_key) => {
-                            pointer_moved(&touch_key, value_at(e.position.x, b), true, touch_writer.clone(), window, cx);
+                            pointer_moved(&touch_key, value_at(e.position, b), true, touch_writer.clone(), window, cx);
                         }
                         TouchPhase::Ended | TouchPhase::Cancelled if dragging(&touch_key) => release(&touch_key, window, cx),
                         _ => {}
@@ -599,7 +630,7 @@ pub fn bind<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: 
                 let (move_key, up_key) = (paint_key.clone(), paint_key);
                 window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble && dragging(&move_key) {
-                        pointer_moved(&move_key, value_at(e.position.x, b), e.pressed_button == Some(MouseButton::Left), paint_writer.clone(), window, cx);
+                        pointer_moved(&move_key, value_at(e.position, b), e.pressed_button == Some(MouseButton::Left), paint_writer.clone(), window, cx);
                     }
                 });
                 window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
@@ -615,7 +646,7 @@ pub fn bind<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: 
         .size_full(),
     )
     .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
-        press(&key, value_at(e.position.x, bounds.get()), view.get(), writer.clone(), window, cx);
+        press(&key, value_at(e.position, bounds.get()), view.get(), writer.clone(), window, cx);
     })
 }
 
@@ -624,6 +655,17 @@ mod tests {
     use super::*;
 
     const EPS: f32 = 1e-5;
+
+    #[test]
+    fn upright_sliders_run_bottom_to_top_in_either_direction() {
+        let t = Track { start_inset: 6.0, end_inset: 6.0 };
+        // A 120 px tall track at y = 40: value 0 at y = 154, 1 at y = 46.
+        let at = |y: f32| Axis::Vertical.value_at(t, (0.0, y), (0.0, 40.0), (20.0, 120.0));
+        assert!(at(154.0).abs() < EPS && (at(46.0) - 1.0).abs() < EPS && (at(100.0) - 0.5).abs() < EPS);
+        assert_eq!((at(200.0), at(0.0)), (0.0, 1.0), "past either end clamps");
+        let h = |rtl| Axis::Horizontal { rtl }.value_at(t, (46.0, 999.0), (40.0, 0.0), (120.0, 20.0));
+        assert_eq!((h(false), h(true)), (0.0, 1.0), "horizontal keeps its reading direction");
+    }
 
     #[test]
     fn pointer_maps_to_the_value_under_it_with_insets() {
