@@ -243,8 +243,14 @@ pub struct StudioView {
     overlay_open: bool,
     /// The page being built draws a dialog over its scrim (Applications'
     /// uninstall, Boot's approval, a Users editor): reset each render, set
-    /// by the page, and counted in `overlay_open`.
-    page_dialog: bool,
+    /// by the page to the scope its scrim tracks, and counted in
+    /// `overlay_open`.
+    page_dialog: Option<gpui::FocusHandle>,
+    /// The scope Applications' and Boot's dialogs track.
+    page_dialog_scope: gpui::FocusHandle,
+    /// Where Tab walks while a page dialog is the only one open: its
+    /// controls, never the page under its scrim.
+    dialog_tab_scope: Option<gpui::FocusHandle>,
     nav_scroll: gpui::ScrollHandle,
     pub(crate) ui: crate::ui_state::UiState,
     /// The folds on the page being built, in order, with whether each
@@ -397,7 +403,9 @@ impl StudioView {
             root_focus: cx.focus_handle(),
             reveal_focus: 0,
             overlay_open: false,
-            page_dialog: false,
+            page_dialog: None,
+            page_dialog_scope: cx.focus_handle(),
+            dialog_tab_scope: None,
             nav_scroll: Default::default(),
             ui: cx
                 .try_global::<crate::ui_state::UiState>()
@@ -2754,7 +2762,7 @@ impl Render for StudioView {
     /// Render the selected Studio page and its active dialogs from the current config.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         frame_meter::begin();
-        self.page_dialog = false;
+        self.page_dialog = None;
         // Keys go to the focused element and its parents; with nothing
         // focused they would reach no Studio handler at all.
         if window.focused(cx).is_none() {
@@ -2894,7 +2902,9 @@ impl Render for StudioView {
                 Section::Maintenance => self.maintenance(&p, cx),
                 Section::LoginScreen | Section::LockScreen => self.auth_page(&cfg, &p, window, cx),
                 Section::Users => {
-                    self.page_dialog |= users_page::dialog_open(cx);
+                    if let Some(scope) = users_page::dialog_open(cx) {
+                        self.page_dialog = Some(scope);
+                    }
                     users_page::element(cx)
                 }
                 Section::Bars => self.bars_page(&cfg, &p, window, cx),
@@ -3086,7 +3096,9 @@ impl Render for StudioView {
         let edge_choice = self.stash_collision_layer(&cfg, &p, cx);
         let dock_picker = self.dock_picker_layer(&p, cx);
         let template_review = self.template_review_layer(&p, window, cx);
-        self.overlay_open = dialog_covers_page([modal.is_some(), edge_choice.is_some(), dock_picker.is_some(), template_review.is_some()], self.page_dialog);
+        let layers = [modal.is_some(), edge_choice.is_some(), dock_picker.is_some(), template_review.is_some()];
+        self.overlay_open = dialog_covers_page(layers, self.page_dialog.is_some());
+        self.dialog_tab_scope = self.page_dialog.clone().filter(|_| !layers.contains(&true));
         // Right-to-left languages mirror everything (`mandara_ui::bidi`):
         // the sidebar sits on the right and text aligns to the right.
         div()
