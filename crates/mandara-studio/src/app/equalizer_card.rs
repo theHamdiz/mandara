@@ -35,6 +35,8 @@ struct EqStudio {
     program: Program,
     /// The switch as last shown: flipping it checks again.
     seen_on: bool,
+    /// Counts the checks started: only the latest one's answer counts.
+    generation: u64,
 }
 impl Global for EqStudio {}
 
@@ -50,29 +52,32 @@ enum Program {
 }
 
 impl EqStudio {
-    /// Whether the "isn't installed" note shows now, and whether a check
-    /// must start.
-    fn program_missing(&mut self, on: bool) -> (bool, bool) {
+    /// Whether the "isn't installed" note shows now, and the check to start
+    /// (its generation), if one must.
+    fn program_missing(&mut self, on: bool) -> (bool, Option<u64>) {
         if self.seen_on != on {
             self.seen_on = on;
             self.program = Program::Unknown;
         }
         if !on {
-            return (false, false);
+            return (false, None);
         }
         match self.program {
-            Program::Installed(installed) => (!installed, false),
-            Program::Checking => (false, false),
+            Program::Installed(installed) => (!installed, None),
+            Program::Checking => (false, None),
             Program::Unknown => {
                 self.program = Program::Checking;
-                (false, true)
+                self.generation += 1;
+                (false, Some(self.generation))
             }
         }
     }
 
-    /// A check's answer; one asked before the last visit is dropped.
-    fn checked(&mut self, installed: bool) {
-        if self.program == Program::Checking {
+    /// Check `generation`'s answer: dropped unless it is the latest check
+    /// and still awaited (one started before a visit may land after the
+    /// next visit's check started).
+    fn checked(&mut self, generation: u64, installed: bool) {
+        if self.program == Program::Checking && generation == self.generation {
             self.program = Program::Installed(installed);
         }
     }
@@ -161,8 +166,8 @@ impl StudioView {
                 })
         };
         let (missing, check) = st(cx).program_missing(s.on);
-        if check {
-            form::job(cx, || Ok(mandara_services::equalizer::find_program().is_some()), |_, installed, cx| st(cx).checked(installed.unwrap_or(true)));
+        if let Some(generation) = check {
+            form::job(cx, || Ok(mandara_services::equalizer::find_program().is_some()), move |_, installed, cx| st(cx).checked(generation, installed.unwrap_or(true)));
         }
 
         // Main switch, preamp, main preset.
@@ -350,22 +355,35 @@ mod tests {
     #[test]
     fn the_pipewire_check_runs_once_per_visit_or_flip_never_per_render() {
         let mut eq = EqStudio::default();
-        assert_eq!(eq.program_missing(false), (false, false), "off: nothing is checked");
-        assert_eq!(eq.program_missing(true), (false, true), "on: one check starts");
-        assert_eq!(eq.program_missing(true), (false, false), "renders while it runs start none");
-        eq.checked(false);
+        assert_eq!(eq.program_missing(false), (false, None), "off: nothing is checked");
+        let (_, Some(first)) = eq.program_missing(true) else { panic!("on: one check starts") };
+        assert_eq!(eq.program_missing(true), (false, None), "renders while it runs start none");
+        eq.checked(first, false);
         for _ in 0..3 {
-            assert_eq!(eq.program_missing(true), (true, false), "the answer is kept");
+            assert_eq!(eq.program_missing(true), (true, None), "the answer is kept");
         }
         eq.visited();
-        assert_eq!(eq.program_missing(true), (false, true), "a visit checks again");
-        eq.checked(true);
-        assert_eq!(eq.program_missing(true), (false, false));
+        let (_, Some(second)) = eq.program_missing(true) else { panic!("a visit checks again") };
+        eq.checked(second, true);
+        assert_eq!(eq.program_missing(true), (false, None));
         eq.program_missing(false);
-        assert_eq!(eq.program_missing(true), (false, true), "turning it on again checks again");
+        assert!(eq.program_missing(true).1.is_some(), "turning it on again checks again");
         eq.visited();
-        eq.checked(false);
-        assert_eq!(eq.program_missing(true), (false, true), "an answer from before the visit is dropped");
+        eq.checked(first, false);
+        assert!(eq.program_missing(true).1.is_some(), "an answer from before the visit is dropped");
+    }
+
+    #[test]
+    fn a_check_from_before_a_visit_never_answers_for_the_next_one() {
+        let mut eq = EqStudio::default();
+        let (_, Some(before)) = eq.program_missing(true) else { panic!("a check starts") };
+        eq.visited();
+        let (_, Some(now)) = eq.program_missing(true) else { panic!("the visit's check starts") };
+        // The old check lands while the new one runs: it doesn't count.
+        eq.checked(before, false);
+        assert_eq!(eq.program_missing(true), (false, None), "still waiting for the visit's own check");
+        eq.checked(now, true);
+        assert_eq!(eq.program_missing(true), (false, None), "installed: no note");
     }
 
     #[test]
