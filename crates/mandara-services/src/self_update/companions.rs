@@ -509,11 +509,22 @@ pub fn install_with(api: &str, version: &str, target: &str, companion: &Companio
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let _lock = lock_for(shell)?;
-    still_current()?;
-    let shell_backup = install::backup_path(shell);
-    commit(&dest, &bin, &shell_backup, &|| same_release(companion, &dest, &shell_backup)).map_err(|e| format!("{}: {e}", dest.display()))?;
+    commit_settled(companion, shell, &dest, &bin, still_current, &|| same_release(companion, &dest, &install::backup_path(shell)))?;
     Ok(dest)
+}
+
+/// Writes `bin` to `dest` beside the shell at `shell` ([`commit`]), with
+/// the shell locked and an update of it that stopped halfway settled
+/// first ([`install::recover`]): until then `mandara.old` may be a slot
+/// that update was filling, which would make the agent's rollback copy
+/// look stale and be dropped although a rollback can still reach the
+/// shell it goes with. `still_current` must confirm, under the lock, that
+/// the shell is still the one asked for.
+fn commit_settled(companion: &Companion, shell: &Path, dest: &Path, bin: &[u8], still_current: &dyn Fn() -> Result<(), String>, same_release: &dyn Fn() -> bool) -> Result<(), String> {
+    let _lock = lock_for(shell)?;
+    install::recover(shell).map_err(|e| tf("An update that was stopped halfway couldn't be settled ({error}), so the {title} wasn't installed", &[("error", &e), ("title", &tr(companion.title))]))?;
+    still_current()?;
+    commit(dest, bin, &install::backup_path(shell), same_release).map_err(|e| format!("{}: {e}", dest.display()))
 }
 
 /// Whether the companion at `path` is the release of the shell at `shell`:
@@ -971,6 +982,32 @@ mod tests {
         std::fs::write(blocked.join("keep"), b"").unwrap();
         assert!(commit(&blocked, b"\x7fELF x", &shell_backup).is_err());
         assert_eq!(staged_files(&dir), [foreign.file_name().unwrap().to_string_lossy().into_owned()]);
+    }
+
+    /// An update stopped right before its switch leaves `mandara.old` as
+    /// the installed shell for a moment; a companion installed meanwhile
+    /// settles that update first (under the same lock), so the agent's
+    /// rollback copy, paired with the earlier shell copy a rollback can
+    /// still reach, is kept and still paired.
+    #[test]
+    fn a_companion_install_settles_a_stopped_update_first() {
+        let (_dir, exe, agent) = shell_with_agent();
+        let shell_backup = install::backup_path(&exe);
+        commit(&agent, b"\x7fELF agent A", &shell_backup).unwrap();
+        install::replace(&exe, b"\x7fELF shell B").unwrap();
+        commit(&agent, b"\x7fELF agent B", &shell_backup).unwrap();
+        assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
+        install::replace_stopped_before_the_switch(&exe, b"\x7fELF shell C");
+        // `mandara companion install agent` of B (other bytes: the
+        // replacement path, not the identical-file one).
+        commit_settled(&AGENT, &exe, &agent, b"\x7fELF agent B again", &|| Ok(()), &|| true).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF shell B");
+        assert_eq!(std::fs::read(&shell_backup).unwrap(), b"\x7fELF shell 1");
+        assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
+        assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent A");
+        // The rollback reaches the earlier shell and its agent together.
+        assert_eq!(rollback(&exe, &lock_for(&exe).unwrap()).unwrap(), Vec::<String>::new());
+        assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent A");
     }
 
     /// Scenario 1: after a full update, a standalone install keeps the

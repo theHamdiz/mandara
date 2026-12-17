@@ -39,8 +39,10 @@ the overview you open.
   it. A Mandara still running after an update or rollback refuses an agent
   of another version and asks for a restart. An update offer shown before
   another update finished never replaces the newer Mandara, and an update
-  keeps its rollback copy before it switches, so one stopped at any point
-  still rolls back to exactly the version it replaced. Reinstalling an
+  keeps its rollback copy before it switches, so one stopped after
+  switching still rolls back to exactly the version it replaced (and one
+  stopped before changed nothing), and installing the agent first settles
+  an update that stopped halfway, so its rollback copy is never lost. Reinstalling an
   agent you can't run fixes it, even one another account owns, and
   removing the agent can't leave a copy a rollback would bring back. An
   agent left behind on another version shows in Studio as needing an
@@ -49,9 +51,10 @@ the overview you open.
   anything is replaced, so an older agent never replaces a working one,
   and running the install from the very Mandara a stopped install left in
   place still installs that Mandara. An install that can't clean up after
-  itself keeps what the next one needs to undo it, an agent that is a link
-  is recognized as unchanged, and a Mandara that is a link to another
-  folder no longer blocks an install that replaces it. (#320)
+  itself keeps what the next one needs to undo it, one that can't be
+  undone says why, an agent that is a link is recognized and kept as a
+  link, and a Mandara that is a link to another folder no longer blocks an
+  install that replaces it. (#320)
 
 ### Fixed
 

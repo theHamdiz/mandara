@@ -639,6 +639,8 @@ An include path is too long.
 An install finishing without a notification
 An install stopped halfway is undone first, which may change {path}: a copy of this binary is installed instead
 An install that was stopped halfway couldn't be undone ({error}); nothing else was changed
+An install that was stopped halfway couldn't be undone: something else is at {kept}, where the file {path} replaced was kept, so {path} stays as that install left it and {kept} is left alone
+An install that was stopped halfway couldn't be undone: the file {path} replaced is no longer kept at {kept}, so {path} stays as that install left it
 An install that was stopped halfway was undone first, which changed {path}; run the install again
 An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}
 An interactive card — its own settings are with the cards.
@@ -647,6 +649,7 @@ An outline that thickens while focused, with the hint floating into it
 An outlined track whose small thumb grows and shows a check when on
 An update is already running
 An update that was stopped halfway couldn't be settled ({error}), so nothing was rolled back
+An update that was stopped halfway couldn't be settled ({error}), so the {title} wasn't installed
 An-Nawawi's Forty
 Analects 1.1
 Analects 13.17

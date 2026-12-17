@@ -156,7 +156,12 @@ reopen Studio first and press **Update** under AI Shell Agent, or run
 version needs a restart before it uses the new agent). The shell and
 its companions are switched together; an install that is stopped between
 the two (killed, or the machine went down) is undone by the next
-`mandara install` or `mandara uninstall`, which says so. A companion from
+`mandara install` or `mandara uninstall`, which says so. That undo can't
+always put things back. When a saved copy it needs is missing (or
+something else is in its place), the files stay as that install left
+them, and the install or uninstall names the copy and goes on from
+there. When another install or update changed one of those files since,
+its newer files stand. A companion from
 a local build must answer for the shell's version before anything is
 replaced, so an older `mandara-agent` left beside a newer `mandara` stops
 the install with nothing changed.

@@ -398,13 +398,51 @@ impl Journaled {
     }
 
     /// Whether what it was before can be put back: there was nothing, or
-    /// its kept copy is still there.
-    fn restorable(&self) -> std::io::Result<bool> {
-        match &self.kept {
-            None => Ok(true),
-            Some(kept) => entry_identity(kept).map(|id| id.is_some()).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", kept.display()))),
-        }
+    /// its kept copy is still there and still the very entry kept (one
+    /// replaced since is neither put back nor removed).
+    fn restorable(&self) -> std::io::Result<Restorable> {
+        let Some(kept) = &self.kept else { return Ok(Restorable::Yes) };
+        let now = entry_identity(kept).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", kept.display())))?;
+        Ok(match now {
+            None => Restorable::Missing,
+            Some(id) if self.kept_id.as_deref() == Some(id.as_str()) => Restorable::Yes,
+            Some(_) => Restorable::Replaced,
+        })
     }
+}
+
+/// Whether a switched destination's previous entry can be put back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Restorable {
+    Yes,
+    /// Its kept copy is gone.
+    Missing,
+    /// Something else is where its kept copy was.
+    Replaced,
+}
+
+/// What [`undo_interrupted`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Undo {
+    /// The destinations put back.
+    pub restored: Vec<PathBuf>,
+    /// Why nothing was put back although switched files stand: each
+    /// switched destination whose previous file couldn't be (the switch
+    /// then stands as a whole). Empty when the undo was complete, or when
+    /// another writer's newer state stands.
+    pub not_restored: Vec<NotRestored>,
+}
+
+/// A switched destination whose previous file couldn't be put back.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotRestored {
+    /// The destination, left as the switch made it.
+    pub dst: PathBuf,
+    /// Where its previous file was kept.
+    pub kept: PathBuf,
+    /// `true`: something else is there now (left as it is); `false`: it
+    /// is gone.
+    pub replaced: bool,
 }
 
 /// The entries of the journal `text`, their files in `dir` (the folder it
@@ -440,6 +478,13 @@ pub fn interrupted(first: &Path) -> bool {
     journal_path(first).symlink_metadata().is_ok()
 }
 
+/// The copies a switch stopped halfway beside `first` kept of the files it
+/// replaced (what its undo would put back), as its journal names them.
+pub fn kept_copies(first: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(journal_path(first)) else { return Vec::new() };
+    read_journal(&text, parent(first)).unwrap_or_default().into_iter().filter_map(|e| e.kept).collect()
+}
+
 /// Undoes a switch of several executables ([`install_binaries`]) whose
 /// first destination is `first` and which was stopped between its renames,
 /// so they are the files they were before it again; returns the
@@ -456,13 +501,15 @@ pub fn interrupted(first: &Path) -> bool {
 /// anything but a file in its folder, is removed. Where each destination
 /// stands is judged by the entry itself (a link, dangling or not, is never
 /// followed); one that can't be looked at stops the undo with an error and
-/// the journal stays. A switched destination whose kept copy is gone can't
-/// be put back, so the switch then stands as it is.
-pub fn undo_interrupted(first: &Path) -> std::io::Result<Vec<PathBuf>> {
+/// the journal stays. A switched destination whose kept copy is gone, or
+/// was replaced by something else, can't be put back, so the switch then
+/// stands as it is, an entry where a kept copy was is left alone, and
+/// [`Undo::not_restored`] names each.
+pub fn undo_interrupted(first: &Path) -> std::io::Result<Undo> {
     let journal = journal_path(first);
     let text = match std::fs::read_to_string(&journal) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Undo::default()),
         Err(e) => return Err(std::io::Error::new(e.kind(), format!("{}: {e}", journal.display()))),
     };
     let gone = |p: &Path| match std::fs::remove_file(p) {
@@ -471,16 +518,24 @@ pub fn undo_interrupted(first: &Path) -> std::io::Result<Vec<PathBuf>> {
     };
     let entries = read_journal(&text, parent(first)).unwrap_or_default();
     let stands = entries.iter().map(Journaled::stands).collect::<std::io::Result<Vec<Stands>>>()?;
-    // A kept copy that is gone (removed by hand) can't be put back: the
-    // switch then stands as it is, as when something changed since, rather
-    // than leave a journal no undo can finish.
-    let mut restorable = true;
+    // A kept copy that is gone (removed by hand), or replaced by something
+    // else, can't be put back: the switch then stands as it is, as when
+    // something changed since, rather than leave a journal no undo can
+    // finish; each is reported, and what is there now is left alone.
+    let mut not_restored = Vec::new();
+    let mut foreign = Vec::new();
     for (e, _) in entries.iter().zip(&stands).filter(|(_, s)| **s == Stands::New) {
-        restorable &= e.restorable()?;
+        let (Some(kept), r) = (&e.kept, e.restorable()?) else { continue };
+        if r != Restorable::Yes {
+            not_restored.push(NotRestored { dst: e.dst.clone(), kept: kept.clone(), replaced: r == Restorable::Replaced });
+        }
+        if r == Restorable::Replaced {
+            foreign.push(kept.clone());
+        }
     }
     let mut undone = Vec::new();
     // 1. Put back, newest first, only when nothing changed since.
-    if restorable && !stands.contains(&Stands::Changed) {
+    if !stands.contains(&Stands::Changed) && not_restored.is_empty() {
         for (e, _) in entries.iter().zip(&stands).rev().filter(|(_, s)| **s == Stands::New) {
             match &e.kept {
                 Some(kept) => std::fs::rename(kept, &e.dst).map_err(|err| std::io::Error::new(err.kind(), format!("{}: {err}", e.dst.display())))?,
@@ -492,10 +547,11 @@ pub fn undo_interrupted(first: &Path) -> std::io::Result<Vec<PathBuf>> {
             let _ = d.sync_all();
         }
     }
-    // 2. The leftovers: staged files and copies nothing needs any more.
+    // 2. The leftovers: staged files and copies nothing needs any more
+    // (never an entry that took a kept copy's place).
     for e in &entries {
         gone(&e.staged)?;
-        if let Some(kept) = &e.kept {
+        if let Some(kept) = e.kept.as_ref().filter(|k| !foreign.contains(k)) {
             gone(kept)?;
         }
     }
@@ -504,7 +560,12 @@ pub fn undo_interrupted(first: &Path) -> std::io::Result<Vec<PathBuf>> {
     if let Ok(d) = std::fs::File::open(parent(first)) {
         let _ = d.sync_all();
     }
-    Ok(undone)
+    // With another writer's newer state standing, the switch was meant to
+    // stand: nothing is reported as missing.
+    if stands.contains(&Stands::Changed) {
+        not_restored.clear();
+    }
+    Ok(Undo { restored: undone, not_restored })
 }
 
 /// Suffix of a file being staged next to its final name.
@@ -524,9 +585,18 @@ fn hidden_prefix(path: &Path) -> String {
 /// `file` kept under a name of its own beside it (a hard link, or a copy
 /// where links aren't possible), removed when dropped unless it is put back.
 fn keep(file: &Path) -> std::io::Result<tempfile::TempPath> {
-    let kept = tempfile::Builder::new().prefix(&hidden_prefix(file)).suffix(KEPT_SUFFIX).make_in(parent(file), |path| match std::fs::hard_link(file, path) {
+    keep_with(file, true)
+}
+
+/// [`keep`]; `hard_link: false` takes the fallback a filesystem without
+/// hard links takes (tests). A link is kept as a link to the same target
+/// (dangling or not), never as a copy of what it leads to.
+fn keep_with(file: &Path, hard_link: bool) -> std::io::Result<tempfile::TempPath> {
+    let link = |path: &Path| if hard_link { std::fs::hard_link(file, path) } else { Err(std::io::Error::from(std::io::ErrorKind::Unsupported)) };
+    let kept = tempfile::Builder::new().prefix(&hidden_prefix(file)).suffix(KEPT_SUFFIX).make_in(parent(file), |path| match link(path) {
         // Taken: another name is tried.
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) if file.symlink_metadata()?.file_type().is_symlink() => std::os::unix::fs::symlink(std::fs::read_link(file)?, path),
         Err(_) => {
             let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
             let copied = (|| {
@@ -767,7 +837,7 @@ mod tests {
             // The journal couldn't go either: the next install puts the
             // shell back and leaves nothing behind.
             assert!(interrupted(&shell));
-            assert_eq!(undo_interrupted(&shell).unwrap(), std::slice::from_ref(&shell));
+            assert_eq!(undo_interrupted(&shell).unwrap().restored, std::slice::from_ref(&shell));
             if existed {
                 assert_eq!(std::fs::read(&shell).unwrap(), b"shell 1");
                 std::fs::remove_file(&shell).unwrap();
@@ -808,14 +878,14 @@ mod tests {
             assert!(interrupted(&shell));
         };
         stop_after_first(true);
-        assert_eq!(undo_interrupted(&shell).unwrap(), std::slice::from_ref(&shell));
+        assert_eq!(undo_interrupted(&shell).unwrap().restored, std::slice::from_ref(&shell));
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
         assert_eq!(names(&bin), ["mandara", "mandara-agent"], "no staged, kept or journal file is left");
-        assert_eq!(undo_interrupted(&shell).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(undo_interrupted(&shell).unwrap().restored, Vec::<PathBuf>::new());
         // A fresh install: the shell it added goes again.
         std::fs::remove_file(&shell).unwrap();
         stop_after_first(false);
-        assert_eq!(undo_interrupted(&shell).unwrap(), std::slice::from_ref(&shell));
+        assert_eq!(undo_interrupted(&shell).unwrap().restored, std::slice::from_ref(&shell));
         assert!(!shell.exists());
         assert_eq!(names(&bin), ["mandara-agent"]);
         // Something replaced the shell since (an update): that stands, and
@@ -823,7 +893,7 @@ mod tests {
         stop_after_first(true);
         std::fs::write(bin.join("update"), b"shell 3").unwrap();
         std::fs::rename(bin.join("update"), &shell).unwrap();
-        assert_eq!(undo_interrupted(&shell).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(undo_interrupted(&shell).unwrap().restored, Vec::<PathBuf>::new());
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 3".to_vec(), b"agent 1".to_vec()));
         assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
         // A completed install leaves no journal; an unreadable one is removed.
@@ -831,7 +901,7 @@ mod tests {
         assert!(!interrupted(&shell));
         assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
         std::fs::write(journal_path(&shell), b"something else").unwrap();
-        assert_eq!(undo_interrupted(&shell).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(undo_interrupted(&shell).unwrap().restored, Vec::<PathBuf>::new());
         assert!(!interrupted(&shell));
         // One naming anything but a file in its folder is never acted on
         // (read as one, it would remove that file as a new one it added).
@@ -840,7 +910,7 @@ mod tests {
         let id = hex(Path::new(&mandara_version::companions::identity(&outside).unwrap()));
         for named in [outside.clone(), Path::new("../src/mandara").to_path_buf()] {
             std::fs::write(journal_path(&shell), format!("{JOURNAL_HEADER}\n{} {} - {id} - -\n", hex(&named), hex(Path::new(".gone")))).unwrap();
-            assert_eq!(undo_interrupted(&shell).unwrap(), Vec::<PathBuf>::new());
+            assert_eq!(undo_interrupted(&shell).unwrap().restored, Vec::<PathBuf>::new());
             assert!(!interrupted(&shell) && outside.is_file());
         }
         // The journal goes beside the first destination given, even one
@@ -876,7 +946,7 @@ mod tests {
         let agent_kept = switch.entries[1].2.as_deref().unwrap().to_path_buf();
         std::mem::forget(switch);
         std::fs::rename(&agent_kept, &agent).unwrap();
-        assert_eq!(undo_interrupted(&shell).unwrap(), std::slice::from_ref(&shell));
+        assert_eq!(undo_interrupted(&shell).unwrap().restored, std::slice::from_ref(&shell));
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
         assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
     }
@@ -915,7 +985,7 @@ mod tests {
         std::os::unix::fs::symlink(&bin, &alias).unwrap();
         let shell = alias.join("mandara");
         assert!(interrupted(&shell));
-        assert_eq!(undo_interrupted(&shell).unwrap(), std::slice::from_ref(&shell));
+        assert_eq!(undo_interrupted(&shell).unwrap().restored, std::slice::from_ref(&shell));
         assert_eq!((std::fs::read(bin.join("mandara")).unwrap(), std::fs::read(bin.join("mandara-agent")).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
         assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
     }
@@ -930,7 +1000,7 @@ mod tests {
         stopped_after_the_shell(&src, &shell, &agent);
         std::fs::write(bin.join("agent-b"), b"agent 2 from elsewhere").unwrap();
         std::fs::rename(bin.join("agent-b"), &agent).unwrap();
-        assert_eq!(undo_interrupted(&shell).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(undo_interrupted(&shell).unwrap().restored, Vec::<PathBuf>::new());
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 2".to_vec(), b"agent 2 from elsewhere".to_vec()));
         assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
     }
@@ -946,7 +1016,7 @@ mod tests {
         stopped_after_the_shell(&src, &shell, &agent);
         let staged_agent = names(&bin).into_iter().find(|n| n.starts_with(".mandara-agent.") && n.ends_with(STAGED_SUFFIX)).unwrap();
         std::fs::remove_file(bin.join(staged_agent)).unwrap();
-        assert_eq!(undo_interrupted(&shell).unwrap(), std::slice::from_ref(&shell));
+        assert_eq!(undo_interrupted(&shell).unwrap().restored, std::slice::from_ref(&shell));
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
         assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
     }
@@ -965,7 +1035,7 @@ mod tests {
         assert_eq!((failed.path, failed.error.kind()), (journal_path(&shell), std::io::ErrorKind::AlreadyExists));
         assert_eq!(std::fs::read(journal_path(&shell)).unwrap(), journal);
         assert_eq!(std::fs::read(&shell).unwrap(), b"shell 2");
-        assert_eq!(undo_interrupted(&shell).unwrap(), std::slice::from_ref(&shell));
+        assert_eq!(undo_interrupted(&shell).unwrap().restored, std::slice::from_ref(&shell));
         assert_eq!(std::fs::read(&shell).unwrap(), b"shell 1");
     }
 
@@ -1031,7 +1101,7 @@ mod tests {
         // The journal is readable again: the next install undoes the switch.
         std::fs::remove_dir_all(&journal).unwrap();
         std::fs::write(&journal, text).unwrap();
-        let mut undone = undo_interrupted(&shell).unwrap();
+        let mut undone = undo_interrupted(&shell).unwrap().restored;
         undone.sort();
         assert_eq!(undone, [shell.clone(), agent.clone()]);
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
@@ -1054,7 +1124,7 @@ mod tests {
             }
             std::os::unix::fs::symlink(&target, &agent).unwrap();
             stopped_after_the_shell(&src, &shell, &agent);
-            assert_eq!(undo_interrupted(&shell).unwrap(), std::slice::from_ref(&shell), "dangling: {dangling}");
+            assert_eq!(undo_interrupted(&shell).unwrap().restored, std::slice::from_ref(&shell), "dangling: {dangling}");
             assert_eq!(std::fs::read(&shell).unwrap(), b"shell 1");
             assert_eq!(std::fs::read_link(&agent).unwrap(), target);
             assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
@@ -1092,18 +1162,66 @@ mod tests {
 
     /// A switched shell whose kept copy was removed by hand can't be put
     /// back: the undo leaves the switch as it is and retires the journal,
-    /// instead of failing on every install from then on.
+    /// instead of failing on every install from then on, and names the
+    /// missing copy.
     #[test]
     fn an_undo_without_the_kept_copy_lets_the_switch_stand() {
         let (_dir, bin, src) = pair_fixture();
         let (shell, agent) = (bin.join("mandara"), bin.join("mandara-agent"));
         stopped_after_the_shell(&src, &shell, &agent);
-        let kept = names(&bin).into_iter().find(|n| n.starts_with(".mandara.") && n.ends_with(KEPT_SUFFIX)).unwrap();
-        std::fs::remove_file(bin.join(kept)).unwrap();
-        assert_eq!(undo_interrupted(&shell).unwrap(), Vec::<PathBuf>::new());
+        let kept = bin.join(names(&bin).into_iter().find(|n| n.starts_with(".mandara.") && n.ends_with(KEPT_SUFFIX)).unwrap());
+        std::fs::remove_file(&kept).unwrap();
+        let undo = undo_interrupted(&shell).unwrap();
+        assert_eq!(undo, Undo { restored: Vec::new(), not_restored: vec![NotRestored { dst: shell.clone(), kept, replaced: false }] });
         assert!(!interrupted(&shell));
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 2".to_vec(), b"agent 1".to_vec()));
         assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
+    }
+
+    /// A kept copy replaced by something else since is never put back over
+    /// the live shell, nor removed: the switch stands, the entry stays where
+    /// it is, and the undo names it.
+    #[test]
+    fn a_replaced_kept_copy_is_neither_put_back_nor_removed() {
+        let (_dir, bin, src) = pair_fixture();
+        let (shell, agent) = (bin.join("mandara"), bin.join("mandara-agent"));
+        stopped_after_the_shell(&src, &shell, &agent);
+        let name = names(&bin).into_iter().find(|n| n.starts_with(".mandara.") && n.ends_with(KEPT_SUFFIX)).unwrap();
+        let kept = bin.join(&name);
+        std::fs::remove_file(&kept).unwrap();
+        std::fs::write(&kept, b"something else").unwrap();
+        let undo = undo_interrupted(&shell).unwrap();
+        assert_eq!(undo, Undo { restored: Vec::new(), not_restored: vec![NotRestored { dst: shell.clone(), kept: kept.clone(), replaced: true }] });
+        assert!(!interrupted(&shell));
+        assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 2".to_vec(), b"agent 1".to_vec()));
+        assert_eq!(std::fs::read(&kept).unwrap(), b"something else");
+        let mut want = vec!["mandara".to_string(), "mandara-agent".to_string(), name];
+        want.sort();
+        assert_eq!(names(&bin), want);
+    }
+
+    /// Where hard links aren't possible, a destination that is a link is
+    /// kept as a link to the same target (dangling or not), never as a
+    /// copy of what it leads to; a file is still copied.
+    #[test]
+    fn a_link_is_kept_as_a_link_without_hard_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere");
+        let link = dir.path().join("mandara-agent");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        for dangling in [true, false] {
+            if !dangling {
+                std::fs::write(&target, b"agent 1").unwrap();
+            }
+            let kept = keep_with(&link, false).unwrap();
+            assert!(kept.symlink_metadata().unwrap().file_type().is_symlink(), "dangling: {dangling}");
+            assert_eq!(std::fs::read_link(&kept).unwrap(), target);
+        }
+        let file = dir.path().join("mandara");
+        std::fs::write(&file, b"shell 1").unwrap();
+        let kept = keep_with(&file, false).unwrap();
+        assert!(kept.symlink_metadata().unwrap().is_file());
+        assert_eq!(std::fs::read(&kept).unwrap(), b"shell 1");
     }
 
     /// `verify` sees each staged copy (exactly what would be renamed into

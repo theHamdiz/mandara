@@ -192,8 +192,8 @@ fn fsync_dir(dir: &Path) {
 }
 
 /// Atomically replaces `exe` with `new`: writes `mandara.new` in the same
-/// folder and fsyncs it; holds the earlier `mandara.old` under another name
-/// (`mandara.old.prev`); makes the current binary `mandara.old` (a hard
+/// folder and fsyncs it; moves the earlier `mandara.old` aside
+/// (`mandara.old.prev`, the same file); makes the current binary `mandara.old` (a hard
 /// link, so a running copy is untouched; a copy where links aren't
 /// possible); and only then renames the new one into place. So whenever
 /// the update stops after the switch, `mandara.old` already is the binary
@@ -252,8 +252,12 @@ fn replace_with(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_link
         drop(f);
         at(Point::Staged)?;
         if exe.exists() {
+            // Moved, not copied: the very file (inode and times) a
+            // companion's rollback copy is paired with goes back if the
+            // update doesn't switch.
             if backup.is_file() {
-                link_or_copy(&backup, &sibling(exe, BACKUP_HELD_SUFFIX), hard_links)?;
+                std::fs::rename(&backup, sibling(exe, BACKUP_HELD_SUFFIX))?;
+                fsync_dir(dir);
             }
             at(Point::Held)?;
             let copy = sibling(exe, BACKUP_STAGED_SUFFIX);
@@ -277,6 +281,15 @@ fn replace_with(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_link
         }),
         other => other,
     }
+}
+
+/// [`replace`] stopped (as a kill would) right before its switch:
+/// `mandara.old` then is the installed binary, the earlier copy is moved
+/// aside, and `mandara.new` waits (tests elsewhere).
+#[cfg(test)]
+pub(super) fn replace_stopped_before_the_switch(exe: &Path, new: &[u8]) {
+    let stopped = replace_with(exe, new, &|p| p != Point::Kept, true).unwrap_err();
+    assert_eq!(stopped.kind(), std::io::ErrorKind::Interrupted);
 }
 
 /// `file` at `path` too, in place of anything there: a hard link (when
@@ -371,7 +384,7 @@ fn stopped_halfway(exe: &Path) -> bool {
 /// Leftover staging files go either way, and so do copies a kill left half
 /// written ([`is_part`]); with nothing left over, nothing changes. Call
 /// with the shell locked.
-fn recover(exe: &Path) -> std::io::Result<()> {
+pub(super) fn recover(exe: &Path) -> std::io::Result<()> {
     if !stopped_halfway(exe) {
         return Ok(());
     }
@@ -598,7 +611,8 @@ mod tests {
         std::fs::write(backup_path(&exe), b"\x7fELF version zero").unwrap();
         let taken = |point| {
             if point == Point::Held {
-                std::fs::remove_file(backup_path(&exe)).unwrap();
+                // The earlier copy was moved aside; the slot is taken.
+                assert!(!backup_path(&exe).exists());
                 blocked();
             }
             true
@@ -657,12 +671,16 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let exe = dir.path().join("mandara");
             std::fs::write(&exe, b"\x7fELF one").unwrap();
-            if earlier {
+            // The earlier copy's identity: what a companion's rollback copy
+            // is paired with.
+            let identity = earlier.then(|| {
                 std::fs::write(backup_path(&exe), b"\x7fELF zero").unwrap();
-            }
+                let m = std::fs::metadata(backup_path(&exe)).unwrap();
+                (m.ino(), m.mtime(), m.mtime_nsec())
+            });
             let error = replace_with(&exe, b"\x7fELF two", &|p| p != point, hard_links).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
-            (dir, exe)
+            (dir, exe, identity)
         };
         let names = |dir: &Path| {
             let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
@@ -672,13 +690,13 @@ mod tests {
         for earlier in [true, false] {
             for point in [Point::Staged, Point::Held, Point::Kept, Point::Switched] {
                 let case = format!("hard links: {hard_links}, earlier: {earlier}, stopped at {point:?}");
-                let (dir, exe) = stop_at(earlier, point);
-                // An earlier copy only held (not yet replaced) stays the
-                // very file it was, so what is paired with it still is.
-                if earlier && point == Point::Held {
-                    let inode = std::fs::metadata(backup_path(&exe)).unwrap().ino();
+                let (dir, exe, identity) = stop_at(earlier, point);
+                // An update that didn't switch puts back the very earlier
+                // copy (inode and times), so what is paired with it still is.
+                if let Some(identity) = identity.filter(|_| point != Point::Switched) {
                     recover(&exe).unwrap();
-                    assert_eq!(std::fs::metadata(backup_path(&exe)).unwrap().ino(), inode, "{case}");
+                    let m = std::fs::metadata(backup_path(&exe)).unwrap();
+                    assert_eq!((m.ino(), m.mtime(), m.mtime_nsec()), identity, "{case}");
                 }
                 let switched = point == Point::Switched;
                 assert_eq!(std::fs::read(&exe).unwrap(), if switched { b"\x7fELF two".as_slice() } else { b"\x7fELF one" }, "{case}");
@@ -695,7 +713,7 @@ mod tests {
                 }
                 assert_eq!(names(dir.path()), ["mandara"], "{case}");
                 // The next update settles it just the same.
-                let (dir, exe) = stop_at(earlier, point);
+                let (dir, exe, _) = stop_at(earlier, point);
                 replace(&exe, b"\x7fELF three").unwrap();
                 assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF three", "{case}");
                 let replaced: &[u8] = if switched { b"\x7fELF two" } else { b"\x7fELF one" };

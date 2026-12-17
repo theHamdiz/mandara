@@ -258,6 +258,8 @@ struct Kept {
     path: PathBuf,
     /// Its identity ([`registry::identity`]).
     identity: Option<String>,
+    /// Copies of the local build's companions beside it, by id.
+    companions: Vec<(&'static str, PathBuf)>,
 }
 
 /// The packs inside a release tarball for `version`.
@@ -466,15 +468,12 @@ impl<'a> Installer<'a> {
             self.say(Level::Info, t("Cancelled — nothing was changed."));
             return Ok(());
         }
-        // The running binary is what "this binary" installs: an undo below
-        // may remove or replace the very file it runs from, so it is copied
-        // aside first.
-        if source == Source::This {
-            self.keep_this()?;
-        }
         // An install stopped halfway goes first, so the shell and its
-        // companions match again before anything is decided.
-        self.undo_interrupted()?;
+        // companions match again before anything is decided. The running
+        // binary is what "this binary" installs: that undo may remove or
+        // replace the very file it runs from, so it is copied aside first,
+        // under the same lock.
+        self.undo_interrupted(source == Source::This)?;
         // The installed shell this install was decided for: an update or
         // another install that replaces it meanwhile stops this one.
         let installed = registry::identity(&self.paths.binary());
@@ -926,7 +925,10 @@ impl<'a> Installer<'a> {
         let mut release: Option<(String, String)> = None;
         let mut out = Vec::new();
         for c in wanted {
-            let beside = self.facts.exe.with_file_name(c.binary);
+            // Beside it, or as it was there before an undo could change it
+            // ([`Self::keep_this`]).
+            let kept = self.kept.as_ref().and_then(|k| k.companions.iter().find(|(id, _)| *id == c.id)).map(|(_, p)| p.clone());
+            let beside = kept.unwrap_or_else(|| self.facts.exe.with_file_name(c.binary));
             if local {
                 if !beside.is_file() {
                     return Err(format!(
@@ -1388,18 +1390,28 @@ impl<'a> Installer<'a> {
     }
 
     /// Undoes an install that was stopped between switching the shell and
-    /// its companions ([`files::undo_interrupted`]), with the shell locked,
-    /// and says which files it put back. A dry run only says it would.
-    fn undo_interrupted(&mut self) -> Result<(), String> {
+    /// its companions ([`files::undo_interrupted`]), and says which files it
+    /// put back. Whether there is one is decided with the shell locked, and
+    /// so is keeping the running binary for "this binary" installs (`this`,
+    /// [`Self::keep_this`]) before that undo: no install stopped meanwhile
+    /// slips between the two. A dry run only says it would, and locks
+    /// nothing.
+    fn undo_interrupted(&mut self, this: bool) -> Result<(), String> {
         let bin = self.paths.binary();
-        if !files::interrupted(&bin) {
+        if self.dry() {
+            if files::interrupted(&bin) {
+                self.say(Level::Detail, "would undo an install that was stopped halfway");
+            }
             return Ok(());
         }
-        if self.dry() {
-            self.say(Level::Detail, "would undo an install that was stopped halfway");
+        // A folder that isn't there holds no journal (and can't be locked).
+        if !self.paths.bin_dir.is_dir() {
             return Ok(());
         }
         let lock = registry::lock_shell(&bin, registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?;
+        if this && files::interrupted(&bin) {
+            self.keep_this()?;
+        }
         self.undo_locked(&bin)?;
         drop(lock);
         Ok(())
@@ -1413,11 +1425,14 @@ impl<'a> Installer<'a> {
     /// is what is copied), and it is what gets checked and installed. When
     /// the path no longer holds the running binary and there is no other
     /// way to name it, nothing is changed and you are told to run the
-    /// install from the release or build you want.
+    /// install from the release or build you want. A local build's
+    /// companions beside it are copied too, as they are now: the undo may
+    /// put older ones back in their place, and the ones that came with
+    /// this binary are what it installs. Call with the shell locked, with
+    /// an install stopped halfway there.
     fn keep_this(&mut self) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt as _;
-        let bin = self.paths.binary();
-        if self.dry() || self.kept.is_some() || !files::interrupted(&bin) {
+        if self.dry() || self.kept.is_some() {
             return Ok(());
         }
         let folder = |p: &Path| p.parent().and_then(|d| std::fs::canonicalize(d).ok());
@@ -1428,19 +1443,41 @@ impl<'a> Installer<'a> {
         let refused = || tf("{path} isn't the binary this installer was started from any more, and an install stopped halfway there must be undone first; run the install from the release or build you want installed (`mandara install --latest`, or `target/release/mandara install`)", &[("path", &exe.display())]);
         let running = self.facts.exe_identity.clone().ok_or_else(refused)?;
         // The path, while it is still the running binary; on Linux the
-        // running image itself otherwise.
-        let images: &[&Path] = if cfg!(target_os = "linux") { &[exe.as_path(), Path::new("/proc/self/exe")] } else { &[exe.as_path()] };
+        // running image itself otherwise; or the copy the stopped install
+        // kept of it (the file it replaced).
+        let mut images = vec![exe.clone()];
+        if cfg!(target_os = "linux") {
+            images.push(PathBuf::from("/proc/self/exe"));
+        }
+        images.extend(files::kept_copies(&self.paths.binary()));
         let mut source = images.iter().filter_map(|p| std::fs::File::open(p).ok()).find(|f| f.metadata().ok().as_ref().and_then(registry::identity_of).as_ref() == Some(&running)).ok_or_else(refused)?;
-        let path = self.tmp()?.join(files::BINARY);
-        let copied = (|| {
-            let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
-            std::io::copy(&mut source, &mut out)?;
-            out.set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
-            out.sync_all()
-        })();
-        copied.map_err(|e| format!("{}: {e}", path.display()))?;
+        let tmp = self.tmp()?;
+        let copy = |source: &mut std::fs::File, path: &Path| {
+            (|| {
+                let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+                std::io::copy(source, &mut out)?;
+                out.set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
+                out.sync_all()
+            })()
+            .map_err(|e| format!("{}: {e}", path.display()))
+        };
+        let path = tmp.join(files::BINARY);
+        copy(&mut source, &path)?;
+        let mut companions = Vec::new();
+        if self.facts.exe_checkout.is_some() || !self.facts.fingerprinted {
+            for c in registry::ALL {
+                let beside = exe.with_file_name(c.binary);
+                let Ok(mut file) = std::fs::File::open(&beside) else { continue };
+                if !file.metadata().is_ok_and(|m| m.is_file()) {
+                    continue;
+                }
+                let kept = tmp.join(c.binary);
+                copy(&mut file, &kept)?;
+                companions.push((c.id, kept));
+            }
+        }
         self.say(Level::Detail, tf("An install stopped halfway is undone first, which may change {path}: a copy of this binary is installed instead", &[("path", &exe.display())]));
-        self.kept = Some(Kept { identity: registry::identity(&path), path });
+        self.kept = Some(Kept { identity: registry::identity(&path), path, companions });
         Ok(())
     }
 
@@ -1450,12 +1487,25 @@ impl<'a> Installer<'a> {
         if !files::interrupted(bin) {
             return Ok(false);
         }
-        let undone = files::undo_interrupted(bin).map_err(|e| tf("An install that was stopped halfway couldn't be undone ({error}); nothing else was changed", &[("error", &e)]))?;
-        if !undone.is_empty() {
-            let paths: Vec<String> = undone.iter().map(|p| p.display().to_string()).collect();
+        let undo = files::undo_interrupted(bin).map_err(|e| tf("An install that was stopped halfway couldn't be undone ({error}); nothing else was changed", &[("error", &e)]))?;
+        if !undo.restored.is_empty() {
+            let paths: Vec<String> = undo.restored.iter().map(|p| p.display().to_string()).collect();
             self.say(Level::Warn, tf("An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}", &[("paths", &paths.join(", "))]));
         }
-        Ok(!undone.is_empty())
+        // Not undone: the files stay as that install left them, and why is
+        // said (this install or uninstall goes on from there).
+        for n in &undo.not_restored {
+            let (path, kept) = (n.dst.display(), n.kept.display());
+            self.say(
+                Level::Warn,
+                if n.replaced {
+                    tf("An install that was stopped halfway couldn't be undone: something else is at {kept}, where the file {path} replaced was kept, so {path} stays as that install left it and {kept} is left alone", &[("path", &path), ("kept", &kept)])
+                } else {
+                    tf("An install that was stopped halfway couldn't be undone: the file {path} replaced is no longer kept at {kept}, so {path} stays as that install left it", &[("path", &path), ("kept", &kept)])
+                },
+            );
+        }
+        Ok(!undo.restored.is_empty())
     }
 
     /// The companions to write with the shell, decided with the shell's

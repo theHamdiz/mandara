@@ -134,9 +134,11 @@ disk differ until you restart Mandara.
   restart before it uses the new agent. An update offer shown before another
   update or install finished is refused once that newer Mandara says its
   version. The version being replaced becomes `mandara.old` before the new
-  one is switched in, so an update stopped at any point (killed, or the
-  machine went down) still rolls back to exactly that version; the next
-  update or rollback tidies up what it left. Reinstalling a companion you
+  one is switched in. An update stopped after that switch (killed, or the
+  machine went down) rolls back to exactly the version it replaced; one
+  stopped before it changed nothing, so a rollback restores the earlier
+  `mandara.old`, or says there is none. The next update, rollback or
+  companion install tidies up what a stopped update left, first. Reinstalling a companion you
   can't run gives it back its permission when the file is yours, and
   replaces it with a copy of your own when it isn't (as long as you can
   write its folder).
@@ -178,11 +180,19 @@ disk differ until you restart Mandara.
   same lock it writes with, as long as nothing replaced any of those files
   since, and say so (it finds the journal through any path to that folder,
   judges a link by the link itself, and an install never writes over a
-  journal still to be undone). If the journal can't be removed once both
-  are switched, the install fails and keeps the replaced files, so the
-  next install can still undo it. When the binary you run to install is
-  the one a stopped install left in place, it is copied aside before that
-  undo, and the copy is what gets checked and installed. The shell
+  journal still to be undone). The undo can't always put things back: if a
+  saved copy it needs is gone, or something else is in its place, the
+  files stay as the stopped install left them (and that entry is left
+  alone), and the install or uninstall names the copy and goes on; when
+  another install or update changed one of those files since, its newer
+  files stand. If the
+  journal can't be removed once both are switched, the install fails and
+  keeps the replaced files, so the next install can still undo it. When
+  the binary you run to install is the one a stopped install left in
+  place, it is copied aside before that undo (decided under the same
+  lock), with a local build's companions beside it, and those copies are
+  what get checked and installed. Where hard links aren't possible, a
+  replaced link is saved as a link. The shell
   copied into another prefix is the very file that was checked. A
   `mandara` in the prefix that is a link into another folder gets no
   companions when the install keeps that link (the installed shell

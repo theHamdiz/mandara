@@ -45,6 +45,9 @@ struct FakeHost {
     /// What any other companion handshake (`<path> --companion-info`) says
     /// (staged copies have names of their own).
     companion_info: Option<String>,
+    /// Companion handshakes are answered from the file asked: the version
+    /// after its last `@`, or this one's without any ([`local_host`]).
+    companion_by_bytes: bool,
     /// Commands whose captured stdout was longer than their bound.
     truncated: HashSet<String>,
     /// Commands that can't be run (or time out): this error.
@@ -78,10 +81,21 @@ impl FakeHost {
     }
 }
 
-/// A host whose companions answer as this version's agent, for installs of
-/// a local build (each companion is asked before anything is replaced).
+/// A host whose companions answer as the version their bytes say (after
+/// their last `@`; this version's without one), for installs of a local
+/// build (each companion is asked before anything is replaced).
 fn local_host() -> FakeHost {
-    FakeHost { companion_info: Some(registry::AGENT.info_json(mandara_version::version())), ..FakeHost::with(&["pacman", "sudo"]) }
+    FakeHost { companion_by_bytes: true, ..FakeHost::with(&["pacman", "sudo"]) }
+}
+
+/// What a companion at `path` answers in [`local_host`]: the companion its
+/// name holds, at the version its bytes say.
+fn answer_from_bytes(path: &str) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let version = bytes.iter().rposition(|b| *b == b'@').map_or_else(|| mandara_version::version().to_string(), |at| String::from_utf8_lossy(&bytes[at + 1..]).trim().to_string());
+    let name = Path::new(path).file_name()?.to_string_lossy().into_owned();
+    let companion = registry::ALL.iter().find(|c| name.contains(c.binary)).copied().unwrap_or(&registry::AGENT);
+    Some(companion.info_json(&version))
 }
 
 impl Host for FakeHost {
@@ -91,7 +105,10 @@ impl Host for FakeHost {
             return Err((*kind).into());
         }
         let code = self.codes.get(&cmd.display()).copied();
-        let handshake = || cmd.argv.get(1).is_some_and(|a| a == registry::INFO_FLAG).then(|| self.companion_info.clone()).flatten();
+        let handshake = || {
+            let asked = cmd.argv.get(1).is_some_and(|a| a == registry::INFO_FLAG);
+            if asked && self.companion_by_bytes { cmd.argv.first().and_then(|p| answer_from_bytes(p)) } else { asked.then(|| self.companion_info.clone()).flatten() }
+        };
         let stdout = if cmd.io == crate::host::Io::Capture { self.stdout.get(&cmd.display()).cloned().or_else(handshake).unwrap_or_default() } else { String::new() };
         let failed_once = self.failing_once.remove(&cmd.display());
         Ok(Output { success: !failed_once && !self.failing.contains(&cmd.display()) && code.is_none(), code, stdout, truncated: self.truncated.contains(&cmd.display()), ..Default::default() })
@@ -1122,6 +1139,33 @@ fn an_install_stopped_halfway_is_undone_first() {
     assert_eq!(left, ["mandara", "mandara-agent"]);
 }
 
+/// An install stopped halfway whose saved copy of the shell is gone can't
+/// be undone: the installer says so, naming the copy, and goes on from the
+/// files as that install left them.
+#[test]
+fn a_stopped_install_that_cant_be_undone_says_why() {
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    let agent = bin.with_file_name("mandara-agent");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"\x7fELF installed").unwrap();
+    std::fs::write(&agent, b"\x7fELF agent old").unwrap();
+    let built_agent = f.exe().with_file_name("mandara-agent");
+    std::fs::write(&built_agent, b"\x7fELF agent new").unwrap();
+    let exe = f.exe();
+    let switch = crate::files::prepare(&[(exe.as_path(), bin.as_path()), (built_agent.as_path(), agent.as_path())]).unwrap();
+    let (staged, dst, kept) = &switch.entries[0];
+    std::fs::rename(staged, dst).unwrap();
+    let kept = kept.as_deref().unwrap().to_path_buf();
+    std::fs::remove_file(&kept).unwrap();
+    std::mem::forget(switch);
+    let mut host = local_host();
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, no_greeter: true, ..Default::default() }).unwrap();
+    assert!(host.out.iter().any(|(level, line)| *level == Level::Warn && line.contains("couldn't be undone") && line.contains(&kept.display().to_string())), "{}", host.text());
+    assert_eq!((std::fs::read(&bin).unwrap(), std::fs::read(&agent).unwrap()), (b"\x7fELF mandara".to_vec(), b"\x7fELF agent new".to_vec()));
+    assert_eq!(names_in(bin.parent().unwrap()), ["mandara", "mandara-agent"]);
+}
+
 /// Stops a switch of `bin` and its agent right after the shell's rename,
 /// as a kill would: new copies come from `src`.
 fn stop_a_switch(bin: &Path, src: &Path) {
@@ -1282,11 +1326,18 @@ fn a_built_companion_of_another_version_is_refused_before_anything_changes() {
 /// An install stopped halfway left this very binary as the installed
 /// shell; running it to install again undoes that switch first, which
 /// removes the file (a fresh install) or puts the older shell at its path
-/// (an upgrade). The binary is copied aside before, so the install still
-/// installs this binary, checked, and not whatever the path holds then.
+/// (an upgrade), and may put an older agent back beside it. The binary,
+/// and the local build's companions beside it, are copied aside before
+/// (under the lock the undo takes), so the install still installs this
+/// binary, checked, with the agent that came with it, and not whatever
+/// the undo left at those paths. An older agent the undo put back where
+/// this binary's own never got to is refused, not installed with it.
 #[test]
 fn undoing_a_stopped_install_keeps_this_binary_to_install() {
-    for fresh in [true, false] {
+    let older = b"\x7fELF agent@0.0.1".as_slice();
+    // (fresh install, both renamed, the agent before it)
+    for (fresh, both, before) in [(true, false, b"\x7fELF agent".as_slice()), (false, false, b"\x7fELF agent"), (false, true, older), (true, true, older), (false, false, older)] {
+        let case = format!("fresh: {fresh}, both renamed: {both}, older agent: {}", before == older);
         let f = Fixture::new();
         let bin = f.home().join(".local/bin/mandara");
         let agent = bin.with_file_name("mandara-agent");
@@ -1294,29 +1345,84 @@ fn undoing_a_stopped_install_keeps_this_binary_to_install() {
         if !fresh {
             std::fs::write(&bin, b"\x7fELF older").unwrap();
         }
-        std::fs::write(&agent, b"\x7fELF agent").unwrap();
-        // The stopped install put this binary (the release's) in place.
+        std::fs::write(&agent, before).unwrap();
+        // The stopped install put this binary (the release's) in place,
+        // and its agent too when both were renamed.
         let src = f.dir.path().join("dl2");
         std::fs::create_dir_all(&src).unwrap();
         let (this, new_agent) = (src.join("mandara"), src.join("mandara-agent"));
         std::fs::write(&this, b"\x7fELF this one").unwrap();
         std::fs::write(&new_agent, b"\x7fELF agent new").unwrap();
         let switch = crate::files::prepare(&[(this.as_path(), bin.as_path()), (new_agent.as_path(), agent.as_path())]).unwrap();
-        let (staged, dst, _) = &switch.entries[0];
-        std::fs::rename(staged, dst).unwrap();
+        for (staged, dst, _) in switch.entries.iter().take(if both { 2 } else { 1 }) {
+            std::fs::rename(staged, dst).unwrap();
+        }
         std::mem::forget(switch);
         assert!(crate::files::interrupted(&bin));
         // `mandara install`, run as that installed shell.
         let facts = Facts { exe: bin.clone(), exe_identity: registry::identity(&bin), ..f.facts(Family::Arch) };
         let mut host = local_host();
-        run(&mut host, &FakeProbe::default(), facts, InstallArgs { yes: true, no_deps: true, no_greeter: true, ..Default::default() }).unwrap();
-        assert!(host.text().contains("a copy of this binary is installed instead"), "{}", host.text());
-        assert!(host.text().contains("stopped halfway was undone"), "{}", host.text());
-        assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF this one", "fresh: {fresh}");
-        assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent");
-        assert!(!crate::files::interrupted(&bin));
-        assert_eq!(names_in(bin.parent().unwrap()), ["mandara", "mandara-agent"]);
+        let result = run(&mut host, &FakeProbe::default(), facts, InstallArgs { yes: true, no_deps: true, no_greeter: true, ..Default::default() });
+        assert!(host.text().contains("a copy of this binary is installed instead"), "{case}: {}", host.text());
+        assert!(host.text().contains("stopped halfway was undone"), "{case}: {}", host.text());
+        assert!(!crate::files::interrupted(&bin), "{case}");
+        if !both && before == older {
+            // Only the shell got there: the agent beside it is the older
+            // one, which doesn't answer for this binary's version.
+            let error = result.unwrap_err();
+            assert!(error.contains("doesn't answer as the"), "{case}: {error}");
+            assert_eq!(std::fs::read(&agent).unwrap(), older, "{case}");
+            continue;
+        }
+        result.unwrap();
+        assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF this one", "{case}");
+        let agent_now = if both { b"\x7fELF agent new".as_slice() } else { before };
+        assert_eq!(std::fs::read(&agent).unwrap(), agent_now, "{case}: the agent that came with this binary");
+        assert_eq!(names_in(bin.parent().unwrap()), ["mandara", "mandara-agent"], "{case}");
     }
+}
+
+/// Whether there is an install stopped halfway to undo, and keeping this
+/// binary before that undo, are decided under the writers' lock: an
+/// install stopped while this one waited for that lock is seen, and this
+/// binary is still the one installed.
+#[test]
+fn a_stop_while_waiting_for_the_lock_still_keeps_this_binary() {
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    let agent = bin.with_file_name("mandara-agent");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"\x7fELF this one").unwrap();
+    std::fs::write(&agent, b"\x7fELF agent").unwrap();
+    let facts = Facts { exe: bin.clone(), exe_identity: registry::identity(&bin), ..f.facts(Family::Arch) };
+    let src = f.dir.path().join("dl2");
+    std::fs::create_dir_all(&src).unwrap();
+    let (other, other_agent) = (src.join("mandara"), src.join("mandara-agent"));
+    std::fs::write(&other, b"\x7fELF another").unwrap();
+    std::fs::write(&other_agent, b"\x7fELF agent other").unwrap();
+    let lock = registry::lock_shell(&bin, registry::LOCK_TIMEOUT).unwrap();
+    std::thread::scope(|s| {
+        let install = s.spawn(|| {
+            let mut host = local_host();
+            let result = run(&mut host, &FakeProbe::default(), facts, InstallArgs { yes: true, no_deps: true, no_greeter: true, ..Default::default() });
+            (result, host.text())
+        });
+        // Another install, holding the lock, stops after replacing the
+        // shell with its copy of this file... then lets go.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let switch = crate::files::prepare(&[(other.as_path(), bin.as_path()), (other_agent.as_path(), agent.as_path())]).unwrap();
+        let (staged, dst, _) = &switch.entries[0];
+        std::fs::rename(staged, dst).unwrap();
+        std::mem::forget(switch);
+        drop(lock);
+        let (result, text) = install.join().unwrap();
+        result.unwrap_or_else(|e| panic!("{e}\n{text}"));
+        assert!(text.contains("a copy of this binary is installed instead"), "{text}");
+    });
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF this one");
+    assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent");
+    assert!(!crate::files::interrupted(&bin));
+    assert_eq!(names_in(bin.parent().unwrap()), ["mandara", "mandara-agent"]);
 }
 
 /// Installing into another prefix copies the very shell that was checked:
