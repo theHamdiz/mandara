@@ -67,6 +67,9 @@ enum Runs {
 struct Job {
     progress: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
+    /// Shell commands to send if it stops part-way: what a step it
+    /// finished left on disk that the shell should read (no network work).
+    on_stop: Vec<Vec<String>>,
 }
 
 impl Job {
@@ -97,13 +100,31 @@ struct Settled {
 /// Settles a job's `result`. When its session `ended` (Maintenance was
 /// switched off while it ran) its message still shows (a stop says why)
 /// and it starts no check; a step that finished still sends its shell
-/// follow-ups, so the shell matches the files it changed.
-fn settle(result: Result<(String, Vec<Vec<String>>), String>, ended: bool) -> Settled {
+/// follow-ups, so the shell matches the files it changed, and a job
+/// stopped part-way sends its `on_stop` ones.
+fn settle(result: Result<(String, Vec<Vec<String>>), String>, ended: bool, on_stop: Vec<Vec<String>>) -> Settled {
     match result {
         Ok((msg, followups)) => Settled { message: (true, msg), followups, recheck: !ended },
-        Err(e) if ended && e == models::STOPPED => Settled { message: (false, t("Maintenance was switched off, so the job stopped after its current step").into()), followups: Vec::new(), recheck: false },
+        Err(e) if ended && e == models::STOPPED => Settled { message: (false, t("Maintenance was switched off, so the job stopped after its current step").into()), followups: on_stop, recheck: false },
         Err(e) => Settled { message: (false, e), followups: Vec::new(), recheck: !ended },
     }
+}
+
+/// The meaning edition the Qur'an download fetches for `cfg`.
+fn quran_edition(cfg: &mandara_config::ShellConfig) -> Option<String> {
+    let chosen: String = cfg.plugins.setting("quran", "translation", String::new());
+    mandara_services::quran::meaning_edition(mandara_i18n::language().code(), &chosen)
+}
+
+/// Downloads the Qur'an's text, then `edition`'s meaning. Stopped once the
+/// text is saved, it is kept, and the shell is told to load what is saved
+/// (`quran load`, which downloads nothing): a Qur'an plugin left removed
+/// reads the text, and Studio offers to resume the meaning.
+fn quran_download(job: &mut Job, edition: Option<&str>) -> Result<(String, Vec<Vec<String>>), String> {
+    use mandara_services::quran::store;
+    job.on_stop = vec![vec!["quran".into(), "load".into()]];
+    store::ensure_until(edition, &job.stop, &|pr: store::Progress| job.report(pr.done, pr.total))?;
+    Ok((t("The Qur'an is downloaded").into(), vec![vec!["quran".into(), "download".into()]]))
 }
 
 impl Maint {
@@ -221,7 +242,7 @@ impl StudioView {
     /// that [`Runs::WithPlugin`] starts only while Maintenance is on and,
     /// once it goes off, finishes its current step and stops (see
     /// [`settle`]).
-    fn maint_job(&mut self, key: String, runs: Runs, cx: &mut Context<Self>, work: impl FnOnce(&Job) -> Result<(String, Vec<Vec<String>>), String> + Send + 'static) {
+    fn maint_job(&mut self, key: String, runs: Runs, cx: &mut Context<Self>, work: impl FnOnce(&mut Job) -> Result<(String, Vec<Vec<String>>), String> + Send + 'static) {
         if self.maint.jobs.contains_key(&key) || (runs == Runs::WithPlugin && !maintenance_on(cx)) {
             return;
         }
@@ -231,8 +252,11 @@ impl StudioView {
             Runs::WithPlugin => self.maint.session.clone(),
             Runs::Always => Arc::default(),
         };
-        let job = Job { progress, stop: stop.clone() };
-        let task = cx.background_executor().spawn(async move { job.step().and_then(|()| work(&job)) });
+        let mut job = Job { progress, stop: stop.clone(), on_stop: Vec::new() };
+        let task = cx.background_executor().spawn(async move {
+            let result = job.step().and_then(|()| work(&mut job));
+            (result, job.on_stop)
+        });
         // Repaint while it runs so progress moves.
         cx.spawn({
             let key = key.clone();
@@ -249,10 +273,10 @@ impl StudioView {
         })
         .detach();
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let (result, on_stop) = task.await;
             let Ok(settled) = this.update(cx, |this, cx| {
                 this.maint.jobs.remove(&key);
-                let settled = settle(result, stop.load(Ordering::Acquire));
+                let settled = settle(result, stop.load(Ordering::Acquire), on_stop);
                 this.maint.message = Some(settled.message.clone());
                 run_ipc(cx, settled.followups.clone());
                 cx.notify();
@@ -323,10 +347,7 @@ impl StudioView {
         self.maint_job("quran".into(), Runs::WithPlugin, cx, move |job| {
             if download {
                 let cfg = mandara_config::ConfigStore::open_default().map(|s| s.snapshot()).unwrap_or_default();
-                let chosen: String = cfg.plugins.setting("quran", "translation", String::new());
-                let edition = mandara_services::quran::meaning_edition(mandara_i18n::language().code(), &chosen);
-                store::ensure_until(edition.as_deref(), &job.stop, &|pr: store::Progress| job.report(pr.done, pr.total))?;
-                Ok((t("The Qur'an is downloaded").into(), vec![vec!["quran".into(), "download".into()]]))
+                quran_download(job, quran_edition(&cfg).as_deref())
             } else {
                 let freed = store::remove()?;
                 Ok((tf("The Qur'an's downloads are removed ({size})", &[("size", &human(freed))]), vec![vec!["quran".into(), "remove".into()]]))
@@ -514,14 +535,21 @@ impl StudioView {
         {
             use mandara_services::quran::store;
             let installed = store::installed_bytes();
+            // The text saved without its meaning (a download stopped
+            // part-way): offered to resume, and to remove.
+            let resume = installed.is_some() && store::missing_meaning(quran_edition(mandara_ui::state::config(cx).read(cx).get()).as_deref());
             let key = "quran".to_string();
             let size = installed.unwrap_or(store::META_BYTES + store::TEXT_BYTES + store::MEANING_BYTES);
+            let mut row = grouped::row(Some("book"), t("Qur'an")).caption(format!("{} · {}", t("The Tanzil text and its meaning, for the Qur'an plugin (api.alquran.cloud)"), human(size))).trailing(presence(installed.is_some() && !resume));
+            if resume {
+                row = row.trailing(button("resume-quran".into(), t("Resume").into(), Some(&key), ButtonKind::Primary).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.maint_quran(true, cx))));
+            }
             let action = if installed.is_some() {
                 button("rm-quran".into(), t("Remove").into(), Some(&key), ButtonKind::Tonal).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.maint_quran(false, cx)))
             } else {
                 button("dl-quran".into(), t("Download").into(), Some(&key), ButtonKind::Primary).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.maint_quran(true, cx)))
             };
-            downloads.push(grouped::row(Some("book"), t("Qur'an")).caption(format!("{} · {}", t("The Tanzil text and its meaning, for the Qur'an plugin (api.alquran.cloud)"), human(size))).trailing(presence(installed.is_some())).trailing(action).render(stack, mono.clone(), p));
+            downloads.push(row.trailing(action).render(stack, mono.clone(), p));
         }
         let downloads = grouped::section(grouped::header(t("Downloads"), Some(t("Models for copying text from screenshots and for the wallpaper depth effect's model mode. From Hugging Face, all Apache-2.0; the depth model downloads only when you pick that mode.").into()), Vec::new(), p), grouped::group(downloads, true, p));
 
@@ -602,7 +630,7 @@ mod tests {
     #[test]
     fn switching_maintenance_off_stops_its_running_jobs_after_their_step() {
         let mut state = Maint::default();
-        let job = |state: &Maint| Job { progress: Arc::default(), stop: state.session.clone() };
+        let job = |state: &Maint| Job { progress: Arc::default(), stop: state.session.clone(), on_stop: Vec::new() };
         let running = job(&state);
         assert_eq!(running.step(), Ok(()));
         state.release();
@@ -612,7 +640,7 @@ mod tests {
         assert_eq!(next.step(), Ok(()));
         assert_eq!(running.step(), Err(models::STOPPED.to_string()), "the old one stays stopped");
         // A backup or factory reset never holds the plugin's flag.
-        let always = Job { progress: Arc::default(), stop: Arc::default() };
+        let always = Job { progress: Arc::default(), stop: Arc::default(), on_stop: Vec::new() };
         state.release();
         assert_eq!(always.step(), Ok(()));
         assert!(next.stop.load(Ordering::Acquire));
@@ -623,18 +651,36 @@ mod tests {
     #[test]
     fn a_job_finishing_after_the_switch_off_still_syncs_the_shell() {
         let followups = || vec![vec!["quran".to_string(), "remove".to_string()]];
-        let live = settle(Ok(("removed".into(), followups())), false);
+        let live = settle(Ok(("removed".into(), followups())), false, Vec::new());
         assert_eq!(live, Settled { message: (true, "removed".into()), followups: followups(), recheck: true });
         // The removal step finished as Maintenance went off: its files are
         // gone, so the Qur'an plugin must hear of it; nothing re-checks.
-        let ended = settle(Ok(("removed".into(), followups())), true);
+        let ended = settle(Ok(("removed".into(), followups())), true, Vec::new());
         assert_eq!(ended, Settled { message: (true, "removed".into()), followups: followups(), recheck: false });
         // Stopped between steps: say why.
-        let stopped = settle(Err(models::STOPPED.into()), true);
+        let stopped = settle(Err(models::STOPPED.into()), true, Vec::new());
         assert!(!stopped.message.0 && stopped.message.1 != models::STOPPED && stopped.followups.is_empty() && !stopped.recheck);
         // A real failure keeps its own words either way.
-        assert_eq!(settle(Err("disk full".into()), true).message, (false, "disk full".into()));
-        assert!(settle(Err("disk full".into()), false).recheck);
+        assert_eq!(settle(Err("disk full".into()), true, Vec::new()).message, (false, "disk full".into()));
+        assert!(settle(Err("disk full".into()), false, Vec::new()).recheck);
+    }
+
+    /// A Qur'an download stopped part-way tells the shell to load what is
+    /// saved, and only then: `quran load` starts no network work, unlike
+    /// `quran download`.
+    #[test]
+    fn a_stopped_quran_download_has_the_shell_load_what_is_saved() {
+        let load = vec![vec!["quran".to_string(), "load".to_string()]];
+        let mut job = Job { progress: Arc::default(), stop: Arc::new(AtomicBool::new(true)), on_stop: Vec::new() };
+        assert_eq!(quran_download(&mut job, Some("en.sahih")), Err(models::STOPPED.to_string()));
+        assert_eq!(job.on_stop, load);
+        let stopped = settle(Err(models::STOPPED.into()), true, job.on_stop);
+        assert_eq!(stopped.followups, load);
+        assert!(!stopped.message.0 && !stopped.recheck);
+        // Finished or failed, the stop's follow-ups aren't sent.
+        assert!(settle(Ok(("done".into(), Vec::new())), true, load.clone()).followups.is_empty());
+        assert!(settle(Err("disk full".into()), true, load.clone()).followups.is_empty());
+        assert!(settle(Err("disk full".into()), false, load).followups.is_empty());
     }
 
     /// Backing up while Maintenance is off reports where to (or why not):
@@ -644,7 +690,7 @@ mod tests {
         let mut state = Maint { message: Some((false, "/backups: permission denied".into())), ..Default::default() };
         state.release();
         assert_eq!(state.message, Some((false, "/backups: permission denied".into())));
-        let backup = settle(Ok(("Backed up to /b".into(), Vec::new())), false);
+        let backup = settle(Ok(("Backed up to /b".into(), Vec::new())), false, Vec::new());
         assert_eq!(backup.message, (true, "Backed up to /b".into()));
     }
 

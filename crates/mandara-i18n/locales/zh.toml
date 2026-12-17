@@ -11674,3 +11674,5 @@
 "Downloads optional models and data, and clears caches you no longer need" = "下载可选的模型和数据，并清理不再需要的缓存"
 "Run a check while it's off, or keep you from backing up or resetting" = "关闭时运行检查，或阻止你备份或重置"
 "Maintenance was switched off, so the job stopped after its current step" = "维护已关闭，任务在完成当前步骤后停止"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "从磁盘载入已下载的《古兰经》，不下载任何内容；缺少的部分等待 `quran download`"
+"The meaning isn't downloaded yet" = "释义尚未下载"

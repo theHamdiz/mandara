@@ -11438,3 +11438,5 @@
 "Downloads optional models and data, and clears caches you no longer need" = "مدل‌ها و داده‌های اختیاری را بارگیری می‌کند و حافظه‌های نهانی را که دیگر لازم ندارید پاک می‌کند"
 "Run a check while it's off, or keep you from backing up or resetting" = "در حالت خاموش بررسی‌ای اجرا کند، یا جلوی پشتیبان‌گیری یا بازنشانی را بگیرد"
 "Maintenance was switched off, so the job stopped after its current step" = "نگهداری خاموش شد، پس کار پس از گام فعلی‌اش متوقف شد"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "قرآنِ دانلودشده را از دیسک بارگذاری کن، بی‌آنکه چیزی دانلود شود؛ آنچه کم است منتظر `quran download` می‌ماند"
+"The meaning isn't downloaded yet" = "معنا هنوز دانلود نشده است"

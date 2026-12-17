@@ -11437,3 +11437,5 @@
 "Downloads optional models and data, and clears caches you no longer need" = "선택 모델과 데이터를 내려받고, 더 이상 필요 없는 캐시를 비웁니다"
 "Run a check while it's off, or keep you from backing up or resetting" = "꺼져 있는 동안 점검을 실행하거나, 백업이나 초기화를 막는 일"
 "Maintenance was switched off, so the job stopped after its current step" = "유지 관리가 꺼져서 작업이 현재 단계를 마친 뒤 멈췄습니다"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "다운로드한 꾸란을 디스크에서 불러옵니다. 아무것도 다운로드하지 않으며, 빠진 것은 `quran download`를 기다립니다"
+"The meaning isn't downloaded yet" = "의미가 아직 다운로드되지 않았습니다"

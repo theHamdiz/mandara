@@ -11680,3 +11680,5 @@
 "Downloads optional models and data, and clears caches you no longer need" = "任意のモデルとデータをダウンロードし、不要になったキャッシュを消去します"
 "Run a check while it's off, or keep you from backing up or resetting" = "オフの間に点検を行ったり、バックアップやリセットを妨げたりすること"
 "Maintenance was switched off, so the job stopped after its current step" = "メンテナンスがオフになったため、ジョブは現在のステップの後で停止しました"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "ダウンロード済みのクルアーンをディスクから読み込みます（何もダウンロードしません）。足りないものは `quran download` を待ちます"
+"The meaning isn't downloaded yet" = "意味はまだダウンロードされていません"

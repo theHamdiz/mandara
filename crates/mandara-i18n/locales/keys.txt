@@ -3624,7 +3624,6 @@ Imported {name}
 Imported {name} — switch it on above
 Imported · unverified
 Imported — the previous settings are in {folder}
-Not imported — Profiles & backups was switched off
 Importing…
 Improved
 In Mandara
@@ -4233,6 +4232,7 @@ Load more
 Load pictures
 Load settings from an exported file (the current ones are backed up first)
 Load snapshots with administrator approval
+Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`
 Load the site's icon
 Loaded
 Loaded and initialized in {ms} ms · bar {bar} · panel {panel} · sidebar {sidebar}
@@ -5314,6 +5314,7 @@ Not exported yet — Ghostty, GTK, Qt, Zed and btop follow Mandara once exported
 Not found
 Not found: check the name, and that your token can see it
 Not found: check the name; private repositories need the gh CLI signed in or GITHUB_TOKEN
+Not imported — Profiles & backups was switched off
 Not included yet
 Not installed
 Not mounted · {size}
@@ -8358,6 +8359,7 @@ The meaning couldn't be loaded
 The meaning in your language
 The meaning in your language under the Arabic (English where the collection has none in yours). Off: Arabic only
 The meaning in your language under the Arabic; the Qur'an's is downloaded once from Tanzil (api.alquran.cloud). Off: Arabic only
+The meaning isn't downloaded yet
 The meaning {edition} is incomplete
 The menu a right-click on empty desktop opens: a ring of icons around the pointer, or the classic list.
 The menu has its most custom items
