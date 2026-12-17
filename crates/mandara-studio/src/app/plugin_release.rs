@@ -57,9 +57,11 @@ impl Seen {
     }
 
     /// The entries switched off between `self` and `now`: on then and off
-    /// now, or switched off (and maybe back on) in between.
+    /// now, or switched off (and maybe back on) in between. Only a count
+    /// that grew means a switch-off: Factory reset and Restore write a
+    /// config with lower (or no) counts while the plugin stays on.
     fn switched_off(self, now: Self) -> u32 {
-        let counted = self.offs.iter().zip(now.offs).enumerate().filter(|(_, (then, now))| **then != *now).fold(0, |bits, (i, _)| bits | 1 << i);
+        let counted = self.offs.iter().zip(now.offs).enumerate().filter(|(_, (then, now))| *now > **then).fold(0, |bits, (i, _)| bits | 1 << i);
         (self.on & !now.on) | counted
     }
 }
@@ -146,5 +148,26 @@ mod tests {
         }
         let all = (1 << RELEASES.len()) - 1;
         assert_eq!(studio_read.switched_off(Seen::of(&shell.get().plugins, Some(&r))), all, "one read after all of them releases each");
+    }
+
+    /// Factory reset and Restore write a config whose counts are lower (or
+    /// gone) while the plugins stay on: no switch-off, nothing released.
+    #[test]
+    fn a_reset_or_restored_config_lowering_the_counts_releases_nothing() {
+        let r = registry();
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = mandara_config::ConfigStore::open(dir.path().join("config.toml")).unwrap();
+        for (id, _) in RELEASES {
+            shell.update(|c| mandara_plugins::lifecycle::set_enabled(c, id, id, false, None).unwrap());
+            shell.update(|c| mandara_plugins::lifecycle::set_enabled(c, id, id, true, None).unwrap());
+        }
+        let counted = Seen::of(&shell.get().plugins, Some(&r));
+        let reset = Seen::of(&mandara_config::ShellConfig::default().plugins, Some(&r));
+        assert_eq!(counted.on, reset.on, "on in both");
+        assert_eq!(counted.switched_off(reset), 0);
+        // Counting goes on from there: the next switch-off is seen.
+        let mut plugins = mandara_config::ShellConfig::default().plugins;
+        plugins.switch_offs.insert(RELEASES[0].0.into(), 1);
+        assert_eq!(reset.switched_off(Seen::of(&plugins, Some(&r))), 1);
     }
 }

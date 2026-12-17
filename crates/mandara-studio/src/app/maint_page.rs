@@ -8,7 +8,8 @@
 //! job. Its results are released the moment it goes off
 //! (`plugin_release`), and a repair, download, removal or cache clean-up
 //! still running finishes its current step, then stops: nothing after that
-//! step runs, no shell follow-up is sent and no check runs afterwards.
+//! step runs and no check runs afterwards, but a step that finished still
+//! sends its shell follow-ups, so other plugins match the files.
 //! Backing up and factory reset aren't the plugin's (they work while it is
 //! off), and neither is restoring a backup, so those always finish.
 
@@ -85,19 +86,21 @@ impl Job {
 struct Settled {
     /// Shown on the page, on or off: success, and the text.
     message: (bool, String),
-    /// Shell commands to send now (none once the session ended).
+    /// Shell commands to send now: also once the session ended, when the
+    /// job finished its step (they tell other plugins what changed on
+    /// disk, such as the Qur'an's removed files).
     followups: Vec<Vec<String>>,
     /// Whether to re-check afterwards (not once the session ended).
     recheck: bool,
 }
 
 /// Settles a job's `result`. When its session `ended` (Maintenance was
-/// switched off while it ran) its message still shows (a stop says why),
-/// but it sends nothing to the shell and starts no check.
+/// switched off while it ran) its message still shows (a stop says why)
+/// and it starts no check; a step that finished still sends its shell
+/// follow-ups, so the shell matches the files it changed.
 fn settle(result: Result<(String, Vec<Vec<String>>), String>, ended: bool) -> Settled {
     match result {
-        Ok((msg, followups)) if !ended => Settled { message: (true, msg), followups, recheck: true },
-        Ok((msg, _)) => Settled { message: (true, msg), followups: Vec::new(), recheck: false },
+        Ok((msg, followups)) => Settled { message: (true, msg), followups, recheck: !ended },
         Err(e) if ended && e == models::STOPPED => Settled { message: (false, t("Maintenance was switched off, so the job stopped after its current step").into()), followups: Vec::new(), recheck: false },
         Err(e) => Settled { message: (false, e), followups: Vec::new(), recheck: !ended },
     }
@@ -615,17 +618,17 @@ mod tests {
         assert!(next.stop.load(Ordering::Acquire));
     }
 
-    /// Once its session ended a job still says what happened, but sends no
-    /// follow-up to the shell and starts no check.
+    /// Once its session ended a job still says what happened and starts no
+    /// check; a step it finished still tells the shell what changed.
     #[test]
-    fn a_job_finishing_after_the_switch_off_sends_nothing_to_the_shell() {
+    fn a_job_finishing_after_the_switch_off_still_syncs_the_shell() {
         let followups = || vec![vec!["quran".to_string(), "remove".to_string()]];
         let live = settle(Ok(("removed".into(), followups())), false);
         assert_eq!(live, Settled { message: (true, "removed".into()), followups: followups(), recheck: true });
-        // The removal step finished as Maintenance went off: true, but the
-        // shell isn't told and nothing re-checks.
+        // The removal step finished as Maintenance went off: its files are
+        // gone, so the Qur'an plugin must hear of it; nothing re-checks.
         let ended = settle(Ok(("removed".into(), followups())), true);
-        assert_eq!(ended, Settled { message: (true, "removed".into()), followups: Vec::new(), recheck: false });
+        assert_eq!(ended, Settled { message: (true, "removed".into()), followups: followups(), recheck: false });
         // Stopped between steps: say why.
         let stopped = settle(Err(models::STOPPED.into()), true);
         assert!(!stopped.message.0 && stopped.message.1 != models::STOPPED && stopped.followups.is_empty() && !stopped.recheck);
