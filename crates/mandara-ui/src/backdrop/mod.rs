@@ -481,8 +481,10 @@ pub(crate) fn refresh(cx: &mut App) {
     let outputs = driver.borrow().outputs.clone();
     let mut scene = build_scene(&outputs, cx);
     scene.overlay = overlay::allowed_by_env() && driver.borrow().overlay_failures < overlay::FAILURES_BEFORE_OFF;
-    if !scene.video_play.is_empty() || !scene.live.is_empty() || scene_has_video(&scene, &outputs) {
-        watch_power(&driver, cx);
+    let moves = !scene.video_play.is_empty() || !scene.live.is_empty() || scene_has_video(&scene, &outputs);
+    let (idle, battery) = power_watches(moves, || crate::state::config(cx).read(cx).get().desktop.widgets.animate_while_covered);
+    if idle {
+        watch_power(&driver, battery, cx);
     }
     // Live scenes pause where the desktop can't be seen, like videos.
     crate::wallpaper_playback::refresh(cx);
@@ -520,9 +522,20 @@ fn scene_has_video(scene: &Scene, outputs: &[String]) -> bool {
     w.enabled && outputs.iter().map(Some).chain([None]).any(|o| effective_wallpaper(w.path.as_ref(), &w.variants, o.map(String::as_str), scene.dark).is_some_and(|p| video::is_video(&p)))
 }
 
-/// Observes the screens-off and battery state (from the first video
-/// wallpaper on; still wallpapers never pay for it).
-fn watch_power(driver: &Rc<RefCell<Driver>>, cx: &mut App) {
+/// What [`refresh`] must observe beyond the scene's own sources: the idle
+/// manager (screens off) and, with `battery`, the power policy. A moving
+/// wallpaper (a video, a live scene) needs both. Widgets that keep
+/// animating while covered need screens off only: it is what makes a
+/// covered output rest on a dark display, and what wakes it again. Still
+/// wallpapers without that setting never pay for either (the setting isn't
+/// even read while the wallpaper moves).
+fn power_watches(wallpaper_moves: bool, animate_covered: impl FnOnce() -> bool) -> (bool, bool) {
+    (wallpaper_moves || animate_covered(), wallpaper_moves)
+}
+
+/// Observes the screens-off state and, with `battery`, the battery state
+/// (see [`power_watches`]). Each is observed once.
+fn watch_power(driver: &Rc<RefCell<Driver>>, battery: bool, cx: &mut App) {
     let (idle, power) = {
         let d = driver.borrow();
         (d.watching_idle, d.watching_power)
@@ -531,7 +544,7 @@ fn watch_power(driver: &Rc<RefCell<Driver>>, cx: &mut App) {
         cx.observe(&m, |_, cx| refresh(cx)).detach();
         driver.borrow_mut().watching_idle = true;
     }
-    if !power && let Some(p) = crate::powerctl::battery::policy(cx) {
+    if battery && !power && let Some(p) = crate::powerctl::battery::policy(cx) {
         cx.observe(&p, |_, cx| refresh(cx)).detach();
         driver.borrow_mut().watching_power = true;
     }
@@ -606,8 +619,7 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
     let date = (w.enabled && w.desktop_clock && w.show_date).then(|| desktop::date_line(&cfg, w.show_weather, cx));
     let video_play = video_outputs(&cfg, outputs, dark, cx);
     let ring = if w.enabled && w.desktop_clock && w.audio_ring && crate::wallpaper::audio_playing(cx) {
-        let covered = live_while_covered(&cfg, || session_held(cx));
-        outputs.iter().filter(|o| covered || crate::wallpaper::desktop_visible(o, cx)).cloned().collect()
+        ring_outputs(outputs, live_while_covered(&cfg, || session_held(cx)), |o| crate::wallpaper::desktop_visible(o, cx))
     } else {
         Vec::new()
     };
@@ -1957,6 +1969,13 @@ pub(crate) fn live_while_covered(cfg: &mandara_config::ShellConfig, held: impl F
     cfg.desktop.widgets.animate_while_covered && !held()
 }
 
+/// The outputs the depth clock's audio ring listens on: those whose desktop
+/// is `visible`, or all of them while `covered_live`
+/// ([`live_while_covered`]).
+fn ring_outputs(outputs: &[String], covered_live: bool, visible: impl Fn(&str) -> bool) -> Vec<String> {
+    outputs.iter().filter(|o| covered_live || visible(o)).cloned().collect()
+}
+
 /// The session is locked or its screens are off: no desktop can be seen,
 /// covered or not.
 pub(crate) fn session_held(cx: &App) -> bool {
@@ -3014,6 +3033,35 @@ mod tests {
         cfg.desktop.widgets.animate_while_covered = true;
         assert!(live_while_covered(&cfg, || false));
         assert!(!live_while_covered(&cfg, || true), "locked or screens off");
+    }
+
+    /// Animate while covered with a still wallpaper: the idle manager is
+    /// observed (so a screens-off change rebuilds the scene), and that
+    /// rebuild rests covered outputs (ring and widgets) while the screens
+    /// are off and wakes them when they come back. Off, still wallpapers
+    /// observe nothing, as before.
+    #[test]
+    fn screens_off_rests_covered_outputs_and_screens_on_wakes_them() {
+        assert_eq!(power_watches(false, || false), (false, false), "still wallpaper, setting off");
+        assert_eq!(power_watches(false, || true), (true, false), "still wallpaper, setting on: screens only");
+        assert_eq!(power_watches(true, || panic!("a moving wallpaper reads nothing more")), (true, true));
+
+        let mut cfg = mandara_config::ShellConfig::default();
+        cfg.desktop.widgets.animate_while_covered = true;
+        let outputs = ["DP-1".to_string(), "DP-2".to_string()];
+        let visible = |o: &str| o == "DP-2"; // DP-1 is covered by a tiled window
+        let mut ws = widgets::WidgetScene { items: vec![Default::default()], ..Default::default() };
+        let mut rebuild = |screens_off: bool| {
+            let covered = live_while_covered(&cfg, || screens_off);
+            ws.set_visibility(&outputs, screens_off, false, |o| cfg.desktop.widgets.animate_while_covered || visible(o));
+            (ring_outputs(&outputs, covered, visible), ws.visible.clone())
+        };
+        let both = outputs.to_vec();
+        assert_eq!(rebuild(false), (both.clone(), both.clone()), "screens on: covered DP-1 stays live");
+        let (ring, widgets) = rebuild(true);
+        assert_eq!(ring, ["DP-2".to_string()], "screens off: covered DP-1 rests");
+        assert!(widgets.is_empty(), "screens off: no widget is live");
+        assert_eq!(rebuild(false), (both.clone(), both), "screens on again: DP-1 wakes");
     }
 
     #[test]

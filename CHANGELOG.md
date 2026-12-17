@@ -15,9 +15,10 @@ Desktop widgets can keep moving behind your windows, when you ask them to.
   off by default) keeps the widgets and their audio visualizers sampling and
   drawing while tiled or fullscreen windows cover the desktop, so the
   visualizer no longer freezes in its last frame under a full tiling layout.
-  Covered widgets still rest while the screen is locked or off, and live
-  wallpapers and the online feeds still pause under windows. Thanks to
-  @type3demo (#318).
+  Where the compositor holds back frames for a covered desktop, they move
+  at a reduced rate, at most about 10 frames a second. Covered widgets
+  still rest while the screen is locked or off, and live wallpapers and the
+  online feeds still pause under windows. Thanks to @type3demo (#318).
 
 ### Under the hood
 

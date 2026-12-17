@@ -1282,7 +1282,7 @@ impl Host {
             .iter()
             .find(|o| o.global == id)
             .and_then(|o| o.canvas.as_ref())
-            .is_none_or(|c| c.frame_pending.is_none_or(|t| t.elapsed() >= FRAME_TIMEOUT))
+            .is_none_or(|c| frame_wait_after(c.frame_pending.map(|t| t.elapsed())).is_zero())
     }
 
     /// How long until [`Host::frame_ready`] turns true without a frame
@@ -1295,8 +1295,7 @@ impl Host {
             .iter()
             .find(|o| o.global == id)
             .and_then(|o| o.canvas.as_ref())
-            .and_then(|c| c.frame_pending)
-            .map_or(Duration::ZERO, |t| FRAME_TIMEOUT.saturating_sub(t.elapsed()))
+            .map_or(Duration::ZERO, |c| frame_wait_after(c.frame_pending.map(|t| t.elapsed())))
     }
 
     /// How long a requested frame callback has gone unanswered (`None` when
@@ -1864,9 +1863,32 @@ ignore_events!(
     wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
 );
 
+/// What is left of [`FRAME_TIMEOUT`] for a frame callback requested
+/// `pending` ago: zero when none is outstanding or it timed out.
+/// [`Host::frame_ready`] and [`Host::frame_wait`] both read it, so a frame
+/// is ready exactly when there is nothing left to wait.
+fn frame_wait_after(pending: Option<Duration>) -> Duration {
+    pending.map_or(Duration::ZERO, |age| FRAME_TIMEOUT.saturating_sub(age))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Host` needs a live Wayland connection (its canvases hold surface
+    /// proxies), so the wait both `frame_ready` and `frame_wait` read is
+    /// checked here: the rest of the timeout while a callback is pending,
+    /// zero when none is or once it timed out.
+    #[test]
+    fn frame_wait_is_the_rest_of_the_callback_timeout() {
+        let ms = Duration::from_millis;
+        assert_eq!(frame_wait_after(None), Duration::ZERO);
+        assert_eq!(frame_wait_after(Some(Duration::ZERO)), FRAME_TIMEOUT);
+        assert_eq!(frame_wait_after(Some(ms(30))), FRAME_TIMEOUT - ms(30));
+        assert_eq!(frame_wait_after(Some(FRAME_TIMEOUT - ms(1))), ms(1));
+        assert_eq!(frame_wait_after(Some(FRAME_TIMEOUT)), Duration::ZERO);
+        assert_eq!(frame_wait_after(Some(FRAME_TIMEOUT * 3)), Duration::ZERO);
+    }
 
     #[test]
     fn cursor_shape_is_not_resent_when_unchanged() {
