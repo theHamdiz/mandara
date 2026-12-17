@@ -106,9 +106,11 @@ can switch off in Studio → Plugins without losing a setting.
   the plugin, with Back up now and Factory reset still right below it,
   along with what the last backup or reset did (or why it failed). A
   repair, download or removal still running finishes the step it's on,
-  then stops and says so, without telling the shell anything more.
+  then stops and says so; a step that changed files still tells the plugin
+  that uses them (a removed Qur'an download leaves the Qur'an panel too).
   Switching it off and straight back on from the terminal still lets go
-  of the old results. Downloaded models and your backups stay where they
+  of the old results, while a factory reset or a restored backup leaves a
+  running job alone. Downloaded models and your backups stay where they
   are. Mandara now has 95 built-in plugins. (#331)
 
 ### Improved
