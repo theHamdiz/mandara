@@ -20,12 +20,17 @@ struct FakeAudio {
     /// `(sink, processes alive at the time)` per default change.
     defaults: Vec<(String, usize)>,
     live: Vec<(u32, String)>,
+    /// Apps playing to the equalizer, and the naps they take to follow
+    /// the default elsewhere (`None`: they never do).
+    on_eq: usize,
+    leave_after: Option<usize>,
+    naps: usize,
 }
 
 impl FakeAudio {
     fn new(log: Rc<RefCell<Log>>) -> Self {
         let sinks = vec![device("speakers", 1000), device("hdmi", 500)];
-        Self { log, default: Some("speakers".into()), sinks, server: true, sink_appears: true, live_ok: true, defaults: Vec::new(), live: Vec::new() }
+        Self { log, default: Some("speakers".into()), sinks, server: true, sink_appears: true, live_ok: true, defaults: Vec::new(), live: Vec::new(), on_eq: 0, leave_after: Some(0), naps: 0 }
     }
 
     fn eq_up(&self) -> bool {
@@ -64,6 +69,16 @@ impl Audio for &mut FakeAudio {
     fn set_live(&mut self, node: u32, params: &str) -> bool {
         self.live.push((node, params.into()));
         self.live_ok
+    }
+
+    fn streams_on_equalizer(&mut self) -> Result<usize, String> {
+        let moved = self.default.as_deref() != Some(conf::SINK_NAME) && self.leave_after.is_some_and(|n| self.naps >= n);
+        Ok(if moved || !self.eq_up() { 0 } else { self.on_eq })
+    }
+
+    fn nap(&mut self, _d: Duration) {
+        assert!(self.log.borrow().alive() > 0, "waits only while the process still runs");
+        self.naps += 1;
     }
 }
 
@@ -106,7 +121,30 @@ fn turning_on_routes_the_default_through_the_equalizer_and_off_gives_it_back() {
         assert_eq!(log.borrow().alive(), 0);
         assert!(!w.sup.files().conf.exists() && !w.sup.files().state.exists());
         assert_eq!(*w.status(), Status::default());
+        assert_eq!(w.audio.naps, 0, "nothing played: no wait");
     });
+}
+
+/// Ending the sink while apps still play to it makes the session manager
+/// pause them, so off waits for them to follow the default away, briefly.
+#[test]
+fn off_waits_for_apps_to_leave_before_the_process_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    for (leave_after, naps) in [(Some(3), 3), (None, (HANDOVER_WAIT.as_millis() / HANDOVER_POLL.as_millis()) as usize)] {
+        let mut audio = FakeAudio::new(Rc::default());
+        audio.on_eq = 2;
+        audio.leave_after = leave_after;
+        let mut ev = Vec::new();
+        with_worker(dir.path(), &mut audio, settings(), |w, log| {
+            w.reconcile(now, &mut ev);
+            w.reconcile(now, &mut ev);
+            assert_eq!(w.audio.default.as_deref(), Some(conf::SINK_NAME));
+            w.stop(&mut ev);
+            assert_eq!(w.audio.naps, naps, "{leave_after:?}: waits until they leave, at most HANDOVER_WAIT");
+            assert_eq!(log.borrow().alive(), 0);
+        });
+    }
 }
 
 #[test]

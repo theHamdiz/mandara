@@ -40,6 +40,12 @@ pub const CLI: &str = "pw-cli";
 pub const CHECK_EVERY: Duration = Duration::from_secs(2);
 /// A process whose sink hasn't shown up after this long is restarted.
 pub const SINK_TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest `stop` waits for apps' sound to leave the equalizer once
+/// the default is given back: removing a sink that players still play to
+/// makes the session manager pause them (as if headphones were unplugged).
+pub const HANDOVER_WAIT: Duration = Duration::from_secs(1);
+/// How often that wait looks.
+const HANDOVER_POLL: Duration = Duration::from_millis(50);
 /// How often a waiting `stop` checks that the worker is done (shell exit
 /// only; never user-perceivable).
 const STOP_POLL: Duration = Duration::from_millis(10);
@@ -99,6 +105,10 @@ pub trait Audio {
     /// Sets `params` (a `Props` value) on node `node`; `false` when it
     /// couldn't.
     fn set_live(&mut self, node: u32, params: &str) -> bool;
+    /// Apps' streams (not the equalizer's own) playing to its sink.
+    fn streams_on_equalizer(&mut self) -> Result<usize, String>;
+    /// Waits `d` (the fake only counts).
+    fn nap(&mut self, d: Duration);
 }
 
 /// The real sound server: the PulseAudio protocol for reading and the
@@ -126,6 +136,14 @@ impl Audio for RealAudio {
                 false
             }
         }
+    }
+
+    fn streams_on_equalizer(&mut self) -> Result<usize, String> {
+        crate::audio::streams_on_equalizer()
+    }
+
+    fn nap(&mut self, d: Duration) {
+        std::thread::sleep(d);
     }
 }
 
@@ -233,18 +251,31 @@ impl<S: Spawner, A: Audio> Worker<S, A> {
         }
     }
 
-    /// Stops: the default output goes back to the device first (so sound
-    /// moves straight there), then the process ends.
+    /// Stops: the default output goes back to the device first, the apps'
+    /// sound follows it there (waited for, up to [`HANDOVER_WAIT`], so no
+    /// player is paused as if its output were unplugged), then the process
+    /// ends.
     pub fn stop(&mut self, events: &mut Vec<Event>) {
         if let Ok(snap) = self.audio.snapshot()
             && let Some(back) = route::give_back(&snap, self.sup.restore())
-            && let Err(e) = self.audio.set_default(back)
         {
-            tracing::warn!("equalizer: giving the default output back to {back}: {e}");
+            match self.audio.set_default(back) {
+                Ok(()) => self.hand_over(),
+                Err(e) => tracing::warn!("equalizer: giving the default output back to {back}: {e}"),
+            }
         }
         self.sup.stop(events);
         self.target = None;
         self.status = Status::default();
+    }
+
+    /// Waits until no app plays to the equalizer's sink any more.
+    fn hand_over(&mut self) {
+        let mut waited = Duration::ZERO;
+        while waited < HANDOVER_WAIT && self.audio.streams_on_equalizer().is_ok_and(|n| n > 0) {
+            self.audio.nap(HANDOVER_POLL);
+            waited += HANDOVER_POLL;
+        }
     }
 }
 
