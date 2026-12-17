@@ -308,13 +308,22 @@ impl ConfigPatch {
 const SMALL_BATCH: usize = 16;
 /// Inside a larger batch, groups this small go edit by edit.
 const ONE_BY_ONE: usize = 4;
-/// Reads of the config [`contain`] may spend beyond one per edit.
+/// Reads of the config [`contain`] may spend beyond one per edit, on top
+/// of two per halving ([`spare_reads`]).
 const SPARE_READS: usize = 8;
+
+/// The reads beyond one per edit that finding the unreadable edits of `n`
+/// may spend: [`SPARE_READS`] and two per halving (⌈log2 n⌉), so a
+/// descent to one early unreadable edit never uses them up.
+fn spare_reads(n: usize) -> usize {
+    SPARE_READS + 2 * n.next_power_of_two().trailing_zeros() as usize
+}
 
 /// Takes what reads of a patch's `edits` (which don't read together), in
 /// order, and leaves the edits that don't read `rejected`: a small batch
 /// edit by edit, a larger one by [`contain`]. Either way it reads the
-/// config at most `edits.len() + SPARE_READS` times.
+/// config at most `n + spare_reads(n)` times, n = `edits.len()`
+/// (n + 8 + 2·⌈log2 n⌉).
 fn unreadable<'e>(
     edits: &[&'e Edit],
     take: &mut impl FnMut(&[&'e Edit]) -> bool,
@@ -323,7 +332,7 @@ fn unreadable<'e>(
     if edits.len() <= SMALL_BATCH {
         one_by_one(edits, take, rejected);
     } else {
-        let mut spare = SPARE_READS;
+        let mut spare = spare_reads(edits.len());
         contain(edits, take, rejected, &mut spare);
     }
 }
@@ -335,6 +344,8 @@ fn unreadable<'e>(
 /// left are allowed: a half that reads gives back all but one, one that
 /// doesn't costs one. Once none is left, and in small groups, it goes edit
 /// by edit, so no batch costs more than `spare` reads over one per edit.
+/// Starting from [`spare_reads`], a descent to a few unreadable edits
+/// never runs out.
 fn contain<'e>(
     edits: &[&'e Edit],
     take: &mut impl FnMut(&[&'e Edit]) -> bool,
@@ -622,23 +633,29 @@ mod tests {
     }
 
     /// Finding the edits this version can't read reads the config at most
-    /// [`SPARE_READS`] times more than trying each edit once, however the
+    /// n + 8 + 2·⌈log2 n⌉ times for n edits ([`spare_reads`]), however the
     /// edits that don't read are spread (a small batch is tried edit by
-    /// edit), and far less often in a large batch with a few; every other
-    /// edit applies, in order.
+    /// edit), and about 2·k·log2(n) times for k of them in a large batch,
+    /// early ones included; every other edit applies, in order.
     #[test]
     fn finding_the_edits_that_dont_read_takes_few_reads() {
-        let cases: [(usize, Vec<usize>, usize); 10] = [
+        let cases: [(usize, Vec<usize>, usize); 14] = [
             (3, vec![1], 3),
             (3, vec![2], 3),
             (10, vec![0, 1, 3, 4, 5, 6, 8, 9], 10),
             (101, vec![50], 2 * 7),
             (128, vec![0, 64, 127], 3 * 2 * 7),
-            (128, (0..128).collect(), 128 + SPARE_READS),
-            (20, (0..20).step_by(2).collect(), 20 + SPARE_READS),
-            (20, vec![0, 2, 5, 7, 10, 12, 15, 17], 20 + SPARE_READS),
-            (17, vec![0, 4, 8, 12, 14], 17 + SPARE_READS),
-            (128, (0..128).step_by(2).collect(), 128 + SPARE_READS),
+            (128, (0..128).collect(), 128 + spare_reads(128)),
+            (20, (0..20).step_by(2).collect(), 20 + spare_reads(20)),
+            (20, vec![0, 2, 5, 7, 10, 12, 15, 17], 20 + spare_reads(20)),
+            (17, vec![0, 4, 8, 12, 14], 17 + spare_reads(17)),
+            (128, (0..128).step_by(2).collect(), 128 + spare_reads(128)),
+            // A few early in a large batch: about 2·k·log2(n), however
+            // deep the way down to them.
+            (1000, vec![0], 2 * 10),
+            (1000, vec![0, 999], 2 * 2 * 10),
+            (80, vec![0, 2, 5], 3 * 2 * 7),
+            (128, vec![0, 7, 11], 3 * 2 * 7),
         ];
         for (n, bad, most) in cases {
             let edits: Vec<Edit> = (0..n)
