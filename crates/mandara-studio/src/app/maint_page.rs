@@ -176,9 +176,24 @@ fn quran_download(job: &mut Job, edition: Option<&str>) -> Result<(String, Vec<V
 }
 
 impl Maint {
+    /// Entering the page (or a new icon theme): the checks run again, and
+    /// the Qur'an's files are read again too, since the shell downloads and
+    /// removes them on its own.
     pub(super) fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.results.clear();
+        self.quran_for = None;
+    }
+
+    /// Whether the Qur'an's files need reading for the plugin's language
+    /// and translation `now`: they changed, or a visit or a recheck asked
+    /// for a fresh read. Compared without allocating.
+    fn quran_stale(&mut self, now: (mandara_i18n::Lang, &str)) -> bool {
+        let fresh = self.quran_for.as_ref().is_some_and(|(lang, chosen)| (*lang, chosen.as_str()) == now);
+        if !fresh {
+            self.quran_for = Some((now.0, now.1.to_string()));
+        }
+        !fresh
     }
 
     /// Lets go of the results, storage figures and backup list (with their
@@ -263,6 +278,9 @@ impl StudioView {
 
     /// Re-runs every check (and refreshes storage + backups).
     pub(super) fn maint_refresh(&mut self, cx: &mut Context<Self>) {
+        // "Run checks" and the recheck after a job read the Qur'an's files
+        // again too (on the next frame, off the UI thread).
+        self.maint.quran_for = None;
         if self.maint.checking || !maintenance_on(cx) {
             return;
         }
@@ -441,18 +459,13 @@ impl StudioView {
             if self.maint.results.is_empty() && !self.maint.checking {
                 self.maint_refresh(cx);
             }
-            // The Qur'an's files, read again when the plugin's language or
-            // translation changes (compared without allocating).
-            let fresh = {
+            // The Qur'an's files: read on each visit and recheck, and again
+            // when the plugin's language or translation changes.
+            let stale = {
                 let cfg = mandara_ui::state::config(cx).read(cx).get();
-                let now = quran_language(cfg);
-                let fresh = self.maint.quran_for.as_ref().is_some_and(|(lang, chosen)| (*lang, chosen.as_str()) == now);
-                if !fresh {
-                    self.maint.quran_for = Some((now.0, now.1.to_string()));
-                }
-                fresh
+                self.maint.quran_stale(quran_language(cfg))
             };
-            if !fresh {
+            if stale {
                 self.maint_quran_disk(cx);
             }
         }
@@ -724,6 +737,22 @@ mod tests {
         let whole = Some(QuranDisk { installed: Some(8192), missing_meaning: false });
         assert_eq!(quran_row(whole, false), QuranRow { installed: Some(8192), done: true, resume: false });
         assert_eq!(quran_row(None, false), QuranRow { installed: None, done: false, resume: false }, "not read yet");
+    }
+
+    /// The shell downloads or removes the Qur'an on its own (its panel,
+    /// `mandara msg quran …`) or finishes a language's meaning later:
+    /// entering the page reads the files again, and so does "Run checks".
+    #[test]
+    fn entering_the_page_reads_the_quran_files_again() {
+        let mut state = Maint::default();
+        let now = (mandara_i18n::Lang::En, "en.sahih");
+        assert!(state.quran_stale(now), "the first visit reads");
+        assert!(!state.quran_stale(now), "a redraw doesn't");
+        assert!(state.quran_stale((mandara_i18n::Lang::Fr, "")), "a new language does");
+        let now = (mandara_i18n::Lang::Fr, "");
+        assert!(!state.quran_stale(now));
+        state.invalidate();
+        assert!(state.quran_stale(now), "coming back to the page reads again");
     }
 
     #[test]
