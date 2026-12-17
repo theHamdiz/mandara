@@ -44,7 +44,16 @@ thread_local! {
     static INSTALLING: Cell<Wanted> = const { Cell::new(Wanted::NONE) };
     /// The shell's own notifications that offer to install a companion.
     static OFFERS: RefCell<Offers> = RefCell::default();
+    /// How many times the offers were handed to be kept ([`keep_offers`]).
+    static OFFERS_GENERATION: Cell<u64> = const { Cell::new(0) };
+    /// Waits for the notification history to come in before the restored
+    /// offers whose notification is gone are dropped ([`drop_gone_offers`]).
+    static WAITING_FOR_HISTORY: RefCell<Option<gpui::Subscription>> = const { RefCell::new(None) };
 }
+
+/// The latest generation of the offers written to [`OFFERS_FILE`]: a write
+/// that finishes late never replaces a newer one ([`in_order`]).
+static OFFERS_WRITTEN: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
 
 /// The shell's own notifications that offer to install a companion, by id:
 /// an Install action is answered only for one of these, never for another
@@ -120,22 +129,61 @@ fn offers_file() -> std::path::PathBuf {
 }
 
 /// Keeps the offers as they are now ([`OFFERS_FILE`]), off the UI thread;
-/// none left removes the file.
+/// none left removes the file. Writes land in the order they were asked
+/// for: one that finishes after a newer one is dropped ([`in_order`]).
 fn keep_offers(cx: &App) {
     let (json, none) = OFFERS.with_borrow(|o| (o.to_json(), o.0.is_empty()));
+    let generation = OFFERS_GENERATION.with(|g| {
+        g.set(g.get() + 1);
+        g.get()
+    });
     cx.background_executor()
         .spawn(async move {
-            let file = offers_file();
-            let kept = if none {
-                std::fs::remove_file(&file).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(|e| e.to_string())
-            } else {
-                mandara_config::write_atomic(&file, &json).map_err(|e| e.to_string())
-            };
-            if let Err(e) = kept {
-                tracing::warn!("the offers to install companions couldn't be kept: {e}");
-            }
+            in_order(&OFFERS_WRITTEN, generation, || {
+                let file = offers_file();
+                let kept = if none {
+                    std::fs::remove_file(&file).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(|e| e.to_string())
+                } else {
+                    mandara_config::write_atomic(&file, &json).map_err(|e| e.to_string())
+                };
+                if let Err(e) = kept {
+                    tracing::warn!("the offers to install companions couldn't be kept: {e}");
+                }
+            });
         })
         .detach();
+}
+
+/// Runs `write`, generation `generation` of a file whose latest written
+/// generation is `written`, unless a newer one was written already; one at
+/// a time. Whether it ran.
+fn in_order(written: &std::sync::Mutex<u64>, generation: u64, write: impl FnOnce()) -> bool {
+    let mut last = written.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if generation <= *last {
+        return false;
+    }
+    write();
+    *last = generation;
+    true
+}
+
+/// Drops the offers whose notification `notifications` no longer holds as
+/// the shell's own, once its saved history is in; `None` until then (an
+/// empty list before the first snapshot says nothing), else whether any
+/// went.
+fn gone_offers(offers: &mut Offers, notifications: &mandara_services::NotificationsState) -> Option<bool> {
+    notifications.loaded.then(|| offers.keep_alive(|i| shells_own(&notifications.items, i)))
+}
+
+/// [`gone_offers`] on the shell's offers and the hub's notifications,
+/// keeping the offers when any went; whether the history was in.
+fn drop_gone_offers(cx: &mut App) -> bool {
+    let hub = hub(cx);
+    let Some(dropped) = OFFERS.with_borrow_mut(|o| gone_offers(o, &hub.read(cx).notifications)) else { return false };
+    if dropped {
+        keep_offers(cx);
+    }
+    true
 }
 
 pub fn init(cx: &mut App) {
@@ -146,17 +194,20 @@ pub fn init(cx: &mut App) {
             let restored = Offers::from_json(&bytes);
             OFFERS.with_borrow_mut(|o| restored.0.into_iter().for_each(|(id, c)| o.restore(id, c)));
         }
-        cx.background_executor().timer(STARTUP_DELAY).await;
-        // The history is in by now: a restored offer whose notification is
-        // gone (dismissed or cleared before the restart) goes with it.
+        // A restored offer whose notification is gone (dismissed or cleared
+        // before the restart) goes with it, once the history is in: now, or
+        // when it comes.
         cx.update(|cx| {
-            let hub = hub(cx);
-            let items = &hub.read(cx).notifications.items;
-            let dropped = OFFERS.with_borrow_mut(|o| o.keep_alive(|i| shells_own(items, i)));
-            if dropped {
-                keep_offers(cx);
+            if !drop_gone_offers(cx) {
+                let waiting = cx.observe(&hub(cx), |_, cx| {
+                    if drop_gone_offers(cx) {
+                        cx.defer(|_| drop(WAITING_FOR_HISTORY.take()));
+                    }
+                });
+                WAITING_FOR_HISTORY.set(Some(waiting));
             }
         });
+        cx.background_executor().timer(STARTUP_DELAY).await;
         let wanted = cx.update(|cx| companions::wanted_by(config(cx).read(cx).get()));
         let notices = cx.background_executor().spawn(async move { companions::restore_missing(wanted) }).await;
         let mut shown = Vec::new();
@@ -249,7 +300,7 @@ mod tests {
     use mandara_plugins::PluginRegistry;
     use mandara_services::self_update::companions::{self, AGENT, BOOT_LOOK, WALLGEN};
 
-    use super::{Offers, posted_id, shells_own};
+    use super::{Offers, gone_offers, in_order, posted_id, shells_own};
 
     /// The services decide which plugins are on without the registry (the
     /// updater and the CLI have none): for the wallpaper generator and Boot
@@ -337,6 +388,38 @@ mod tests {
         offers.offer(20, &AGENT);
         offers.restore(12, &AGENT);
         assert_eq!(offers.0.iter().map(|&(i, _)| i).collect::<Vec<_>>(), [20]);
+    }
+
+    /// Restored offers are checked against the history only once it is
+    /// in: the empty list before the first snapshot drops none of them.
+    #[test]
+    fn gone_offers_wait_for_the_history() {
+        let mut offers = Offers::default();
+        offers.offer(12, &AGENT);
+        let mut state = mandara_services::NotificationsState::default();
+        assert_eq!(gone_offers(&mut offers, &state), None, "not in yet");
+        assert_eq!(offers.0.len(), 1, "kept until then");
+        state.loaded = true;
+        assert_eq!(gone_offers(&mut offers, &state), Some(true), "in, and its notification is gone");
+        assert!(offers.0.is_empty());
+    }
+
+    /// Writes of the offers land in order: one that finishes after a newer
+    /// one is dropped.
+    #[test]
+    fn offer_writes_land_in_order() {
+        let written = std::sync::Mutex::new(0);
+        let ran = std::cell::Cell::new(Vec::new());
+        let write = |g: u64| {
+            let mut v = ran.take();
+            v.push(g);
+            ran.set(v);
+        };
+        assert!(in_order(&written, 2, || write(2)));
+        assert!(!in_order(&written, 1, || write(1)), "older than what is written");
+        assert!(!in_order(&written, 2, || write(2)), "written already");
+        assert!(in_order(&written, 3, || write(3)));
+        assert_eq!(ran.take(), [2, 3]);
     }
 
     #[test]

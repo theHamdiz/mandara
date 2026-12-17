@@ -131,9 +131,10 @@ overview you open.
   before Mandara itself is replaced and then put them in place together,
   and every message about a companion sends you to its own Studio page.
   A notice that couldn't be shown is shown at the next start instead of
-  being lost, its Install button still works after Mandara restarts, the
-  Install button answers only Mandara's own notification
-  and only installs a companion a feature you use still needs, and the
+  being lost, its Install button stays after its popup times out and
+  still works after Mandara restarts, the Install button answers only
+  Mandara's own notification and only installs a companion a feature you
+  use still needs, and the
   half-written companion files an update cut off by a crash or power cut
   leaves are tidied away by the next update or start. (#321)
 - **Companions clean up after themselves.** When a picture, a video loop
