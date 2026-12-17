@@ -71,6 +71,29 @@ pub(super) struct TimeCard {
     /// The shared location's time zone looked up here (by coordinates).
     looked_up: Option<((i64, i64), String)>,
     looking: bool,
+    /// Clock reads in flight: only the newest may show its status.
+    reads: Reads,
+}
+
+/// Orders the card's clock reads: a read started earlier (the card's first,
+/// say) can finish after the one a finished change started, and must not
+/// put the old time zone or network-time switch back.
+#[derive(Default)]
+struct Reads {
+    latest: u64,
+}
+
+impl Reads {
+    /// A new read; earlier ones are stale.
+    fn begin(&mut self) -> u64 {
+        self.latest = self.latest.wrapping_add(1);
+        self.latest
+    }
+
+    /// Whether read `read` is the newest started.
+    fn newest(&self, read: u64) -> bool {
+        read == self.latest
+    }
 }
 
 /// The system clock's card and the change it started, if one is still
@@ -167,9 +190,17 @@ fn finish(done: String, result: Result<(), String>, cx: &mut gpui::App) {
 
 impl TimeCard {
     fn new(cx: &mut Context<Self>) -> Self {
-        let mut card = Self { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), message: None, looked_up: None, looking: false };
+        let mut card = Self { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), message: None, looked_up: None, looking: false, reads: Reads::default() };
         card.refresh(cx);
         card
+    }
+
+    /// Read `read` finished: its status shows unless a newer read started
+    /// since (an older read finishing late keeps the newer status).
+    fn read_done(&mut self, read: u64, status: Result<TimeStatus, String>) {
+        if self.reads.newest(read) {
+            self.status = Some(status);
+        }
     }
 
     /// Reads the clock (and, once, the zone list) off the UI thread.
@@ -182,11 +213,12 @@ impl TimeCard {
             return cx.notify();
         }
         let need_zones = self.zones.is_empty();
+        let read = self.reads.begin();
         let task = cx.background_executor().spawn(async move { mandara_services::runtime::block_on(async { (timedate::status().await, if need_zones { timedate::zones().await.ok() } else { None }) }) });
         cx.spawn(async move |this, cx| {
             let (status, zones) = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(status);
+                this.read_done(read, status);
                 if let Some(zones) = zones {
                     this.zones = zones;
                 }
@@ -449,6 +481,19 @@ impl Render for TimeCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The card's first read and the one a finished change starts can
+    /// finish in either order: only the later-started one shows.
+    #[test]
+    fn only_the_newest_clock_read_shows() {
+        let mut card = TimeCard { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), message: None, looked_up: None, looking: false, reads: Reads::default() };
+        let zone = |timezone: &str| TimeStatus { timezone: timezone.into(), ntp: true, can_ntp: true, synced: true };
+        let first = card.reads.begin();
+        let after_change = card.reads.begin();
+        card.read_done(after_change, Ok(zone("Africa/Cairo")));
+        card.read_done(first, Ok(zone("Europe/Berlin")));
+        assert_eq!(card.status.and_then(Result::ok).map(|s| s.timezone).as_deref(), Some("Africa/Cairo"), "the card's first read finished late");
+    }
 
     #[test]
     fn search_prefers_the_city_and_ignores_case() {
