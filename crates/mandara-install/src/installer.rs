@@ -262,16 +262,6 @@ struct Kept {
     companions: Vec<(&'static str, PathBuf)>,
 }
 
-/// The regular file at `path`, opened for reading without waiting on it:
-/// anything else there (a FIFO with no writer, a device) is never read,
-/// and `None` is returned, as for nothing at all.
-fn open_regular(path: &Path) -> Option<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
-    // Non-blocking makes no difference to reading a regular file.
-    file.metadata().is_ok_and(|m| m.is_file()).then_some(file)
-}
-
 /// The packs inside a release tarball for `version`.
 fn archive_packs(archive: &[u8], version: &str) -> Result<Vec<(Lang, Vec<u8>)>, String> {
     let mut out = Vec::new();
@@ -948,8 +938,9 @@ impl<'a> Installer<'a> {
             let beside = kept.unwrap_or_else(|| self.facts.exe.with_file_name(c.binary));
             if local {
                 if !beside.is_file() {
+                    let remove = if self.companion_path(c).is_file() { format!(", or first remove the installed one with `mandara companion remove {}`", c.id) } else { String::new() };
                     return Err(format!(
-                        "{} isn't beside {}: build it with `cargo build --release -p {}` (or `cargo xtask build`), or install with --from-source",
+                        "{} isn't beside {}: build it with `cargo build --release -p {}` (or `cargo xtask build`), or install with --from-source{remove}",
                         c.binary,
                         self.facts.exe.display(),
                         c.package
@@ -1328,6 +1319,12 @@ impl<'a> Installer<'a> {
         // here, under the lock this install writes with. What this install
         // decided was for the files as they were, so it starts again.
         if self.undo_locked(&bin)? {
+            // Companions that undo removed (that install brought them) are
+            // asked for again by name: the next run has no undo to tell it.
+            let flags: Vec<String> = self.undone.iter().filter(|id| !self.args.companion.iter().any(|c| c == *id)).map(|id| format!("--companion {id}")).collect();
+            if !flags.is_empty() {
+                return Err(tf("An install that was stopped halfway was undone first, which changed {path}; run the install again, adding {flags}", &[("path", &bin.display()), ("flags", &flags.join(" "))]));
+            }
             return Err(tf("An install that was stopped halfway was undone first, which changed {path}; run the install again", &[("path", &bin.display())]));
         }
         // What to write is decided again under the lock (the rules in
@@ -1357,10 +1354,16 @@ impl<'a> Installer<'a> {
             let Some(c) = stage.check_companions.then(|| companions.iter().zip(&dests).find(|(_, d)| d.as_path() == dst).map(|((c, _), _)| *c)).flatten() else { return Ok(()) };
             match self.companion_problem(c, file, &shell_version) {
                 None => Ok(()),
-                Some(problem) => Err(std::io::Error::other(tf(
-                    "{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`)",
-                    &[("path", &src.display()), ("title", &mandara_i18n::tr(c.title)), ("version", &shell_version), ("problem", &problem), ("package", &c.package)],
-                ))),
+                // With one installed (kept at the shell's version, so asked
+                // for), removing it is the other way on.
+                Some(problem) => {
+                    let args: &[(&str, &dyn std::fmt::Display)] = &[("path", &src.display()), ("title", &mandara_i18n::tr(c.title)), ("version", &shell_version), ("problem", &problem), ("package", &c.package), ("id", &c.id)];
+                    Err(std::io::Error::other(if dst.is_file() {
+                        tf("{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`), or first remove the installed one with `mandara companion remove {id}`", args)
+                    } else {
+                        tf("{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`)", args)
+                    }))
+                }
             }
         };
         files::install_verified(&pairs, &checked, &mut verify).map_err(|e| install_error(&e))?;
@@ -1468,7 +1471,7 @@ impl<'a> Installer<'a> {
             images.push(PathBuf::from("/proc/self/exe"));
         }
         images.extend(files::kept_copies(&self.paths.binary()));
-        let mut source = images.iter().filter_map(|p| open_regular(p)).find(|f| f.metadata().ok().as_ref().and_then(registry::identity_of).as_ref() == Some(&running)).ok_or_else(refused)?;
+        let mut source = images.iter().filter_map(|p| files::open_regular(p).ok()).find(|f| f.metadata().ok().as_ref().and_then(registry::identity_of).as_ref() == Some(&running)).ok_or_else(refused)?;
         let tmp = self.tmp()?;
         let copy = |source: &mut std::fs::File, path: &Path| {
             (|| {
@@ -1484,7 +1487,7 @@ impl<'a> Installer<'a> {
         let mut companions = Vec::new();
         if self.facts.exe_checkout.is_some() || !self.facts.fingerprinted {
             for c in registry::ALL {
-                let Some(mut file) = open_regular(&exe.with_file_name(c.binary)) else { continue };
+                let Ok(mut file) = files::open_regular(&exe.with_file_name(c.binary)) else { continue };
                 let kept = tmp.join(c.binary);
                 copy(&mut file, &kept)?;
                 companions.push((c.id, kept));

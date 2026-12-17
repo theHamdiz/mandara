@@ -642,6 +642,7 @@ An install that was stopped halfway couldn't be undone ({error}); nothing else w
 An install that was stopped halfway couldn't be undone: something else is at {kept}, where the file {path} replaced was kept, so {path} stays as that install left it and {kept} is left alone
 An install that was stopped halfway couldn't be undone: the file {path} replaced is no longer kept at {kept}, so {path} stays as that install left it
 An install that was stopped halfway was undone first, which changed {path}; run the install again
+An install that was stopped halfway was undone first, which changed {path}; run the install again, adding {flags}
 An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}
 An interactive card — its own settings are with the cards.
 An island per group
@@ -10380,8 +10381,10 @@ the feed's structure is broken
 the file doesn't match its checksum
 the file to share
 the files were switched, but the record of the switch couldn't be removed ({error}); the next install or uninstall puts the previous files back first, so run the install again
+the files were switched, but they couldn't be saved to disk for certain ({error}); the next install or uninstall puts the previous files back first, so run the install again
 the installed copy isn't the published {version} build
 the new name
+the new version is in place, but the folder couldn't be saved to disk for certain ({error}), so the update isn't complete: if the machine goes down before it is, the previous version comes back
 the patch couldn't be used ({reason})
 the plugin folder (plugin.toml and plugin.wasm)
 the problem's id from `compositor check`
@@ -10801,6 +10804,7 @@ your default
 {path} couldn't be removed again ({error})
 {path} didn't say its version, so nothing was installed beside it
 {path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`)
+{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`), or first remove the installed one with `mandara companion remove {id}`
 {path} in the archive doesn't match update.json
 {path} in the archive isn't an executable
 {path} is a custom autostart entry; Mandara left it unchanged
@@ -10819,6 +10823,7 @@ your default
 {path} isn't a file
 {path} isn't a file (folders are never shared)
 {path} isn't a folder
+{path} isn't a regular file
 {path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again
 {path} isn't the binary this installer was started from any more, and an install stopped halfway there must be undone first; run the install from the release or build you want installed (`mandara install --latest`, or `target/release/mandara install`)
 {path} isn't writable; re-run `mandara install --companion {id}`

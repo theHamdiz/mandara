@@ -166,7 +166,9 @@ that brought it) is installed again with the shell, while one you
 removed yourself stays removed. A companion from
 a local build must answer for the shell's version before anything is
 replaced, so an older `mandara-agent` left beside a newer `mandara` stops
-the install with nothing changed.
+the install with nothing changed: build the agent too, or remove the
+installed one first (`mandara companion remove agent`) to install the
+shell alone.
 
 ### Languages
 

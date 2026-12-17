@@ -142,7 +142,10 @@ disk differ until you restart Mandara.
   does an update's own companion step before it keeps or drops an agent's
   rollback copy. Which `mandara.old` belongs to the stopped update is
   told by name, never by what it holds, so an earlier copy of the same
-  version (left by a reinstall) stays the very file it was. Reinstalling a companion you
+  version (left by a reinstall) stays the very file it was. When the
+  folder can't be saved to disk for certain after the switch, the update
+  says it isn't complete and keeps what the next update or rollback needs
+  to settle it. Reinstalling a companion you
   can't run gives it back its permission when the file is yours, and
   replaces it with a copy of your own when it isn't (as long as you can
   write its folder).
@@ -191,9 +194,13 @@ disk differ until you restart Mandara.
   any saved copy is always left alone. When another install or update
   changed one of those files since, its newer files stand. An agent the
   undo removes (a first install that brought it) is installed again with
-  the shell; one you removed yourself stays removed. Saved copies reach
-  the disk before the journal does, and the journal before anything is
-  switched. If the
+  the shell; one you removed yourself stays removed (when the undo happens
+  just before this install writes, it asks you to run it again with
+  `--companion agent`). Saved copies reach the disk before the journal
+  does, and the journal before anything is switched; when the switch
+  can't be saved to disk for certain, the install fails and keeps the
+  journal and the saved copies, so the next install puts the previous
+  files back first. If the
   journal can't be removed once both are switched, the install fails and
   keeps the replaced files, so the next install can still undo it. When
   the binary you run to install is the one a stopped install left in

@@ -443,16 +443,19 @@ fn commit_with(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn 
             drop_backup(dest)?;
             if std::fs::hard_link(dest, &backup).is_err() {
                 std::fs::copy(dest, &backup)?;
+                std::fs::File::open(&backup)?.sync_all()?;
             }
             pair(dest, shell_backup)?;
+            std::fs::File::open(pair_path(dest))?.sync_all()?;
         }
         Backup::None | Backup::Stale => drop_backup(dest)?,
     }
+    // The rollback copy and its record are on disk before the new
+    // companion is: a power loss never leaves a new one whose previous
+    // copy is short, or isn't known to go with the shell's.
+    install::fsync_dir(dir)?;
     staged.persist(dest).map_err(|e| e.error)?;
-    if let Ok(d) = std::fs::File::open(dir) {
-        let _ = d.sync_all();
-    }
-    Ok(())
+    install::fsync_dir(dir)
 }
 
 /// The release of `version` (`releases/tags/v<version>`).
@@ -637,17 +640,27 @@ fn update_one(companion: &Companion, exe: &Path, shell: &str, path: &Path, befor
     if identity(exe).as_deref() != Some(shell) {
         return Err(tf("{path} changed while its companions were updating", &[("path", &exe.display())]));
     }
-    let now = identity(path);
-    if now.is_none() {
-        return Ok(false);
-    }
+    let Some(now) = slot(path)? else { return Ok(false) };
     let shell_backup = install::backup_path(exe);
-    if now.as_deref() == before {
+    if Some(now.as_str()) == before {
         commit(path, bin, &shell_backup, &|| same(companion, path, &shell_backup)).map_err(|e| format!("{}: {e}", path.display()))?;
     } else if !replaced_with(path, bin, &access) {
         return Err(tf("another install changed {path} meanwhile", &[("path", &path.display())]));
     }
     Ok(true)
+}
+
+/// The identity of the companion file at `path`, looked at as the slot a
+/// companion goes in: `None` when nothing is there (removed: it stays
+/// removed), and an error when something else is (a folder, a FIFO: a
+/// conflict, left as it is) or it can't be looked at.
+fn slot(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+        Ok(m) if !m.is_file() => Err(tf("another install changed {path} meanwhile", &[("path", &path.display())])),
+        Ok(m) => Ok(mandara_version::companions::identity_of(&m)),
+    }
 }
 
 /// Settles an update of the shell at `exe` that stopped halfway
@@ -696,8 +709,11 @@ fn access(path: &Path) -> Access {
 /// Whether the file at `path` holds exactly `bytes`, compared as it is
 /// read (never a second copy in memory).
 fn holds(path: &Path, bytes: &[u8]) -> bool {
-    let Ok(mut file) = std::fs::File::open(path) else { return false };
-    if file.metadata().map(|m| m.len()).ok() != Some(bytes.len() as u64) {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    // Opened without waiting (a FIFO there would never answer), and read
+    // only when it is a regular file of that size.
+    let Ok(mut file) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path) else { return false };
+    if !file.metadata().is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) {
         return false;
     }
     let mut buf = [0; 64 << 10];
@@ -1072,6 +1088,37 @@ mod tests {
         drop_stale_backup(&AGENT, &exe, &shell, &agent, &shell_backup).unwrap();
         assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
         assert_eq!(std::fs::read(install::backup_path(&agent)).unwrap(), b"\x7fELF agent 1");
+    }
+
+    /// The updater's companion step tells a slot that is no companion any
+    /// more (a folder took its place while it downloaded) from one that
+    /// was removed: that is a conflict, left as it is, not a silent skip;
+    /// and it never waits on a FIFO there.
+    #[test]
+    fn a_companion_slot_that_isnt_a_file_is_reported() {
+        let same = |_: &Companion, _: &Path, _: &Path| true;
+        let (_dir, exe, agent) = shell_with_agent();
+        std::fs::write(&agent, b"\x7fELF agent 1").unwrap();
+        let (shell, before) = (identity(&exe).unwrap(), identity(&agent));
+        std::fs::remove_file(&agent).unwrap();
+        assert!(!update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap(), "removed: stays removed");
+        std::fs::create_dir(&agent).unwrap();
+        let error = update_one(&AGENT, &exe, &shell, &agent, before.as_deref(), b"\x7fELF agent 2", &same).unwrap_err();
+        assert!(error.contains("changed") && error.contains(&agent.display().to_string()), "{error}");
+        assert!(agent.is_dir(), "left as it is");
+        std::fs::remove_dir(&agent).unwrap();
+        let c = std::ffi::CString::new(agent.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = agent.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(holds(&path, b"\x7fELF agent 2"));
+        });
+        let held = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| {
+            drop(std::fs::OpenOptions::new().write(true).open(&agent));
+            panic!("holds waited on the FIFO");
+        });
+        assert!(!held);
     }
 
     /// Scenario 1: after a full update, a standalone install keeps the

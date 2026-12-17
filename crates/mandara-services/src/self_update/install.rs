@@ -190,9 +190,13 @@ pub fn backup_path(exe: &Path) -> PathBuf {
     mandara_version::companions::backup_path(exe)
 }
 
-fn fsync_dir(dir: &Path) {
-    if let Ok(d) = std::fs::File::open(dir) {
-        let _ = d.sync_all();
+/// Syncs the folder `dir` (the names created, renamed or removed in it).
+/// A filesystem that can't sync folders at all (`EINVAL`) has nothing
+/// more to do.
+pub(super) fn fsync_dir(dir: &Path) -> std::io::Result<()> {
+    match std::fs::File::open(dir)?.sync_all() {
+        Err(e) if e.raw_os_error() == Some(libc::EINVAL) => Ok(()),
+        other => other,
     }
 }
 
@@ -231,6 +235,15 @@ enum Point {
 /// nothing is cleaned up), for tests. `hard_links: false` copies where a
 /// hard link would be made, as on a filesystem without them (tests).
 fn replace_with(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_links: bool) -> std::io::Result<()> {
+    replace_synced(exe, new, go_on, hard_links, &fsync_dir)
+}
+
+/// [`replace_with`], syncing folders with `sync` ([`fsync_dir`]; tests make
+/// it fail). A sync before the switch that fails stops the update as any
+/// other failure there does. One after it leaves the new binary in place
+/// and every mark of the update with it (so [`recover`] settles it either
+/// way a power loss leaves it), and says the update isn't complete.
+fn replace_synced(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_links: bool, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     if !new.starts_with(ELF_MAGIC) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not an executable"));
@@ -244,12 +257,13 @@ fn replace_with(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_link
     recover(exe)?;
     let staged = sibling(exe, STAGED_SUFFIX);
     let killed = std::cell::Cell::new(false);
+    let switched = std::cell::Cell::new(false);
     let at = |point| {
         let stop = !go_on(point);
         killed.set(stop);
         if stop { Err(std::io::Error::new(std::io::ErrorKind::Interrupted, format!("stopped at {point:?}"))) } else { Ok(()) }
     };
-    let result = (|| {
+    let result = (|| -> std::io::Result<()> {
         let mut f = std::fs::File::create(&staged)?;
         f.write_all(new)?;
         f.set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
@@ -265,25 +279,28 @@ fn replace_with(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_link
             } else {
                 std::fs::File::create(sibling(exe, BACKUP_NONE_SUFFIX))?;
             }
-            fsync_dir(dir);
+            sync(dir)?;
             at(Point::Held)?;
             let copy = sibling(exe, BACKUP_STAGED_SUFFIX);
             link_or_copy(exe, &copy, hard_links)?;
             std::fs::rename(&copy, &backup)?;
-            fsync_dir(dir);
+            sync(dir)?;
         }
         at(Point::Kept)?;
         std::fs::rename(&staged, exe)?;
-        fsync_dir(dir);
+        switched.set(true);
+        sync(dir)?;
         at(Point::Switched)?;
-        // Switched: the earlier copy (or the mark that there was none)
-        // isn't needed any more (a later update or rollback removes it when
-        // this can't).
+        // Switched, and on disk: the earlier copy (or the mark that there
+        // was none) isn't needed any more (a later update or rollback
+        // removes it when this can't, or when a power loss brings it back).
         let _ = std::fs::remove_file(sibling(exe, BACKUP_HELD_SUFFIX));
         let _ = std::fs::remove_file(sibling(exe, BACKUP_NONE_SUFFIX));
         Ok(())
     })();
     match result {
+        // Switched but not surely on disk: everything stays for [`recover`].
+        Err(e) if switched.get() && !killed.get() => Err(std::io::Error::new(e.kind(), tf("the new version is in place, but the folder couldn't be saved to disk for certain ({error}), so the update isn't complete: if the machine goes down before it is, the previous version comes back", &[("error", &e)]))),
         Err(e) if !killed.get() => Err(match recover(exe) {
             Ok(()) => e,
             Err(undo) => std::io::Error::new(e.kind(), format!("{e}; {undo}")),
@@ -392,11 +409,12 @@ pub(super) fn recover(exe: &Path) -> std::io::Result<()> {
     } else {
         gone(&held)?;
     }
-    // The mark goes once what it decides is done: one stopped before that
-    // decides again.
+    // The mark goes once what it decides is done, and on disk: one stopped
+    // (or a sync that failed) before that decides again.
+    let dir = exe.parent().unwrap_or(Path::new("."));
+    fsync_dir(dir)?;
     gone(&none)?;
     gone(&copy)?;
-    let dir = exe.parent().unwrap_or(Path::new("."));
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             if entry.file_name().to_str().is_some_and(is_part) && entry.file_type().is_ok_and(|t| t.is_file()) {
@@ -404,8 +422,7 @@ pub(super) fn recover(exe: &Path) -> std::io::Result<()> {
             }
         }
     }
-    fsync_dir(dir);
-    Ok(())
+    fsync_dir(dir)
 }
 
 /// Puts `mandara.old` back in place of `exe`, and each companion beside it
@@ -443,7 +460,10 @@ pub fn restore(file: &Path) -> Result<(), String> {
         return Err(tf("No previous version to roll back to ({path} is missing)", &[("path", &backup.display())]));
     }
     std::fs::rename(&backup, file).map_err(|e| e.to_string())?;
-    fsync_dir(file.parent().unwrap_or(Path::new(".")));
+    // Synced where it can be, but not a failure when it can't: the rollback
+    // is in place, and one a power loss takes back leaves `<file>.old`
+    // where it was, so the rollback can simply be run again.
+    let _ = fsync_dir(file.parent().unwrap_or(Path::new(".")));
     Ok(())
 }
 
@@ -631,6 +651,54 @@ mod tests {
     fn an_update_stopped_anywhere_rolls_back_to_the_release_it_replaced() {
         for hard_links in [true, false] {
             stopped_anywhere(hard_links);
+        }
+    }
+
+    /// A folder that can't be synced before the switch stops the update
+    /// as any failure there does: nothing changed, the earlier copy is
+    /// back. After the switch, the new binary stays, and so does every mark
+    /// of the update, so the next update or rollback settles it however a
+    /// power loss left it; the update says it isn't complete.
+    #[test]
+    fn a_folder_that_cant_be_synced_never_retires_the_update_early() {
+        let names = |dir: &Path| {
+            let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        for earlier in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let exe = dir.path().join("mandara");
+            std::fs::write(&exe, b"\x7fELF one").unwrap();
+            if earlier {
+                std::fs::write(backup_path(&exe), b"\x7fELF zero").unwrap();
+            }
+            let before = names(dir.path());
+            let fails = |_: &Path| Err(std::io::Error::other("sync failed"));
+            let error = replace_synced(&exe, b"\x7fELF two", &|_| true, true, &fails).unwrap_err();
+            assert!(!error.to_string().contains("isn't complete"), "{error}");
+            assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF one");
+            assert_eq!(names(dir.path()), before, "earlier: {earlier}");
+            // Only the first sync (the earlier copy moved aside) fails.
+            let calls = std::cell::Cell::new(0);
+            let first_fails = |_: &Path| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 1 { Err(std::io::Error::other("sync failed")) } else { Ok(()) }
+            };
+            assert!(replace_synced(&exe, b"\x7fELF two", &|_| true, true, &first_fails).is_err());
+            assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF one");
+            assert_eq!(names(dir.path()), before, "earlier: {earlier}");
+            // Only the sync after the switch fails.
+            let after_switch = |_: &Path| if std::fs::read(&exe).unwrap() == b"\x7fELF two" { Err(std::io::Error::other("sync failed")) } else { Ok(()) };
+            let error = replace_synced(&exe, b"\x7fELF two", &|_| true, true, &after_switch).unwrap_err();
+            assert!(error.to_string().contains("isn't complete"), "{error}");
+            assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF two");
+            let mark = if earlier { "mandara.old.prev" } else { "mandara.old.none" };
+            assert!(names(dir.path()).iter().any(|n| n == mark), "earlier: {earlier}: {:?}", names(dir.path()));
+            // Settled as switched: a rollback goes to the release it replaced.
+            rollback(&exe).unwrap();
+            assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF one");
+            assert_eq!(names(dir.path()), ["mandara"]);
         }
     }
 

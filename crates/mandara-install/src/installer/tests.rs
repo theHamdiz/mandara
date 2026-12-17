@@ -1291,6 +1291,46 @@ fn a_link_the_switch_replaces_gets_its_companions() {
     assert_eq!(std::fs::read(&elsewhere).unwrap(), b"\x7fELF another install", "the other install is left alone");
 }
 
+/// Another install that was bringing the agent for the first time stops
+/// after both renames while this one runs: the undo under the writers'
+/// lock removes that agent, and this install asks to be run again with
+/// `--companion agent`, which brings it back.
+#[test]
+fn a_competing_first_install_undone_at_the_lock_names_its_agent() {
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    let agent = bin.with_file_name("mandara-agent");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"\x7fELF installed").unwrap();
+    std::fs::write(f.exe().with_file_name("mandara-agent"), b"\x7fELF agent new").unwrap();
+    let mut host = local_host();
+    let (seen, src) = (bin.clone(), f.dir.path().join("other-install"));
+    host.on_say.push((
+        "Installing".into(),
+        Box::new(move || {
+            std::fs::create_dir_all(&src).unwrap();
+            let (new_shell, new_agent) = (src.join("mandara"), src.join("mandara-agent"));
+            std::fs::write(&new_shell, b"\x7fELF stopped shell").unwrap();
+            std::fs::write(&new_agent, b"\x7fELF stopped agent").unwrap();
+            let agent = seen.with_file_name("mandara-agent");
+            let switch = crate::files::prepare(&[(new_shell.as_path(), seen.as_path()), (new_agent.as_path(), agent.as_path())]).unwrap();
+            for (staged, dst, _) in &switch.entries {
+                std::fs::rename(staged, dst).unwrap();
+            }
+            std::mem::forget(switch);
+        }),
+    ));
+    let args = InstallArgs { yes: true, no_deps: true, no_greeter: true, ..Default::default() };
+    let error = run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args.clone()).unwrap_err();
+    assert!(error.contains("was undone first") && error.contains("adding --companion agent"), "{error}");
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF installed");
+    assert!(!agent.exists());
+    // Run again as it says: the agent comes back with the shell.
+    let mut host = local_host();
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { companion: vec!["agent".into()], ..args }).unwrap_or_else(|e| panic!("{e}\n{}", host.text()));
+    assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent new");
+}
+
 /// A local build can leave an older `mandara-agent` beside a newer
 /// `mandara` (`cargo build -p mandara` alone). The copy staged beside the
 /// installed agent is asked first, before anything is replaced: one of
@@ -1310,6 +1350,7 @@ fn a_built_companion_of_another_version_is_refused_before_anything_changes() {
     let mut host = FakeHost { companion_info: Some(registry::AGENT.info_json("0.0.1")), ..FakeHost::with(&["pacman", "sudo"]) };
     let error = run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args.clone()).unwrap_err();
     assert!(error.contains("doesn't answer as the AI Shell Agent") && error.contains("it is version 0.0.1") && error.contains("nothing was changed"), "{error}");
+    assert!(error.contains("mandara companion remove agent"), "says how to install the shell alone: {error}");
     assert!(error.contains(&f.exe().with_file_name("mandara-agent").display().to_string()), "names the build that is stale: {error}");
     assert_eq!((std::fs::read(&bin).unwrap(), std::fs::read(&agent).unwrap()), (b"\x7fELF installed".to_vec(), b"\x7fELF agent installed".to_vec()));
     assert_eq!(names_in(bin.parent().unwrap()), ["mandara", "mandara-agent"]);

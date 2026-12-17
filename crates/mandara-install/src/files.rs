@@ -186,6 +186,10 @@ fn prepare_checked<'a>(pairs: &[(&Path, &'a Path)], check: &dyn Fn(&Path, &std::
     {
         return Err(InstallError { path: journal_path(first), error: std::io::Error::new(std::io::ErrorKind::AlreadyExists, mandara_i18n::t("an install stopped halfway must be undone first; run the install again")), unrestored: Vec::new() });
     }
+    // No switch to undo: copies a finished one couldn't be sure to drop go.
+    for &(_, dst) in pairs {
+        sweep_kept(dst).map_err(|error| InstallError { path: dst.to_path_buf(), error, unrestored: Vec::new() })?;
+    }
     let mut entries = Vec::with_capacity(pairs.len());
     let mut before = Vec::with_capacity(pairs.len());
     // What `verify` is asked about: each staged copy (by its place in
@@ -228,6 +232,12 @@ fn prepare_checked<'a>(pairs: &[(&Path, &'a Path)], check: &dyn Fn(&Path, &std::
 /// Steps 3 and 4 of [`install_binaries`], calling `switched` after each
 /// destination is renamed into place (tests make a later step fail there).
 pub(crate) fn finish(switch: Switch<'_>, switched: &mut dyn FnMut(&Path)) -> Result<(), InstallError> {
+    finish_synced(switch, switched, &sync_folder)
+}
+
+/// [`finish`], syncing folders with `sync` ([`sync_folder`]; tests make it
+/// fail).
+fn finish_synced(switch: Switch<'_>, switched: &mut dyn FnMut(&Path), sync: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<(), InstallError> {
     let Switch { entries, journal } = switch;
     let dirs: Vec<&Path> = entries.iter().map(|(_, dst, _)| parent(dst)).collect();
     let mut done: Vec<(&Path, Option<tempfile::TempPath>)> = Vec::with_capacity(entries.len());
@@ -256,22 +266,32 @@ pub(crate) fn finish(switch: Switch<'_>, switched: &mut dyn FnMut(&Path)) -> Res
                 // (One that can't be removed names only files that are
                 // back: undoing it changes nothing.)
                 if unrestored.is_empty() {
-                    let _ = remove_journal(journal.as_deref());
+                    let _ = remove_journal(journal.as_deref(), sync);
                 }
                 return Err(InstallError { path: dst.to_path_buf(), error: e.error, unrestored });
             }
         }
     }
-    for dir in dirs {
-        if let Ok(d) = std::fs::File::open(dir) {
-            let _ = d.sync_all();
+    // On disk before the journal goes: a folder that can't be synced keeps
+    // the journal and every copy it names, so the next install or
+    // uninstall undoes the switch (whatever of it a power loss kept).
+    let synced = dirs.iter().try_for_each(|dir| sync(dir));
+    if let (Some(path), Err(error)) = (journal.as_deref(), synced) {
+        for (_, kept) in done {
+            if let Some(kept) = kept {
+                let _ = kept.keep();
+            }
         }
+        let error = std::io::Error::new(error.kind(), mandara_i18n::tf("the files were switched, but they couldn't be saved to disk for certain ({error}); the next install or uninstall puts the previous files back first, so run the install again", &[("error", &error)]));
+        return Err(InstallError { path: path.to_path_buf(), error, unrestored: Vec::new() });
     }
     // Done: the journal goes before the copies it names, so a journal
     // always finds what it needs to undo the switch. One that can't be
-    // removed keeps them all: the next install or uninstall undoes this
-    // switch with them before it does anything else.
-    if let (Some(path), Err(error)) = (journal.as_deref(), remove_journal(journal.as_deref())) {
+    // removed (or whose removal can't be synced, so a power loss may bring
+    // it back) keeps them all: the next install or uninstall undoes this
+    // switch with them before it does anything else, and one that finds no
+    // journal removes them ([`sweep_kept`]).
+    if let (Some(path), Err(error)) = (journal.as_deref(), remove_journal(journal.as_deref(), sync)) {
         for (_, kept) in done {
             if let Some(kept) = kept {
                 let _ = kept.keep();
@@ -342,15 +362,36 @@ fn sync_folder(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Removes the journal (one already gone counts as removed).
-fn remove_journal(journal: Option<&Path>) -> std::io::Result<()> {
+/// Removes the journal (one already gone counts as removed), its folder
+/// synced: an error when that sync fails too (a power loss may bring the
+/// journal back).
+fn remove_journal(journal: Option<&Path>, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
     if let Some(journal) = journal {
         match std::fs::remove_file(journal) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
-        if let Ok(d) = std::fs::File::open(parent(journal)) {
-            let _ = d.sync_all();
+        sync(parent(journal))?;
+    }
+    Ok(())
+}
+
+/// Removes the copies a switch kept of `dst` ([`keep`]) that no journal
+/// names any more: left by a switch whose journal went but whose folder
+/// couldn't be synced after. Only exactly their names (`.<name>.` six
+/// letters or digits `.replaced`). Call with the shell locked and no
+/// switch to undo.
+fn sweep_kept(dst: &Path) -> std::io::Result<()> {
+    let prefix = hidden_prefix(dst);
+    let Ok(entries) = std::fs::read_dir(parent(dst)) else { return Ok(()) };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let orphan = name.to_str().and_then(|n| n.strip_prefix(&prefix)?.strip_suffix(KEPT_SUFFIX)).is_some_and(|r| r.len() == KEPT_RAND && r.bytes().all(|b| b.is_ascii_alphanumeric()));
+        if orphan {
+            match std::fs::remove_file(entry.path()) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
         }
     }
     Ok(())
@@ -561,23 +602,26 @@ pub fn undo_interrupted(first: &Path) -> std::io::Result<Undo> {
             }
             undone.push(e.dst.clone());
         }
-        if let Ok(d) = std::fs::File::open(parent(first)) {
-            let _ = d.sync_all();
-        }
+        // On disk before the copies go; otherwise the journal stays and
+        // the next undo finishes it.
+        sync_folder(parent(first))?;
     }
     // 2. The leftovers: staged files and copies nothing needs any more
     // (never an entry that took a kept copy's place).
     for e in &entries {
-        gone(&e.staged)?;
+        // Only the very file it staged: anything else there now stays.
+        if entry_identity(&e.staged)?.as_deref() == Some(e.new.as_str()) {
+            gone(&e.staged)?;
+        }
         if let Some(kept) = e.kept.as_ref().filter(|k| !foreign.contains(k)) {
             gone(kept)?;
         }
     }
-    // 3. The journal, last.
+    // 3. The journal, last. Its removal is synced where it can be; a
+    // journal a power loss brings back finds every file as it is now and
+    // nothing of its own left, so undoing it again only removes it.
     std::fs::remove_file(&journal).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", journal.display())))?;
-    if let Ok(d) = std::fs::File::open(parent(first)) {
-        let _ = d.sync_all();
-    }
+    let _ = sync_folder(parent(first));
     // With another writer's newer state standing, the switch was meant to
     // stand: nothing is reported as missing.
     if stands.contains(&Stands::Changed) {
@@ -590,6 +634,8 @@ pub fn undo_interrupted(first: &Path) -> std::io::Result<Undo> {
 const STAGED_SUFFIX: &str = ".new";
 /// Suffix of a replaced file kept until an install completes.
 const KEPT_SUFFIX: &str = ".replaced";
+/// Random letters and digits in a kept copy's name ([`keep`]).
+const KEPT_RAND: usize = 6;
 
 fn parent(path: &Path) -> &Path {
     path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
@@ -611,15 +657,18 @@ fn keep(file: &Path) -> std::io::Result<tempfile::TempPath> {
 /// (dangling or not), never as a copy of what it leads to.
 fn keep_with(file: &Path, hard_link: bool) -> std::io::Result<tempfile::TempPath> {
     let link = |path: &Path| if hard_link { std::fs::hard_link(file, path) } else { Err(std::io::Error::from(std::io::ErrorKind::Unsupported)) };
-    let kept = tempfile::Builder::new().prefix(&hidden_prefix(file)).suffix(KEPT_SUFFIX).make_in(parent(file), |path| match link(path) {
+    let kept = tempfile::Builder::new().prefix(&hidden_prefix(file)).suffix(KEPT_SUFFIX).rand_bytes(KEPT_RAND).make_in(parent(file), |path| match link(path) {
         // Taken: another name is tried.
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
         Err(_) if file.symlink_metadata()?.file_type().is_symlink() => std::os::unix::fs::symlink(std::fs::read_link(file)?, path),
         Err(_) => {
+            // Only a regular file is copied, opened without waiting (a
+            // FIFO there would never answer): anything else is an error.
+            let mut source = open_regular(file)?;
             let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
             let copied = (|| {
-                std::io::copy(&mut std::fs::File::open(file)?, &mut out)?;
-                out.set_permissions(std::fs::metadata(file)?.permissions())?;
+                std::io::copy(&mut source, &mut out)?;
+                out.set_permissions(source.metadata()?.permissions())?;
                 // On disk before the journal that names it is: a crash
                 // never leaves a short copy to put back.
                 out.sync_all()
@@ -632,6 +681,20 @@ fn keep_with(file: &Path, hard_link: bool) -> std::io::Result<tempfile::TempPath
         Ok(()) => Ok(()),
     })?;
     Ok(kept.into_temp_path())
+}
+
+/// The regular file at `path`, opened for reading without waiting on it
+/// (`O_NONBLOCK`, which makes no difference to reading a regular file):
+/// anything else there (a FIFO with no writer, a device, a folder) is an
+/// error, and is never read.
+pub(crate) fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, mandara_i18n::tf("{path} isn't a regular file", &[("path", &path.display())])))
+    }
 }
 
 /// Whether two paths are the same file.
@@ -1127,6 +1190,81 @@ mod tests {
         assert_eq!(undone, [shell.clone(), agent.clone()]);
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
         assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
+    }
+
+    /// Both files switched, but their folder couldn't be synced: the
+    /// install fails and keeps the journal and every replaced file, so the
+    /// next install puts the previous pair back (whatever of the switch a
+    /// power loss kept). Synced, but the journal's removal couldn't be:
+    /// the replaced files stay (a power loss may bring the journal back),
+    /// and the next install that finds no journal removes them.
+    #[test]
+    fn a_switch_not_surely_on_disk_keeps_what_undoes_it() {
+        let failing = |_: &Path| Err(std::io::Error::other("sync failed"));
+        let (_dir, bin, src) = pair_fixture();
+        let (shell, agent) = (bin.join("mandara"), bin.join("mandara-agent"));
+        let switch = prepare(&[(&src.join("mandara"), &shell), (&src.join("mandara-agent"), &agent)]).unwrap();
+        let failed = finish_synced(switch, &mut |_| {}, &failing).unwrap_err();
+        assert!(failed.error.to_string().contains("couldn't be saved to disk for certain"), "{}", failed.error);
+        assert!(interrupted(&shell));
+        assert_eq!(names(&bin).iter().filter(|n| n.ends_with(KEPT_SUFFIX)).count(), 2, "{:?}", names(&bin));
+        let mut undone = undo_interrupted(&shell).unwrap().restored;
+        undone.sort();
+        assert_eq!(undone, [shell.clone(), agent.clone()]);
+        assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
+        assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
+        // Only the sync after the journal's removal fails.
+        let journal = journal_path(&shell);
+        let last_fails = |_: &Path| if journal.exists() { Ok(()) } else { Err(std::io::Error::other("sync failed")) };
+        let switch = prepare(&[(&src.join("mandara"), &shell), (&src.join("mandara-agent"), &agent)]).unwrap();
+        let failed = finish_synced(switch, &mut |_| {}, &last_fails).unwrap_err();
+        assert!(failed.error.to_string().contains("record of the switch couldn't be removed"), "{}", failed.error);
+        assert!(!interrupted(&shell));
+        assert_eq!(names(&bin).iter().filter(|n| n.ends_with(KEPT_SUFFIX)).count(), 2, "{:?}", names(&bin));
+        // Nothing to undo: the next switch removes them first.
+        std::fs::write(bin.join(".mandara.notes.replaced"), b"not ours").unwrap();
+        install_binaries(&[(&src.join("mandara"), &shell), (&src.join("mandara-agent"), &agent)]).unwrap();
+        assert_eq!(names(&bin), [".mandara.notes.replaced", "mandara", "mandara-agent"]);
+    }
+
+    /// An entry that took the place of a staged file the switch never
+    /// renamed stays, and doesn't stop the shell from being put back.
+    #[test]
+    fn a_replaced_staged_file_stays() {
+        let (_dir, bin, src) = pair_fixture();
+        let (shell, agent) = (bin.join("mandara"), bin.join("mandara-agent"));
+        stopped_after_the_shell(&src, &shell, &agent);
+        let name = names(&bin).into_iter().find(|n| n.starts_with(".mandara-agent.") && n.ends_with(STAGED_SUFFIX)).unwrap();
+        let staged = bin.join(&name);
+        std::fs::remove_file(&staged).unwrap();
+        std::fs::write(&staged, b"something else").unwrap();
+        assert_eq!(undo_interrupted(&shell).unwrap(), Undo { restored: vec![shell.clone()], not_restored: Vec::new() });
+        assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
+        assert_eq!(std::fs::read(&staged).unwrap(), b"something else");
+        let mut want = vec!["mandara".to_string(), "mandara-agent".to_string(), name];
+        want.sort();
+        assert_eq!(names(&bin), want);
+    }
+
+    /// Where hard links aren't possible, a FIFO (no writer) is never
+    /// copied, nor waited on: keeping it is an error.
+    #[test]
+    fn a_fifo_is_never_kept_by_copying() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("mandara-agent");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(keep_with(&path, false).map(|_| ()).map_err(|e| e.to_string()));
+        });
+        let result = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| {
+            drop(std::fs::OpenOptions::new().write(true).open(&fifo));
+            panic!("keeping the FIFO waited on it");
+        });
+        assert!(result.unwrap_err().contains("isn't a regular file"));
+        assert_eq!(names(dir.path()), ["mandara-agent"], "nothing is left behind");
     }
 
     /// A destination that is a link is recorded as the link itself: an
