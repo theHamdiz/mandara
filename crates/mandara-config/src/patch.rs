@@ -224,6 +224,19 @@ impl ConfigPatch {
         self.edit(&path, Some(Value::Bool(present)));
     }
 
+    /// Sets the field at `path` to `value` as a whole (a plain list too),
+    /// as every build reads it.
+    pub fn set(&mut self, path: &[&str], value: Value) {
+        let path: Vec<Part> = path.iter().map(|key| Part::Key((*key).into())).collect();
+        self.edit(&path, Some(value));
+    }
+
+    /// Whether it holds a [`Self::member`] edit, which a build older than
+    /// that edit refuses.
+    pub fn has_members(&self) -> bool {
+        self.edits.iter().any(|edit| matches!(edit.path.last(), Some(Part::Member { .. })))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.edits.is_empty()
     }
