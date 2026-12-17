@@ -60,7 +60,7 @@ pub(super) fn restart_shell(cx: &mut App) {
     let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() else {
         return;
     };
-    let link = cx.try_global::<crate::perf::ShellLink>().cloned();
+    let info = cx.try_global::<crate::perf::ShellInfo>().cloned();
     if RESTARTING.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -73,9 +73,9 @@ pub(super) fn restart_shell(cx: &mut App) {
         }
         let (done, answered) = async_channel::bounded(1);
         let waiting = std::thread::Builder::new().name("mandara-restart".into()).spawn(move || {
-            let pid = || link.as_ref().and_then(|link| (link.0)());
+            let identity = || info.as_ref().and_then(|info| (info.0)()).as_ref().and_then(crate::perf::shell_identity);
             let restart = || (ipc.0)(vec!["restart".into()]);
-            let _ = done.send_blocking(restart_and_wait(restart, pid, RESTART_ANSWER, RESTART_POLL));
+            let _ = done.send_blocking(restart_and_wait(restart, identity, RESTART_ANSWER, RESTART_POLL));
         });
         let replaced = waiting.is_ok() && answered.recv().await == Ok(true);
         RESTARTING.store(false, Ordering::Release);
@@ -87,14 +87,15 @@ pub(super) fn restart_shell(cx: &mut App) {
 }
 
 /// Restarts the shell and waits up to `wait` for a new one to answer: a
-/// process other than the one that answered before.
+/// shell whose identity ([`crate::perf::shell_identity`]) isn't the one
+/// that answered before.
 fn restart_and_wait(
     restart: impl FnOnce() -> Result<(), String>,
-    pid: impl Fn() -> Option<u32>,
+    identity: impl Fn() -> Option<String>,
     wait: Duration,
     poll: Duration,
 ) -> bool {
-    let before = pid();
+    let before = identity();
     if let Err(error) = restart() {
         tracing::warn!("restarting the shell failed: {error}");
         return false;
@@ -102,7 +103,7 @@ fn restart_and_wait(
     let deadline = Instant::now() + wait;
     while Instant::now() < deadline {
         std::thread::sleep(poll);
-        if replaced(before, pid()) {
+        if replaced(before.as_deref(), identity().as_deref()) {
             return true;
         }
     }
@@ -110,39 +111,68 @@ fn restart_and_wait(
 }
 
 /// A shell answers, and not the one that answered before the restart.
-fn replaced(before: Option<u32>, now: Option<u32>) -> bool {
+fn replaced(before: Option<&str>, now: Option<&str>) -> bool {
     now.is_some() && now != before
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::perf::shell_identity;
+    use serde_json::json;
     use std::cell::RefCell;
 
     const SOON: Duration = Duration::from_millis(1);
+    const LONG: Duration = Duration::from_secs(5);
+    const SHORT: Duration = Duration::from_millis(20);
 
-    fn answers(pids: &[Option<u32>]) -> impl Fn() -> Option<u32> {
-        let left = RefCell::new(pids.iter().copied());
-        move || left.borrow_mut().next().flatten()
+    /// The identities of the `info` replies, one per call, then none.
+    fn answers(replies: Vec<Option<serde_json::Value>>) -> impl Fn() -> Option<String> {
+        let left = RefCell::new(replies.into_iter());
+        move || left.borrow_mut().next().flatten().as_ref().and_then(shell_identity)
     }
 
-    /// The notice goes once a new shell answers, not when the old one still
-    /// does or none does yet.
+    fn shell(pid: u32, instance: &str) -> Option<serde_json::Value> {
+        Some(json!({ "pid": pid, "instance": instance, "version": "0.54.0" }))
+    }
+
+    /// Under the supervisor, a restart is a new process with a new pid.
+    #[test]
+    fn a_supervised_restart_is_seen() {
+        let replies = vec![shell(10, "a"), shell(10, "a"), None, shell(11, "b")];
+        assert!(restart_and_wait(|| Ok(()), answers(replies), LONG, SOON));
+    }
+
+    /// `mandara run` without the supervisor re-executes in place: the pid
+    /// stays, the instance changes.
+    #[test]
+    fn a_restart_in_place_is_seen() {
+        let replies = vec![shell(10, "a"), shell(10, "a"), None, shell(10, "b")];
+        assert!(restart_and_wait(|| Ok(()), answers(replies), LONG, SOON));
+    }
+
+    /// A shell from before `instance` is told apart by its pid, and the
+    /// shell it re-executes into has the field.
+    #[test]
+    fn a_shell_without_an_instance_is_told_apart_by_its_pid() {
+        let old = |pid: u32| Some(json!({ "pid": pid, "version": "0.53.1" }));
+        assert!(restart_and_wait(|| Ok(()), answers(vec![old(10), old(10), shell(10, "b")]), LONG, SOON));
+        assert!(restart_and_wait(|| Ok(()), answers(vec![old(10), old(11)]), LONG, SOON));
+        assert!(!restart_and_wait(|| Ok(()), answers(vec![old(10); 50]), SHORT, SOON));
+    }
+
+    /// The old shell still answering, or none answering, keeps the notice.
     #[test]
     fn only_a_new_shell_counts_as_restarted() {
-        let pids = [Some(10), Some(10), None, Some(11)];
-        assert!(restart_and_wait(|| Ok(()), answers(&pids), Duration::from_secs(5), SOON));
-        let still_old = [Some(10), Some(10), Some(10), Some(10)];
-        assert!(!restart_and_wait(|| Ok(()), answers(&still_old), Duration::from_millis(20), SOON));
-        let none_back = [Some(10), None, None];
-        assert!(!restart_and_wait(|| Ok(()), answers(&none_back), Duration::from_millis(20), SOON));
+        assert!(!restart_and_wait(|| Ok(()), answers(vec![shell(10, "a"); 50]), SHORT, SOON));
+        assert!(!restart_and_wait(|| Ok(()), answers(vec![shell(10, "a"), None, None]), SHORT, SOON));
         // None answered before: any shell that answers now is new.
-        assert!(replaced(None, Some(10)));
+        assert!(replaced(None, Some("pid 10")));
     }
 
     #[test]
     fn a_failed_restart_keeps_the_notice() {
-        let pids = [Some(10), Some(11)];
-        assert!(!restart_and_wait(|| Err("no shell".into()), answers(&pids), Duration::from_secs(5), SOON));
+        let replies = vec![shell(10, "a"), shell(11, "b")];
+        assert!(!restart_and_wait(|| Err("no shell".into()), answers(replies), LONG, SOON));
     }
 }

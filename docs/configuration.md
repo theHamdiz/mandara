@@ -81,10 +81,11 @@ it can read and names the rest; those settings keep their current value in
 the running shell. Studio then saves the change to the file itself and,
 once it is saved, shows which settings wait for the shell, with a **Restart
 shell** button. That button saves Studio's changes first; the notice goes
-once the restarted shell answers. This needs a running shell that already
-does this: a shell from before it turns down the whole change and names
-nothing, so after updating from such a version, restart the shell before
-you change settings.
+once the restarted shell answers (`mandara msg info` gives each shell
+process its own `instance`, also when it restarts in place). This needs a
+running shell that already does this: a shell from before it turns down the
+whole change and names nothing, so after updating from such a version,
+restart the shell before you change settings.
 
 ### App theming (`[integrations]`)
 

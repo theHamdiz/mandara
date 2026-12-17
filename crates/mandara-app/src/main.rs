@@ -799,6 +799,10 @@ fn run_studio(section: Option<String>) -> Result<()> {
             pid_alive.store(response.is_some(), Ordering::Relaxed);
             response?.data?.get("pid")?.as_u64().map(|p| p as u32)
         })));
+        let info_sock = shell_sock.clone();
+        cx.set_global(mandara_studio::ShellInfo(Arc::new(move || {
+            ipc::send(&info_sock, &["info".to_string()]).ok().filter(|r| r.ok)?.data
+        })));
 
         let ipc_sock = shell_sock.clone();
         cx.set_global(mandara_studio::ShellIpc(Arc::new(move |args| match ipc::send(&ipc_sock, &args) {

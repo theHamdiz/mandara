@@ -329,9 +329,49 @@ fn shell_declined(settings: Vec<String>, cx: &mut App) {
     cx.set_global(ShellDeclined(all.into()));
 }
 
+/// Settings the shell declined whose save is still running, by ticket. The
+/// notice shows them once the save is done, and a reply to a later change
+/// that applied them clears them meanwhile, as it would on the notice.
+#[derive(Default)]
+struct DeclinedWaiting {
+    next: u64,
+    waiting: Vec<(u64, Vec<String>)>,
+}
+impl Global for DeclinedWaiting {}
+
+impl DeclinedWaiting {
+    /// Holds `settings` until [`DeclinedWaiting::release`] with the ticket.
+    fn hold(&mut self, settings: Vec<String>) -> u64 {
+        let ticket = self.next;
+        self.next += 1;
+        self.waiting.push((ticket, settings));
+        ticket
+    }
+
+    /// Forgets what `applied` covers (see [`still_declined`]).
+    fn applied(&mut self, applied: &[String]) {
+        for (_, settings) in &mut self.waiting {
+            if let Some(left) = still_declined(settings, applied) {
+                *settings = left;
+            }
+        }
+    }
+
+    /// What is left of the settings held with `ticket`.
+    fn release(&mut self, ticket: u64) -> Vec<String> {
+        match self.waiting.iter().position(|(held, _)| *held == ticket) {
+            Some(at) => self.waiting.swap_remove(at).1,
+            None => Vec::new(),
+        }
+    }
+}
+
 /// Forgets the declined settings the shell has now applied: it read the
 /// setting itself, or a whole list or section around it.
 fn shell_applied(applied: &[String], cx: &mut App) {
+    if cx.try_global::<DeclinedWaiting>().is_some_and(|waiting| !waiting.waiting.is_empty()) {
+        cx.global_mut::<DeclinedWaiting>().applied(applied);
+    }
     let Some(declined) = cx.try_global::<ShellDeclined>().filter(|declined| !declined.0.is_empty()) else {
         return;
     };
@@ -476,14 +516,21 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut ShellConfig)) {
             // here, so the file has it for the shell's next start. Studio
             // says so once the file has it.
             Ok(Delivery::Partial { applied, declined }) => {
-                cx.update(|cx| shell_applied(&applied, cx));
+                let ticket = cx.update(|cx| {
+                    shell_applied(&applied, cx);
+                    cx.default_global::<DeclinedWaiting>().hold(declined)
+                });
                 let saved = cx.update(save_now).await;
-                cx.update(|cx| match saved {
-                    Ok(()) => shell_declined(declined, cx),
-                    // Retried, and you hear if saving keeps failing.
-                    Err(error) => {
-                        tracing::warn!("saving what the running shell couldn't apply: {error}");
-                        schedule_flush(cx);
+                cx.update(|cx| {
+                    // Less what later replies applied while this saved.
+                    let declined = cx.default_global::<DeclinedWaiting>().release(ticket);
+                    match saved {
+                        Ok(()) => shell_declined(declined, cx),
+                        // Retried, and you hear if saving keeps failing.
+                        Err(error) => {
+                            tracing::warn!("saving what the running shell couldn't apply: {error}");
+                            schedule_flush(cx);
+                        }
                     }
                 });
             }
@@ -781,6 +828,23 @@ mod tests {
         assert_eq!(still(&["bars.main"]), Some(vec![declined[1].clone()]));
         assert_eq!(still(&["desktop.widgets.items[clock-1]"]), Some(vec![declined[0].clone()]));
         assert_eq!(still(&["bars", "desktop.widgets"]), Some(Vec::new()));
+    }
+
+    /// A change the shell declined and a later one it applied, in that
+    /// order: the later reply clears the setting while the first save is
+    /// still running, so the notice never shows it.
+    #[test]
+    fn a_later_reply_clears_a_setting_whose_save_is_still_running() {
+        let mut waiting = DeclinedWaiting::default();
+        let first = waiting.hold(vec!["bars.main.layout".into(), "studio".into()]);
+        let second = waiting.hold(vec!["studio".into()]);
+        waiting.applied(&["bars.main.layout".into()]);
+        assert_eq!(waiting.release(first), ["studio"]);
+        assert_eq!(waiting.release(second), ["studio"]);
+        assert!(waiting.release(first).is_empty(), "released once");
+        let third = waiting.hold(vec!["bars.main.layout".into()]);
+        waiting.applied(&["bars".into()]);
+        assert!(waiting.release(third).is_empty());
     }
 
     #[test]
