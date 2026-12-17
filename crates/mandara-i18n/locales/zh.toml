@@ -11617,3 +11617,8 @@
 "Wi-Fi password" = "Wi-Fi 密码"
 "{network} needs a password to connect." = "{network} 需要密码才能连接。"
 "That's too long: at most {n} characters" = "太长了：最多 {n} 个字符"
+
+# ── Launcher: app synonyms ───────────────────────────────────
+"Find apps by everyday words" = "用日常词语查找应用"
+"Files, File manager and Folders find skwir, in English and in Mandara's language. Off: apps match only their own names and keywords" = "输入“文件”“文件管理器”或“文件夹”即可找到 skwir,Mandara 的语言和英语都可以。关闭:应用只按自己的名称和关键词匹配"
+"Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir)" = "开启或关闭 Mandara 为应用提供的日常词语(“文件”“文件管理器”和“文件夹”可找到 skwir)"

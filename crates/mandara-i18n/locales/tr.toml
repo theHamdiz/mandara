@@ -11621,3 +11621,8 @@
 "Wi-Fi password" = "Wi-Fi parolası"
 "{network} needs a password to connect." = "{network} ağına bağlanmak için parola gerekiyor."
 "That's too long: at most {n} characters" = "Çok uzun: en fazla {n} karakter"
+
+# ── Launcher: app synonyms ───────────────────────────────────
+"Find apps by everyday words" = "Uygulamaları gündelik sözcüklerle bul"
+"Files, File manager and Folders find skwir, in English and in Mandara's language. Off: apps match only their own names and keywords" = "Dosyalar, Dosya yöneticisi ve Klasörler skwir'i bulur; Mandara'nın dilinde ve İngilizce. Kapalı: uygulamalar yalnızca kendi adları ve anahtar sözcükleriyle eşleşir"
+"Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir)" = "Uygulamalar için Mandara'nın gündelik sözcüklerini aç veya kapat (Dosyalar, Dosya yöneticisi ve Klasörler skwir'i bulur)"

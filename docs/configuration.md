@@ -1440,6 +1440,27 @@ type_in_overview = false     # typing in Niri's or Umbriel's overview opens the 
   first, never the visible ones), and every icon and thumbnail it decoded
   is freed when it closes. Nothing runs while it is closed.
 
+## Launcher app synonyms
+
+```toml
+[launcher]
+app_synonyms = true          # Mandara's everyday words for some apps (Files finds skwir)
+```
+
+Some apps answer to everyday words Mandara gives them, in English and in
+the language you use Mandara in, next to their own name and desktop-entry
+keywords. Today that is skwir (`org.skwir.skwir`, Mandara's Files app):
+*Files*, *File manager* and *Folders* find it, and a whole word ranks it
+like an app with that name, in every launcher look. The words come from Mandara's
+translations, so they work even where skwir's own entry isn't translated.
+Nothing is added for apps that aren't installed.
+
+With `app_synonyms = false` (Studio → Launcher → Search & results → *Find
+apps by everyday words*, or `mandara msg launcher synonyms off`), apps match
+only their own names and keywords; skwir still answers to `skwir` and to
+the keywords its desktop entry lists. The launcher's app list refreshes as
+soon as the setting changes.
+
 ## Sidebar tabs
 
 ```toml

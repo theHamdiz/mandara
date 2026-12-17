@@ -575,8 +575,8 @@ fn edit(cx: &mut App, f: impl FnOnce(&mut WallpaperSlideshow) + 'static) -> Outp
     status(cx)
 }
 
-/// `on`, `off` or `toggle` against `current`.
-fn switch(word: &str, current: bool) -> Result<bool, String> {
+/// `on`, `off` or `toggle` against `current` (also `launcher synonyms`).
+pub(crate) fn switch(word: &str, current: bool) -> Result<bool, String> {
     match word {
         "on" | "true" | "1" => Ok(true),
         "off" | "false" | "0" => Ok(false),

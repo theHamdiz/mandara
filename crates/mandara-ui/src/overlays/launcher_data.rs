@@ -20,6 +20,8 @@ pub(super) struct CatalogRequest {
     overrides: BTreeMap<String, AppOverride>,
     windows: Vec<String>,
     aliases: Vec<mandara_config::apps::AppIdAlias>,
+    /// `[launcher] app_synonyms`: Mandara's everyday words for some apps.
+    synonyms: bool,
 }
 
 impl CatalogRequest {
@@ -39,6 +41,7 @@ impl CatalogRequest {
             overrides: config.launcher.overrides.clone(),
             windows,
             aliases: config.apps.id_map.clone(),
+            synonyms: config.launcher.app_synonyms,
         }
     }
 }
@@ -65,7 +68,7 @@ pub(super) fn read_catalog(request: CatalogRequest) -> Catalog {
 fn read_catalog_from(request: CatalogRequest, discover: impl FnOnce(mandara_i18n::Lang, Option<&str>) -> Vec<apps::App>) -> Catalog {
     let theme = request.theme.as_deref().filter(|theme| !theme.is_empty()).map(str::to_owned)
         .or_else(crate::icon_theme::desktop_icon_theme).unwrap_or_else(|| "hicolor".into());
-    let apps = launcher_ext::customize_for_theme(
+    let mut apps = launcher_ext::customize_for_theme(
         discover(request.language, Some(&theme)),
         &LauncherConfig {
             hidden: request.hidden,
@@ -74,6 +77,9 @@ fn read_catalog_from(request: CatalogRequest, discover: impl FnOnce(mandara_i18n
         },
         Some(&theme),
     );
+    if request.synonyms {
+        apps::apply_synonyms(&mut apps, request.language);
+    }
     let mut catalog = Catalog {
         apps,
         ..Default::default()
@@ -147,6 +153,28 @@ mod tests {
                 for job in jobs { job.join().unwrap(); }
             });
         }
+    }
+
+    #[test]
+    fn the_synonym_setting_is_part_of_the_catalog_key() {
+        let root = tempfile::tempdir().unwrap();
+        let applications = root.path().join("applications");
+        std::fs::create_dir(&applications).unwrap();
+        std::fs::write(applications.join("org.skwir.skwir.desktop"), "[Desktop Entry]\nType=Application\nName=skwir\nExec=skwir %f\nKeywords=files;folders;\n").unwrap();
+        std::fs::write(applications.join("demo.desktop"), "[Desktop Entry]\nType=Application\nName=Demo\nExec=true\n").unwrap();
+        let mut config = ShellConfig::default();
+        let on = CatalogRequest::new(&config, &[]);
+        config.launcher.app_synonyms = false;
+        let off = CatalogRequest::new(&config, &[]);
+        assert!(on != off, "switching it refreshes the launcher's apps");
+        let read = |request: CatalogRequest| read_catalog_from(request, |language, theme| apps::discover_in_for(&[root.path().to_path_buf()], language, theme)).apps;
+        let with = read(on);
+        let skwir = with.iter().find(|a| a.id == "org.skwir.skwir").unwrap();
+        assert!(skwir.synonym_is("files") && skwir.synonym_is("file manager") && skwir.synonym_is("folders"), "{}", skwir.synonyms);
+        assert!(with.iter().find(|a| a.id == "demo").unwrap().synonyms.is_empty());
+        let without = read(off);
+        assert!(without.iter().all(|a| a.synonyms.is_empty()));
+        assert_eq!(without.iter().find(|a| a.id == "org.skwir.skwir").unwrap().keywords, "files folders ", "its own keywords stay");
     }
 
     #[test]

@@ -6,6 +6,22 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara now knows skwir as its Files app: search for Files, File manager
+or Folders in the launcher, in your language too, and skwir comes up.
+
+### New
+
+- **Files finds skwir.** With the skwir file manager installed, typing
+  *Files*, *File manager* or *Folders* in the launcher ranks it like an
+  app with that name, so it comes up first, in every launcher look, in
+  English and in the language you use Mandara in, even where skwir's own
+  entry isn't translated. Keep another file manager? Switch it off with
+  *Find apps by everyday words* in Studio → Launcher → Search & results,
+  or `mandara msg launcher synonyms off`; skwir then answers only to its
+  own name and keywords. Studio → Applications → Defaults offers skwir
+  for folders like any other file manager, and nothing changes when it
+  isn't installed. (#373)
+
 ## 0.53.1 — 2026-12-16
 
 The network panel joins secured networks: Mandara now asks for Wi-Fi,

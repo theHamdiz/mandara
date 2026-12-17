@@ -11281,3 +11281,8 @@
 "Wi-Fi password" = "Password Wi-Fi"
 "{network} needs a password to connect." = "{network} richiede una password per connettersi."
 "That's too long: at most {n} characters" = "Troppo lungo: al massimo {n} caratteri"
+
+# ── Launcher: app synonyms ───────────────────────────────────
+"Find apps by everyday words" = "Trova le app con parole di tutti i giorni"
+"Files, File manager and Folders find skwir, in English and in Mandara's language. Off: apps match only their own names and keywords" = "File, Gestore di file e Cartelle trovano skwir, nella lingua di Mandara e in inglese. Disattivato: le app corrispondono solo ai propri nomi e parole chiave"
+"Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir)" = "Attiva o disattiva le parole di tutti i giorni di Mandara per le app (File, Gestore di file e Cartelle trovano skwir)"

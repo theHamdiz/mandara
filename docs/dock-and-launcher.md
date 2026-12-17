@@ -107,6 +107,13 @@
   It learns what you open (frecency, kept on this computer, with up to 1,024
   recent ranking entries), shows pinned
   and recent apps first, and lists desktop actions (*New Private Window*).
+  **Everyday words:** *Files*, *File manager* and *Folders* find skwir,
+  Mandara's Files app, in English and in the language you use Mandara in,
+  and a whole word ranks it like an app with that name, in every look. Turn it off with
+  *Find apps by everyday words* in Studio → Launcher → Search & results
+  (`mandara msg launcher synonyms off`, `[launcher] app_synonyms`); apps
+  then answer only to their own names and keywords. skwir is also offered
+  for folders in Studio → Applications → Defaults whenever it's installed.
   **Type in the overview** (Studio → Launcher, off by default): on Niri and
   Umbriel, typing while the compositor's own overview is open opens the
   launcher with what you typed. The arrow keys still move through the
