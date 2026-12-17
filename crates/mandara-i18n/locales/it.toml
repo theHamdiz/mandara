@@ -11335,3 +11335,5 @@
 "Downloads optional models and data, and clears caches you no longer need" = "Scarica modelli e dati facoltativi e svuota le cache che non servono più"
 "Run a check while it's off, or keep you from backing up or resetting" = "Eseguire un controllo mentre è spento, né impedirti di fare backup o ripristinare"
 "Maintenance was switched off, so the job stopped after its current step" = "Manutenzione è stata disattivata, quindi l'attività si è fermata dopo il passaggio in corso"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "Carica dal disco il Corano scaricato, senza scaricare nulla; ciò che manca attende `quran download`"
+"The meaning isn't downloaded yet" = "Il significato non è ancora scaricato"

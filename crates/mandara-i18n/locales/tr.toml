@@ -11675,3 +11675,5 @@
 "Downloads optional models and data, and clears caches you no longer need" = "İsteğe bağlı modelleri ve verileri indirir, artık gerekmeyen önbellekleri temizler"
 "Run a check while it's off, or keep you from backing up or resetting" = "Kapalıyken denetim çalıştırmak ya da yedek almanızı veya sıfırlamanızı engellemek"
 "Maintenance was switched off, so the job stopped after its current step" = "Bakım kapatıldı, bu yüzden iş mevcut adımından sonra durdu"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "İndirilmiş Kur'an'ı diskten yükle, hiçbir şey indirmeden; eksik olan `quran download` komutunu bekler"
+"The meaning isn't downloaded yet" = "Meal henüz indirilmedi"

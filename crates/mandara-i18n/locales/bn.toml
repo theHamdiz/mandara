@@ -11436,3 +11436,5 @@
 "Downloads optional models and data, and clears caches you no longer need" = "ঐচ্ছিক মডেল ও ডেটা ডাউনলোড করে, আর অপ্রয়োজনীয় ক্যাশ মুছে দেয়"
 "Run a check while it's off, or keep you from backing up or resetting" = "বন্ধ থাকাকালীন কোনো পরীক্ষা চালানো, বা ব্যাকআপ বা রিসেট করতে বাধা দেওয়া"
 "Maintenance was switched off, so the job stopped after its current step" = "রক্ষণাবেক্ষণ বন্ধ করা হয়েছে, তাই কাজটি তার চলতি ধাপের পরে থেমে গেছে"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "ডাউনলোড করা কুরআন ডিস্ক থেকে লোড করুন, কিছু ডাউনলোড না করে; যা বাকি আছে তা `quran download`-এর অপেক্ষায় থাকে"
+"The meaning isn't downloaded yet" = "অর্থ এখনও ডাউনলোড হয়নি"

@@ -258,6 +258,12 @@ pub fn installed_bytes() -> Option<u64> {
     Some(std::fs::read_dir(dir()).ok()?.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum())
 }
 
+/// Whether the text is saved without `edition`'s meaning (a download
+/// stopped part-way, or a meaning chosen since): a `stat` or two.
+pub fn missing_meaning(edition: Option<&str>) -> bool {
+    edition.is_some_and(|e| text_path().exists() && !meaning_path(e).exists())
+}
+
 /// Removes every download (text, meanings, the edition list and cached
 /// recitations); the bytes freed.
 pub fn remove() -> Result<u64, String> {

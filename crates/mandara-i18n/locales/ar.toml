@@ -11679,3 +11679,5 @@
 "Downloads optional models and data, and clears caches you no longer need" = "ينزّل النماذج والبيانات الاختيارية، ويمسح الذاكرات المؤقتة التي لم تعد تحتاجها"
 "Run a check while it's off, or keep you from backing up or resetting" = "يجري فحصًا وهو متوقف، أو يمنعك من النسخ الاحتياطي أو إعادة الضبط"
 "Maintenance was switched off, so the job stopped after its current step" = "أُوقفت الصيانة، فتوقفت المهمة بعد خطوتها الحالية"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "تحميل القرآن المنزَّل من القرص دون تنزيل شيء؛ وما ينقص ينتظر `quran download`"
+"The meaning isn't downloaded yet" = "لم يُنزَّل المعنى بعد"
