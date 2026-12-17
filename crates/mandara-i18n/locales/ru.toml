@@ -11722,3 +11722,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Показывает собственные сочетания композитора и безопасно правит их с резервной копией и отменой"
 "Remove or stop a shortcut you already have when you switch it off" = "Удалять или отключать уже имеющиеся сочетания при выключении"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "«Сочетания клавиш» отключены до записи этого изменения. Ничего не изменено."
+"A compositor shortcut change failed" = "Не удалось изменить сочетание клавиш композитора"

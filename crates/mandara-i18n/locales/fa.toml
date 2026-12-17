@@ -11482,3 +11482,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "میان‌برهای خود کامپوزیتور را فهرست و با پشتیبان و واگرد ایمن ویرایش می‌کند"
 "Remove or stop a shortcut you already have when you switch it off" = "هنگام خاموش کردن، میان‌بری را که دارید حذف یا متوقف کند"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "«میان‌برهای صفحه‌کلید» پیش از نوشتن این تغییر خاموش شد. چیزی تغییر نکرد."
+"A compositor shortcut change failed" = "تغییر یک میان‌بر کامپوزیتور ناموفق بود"

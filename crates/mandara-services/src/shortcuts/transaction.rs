@@ -59,12 +59,14 @@ impl DocumentGuard<'_> {
     }
 
     /// The last check before the first write or backup, after every wait:
-    /// still fresh, and Keyboard shortcuts wasn't switched off meanwhile.
-    /// Past it the transaction finishes as one unit (see [`Ticket`]).
+    /// still fresh, and Keyboard shortcuts wasn't switched off meanwhile (by
+    /// the shell's word, or by the config file when the shell is older than
+    /// the plugin). Past it the transaction finishes as one unit (see
+    /// [`Ticket`]).
     pub fn begin(&self) -> Result<()> {
         self.live.ticket.live()?;
         let now = self.fresh()?;
-        self.live.ticket.admit(&now)
+        self.live.ticket.admit_last(&now, || mandara_config::plugin_switches::on_disk(&mandara_config::paths::config_file(), super::ticket::PLUGIN_ID))
     }
 }
 
@@ -374,6 +376,14 @@ mod tests {
         isolated_transaction("shortcuts::transaction::tests::stopped_mango_transaction_runs_in_private_environment");
     }
 
+    /// CodeRabbit #356: a shell older than the plugin reports nothing, yet
+    /// can switch it off. A Save still waiting on the checker then reads
+    /// the switch from the config file at its last check and writes nothing.
+    #[test]
+    fn an_older_shells_switch_off_stops_a_waiting_save() {
+        isolated_transaction("shortcuts::transaction::tests::older_shell_switch_off_runs_in_private_environment");
+    }
+
     fn private_root() -> std::path::PathBuf {
         let root = std::path::PathBuf::from(std::env::var_os("MANDARA_ISOLATED_SHORTCUT_TEST").expect("run through the isolated parent"));
         assert_eq!(fs::read_to_string(root.join(".mandara-shortcut-test")).unwrap(), "isolated shortcut transaction\n");
@@ -393,7 +403,7 @@ mod tests {
         let (send, receive) = std::sync::mpsc::channel();
         let waiter = std::thread::spawn(move || {
             let _ = send.send(());
-            super::super::lock_for(&ticket).map(drop).map_err(|error| error.to_string())
+            super::super::load_recovered(&ticket, Path::new("unused")).map(drop).map_err(|error| error.to_string())
         });
         receive.recv().unwrap();
         stops.stop();
@@ -401,19 +411,37 @@ mod tests {
         let error = waiter.join().unwrap().unwrap_err();
         assert_eq!(error, t(super::super::SWITCHED_OFF).to_string());
         let fresh = stops.ticket(0);
-        assert!(super::super::lock_for(&fresh).is_ok(), "a request made after the switch-off proceeds");
+        // No compositor runs here, so it goes on to fail loading the session.
+        let error = super::super::load_recovered(&fresh, Path::new("unused")).map(drop).unwrap_err();
+        assert!(!fresh.refused() && error.to_string() != t(super::super::SWITCHED_OFF), "a request made after the switch-off proceeds");
     }
 
     #[test]
     #[ignore = "launched by the parent test with private paths and no display"]
     fn stopped_mango_transaction_runs_in_private_environment() {
-        struct StopsOnCheck<'a>(&'a super::super::Stops);
+        stopped_mango_transaction(Some(super::super::Editing { on: true, switch_offs: 0 }), |stops| stops.stop());
+    }
+
+    #[test]
+    #[ignore = "launched by the parent test with private paths and no display"]
+    fn older_shell_switch_off_runs_in_private_environment() {
+        // The older shell writes the switch-off; it tells nobody.
+        stopped_mango_transaction(None, |_| {
+            let mut store = mandara_config::ConfigStore::open_default().unwrap();
+            store.update(|c| c.plugins.disabled.push(super::super::PLUGIN_ID.into()));
+            store.flush().unwrap();
+        });
+    }
+
+    /// A MangoWM save whose checker run sees `switch_off` happen.
+    fn stopped_mango_transaction(editing: Option<super::super::Editing>, switch_off: fn(&super::super::Stops)) {
+        struct StopsOnCheck<'a>(&'a super::super::Stops, fn(&super::super::Stops));
         impl Backend for StopsOnCheck<'_> {
             fn validate(&self, _: &Path, _: &str) -> Result<()> {
                 Ok(())
             }
             fn check(&self) -> LiveCheck {
-                self.0.stop();
+                (self.1)(self.0);
                 Ok(()).into()
             }
             fn apply(&self) -> Result<()> {
@@ -453,12 +481,13 @@ mod tests {
         let values = source.bindings[0].fields.iter().map(|field| if field.label == "Key" { "W".into() } else { field.value.clone() }).collect::<Vec<_>>();
         let edit = keybinds::prepare(Target::Mango, &source.binding_id(0).unwrap(), &values).unwrap();
         let (native_before, generated_before) = (listing(&root), listing(generated.parent().unwrap()));
-        let initial = Preferences { target: Target::Mango, manage: true, keybinds: config.keybinds.clone(), editing: Some(super::super::Editing { on: true, switch_offs: 0 }) };
+        let initial = Preferences { target: Target::Mango, manage: true, keybinds: config.keybinds.clone(), editing };
         let stops = super::super::Stops::default();
         let ticket = stops.ticket(0);
         let live = Live { initial: &initial, preferences: &|| Ok(initial.clone()), ticket: &ticket };
-        let error = apply(&session, &edit, live, &StopsOnCheck(&stops)).unwrap_err();
+        let error = apply(&session, &edit, live, &StopsOnCheck(&stops, switch_off)).unwrap_err();
         assert_eq!(format!("{error:#}"), t(super::super::SWITCHED_OFF).to_string());
+        assert!(ticket.refused());
         assert_eq!(listing(&root), native_before, "the native file is untouched, with no backup or journal");
         assert_eq!(listing(generated.parent().unwrap()), generated_before, "so is the drop-in");
     }

@@ -11381,3 +11381,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Huorodhesha mikato ya kitunzi chako na kuihariri kwa usalama, kwa nakala rudufu na kutengua"
 "Remove or stop a shortcut you already have when you switch it off" = "Kuondoa au kusimamisha mkato ulio nao unapokizima"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Mikato ya kibodi ilizimwa kabla mabadiliko haya hayajaandikwa. Hakuna kilichobadilishwa."
+"A compositor shortcut change failed" = "Badiliko la njia ya mkato ya kompoziti limeshindikana"

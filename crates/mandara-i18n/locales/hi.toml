@@ -11725,3 +11725,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "आपके कंपोज़िटर के अपने शॉर्टकट दिखाता है और बैकअप व पूर्ववत के साथ सुरक्षित रूप से संपादित करता है"
 "Remove or stop a shortcut you already have when you switch it off" = "बंद करने पर आपका कोई मौजूदा शॉर्टकट हटाना या रोकना"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "यह बदलाव लिखे जाने से पहले कीबोर्ड शॉर्टकट बंद कर दिया गया। कुछ नहीं बदला।"
+"A compositor shortcut change failed" = "कंपोज़िटर के एक शॉर्टकट का बदलाव विफल रहा"

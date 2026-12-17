@@ -11483,3 +11483,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "আপনার কম্পোজিটরের নিজস্ব শর্টকাট দেখায় আর ব্যাকআপ ও আনডু সহ নিরাপদে সম্পাদনা করে"
 "Remove or stop a shortcut you already have when you switch it off" = "বন্ধ করলে আপনার কোনো শর্টকাট সরানো বা থামানো"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "এই পরিবর্তন লেখার আগেই কীবোর্ড শর্টকাট বন্ধ করা হয়েছে। কিছুই বদলায়নি।"
+"A compositor shortcut change failed" = "কম্পোজিটরের একটি শর্টকাট পরিবর্তন ব্যর্থ হয়েছে"

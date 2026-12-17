@@ -11382,3 +11382,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "మీ కంపోజిటర్ స్వంత షార్ట్‌కట్‌లను చూపి, బ్యాకప్, అన్‌డూతో సురక్షితంగా సవరిస్తుంది"
 "Remove or stop a shortcut you already have when you switch it off" = "ఆఫ్ చేసినప్పుడు మీకు ఉన్న షార్ట్‌కట్‌ను తొలగించడం లేదా ఆపడం"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "ఈ మార్పు రాయక ముందే కీబోర్డ్ షార్ట్‌కట్‌లు ఆఫ్ చేయబడ్డాయి. ఏదీ మారలేదు."
+"A compositor shortcut change failed" = "కంపోజిటర్ షార్ట్‌కట్ మార్పు విఫలమైంది"

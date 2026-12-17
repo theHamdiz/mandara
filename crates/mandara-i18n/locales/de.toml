@@ -11721,3 +11721,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Listet die Kürzel Ihres Compositors und bearbeitet sie sicher, mit Sicherung und Rückgängig"
 "Remove or stop a shortcut you already have when you switch it off" = "Beim Ausschalten ein vorhandenes Kürzel entfernen oder stilllegen"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Tastenkürzel wurde ausgeschaltet, bevor diese Änderung geschrieben wurde. Es wurde nichts geändert."
+"A compositor shortcut change failed" = "Eine Änderung an einem Compositor-Kürzel ist fehlgeschlagen"

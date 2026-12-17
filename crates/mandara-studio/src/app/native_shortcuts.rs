@@ -109,6 +109,10 @@ impl Draft {
     }
 }
 
+/// The notification's title for a shortcut change that failed after the
+/// plugin went off.
+const SHORTCUT_FAILED: &str = mandara_i18n::tk("A compositor shortcut change failed");
+
 enum SaveRequest {
     Values(BindingId, Vec<String>),
     Undo(Undo),
@@ -167,11 +171,15 @@ impl Editor {
         self.detail_scroll = Default::default();
     }
     /// A Save or Undo came back. One that committed always leaves its undo
-    /// token, even if the plugin went off while it was writing. What it
-    /// says is shown only when the plugin hasn't gone off since it was
-    /// asked (`ticket`): a switch-off already let go of the message, and a
-    /// late reply mustn't bring one back.
-    fn finished(&mut self, undo: bool, result: Result<shortcuts::Saved, String>, ticket: &shortcuts::Ticket) {
+    /// token, even if the plugin went off while it was writing. Its success,
+    /// or its refusal by the switch-off, is shown only when the plugin
+    /// hasn't gone off since it was asked (`ticket`): a switch-off already
+    /// let go of the message, and a late reply mustn't bring one back. A
+    /// failure is never dropped: one that came after the plugin went off
+    /// (past the last check, so a restore or the live reload failed, or an
+    /// earlier interrupted change couldn't be put back) is kept for the page
+    /// and returned, so the caller posts it as a notification too.
+    fn finished(&mut self, undo: bool, result: Result<shortcuts::Saved, String>, ticket: &shortcuts::Ticket) -> Option<String> {
         self.busy = false;
         let current = !ticket.stopped();
         match result {
@@ -182,11 +190,16 @@ impl Editor {
                     self.message = Some((true, if undo { t("Shortcuts restored.") } else { t("Shortcuts saved.") }.into()));
                 }
                 self.requests.refresh();
+                None
             }
+            Err(error) if current => {
+                self.message = Some((false, error));
+                None
+            }
+            Err(_) if ticket.refused() => None,
             Err(error) => {
-                if current {
-                    self.message = Some((false, error));
-                }
+                self.message = Some((false, error.clone()));
+                Some(error)
             }
         }
     }
@@ -443,7 +456,11 @@ impl StudioView {
             })
             .await;
             let _ = view.update(cx, |view, cx| {
-                view.native_shortcuts.finished(undo, result, &submitted);
+                if let Some(error) = view.native_shortcuts.finished(undo, result, &submitted) {
+                    // The page may be gone (the plugin is off): say it where
+                    // it is seen, too.
+                    mandara_services::desktop_notify::post(t("Mandara Studio"), "dialog-warning", t(SHORTCUT_FAILED), &error);
+                }
                 let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
                 view.native_scan(&cfg, cx);
                 cx.notify();
@@ -526,18 +543,36 @@ mod tests {
         assert!(!editor.busy && editor.undo.is_some());
         assert_eq!(editor.message.as_ref().map(|(ok, _)| *ok), Some(true), "a current reply speaks");
 
-        for result in [Ok(shortcuts::Saved { undo: Some(undo_token()) }), Err("failed".to_owned())] {
+        for result in [Ok(shortcuts::Saved { undo: Some(undo_token()) }), Err(t(shortcuts::SWITCHED_OFF).to_owned())] {
             let committed = result.is_ok();
             let mut editor = Editor { busy: true, visible: true, undo: None, ..Default::default() };
             let pending = editor.stops.ticket(0);
             editor.discard();
             assert!(pending.stopped(), "switching off stops it before it writes");
             assert!(editor.busy, "the worker is still out, so no second save starts");
-            editor.finished(false, result, &pending);
+            if !committed {
+                // The worker's check refused it.
+                assert!(pending.live().is_err());
+            }
+            assert_eq!(editor.finished(false, result, &pending), None);
             assert!(!editor.busy && editor.message.is_none(), "no message comes back after the switch-off");
             assert_eq!(editor.undo.is_some(), committed, "a committed save keeps its undo");
             assert!(!editor.stops.ticket(0).stopped(), "the next request, once back on, starts fresh");
         }
+    }
+
+    /// CodeRabbit #356: a write that crossed the last check before the
+    /// switch-off and then failed (its restore, say, naming the backup) is
+    /// never dropped: the page keeps it for when the plugin is back on and
+    /// the caller posts it as a notification.
+    #[test]
+    fn a_failure_past_the_switch_off_still_reaches_you() {
+        let mut editor = Editor { busy: true, visible: true, ..Default::default() };
+        let pending = editor.stops.ticket(0);
+        editor.discard();
+        let failure = "could not restore wm; your backup is wm.bak".to_owned();
+        assert_eq!(editor.finished(false, Err(failure.clone()), &pending).as_deref(), Some(failure.as_str()), "notified");
+        assert_eq!(editor.message, Some((false, failure)), "and kept for the page");
     }
 
     #[test]

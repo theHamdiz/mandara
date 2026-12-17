@@ -7,26 +7,36 @@
 //! terminal. Each request therefore carries a [`Ticket`]: Studio's own
 //! stop generation when it was made, and the plugin's switch-off count
 //! (`plugins.switch_offs`) in Studio's config then. It is checked after the
-//! compositor lock, before an earlier interrupted transaction is recovered
-//! (recovery rewrites files), and as the last step before the first byte
-//! (or backup) is written, against both Studio's generation and the running
-//! shell's word ([`Editing`]), so a switch-off Studio hasn't read yet, or an
-//! off and straight back on, still stops it.
+//! compositor lock and as the last step before the first byte (or backup)
+//! is written, against both Studio's generation and the running shell's
+//! word ([`Editing`]), so a switch-off Studio hasn't read yet, or an off and
+//! straight back on, still stops it. A shell older than the plugin reports
+//! nothing, so that last step reads the switch from the config file itself.
 //!
-//! A transaction already past that last check finishes as one unit: it is
+//! An earlier interrupted transaction (a crash, or a rollback that couldn't
+//! restore a file) is put back before the ticket is asked: that repair is
+//! not this request's write and never waits for one that is wanted.
+//!
+//! A transaction already past the last check finishes as one unit: it is
 //! published completely, or rolled back completely when something else
-//! fails, and never left half-written. Its undo is kept, so a saved edit can
-//! still be undone once the plugin is back on.
+//! fails. A rollback that can't restore a file keeps its journal, so the
+//! next transaction finishes it. Its undo is kept, so a saved edit can still
+//! be undone once the plugin is back on. Whatever fails past the check is
+//! reported even when the plugin went off meanwhile ([`Ticket::refused`]
+//! tells a refusal from a failure).
 
 use std::sync::{
     Arc,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use mandara_i18n::t;
 
 use super::Preferences;
+
+/// The plugin's id, as the config file lists it.
+pub const PLUGIN_ID: &str = "shortcuts";
 
 /// What a Save or Undo stopped by a switch-off says.
 pub const SWITCHED_OFF: &str = mandara_i18n::tk(
@@ -60,6 +70,7 @@ impl Stops {
             stops: self.0.clone(),
             generation: self.0.load(Ordering::Acquire),
             switch_offs,
+            refused: Arc::default(),
         }
     }
 }
@@ -70,6 +81,8 @@ pub struct Ticket {
     stops: Arc<AtomicU64>,
     generation: u64,
     switch_offs: u64,
+    /// Set when a check refused the request (shared by its clones).
+    refused: Arc<AtomicBool>,
 }
 
 impl Ticket {
@@ -78,24 +91,51 @@ impl Ticket {
         self.stops.load(Ordering::Acquire) != self.generation
     }
 
-    /// Studio's own word, which needs no call to the shell.
-    pub(super) fn live(&self) -> Result<()> {
-        ensure!(!self.stopped(), "{}", t(SWITCHED_OFF));
+    /// Whether a check refused the request, so it wrote nothing of its own.
+    /// A request that failed otherwise, after being stopped, failed past the
+    /// last check (or while putting back an earlier interrupted change): its
+    /// error must still reach you.
+    pub fn refused(&self) -> bool {
+        self.refused.load(Ordering::Acquire)
+    }
+
+    /// Fails with [`SWITCHED_OFF`] unless `admitted`, remembering it.
+    fn check(&self, admitted: bool) -> Result<()> {
+        if !admitted {
+            self.refused.store(true, Ordering::Release);
+            anyhow::bail!("{}", t(SWITCHED_OFF));
+        }
         Ok(())
+    }
+
+    /// Studio's own word, which needs no call to the shell.
+    pub fn live(&self) -> Result<()> {
+        self.check(!self.stopped())
     }
 
     /// Whether the request may still write, by Studio's word and by the
     /// shell's: the plugin is on there and was not switched off since the
     /// request was made. A shell older than the plugin reports nothing; only
-    /// Studio's word counts then.
+    /// Studio's word counts here, and [`Ticket::admit_last`] reads the file.
     pub(super) fn admit(&self, preferences: &Preferences) -> Result<()> {
         self.live()?;
         if let Some(editing) = preferences.editing {
-            ensure!(
-                editing.on && editing.switch_offs == self.switch_offs,
-                "{}",
-                t(SWITCHED_OFF)
-            );
+            self.check(editing.on && editing.switch_offs == self.switch_offs)?;
+        }
+        Ok(())
+    }
+
+    /// The last check before the first byte: [`Ticket::admit`], and with a
+    /// shell older than the plugin, which can switch it off without telling,
+    /// the switch as the config file has it now (`on_disk`): off, or
+    /// switched off more often than when the request was made, stops it. A
+    /// count still below Studio's is Studio's own switch-off not yet saved,
+    /// which Studio's word already covers.
+    pub(super) fn admit_last(&self, preferences: &Preferences, on_disk: impl FnOnce() -> Result<mandara_config::plugin_switches::OnDisk>) -> Result<()> {
+        self.admit(preferences)?;
+        if preferences.editing.is_none() {
+            let now = on_disk()?;
+            self.check(!now.off && now.switch_offs <= self.switch_offs)?;
         }
         Ok(())
     }
@@ -140,6 +180,29 @@ mod tests {
             "switched off and straight back on still stops it"
         );
         assert!(ticket.admit(&preferences(Some(Editing { on: false, switch_offs: 3 }))).is_err());
+    }
+
+    /// An older shell can switch the plugin off without saying so: the last
+    /// check reads the config file, and only there. A refusal is
+    /// remembered, so Studio drops its message; a ticket that passed isn't.
+    #[test]
+    fn the_last_check_reads_the_switch_from_disk_when_the_shell_cant_say() {
+        use mandara_config::plugin_switches::OnDisk;
+        let old = preferences(None);
+        let ticket = Stops::default().ticket(2);
+        assert!(ticket.admit_last(&old, || Ok(OnDisk { off: false, switch_offs: 2 })).is_ok());
+        assert!(!ticket.refused());
+        assert!(ticket.admit_last(&old, || Ok(OnDisk { off: false, switch_offs: 1 })).is_ok(), "Studio's own switch-off not saved yet");
+        let off = ticket.admit_last(&old, || Ok(OnDisk { off: true, switch_offs: 3 })).unwrap_err();
+        assert_eq!(off.to_string(), t(SWITCHED_OFF).to_string());
+        assert!(ticket.clone().refused(), "remembered, across clones");
+        let ticket = Stops::default().ticket(2);
+        assert!(ticket.admit_last(&old, || Ok(OnDisk { off: false, switch_offs: 3 })).is_err(), "off and straight back on");
+        let unread = Stops::default().ticket(0);
+        assert!(unread.admit_last(&old, || anyhow::bail!("unreadable")).is_err() && !unread.refused(), "no guess either way, and it's a failure");
+        let ticket = Stops::default().ticket(0);
+        let current = preferences(Some(Editing { on: true, switch_offs: 0 }));
+        assert!(ticket.admit_last(&current, || panic!("the shell's word is enough")).is_ok());
     }
 
     #[test]
