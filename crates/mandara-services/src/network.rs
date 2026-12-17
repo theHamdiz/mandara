@@ -393,8 +393,10 @@ async fn execute(conn: &Connection, command: NetworkCommand) -> Result<String> {
             let saved: Vec<OwnedObjectPath> = settings.call("ListConnections", &()).await?;
             let mut profiles = Vec::new();
             for path in saved {
-                let c = proxy(conn, NM, path.as_str(), "org.freedesktop.NetworkManager.Settings.Connection").await?;
-                let cfg: HashMap<String, HashMap<String, zbus::zvariant::OwnedValue>> = c.call("GetSettings", &()).await?;
+                // A profile restricted to another account (or gone since the
+                // listing) can't be read: it isn't this user's, so skip it.
+                let Ok(c) = proxy(conn, NM, path.as_str(), "org.freedesktop.NetworkManager.Settings.Connection").await else { continue };
+                let Ok(cfg) = c.call::<_, _, HashMap<String, HashMap<String, zbus::zvariant::OwnedValue>>>("GetSettings", &()).await else { continue };
                 let matches = cfg
                     .get("802-11-wireless")
                     .and_then(|w| w.get("ssid"))
