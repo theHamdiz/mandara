@@ -64,7 +64,7 @@ use std::time::{Duration, Instant};
 use mandara_i18n::{t, tf};
 use serde::{Deserialize, Serialize};
 
-use crate::compositor::{Target, included_files, is_generated};
+use crate::compositor::{Target, include_base, included_files, is_generated};
 
 /// A checker that takes longer than this is stopped and reported as hung.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -521,7 +521,7 @@ pub fn config_tree(target: Target, root: &Path) -> Vec<PathBuf> {
             continue;
         }
         let text = read_small(&file).unwrap_or_default();
-        let mut children: Vec<PathBuf> = included_files(target, &file, &text)
+        let mut children: Vec<PathBuf> = included_files(target, include_base(target, root, &file), &text)
             .into_iter()
             .map(|p| normalize(&p))
             .collect();

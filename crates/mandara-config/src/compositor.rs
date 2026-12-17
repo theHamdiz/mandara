@@ -3332,14 +3332,25 @@ pub(crate) fn resolve_include(base: &Path, raw: &str) -> PathBuf {
 fn lua_file(path: &Path) -> Option<PathBuf> {
     let mut with_extension = path.as_os_str().to_owned();
     with_extension.push(".lua");
-    // `a.b` is already `a/b.lua` here: its folder is the name without it.
-    let folder = match path.extension() {
-        Some(ext) if ext == "lua" => path.with_extension(""),
-        _ => path.to_path_buf(),
-    };
-    [path.to_path_buf(), with_extension.into(), folder.join("init.lua")]
-        .into_iter()
-        .find(|file| file.is_file())
+    [
+        path.to_path_buf(),
+        with_extension.into(),
+        path.join("init.lua"),
+        // A module name `a.b` is already `a/b.lua` here.
+        path.with_extension("").join("init.lua"),
+    ]
+    .into_iter()
+    .find(|file| file.is_file())
+}
+
+/// The file whose folder the relative includes of `file` start from:
+/// Hyprland's `require` always looks next to the main config, `root`.
+pub(crate) fn include_base<'a>(target: Target, root: &'a Path, file: &'a Path) -> &'a Path {
+    if target == Target::Hyprland && root.extension().is_some_and(|ext| ext == "lua") {
+        root
+    } else {
+        file
+    }
 }
 
 /// The files `file` (whose contents are `text`) includes, resolved: one per
@@ -3400,7 +3411,7 @@ pub(crate) fn included_files_bounded_in(
             // One missing file (or a glob) must not stop setup.
             let Some(path) = found else {
                 if !optional {
-                    tracing::warn!("{}: skipped include \"{raw}\": file not found", file.display());
+                    tracing::warn!("skipped include \"{raw}\": file not found");
                 }
                 continue;
             };
@@ -3684,7 +3695,7 @@ pub fn existing_chords_checked_in(
         );
         stack.extend(included_files_bounded_in(
             target,
-            &file,
+            include_base(target, root, &file),
             &text,
             budget.remaining_files().saturating_sub(stack.len()),
             environment,
@@ -6677,7 +6688,14 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
             )
             .unwrap();
         }
-        for (name, key) in [("folder", "D"), ("module", "E")] {
+        // Nested requires start from the main config's folder too.
+        std::fs::write(d.join("config.d/40-nested.lua"), "require(\"./config.d/50-g\")\n").unwrap();
+        std::fs::write(
+            d.join("config.d/50-g.lua"),
+            "hl.bind(\"SUPER + G\", hl.dsp.exec_cmd(\"kitty\"))\n",
+        )
+        .unwrap();
+        for (name, key) in [("folder", "D"), ("module", "E"), ("dir.lua", "F")] {
             std::fs::create_dir_all(d.join(name)).unwrap();
             std::fs::write(
                 d.join(name).join("init.lua"),
@@ -6689,16 +6707,19 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
         std::fs::write(
             &main,
             format!(
-                "require(\"./missing\")\nrequire(\"./config.d/*\")\nrequire(\"./folder\")\nrequire(\"module\")\nrequire(\"./config.d/10-a\")\nrequire(\"./config.d/20-b.lua\")\nrequire(\"{}\")\npcall(require, \"./config.d/missing\")\n",
+                "require(\"./missing\")\nrequire(\"./config.d/*\")\nrequire(\"./folder\")\nrequire(\"module\")\nrequire(\"./dir.lua\")\nrequire(\"./config.d/40-nested\")\nrequire(\"./config.d/10-a\")\nrequire(\"./config.d/20-b.lua\")\nrequire(\"{}\")\npcall(require, \"./config.d/missing\")\n",
                 d.join("config.d/30-c").display()
             ),
         )
         .unwrap();
+        let all = ["a", "b", "c", "d", "e", "f", "g"].map(|key| format!("super+{key}"));
         let chords = existing_chords_checked(Target::Hyprland, &main).unwrap();
-        assert_eq!(
-            chords.into_iter().collect::<Vec<_>>(),
-            ["super+a", "super+b", "super+c", "super+d", "super+e"]
-        );
+        assert_eq!(chords.into_iter().collect::<Vec<_>>(), all);
+        let scan = crate::keybinds::scan_from(Target::Hyprland, &main);
+        assert!(scan.errors.is_empty(), "{:?}", scan.errors);
+        assert_eq!(scan.sources.iter().map(|s| s.bindings.len()).sum::<usize>(), all.len());
+        let nested = d.join("config.d/50-g.lua");
+        assert!(crate::conflicts::config_files_from(Target::Hyprland, &main).contains(&nested));
     }
 
     /// What sway 1.12 loaded for each line (`sway --validate --verbose`,
