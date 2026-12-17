@@ -768,6 +768,9 @@ pub struct SwitchPlan {
     /// `undo[i]` reverses `commands[i]` (worked out before they run).
     pub undo: Vec<Vec<String>>,
     pub already_active: bool,
+    /// greetd's console drop-in ([`crate::console_unit`]): in place while
+    /// Mandara Login is the greeter, gone otherwise.
+    pub console: Option<crate::console_unit::Change>,
     /// Validation failures: the plan refuses to run while any are set.
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
@@ -849,6 +852,9 @@ impl SwitchPlan {
             warnings.push(format!("display-manager.service points to `{dm}`, which isn't a login manager Mandara knows; check before applying."));
         }
         let exe_path = exe.clone();
+        // Kept in step even when the login screen is already active: an
+        // update brings an older Mandara Login up to date.
+        let console = crate::console_unit::plan(root, target.is_mandara());
         Ok(SwitchPlan {
             target,
             kiosk,
@@ -863,6 +869,7 @@ impl SwitchPlan {
             commands: if already_active { Vec::new() } else { commands },
             undo: if already_active { Vec::new() } else { undo },
             already_active,
+            console,
             errors,
             warnings,
         })
@@ -877,17 +884,25 @@ impl SwitchPlan {
             Kind::DisplayManager => "display manager",
         };
         let _ = writeln!(s, "  Target: {} ({what})", self.target.name);
-        if self.already_active && self.install_mandara {
+        if self.already_active && (self.install_mandara || self.console.is_some()) {
             let _ = writeln!(s, "\n  {} is already the login screen; its installed copy is {OUTDATED}:", self.target.name);
-            let _ = writeln!(s, "    install  {INSTALLED_EXE} (copy of {})", self.exe.display());
+            if self.install_mandara {
+                let _ = writeln!(s, "    install  {INSTALLED_EXE} (copy of {})", self.exe.display());
+            }
+            if let Some(c) = &self.console {
+                let _ = writeln!(s, "    {:<8} {}", c.verb(), crate::console_unit::DROPIN);
+            }
         } else if self.already_active {
             let _ = writeln!(s, "\n  {} is already the login screen; nothing to change.", self.target.name);
         } else {
-            if self.install_mandara || !self.writes.is_empty() {
+            if self.install_mandara || !self.writes.is_empty() || self.console.is_some() {
                 let _ = writeln!(s, "\n  Files (each one backed up first to {BACKUP_DIR}/<timestamp>/):");
             }
             if self.install_mandara {
                 let _ = writeln!(s, "    install  {INSTALLED_EXE} (copy of {}), media folders, state dir", self.exe.display());
+            }
+            if let Some(c) = &self.console {
+                let _ = writeln!(s, "    {:<8} {} (greetd's console)", c.verb(), crate::console_unit::DROPIN);
             }
             for w in &self.writes {
                 let verb = if w.previous.is_some() { "update" } else { "create" };
@@ -939,8 +954,13 @@ impl SwitchPlan {
             return Err(format!("{}\n(nothing was changed)", self.errors.join("\n")));
         }
         if self.already_active {
-            if self.install_mandara {
-                let log = install_runtime(root.base(), &self.exe, &self.greeter_user)?;
+            if self.install_mandara || self.console.is_some() {
+                // An update's refresh: no backup, so `greeter restore latest`
+                // still undoes the switch that made this the login screen.
+                let mut log = if self.install_mandara { install_runtime(root.base(), &self.exe, &self.greeter_user)? } else { Vec::new() };
+                if let Some(c) = &self.console {
+                    log.push(crate::console_unit::apply(root, c)?);
+                }
                 return Ok(format!("{}\n{} is already the login screen; its installed copy was refreshed.", log.iter().map(|l| format!("✓ {l}")).collect::<Vec<_>>().join("\n"), self.target.name));
             }
             return Ok(format!("{} is already the login screen; nothing changed.", self.target.name));
@@ -955,7 +975,10 @@ impl SwitchPlan {
             files: Vec::new(),
             left_groups: Vec::new(),
         };
-        let mut backup = Backup::create(root, manifest, &self.writes)?;
+        // The console drop-in is backed up with the switch, so restoring it
+        // puts back (or removes) the drop-in too.
+        let console_write = self.console.as_ref().map(|c| FileWrite { path: crate::console_unit::DROPIN.into(), contents: c.contents.clone().unwrap_or_default(), previous: c.previous.clone() });
+        let mut backup = Backup::create(root, manifest, &[self.writes.as_slice(), console_write.as_slice()].concat())?;
         let mut log = vec![format!("backed up to {}", backup.logical_dir())];
         // How many service commands ran (rollback undoes those).
         let mut done = 0;
@@ -970,6 +993,9 @@ impl SwitchPlan {
                 }
                 write_atomic(&p, &w.contents)?;
                 log.push(format!("wrote {}", w.path));
+            }
+            if let Some(c) = &self.console {
+                log.push(crate::console_unit::apply(root, c)?);
             }
             if apply {
                 for c in &self.commands {
@@ -1374,6 +1400,15 @@ impl RestorePlan {
 
     pub(crate) fn perform(&self, root: &SysRoot, apply: bool, runner: &mut dyn Runner) -> Result<String, String> {
         let mut log = put_back(root, &self.manifest, &self.copies)?;
+        // Back to another login screen: greetd's console drop-in (perhaps
+        // written by a later update, so not in this backup) goes too.
+        let switch = self.manifest.target != crate::keyring_pam::BACKUP_TARGET && self.manifest.target != crate::power_rule::BACKUP_TARGET;
+        if switch {
+            let mandara = GreetdConfig::read(root).command.as_deref().and_then(greeter_in_command) == Some(MANDARA);
+            if !mandara && let Some(change) = crate::console_unit::plan(root, false) {
+                log.push(crate::console_unit::apply(root, &change)?);
+            }
+        }
         if apply {
             for c in &self.commands {
                 runner.run(c)?;

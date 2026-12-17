@@ -3,13 +3,14 @@
 //! greetd's session worker puts the VT back into text mode and connects the
 //! session's stdout/stderr to it before the compositor takes DRM master. That
 //! is the flash of a TTY (cursor, cleared console, compositor banners) users
-//! see after signing in. [`run`] is the first argv of every Wayland session
-//! Mandara starts (and of the greeter kiosk): it switches the VT to graphics
-//! mode, blanks it, sends stdio away from the console, then `exec`s the real
-//! command.
+//! see after signing in. [`run`] is the first argv of every Wayland and X
+//! session Mandara starts (and of the greeter kiosk): it fills the VT with the
+//! login screen's colour, hides the cursor, switches it to graphics mode,
+//! sends stdio to the journal ([`crate::session_log`]) instead of the
+//! console, then `exec`s the real command.
 //!
-//! The ioctl work lives in [`mandara_services::vt`] so the shell can blank the
-//! same console before a reboot or shutdown.
+//! The console work lives in [`mandara_services::vt`] so the shell can blank
+//! the same console before it signs out, restarts or shuts down.
 
 use std::io::Write as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -24,8 +25,10 @@ pub fn run(argv: &[String]) -> anyhow::Result<()> {
     let Some((program, args)) = argv.split_first().filter(|(p, _)| !p.is_empty()) else {
         anyhow::bail!("handoff needs a session command after --");
     };
-    prepare_vt();
-    silence_stdio();
+    // greetd gives only the login screen's own session `GREETD_SOCK`.
+    let identifier = if std::env::var_os("GREETD_SOCK").is_some() { crate::session_log::GREETER_IDENTIFIER } else { crate::session_log::SESSION_IDENTIFIER };
+    mandara_services::vt::prepare(crate::console::system_fill());
+    crate::session_log::redirect(identifier);
     let mut command = Command::new(program);
     command.args(args);
     // Mandara patch: niri's session wrapper still calls a bare
@@ -157,33 +160,6 @@ fn write_systemctl_shim_staged(base: &Path, real: &Path, staging_name: &str) -> 
         return None;
     }
     Some(dir)
-}
-
-/// Puts `/dev/tty` into graphics mode and blanks it when it is a console VT.
-pub fn prepare_vt() {
-    mandara_services::vt::prepare();
-}
-
-/// Clears and hides the cursor on a real console VT only.
-pub fn blank_console_if_vt() -> bool {
-    mandara_services::vt::blank_if_vt()
-}
-
-/// Point stdout/stderr at `/dev/null` so session banners never hit the VT.
-fn silence_stdio() {
-    let Ok(null) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/null") else {
-        return;
-    };
-    // SAFETY: dup2 onto 1 and 2; null stays open for the lifetime of exec.
-    use std::os::fd::IntoRawFd as _;
-    let fd = null.into_raw_fd();
-    unsafe {
-        let _ = libc::dup2(fd, 1);
-        let _ = libc::dup2(fd, 2);
-        if fd > 2 {
-            let _ = libc::close(fd);
-        }
-    }
 }
 
 /// Pathname used as argv0 for the handoff wrapper. Prefers this process's
@@ -363,12 +339,5 @@ mod tests {
         assert_eq!(resolve_handoff_exe(Some(&deleted), false, false), "mandara");
         assert_eq!(resolve_handoff_exe(Some("/opt/mandara/mandara"), true, true), "/opt/mandara/mandara");
         assert_eq!(resolve_handoff_exe(None, false, true), crate::install::INSTALLED_EXE);
-    }
-
-    #[test]
-    fn blank_console_is_safe_without_a_console_vt() {
-        // cargo test runs on a pty in CI: KDGETMODE fails and this is a no-op
-        // (must not panic, clear the screen, or hide the cursor).
-        let _ = blank_console_if_vt();
     }
 }

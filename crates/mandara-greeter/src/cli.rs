@@ -146,6 +146,11 @@ pub enum GreeterAction {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         argv: Vec<String>,
     },
+    /// Internal: greetd's `ExecStartPre=` (as root) empties its VT, hides
+    /// the cursor and fills it with the login screen's colour before
+    /// greetd starts. Never fails.
+    #[command(hide = true)]
+    PrepareConsole,
 }
 
 pub fn main(args: GreeterArgs) -> Result<()> {
@@ -264,6 +269,10 @@ pub fn main(args: GreeterArgs) -> Result<()> {
             // write `handoff -- niri-session`; strip one if present.
             let argv = if argv.first().is_some_and(|s| s == "--") { argv[1..].to_vec() } else { argv };
             crate::handoff::run(&argv)
+        }
+        Some(GreeterAction::PrepareConsole) => {
+            crate::console::prepare_console();
+            Ok(())
         }
         None => crate::run(crate::GreeterOptions {
             demo: args.demo,
