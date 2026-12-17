@@ -5287,6 +5287,38 @@ mod tests {
     }
 
     #[test]
+    fn without_skwir_installed_search_is_unchanged() {
+        let (_, _, index) = fixture();
+        use mandara_i18n::Lang;
+        for language in [Lang::En, Lang::De, Lang::Ar] {
+            let without = |synonyms: bool| {
+                let mut apps: Vec<DesktopApp> = files_apps(language, false).into_iter().filter(|a| !a.id.starts_with("org.skwir.")).collect();
+                if synonyms {
+                    apps::apply_synonyms(&mut apps, language);
+                }
+                apps
+            };
+            let (on, off) = (without(true), without(false));
+            assert!(on.iter().all(|a| a.synonyms.is_empty()), "{language:?}: no app gets the Files words without skwir");
+            for q in ["files", "Files", "file manager", "folders", "file", "fil", "dateien", "الملفات", "", "  ", "skwir", "firefox"] {
+                let (found_on, found_off) = (search(q, &on, &index), search(q, &off, &index));
+                assert_eq!(app_ids(&found_on), app_ids(&found_off), "{language:?} {q:?}: same apps, same order");
+                assert_eq!(found_on.len(), found_off.len(), "{language:?} {q:?}: same results");
+                assert!(!app_ids(&found_on).iter().any(|id| id.starts_with("org.skwir.")), "{language:?} {q:?}");
+            }
+            // Apps that answer to "file" on their own still do.
+            let ids = app_ids(&search("file", &on, &index));
+            assert!(ids.iter().any(|id| id == "org.gnome.FileRoller") && ids.iter().any(|id| id == "org.kde.filelight"), "{ids:?}");
+        }
+        // No apps at all: the words never panic or invent a result.
+        let mut none: Vec<DesktopApp> = Vec::new();
+        apps::apply_synonyms(&mut none, Lang::En);
+        for q in ["files", "file manager", "folders"] {
+            assert!(app_ids(&search(q, &none, &index)).is_empty(), "{q}");
+        }
+    }
+
+    #[test]
     fn with_synonyms_off_skwir_keeps_its_own_name_and_keywords() {
         let (_, _, index) = fixture();
         let apps = files_apps(mandara_i18n::Lang::En, false);
