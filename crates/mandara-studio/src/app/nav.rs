@@ -119,12 +119,69 @@ pub(super) fn nav_stops(pages: &[StudioPage]) -> Vec<NavStop> {
     out
 }
 
+/// Whether the sidebar lists a group's rows whole: when it isn't
+/// collapsed, while searching, and always in the rail (which has no
+/// headers to open a group with). `StudioView::nav` draws with it and
+/// [`nav_row`] counts with it.
+fn group_open(collapsed: bool, rail: bool, searching: bool) -> bool {
+    searching || rail || !collapsed
+}
+
+/// Where Studio is now, as the sidebar draws it.
+struct NavNow<'a> {
+    section: Section,
+    plugin_page: Option<&'a (String, String)>,
+    rail: bool,
+    searching: bool,
+}
+
+/// Index of `target`'s row among the sidebar scroller's children: the
+/// spacer, the search, Home, then a header (or the rail's gap) per group
+/// followed by the rows it lists ([`group_open`]; a closed group lists only
+/// the page you're on), Extend's own, then the plugins' `pages`.
+fn nav_row(target: &NavStop, pages: &[StudioPage], now: &NavNow, collapsed: impl Fn(NavGroup) -> bool) -> usize {
+    // Top spacer, search field, Home.
+    const LEADING_ROWS: usize = 3;
+    let mut i = LEADING_ROWS;
+    if *target == NavStop::Section(Section::Home) {
+        return i - 1;
+    }
+    for g in NavGroup::ALL {
+        let open = group_open(collapsed(g), now.rail, now.searching);
+        i += 1;
+        for s in g.sections() {
+            let this = NavStop::Section(*s) == *target;
+            if open || *s == now.section || this {
+                if this {
+                    return i;
+                }
+                i += 1;
+            }
+        }
+        if g == NavGroup::Extend {
+            if let NavStop::Page(plugin, page) = target {
+                // A closed group shows only the page you're on.
+                let at = pages.iter().position(|p| p.plugin == *plugin && p.id == *page).unwrap_or(0);
+                return i + if open { at } else { 0 };
+            }
+            i += plugin_rows(pages, now.plugin_page, open, now.searching);
+        }
+    }
+    i
+}
+
 /// Whether the sidebar lists plugin page `page`: never while searching
 /// (search covers Studio's settings), in an open Extend group, and in a
 /// collapsed one only when it is the page on screen (`current`).
 fn plugin_row_shown(page: &StudioPage, current: Option<&(String, String)>, open: bool, searching: bool) -> bool {
     let shown = current.is_some_and(|(pl, pg)| page.plugin == pl.as_str() && page.id == pg.as_str());
     !searching && (open || shown)
+}
+
+/// The element id of plugin page `page`'s sidebar row: `/` is in neither
+/// id, so two pairs never share one (and with it GPUI's press state).
+fn plugin_row_id(plugin: &str, page: &str) -> SharedString {
+    SharedString::from(format!("nav-plugin/{plugin}/{page}"))
 }
 
 /// How many plugin page rows the sidebar lists ([`plugin_row_shown`]).
@@ -183,40 +240,11 @@ impl StudioView {
     }
 
     /// Index of `target`'s row among the scroller's children (for
-    /// scroll-into-view): the spacer, the search, Home, then a header
-    /// per group followed by its visible rows (Extend's own, then the
-    /// plugins' `pages`).
+    /// scroll-into-view), counted as the sidebar draws its rows
+    /// ([`nav_row`]) from where Studio is now.
     fn nav_row_index(&self, target: &NavStop, pages: &[StudioPage]) -> usize {
-        // Top spacer, search field, Home.
-        const LEADING_ROWS: usize = 3;
-        let mut i = LEADING_ROWS;
-        if *target == NavStop::Section(Section::Home) {
-            return i - 1;
-        }
-        for g in NavGroup::ALL {
-            i += 1;
-            for s in g.sections() {
-                let this = NavStop::Section(*s) == *target;
-                if !self.ui.is_collapsed(g) || *s == self.section || this {
-                    if this {
-                        return i;
-                    }
-                    i += 1;
-                }
-            }
-            if g == NavGroup::Extend {
-                if let NavStop::Page(plugin, page) = target {
-                    // A collapsed group shows only the page you're on.
-                    let at = pages.iter().position(|p| p.plugin == *plugin && p.id == *page).unwrap_or(0);
-                    return i + if self.ui.is_collapsed(g) { 0 } else { at };
-                }
-                // As the sidebar will list them: from where Studio is now,
-                // not from the last frame (which may have shown the page
-                // just left).
-                i += plugin_rows(pages, self.plugin_page.as_ref(), !self.ui.is_collapsed(g), !self.query.is_empty());
-            }
-        }
-        i
+        let now = NavNow { section: self.section, plugin_page: self.plugin_page.as_ref(), rail: self.rail, searching: !self.query.is_empty() };
+        nav_row(target, pages, &now, |g| self.ui.is_collapsed(g))
     }
 
     /// Studio-wide keys (bubbled from wherever focus is); returns whether
@@ -343,7 +371,7 @@ impl StudioView {
         let rtl = mandara_i18n::language().is_rtl();
         let (plugin_id, page_id) = (page.plugin.clone(), page.id.clone());
         div()
-            .id(SharedString::from(format!("nav-plugin-{}-{}", page.plugin, page.id)))
+            .id(plugin_row_id(&page.plugin, &page.id))
             .relative()
             .h(px(item_h))
             .flex_none()
@@ -428,7 +456,7 @@ impl StudioView {
             .child(div().flex_none().when(!rail, |el| el.pb(px(SPACE_10_PX)).child(self.search.clone())))
             .child(self.nav_item(Section::Home, rail, frame, hits.as_ref(), focused, p, cx));
         for group in NavGroup::ALL {
-            let open = searching || rail || !self.ui.is_collapsed(group);
+            let open = group_open(self.ui.is_collapsed(group), rail, searching);
             nav = nav.child(if rail { div().h(px(NAV_GROUP_GAP_PX)).flex_none().into_any_element() } else { self.nav_header(group, open, searching, p, cx) });
             for section in group.sections().iter().copied() {
                 // A collapsed group still shows the page you're on.
@@ -967,6 +995,43 @@ mod tests {
         assert_eq!(plugin_rows(&pages, None, false, false), 0, "and nothing once you leave it");
         assert_eq!(plugin_rows(&pages, None, true, false), 2);
         assert_eq!(plugin_rows(&pages, Some(&on), true, true), 0, "never while searching");
+    }
+
+    /// The scroll target is counted as the sidebar draws: in the rail every
+    /// group lists its rows whole (a collapsed Extend included, with its
+    /// plugin pages), and so does a search.
+    #[test]
+    fn row_indices_follow_the_rail_and_search_like_the_sidebar() {
+        let pages = [page("moon-phase", "sky"), page("moon-phase", "stars")];
+        let extend_collapsed = |g: NavGroup| g == NavGroup::Extend;
+        let last = *NavGroup::Mandara.sections().last().unwrap();
+        let end = NavStop::Section(last);
+        let now = |rail, searching| NavNow { section: Section::Home, plugin_page: None, rail, searching };
+        // Every row the sidebar draws before the last page, as it draws them.
+        let drawn = |rail: bool, searching: bool| {
+            let mut rows = 3;
+            for g in NavGroup::ALL {
+                let open = group_open(extend_collapsed(g), rail, searching);
+                rows += 1 + if open { g.sections().len() } else { 0 };
+                if g == NavGroup::Extend {
+                    rows += pages.iter().filter(|p| plugin_row_shown(p, None, open, searching)).count();
+                }
+            }
+            rows - 1
+        };
+        for (rail, searching) in [(true, false), (false, false), (false, true)] {
+            assert_eq!(nav_row(&end, &pages, &now(rail, searching), extend_collapsed), drawn(rail, searching), "rail {rail}, searching {searching}");
+        }
+        assert_eq!(nav_row(&end, &pages, &now(true, false), extend_collapsed), nav_row(&end, &pages, &now(false, false), extend_collapsed) + NavGroup::Extend.sections().len() + pages.len(), "the rail lists a collapsed Extend whole");
+        let stars = NavStop::Page("moon-phase".into(), "stars".into());
+        assert_eq!(nav_row(&stars, &pages, &now(true, false), extend_collapsed), nav_row(&NavStop::Page("moon-phase".into(), "sky".into()), &pages, &now(true, false), extend_collapsed) + 1);
+    }
+
+    /// Two plugin pages never share a row id, whatever `-` their ids hold.
+    #[test]
+    fn plugin_row_ids_are_unambiguous() {
+        assert_ne!(plugin_row_id("a-b", "c"), plugin_row_id("a", "b-c"));
+        assert_eq!(plugin_row_id("moon-phase", "sky"), plugin_row_id("moon-phase", "sky"));
     }
 
     /// A plugin page can't take the name of a page or group of Studio's:
