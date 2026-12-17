@@ -225,6 +225,10 @@ fn import_refuses_what_a_look_cannot_hold() {
             file("[settings.hot_corners.top_left]\naction = \"command\"\n"),
         ),
         (
+            "the bar's middle click running a command",
+            file("[settings.bar.middle_click]\naction = \"command\"\n"),
+        ),
+        (
             "a command key",
             file("[settings.hot_corners.top_left]\ncommand = \"rm -rf ~\"\n"),
         ),
@@ -379,6 +383,31 @@ fn a_look_that_sets_the_pier_gives_the_receivers_own_gap_back() {
         .expect("a styled look");
     let on = styled.apply(&mine, LookOptions::default());
     assert_eq!((on.bar().side_gap, on.bar().style_items.side_gap_was), (14.0, None));
+}
+
+/// A Look never makes the bar run a command: a Look of yours still saves and
+/// imports while your middle click runs one, and a file that sets the middle
+/// click to `command` is refused (applying it would run whatever command you
+/// saved there, like a hot corner would).
+#[test]
+fn a_look_never_makes_the_bar_run_your_command() {
+    let mut c = corniche().apply(&ShellConfig::default(), LookOptions::default());
+    c.bar_mut().middle_click.action = crate::desktop::CornerAction::Command;
+    c.bar_mut().middle_click.command = "my-script".into();
+    c.bar_mut().position = crate::BarPosition::Bottom;
+    let Customized::Changed { parent, delta } = customized(&c, None) else {
+        panic!("customized")
+    };
+    let child = UserLook::child(parent, delta, &[], "2026-12-17");
+    let text = child.to_text().unwrap();
+    assert!(!text.contains("command") && !text.contains("middle_click"), "{text}");
+    assert!(parse(&text).is_ok(), "{text}");
+    let held = text.replace(
+        "[settings.bar]\n",
+        "[settings.bar.middle_click]\naction = \"command\"\n\n[settings.bar]\n",
+    );
+    assert!(held.contains("action = \"command\""), "{held}");
+    assert!(parse(&held).is_err(), "{held}");
 }
 
 /// A Look of yours that changes the bar reads back from its file: the

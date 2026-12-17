@@ -549,6 +549,13 @@ fn builtin_theme(id: &str) -> bool {
     mandara_theme::catalog::builtin().iter().any(|t| t.id == id)
 }
 
+/// Whether a leaf would have the shell run a command: a binding (a hot
+/// corner, the bar's middle click) set to `command`. The command itself
+/// never travels in a Look, so applying one would run whatever you saved.
+fn runs_command(path: &str, v: &Value) -> bool {
+    (path == "action" || path.ends_with(".action")) && v.as_str() == Some("command")
+}
+
 /// Whether `path` lies inside what a Look owns (and isn't bookkeeping).
 fn owned(path: &str) -> bool {
     let inside = |root: &str| path == root || path.starts_with(&format!("{root}."));
@@ -638,7 +645,7 @@ pub fn parse(text: &str) -> Result<UserLook> {
             bail!("{path}: a look can't change this setting");
         }
         check_value(path, v)?;
-        if path.starts_with("hot_corners.") && v.as_str() == Some("command") {
+        if runs_command(path, v) {
             bail!("{path}: a look can't run commands");
         }
     }
