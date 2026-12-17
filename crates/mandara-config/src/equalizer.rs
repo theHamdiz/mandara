@@ -14,7 +14,7 @@
 //! * **Per device.** Each output can have its own preset ([`EqualizerSettings::devices`],
 //!   keyed by the device's stable node name); the others use the main one.
 //! * **Clipping protection.** With automatic preamp on, the preamp is minus
-//!   the largest boost ([`auto_preamp`]); off, each preset's own preamp.
+//!   the curve's highest point ([`auto_preamp`]); off, each preset's own preamp.
 //! * **Preset files** ([`file`]): a small TOML file, documented in
 //!   `docs/plugins.md#equalizer`, bounded in size and checked strictly.
 //!
@@ -104,11 +104,21 @@ pub fn clamp_db(v: f32, (lo, hi): (f32, f32)) -> f32 {
     if snapped == 0.0 { 0.0 } else { snapped }
 }
 
-/// Clipping protection: minus the largest boost, `0` when nothing is
-/// boosted.
+/// How many points of the curve [`auto_preamp`] looks at (about 25 an octave).
+const PEAK_POINTS: usize = 256;
+
+/// Clipping protection: minus the curve's highest point, `0` when nothing
+/// is boosted. Neighbouring bands overlap, so that point can be above the
+/// largest gain; never less than that gain, which a shelf only reaches
+/// outside the curve's range. Rounded up to [`GAIN_STEP_DB`].
 pub fn auto_preamp(gains: &Gains) -> f32 {
-    let boost = gains.iter().copied().filter(|g| g.is_finite()).fold(0.0_f32, f32::max);
-    if boost > 0.0 { -boost } else { 0.0 }
+    let gains = gains.map(|g| clamp_db(g, GAIN_RANGE_DB));
+    let mut curve = [0.0; PEAK_POINTS];
+    response::fill(&gains, 0.0, &mut curve);
+    let peak = curve.into_iter().chain(gains).fold(0.0_f32, f32::max);
+    // Under a hundredth of a dB is rounding noise, not a boost.
+    let steps = ((peak - 0.01) / GAIN_STEP_DB).ceil();
+    if steps > 0.0 { clamp_db(-steps * GAIN_STEP_DB, PREAMP_RANGE_DB) } else { 0.0 }
 }
 
 /// The preamp in effect for `curve`: [`auto_preamp`] when `auto`, else
@@ -282,7 +292,7 @@ pub struct EqualizerSettings {
     pub on: bool,
     /// The preset for every output without its own.
     pub preset: String,
-    /// Clipping protection: the preamp follows the largest boost.
+    /// Clipping protection: the preamp follows the curve's highest point.
     pub auto_preamp: bool,
     /// The Custom preset.
     pub custom: Curve,
@@ -781,27 +791,28 @@ mod tests {
     }
 
     #[test]
-    fn auto_preamp_is_minus_the_largest_boost() {
+    fn auto_preamp_is_minus_the_highest_point_of_the_curve() {
         assert_eq!(auto_preamp(&[0.0; BAND_COUNT]), 0.0);
         assert_eq!(auto_preamp(&[-3.0, -6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0]), 0.0, "cuts never raise the preamp");
-        assert_eq!(auto_preamp(&[6.0, 5.0, 4.0, 2.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]), -6.0);
-        assert_eq!(auto_preamp(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]), -10.0, "the largest, wherever it is");
-        assert_eq!(auto_preamp(&[f32::NAN, 2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, f32::INFINITY]), -2.5, "non-numbers are ignored");
-        let curve = Curve { gains: [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], preamp: -9.0 };
+        assert_eq!(auto_preamp(&[0.0, 0.0, 0.0, 0.0, 0.0, 6.0, 0.0, 0.0, 0.0, 0.0]), -6.0, "one band: its gain");
+        assert_eq!(auto_preamp(&[6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]), -6.0, "a shelf: its gain, below 20 Hz");
+        assert!((auto_preamp(&[6.0; BAND_COUNT]) + 8.9).abs() < 0.01, "neighbours add up");
+        let junk = [f32::NAN, 0.0, 0.0, 0.0, 2.5, 0.0, 0.0, 0.0, 0.0, f32::INFINITY];
+        assert_eq!(auto_preamp(&junk), -2.5, "non-numbers are ignored");
+        let curve = Curve { gains: [0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0], preamp: -9.0 };
         assert_eq!(preamp_for(&curve, true), -3.0);
         assert_eq!(preamp_for(&curve, false), -9.0, "off: the preset's own");
         assert_eq!(preamp_for(&Curve { preamp: -99.0, ..curve }, false), PREAMP_RANGE_DB.0, "clamped");
     }
 
     #[test]
-    fn the_preamp_keeps_every_band_at_or_under_unity() {
-        // With auto preamp the drawn response never exceeds the largest boost
-        // minus it by more than the overlap of neighbouring bands.
-        let mut out = [0.0; 64];
-        for b in BUILTINS {
-            response::fill(&b.gains, auto_preamp(&b.gains), &mut out);
+    fn the_preamp_keeps_the_whole_curve_at_or_under_unity() {
+        let full = [[GAIN_RANGE_DB.1; BAND_COUNT], [6.0; BAND_COUNT]];
+        let mut out = [0.0; 1000];
+        for gains in BUILTINS.iter().map(|b| b.gains).chain(full) {
+            response::fill(&gains, auto_preamp(&gains), &mut out);
             let peak = out.iter().copied().fold(f32::MIN, f32::max);
-            assert!(peak < 3.0, "{}: {peak}", b.id);
+            assert!(peak < 0.02, "{gains:?}: {peak}");
         }
     }
 
@@ -880,7 +891,7 @@ mod tests {
         assert_eq!(s.preset_for(Some("bluez_output.AA_BB")).key(), "Headphones");
         assert_eq!(s.preset_for(Some("alsa_output.speakers")).key(), "vocal", "others use the main preset");
         assert_eq!(s.preset_for(None).key(), "vocal");
-        assert_eq!(s.effective(Some("bluez_output.AA_BB")).1, -1.0);
+        assert_eq!(s.effective(Some("bluez_output.AA_BB")).1, -1.5);
         // Choosing a preset while on that device changes its own choice.
         s.select("night", Some("bluez_output.AA_BB")).unwrap();
         assert_eq!((s.devices["bluez_output.AA_BB"].as_str(), s.preset.as_str()), ("night", "vocal"));
