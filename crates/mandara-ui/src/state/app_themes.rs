@@ -38,6 +38,7 @@ fn inputs(palette: mandara_theme::MandaraPalette, cx: &App) -> Inputs {
         font_family: cfg.typography.ui_font.clone(),
         image,
         undo_only: None,
+        retire: Vec::new(),
     }
 }
 
@@ -76,6 +77,19 @@ pub fn undo_disabled_app_themes(
 ) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
     let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
     let inputs = Inputs { undo_only: Some(vec![template]), ..inputs(palette, cx) };
+    submit_inputs(inputs, true, cx)
+}
+
+/// Exports every app theme and undoes app template `template` (`source:app`),
+/// which was just switched off: `theme apps disable` while the App
+/// templates plugin is on. Should the plugin be switched off before the
+/// export undid it, the template is undone alone.
+pub fn export_app_themes_disabling(
+    template: String,
+    cx: &mut App,
+) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
+    let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+    let inputs = Inputs { retire: vec![template], ..inputs(palette, cx) };
     submit_inputs(inputs, true, cx)
 }
 

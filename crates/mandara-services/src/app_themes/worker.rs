@@ -29,6 +29,18 @@ pub struct Inputs {
     /// takes them) if they are switched off ([`apply::retire_disabled`]),
     /// and write nothing else. [`Worker::stop_exports`] never stops it.
     pub undo_only: Option<Vec<String>>,
+    /// Templates `theme apps disable` switched off while App templates was
+    /// on: this full export undoes them as it syncs. If a switch-off stops
+    /// it first, [`Worker::stop_exports`] undoes them alone instead (as
+    /// [`Inputs::undo_only`]), and that undo answers this export's callers.
+    pub retire: Vec<String>,
+}
+
+impl Inputs {
+    /// An undo of the templates this export was to retire, and nothing else.
+    fn retiring(&self) -> Self {
+        Self { undo_only: Some(self.retire.clone()), retire: Vec::new(), ..self.clone() }
+    }
 }
 
 pub fn targets(i: &IntegrationsConfig) -> (Targets, AppTargets) {
@@ -224,8 +236,15 @@ impl Worker {
         }
     }
 
-    pub fn submit(&self, mut inputs: Inputs, force: bool) -> async_channel::Receiver<Arc<Report>> {
+    pub fn submit(&self, inputs: Inputs, force: bool) -> async_channel::Receiver<Arc<Report>> {
         let (reply, receiver) = async_channel::bounded(1);
+        self.queue(inputs, force, vec![reply]);
+        receiver
+    }
+
+    /// Queues `inputs` for the callers waiting on `replies` (several when a
+    /// stopped export hands its callers over).
+    fn queue(&self, mut inputs: Inputs, force: bool, mut replies: Vec<async_channel::Sender<Arc<Report>>>) {
         let mut requests = self.requests.lock();
         if !force {
             let matching_pending = requests
@@ -245,31 +264,33 @@ impl Worker {
                 None
             };
             if let Some(request) = matching {
-                if request.replies.len() < MAX_WAITERS {
-                    request.replies.push(reply);
+                if request.replies.len() + replies.len() <= MAX_WAITERS {
+                    request.replies.append(&mut replies);
                 } else {
-                    let _ = reply.try_send(failed("app themes are busy; try again in a moment"));
+                    let busy = failed("app themes are busy; try again in a moment");
+                    for reply in replies {
+                        let _ = reply.try_send(busy.clone());
+                    }
                 }
-                return receiver;
+                return;
             }
         }
-        let mut replies = vec![reply];
         if let Some(undo) = inputs.undo_only.as_mut() {
             // An undo replacing another (a second `theme apps disable` before
-            // the first finished) takes the first one's templates and callers
-            // with it, so every template asked for is undone.
+            // the first finished) takes the first one's templates with it, so
+            // every template asked for is undone, and its callers while they
+            // fit (the rest hear that this newer request replaced theirs).
             let Requests { pending, active, .. } = &mut *requests;
             let earlier = pending.as_mut().into_iter().chain(active.as_mut());
             for request in earlier.filter(|request| request.inputs.undo_only.is_some()) {
-                if replies.len() + request.replies.len() > MAX_WAITERS {
-                    continue;
-                }
                 for template in request.inputs.undo_only.iter().flatten() {
                     if !undo.contains(template) {
                         undo.push(template.clone());
                     }
                 }
-                replies.append(&mut request.replies);
+                if replies.len() + request.replies.len() <= MAX_WAITERS {
+                    replies.append(&mut request.replies);
+                }
             }
         }
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
@@ -286,7 +307,6 @@ impl Worker {
             replies,
         });
         let _ = self.wake.force_send(());
-        receiver
     }
 
     /// App templates was switched off: every export queued or running
@@ -294,17 +314,44 @@ impl Worker {
     /// lock, between apps and templates and before the next setup command
     /// (a template or setup command already under way finishes). Undo
     /// requests carry on, and the next export after this one starts fresh.
+    /// An export that was to undo templates `theme apps disable` switched
+    /// off ([`Inputs::retire`]) leaves an undo of them in its place, which
+    /// answers its callers.
     pub fn stop_exports(&self) {
-        let mut requests = self.requests.lock();
-        self.stopped.fetch_max(self.generation.load(Ordering::Acquire), Ordering::AcqRel);
-        requests.completed = None;
-        if requests.pending.as_ref().is_some_and(|request| request.inputs.undo_only.is_none())
-            && let Some(old) = requests.pending.take()
-        {
-            let report = failed(STOPPED);
-            for reply in old.replies {
-                let _ = reply.try_send(report.clone());
+        let retire = {
+            let mut requests = self.requests.lock();
+            self.stopped.fetch_max(self.generation.load(Ordering::Acquire), Ordering::AcqRel);
+            requests.completed = None;
+            let mut retire: Option<(Inputs, Vec<async_channel::Sender<Arc<Report>>>)> = None;
+            if let Some(active) = requests.active.as_mut().filter(|request| request.inputs.undo_only.is_none() && !request.inputs.retire.is_empty()) {
+                retire = Some((active.inputs.retiring(), std::mem::take(&mut active.replies)));
             }
+            if requests.pending.as_ref().is_some_and(|request| request.inputs.undo_only.is_none())
+                && let Some(old) = requests.pending.take()
+            {
+                match &mut retire {
+                    _ if old.inputs.retire.is_empty() => {
+                        let report = failed(STOPPED);
+                        for reply in old.replies {
+                            let _ = reply.try_send(report.clone());
+                        }
+                    }
+                    Some((undo, replies)) => {
+                        let templates = undo.undo_only.get_or_insert_default();
+                        for template in &old.inputs.retire {
+                            if !templates.contains(template) {
+                                templates.push(template.clone());
+                            }
+                        }
+                        replies.extend(old.replies);
+                    }
+                    None => retire = Some((old.inputs.retiring(), old.replies)),
+                }
+            }
+            retire
+        };
+        if let Some((undo, replies)) = retire {
+            self.queue(undo, true, replies);
         }
     }
 
@@ -507,6 +554,7 @@ mod tests {
             font_family: "Inter".into(),
             image: "wallpaper.webp".into(),
             undo_only: None,
+            retire: Vec::new(),
         }
     }
 
@@ -752,6 +800,52 @@ mod tests {
         assert_eq!(undos[1], Some(vec!["user:a".to_owned(), "community:b".to_owned()]), "each template once");
     }
 
+    /// More undos than callers fit: every template is still undone (the
+    /// callers that don't fit hear a newer request replaced theirs).
+    #[test]
+    fn an_undo_takes_every_earlier_template_even_past_the_callers_it_can_hold() {
+        let b = blocked();
+        let first = b.worker.submit(undo(&["user:t0"]), true);
+        b.started.recv().unwrap();
+        let callers: Vec<_> = (1..=MAX_WAITERS + 2).map(|i| b.worker.submit(undo(&[&format!("user:t{i}")]), true)).collect();
+        b.release.send(()).unwrap();
+        assert!(first.recv_blocking().is_ok());
+        for caller in callers {
+            assert!(caller.recv_blocking().is_ok());
+        }
+        let undos = b.undos.lock().unwrap();
+        let last = undos.last().unwrap().as_ref().unwrap();
+        for i in 0..=MAX_WAITERS + 2 {
+            assert!(last.contains(&format!("user:t{i}")), "t{i} undone: {last:?}");
+        }
+    }
+
+    /// `theme apps disable` with App templates on rides a full export; a
+    /// switch-off stopping that export still undoes the template.
+    #[test]
+    fn a_disable_whose_export_is_stopped_still_undoes_its_template() {
+        let disable = |template: &str| Inputs { retire: vec![template.to_owned()], ..inputs() };
+        // Running when App templates goes off.
+        let b = blocked();
+        let running = b.worker.submit(disable("community:bat"), true);
+        b.started.recv().unwrap();
+        b.worker.stop_exports();
+        b.release.send(()).unwrap();
+        let report = running.recv_blocking().unwrap();
+        assert!(report.errors.is_empty(), "the undo answers: {:?}", report.errors);
+        assert_eq!(b.undos.lock().unwrap().last(), Some(&Some(vec!["community:bat".to_owned()])));
+        // Waiting behind another export when App templates goes off.
+        let b = blocked();
+        let export = b.worker.submit(inputs(), true);
+        b.started.recv().unwrap();
+        let waiting = b.worker.submit(disable("user:own"), true);
+        b.worker.stop_exports();
+        b.release.send(()).unwrap();
+        assert!(stopped_report(&export.recv_blocking().unwrap()));
+        assert!(waiting.recv_blocking().unwrap().errors.is_empty());
+        assert_eq!(*b.undos.lock().unwrap(), vec![None, Some(vec!["user:own".to_owned()])]);
+    }
+
     #[test]
     fn an_export_stopped_after_its_built_in_apps_keeps_their_ownership_record() {
         use mandara_theme::templates::custom::{Paths, Template};
@@ -782,6 +876,7 @@ mod tests {
             font_family: "Inter".into(),
             image: "wallpaper.webp".into(),
             undo_only: None,
+            retire: Vec::new(),
         };
         let mut changed = original.clone();
         changed.palette.on_surface = mandara_theme::Color::hex("#ffcc00");

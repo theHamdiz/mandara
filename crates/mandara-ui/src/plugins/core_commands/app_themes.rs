@@ -149,16 +149,18 @@ pub(super) fn register(registry: &mut PluginRegistry) {
                     }
                 });
                 let qualified = arguments.0[0].clone();
-                // With the plugin off, the undo covers this template alone.
-                let template = (!plugin_on).then(|| qualified.clone());
+                // With the plugin off, the undo covers this template alone;
+                // with it on, the export undoes it (or, should a switch-off
+                // stop that export, an undo of it alone).
+                let template = qualified.clone();
                 let task = cx.spawn(async move |cx| {
                     let report = cx
-                        .update(|cx| match template {
-                            None => crate::state::export_app_themes_report(
-                                mandara_core::theme_entity(cx).read(cx).target().clone(),
-                                cx,
-                            ),
-                            Some(template) => crate::state::undo_disabled_app_themes(template, cx),
+                        .update(|cx| {
+                            if plugin_on {
+                                crate::state::export_app_themes_disabling(template, cx)
+                            } else {
+                                crate::state::undo_disabled_app_themes(template, cx)
+                            }
                         })
                         .await;
                     Ok(json!({"id":qualified,"enabled":false,"result":report}))
