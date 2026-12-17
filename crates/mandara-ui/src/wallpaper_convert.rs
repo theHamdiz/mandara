@@ -150,18 +150,22 @@ pub enum Plan {
     /// The desktop asked (not you) while another clip converts: wait.
     Wait,
     /// You chose it: it replaces the running job, whose clip waits again
-    /// when the desktop had asked for it (`Some`).
+    /// (`Some`) when the desktop had asked for it or still shows it.
     Replace(Option<PathBuf>),
 }
 
 /// How a request for `source` (`chosen`: by you, else by the desktop)
-/// meets the running job (its clip, and whether it was chosen).
-pub fn plan(running: Option<(&Path, bool)>, source: &Path, chosen: bool) -> Plan {
+/// meets the running job (its clip, and whether it was chosen), with
+/// `in_use` what the configuration shows now ([`in_use`]).
+pub fn plan(running: Option<(&Path, bool)>, source: &Path, chosen: bool, in_use: &[PathBuf]) -> Plan {
     match running {
         None => Plan::Start,
         Some((clip, _)) if clip == source => Plan::Join,
         Some(_) if !chosen => Plan::Wait,
-        Some((clip, was_chosen)) => Plan::Replace((!was_chosen).then(|| clip.to_path_buf())),
+        Some((clip, was_chosen)) => {
+            let shown = in_use.iter().any(|used| used == clip);
+            Plan::Replace((!was_chosen || shown).then(|| clip.to_path_buf()))
+        }
     }
 }
 
@@ -194,17 +198,24 @@ impl Waiting {
     }
 }
 
-/// Every wallpaper the configuration can show now: the main one, its
-/// light / dark variants, each display's own, and the slideshow's
-/// playlist (its clips come round again).
+/// Every wallpaper the configuration can show now ([`wallpapers`]).
 fn in_use(cx: &App) -> Vec<PathBuf> {
-    let w = &crate::state::config(cx).read(cx).get().wallpaper;
+    wallpapers(&crate::state::config(cx).read(cx).get().wallpaper, false)
+}
+
+/// The wallpapers of `w`: the main one, its light / dark variants, each
+/// display's own, and the slideshow's playlist while the slideshow plays
+/// it (its clips come round again), or `whole_playlist` (the cache keeps
+/// their copies for when it comes back on).
+fn wallpapers(w: &mandara_config::WallpaperConfig, whole_playlist: bool) -> Vec<PathBuf> {
+    let slideshow = &w.slideshow;
+    let playlist = whole_playlist || (slideshow.enabled && slideshow.source == mandara_config::desktop::SlideshowSource::Playlist);
     w.path
         .iter()
         .chain(w.variants.light.iter())
         .chain(w.variants.dark.iter())
         .chain(w.variants.monitors.values())
-        .chain(w.slideshow.playlist.iter())
+        .chain(slideshow.playlist.iter().filter(|_| playlist))
         .map(|p| mandara_config::paths::expand_tilde(&p.to_string_lossy()))
         .collect()
 }
@@ -385,8 +396,9 @@ fn shown_by(w: &mandara_config::WallpaperConfig, dark: bool, source: &Path) -> b
 /// desktop's own request waits for the running one ([`plan`]).
 fn start(source: PathBuf, apply: bool, cx: &mut App) {
     let current = crate::state::config(cx).read(cx).get().wallpaper.path.clone();
+    let used = in_use(cx);
     let state = cx.default_global::<Conversions>();
-    match plan(state.job.as_ref().map(|j| (j.source.as_path(), j.apply)), &source, apply) {
+    match plan(state.job.as_ref().map(|j| (j.source.as_path(), j.apply)), &source, apply, &used) {
         Plan::Join => {
             // Chosen again: it becomes the wallpaper when ready.
             if let Some(job) = state.job.as_mut().filter(|_| apply) {
@@ -516,7 +528,8 @@ fn finished(source: &Path, apply: bool, cx: &mut App) {
     // Colours taken from the clip (it couldn't be read before).
     crate::state::sync_theme_from_config(cx);
     // The cache, with what is in use now (and the new copy) kept.
-    let keep: Vec<PathBuf> = in_use(cx).into_iter().chain([source.to_path_buf()]).collect();
+    let all = wallpapers(&crate::state::config(cx).read(cx).get().wallpaper, true);
+    let keep: Vec<PathBuf> = all.into_iter().chain([source.to_path_buf()]).collect();
     cx.background_executor().spawn(async move { prune(&keep) }).detach();
 }
 
@@ -573,15 +586,44 @@ mod tests {
     #[test]
     fn the_desktop_never_cancels_a_conversion_you_chose() {
         let (a, b) = (Path::new("/w/a.mp4"), Path::new("/w/b.mp4"));
-        assert_eq!(plan(None, a, false), Plan::Start);
-        assert_eq!(plan(None, a, true), Plan::Start);
-        assert_eq!(plan(Some((a, true)), a, false), Plan::Join);
+        let none: &[PathBuf] = &[];
+        assert_eq!(plan(None, a, false, none), Plan::Start);
+        assert_eq!(plan(None, a, true, none), Plan::Start);
+        assert_eq!(plan(Some((a, true)), a, false, none), Plan::Join);
         // A display failing to show `a` waits for your `b`, whoever ran first.
-        assert_eq!(plan(Some((b, true)), a, false), Plan::Wait);
-        assert_eq!(plan(Some((b, false)), a, false), Plan::Wait, "two displays don't cancel each other");
+        assert_eq!(plan(Some((b, true)), a, false, none), Plan::Wait);
+        assert_eq!(plan(Some((b, false)), a, false, none), Plan::Wait, "two displays don't cancel each other");
         // Your choice replaces the running job; the desktop's goes back in line.
-        assert_eq!(plan(Some((b, false)), a, true), Plan::Replace(Some(b.to_path_buf())));
-        assert_eq!(plan(Some((b, true)), a, true), Plan::Replace(None));
+        assert_eq!(plan(Some((b, false)), a, true, none), Plan::Replace(Some(b.to_path_buf())));
+        assert_eq!(plan(Some((b, true)), a, true, none), Plan::Replace(None));
+        // Your earlier choice goes back in line too while a display shows it.
+        assert_eq!(plan(Some((b, true)), a, true, &[b.to_path_buf()]), Plan::Replace(Some(b.to_path_buf())));
+    }
+
+    /// The slideshow's playlist counts as shown only while the slideshow
+    /// plays it; the cache keeps its copies either way.
+    #[test]
+    fn a_playlist_the_slideshow_doesnt_play_shows_nothing() {
+        use mandara_config::desktop::SlideshowSource;
+        let clip = PathBuf::from("/w/clip.mp4");
+        let mut w = mandara_config::WallpaperConfig::default();
+        w.path = Some(PathBuf::from("/w/dunes.jpg"));
+        w.slideshow.playlist = vec![clip.clone()];
+        for (enabled, source, shown) in [
+            (false, SlideshowSource::Playlist, false),
+            (true, SlideshowSource::Folder, false),
+            (true, SlideshowSource::Playlist, true),
+        ] {
+            w.slideshow.enabled = enabled;
+            w.slideshow.source = source;
+            let used = wallpapers(&w, false);
+            assert_eq!(used.contains(&clip), shown, "{enabled} {source:?}");
+            assert!(wallpapers(&w, true).contains(&clip), "the cache keeps it");
+            // Your conversion of it stops once you choose another wallpaper
+            // and the slideshow doesn't play it.
+            let then = if shown { Then::Unchoose } else { Then::Cancel };
+            assert_eq!(after_choice((&clip, true), Path::new("/w/dunes.jpg"), &used), then);
+        }
     }
 
     /// Choosing a wallpaper replaces your earlier choice, but a clip the
