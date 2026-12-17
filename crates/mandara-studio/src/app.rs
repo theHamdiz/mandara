@@ -241,6 +241,10 @@ pub struct StudioView {
     /// A dialog is over the page (set each render): Tab stays out of the
     /// page under it.
     overlay_open: bool,
+    /// The page being built draws a dialog over its scrim (Applications'
+    /// uninstall, Boot's approval, a Users editor): reset each render, set
+    /// by the page, and counted in `overlay_open`.
+    page_dialog: bool,
     nav_scroll: gpui::ScrollHandle,
     pub(crate) ui: crate::ui_state::UiState,
     /// The folds on the page being built, in order, with whether each
@@ -393,6 +397,7 @@ impl StudioView {
             root_focus: cx.focus_handle(),
             reveal_focus: 0,
             overlay_open: false,
+            page_dialog: false,
             nav_scroll: Default::default(),
             ui: cx
                 .try_global::<crate::ui_state::UiState>()
@@ -2749,6 +2754,7 @@ impl Render for StudioView {
     /// Render the selected Studio page and its active dialogs from the current config.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         frame_meter::begin();
+        self.page_dialog = false;
         // Keys go to the focused element and its parents; with nothing
         // focused they would reach no Studio handler at all.
         if window.focused(cx).is_none() {
@@ -2887,7 +2893,10 @@ impl Render for StudioView {
                 Section::Displays => self.displays_page(&cfg, &p, cx),
                 Section::Maintenance => self.maintenance(&p, cx),
                 Section::LoginScreen | Section::LockScreen => self.auth_page(&cfg, &p, window, cx),
-                Section::Users => users_page::element(cx),
+                Section::Users => {
+                    self.page_dialog |= users_page::dialog_open(cx);
+                    users_page::element(cx)
+                }
                 Section::Bars => self.bars_page(&cfg, &p, window, cx),
                 Section::General => {
                     let picker = self.language_picker(&cfg, &p, window, cx);
@@ -3077,7 +3086,7 @@ impl Render for StudioView {
         let edge_choice = self.stash_collision_layer(&cfg, &p, cx);
         let dock_picker = self.dock_picker_layer(&p, cx);
         let template_review = self.template_review_layer(&p, window, cx);
-        self.overlay_open = modal.is_some() || edge_choice.is_some() || dock_picker.is_some() || template_review.is_some();
+        self.overlay_open = dialog_covers_page([modal.is_some(), edge_choice.is_some(), dock_picker.is_some(), template_review.is_some()], self.page_dialog);
         // Right-to-left languages mirror everything (`mandara_ui::bidi`):
         // the sidebar sits on the right and text aligns to the right.
         div()
@@ -3138,10 +3147,17 @@ const TIME_STEP_MINUTES: i32 = 15;
 /// Slider steps at least this coarse show two decimals (finer: three).
 const TWO_DECIMAL_STEP: f64 = 0.05;
 
+/// Whether a dialog covers the page: one of Studio's own `layers`, or a
+/// `page_dialog` the page draws over its scrim. Tab then stays inside the
+/// dialog instead of reaching a control under it.
+fn dialog_covers_page(layers: [bool; 4], page_dialog: bool) -> bool {
+    page_dialog || layers.contains(&true)
+}
+
 /// A setting slider's value at fraction `f` of its track, snapped to its
 /// step.
 fn snap_slider(f: f32, (min, max, step): (f64, f64, f64)) -> f64 {
-    ((min + (max - min) * f64::from(f)) / step).round() * step
+    keyboard::snap(min + (max - min) * f64::from(f), (min, max, step))
 }
 
 /// A setting slider's value as its readout and value bubble show it.
@@ -3372,6 +3388,24 @@ fn open_link(url: &'static str) {
 #[cfg(test)]
 mod group_order_tests {
     use super::*;
+
+    #[test]
+    fn a_page_dialog_keeps_tab_off_the_page() {
+        assert!(!dialog_covers_page([false; 4], false));
+        assert!(dialog_covers_page([false, false, true, false], false));
+        // Applications' uninstall dialog, say, drawn over a tab whose rows
+        // are tab stops.
+        assert!(dialog_covers_page([false; 4], true));
+    }
+
+    #[test]
+    fn a_dragged_slider_keeps_an_off_grid_minimum() {
+        // Lyrics rows: 3 to 9 in steps of 2.
+        let rows = (3.0, 9.0, 2.0);
+        assert_eq!(snap_slider(0.0, rows), 3.0);
+        assert_eq!(snap_slider(0.34, rows), 5.0);
+        assert_eq!(snap_slider(1.0, rows), 9.0);
+    }
 
     /// Search must not pick its results body for matches that are all
     /// hidden: with Window switcher off, "Switch on release" matches only

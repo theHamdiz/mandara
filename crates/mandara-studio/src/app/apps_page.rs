@@ -392,6 +392,7 @@ impl StudioView {
             AppsTab::Launching => self.apps_launching_tab(cfg, p, cx),
         };
         let modal = self.apps_uninstall_modal(p, window, cx);
+        self.page_dialog |= modal.is_some();
         div().row().flex_col().gap(px(SPACE_22_PX)).child(bar).children(note_el).child(body).children(modal).into_any_element()
     }
 

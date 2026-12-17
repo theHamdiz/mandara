@@ -91,7 +91,10 @@ can switch off in Studio → Plugins without losing a setting.
   from when Studio opens, with a ring showing where you are and the page
   scrolling to keep it in view: Space or Enter flips a switch, presses a
   button or opens a section, and the arrow keys, Page Up/Down, Home and
-  End move a slider. Searching for a setting of a plugin that's off now
+  End move a slider. While a dialog is open, Tab stays out of the page
+  behind it. A slider whose range starts between its steps, such as
+  Lyrics rows (3 to 9), now reaches every value by keyboard or by
+  dragging, and Home goes right to its start. Searching for a setting of a plugin that's off now
   says nothing matches instead of showing an empty page. (#328)
 
 ## 0.53.1 — 2026-12-16

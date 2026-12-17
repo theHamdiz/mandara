@@ -274,6 +274,15 @@ pub(super) fn element(cx: &mut Context<StudioView>) -> AnyElement {
     page.into_any_element()
 }
 
+/// Whether the page shows one of its dialogs (an editor, the add form, a
+/// delete confirmation or the photo editor).
+pub(super) fn dialog_open(cx: &App) -> bool {
+    cx.try_global::<PageHandle>().is_some_and(|h| {
+        let page = h.0.read(cx);
+        page.editor.is_some() || page.adding.is_some() || page.deleting.is_some() || page.avatar.is_some()
+    })
+}
+
 /// A text field whose every keystroke / commit reaches the page.
 fn field(cx: &mut Context<UsersPage>, value: &str, placeholder: &'static str, live: bool, masked: bool, on: impl Fn(&mut UsersPage, String, &mut Context<UsersPage>) + 'static) -> Entity<TextField> {
     let this = cx.entity().downgrade();
