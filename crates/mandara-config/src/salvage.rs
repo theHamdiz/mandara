@@ -297,10 +297,11 @@ impl Work<'_> {
             set(root, nav, Value::Array(items));
             return false;
         }
+        let field = identity_field(&items);
         for (index, item) in items.into_iter().enumerate() {
             raw.push(Step::Item {
                 index,
-                id: identity(&item),
+                id: identity(&item, field),
             });
             let position = push(root, nav, item.clone());
             if !self.fits(root) {
@@ -330,13 +331,26 @@ impl Work<'_> {
     }
 }
 
-/// A list entry's identity, as preference patches address entries.
-fn identity(item: &Value) -> Option<(&'static str, String)> {
-    let table = item.as_table()?;
-    ["id", "name"].into_iter().find_map(|field| {
-        let id = table.get(field)?.as_str().filter(|id| !id.is_empty())?;
-        Some((field, id.to_string()))
+/// The field that tells a list's entries apart, as preference patches
+/// address them: `id`, else `name`, when every entry has its own (set, and
+/// unique in the list). Otherwise no entry has an identity, and the list is
+/// carried over as a whole: a repaired value is never put into a different
+/// entry that has the same name.
+fn identity_field(items: &[Value]) -> Option<&'static str> {
+    ["id", "name"].into_iter().find(|field| {
+        let mut seen = HashSet::with_capacity(items.len());
+        items.iter().all(|item| {
+            item.get(*field)
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.is_empty() && seen.insert(id))
+        })
     })
+}
+
+/// A list entry's identity under its list's [`identity_field`].
+fn identity(item: &Value, field: Option<&'static str>) -> Option<(&'static str, String)> {
+    let field = field?;
+    Some((field, item.get(field)?.as_str()?.to_string()))
 }
 
 fn find<'v>(items: &'v [Value], (field, id): &(&'static str, String)) -> Option<&'v Value> {
@@ -597,7 +611,7 @@ mod tests {
                 if let Some(item) = items.first() {
                     steps.push(Step::Item {
                         index: 0,
-                        id: identity(item),
+                        id: identity(item, identity_field(items)),
                     });
                     strings(item, steps, out);
                     steps.pop();
@@ -826,6 +840,35 @@ mod tests {
         let items = out["desktop"]["widgets"]["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["id"].as_str(), Some("future-1"));
+    }
+
+    /// Entries that share a name, or a list where only some entries have
+    /// one, can't be told apart by name: the list is carried over whole, so
+    /// saving untouched writes each newer value back into its own entry and
+    /// keeps every one of them.
+    #[test]
+    fn a_list_whose_names_dont_tell_entries_apart_is_kept_whole() {
+        for (what, second) in [("a shared name", "dim"), ("an entry without a name", "")] {
+            let text = format!(
+                "[[idle.behaviors]]\nname = \"dim\"\npower = \"ac\"\ntimeout_s = 60\n\
+                 [[idle.behaviors]]\nname = \"{second}\"\npower = \"{FUTURE}\"\ntimeout_s = 300\n\
+                 [[idle.behaviors]]\nname = \"lock\"\npower = \"{FUTURE}\"\ntimeout_s = 600\n"
+            );
+            let file: Table = toml::from_str(&text).unwrap();
+            let salvaged = salvage(&text, None).unwrap();
+            let paths: Vec<String> = salvaged.repairs.iter().map(Repair::path).collect();
+            assert_eq!(paths, ["idle.behaviors[1].power", "idle.behaviors[2].power"], "{what}");
+            let behaviors = &salvaged.config.idle.behaviors;
+            assert_eq!(behaviors.len(), 3, "{what}");
+            assert_eq!(behaviors[0].power, crate::power::PowerSource::Ac, "{what}");
+            let after = crate::profiles::to_table(&salvaged.config).unwrap();
+            let mut out = after.clone();
+            restore(&mut out, &after, &preserved(&file, &salvaged.repairs));
+            assert_eq!(
+                out["idle"]["behaviors"], file["idle"]["behaviors"],
+                "{what}: not written back as it was"
+            );
+        }
     }
 
     #[test]
