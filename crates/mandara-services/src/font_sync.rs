@@ -1545,7 +1545,10 @@ fn expected_gsettings(key: &str, f: &Families) -> Option<String> {
 /// restore recognises such an entry only through the families, and the
 /// group holding it may not run this time (Typography switched off between
 /// groups, or the group failing). A Fontconfig body counts only when it is
-/// on disk as `old` wrote it. Nothing changes when the families stay.
+/// on disk as `old` wrote it, read as every other Fontconfig read here is
+/// (a regular file, no symlink followed, size-capped, never waiting on a
+/// pipe): the record lock is held, and a Flatpak app writes its own
+/// drop-in folder. Nothing changes when the families stay.
 fn pin_ownership(env: &ApplyEnv, before: &mut [Before], old: Option<&Families>, next: &Families) {
     let Some(old) = old.filter(|old| *old != next) else { return };
     for entry in before.iter_mut().filter(|b| b.written.is_none()) {
@@ -1554,8 +1557,9 @@ fn pin_ownership(env: &ApplyEnv, before: &mut [Before], old: Option<&Families>, 
         } else if let Some((rel, _, key)) = ini_meta(&entry.target) {
             expected_ini(rel, key, old)
         } else if let Some(path) = fontconfig_target_path(env, &entry.target) {
-            std::fs::read_to_string(path)
+            read_regular_text(&path)
                 .ok()
+                .flatten()
                 .filter(|disk| matches_written_fontconfig(None, disk, Some(old)))
                 .map(|disk| digest_tag(&disk))
         } else {
@@ -2642,6 +2646,45 @@ mod tests {
         assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Old 10"));
         assert!(!fc.exists());
         assert!(!active(&env));
+    }
+
+    /// Pinning reads a Fontconfig drop-in only as a plain file: a symlink
+    /// (even to the old body) or a pipe pins nothing, and a pipe with no
+    /// writer doesn't hold the record lock forever.
+    #[test]
+    fn pinning_reads_only_a_regular_fontconfig_file() {
+        let old = families();
+        let next = Families { ui: "Noto Sans".into(), ..old.clone() };
+        let pin = |make: &dyn Fn(&Path)| {
+            let root = tempfile::tempdir().unwrap();
+            let env = ApplyEnv::under(root.path());
+            let fc = env.config.join(FONTCONFIG_REL);
+            std::fs::create_dir_all(fc.parent().unwrap()).unwrap();
+            make(&fc);
+            let mut before = [Before { target: FONTCONFIG_REL.into(), group: "fontconfig".into(), value: None, created: true, written: None, pending_written: None }];
+            pin_ownership(&env, &mut before, Some(&old), &next);
+            before[0].written.clone()
+        };
+        let body = fontconfig_body(&old);
+        assert_eq!(pin(&|fc| std::fs::write(fc, &body).unwrap()), Some(digest_tag(&body)), "the old body as a file is pinned");
+        assert_eq!(
+            pin(&|fc| {
+                let elsewhere = fc.with_file_name("elsewhere.conf");
+                std::fs::write(&elsewhere, &body).unwrap();
+                std::os::unix::fs::symlink(&elsewhere, fc).unwrap();
+            }),
+            None,
+            "a symlink is not followed"
+        );
+        assert_eq!(
+            pin(&|fc| {
+                let path = std::ffi::CString::new(fc.as_os_str().as_encoded_bytes()).unwrap();
+                // SAFETY: a valid, NUL-terminated path.
+                assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+            }),
+            None,
+            "a pipe is neither waited on nor pinned"
+        );
     }
 
     #[test]
