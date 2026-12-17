@@ -6,6 +6,21 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The equalizer gains a Rock preset, and its automatic preamp now keeps loud
+curves from clipping.
+
+### New
+
+- **A Rock preset for the equalizer.** Punchy lows and bright highs with
+  slightly lower mids, next to the other built-in presets.
+
+### Fixed
+
+- **The automatic preamp covers neighbouring boosts.** Raising two bands
+  next to each other lifts the curve between them above either band, so
+  the automatic preamp could leave the sound clipping. It now lowers the
+  volume by the curve's real peak.
+
 ## 0.57.0 — 2026-12-18
 
 Every Look's slower animations now settle in about a third of a second;

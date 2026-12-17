@@ -177,6 +177,7 @@ pub const BUILTINS: &[BuiltinPreset] = &[
     BuiltinPreset { id: "treble-boost", label: tk("Treble boost"), gains: [0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 2.0, 4.0, 5.0, 6.0] },
     // A loudness contour: lows and highs up, as quiet playback needs.
     BuiltinPreset { id: "loudness", label: tk("Loudness"), gains: [5.0, 4.0, 2.0, 0.0, -1.0, -1.0, 0.0, 1.5, 3.0, 4.0] },
+    BuiltinPreset { id: "rock", label: tk("Rock"), gains: [5.0, 4.0, 3.0, 1.0, -1.0, -1.0, 1.0, 3.0, 4.0, 4.0] },
     // Small laptop speakers: no deep bass to push, more presence.
     BuiltinPreset { id: "laptop", label: tk("Laptop speakers"), gains: [-4.0, -2.0, 1.5, 2.5, 1.0, 0.0, 1.0, 2.5, 2.0, 1.0] },
 ];
