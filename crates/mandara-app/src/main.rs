@@ -215,6 +215,9 @@ fn main() -> Result<()> {
 
 fn run() -> Result<()> {
     alloc::init();
+    // Signing out, rebooting or powering off leaves the console in the
+    // login screen's colour (read from /etc/mandara/greeter.toml only then).
+    mandara_services::vt::set_fill_source(mandara_greeter::console::system_fill);
     if mandara_services::app_themes::firefox::launched(std::env::args().skip(1)) {
         return mandara_services::app_themes::firefox::host();
     }
