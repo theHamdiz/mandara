@@ -148,18 +148,16 @@ pub struct NotificationsConfig {
     pub keep_dismissed: bool,
     /// Critical notifications still pop up while do not disturb is on.
     pub dnd_allow_critical: bool,
-    /// Do not disturb while the screen is being shared or recorded:
-    /// `Some(true)` watches screen sharing for it, `Some(false)` never
-    /// quiets, and unset (never chosen) quiets only for sharing that is
-    /// watched anyway (Privacy center, Presentation mode) and for
-    /// Mandara's recorder, starting no watch of its own.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dnd_screen_share: Option<bool>,
-    /// The `dnd_screen_share` defaults the table was written for: before
-    /// version 1 every save wrote the default `true`
-    /// ([`crate::upgrade`]). A file without it reads as 0.
-    #[serde(default)]
-    pub screen_share_version: u32,
+    /// Do not disturb while the screen is being shared or recorded, as far
+    /// as the shell knows: Mandara's recorder, and screen-cast portal
+    /// shares while the portal is watched (Privacy center, Presentation
+    /// mode, or `dnd_watch_screen_share`).
+    pub dnd_screen_share: bool,
+    /// Notifications watch the screen-cast portal themselves, so any share
+    /// turns do not disturb on (with `dnd_screen_share`). Opt-in: builds
+    /// before it never write it, so no older default, profile or salvaged
+    /// file can start the watch.
+    pub dnd_watch_screen_share: bool,
     /// Do not disturb while the focused window is fullscreen.
     pub dnd_fullscreen: bool,
     /// Do not disturb every day between `quiet_from` and `quiet_to`.
@@ -168,20 +166,6 @@ pub struct NotificationsConfig {
     pub quiet_to: String,
     /// Per-app rules, first match wins.
     pub rules: Vec<NotificationRule>,
-}
-
-impl NotificationsConfig {
-    /// "While sharing the screen" was switched on: it has the screen
-    /// watched for itself.
-    pub fn dnd_watches_screen_share(&self) -> bool {
-        self.dnd_screen_share == Some(true)
-    }
-
-    /// A screen share (one watched anyway, or Mandara's recorder) turns do
-    /// not disturb on: unless switched off.
-    pub fn dnd_on_screen_share(&self) -> bool {
-        self.dnd_screen_share != Some(false)
-    }
 }
 
 impl Default for NotificationsConfig {
@@ -217,8 +201,8 @@ impl Default for NotificationsConfig {
             history_swipe_px: defaults::HISTORY_SWIPE_PX,
             keep_dismissed: false,
             dnd_allow_critical: true,
-            dnd_screen_share: None,
-            screen_share_version: crate::upgrade::SCREEN_SHARE_DND_VERSION,
+            dnd_screen_share: true,
+            dnd_watch_screen_share: false,
             dnd_fullscreen: false,
             quiet_hours: false,
             quiet_from: defaults::QUIET_FROM.into(),

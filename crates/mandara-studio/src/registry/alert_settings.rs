@@ -230,7 +230,17 @@ pub fn entries() -> Vec<Setting> {
             "/notifications/dnd_screen_share",
             tk("While sharing the screen"),
             tk(
-                "Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder). Applies to shares that start after it's on and the shell is running. Switched on, Mandara watches sharing for it; until you choose, it follows only sharing that Privacy center or Presentation mode already watches",
+                "Quiet while your screen is shared or recorded: by Mandara's recorder, or through the screen-cast portal while something watches it (Privacy center, Presentation mode or “Watch for screen sharing”). Applies to shares that start after it's on and the shell is running",
+            ),
+            Toggle,
+        ),
+        s(
+            Notifications,
+            DND,
+            "/notifications/dnd_watch_screen_share",
+            tk("Watch for screen sharing"),
+            tk(
+                "Lets Notifications watch the screen-cast portal themselves, so any app sharing your screen turns do not disturb on, even with Privacy center and Presentation mode not watching. Off until you switch it on; only the screen is watched",
             ),
             Toggle,
         ),
@@ -836,6 +846,24 @@ mod tests {
     use super::*;
     use mandara_config::ShellConfig;
 
+    /// Both switches show exactly what is saved: "While sharing the
+    /// screen" on by default (and as older builds saved it), "Watch for
+    /// screen sharing" off until switched on.
+    #[test]
+    fn screen_share_switches_show_their_saved_values() {
+        let find = |path: &str| entries().into_iter().find(|s| s.path == path).expect("the toggle");
+        let (quiet, watch) = (find("/notifications/dnd_screen_share"), find("/notifications/dnd_watch_screen_share"));
+        let old = mandara_config::store::parse_text("[notifications]\ndnd_screen_share = true\n").unwrap();
+        for cfg in [ShellConfig::default(), old] {
+            assert_eq!(super::super::get(&cfg, &quiet).as_bool(), Some(true));
+            assert_eq!(super::super::get(&cfg, &watch).as_bool(), Some(false));
+            let on = super::super::set(&cfg, &watch, serde_json::Value::from(true)).unwrap();
+            assert!(on.notifications.dnd_watch_screen_share && on.notifications.dnd_screen_share);
+            let off = super::super::set(&cfg, &quiet, serde_json::Value::from(false)).unwrap();
+            assert!(!off.notifications.dnd_screen_share, "one click switches it off");
+        }
+    }
+
     #[test]
     fn alert_settings_round_trip_and_choices_are_valid() {
         let cfg = ShellConfig::default();
@@ -853,28 +881,6 @@ mod tests {
                     );
                 }
             }
-        }
-    }
-
-    /// "While sharing the screen" shows on only once switched on: unset
-    /// (a new or upgraded config) starts no watch, so it reads off, and a
-    /// click saves an explicit `true`, which has the screen watched.
-    #[test]
-    fn screen_share_quiet_shows_on_only_once_chosen() {
-        let setting = entries()
-            .into_iter()
-            .find(|s| s.path == "/notifications/dnd_screen_share")
-            .expect("the toggle");
-        let upgraded = mandara_config::store::parse_text("[notifications]\ndnd_screen_share = true\n").unwrap();
-        for cfg in [ShellConfig::default(), upgraded] {
-            assert_eq!(cfg.notifications.dnd_screen_share, None);
-            assert_eq!(super::super::get(&cfg, &setting).as_bool(), None, "reads off");
-            let on = super::super::set(&cfg, &setting, serde_json::Value::from(true)).unwrap();
-            assert_eq!(on.notifications.dnd_screen_share, Some(true));
-            assert!(on.notifications.dnd_watches_screen_share());
-            assert_eq!(super::super::get(&on, &setting).as_bool(), Some(true));
-            let off = super::super::set(&on, &setting, serde_json::Value::from(false)).unwrap();
-            assert!(!off.notifications.dnd_on_screen_share());
         }
     }
 

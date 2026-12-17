@@ -17,13 +17,12 @@ can switch off in Studio → Plugins without losing a setting.
   a note when the chip isn't on your bar. Switched off, Mandara stops
   watching your microphone and camera, and your screen too unless
   Presentation mode is set to follow screen sharing (then sharing still
-  shows its notice) or you switch on Notifications' "While sharing the
-  screen" (then sharing is still watched, quietly, so do not disturb still
-  starts for any app that shares your screen, not only Mandara's
-  recorder). Upgrading watches nothing new: that switch now shows off
-  until you switch it on, and until then it quiets only for Mandara's
-  recorder and for sharing that Privacy center or Presentation mode
-  already watches, as before. The
+  shows its notice) or you switch on Notifications' new "Watch for screen
+  sharing" (then sharing is still watched, quietly, so do not disturb
+  starts for any app that shares your screen). That switch is off until
+  you turn it on, also after an upgrade or when applying an older
+  profile. "While sharing the screen" keeps its place and value: it
+  quiets for Mandara's recorder and for any sharing that is watched. The
   page says which of these still watches, its indicators line says
   whether anything is watched at all, and the plugin's details list what
   it reaches (the sound server, the process list and the screen-sharing

@@ -218,6 +218,7 @@ fn apply(cfg: &ShellConfig, prev: Option<&ShellConfig>, cx: &mut App) {
             || p.plugins.removed != cfg.plugins.removed
             || presentation(p) != presentation(cfg)
             || p.notifications.dnd_screen_share != cfg.notifications.dnd_screen_share
+            || p.notifications.dnd_watch_screen_share != cfg.notifications.dnd_watch_screen_share
     }) {
         configure_privacy(cfg, cx);
     }
@@ -343,9 +344,16 @@ fn sync_auto_dnd(cx: &mut App) {
     let cfg = config(cx).read(cx).get().notifications.clone();
     let sharing = screen_shared(cx) || crate::recorder::is_recording(cx);
     let fullscreen = hub(cx).read(cx).focused.as_ref().is_some_and(|c| c.fullscreen);
-    for (i, on) in [cfg.dnd_on_screen_share() && sharing, cfg.dnd_fullscreen && fullscreen].into_iter().enumerate() {
+    for (i, on) in auto_dnd(&cfg, sharing, fullscreen).into_iter().enumerate() {
         update_auto(i, |r| r.want(on), cx);
     }
+}
+
+/// Whether sharing (one the shell knows of: Mandara's recorder, or a share
+/// the privacy monitor watches) and a fullscreen window want do not
+/// disturb. "Watch for screen sharing" only decides what is watched.
+fn auto_dnd(cfg: &mandara_config::alerts::NotificationsConfig, sharing: bool, fullscreen: bool) -> [bool; 2] {
+    [cfg.dnd_screen_share && sharing, cfg.dnd_fullscreen && fullscreen]
 }
 
 /// The automatic do-not-disturb reasons the shell decides (quiet hours are
@@ -748,6 +756,18 @@ pub fn register(r: &mut mandara_plugins::PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "While sharing the screen" still quiets for every share the shell
+    /// knows of, with "Watch for screen sharing" left off (the default).
+    #[test]
+    fn sharing_quiets_without_the_watch_opt_in() {
+        let cfg = mandara_config::alerts::NotificationsConfig::default();
+        assert!(!cfg.dnd_watch_screen_share);
+        assert_eq!(auto_dnd(&cfg, true, false), [true, false], "the recorder or a watched share");
+        assert_eq!(auto_dnd(&cfg, false, false), [false, false]);
+        let off = mandara_config::alerts::NotificationsConfig { dnd_screen_share: false, dnd_watch_screen_share: true, ..cfg };
+        assert_eq!(auto_dnd(&off, true, false), [false, false], "switched off, never quiet");
+    }
     use mandara_services::privacy::AppUse;
 
     #[test]

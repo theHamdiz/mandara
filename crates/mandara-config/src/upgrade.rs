@@ -57,14 +57,6 @@
 //!   the style does now ([`crate::bar_styles::upgrade`]), recorded so
 //!   picking another preset puts them back.
 //!
-//! * **`[notifications] screen_share_version`** — before version 1
-//!   `dnd_screen_share` ("While sharing the screen") was a plain switch,
-//!   on by default and written on every save, and it quieted only shares
-//!   something else watched. Since version 1 switching it on has the screen
-//!   watched for it, so an older `true` (the default every save wrote)
-//!   becomes unset: it still quiets for what is watched anyway, without
-//!   starting a watch the user never chose. An older `false` stays off.
-//!
 //! The upgrade is idempotent and runs in memory; the next write persists it.
 
 use crate::ShellConfig;
@@ -81,10 +73,6 @@ pub const LOCK_LOOK_VERSION: u32 = 1;
 /// The dock pin defaults this build ships: 1 keeps the launcher button in
 /// `pinned`.
 pub const DOCK_PINS_VERSION: u32 = 1;
-
-/// The "While sharing the screen" defaults this build ships: 1 makes an
-/// explicit `true` start the screen watch.
-pub const SCREEN_SHARE_DND_VERSION: u32 = 1;
 
 /// Built-ins that were on by default before version 1 and ship switched off
 /// since, each with the reason.
@@ -132,21 +120,7 @@ pub fn upgrade(cfg: &mut ShellConfig) -> bool {
     changed |= upgrade_depth_mask(cfg);
     changed |= cfg.dock.upgrade_launcher_button();
     changed |= crate::bar_styles::upgrade(cfg);
-    changed |= upgrade_screen_share_dnd(&mut cfg.notifications);
     changed
-}
-
-/// An older `dnd_screen_share = true` was the default every save wrote,
-/// not a choice to watch the screen: it becomes unset.
-fn upgrade_screen_share_dnd(n: &mut crate::alerts::NotificationsConfig) -> bool {
-    if n.screen_share_version >= SCREEN_SHARE_DND_VERSION {
-        return false;
-    }
-    if n.dnd_screen_share == Some(true) {
-        n.dnd_screen_share = None;
-    }
-    n.screen_share_version = SCREEN_SHARE_DND_VERSION;
-    true
 }
 
 /// The pre-0.5 subject-mask choice: `off` keeps the depth effect off.
@@ -241,29 +215,6 @@ fn upgrade_integrations(cfg: &mut ShellConfig) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Every save before version 1 wrote `dnd_screen_share = true`, so an
-    /// older `true` is no choice to watch the screen: it becomes unset. An
-    /// older `false` stays off, and a current `true` stays on.
-    #[test]
-    fn an_old_saved_screen_share_default_becomes_unset() {
-        let load = |text: &str| crate::store::parse_text(text).expect("a config").notifications;
-        let old = load("[notifications]\ndnd_screen_share = true\n");
-        assert_eq!((old.dnd_screen_share, old.screen_share_version), (None, SCREEN_SHARE_DND_VERSION));
-        assert_eq!(load("[notifications]\ndnd_screen_share = false\n").dnd_screen_share, Some(false));
-        let chosen = load("[notifications]\nscreen_share_version = 1\ndnd_screen_share = true\n");
-        assert_eq!(chosen.dnd_screen_share, Some(true), "a choice made since stays");
-        assert_eq!(load("[notifications]\nscreen_share_version = 1\n").dnd_screen_share, None);
-        // Unset is written as nothing, and the version as current, so the
-        // file reads back the same.
-        let mut cfg = ShellConfig::default();
-        let text = toml::to_string_pretty(&cfg).unwrap();
-        assert!(!text.contains("dnd_screen_share") && text.contains("screen_share_version = 1"));
-        assert!(!upgrade_screen_share_dnd(&mut cfg.notifications), "a new config needs no upgrade");
-        cfg.notifications.dnd_screen_share = Some(true);
-        let text = toml::to_string_pretty(&cfg).unwrap();
-        assert_eq!(crate::store::parse_text(&text).unwrap().notifications.dnd_screen_share, Some(true));
-    }
 
     /// A `[plugins]` / `[integrations]` / `[wallpaper]` excerpt as 0.1 wrote it.
     const V0_CONFIG: &str = r#"

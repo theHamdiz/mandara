@@ -642,7 +642,6 @@ const VERSIONED: &[(&str, &str)] = &[
     ("lock", "look_version"),
     ("desktop.widgets", "version"),
     ("dock", "pins_version"),
-    ("notifications", "screen_share_version"),
 ];
 
 /// Writes grain in full so a later import can tell this export from an older

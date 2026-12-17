@@ -12,11 +12,11 @@
 //!
 //! Two other features follow screen sharing on their own and are
 //! unaffected: Presentation mode set to follow sharing, and Notifications'
-//! "While sharing the screen" do not disturb. While either is on, the
-//! screen, and only the screen, is still watched for it ([`Watch`]). Do
-//! not disturb watches only once that switch was turned on: never chosen
-//! (and after an upgrade, where every save had written the old default),
-//! it quiets for sharing watched anyway but starts no watch.
+//! "Watch for screen sharing" (an opt-in, off by default, beside "While
+//! sharing the screen" do not disturb). While either is on, the screen,
+//! and only the screen, is still watched for it ([`Watch`]). Do not
+//! disturb alone starts no watch: it quiets for Mandara's recorder and for
+//! sharing watched anyway.
 //! Presentation mode's watch still shows the "Screen sharing" notice (and
 //! the Privacy chip, where placed); do not disturb's alone stays silent.
 
@@ -54,8 +54,8 @@ pub struct Watch {
     pub indicators: bool,
     /// Presentation mode follows screen sharing.
     pub presentation: bool,
-    /// Notifications' "While sharing the screen" was switched on (an unset
-    /// one quiets only for sharing watched anyway).
+    /// Notifications watch the screen for do not disturb: "Watch for screen
+    /// sharing", with "While sharing the screen" on.
     pub dnd: bool,
 }
 
@@ -64,10 +64,11 @@ impl Watch {
     /// `indicators_on`: [`monitor_allowed`]. `presentation`:
     /// `presentation::watches_screen_share`.
     pub fn of(indicators_on: bool, presentation: bool, cfg: &ShellConfig) -> Self {
-        Self::new(indicators_on, presentation, cfg.notifications.dnd_watches_screen_share(), &cfg.privacy)
+        let n = &cfg.notifications;
+        Self::new(indicators_on, presentation, n.dnd_screen_share && n.dnd_watch_screen_share, &cfg.privacy)
     }
 
-    /// `dnd`: Notifications' "While sharing the screen" was switched on.
+    /// `dnd`: Notifications watch the screen themselves ([`Self::of`]).
     pub fn new(indicators_on: bool, presentation: bool, dnd: bool, privacy: &PrivacyConfig) -> Self {
         let indicators = indicators_on && privacy.indicators && (privacy.microphone || privacy.camera || privacy.screen_share);
         Self { indicators, presentation, dnd }
@@ -184,36 +185,32 @@ mod tests {
         assert!(Watch::new(true, true, true, &no_screen).screen_shown(&no_screen));
     }
 
-    /// An upgrade must not start a watch nobody chose: "While sharing the
-    /// screen" left unset watches nothing by itself, still quiets for
-    /// sharing that Privacy center watches, and watches once switched on.
+    /// Only the new opt-in has the screen watched for do not disturb: not
+    /// the defaults, and not `dnd_screen_share = true`, which every older
+    /// save, profile and salvaged file carries.
     #[test]
-    fn only_a_chosen_do_not_disturb_starts_the_screen_watch() {
+    fn only_the_opt_in_watches_the_screen_for_do_not_disturb() {
         let parse = |text: &str| mandara_config::store::parse_text(text).expect("a config");
-        // Before: Privacy watches no screen, Presentation doesn't follow.
+        // Privacy watches no screen and Presentation doesn't follow sharing.
         let quiet = "[privacy]\nscreen_share = false\nmicrophone = false\ncamera = false\n";
-        let omitted = parse(quiet);
-        assert_eq!(Watch::of(true, false, &omitted).monitor(&omitted.privacy), None, "no watch for an unchosen switch");
-        // An older config wrote the default `true` on every save.
-        let upgraded = parse(&format!("{quiet}[notifications]\ndnd_screen_share = true\n"));
-        assert_eq!(upgraded.notifications.dnd_screen_share, None);
-        assert_eq!(Watch::of(true, false, &upgraded).monitor(&upgraded.privacy), None, "an upgrade starts no watch");
-        // Switched on, it watches the screen (only).
-        let mut chosen = omitted.clone();
-        chosen.notifications.dnd_screen_share = Some(true);
-        let watched = Watch::of(false, false, &chosen).monitor(&chosen.privacy).expect("watched for do not disturb");
+        let fresh = parse(quiet);
+        assert!(fresh.notifications.dnd_screen_share && !fresh.notifications.dnd_watch_screen_share);
+        assert_eq!(Watch::of(true, false, &fresh).monitor(&fresh.privacy), None, "defaults watch nothing");
+        assert_eq!(Watch::of(false, false, &ShellConfig::default()).monitor(&ShellConfig::default().privacy), None);
+        let old = parse(&format!("{quiet}[notifications]\ndnd_screen_share = true\n"));
+        assert_eq!(Watch::of(true, false, &old).monitor(&old.privacy), None, "an older saved config");
+        // A Full profile saved by an older build, applied now.
+        let profile: mandara_config::profiles::Profile = toml::from_str("name = \"Work\"\n[config.notifications]\ndnd_screen_share = true\n[config.privacy]\nscreen_share = false\nmicrophone = false\ncamera = false\n").expect("a profile");
+        let applied = mandara_config::profiles::apply(&fresh, &profile).expect("applies");
+        assert_eq!(Watch::of(true, false, &applied).monitor(&applied.privacy), None, "an older Full profile");
+        // The opt-in on: the screen, and only it, is watched.
+        let mut opted = fresh.clone();
+        opted.notifications.dnd_watch_screen_share = true;
+        let watched = Watch::of(false, false, &opted).monitor(&opted.privacy).expect("watched for do not disturb");
         assert!(watched.screen_share && !watched.microphone && !watched.camera);
-        assert!(chosen.notifications.dnd_on_screen_share());
-        // Unset, with Privacy watching the screen: it still follows shares.
-        let privacy_on = parse("");
-        assert_eq!(privacy_on.notifications.dnd_screen_share, None);
-        let w = Watch::of(true, false, &privacy_on);
-        assert!(!w.dnd && w.monitor(&privacy_on.privacy).is_some_and(|m| m.screen_share));
-        assert!(privacy_on.notifications.dnd_on_screen_share(), "sharing watched anyway still quiets");
-        // Switched off, it never quiets.
-        let mut off = privacy_on.clone();
-        off.notifications.dnd_screen_share = Some(false);
-        assert!(!off.notifications.dnd_on_screen_share() && !Watch::of(true, false, &off).dnd);
+        // With do not disturb for sharing off, the opt-in has nothing to do.
+        opted.notifications.dnd_screen_share = false;
+        assert_eq!(Watch::of(false, false, &opted).monitor(&opted.privacy), None);
     }
 
     #[test]

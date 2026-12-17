@@ -639,7 +639,7 @@ impl StudioView {
             let open = button("privacy-open-notifications", Section::Notifications.icon(), Section::Notifications.label(), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(Section::Notifications, cx)));
             rows.push(
                 grouped::row(Some("monitor"), t("Do not disturb watches screen sharing"))
-                    .caption(t("Notifications' “While sharing the screen” needs it, so sharing is still watched, without notices"))
+                    .caption(t("Notifications' “Watch for screen sharing” is on, so sharing is still watched, without notices"))
                     .wrap()
                     .trailing(open)
                     .render(stack, mono.clone(), p),
