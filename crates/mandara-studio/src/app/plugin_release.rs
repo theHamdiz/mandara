@@ -58,8 +58,9 @@ impl Seen {
 
     /// The entries switched off between `self` and `now`: on then and off
     /// now, or switched off (and maybe back on) in between. Only a count
-    /// that grew means a switch-off: Factory reset and Restore write a
-    /// config with lower (or no) counts while the plugin stays on.
+    /// that grew means a switch-off: Factory reset and Restore keep the
+    /// live counts, but a config written another way (by hand, or by an
+    /// older Mandara) may lower them while the plugin stays on.
     fn switched_off(self, now: Self) -> u32 {
         let counted = self.offs.iter().zip(now.offs).enumerate().filter(|(_, (then, now))| *now > **then).fold(0, |bits, (i, _)| bits | 1 << i);
         (self.on & !now.on) | counted
