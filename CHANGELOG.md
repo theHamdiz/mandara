@@ -38,16 +38,21 @@ can switch off in Studio → Plugins without losing a setting.
   can't be reached, Mandara keeps trying, waiting longer each time, until
   it can. Shares from apps that don't name their request are seen too, and
   a share from an app on the "Never report" list still turns on do not
-  disturb, while staying out of the indicators. One app can no longer
-  crowd out another's screen-sharing request, and requests nobody answered
+  disturb, while staying out of the indicators. A screen-sharing request
+  can no longer be pushed out by requests from another bus connection
+  (each connection has its own allowance, so a request is only turned
+  away when dozens of connections are all waiting at once), and requests
+  nobody answered
   are forgotten after an hour even on a busy system, so they can't block a
   new one. A share whose picker failed to close, or was closed before the
   portal had set it up, is still seen when it's granted after all, and a
   picker an app cancels without waiting for an answer frees its place at
-  once. Do not disturb now follows whether a share is running
-  at the moment the notification service applies it, so a share that ends
-  just as it starts can't hide your popups afterwards, or let them through
-  during the next share. If the camera or microphone watcher can't start,
+  once. When the notification service applies do not disturb, it uses the
+  newest sharing state the shell has seen rather than the one from when the
+  change was sent, so a share that ends just as it starts can't hide your
+  popups afterwards, or let them through during the next share. The shell
+  hears about a share a moment after it starts, so a popup in that first
+  moment can still show. If the camera or microphone watcher can't start,
   its indicator clears and Mandara tries again the next time you change a
   privacy setting. The screen-sharing settings now
   say that they apply to shares that start while they're on and the shell

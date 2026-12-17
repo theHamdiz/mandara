@@ -1262,7 +1262,16 @@ mod tests {
         p.apply(start_call(APP, &s, Some("r1"), 1));
         p.apply(close(6));
         p.apply(reply(OWNER, APP, 1, Some(&handle)));
+        assert!(!p.awaits_reply(OWNER, APP, 6), "that close is no longer followed");
         assert!(!p.apply(failed(OWNER, 6, true)));
+        assert_eq!(p.pending.len(), 1);
+        assert!(p.apply(answer(OWNER, &handle, PORTAL_OK)));
+        // Nor does its success end the request the portal named.
+        let mut p = Portal::new(Some(OWNER.into()));
+        p.apply(start_call(APP, &s, Some("r1"), 1));
+        p.apply(close(7));
+        p.apply(reply(OWNER, APP, 1, Some(&handle)));
+        p.apply(PortalEvent::Reply { sender: OWNER.into(), destination: APP.into(), serial: 7, answer: Answer::Done(None) });
         assert_eq!(p.pending.len(), 1);
         assert!(p.apply(answer(OWNER, &handle, PORTAL_OK)));
     }
