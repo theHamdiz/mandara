@@ -26,7 +26,7 @@ use crate::icons::icon;
 use crate::kit::{text, tokens};
 use crate::state::config;
 use mandara_plugins::extension::Access;
-use mandara_plugins::wasm::{EventValue, PluginEvent, RenderContext, SurfaceKind};
+use mandara_plugins::wasm::{Activation, EventValue, PluginEvent, RenderContext, SurfaceKind};
 
 mod brokers;
 mod reload;
@@ -334,21 +334,50 @@ fn after_render(id: &str, plugin: &Shared, cx: &mut App) {
 }
 
 /// Sends `event` to plugin `id`, runs what it queued and re-renders it.
-pub(crate) fn send_event(id: &str, plugin: &Shared, event: &PluginEvent, cx: &mut App) {
+pub(crate) fn send_event(id: &str, plugin: &Shared, event: &PluginEvent, activation: Activation, cx: &mut App) {
     if let Some(p) = plugin.borrow_mut().as_mut() {
-        p.on_event(event);
+        p.on_event(event, activation);
     }
     after_call(id, plugin, cx);
     views_of(id).notify(cx);
 }
 
-/// The event sink for an extension view of plugin `d`.
+/// The event sink for an extension view of plugin `d`: its events come
+/// from the view's own input handlers (clicks, keys, typing), the
+/// person's gesture.
 pub(crate) fn sink_for(d: &Discovered) -> plugin_view::Sink {
     let declared = d.clone();
     Rc::new(move |event, _window, cx| {
         let plugin = instance(&declared, cx);
-        send_event(&declared.id, &plugin, &event, cx);
+        send_event(&declared.id, &plugin, &event, Activation::User, cx);
     })
+}
+
+thread_local! {
+    /// Set while an input handler runs what the person chose (a launcher
+    /// result they clicked or pressed Enter on): plugin commands and
+    /// launcher choices it reaches are their gesture. Nothing else sets
+    /// it: `mandara msg` (shortcuts, hooks, scripts), timers and agents run
+    /// the same commands as automatic.
+    static GESTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` as the person's own input (see [`GESTURE`]). Only input
+/// handlers call this.
+pub fn as_gesture<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            GESTURE.set(self.0);
+        }
+    }
+    let _restore = Restore(GESTURE.replace(true));
+    f()
+}
+
+/// Where a plugin command or launcher choice runs from now.
+fn activation() -> Activation {
+    if GESTURE.get() { Activation::User } else { Activation::Automatic }
 }
 
 /// Resolves plugin `id`'s image handles: only ones its live instance
@@ -1000,7 +1029,9 @@ const MAX_GLOBAL_PROVIDERS: usize = 2;
 const MAX_COMMAND_WORD: usize = 256;
 
 /// `plugins run <plugin> <command> [args…]`: runs a command plugin.toml's
-/// `[[commands]]` declares (a user gesture for the plugin).
+/// `[[commands]]` declares: the person's gesture only when an input
+/// handler runs it ([`as_gesture`]), never from `mandara msg`, a hook or a
+/// timer.
 pub fn run_command(plugin: &str, words: &[String], cx: &mut App) -> Result<(), String> {
     let d = discovered(plugin).ok_or_else(|| format!("no plugin `{plugin}`"))?;
     let name = words.first().ok_or("a command name is needed")?;
@@ -1018,7 +1049,7 @@ pub fn run_command(plugin: &str, words: &[String], cx: &mut App) -> Result<(), S
         return Err(format!("`{plugin}` isn't running"));
     }
     let event = PluginEvent { context: RenderContext { surface: SurfaceKind::Launcher, outlet: String::new(), instance: String::new(), width: 0.0, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() }, node: String::new(), action: name.clone(), value: EventValue::Command(words.to_vec()) };
-    send_event(plugin, &shared, &event, cx);
+    send_event(plugin, &shared, &event, activation(), cx);
     Ok(())
 }
 
@@ -1145,7 +1176,9 @@ pub fn settle_launcher(cx: &mut App) -> Vec<String> {
     plugins
 }
 
-/// `plugins launch <plugin> <provider> <hit>`: a launcher result was chosen.
+/// `plugins launch <plugin> <provider> <hit>`: a launcher result was
+/// chosen (the person's gesture only when the launcher's input handler
+/// runs it, [`as_gesture`]).
 pub fn launch(plugin: &str, provider: &str, hit: &str, cx: &mut App) -> Result<(), String> {
     let d = discovered(plugin).filter(|d| d.launcher.iter().any(|l| l.id == provider)).ok_or_else(|| format!("no launcher provider {plugin}/{provider}"))?;
     if !cx.global::<PluginRegistry>().is_enabled(plugin, &config(cx).read(cx).get().plugins) {
@@ -1153,7 +1186,7 @@ pub fn launch(plugin: &str, provider: &str, hit: &str, cx: &mut App) -> Result<(
     }
     let shared = instance(&d, cx);
     let event = PluginEvent { context: RenderContext { surface: SurfaceKind::Launcher, outlet: provider.to_string(), instance: String::new(), width: 0.0, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() }, node: String::new(), action: String::new(), value: EventValue::Launch(hit.to_string()) };
-    send_event(plugin, &shared, &event, cx);
+    send_event(plugin, &shared, &event, activation(), cx);
     Ok(())
 }
 
@@ -1276,6 +1309,53 @@ pub fn watch(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    /// Only an input handler makes a plugin command or launcher choice the
+    /// person's gesture: anything else runs them as automatic, and the
+    /// scope ends with its handler, even one that fails.
+    #[test]
+    fn only_input_handlers_make_a_gesture() {
+        use mandara_plugins::wasm::Activation;
+        assert_eq!(super::activation(), Activation::Automatic);
+        super::as_gesture(|| {
+            assert_eq!(super::activation(), Activation::User);
+            super::as_gesture(|| ());
+            assert_eq!(super::activation(), Activation::User, "a nested scope keeps it");
+        });
+        assert_eq!(super::activation(), Activation::Automatic);
+        let _ = std::panic::catch_unwind(|| super::as_gesture(|| panic!("a handler that fails")));
+        assert_eq!(super::activation(), Activation::Automatic, "it ends with its handler");
+    }
+
+    /// The launcher's own Enter / click is the one place that runs plugin
+    /// commands as a gesture: `mandara msg plugins run` (shortcuts, hooks,
+    /// scripts), `launcher run` and the agent never do.
+    #[test]
+    fn only_the_launchers_input_runs_a_gesture() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut callers = Vec::new();
+        let mut stack = vec![src.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let code = &text[..text.find("\n#[cfg(test)]\nmod ").unwrap_or(text.len())];
+                    if code.matches("as_gesture(").count() > usize::from(path.ends_with("plugins/external.rs")) {
+                        callers.push(path.strip_prefix(&src).unwrap().display().to_string());
+                    }
+                }
+            }
+        }
+        assert_eq!(callers, ["overlays.rs"]);
+        let overlays = include_str!("../overlays.rs");
+        let overlays = &overlays[..overlays.find("\n#[cfg(test)]\nmod ").unwrap_or(overlays.len())];
+        assert_eq!(overlays.matches("execute(effect, force_launch, true, cx)").count(), 1, "the launcher's Enter / click");
+        assert!(!overlays.contains("execute(effect, false, true"), "`launcher run` over IPC is no gesture");
+        assert!(!include_str!("../overlays/launcher_agent.rs").contains(", true, cx)"), "nor is the agent");
+    }
+
     /// Every renderer of a plugin's view (bar, panel, sidebar, desktop
     /// card, Studio page and tab) asks for its `refresh-ms` redraw before
     /// it draws, so a Studio page refreshes like the shell's surfaces.

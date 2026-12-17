@@ -549,12 +549,13 @@ impl WasmPlugin {
         Ok(Some(view))
     }
 
-    /// Sends an input event (a click, typing, a key, a list range, a
-    /// launcher choice).
-    pub fn on_event(&mut self, event: &PluginEvent) {
-        // Input from the person (or a command they ran) is a user gesture;
-        // list scrolling and broker replies are not.
-        let activated = !matches!(event.value, EventValue::Range(_) | EventValue::Replies(_));
+    /// Sends an event (a click, typing, a key, a list range, a launcher
+    /// choice, a command). `activation` says where it came from: only the
+    /// host's own input handlers pass [`Activation::User`], so a command a
+    /// hook, a script, a timer or an agent runs is never a gesture. List
+    /// scrolling and broker replies never are either.
+    pub fn on_event(&mut self, event: &PluginEvent, activation: Activation) {
+        let activated = activation == Activation::User && !matches!(event.value, EventValue::Range(_) | EventValue::Replies(_));
         self.store.data_mut().activated = activated;
         self.call("on-event", |b, s| b.call_on_event(s, event));
         self.store.data_mut().activated = false;
@@ -573,7 +574,7 @@ impl WasmPlugin {
             return false;
         }
         let replies = self.store.data_mut().broker.take_replies().into_iter().map(|(id, outcome)| Reply { id, outcome }).collect();
-        self.on_event(&PluginEvent { context: context.clone(), node: String::new(), action: String::new(), value: EventValue::Replies(replies) });
+        self.on_event(&PluginEvent { context: context.clone(), node: String::new(), action: String::new(), value: EventValue::Replies(replies) }, Activation::Automatic);
         true
     }
 
@@ -806,6 +807,19 @@ pub const MAX_ID_LEN: usize = 64;
 
 /// Plugin ids: 1–64 lowercase ASCII letters, digits, `-` and `_` (the
 /// marketplace refuses anything else).
+/// Whether an event comes from the person's own input in the host (a
+/// click or key press in the plugin's view, a launcher result they chose):
+/// only then may the plugin do what needs a gesture
+/// ([`extension::Capability::needs_activation`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activation {
+    /// The host's input handlers: the person's own gesture.
+    User,
+    /// Anything else: a command a hook, script, shortcut, timer or agent
+    /// ran over IPC, a broker reply, a list scrolling.
+    Automatic,
+}
+
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_ID_LEN && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }

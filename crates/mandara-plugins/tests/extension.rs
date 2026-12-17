@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use mandara_plugins::extension::{self, Access, Capability};
-use mandara_plugins::wasm::{EventValue, ImageEntry, ImageOrigin, Kind, Palette, PluginEvent, RenderContext, SurfaceKind, WasmPlugin};
+use mandara_plugins::wasm::{Activation, EventValue, ImageEntry, ImageOrigin, Kind, Palette, PluginEvent, RenderContext, SurfaceKind, WasmPlugin};
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
@@ -65,7 +65,7 @@ fn log(p: &mut WasmPlugin) -> String {
 }
 
 fn click(p: &mut WasmPlugin, action: &str) {
-    p.on_event(&PluginEvent { context: context(), node: action.into(), action: action.into(), value: EventValue::Activate });
+    p.on_event(&PluginEvent { context: context(), node: action.into(), action: action.into(), value: EventValue::Activate }, Activation::User);
 }
 
 fn use_scratch_cache() {
@@ -149,7 +149,7 @@ fn file_reads_need_the_new_permission_and_binary_requests_use_the_existing_host_
     let declared = ["files.folders".into(), "files.read".into(), "net:api.example.com".into()];
     let mut plugin = extension("ok", Access::new(&declared, &["files.folders".into(), "net:api.example.com".into()])).unwrap();
     let request = |plugin: &mut WasmPlugin, capability: &str, operation: &str| {
-        plugin.on_event(&PluginEvent { context: context(), node: String::new(), action: "request".into(), value: EventValue::Command(vec!["request".into(), capability.into(), operation.into(), "{}".into()]) });
+        plugin.on_event(&PluginEvent { context: context(), node: String::new(), action: "request".into(), value: EventValue::Command(vec!["request".into(), capability.into(), operation.into(), "{}".into()]) }, Activation::User);
     };
     request(&mut plugin, "files.read", "entries");
     assert!(plugin.take_requests().is_empty());
@@ -173,15 +173,20 @@ fn settings_and_public_pictures_follow_their_grants_and_scope() {
     let declared = ["settings:/style".into(), "settings:/bar/height".into(), "net.images".into()];
     let mut plugin = extension("ok", Access::new(&declared, &[])).unwrap();
     let request = |plugin: &mut WasmPlugin, capability: &str, operation: &str, payload: serde_json::Value| {
-        plugin.on_event(&PluginEvent { context: context(), node: String::new(), action: "request".into(), value: EventValue::Command(vec!["request".into(), capability.into(), operation.into(), payload.to_string()]) });
+        plugin.on_event(&PluginEvent { context: context(), node: String::new(), action: "request".into(), value: EventValue::Command(vec!["request".into(), capability.into(), operation.into(), payload.to_string()]) }, Activation::User);
         plugin.take_requests()
     };
     let radius = serde_json::json!({"pointer": "/style/radius_scale", "value": 1.2});
     assert!(request(&mut plugin, "settings:/style", "set", radius.clone()).is_empty(), "declared but not granted");
     assert!(log(&mut plugin).contains("hasn't been granted"));
     plugin.set_access(Access::new(&declared, &declared));
+    // A command a hook, a script or a timer runs is no gesture: the same
+    // command, delivered as automatic, can't change a setting.
+    plugin.on_event(&PluginEvent { context: context(), node: String::new(), action: "request".into(), value: EventValue::Command(vec!["request".into(), "settings:/style".into(), "set".into(), radius.to_string()]) }, Activation::Automatic);
+    assert!(plugin.take_requests().is_empty(), "an automatic command is no gesture");
+    assert!(log(&mut plugin).contains("only works right after a click"));
     let queued = request(&mut plugin, "settings:/style", "set", radius);
-    assert_eq!(queued.len(), 1, "a command is a gesture: {}", log(&mut plugin));
+    assert_eq!(queued.len(), 1, "a command the person ran is a gesture: {}", log(&mut plugin));
     assert_eq!(queued[0].capability, Capability::Settings("/style".into()));
     assert_eq!(request(&mut plugin, "settings:/bar/height", "get", serde_json::json!({"pointer": "/bar/height"})).len(), 1);
     assert!(request(&mut plugin, "settings:/style", "set", serde_json::json!({"pointer": "/theme/mode", "value": "dark"})).is_empty(), "outside the declared scope");
@@ -201,7 +206,7 @@ fn downloaded_image_handles_reach_the_guest_view_and_expire_with_the_grant() {
     use_scratch_cache();
     let permissions = ["net:example.com".into()];
     let mut plugin = extension("live", Access::new(&permissions, &permissions)).unwrap();
-    plugin.on_event(&PluginEvent { context: context(), node: String::new(), action: "request".into(), value: EventValue::Command(vec!["request".into(), "net:example.com".into(), "fetch-image".into(), "{}".into()]) });
+    plugin.on_event(&PluginEvent { context: context(), node: String::new(), action: "request".into(), value: EventValue::Command(vec!["request".into(), "net:example.com".into(), "fetch-image".into(), "{}".into()]) }, Activation::User);
     let request = plugin.take_requests().pop().unwrap();
     let image = plugin.issue_image(ImageEntry { path: "/thumbnail.png".into(), origin: ImageOrigin::Network("example.com".into()) }).unwrap();
     assert!(plugin.deliver(request.id, Ok(serde_json::json!({"status":200,"image":image}).to_string())));
@@ -356,7 +361,7 @@ fn private_storage_persists_through_the_host_and_is_bounded() {
 fn commands_reach_the_plugin_as_a_gesture() {
     use_scratch_cache();
     let mut p = extension("ok", Access::default()).unwrap();
-    p.on_event(&PluginEvent { context: context(), node: String::new(), action: "remind".into(), value: EventValue::Command(vec!["remind".into(), "tonight".into()]) });
+    p.on_event(&PluginEvent { context: context(), node: String::new(), action: "remind".into(), value: EventValue::Command(vec!["remind".into(), "tonight".into()]) }, Activation::User);
     assert!(log(&mut p).contains("command remind tonight"));
 }
 

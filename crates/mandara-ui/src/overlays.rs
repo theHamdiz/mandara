@@ -1571,8 +1571,10 @@ fn notify_failure(command: &str, err: String, cx: &mut App) {
 
 /// Runs a command line through the documented command registry; errors
 /// (and pending failures) surface as notifications, and so do the replies of
-/// read-only commands ([`OUTPUT_COMMANDS`], `… status`).
-fn run_command(words: Vec<String>, cx: &mut App) {
+/// read-only commands ([`OUTPUT_COMMANDS`], `… status`). `gesture`: the
+/// person chose it in the launcher just now, so a plugin command or
+/// launcher result it reaches is their gesture.
+fn run_command(words: Vec<String>, gesture: bool, cx: &mut App) {
     let registry = cx
         .global::<mandara_plugins::PluginRegistry>()
         .commands
@@ -1583,9 +1585,17 @@ fn run_command(words: Vec<String>, cx: &mut App) {
     });
     // Run as from inside the shell even when `launcher run` came over IPC:
     // nothing typed into the launcher is a held-modifier gesture.
-    match crate::dismiss::with_origin(crate::dismiss::Origin::InProcess, cx, |cx| {
-        registry.execute(&words, cx)
-    }) {
+    let run = |cx: &mut App| {
+        crate::dismiss::with_origin(crate::dismiss::Origin::InProcess, cx, |cx| {
+            registry.execute(&words, cx)
+        })
+    };
+    let output = if gesture {
+        crate::plugins::external::as_gesture(|| run(cx))
+    } else {
+        run(cx)
+    };
+    match output {
         Ok(mandara_plugins::Output::Pending(rx)) => {
             cx.spawn(async move |cx| {
                 let result = rx.recv().await;
@@ -1801,8 +1811,10 @@ fn after_launcher_closed(cx: &mut App, f: impl FnOnce(&mut App) + 'static) {
 
 /// Carries out an effect (after the launcher started closing).
 /// `force_launch`: Shift/Ctrl+Enter — always start another instance even when
-/// `running_apps = "focus"`. Desktop actions always launch.
-fn execute(effect: Effect, force_launch: bool, cx: &mut App) {
+/// `running_apps = "focus"`. Desktop actions always launch. `gesture`: the
+/// person chose it (a click or Enter in the launcher), not `launcher run`
+/// over IPC or the agent ([`run_command`]).
+fn execute(effect: Effect, force_launch: bool, gesture: bool, cx: &mut App) {
     match effect {
         Effect::Prompt(_) => {}
         Effect::App(app) => {
@@ -1849,7 +1861,7 @@ fn execute(effect: Effect, force_launch: bool, cx: &mut App) {
                 .any(|w| AFTER_CLOSE.iter().any(|l| starts_with_line(w, l)));
             let run = move |cx: &mut App| {
                 for words in lines {
-                    run_command(words, cx);
+                    run_command(words, gesture, cx);
                 }
             };
             if wait {
@@ -2456,12 +2468,13 @@ pub fn run_json(args: &[String], cx: &mut App) -> Result<mandara_plugins::Output
                 Effect::Prompt(_) => {}
                 effect => {
                     launcher_ext::record_use(&usage_key(item), &config(cx).read(cx).snapshot());
-                    // As from the launcher: it closes, then the effect runs.
+                    // As from the launcher: it closes, then the effect runs
+                    // (over IPC, so it is no gesture of the person's).
                     let s = shell(cx);
                     if s.read(cx).launcher_open {
                         s.update(cx, |s, cx| s.set_launcher(false, cx));
                     }
-                    execute(effect, false, cx);
+                    execute(effect, false, false, cx);
                 }
             }
         }
@@ -3288,7 +3301,8 @@ impl LauncherView {
             effect => {
                 launcher_ext::record_use(&usage_key(item), &config(cx).read(cx).snapshot());
                 self.close(cx);
-                execute(effect, force_launch, cx);
+                // Enter or a click: the person's own gesture.
+                execute(effect, force_launch, true, cx);
             }
         }
     }
