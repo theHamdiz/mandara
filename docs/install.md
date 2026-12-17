@@ -183,9 +183,9 @@ Up to 0.53, the AI Shell Agent, the wallpaper generator and Boot look were
 built into `mandara`. They now live in companions, so the update itself
 brings only the new `mandara`. The first time the new version starts, it
 looks for the companions the features you use need: the agent when it is
-on or set up, the wallpaper generator when its plugin or its schedule is
-on, and Boot look when its plugin is on. Nothing is downloaded for a
-feature you don't use.
+on or set up, the wallpaper generator when its plugin is on (its schedule
+runs only then), and Boot look when its plugin is on. Nothing is
+downloaded for a feature you don't use.
 
 - **Installed with `mandara install`** (Mandara updates itself): the
   missing companions are installed quietly in the background, from the

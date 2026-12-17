@@ -129,8 +129,8 @@ Mandara.
 - **Updates:** Studio → About → Update now updates every installed
   companion together with Mandara, and rolling back puts both back. It
   also adds a missing companion that a feature you use needs: the agent
-  when it is on or set up, the wallpaper generator when its plugin or its
-  schedule is on, Boot look when its plugin is on; it never downloads one
+  when it is on or set up, the wallpaper generator when its plugin is on,
+  Boot look when its plugin is on; it never downloads one
   for a feature you don't use. Companions are downloaded and checked before
   Mandara itself is replaced, then put in place together with it. A
   companion that can't be updated (its download failed, say) keeps its old

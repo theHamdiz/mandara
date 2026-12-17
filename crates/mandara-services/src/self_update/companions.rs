@@ -139,12 +139,13 @@ pub fn opt_in_plugin_on(plugins: &mandara_config::PluginsConfig, id: &str) -> bo
 ///
 /// - the AI Shell Agent, when it is switched on or its settings were
 ///   changed from the defaults;
-/// - the wallpaper generator, when its plugin is on or its schedule is;
+/// - the wallpaper generator, when its plugin is on (its schedule runs
+///   only then, so a schedule left on with the plugin off needs nothing);
 /// - Boot look, when its plugin is on.
 pub fn wanted_by(config: &mandara_config::ShellConfig) -> Wanted {
     let agent = &config.launcher.agent;
     let agent_used = agent.enabled || *agent != mandara_config::agent::AgentConfig::default();
-    let wallgen_used = opt_in_plugin_on(&config.plugins, mandara_config::wallgen::WALLGEN_ID) || mandara_config::wallgen::WallgenSettings::from_plugins(&config.plugins).schedule.enabled;
+    let wallgen_used = opt_in_plugin_on(&config.plugins, mandara_config::wallgen::WALLGEN_ID);
     let boot_used = opt_in_plugin_on(&config.plugins, BOOT_LOOK_PLUGIN);
     let mut wanted = Wanted::NONE;
     for (companion, used) in [(&AGENT, agent_used), (&WALLGEN, wallgen_used), (&BOOT_LOOK, boot_used)] {
@@ -2053,8 +2054,9 @@ mod tests {
     }
 
     /// Only the features in use want their companions: the agent when it
-    /// is on or set up, the wallpaper generator when its plugin or its
-    /// schedule is on, Boot look when its plugin is on.
+    /// is on or set up, the wallpaper generator when its plugin is on (not
+    /// for a schedule left on with the plugin off: it never runs then),
+    /// Boot look when its plugin is on.
     #[test]
     fn only_features_in_use_want_their_companions() {
         let config = |toml: &str| -> mandara_config::ShellConfig { toml::from_str(toml).unwrap() };
@@ -2063,7 +2065,8 @@ mod tests {
         assert_eq!(wanted("[launcher.agent]\nenabled = true"), ["agent"]);
         assert_eq!(wanted("[launcher.agent]\nengine = 'qwen'"), ["agent"], "set up, even while it is off");
         assert_eq!(wanted("[plugins]\nenabled = ['wallpaper-generator']"), ["wallgen"]);
-        assert_eq!(wanted("[plugins.settings.wallpaper-generator.schedule]\nenabled = true"), ["wallgen"], "a schedule counts with the plugin off");
+        assert_eq!(wanted("[plugins.settings.wallpaper-generator.schedule]\nenabled = true"), Vec::<&str>::new(), "a schedule left on with the plugin off never runs");
+        assert_eq!(wanted("[plugins]\nenabled = ['wallpaper-generator']\n[plugins.settings.wallpaper-generator.schedule]\nenabled = true"), ["wallgen"]);
         assert_eq!(wanted("[plugins]\nenabled = ['boot-look', 'wallpaper-generator']\ndisabled = ['wallpaper-generator']"), ["boot-look"]);
         assert_eq!(wanted("[plugins]\nenabled = ['boot-look']\nremoved = ['boot-look']"), Vec::<&str>::new());
         assert_eq!(wanted("[launcher.agent]\nenabled = true\n[plugins]\nenabled = ['boot-look', 'wallpaper-generator']"), ["agent", "wallgen", "boot-look"]);

@@ -124,12 +124,15 @@ overview you open.
   features you use need, quietly and from the same signed release, when
   Mandara installed itself; if that fails, one notification says why and
   offers Install, and a package install is asked to update its package.
-  Nothing is downloaded for a feature you don't use. Later updates add a
+  Nothing is downloaded for a feature you don't use (a generator
+  schedule left on while its plugin is off counts as unused, since it
+  never runs then). Later updates add a
   missing companion a feature you use needs too, download companions
   before Mandara itself is replaced and then put them in place together,
   and every message about a companion sends you to its own Studio page.
   A notice that couldn't be shown is shown at the next start instead of
-  being lost, the Install button answers only Mandara's own notification
+  being lost, its Install button still works after Mandara restarts, the
+  Install button answers only Mandara's own notification
   and only installs a companion a feature you use still needs, and the
   half-written companion files an update cut off by a crash or power cut
   leaves are tidied away by the next update or start. (#321)

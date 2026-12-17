@@ -8,8 +8,9 @@
 //! shown, so one the notification service couldn't take is looked at again
 //! at the next start. A failure posts one notification with an Install
 //! action, which the shell answers here ([`install`]), and only for a
-//! notification it posted itself. Nothing is downloaded for a feature not
-//! in use.
+//! notification it posted itself; those offers are kept in the cache folder
+//! ([`OFFERS_FILE`]), so a notification kept in the history across a
+//! restart still installs. Nothing is downloaded for a feature not in use.
 
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
@@ -28,6 +29,11 @@ const STARTUP_DELAY: Duration = Duration::from_secs(20);
 
 /// The start of the notification service's answer to a post (`posted <id>`).
 const POSTED_PREFIX: &str = "posted ";
+
+/// Where the shell's offers ([`Offers`]) are kept in the cache folder: the
+/// notification history outlives the shell, and its Install button with it
+/// (ids are never reused: the service goes on from the highest kept).
+const OFFERS_FILE: &str = "companions-offered.json";
 
 thread_local! {
     /// Companions an Install action is installing now (one at a time each).
@@ -51,6 +57,25 @@ impl Offers {
         self.0.push((id, companion));
     }
 
+    /// The offers as kept in [`OFFERS_FILE`]: `[id, companion id]` pairs.
+    fn to_json(&self) -> Vec<u8> {
+        let pairs: Vec<(u32, &str)> = self.0.iter().map(|&(id, c)| (id, c.id)).collect();
+        serde_json::to_vec(&pairs).unwrap_or_default()
+    }
+
+    /// [`Self::to_json`] read back; a companion this version doesn't know,
+    /// or a file it can't read, offers nothing.
+    fn from_json(bytes: &[u8]) -> Offers {
+        let pairs: Vec<(u32, String)> = serde_json::from_slice(bytes).unwrap_or_default();
+        let mut offers = Offers::default();
+        for (id, companion) in pairs {
+            if let Some(c) = companions::find(&companion) {
+                offers.offer(id, c);
+            }
+        }
+        offers
+    }
+
     /// The companion the action `key` of notification `id` installs, when
     /// that notification is the shell's offer for it and still there
     /// (`alive`); the offer is answered then. `None`: it isn't one.
@@ -62,7 +87,36 @@ impl Offers {
     }
 }
 
+/// [`OFFERS_FILE`] in the cache folder.
+fn offers_file() -> std::path::PathBuf {
+    mandara_config::paths::cache_dir().join(OFFERS_FILE)
+}
+
+/// Keeps the offers as they are now ([`OFFERS_FILE`]), off the UI thread;
+/// none left removes the file.
+fn keep_offers(cx: &App) {
+    let (json, none) = OFFERS.with_borrow(|o| (o.to_json(), o.0.is_empty()));
+    cx.background_executor()
+        .spawn(async move {
+            let file = offers_file();
+            let kept = if none {
+                std::fs::remove_file(&file).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(|e| e.to_string())
+            } else {
+                mandara_config::write_atomic(&file, &json).map_err(|e| e.to_string())
+            };
+            if let Err(e) = kept {
+                tracing::warn!("the offers to install companions couldn't be kept: {e}");
+            }
+        })
+        .detach();
+}
+
 pub fn init(cx: &mut App) {
+    // The offers of an earlier run whose notifications may still be in the
+    // history: answered as if posted now ([`Offers::take`] drops those gone).
+    if let Ok(bytes) = std::fs::read(offers_file()) {
+        OFFERS.set(Offers::from_json(&bytes));
+    }
     cx.spawn(async move |cx: &mut AsyncApp| {
         cx.background_executor().timer(STARTUP_DELAY).await;
         let wanted = cx.update(|cx| companions::wanted_by(config(cx).read(cx).get()));
@@ -94,6 +148,7 @@ async fn post(summary: String, body: String, offer: Option<&'static Companion>, 
     let id = posted_id(&reply.recv().await.ok()?.ok()?)?;
     if let Some(companion) = offer {
         OFFERS.with_borrow_mut(|o| o.offer(id, companion));
+        cx.update(|cx| keep_offers(cx));
     }
     Some(id)
 }
@@ -115,7 +170,9 @@ pub fn install(id: u32, key: &str, cx: &mut App) {
     }
     let hub = hub(cx);
     let items = &hub.read(cx).notifications.items;
-    let Some(companion) = OFFERS.with_borrow_mut(|o| o.take(id, key, |i| items.iter().any(|n| n.id == i))) else {
+    let taken = OFFERS.with_borrow_mut(|o| o.take(id, key, |i| items.iter().any(|n| n.id == i)));
+    keep_offers(cx);
+    let Some(companion) = taken else {
         tracing::warn!("ignored {key} on notification {id}: the shell didn't offer it there");
         return;
     };
@@ -197,6 +254,22 @@ mod tests {
         assert_eq!(offers.0.len(), 1, "only the live offer is kept");
         assert_eq!(offers.take(10, &key(&WALLGEN), alive).map(|c| c.id), Some("wallgen"));
         assert!(offers.0.is_empty());
+    }
+
+    /// The offers outlive the shell: read back after a restart, the same
+    /// notification's Install action is answered, and only that one.
+    #[test]
+    fn an_offer_is_answered_after_a_restart() {
+        let key = |c: &companions::Companion| companions::install_action(c).0;
+        let mut offers = Offers::default();
+        offers.offer(7, &AGENT);
+        offers.offer(8, &WALLGEN);
+        let mut again = Offers::from_json(&offers.to_json());
+        assert_eq!(again.take(9, &key(&AGENT), |_| true), None, "another notification");
+        assert_eq!(again.take(7, &key(&AGENT), |_| true).map(|c| c.id), Some("agent"));
+        assert_eq!(again.take(8, &key(&WALLGEN), |_| true).map(|c| c.id), Some("wallgen"));
+        assert!(Offers::from_json(br#"[[3, "not-a-companion"]]"#).0.is_empty(), "an unknown companion offers nothing");
+        assert!(Offers::from_json(b"garbage").0.is_empty());
     }
 
     #[test]
