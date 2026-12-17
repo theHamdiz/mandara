@@ -31,6 +31,13 @@ const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 const RESYNC_PLAYING: Duration = Duration::from_secs(5);
 /// Fallback re-read while nothing plays (signals cover real changes).
 const RESYNC_IDLE: Duration = Duration::from_secs(30);
+/// How long a player may take to answer. One that doesn't is left out for
+/// [`RESYNC_IDLE`], so a frozen player never holds up the others.
+const CALL_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long until album art that couldn't be loaded is tried again.
+const ART_RETRY: Duration = Duration::from_secs(15);
+/// The longest an album-art download may take.
+const ART_TIMEOUT: Duration = Duration::from_secs(30);
 /// Snapshots buffered for the UI.
 const UPDATE_QUEUE: usize = 16;
 /// Commands buffered from the UI and CLI.
@@ -268,11 +275,12 @@ pub fn spawn_media_service() -> MediaService {
 }
 
 /// Resolved album art shared between the actor and download threads. An
-/// entry with no path is either in flight or failed; either way it is not
-/// re-fetched.
+/// entry with no path is either in flight or failed; a failed one is
+/// fetched again after [`ART_RETRY`].
 #[derive(Clone, Default)]
 struct ArtEntry {
     path: Option<PathBuf>,
+    failed_at: Option<Instant>,
     seeds: Vec<SeedColor>,
 }
 
@@ -303,9 +311,11 @@ type ArtCache = Arc<Mutex<ArtMap>>;
 /// against it until either channel closes.
 async fn run(updates: async_channel::Sender<Option<MediaState>>, commands: async_channel::Receiver<Envelope>) -> Result<()> {
     // Private connection: its signal streams must never stall other actors.
-    let conn = crate::runtime::connect(zbus::connection::Builder::session()?).await?;
-    let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
+    let conn = crate::runtime::connect(zbus::connection::Builder::session()?.method_timeout(CALL_TIMEOUT)).await?;
+    run_on(&conn, updates, commands).await
+}
 
+async fn run_on(conn: &Connection, updates: async_channel::Sender<Option<MediaState>>, commands: async_channel::Receiver<Envelope>) -> Result<()> {
     let props_rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .interface("org.freedesktop.DBus.Properties")?
@@ -320,10 +330,36 @@ async fn run(updates: async_channel::Sender<Option<MediaState>>, commands: async
         .member("NameOwnerChanged")?
         .arg0ns("org.mpris.MediaPlayer2")?
         .build();
-    let mut props = MessageStream::for_match_rule(props_rule, &conn, Some(PROPS_QUEUE)).await?.fuse();
-    let mut seeks = MessageStream::for_match_rule(seeked_rule, &conn, Some(PROPS_QUEUE)).await?.fuse();
-    let mut owners = MessageStream::for_match_rule(owner_rule, &conn, Some(OWNER_QUEUE)).await?.fuse();
+    let mut signals = futures::stream::select_all([
+        MessageStream::for_match_rule(props_rule, conn, Some(PROPS_QUEUE)).await?,
+        MessageStream::for_match_rule(seeked_rule, conn, Some(PROPS_QUEUE)).await?,
+        MessageStream::for_match_rule(owner_rule, conn, Some(OWNER_QUEUE)).await?,
+    ]);
+    // zbus routes signals and replies through one socket reader: keep
+    // consuming signals during reads, or a burst stops the awaited reply
+    // from arriving (as in `bluetooth`). One pending wake-up covers a burst.
+    let (changed_tx, changed) = async_channel::bounded::<()>(1);
+    let pump = async move {
+        while signals.next().await.is_some() {
+            let _ = changed_tx.try_send(());
+        }
+        std::future::pending::<()>().await;
+    };
+    let actor = follow(conn, updates, commands, changed);
+    futures::pin_mut!(pump, actor);
+    select! {
+        result = actor.fuse() => result,
+        () = pump.fuse() => Ok(()),
+    }
+}
 
+async fn follow(
+    conn: &Connection,
+    updates: async_channel::Sender<Option<MediaState>>,
+    commands: async_channel::Receiver<Envelope>,
+    signalled: async_channel::Receiver<()>,
+) -> Result<()> {
+    let dbus = zbus::fdo::DBusProxy::new(conn).await?;
     let art: ArtCache = Arc::default();
     // One pending "art ready" wake-up is enough (it triggers a re-read).
     let (art_ready_tx, art_ready) = async_channel::bounded::<()>(1);
@@ -332,10 +368,24 @@ async fn run(updates: async_channel::Sender<Option<MediaState>>, commands: async
     // Whether the followed player declares `Volume` writable (introspected
     // once per player it follows).
     let mut writable: Option<(String, bool)> = None;
+    // Players that didn't answer, and when.
+    let mut silent: HashMap<String, Instant> = HashMap::new();
+    let mut read_at = Instant::now();
+    let mut ticked = false;
 
-    // Every wake-up (signal, art ready, tick or command) re-reads the state.
+    // Every wake-up (signal, art ready, tick or command) re-reads the state;
+    // a tick while playing, only the position.
     loop {
-        let state = snapshot(&conn, &dbus, &mut followed, &art, &art_ready_tx, &mut writable).await;
+        let moved = match &last {
+            Some(s) if std::mem::take(&mut ticked) && read_at.elapsed() < RESYNC_IDLE => reposition(conn, s).await,
+            _ => None,
+        };
+        let state = if moved.is_some() {
+            moved
+        } else {
+            read_at = Instant::now();
+            snapshot(conn, &dbus, &mut followed, &art, &art_ready_tx, &mut writable, &mut silent).await
+        };
         let changed = match (&last, &state) {
             (Some(a), Some(b)) => !a.same_track_state(b) || b.status == PlaybackStatus::Playing,
             (None, None) => false,
@@ -350,16 +400,14 @@ async fn run(updates: async_channel::Sender<Option<MediaState>>, commands: async
         let playing = last.as_ref().is_some_and(|s| s.status == PlaybackStatus::Playing);
         let tick = async_io::Timer::after(if playing { RESYNC_PLAYING } else { RESYNC_IDLE });
         select! {
-            _ = props.next() => {}
-            _ = seeks.next() => {}
-            _ = owners.next() => {}
+            _ = signalled.recv().fuse() => {}
             _ = art_ready.recv().fuse() => {}
-            _ = futures::FutureExt::fuse(tick) => {}
+            _ = futures::FutureExt::fuse(tick) => ticked = true,
             command = commands.recv().fuse() => {
                 let Ok((command, reply)) = command else { return Ok(()) };
                 let result = match (command, followed.as_deref(), last.as_ref()) {
                     (MediaCommand::Refresh, _, _) => Ok(()),
-                    (command, Some(bus), Some(state)) => execute(&conn, bus, state, command).await.map_err(|err| {
+                    (command, Some(bus), Some(state)) => execute(conn, bus, state, command).await.map_err(|err| {
                         tracing::warn!("MPRIS command failed: {err:#}");
                         err.to_string()
                     }),
@@ -398,6 +446,16 @@ async fn execute(conn: &Connection, bus: &str, state: &MediaState, command: Medi
     }
 }
 
+/// `state` with a fresh position; `None` when its player no longer plays.
+async fn reposition(conn: &Connection, state: &MediaState) -> Option<MediaState> {
+    let p = player(conn, &state.bus_name).await.ok()?;
+    if PlaybackStatus::parse(&p.playback_status().await.ok()?) != PlaybackStatus::Playing {
+        return None;
+    }
+    let position = Duration::from_micros(p.position().await.ok()?.max(0) as u64);
+    Some(MediaState { position, position_at: Instant::now(), ..state.clone() })
+}
+
 /// Picks the followed player and reads its full state.
 async fn snapshot(
     conn: &Connection,
@@ -406,14 +464,16 @@ async fn snapshot(
     art: &ArtCache,
     art_ready: &async_channel::Sender<()>,
     writable: &mut Option<(String, bool)>,
+    silent: &mut HashMap<String, Instant>,
 ) -> Option<MediaState> {
+    silent.retain(|_, at| at.elapsed() < RESYNC_IDLE);
     let names: Vec<String> = dbus
         .list_names()
         .await
         .ok()?
         .into_iter()
         .map(|n| n.to_string())
-        .filter(|n| n.starts_with(MPRIS_PREFIX))
+        .filter(|n| n.starts_with(MPRIS_PREFIX) && !silent.contains_key(n))
         .collect();
     let prefs = prefs().lock().clone();
     // Ignored players: matched by bus name here, by identity below.
@@ -435,12 +495,18 @@ async fn snapshot(
     // Prefer a playing player; stick with the current one otherwise.
     let mut statuses = Vec::with_capacity(names.len());
     for name in &names {
+        let asked = Instant::now();
         let status = match player(conn, name).await {
             Ok(p) => p.playback_status().await.map(|s| PlaybackStatus::parse(&s)).unwrap_or(PlaybackStatus::Stopped),
             Err(_) => PlaybackStatus::Stopped,
         };
-        statuses.push((name.clone(), status));
+        if asked.elapsed() >= CALL_TIMEOUT {
+            silent.insert(name.clone(), Instant::now());
+        } else {
+            statuses.push((name.clone(), status));
+        }
     }
+    names.retain(|n| !silent.contains_key(n));
     let current_playing = followed
         .as_ref()
         .and_then(|f| statuses.iter().find(|(n, _)| n == f))
@@ -622,7 +688,7 @@ fn art_cache_dir() -> PathBuf {
 fn resolve_art(url: &str, cache: &ArtCache, ready: &async_channel::Sender<()>) -> (Option<PathBuf>, Vec<SeedColor>) {
     {
         let mut map = cache.lock();
-        if let Some(entry) = map.entries.get(url) {
+        if let Some(entry) = map.entries.get(url).filter(|e| e.failed_at.is_none_or(|at| at.elapsed() < ART_RETRY)) {
             return (entry.path.clone(), entry.seeds.clone());
         }
         // In flight: not re-fetched while the download runs.
@@ -633,7 +699,8 @@ fn resolve_art(url: &str, cache: &ArtCache, ready: &async_channel::Sender<()>) -
         let entry = crate::runtime::unblock(move || {
             let path = fetch_art(&url);
             let seeds = path.as_ref().and_then(|p| mandara_theme::material::extract_seeds(p, ART_SEEDS).ok()).unwrap_or_default();
-            (url, ArtEntry { path, seeds })
+            let failed_at = path.is_none().then(Instant::now);
+            (url, ArtEntry { path, failed_at, seeds })
         })
         .await;
         let (url, entry) = entry;
@@ -676,7 +743,8 @@ fn fetch_art(url: &str) -> Option<PathBuf> {
     }
     let result = (|| -> Result<PathBuf> {
         std::fs::create_dir_all(&dir)?;
-        let bytes = ureq::get(url).call()?.body_mut().with_config().limit(ART_MAX_BYTES).read_to_vec()?;
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(ART_TIMEOUT)).build().into();
+        let bytes = agent.get(url).call()?.body_mut().with_config().limit(ART_MAX_BYTES).read_to_vec()?;
         // Validate the header (format + size) without decoding the pixels.
         let reader = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;
         let ext = art_extension(reader.format());
@@ -707,6 +775,71 @@ mod tests {
         assert_eq!(art_extension(Some(image::ImageFormat::WebP)), "webp");
         assert_eq!(art_extension(None), "img");
         assert!(ART_EXTENSIONS.contains(&art_extension(Some(image::ImageFormat::Png))));
+    }
+
+    const FROZEN: &str = "org.mpris.MediaPlayer2.frozen";
+    const GOOD: &str = "org.mpris.MediaPlayer2.good";
+    /// Bounds the test: one unanswered call, then the other player's reads.
+    const TEST_LIMIT: Duration = Duration::from_secs(10);
+
+    struct Names;
+
+    #[zbus::interface(name = "org.freedesktop.DBus")]
+    impl Names {
+        fn list_names(&self) -> Vec<String> {
+            vec![FROZEN.into(), GOOD.into()]
+        }
+    }
+
+    struct FakePlayer;
+
+    #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
+    impl FakePlayer {
+        /// One player never answers; the other floods signals first.
+        #[zbus(property)]
+        async fn playback_status(&self, #[zbus(header)] header: Option<zbus::message::Header<'_>>, #[zbus(connection)] conn: &Connection) -> String {
+            if header.is_some_and(|h| h.destination().is_some_and(|d| d.as_str() == FROZEN)) {
+                std::future::pending::<()>().await;
+            }
+            for _ in 0..PROPS_QUEUE * 4 {
+                let changed: HashMap<&str, Value<'_>> = HashMap::new();
+                let _ = conn.emit_signal(None::<&str>, MPRIS_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", &(PLAYER_IFACE, changed, Vec::<String>::new())).await;
+            }
+            "Playing".into()
+        }
+
+        #[zbus(property)]
+        fn metadata(&self) -> HashMap<String, OwnedValue> {
+            HashMap::from([("xesam:title".into(), ov(Value::from("Song")))])
+        }
+    }
+
+    #[test]
+    fn a_frozen_player_and_a_signal_flood_dont_hide_the_one_that_plays() {
+        crate::runtime::block_on(async {
+            let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+            let server = zbus::connection::Builder::async_io_unix_stream(server)
+                .server(zbus::Guid::generate())
+                .unwrap()
+                .p2p()
+                .serve_at("/org/freedesktop/DBus", Names)
+                .unwrap()
+                .serve_at(MPRIS_PATH, FakePlayer)
+                .unwrap();
+            let client = zbus::connection::Builder::async_io_unix_stream(client).p2p().method_timeout(CALL_TIMEOUT);
+            let (client, server) = futures::join!(crate::runtime::connect(client), crate::runtime::connect(server));
+            let (client, _server) = (client.unwrap(), server.unwrap());
+            let (tx, updates) = async_channel::bounded(UPDATE_QUEUE);
+            let (_commands, rx) = async_channel::bounded(COMMAND_QUEUE);
+            let actor = run_on(&client, tx, rx);
+            futures::pin_mut!(actor);
+            let state = select! {
+                _ = actor.fuse() => panic!("the actor stopped"),
+                state = updates.recv().fuse() => state.unwrap().unwrap(),
+                _ = futures::FutureExt::fuse(async_io::Timer::after(TEST_LIMIT)) => panic!("no state: the actor is stuck"),
+            };
+            assert_eq!((state.bus_name.as_str(), state.title.as_str()), (GOOD, "Song"));
+        });
     }
 
     fn ov(v: Value<'_>) -> OwnedValue {

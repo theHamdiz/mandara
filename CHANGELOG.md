@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The media controls keep up when a player freezes.
+
+### Fixed
+
+- **One frozen media player no longer stops the others.** A player that
+  doesn't answer, or that sends a flood of changes at once, could leave
+  the media controls stuck on an old track. A silent player is now left out
+  for a while, and album art that failed to load is tried again.
+
 ## 0.54.0 — 2026-12-18
 
 Plugins can offer theme switchers, bar tuners, whole Studio pages and
