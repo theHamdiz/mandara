@@ -11695,3 +11695,5 @@
 "Offers animation presets with a live preview, plus choreography and per-surface speeds" = "يقدّم إعدادات حركة جاهزة مع معاينة حية، إلى جانب تنسيق الحركة والسرعات لكل سطح"
 "Answers the motion preset commands" = "يستجيب لأوامر إعدادات الحركة الجاهزة"
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "يغيّر حركة سطح المكتب عند إيقافه، أو يخفي مفاتيح إمكانية الوصول"
+"The running shell predates the Motion plugin" = "الواجهة العاملة أقدم من إضافة الحركة"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "ما زالت تستجيب لأوامر إعدادات الحركة المسبقة والحركة متوقفة. أعد تشغيل الواجهة لتحديثها."

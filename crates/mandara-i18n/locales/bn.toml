@@ -11452,3 +11452,5 @@
 "Offers animation presets with a live preview, plus choreography and per-surface speeds" = "লাইভ প্রিভিউসহ অ্যানিমেশন প্রিসেট, আর কোরিওগ্রাফি ও প্রতিটি সারফেসের গতি দেয়"
 "Answers the motion preset commands" = "মোশন প্রিসেট কমান্ডের উত্তর দেয়"
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "বন্ধ করলে ডেস্কটপের গতিভঙ্গি বদলানো, বা অ্যাক্সেসিবিলিটি সুইচ লুকানো"
+"The running shell predates the Motion plugin" = "চলমান শেলটি মোশন প্লাগইনের চেয়ে পুরোনো"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "মোশন বন্ধ থাকলেও এটি এখনও মোশন প্রিসেট কমান্ডের উত্তর দেয়। আপডেট করতে শেলটি আবার চালু করুন।"

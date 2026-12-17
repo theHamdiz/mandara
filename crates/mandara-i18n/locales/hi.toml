@@ -11694,3 +11694,5 @@
 "Offers animation presets with a live preview, plus choreography and per-surface speeds" = "लाइव पूर्वावलोकन के साथ एनिमेशन प्रीसेट, साथ ही कोरियोग्राफ़ी और हर सतह की गति देता है"
 "Answers the motion preset commands" = "मोशन प्रीसेट कमांड का उत्तर देता है"
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "बंद करने पर डेस्कटॉप की गति बदलना, या सुलभता स्विच छिपाना"
+"The running shell predates the Motion plugin" = "चल रहा शेल मोशन प्लगइन से पुराना है"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "मोशन बंद होने पर भी यह मोशन प्रीसेट कमांड का जवाब देता है। इसे अपडेट करने के लिए शेल फिर से शुरू करें।"

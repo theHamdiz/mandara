@@ -11350,3 +11350,5 @@
 "Offers animation presets with a live preview, plus choreography and per-surface speeds" = "Cung cấp mẫu hoạt ảnh có xem trước trực tiếp, cùng biên đạo và tốc độ theo từng bề mặt"
 "Answers the motion preset commands" = "Phản hồi các lệnh mẫu chuyển động"
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Đổi cách màn hình chuyển động khi bạn tắt nó, hay ẩn các công tắc trợ năng"
+"The running shell predates the Motion plugin" = "Shell đang chạy cũ hơn plugin Chuyển động"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Nó vẫn trả lời các lệnh cài đặt sẵn chuyển động khi Chuyển động đang tắt. Hãy khởi động lại shell để cập nhật."

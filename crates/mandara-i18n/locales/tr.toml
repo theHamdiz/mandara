@@ -11691,3 +11691,5 @@
 "Offers animation presets with a live preview, plus choreography and per-surface speeds" = "Canlı önizlemeli animasyon hazır ayarları, koreografi ve yüzey başına hızlar sunar"
 "Answers the motion preset commands" = "Hareket hazır ayarı komutlarını yanıtlar"
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Kapattığınızda masaüstünün hareketini değiştirmek ya da erişilebilirlik anahtarlarını gizlemek"
+"The running shell predates the Motion plugin" = "Çalışan Shell, Hareket eklentisinden eski"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Hareket kapalıyken hareket ön ayarı komutlarını yanıtlamaya devam ediyor. Güncellemek için Shell'i yeniden başlatın."

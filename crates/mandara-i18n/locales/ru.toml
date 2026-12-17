@@ -11691,3 +11691,5 @@
 "Offers animation presets with a live preview, plus choreography and per-surface speeds" = "Предлагает пресеты анимации с живым предпросмотром, хореографию и скорость для каждой поверхности"
 "Answers the motion preset commands" = "Отвечает на команды пресетов движения"
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Менять движение рабочего стола при отключении или скрывать переключатели доступности"
+"The running shell predates the Motion plugin" = "Запущенная оболочка старше плагина «Движение»"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Она по-прежнему выполняет команды пресетов движения, пока «Движение» выключено. Перезапустите оболочку, чтобы обновить её."

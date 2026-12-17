@@ -4,6 +4,7 @@
 
 use super::{
     StudioView,
+    notifications_page::{Gated, ShellPlugin},
     component_designs::caption,
     compositor_page::{button, card, heading},
     grid, grouped,
@@ -229,8 +230,25 @@ impl StudioView {
             // accessibility switches, the dock's and windows' animations).
             self.motion_preview = None;
             let gate = self.plugin_gate(mandara_ui::plugins::motion::ID, &MOTION_GATE, p, window, cx);
+            // A shell from before Motion was a plugin still answers the
+            // preset commands: say so rather than promise they stop.
+            if self.motion_shell.unasked() {
+                self.ask_shell(Gated::Motion, cx);
+            }
+            let outdated = motion_shell_notice(false, &self.motion_shell).then(|| {
+                let restart = button("motion-restart-shell", "refresh", t("Restart shell"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.restart_shell_for(Gated::Motion, cx)));
+                grouped::group(
+                    vec![grouped::row(Some("alert"), t("The running shell predates the Motion plugin"))
+                        .caption(t("It still answers the motion preset commands while Motion is off. Restart the shell to update it."))
+                        .wrap()
+                        .trailing(restart)
+                        .render(self.stack_rows, mandara_ui::fonts::fonts(cx).mono.clone(), p)],
+                    true,
+                    p,
+                )
+            });
             let rows = self.rows(registry::in_section(Section::Motion), cfg, p, cx);
-            return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(gate).child(rows).into_any_element();
+            return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(gate).children(outdated).child(rows).into_any_element();
         }
         let preview: Entity<Preview> = self.motion_preview.get_or_insert_with(|| cx.new(|cx| Preview::new(cfg.motion, cx))).clone();
         let current = cfg.motion.preset();
@@ -283,6 +301,13 @@ impl StudioView {
         );
         div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(presets).child(preview).child(rows).child(wallpaper).into_any_element()
     }
+}
+
+/// Whether the Motion page warns that the running shell doesn't enforce
+/// Motion's switch: only with Motion off (on, nothing is promised) and a
+/// shell known to predate the plugin.
+pub(super) fn motion_shell_notice(motion_on: bool, shell: &ShellPlugin) -> bool {
+    !motion_on && shell.lacks()
 }
 
 /// Whether the Motion plugin is on, by the registry when there is one.

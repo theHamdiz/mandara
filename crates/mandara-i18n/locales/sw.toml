@@ -11350,3 +11350,5 @@
 "Offers animation presets with a live preview, plus choreography and per-surface speeds" = "Hutoa mipangilio ya uhuishaji yenye onyesho hai, pamoja na mpangilio wa mwendo na kasi kwa kila uso"
 "Answers the motion preset commands" = "Hujibu amri za mipangilio ya mwendo"
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Kubadilisha jinsi eneo-kazi linavyosonga unapokizima, au kuficha swichi za ufikivu"
+"The running shell predates the Motion plugin" = "Ganda linaloendeshwa ni la zamani kuliko programu-jalizi ya Mwendo"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Bado linajibu amri za mipangilio ya mwendo wakati Mwendo umezimwa. Anzisha upya ganda ili kulisasisha."

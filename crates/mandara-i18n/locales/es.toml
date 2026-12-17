@@ -11686,3 +11686,5 @@
 "Offers animation presets with a live preview, plus choreography and per-surface speeds" = "Ofrece ajustes de animación con vista previa en vivo, además de coreografía y velocidad por superficie"
 "Answers the motion preset commands" = "Responde a los comandos de ajustes de movimiento"
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Cambiar cómo se mueve el escritorio al desactivarlo, ni ocultar los interruptores de accesibilidad"
+"The running shell predates the Motion plugin" = "El shell en marcha es anterior al complemento Movimiento"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Sigue respondiendo a los comandos de ajustes de movimiento con Movimiento desactivado. Reinicia el shell para actualizarlo."

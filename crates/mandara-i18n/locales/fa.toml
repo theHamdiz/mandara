@@ -11451,3 +11451,5 @@
 "Offers animation presets with a live preview, plus choreography and per-surface speeds" = "پیش‌تنظیم‌های پویانمایی با پیش‌نمایش زنده، به‌همراه طراحی حرکت و سرعت هر سطح ارائه می‌دهد"
 "Answers the motion preset commands" = "به فرمان‌های پیش‌تنظیم حرکت پاسخ می‌دهد"
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "هنگام خاموش کردن، حرکت میز کار را تغییر دهد یا کلیدهای دسترس‌پذیری را پنهان کند"
+"The running shell predates the Motion plugin" = "پوستهٔ در حال اجرا قدیمی‌تر از افزونهٔ حرکت است"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "با خاموش بودن حرکت هنوز به فرمان‌های پیش‌تنظیم حرکت پاسخ می‌دهد. برای به‌روزرسانی، پوسته را دوباره راه‌اندازی کنید."
