@@ -586,7 +586,10 @@ fn camera_inotify(w: &Writer, scan: &dyn Fn(&Writer)) -> Result<(), String> {
 //   or session's own creator, addressed to the portal. A `Request.Close`
 //   ends its request only once the portal's reply says it closed it (or
 //   has no such request): a failed close leaves the request exported, and
-//   its grant can still come.
+//   its grant can still come. A close sent before the portal answered the
+//   `Start` may have arrived before the request was exported, so there only
+//   a successful reply ends it. A close that expects no reply ends an
+//   answered request at once; an earlier one is left to the grant or expiry.
 // - The portal restarting (or leaving) ends every session it held; an app
 //   leaving ends its own.
 // - Pending requests are bounded per app (one app's pile drops only its own
@@ -619,6 +622,10 @@ struct Pending {
     /// reply to it is awaited: only a successful close ends the request (a
     /// failed one leaves it exported, and a grant can still follow).
     closing: Option<u32>,
+    /// That close was sent before the portal answered the `Start`: the
+    /// request may not be exported yet, so "no such object" says nothing
+    /// about whether it ends.
+    close_early: bool,
     at: Instant,
 }
 
@@ -653,8 +660,9 @@ enum PortalEvent {
     /// A `Request.Response` signal; `streams`: its results list screen
     /// streams (only a granted `Start` has them).
     Response { sender: String, path: String, code: u32, streams: bool },
-    /// A `Request.Close` method call, `serial` its own.
-    RequestClose { sender: String, destination: String, serial: u32, path: String },
+    /// A `Request.Close` method call, `serial` its own; `reply`: its caller
+    /// expects an answer (without one, the portal sends none).
+    RequestClose { sender: String, destination: String, serial: u32, path: String, reply: bool },
     /// A `Session.Close` method call.
     Close { sender: String, destination: String, path: String },
     /// A `Session.Closed` signal.
@@ -786,7 +794,7 @@ impl Portal {
                     }
                     path = None;
                 }
-                self.pending.push(Pending { sender: sender.clone(), session: session.clone(), serial: Some(serial), path, closing: None, at: now });
+                self.pending.push(Pending { sender: sender.clone(), session: session.clone(), serial: Some(serial), path, closing: None, close_early: false, at: now });
                 self.sessions.entry(session).or_insert(Session { sender, app, active: false });
             }
             PortalEvent::Reply { sender, destination, serial, answer } => {
@@ -796,9 +804,13 @@ impl Portal {
                 let Some(i) = self.pending.iter().position(|p| p.sender == destination && p.awaits(serial)) else { return false };
                 if self.pending[i].closing == Some(serial) {
                     // The answer to its creator's `Request.Close`: the request
-                    // ends once the portal closed it (or never had it); a
+                    // ends once the portal closed it (or no longer had it); a
                     // failed close leaves it exported, still to be answered.
-                    if matches!(answer, Answer::Done(_) | Answer::Failed { gone: true }) {
+                    // A close sent before the `Start` was answered may have
+                    // reached the portal before it exported the request, so
+                    // only a successful one ends it.
+                    let early = self.pending[i].close_early;
+                    if matches!(answer, Answer::Done(_)) || (!early && matches!(answer, Answer::Failed { gone: true })) {
                         self.pending.remove(i);
                         self.tidy();
                     } else {
@@ -808,15 +820,19 @@ impl Portal {
                 }
                 match answer {
                     Answer::Done(Some(handle)) => {
-                        // The portal's word replaces any prediction of that path.
-                        for other in self.pending.iter_mut().filter(|o| o.path.as_ref() == Some(&handle)) {
-                            other.path = None;
+                        let predicted = self.pending[i].path.as_ref() == Some(&handle);
+                        // The portal's word replaces any other prediction of
+                        // that path.
+                        for (j, other) in self.pending.iter_mut().enumerate() {
+                            if j != i && other.path.as_ref() == Some(&handle) {
+                                other.path = None;
+                            }
                         }
                         let p = &mut self.pending[i];
                         p.serial = None;
                         // A close sent to the predicted path is not about
                         // the request the portal named instead.
-                        if p.path.as_ref() != Some(&handle) {
+                        if !predicted {
                             p.closing = None;
                         }
                         p.path = Some(handle);
@@ -843,14 +859,26 @@ impl Portal {
                 // unconfirmed session goes; a running share stays.
                 self.tidy();
             }
-            PortalEvent::RequestClose { sender, destination, serial, path } => {
+            PortalEvent::RequestClose { sender, destination, serial, path, reply } => {
                 if !self.addressed_to_portal(&destination) {
                     return false;
                 }
                 // Only its creator closes it, and only the portal's reply
                 // says whether it did: until then the request stands.
-                let Some(p) = self.pending.iter_mut().find(|p| p.sender == sender && p.path.as_ref() == Some(&path)) else { return false };
-                p.closing = Some(serial);
+                let Some(i) = self.pending.iter().position(|p| p.sender == sender && p.path.as_ref() == Some(&path)) else { return false };
+                let p = &mut self.pending[i];
+                let early = p.serial.is_some();
+                if reply {
+                    p.closing = Some(serial);
+                    p.close_early = early;
+                } else if !early {
+                    // No answer will come. The portal exported the request
+                    // before it answered the `Start`, so this close reached
+                    // it: the request ends now. An earlier one may have
+                    // missed it and is left to its grant or expiry.
+                    self.pending.remove(i);
+                    self.tidy();
+                }
             }
             PortalEvent::Close { sender, destination, path } => {
                 let creator = self.sessions.get(&path).is_some_and(|s| s.sender == sender);
@@ -1038,7 +1066,10 @@ async fn watch_portal(w: &Writer, ready: impl FnOnce()) -> zbus::Result<()> {
                 let (code, streams) = msg.body().deserialize::<(u32, HashMap<String, zbus::zvariant::OwnedValue>)>().map(|(c, results)| (c, results.contains_key("streams"))).unwrap_or((u32::MAX, false));
                 PortalEvent::Response { sender, path, code, streams }
             }
-            (MethodCall, "Close") if interface == "org.freedesktop.portal.Request" => PortalEvent::RequestClose { sender, destination, serial: header.primary().serial_num().get(), path },
+            (MethodCall, "Close") if interface == "org.freedesktop.portal.Request" => {
+                let reply = !header.primary().flags().contains(zbus::message::Flags::NoReplyExpected);
+                PortalEvent::RequestClose { sender, destination, serial: header.primary().serial_num().get(), path, reply }
+            }
             (MethodCall, "Close") => PortalEvent::Close { sender, destination, path },
             (Signal, "Closed") => PortalEvent::Closed { sender, path },
             (Signal, "NameOwnerChanged") => {
@@ -1173,7 +1204,7 @@ mod tests {
         let s = session(APP, "s1");
         let path = request_path(APP, "r1");
         p.apply(start_call(APP, &s, Some("r1"), 1));
-        let close = |sender: &str, destination: &str, serial: u32| PortalEvent::RequestClose { sender: sender.into(), destination: destination.into(), serial, path: path.clone() };
+        let close = |sender: &str, destination: &str, serial: u32| PortalEvent::RequestClose { sender: sender.into(), destination: destination.into(), serial, path: path.clone(), reply: true };
         p.apply(close(ROGUE, PORTAL_NAME, 2));
         p.apply(close(APP, ":1.77", 2));
         assert_eq!(p.pending.len(), 1);
@@ -1194,7 +1225,7 @@ mod tests {
         let s = session(APP, "s1");
         let path = request_path(APP, "r1");
         p.apply(start_call(APP, &s, Some("r1"), 1));
-        let close = |serial: u32| PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial, path: path.clone() };
+        let close = |serial: u32| PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial, path: path.clone(), reply: true };
         let failed = |sender: &str, serial: u32, gone: bool| PortalEvent::Reply { sender: sender.into(), destination: APP.into(), serial, answer: Answer::Failed { gone } };
         p.apply(close(2));
         // Somebody else's error reply to that serial changes nothing…
@@ -1210,6 +1241,7 @@ mod tests {
         // A close of a request the portal no longer has ends it too.
         let mut p = Portal::new(Some(OWNER.into()));
         p.apply(start_call(APP, &s, Some("r1"), 1));
+        p.apply(reply(OWNER, APP, 1, Some(&path)));
         p.apply(close(4));
         p.apply(failed(OWNER, 4, true));
         assert!(p.pending.is_empty() && p.sessions.is_empty());
@@ -1233,6 +1265,57 @@ mod tests {
         assert!(!p.apply(failed(OWNER, 6, true)));
         assert_eq!(p.pending.len(), 1);
         assert!(p.apply(answer(OWNER, &handle, PORTAL_OK)));
+    }
+
+    #[test]
+    fn a_close_racing_the_start_answer_cannot_hide_the_grant() {
+        // The app closes its request before the portal answered the
+        // `Start`: the portal may not have exported it yet, so its "no such
+        // object" doesn't end the request, and the grant still shows.
+        let mut p = Portal::new(Some(OWNER.into()));
+        let s = session(APP, "s1");
+        let path = request_path(APP, "r1");
+        p.apply(start_call(APP, &s, Some("r1"), 1));
+        p.apply(PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial: 2, path: path.clone(), reply: true });
+        assert!(!p.apply(PortalEvent::Reply { sender: OWNER.into(), destination: APP.into(), serial: 2, answer: Answer::Failed { gone: true } }));
+        assert_eq!(p.pending.len(), 1, "an early close's error leaves the request");
+        p.apply(reply(OWNER, APP, 1, Some(&path)));
+        assert!(p.apply(response(OWNER, APP, "r1", PORTAL_OK)));
+        assert_eq!(p.active(), vec![app(APP)]);
+    }
+
+    #[test]
+    fn an_early_close_of_the_predicted_request_ends_it_once_confirmed() {
+        // Cancelled at once, before the portal's `Start` reply named the
+        // very path the token predicted: the close's success ends it.
+        let mut p = Portal::new(Some(OWNER.into()));
+        let s = session(APP, "s1");
+        let path = request_path(APP, "r1");
+        p.apply(start_call(APP, &s, Some("r1"), 1));
+        p.apply(PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial: 2, path: path.clone(), reply: true });
+        p.apply(reply(OWNER, APP, 1, Some(&path)));
+        assert!(p.awaits_reply(OWNER, APP, 2), "the close is still followed");
+        p.apply(PortalEvent::Reply { sender: OWNER.into(), destination: APP.into(), serial: 2, answer: Answer::Done(None) });
+        assert!(p.pending.is_empty() && p.sessions.is_empty());
+    }
+
+    #[test]
+    fn a_close_expecting_no_reply_ends_an_answered_request_at_once() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        let s = session(APP, "s1");
+        let path = request_path(APP, "r1");
+        let close = |serial: u32| PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial, path: path.clone(), reply: false };
+        p.apply(start_call(APP, &s, Some("r1"), 1));
+        // Before the portal answered the `Start`, it may not have had the
+        // request yet: the request stays for its grant.
+        p.apply(close(2));
+        assert_eq!(p.pending.len(), 1);
+        assert!(!p.awaits_reply(OWNER, APP, 2), "no reply is coming");
+        // Once the portal named it, the close reached it: it ends now.
+        p.apply(reply(OWNER, APP, 1, Some(&path)));
+        p.apply(close(3));
+        assert!(p.pending.is_empty() && p.sessions.is_empty());
+        assert!(!p.apply(response(OWNER, APP, "r1", PORTAL_OK)));
     }
 
     #[test]
