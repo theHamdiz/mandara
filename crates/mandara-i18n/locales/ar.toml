@@ -2510,7 +2510,7 @@
 "Alt+Shift" = "Alt+Shift"
 "Alt+Space" = "Alt+Space"
 "Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`" = "Alt+Tab يشغّل `mandara msg switcher next`، وAlt+Shift+Tab يشغّل `switcher prev`"
-"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard" = "مبدّل النوافذ Alt-Tab: next / prev تفتحه أو تنقل التحديد (إفلات Alt يبدّل)؛ commit وcancel؛ open يبقى حتى Enter؛ demo يعاين دون الاستيلاء على لوحة المفاتيح"
+"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace" = "مبدّل النوافذ Alt-Tab: next / prev تفتحه أو تنقل التحديد (إفلات Alt يبدّل)؛ commit وcancel؛ open يبقى حتى Enter؛ demo يعاين دون الاستيلاء على لوحة المفاتيح؛ --grouped يفتحه مجمّعًا حسب مساحة العمل"
 "Always clear of the bar; left and right draw a vertical pill" = "بعيدًا عن الشريط دائمًا؛ اليسار واليمين يرسمان كبسولة رأسية"
 "An app starts or stops using the microphone, camera or screen" = "تطبيق يبدأ استخدام الميكروفون أو الكاميرا أو الشاشة أو يتوقف عنه"
 "Animation speed" = "سرعة الحركات"
@@ -11727,3 +11727,12 @@
 "Remove or stop a shortcut you already have when you switch it off" = "يزيل أو يوقف اختصارًا لديك عند إيقافه"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "أُوقف «اختصارات لوحة المفاتيح» قبل كتابة هذا التغيير. لم يتغيّر شيء."
 "A compositor shortcut change failed" = "فشل تغيير اختصار في المُركِّب"
+
+# ── Window switcher: group by workspace ──────────────────────
+"Group by workspace" = "تجميع حسب مساحة العمل"
+"A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own" = "قسم مُعنون لكل مساحة عمل، بالترتيب؛ ويفتح `mandara msg switcher open --grouped` هذا العرض وحده"
+"Workspace {id}" = "مساحة العمل {id}"
+"This workspace" = "مساحة العمل هذه"
+"Only next, prev, open and demo take --grouped" = "لا يقبل --grouped إلا next وprev وopen وdemo"
+"--grouped: one section per workspace, for next, prev, open and demo" = "--grouped: قسم لكل مساحة عمل، مع next وprev وopen وdemo"
+"Windows by workspace" = "النوافذ حسب مساحة العمل"

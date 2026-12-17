@@ -395,7 +395,7 @@
 "Alt+Space" = "Alt+Space"
 "Alt+Tab and screen time" = "Alt+Tab আর স্ক্রিন টাইম"
 "Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`" = "Alt+Tab `mandara msg switcher next` চালায়, Alt+Shift+Tab `switcher prev`"
-"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard" = "Alt-Tab উইন্ডো সুইচার: next / prev এটি খোলে বা নির্বাচন সরায় (Alt ছাড়লে বদলে যায়); commit, cancel; open Enter না চাপা পর্যন্ত থাকে; demo কিবোর্ড দখল না করে প্রিভিউ দেখায়"
+"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace" = "Alt-Tab উইন্ডো সুইচার: next / prev এটি খোলে বা নির্বাচন সরায় (Alt ছাড়লে বদলে যায়); commit, cancel; open Enter না চাপা পর্যন্ত থাকে; demo কিবোর্ড দখল না করে প্রিভিউ দেখায়; --grouped এটি ওয়ার্কস্পেস অনুযায়ী সাজিয়ে খোলে"
 "AltGr" = "AltGr"
 "Always" = "সবসময়"
 "Always above other windows" = "সবসময় অন্য উইন্ডোর উপরে"
@@ -11484,3 +11484,12 @@
 "Remove or stop a shortcut you already have when you switch it off" = "বন্ধ করলে আপনার কোনো শর্টকাট সরানো বা থামানো"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "এই পরিবর্তন লেখার আগেই কীবোর্ড শর্টকাট বন্ধ করা হয়েছে। কিছুই বদলায়নি।"
 "A compositor shortcut change failed" = "কম্পোজিটরের একটি শর্টকাট পরিবর্তন ব্যর্থ হয়েছে"
+
+# ── Window switcher: group by workspace ──────────────────────
+"Group by workspace" = "ওয়ার্কস্পেস অনুযায়ী সাজান"
+"A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own" = "প্রতিটি ওয়ার্কস্পেসের জন্য ক্রমানুসারে একটি শিরোনামযুক্ত অংশ; `mandara msg switcher open --grouped` এই দৃশ্যটি আলাদাভাবে খোলে"
+"Workspace {id}" = "ওয়ার্কস্পেস {id}"
+"This workspace" = "এই ওয়ার্কস্পেস"
+"Only next, prev, open and demo take --grouped" = "শুধু next, prev, open ও demo --grouped নেয়"
+"--grouped: one section per workspace, for next, prev, open and demo" = "--grouped: প্রতি ওয়ার্কস্পেসে একটি অংশ, next, prev, open ও demo-র জন্য"
+"Windows by workspace" = "ওয়ার্কস্পেস অনুযায়ী উইন্ডো"

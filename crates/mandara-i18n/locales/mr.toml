@@ -2493,7 +2493,7 @@
 "Alt+Shift" = "Alt+Shift"
 "Alt+Space" = "Alt+Space"
 "Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`" = "Alt+Tab `mandara msg switcher next` चालवते, Alt+Shift+Tab `switcher prev`"
-"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard" = "Alt-Tab खिडकी बदल: next / prev उघडते किंवा निवड हलवते (Alt सोडल्यावर बदलते); commit, cancel; open Enter पर्यंत राहते; demo कळफलक न पकडता पूर्वावलोकन"
+"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace" = "Alt-Tab खिडकी बदल: next / prev उघडते किंवा निवड हलवते (Alt सोडल्यावर बदलते); commit, cancel; open Enter पर्यंत राहते; demo कळफलक न पकडता पूर्वावलोकन; --grouped कार्यक्षेत्रानुसार गटबद्ध करून उघडते"
 "Always clear of the bar; left and right draw a vertical pill" = "नेहमी पट्टीपासून दूर; डावे आणि उजवे उभी पिल काढतात"
 "An app starts or stops using the microphone, camera or screen" = "अॅप मायक्रोफोन, कॅमेरा किंवा स्क्रीन वापरणे सुरू किंवा थांबवते"
 "Animation speed" = "अॅनिमेशन वेग"
@@ -11383,3 +11383,12 @@
 "Remove or stop a shortcut you already have when you switch it off" = "बंद केल्यावर तुमचा आधीचा शॉर्टकट काढणे किंवा थांबवणे"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "हा बदल लिहिण्यापूर्वी कीबोर्ड शॉर्टकट बंद केले गेले. काहीही बदलले नाही."
 "A compositor shortcut change failed" = "कंपोझिटरच्या शॉर्टकटमधील बदल अयशस्वी झाला"
+
+# ── Window switcher: group by workspace ──────────────────────
+"Group by workspace" = "कार्यक्षेत्रानुसार गट करा"
+"A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own" = "प्रत्येक कार्यक्षेत्रासाठी क्रमाने एक नाव दिलेला विभाग; `mandara msg switcher open --grouped` हे दृश्य स्वतंत्रपणे उघडते"
+"Workspace {id}" = "कार्यक्षेत्र {id}"
+"This workspace" = "हे कार्यक्षेत्र"
+"Only next, prev, open and demo take --grouped" = "फक्त next, prev, open आणि demo हेच --grouped घेतात"
+"--grouped: one section per workspace, for next, prev, open and demo" = "--grouped: प्रत्येक कार्यक्षेत्रासाठी एक विभाग, next, prev, open आणि demo साठी"
+"Windows by workspace" = "कार्यक्षेत्रानुसार खिडक्या"

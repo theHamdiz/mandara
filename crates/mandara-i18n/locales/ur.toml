@@ -395,7 +395,7 @@
 "Alt+Space" = "Alt+Space"
 "Alt+Tab and screen time" = "Alt+Tab اور اسکرین ٹائم"
 "Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`" = "Alt+Tab سے `mandara msg switcher next` چلتا ہے، Alt+Shift+Tab سے `switcher prev`"
-"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard" = "Alt-Tab ونڈو سوئچر: next / prev اسے کھولتے ہیں یا انتخاب آگے بڑھاتے ہیں (Alt چھوڑنے پر سوئچ ہوتا ہے)؛ commit، cancel؛ open سے Enter تک کھلا رہتا ہے؛ demo کی بورڈ لیے بغیر پیش منظر دکھاتا ہے"
+"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace" = "Alt-Tab ونڈو سوئچر: next / prev اسے کھولتے ہیں یا انتخاب آگے بڑھاتے ہیں (Alt چھوڑنے پر سوئچ ہوتا ہے)؛ commit، cancel؛ open سے Enter تک کھلا رہتا ہے؛ demo کی بورڈ لیے بغیر پیش منظر دکھاتا ہے؛ --grouped اسے ورک اسپیس کے لحاظ سے گروپ کر کے کھولتا ہے"
 "AltGr" = "AltGr"
 "Always" = "ہمیشہ"
 "Always above other windows" = "ہمیشہ دوسری ونڈوز کے اوپر"
@@ -11483,3 +11483,12 @@
 "Remove or stop a shortcut you already have when you switch it off" = "بند کرنے پر آپ کا موجودہ شارٹ کٹ ہٹانا یا روکنا"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "یہ تبدیلی لکھے جانے سے پہلے کی بورڈ شارٹ کٹس بند کر دیا گیا۔ کچھ نہیں بدلا۔"
 "A compositor shortcut change failed" = "کمپوزیٹر کے ایک شارٹ کٹ کی تبدیلی ناکام ہو گئی"
+
+# ── Window switcher: group by workspace ──────────────────────
+"Group by workspace" = "ورک اسپیس کے لحاظ سے گروپ کریں"
+"A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own" = "ہر ورک اسپیس کے لیے ترتیب سے ایک عنوان والا حصہ؛ `mandara msg switcher open --grouped` یہ منظر الگ سے کھولتا ہے"
+"Workspace {id}" = "ورک اسپیس {id}"
+"This workspace" = "یہ ورک اسپیس"
+"Only next, prev, open and demo take --grouped" = "صرف next، prev، open اور demo ہی --grouped لیتے ہیں"
+"--grouped: one section per workspace, for next, prev, open and demo" = "--grouped: ہر ورک اسپیس کا ایک حصہ، next، prev، open اور demo کے لیے"
+"Windows by workspace" = "ورک اسپیس کے لحاظ سے ونڈوز"

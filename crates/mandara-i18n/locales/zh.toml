@@ -2625,7 +2625,7 @@
 "Alt+Shift" = "Alt+Shift"
 "Alt+Space" = "Alt+Space"
 "Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`" = "Alt+Tab 运行 `mandara msg switcher next`，Alt+Shift+Tab 运行 `switcher prev`"
-"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard" = "Alt-Tab 窗口切换器：next / prev 打开切换器或移动选择（松开 Alt 即切换）；commit、cancel；open 会保持打开直到按 Enter；demo 预览而不抢占键盘"
+"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace" = "Alt-Tab 窗口切换器：next / prev 打开切换器或移动选择（松开 Alt 即切换）；commit、cancel；open 会保持打开直到按 Enter；demo 预览而不抢占键盘；--grouped 按工作区分组打开"
 "Always clear of the bar; left and right draw a vertical pill" = "始终避开状态栏；左侧和右侧绘制竖向胶囊"
 "An app starts or stops using the microphone, camera or screen" = "有应用开始或停止使用麦克风、摄像头或屏幕"
 "Animation speed" = "动画速度"
@@ -11719,3 +11719,12 @@
 "Remove or stop a shortcut you already have when you switch it off" = "关闭时删除或停用你已有的快捷键"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "在写入此更改之前，键盘快捷键已关闭。没有任何更改。"
 "A compositor shortcut change failed" = "合成器快捷键更改失败"
+
+# ── Window switcher: group by workspace ──────────────────────
+"Group by workspace" = "按工作区分组"
+"A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own" = "每个工作区一个带标签的分区，按顺序排列；`mandara msg switcher open --grouped` 可单独打开此视图"
+"Workspace {id}" = "工作区 {id}"
+"This workspace" = "此工作区"
+"Only next, prev, open and demo take --grouped" = "只有 next、prev、open 和 demo 接受 --grouped"
+"--grouped: one section per workspace, for next, prev, open and demo" = "--grouped：每个工作区一个分区，用于 next、prev、open 和 demo"
+"Windows by workspace" = "按工作区查看窗口"

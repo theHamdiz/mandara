@@ -2493,7 +2493,7 @@
 "Alt+Shift" = "Alt+Shift"
 "Alt+Space" = "Alt+Space"
 "Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`" = "Alt+Tab executa `mandara msg switcher next`, Alt+Shift+Tab executa `switcher prev`"
-"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard" = "Alternador Alt-Tab: next / prev abrem ou movem a seleção (soltar Alt troca); commit, cancel; open fica até Enter; a demo mostra sem capturar o teclado"
+"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace" = "Alternador Alt-Tab: next / prev abrem ou movem a seleção (soltar Alt troca); commit, cancel; open fica até Enter; a demo mostra sem capturar o teclado; --grouped abre agrupado por espaço de trabalho"
 "Always clear of the bar; left and right draw a vertical pill" = "Sempre longe da barra; esquerda e direita desenham uma pílula vertical"
 "An app starts or stops using the microphone, camera or screen" = "Um app começa ou para de usar o microfone, a câmera ou a tela"
 "Animation speed" = "Velocidade da animação"
@@ -11381,3 +11381,12 @@
 "Remove or stop a shortcut you already have when you switch it off" = "Remover ou parar um atalho que você já tem ao desligá-lo"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Atalhos de teclado foi desativado antes de esta alteração ser gravada. Nada foi alterado."
 "A compositor shortcut change failed" = "Uma alteração de atalho do compositor falhou"
+
+# ── Window switcher: group by workspace ──────────────────────
+"Group by workspace" = "Agrupar por espaço de trabalho"
+"A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own" = "Uma seção com nome para cada espaço de trabalho, em ordem; `mandara msg switcher open --grouped` abre esta vista sozinha"
+"Workspace {id}" = "Espaço de trabalho {id}"
+"This workspace" = "Este espaço de trabalho"
+"Only next, prev, open and demo take --grouped" = "Só next, prev, open e demo aceitam --grouped"
+"--grouped: one section per workspace, for next, prev, open and demo" = "--grouped: uma seção por espaço de trabalho, para next, prev, open e demo"
+"Windows by workspace" = "Janelas por espaço de trabalho"
