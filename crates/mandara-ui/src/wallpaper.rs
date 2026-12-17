@@ -518,11 +518,12 @@ static FIT_PRUNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// [`cache::STAGING_ABANDONED`] untouched, even where its process id now
 /// belongs to another process.
 fn prune(dir: &Path, limit: u64) -> bool {
-    !prune_listed(dir, limit).is_empty()
+    !prune_listed(dir, limit, None).is_empty()
 }
 
-/// [`prune`], returning the finished files it removed.
-fn prune_listed(dir: &Path, limit: u64) -> Vec<PathBuf> {
+/// [`prune`], returning the finished files it removed; `keep` (the file
+/// just written, which a clock set back can make the oldest) is never one.
+fn prune_listed(dir: &Path, limit: u64, keep: Option<&Path>) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let now = std::time::SystemTime::now();
     let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
@@ -544,6 +545,7 @@ fn prune_listed(dir: &Path, limit: u64) -> Vec<PathBuf> {
     if total <= limit {
         return Vec::new();
     }
+    files.retain(|f| keep != Some(f.2.as_path()));
     files.sort();
     let mut removed = Vec::new();
     for (_, len, path) in files {
@@ -697,11 +699,25 @@ struct PrunedFiles {
 /// removes a tenth of the cache's 200 MB, a few hundred files at most).
 const MAX_PRUNED_REMEMBERED: usize = 2048;
 
-/// [`prune`] for the picker cache: counts a prune that removed files in
-/// [`PICKER_PRUNES`], records them in [`PICKER_PRUNED`], and returns the
-/// count after it.
-fn prune_picker(dir: &Path) -> u64 {
-    note_picker_pruned(prune_listed(dir, PICKER_CACHE_BYTES))
+/// [`prune`] for the picker cache after writing `made` (never removed):
+/// counts a prune that removed files in [`PICKER_PRUNES`], records them in
+/// [`PICKER_PRUNED`], and returns `made` with the count after it, while
+/// `made` is still there. Gone all the same (removed by hand or by another
+/// cache cleanup meanwhile), it is a passing failure: asked for again, not
+/// reported made.
+fn prune_picker(dir: &Path, made: PathBuf) -> Result<(PathBuf, u64), String> {
+    let seen = note_picker_pruned(prune_listed(dir, PICKER_CACHE_BYTES, Some(&made)));
+    still_there(made, seen)
+}
+
+/// `made` with the count `seen`, if its file is still there; else a
+/// passing failure ([`Failure::of`]), so the job can be asked for again.
+fn still_there(made: PathBuf, seen: u64) -> Result<(PathBuf, u64), String> {
+    if made.exists() {
+        Ok((made, seen))
+    } else {
+        Err(cache::failed(format!("{} was removed as it was saved", made.display())))
+    }
 }
 
 /// Records picker files a prune `removed` (counting it), and returns the
@@ -826,9 +842,8 @@ fn picker_image_counted(path: &Path, w: u32, h: u32, framing: Framing, cache: &P
         shrink_region(&src, region, w, h)
     };
     save_jpeg(&img, &out, PICKER_QUALITY)?;
-    // The newest file: its own prune removes older ones first.
-    let seen = prune_picker(&dir);
-    Ok((out, seen))
+    // The newest file: its own prune removes older ones, never it.
+    prune_picker(&dir, out)
 }
 
 /// The Arc picker's backdrop: `path`'s thumbnail shrunk to [`BACKDROP_W`] ×
@@ -857,8 +872,7 @@ fn picker_backdrop_counted(path: &Path, cache: &Path) -> Result<(PathBuf, u64), 
     let blurred = image::imageops::blur(&small, BACKDROP_SIGMA);
     drop(small);
     save_jpeg(&image::DynamicImage::ImageRgb8(blurred), &out, PICKER_QUALITY)?;
-    let seen = prune_picker(&dir);
-    Ok((out, seen))
+    prune_picker(&dir, out)
 }
 
 /// Most thumbnail decodes in flight at once. Jobs run on GPUI's shared
@@ -2679,7 +2693,8 @@ fn slot_width(rel: f32, big: f32, small: f32) -> f32 {
 
 /// Carousel: where its cards are painted, the picker `shown` that far
 /// (cards rise and fan out from the centre `(cx0, cy0)` as it appears) on
-/// an output `sw` wide.
+/// an output `sw` wide, corners scaled by `radius_scale` (the corner
+/// setting).
 #[derive(Copy, Clone)]
 struct Carousel {
     cx0: f32,
@@ -2689,6 +2704,7 @@ struct Carousel {
     gap: f32,
     shown: f32,
     sw: f32,
+    radius_scale: f32,
 }
 
 impl Carousel {
@@ -2701,6 +2717,26 @@ impl Carousel {
         (x, y, w, h)
     }
 
+    /// Corner radius the card `rel` places from the focus is painted with
+    /// (rounder in focus).
+    fn radius(&self, rel: f32) -> f32 {
+        (14.0 + 8.0 * (1.0 - rel.abs()).clamp(0.0, 1.0)) * self.radius_scale
+    }
+
+    /// Whether `p` is on the card `rel` places from the focus as painted:
+    /// in its box and not in a corner its rounding cuts away.
+    fn holds(&self, rel: f32, p: (f32, f32)) -> bool {
+        let (x, y, w, h) = self.card(rel);
+        if !(p.0 >= x && p.0 <= x + w && p.1 >= y && p.1 <= y + h) {
+            return false;
+        }
+        // A corner never rounds past half the card (as painted).
+        let r = self.radius(rel).clamp(0.0, w.min(h) / 2.0);
+        // The nearest point of the box shrunk by `r`: within `r` of it.
+        let (cx, cy) = (p.0.clamp(x + r, x + w - r), p.1.clamp(y + r, y + h - r));
+        (p.0 - cx).powi(2) + (p.1 - cy).powi(2) <= r * r
+    }
+
     /// Whether the card `rel` places from the focus is on screen.
     fn on_screen(&self, rel: f32) -> bool {
         let (x, _, w, _) = self.card(rel);
@@ -2709,13 +2745,13 @@ impl Carousel {
 
     /// The slot (out of `lo..=hi`) whose card, painted with the focus at
     /// `offset`, holds `p`. Later cards are painted over earlier ones, so
-    /// the frontmost card under `p` wins, and a card behind it is found only
-    /// where it shows.
+    /// the frontmost card under `p` wins, and a card behind it is found
+    /// only where it shows (also through a rounded corner of the one in
+    /// front).
     fn slot_at(&self, p: (f32, f32), offset: f32, lo: usize, hi: usize) -> Option<usize> {
         (lo..=hi).rev().find(|&slot| {
             let rel = slot as f32 - offset;
-            let (x, y, w, h) = self.card(rel);
-            self.on_screen(rel) && p.0 >= x && p.0 <= x + w && p.1 >= y && p.1 <= y + h
+            self.on_screen(rel) && self.holds(rel, p)
         })
     }
 }
@@ -3137,6 +3173,30 @@ impl JobList<'_> {
     }
 }
 
+/// [`PickerView::jobs_key`] for the list as `list` holds it: what a
+/// window's jobs depend on (the selection, the slot `near` the spring, how
+/// far they reach, the sizes, the wallpapers there, and `extra`).
+fn window_key(list: JobList, selected: usize, tag: u8, sizes: [u32; 4], near: usize, reach: isize, extra: usize) -> u64 {
+    let n = list.shown.len();
+    let (lo, _) = slot_window(selected.min(near), n, reach);
+    let (_, hi) = slot_window(selected.max(near), n, reach);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (tag, sizes, selected, near, reach, extra).hash(&mut h);
+    for &i in &list.shown[lo..=hi] {
+        list.all[i].hash(&mut h);
+    }
+    h.finish()
+}
+
+/// Slices' jobs key and whether the selection is on screen (an output
+/// `sw` wide, the strip `drawn` there): worked out once a frame, both the
+/// key and the order ([`slices_jobs`]) follow it, so the waiting jobs are
+/// put in their new order as soon as the selection comes on screen.
+fn slices_key(list: JobList, slices: &Slices, selected: usize, drawn: &Drawn, sw: f32, sizes: [u32; 4]) -> (u64, bool) {
+    let shown = slices.on_screen(selected as f32 - drawn.offset, sw);
+    (window_key(list, selected, 3, sizes, drawn.near, drawn.reach, usize::from(shown)), shown)
+}
+
 /// Slices' jobs, the most important last: the slices around the
 /// selection the spring heads for, then those drawn around the spring
 /// (`drawn`), and the large pictures of the selection and its neighbours
@@ -3267,15 +3327,7 @@ impl PickerView {
     /// around `near` and heading for the selection, `reach` slots either
     /// side of each (and anything else the jobs depend on in `extra`).
     fn jobs_key(&self, tag: u8, sizes: [u32; 4], near: usize, reach: isize, extra: usize) -> u64 {
-        let n = self.shown.len();
-        let (lo, _) = slot_window(self.selected.min(near), n, reach);
-        let (_, hi) = slot_window(self.selected.max(near), n, reach);
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        (tag, sizes, self.selected, near, reach, extra).hash(&mut h);
-        for &i in &self.shown[lo..=hi] {
-            self.all[i].hash(&mut h);
-        }
-        h.finish()
+        window_key(self.job_list(), self.selected, tag, sizes, near, reach, extra)
     }
 
     /// The list as the job builders see it.
@@ -3907,11 +3959,8 @@ impl Render for PickerView {
             // before both once it is drawn, after both until then.
             let d = self.offset_within(offset, reach);
             let (offset, lo, hi) = (d.offset, d.lo, d.hi);
-            self.want_jobs(
-                self.jobs_key(3, [sjw, sjh, bjw, bjh], d.near, d.reach, 0),
-                |this| slices_jobs(this.job_list(), this.selected, &d, slices.on_screen(this.selected as f32 - d.offset, sw), reach, (sjw, sjh), (bjw, bjh)),
-                cx,
-            );
+            let (key, selected_shown) = slices_key(self.job_list(), &slices, self.selected, &d, sw, [sjw, sjh, bjw, bjh]);
+            self.want_jobs(key, |this| slices_jobs(this.job_list(), this.selected, &d, selected_shown, reach, (sjw, sjh), (bjw, bjh)), cx);
             let thumbs = self.thumbs.read(cx);
             let rise = (1.0 - shown_alpha) * SLICES_RISE;
             // Far slices first so nearer ones overlap them.
@@ -4029,7 +4078,7 @@ impl Render for PickerView {
                 cx,
             );
             let thumbs = self.thumbs.read(cx);
-            let carousel = Carousel { cx0, cy0, small, big, gap, shown: shown_alpha, sw };
+            let carousel = Carousel { cx0, cy0, small, big, gap, shown: shown_alpha, sw, radius_scale: crate::style::radius_scale() };
             for slot in lo..=hi {
                 let path = &self.all[self.shown[slot]];
                 let rel = slot as f32 - offset;
@@ -4045,7 +4094,7 @@ impl Render for PickerView {
                 }
                 let focus = (1.0 - rel.abs()).clamp(0.0, 1.0);
                 let alpha = (1.0 - (rel.abs() - 1.0).max(0.0) * 0.16).clamp(0.25, 1.0) * shown_alpha;
-                let radius = 14.0 + 8.0 * focus;
+                let radius = carousel.radius(rel);
                 let is_current = current.as_deref() == Some(path.as_path());
                 let is_video = mandara_media::is_video(path);
                 let is_generated = self.generated.contains(path);
@@ -4064,7 +4113,7 @@ impl Render for PickerView {
                         .top(px(y))
                         .w(px(w))
                         .h(px(h))
-                        .rounded(px(crate::style::radius(radius)))
+                        .rounded(px(radius))
                         .clip_rounded()
                         .cursor_pointer()
                         .opacity(alpha)
@@ -4088,7 +4137,7 @@ impl Render for PickerView {
                                     .child(icon(if failed { "close" } else { "image" }, UNREADABLE_GLYPH, palette.on_surface_variant.with_alpha(UNREADABLE_ALPHA))),
                             )
                         })
-                        .when_some(thumb, |el, (t, _)| el.child(img(t).absolute().inset_0().size_full().rounded(px(crate::style::radius(radius))).object_fit(ObjectFit::Cover)))
+                        .when_some(thumb, |el, (t, _)| el.child(img(t).absolute().inset_0().size_full().rounded(px(radius)).object_fit(ObjectFit::Cover)))
                         .when(is_video, |el| el.child(video_badge(&palette, true).left(px(BADGE_INSET))))
                         .when(is_generated, |el| el.child(generated_badge(&palette, true)))
                         .when(is_current, |el| {
@@ -4657,6 +4706,23 @@ mod tests {
             assert!(rank(&jobs, &(path.clone(), large.0, large.1)) < first_small, "Slices: the large picture of {path:?} waits behind every slice drawn");
         }
         assert_eq!(jobs.last(), Some(&(all[drawn.near].clone(), small.0, small.1)), "the slice the spring is nearest first of all");
+        // The selection comes on screen while the slot nearest the spring
+        // stays the same: the key changes there, so the waiting jobs are
+        // put in their new order then, not when the spring next moves on.
+        let sizes = [small.0, small.1, large.0, large.1];
+        let (mut was, mut flipped) = (None, false);
+        for step in 0..=200 {
+            let drawn = drawn_window(selected as f32 - 6.0 + step as f32 * 0.03, n, reach);
+            let (key, shown) = slices_key(list, &slices, selected, &drawn, 2560.0, sizes);
+            if let Some((near, old_key, old_shown)) = was
+                && near == drawn.near
+            {
+                assert_eq!(key == old_key, shown == old_shown, "the key follows the selection coming on screen");
+                flipped |= shown != old_shown;
+            }
+            was = Some((drawn.near, key, shown));
+        }
+        assert!(flipped, "it comes on screen between two frames with the same nearest slot");
         let at_rest = drawn_window(selected as f32, n, reach);
         assert!(slices.on_screen(0.0, 2560.0));
         assert_eq!(slices_jobs(list, selected, &at_rest, true, reach, small, large).last(), Some(&(all[selected].clone(), large.0, large.1)), "drawn: its large picture first");
@@ -4864,6 +4930,34 @@ mod tests {
         assert_eq!(slices.slot_at((painted_left - 6.0, 351.0), 5.5, 0.0, 0, 9, large), None);
     }
 
+    /// A picture just written is never removed by its own cache cleanup,
+    /// even when a clock set back makes it the oldest file; one gone all the
+    /// same is not reported made but left to be asked for again.
+    #[test]
+    fn a_picker_file_survives_its_own_prune() {
+        let dir = std::env::temp_dir().join(format!("mandara-picker-keep-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let file = |name: &str, at: Option<std::time::SystemTime>| {
+            let path = dir.join(name);
+            std::fs::write(&path, [0u8; 100]).unwrap();
+            if let Some(at) = at {
+                std::fs::File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
+            }
+            path
+        };
+        let others = [file("a.jpg", None), file("b.jpg", None), file("c.jpg", None)];
+        let made = file("made.jpg", Some(old));
+        let removed = prune_listed(&dir, 250, Some(&made));
+        assert!(made.exists() && !removed.contains(&made), "its own prune keeps it");
+        assert!(!removed.is_empty() && removed.iter().all(|p| others.contains(p)), "the others go instead");
+        assert_eq!(still_there(made.clone(), 7), Ok((made.clone(), 7)));
+        std::fs::remove_file(&made).unwrap();
+        let gone = still_there(made, 7).unwrap_err();
+        assert!(matches!(Failure::of(gone), Failure::Passing(_)), "asked for again");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Carousel cards that overlap (as they fan out while the picker
     /// appears) are found as painted: the later card over the earlier one,
     /// so a release over the card in front is on that card, and the card
@@ -4872,7 +4966,7 @@ mod tests {
     fn carousel_presses_find_the_frontmost_card() {
         let (sw, sh) = (2560.0, 1440.0);
         let (small, big, gap) = carousel_metrics(sw, sh, 1.0, 1.0);
-        let carousel = Carousel { cx0: sw / 2.0, cy0: carousel_centre(sh), small, big, gap, shown: 0.0, sw };
+        let carousel = Carousel { cx0: sw / 2.0, cy0: carousel_centre(sh), small, big, gap, shown: 0.0, sw, radius_scale: 1.0 };
         let (back, front) = (carousel.card(0.0), carousel.card(1.0));
         assert!(front.0 < back.0 + back.2, "they overlap while the picker appears");
         // Where both are: the front one (slot 6 over slot 5).
@@ -4886,6 +4980,19 @@ mod tests {
         assert_eq!(carousel.slot_at((2.0, 2.0), 5.0, 0, 9), None);
         let last = carousel.card(1.0);
         assert_eq!(carousel.slot_at((last.0 + last.2 + 2.0, last.1 + last.3 / 2.0), 5.0, 0, 6), None, "right of the last card drawn");
+        // Through the front card's rounded corner the back one shows: it is
+        // found there, though the point is in the front card's box.
+        let corner = (front.0 + 1.0, front.1 + 1.0);
+        assert!(corner.0 < back.0 + back.2 && corner.1 > back.1 + carousel.radius(0.0), "the back card is there, past its own corner");
+        assert_eq!(carousel.slot_at(corner, 5.0, 0, 9), Some(5), "seen through the corner");
+        // Just inside the corner's curve: the front card.
+        let r = carousel.radius(1.0);
+        let inside = (front.0 + r * 0.4, front.1 + r * 0.4);
+        assert_eq!(carousel.slot_at(inside, 5.0, 0, 9), Some(6));
+        // Rounder corners (the corner setting) cut more away.
+        let round = Carousel { radius_scale: 2.0, ..carousel };
+        assert!(round.radius(1.0) > r);
+        assert_eq!(round.slot_at(inside, 5.0, 0, 9), Some(5));
     }
 
     /// A click picks only what its press and release were both on, as they

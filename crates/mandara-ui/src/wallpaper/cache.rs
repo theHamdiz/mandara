@@ -45,7 +45,7 @@ pub(super) fn is_owned(path: &Path) -> bool {
 /// be saved (a full disk, a read-only cache), which may pass.
 const WRITE_FAILED: &str = "cache write failed";
 
-fn failed(err: impl std::fmt::Display) -> String {
+pub(super) fn failed(err: impl std::fmt::Display) -> String {
     format!("{WRITE_FAILED}: {err}")
 }
 

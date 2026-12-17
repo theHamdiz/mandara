@@ -134,7 +134,9 @@ and MangoWM's overview settings in Studio now change the overview you open.
   cleanup only reloads the pictures it removed, a long jump in Slices
   makes the large picture it heads for after the slices on screen, a
   slice gliding into place picks where its picture is drawn, and a click
-  on Carousel cards that overlap picks the one in front. (#325)
+  on Carousel cards that overlap picks the one in front, or the one behind
+  where it shows through a rounded corner. A picture just saved is never
+  removed by its own cache cleanup, even with the clock set back. (#325)
 - **Turned text draws in full and in the right order.** Text turned into
   view from just outside its box, also in a tall line, is no longer cut
   away, and it sits in the right place between what is drawn before and
