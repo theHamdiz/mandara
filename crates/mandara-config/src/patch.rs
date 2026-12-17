@@ -676,4 +676,33 @@ mod tests {
             assert_eq!((joined.bar().side_gap, in_turn.bar().side_gap), (16.0, 16.0));
         }
     }
+
+    /// A pier picked for a bar that another writer replaced (removed, then
+    /// added again under the same id) before the pick arrived lands as a
+    /// pick on that bar does: with the pier's gap, keeping the replacement's
+    /// own gap to give back when the pier goes.
+    #[test]
+    fn a_pier_picked_for_a_replaced_bar_gives_the_replacements_gap_back() {
+        use crate::bar_styles::{BarStyle, clear};
+        let pier = BarStyle::MontazaPier.side_gap().unwrap();
+        let mut base = ShellConfig::default();
+        base.bar_mut().side_gap = pier;
+        base.bars.add(crate::BarConfig::default(), None);
+        // Studio picks the pier for a bar that already has its gap.
+        let patch = sent(&base, &edited(&base, |c| BarStyle::MontazaPier.apply(c)));
+        // Meanwhile that bar goes and a new one comes under its id.
+        let shell = edited(&base, |c| {
+            assert!(c.bars.remove("main"));
+            let mut bar = crate::BarConfig::default();
+            bar.side_gap = 20.0;
+            assert_eq!(c.bars.add(bar, None).as_deref(), Some("main"));
+            assert!(c.bars.make_primary("main"));
+        });
+        let mut merged = patch.apply(&shell).unwrap();
+        let bar = merged.bar();
+        assert_eq!((bar.style, bar.side_gap), (Some(BarStyle::MontazaPier), pier));
+        assert_eq!(bar.style_items.side_gap_was, Some(20.0), "the replacement's own gap");
+        clear(&mut merged);
+        assert_eq!((merged.bar().style, merged.bar().side_gap), (None, 20.0));
+    }
 }
