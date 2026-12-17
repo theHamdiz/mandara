@@ -230,8 +230,8 @@ can switch off in Studio → Plugins without losing a setting.
   window list, outputs, drop-in preview and Config doctor reports at once;
   coming back shows the same tab and tag. Studio → GPUI Universe hands
   back its pictures, catalog and their storage the moment you leave, and
-  its picture cache on disk now keeps at most 48 MiB, dropping the
-  pictures used longest ago. Fonts load only the weights and styles on
+  its picture cache on disk now keeps at most 384 MiB, room for the whole
+  catalog, dropping the pictures used longest ago. Fonts load only the weights and styles on
   screen instead of every face of a family, so fewer font files are read
   into memory. The main menu draws its wallpaper and cover from small
   copies made at the size shown, and lets go of them when it closes,

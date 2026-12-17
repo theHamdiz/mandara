@@ -30,9 +30,16 @@ const MAX_PROJECT_BYTES: u64 = 64 * 1024;
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 /// The picture cache on disk (GPUI Universe banners and icons,
 /// contributors' avatars) stays within this many bytes and files: the
-/// pictures used longest ago go first.
-const ART_CACHE_MAX_BYTES: u64 = 48 * 1024 * 1024;
-const ART_CACHE_MAX_FILES: usize = 400;
+/// pictures used longest ago go first. Room for the whole catalog about
+/// twice over (it held 759 pictures in 193 MiB in December 2026): an LRU
+/// cache smaller than one scroll through the page would drop the first
+/// screens' pictures for the later ones and download them again on every
+/// visit.
+const ART_CACHE_MAX_BYTES: u64 = 384 * 1024 * 1024;
+const ART_CACHE_MAX_FILES: usize = 1_500;
+/// New pictures written between two prunes of the cache (each one reads
+/// the whole folder); the first download of a run prunes.
+const PRUNE_EVERY_WRITES: usize = 16;
 /// Redirects an image download may follow, each checked as https.
 const MAX_IMAGE_REDIRECTS: usize = 5;
 /// JSON response ceiling.
@@ -151,16 +158,24 @@ pub fn image_bytes(url: &str) -> Result<Vec<u8>, String> {
     let bytes = get_image(url, MAX_IMAGE_BYTES)?;
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
-        if std::fs::write(&path, &bytes).is_ok() {
+        static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        if std::fs::write(&path, &bytes).is_ok() && prune_due(WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
             prune_art_cache(parent, ART_CACHE_MAX_BYTES, ART_CACHE_MAX_FILES);
         }
     }
     Ok(bytes)
 }
 
+/// Whether the picture written after `written` others prunes the cache:
+/// the first, then every [`PRUNE_EVERY_WRITES`]th.
+fn prune_due(written: usize) -> bool {
+    written.is_multiple_of(PRUNE_EVERY_WRITES)
+}
+
 /// Deletes the pictures used longest ago from `dir` until it holds at
-/// most `max_bytes` in at most `max_files` files. Runs after each new
-/// download (a handful of `stat`s, off the UI thread); one prune at a time.
+/// most `max_bytes` in at most `max_files` files. Runs after every
+/// [`PRUNE_EVERY_WRITES`] new downloads (a folder of `stat`s, off the UI
+/// thread); one prune at a time.
 fn prune_art_cache(dir: &Path, max_bytes: u64, max_files: usize) {
     static PRUNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = PRUNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -601,6 +616,20 @@ mod tests {
         gone.sort();
         assert_eq!(gone, vec![PathBuf::from("mid"), PathBuf::from("old")]);
         assert!(over_limits(files, 1_000, 10).is_empty(), "within both limits nothing goes");
+    }
+
+    /// The whole catalog's pictures fit, so scrolling the page never evicts
+    /// the first screens' pictures to make room for the later ones.
+    #[test]
+    fn the_picture_cache_holds_the_whole_catalog() {
+        let at = |secs: u64| UNIX_EPOCH + Duration::from_secs(secs);
+        // The catalog in December 2026: 759 pictures, 193 MiB.
+        let files: Vec<_> = (0..759u64).map(|i| (PathBuf::from(i.to_string()), 267 * 1024, at(i))).collect();
+        assert!(over_limits(files, ART_CACHE_MAX_BYTES, ART_CACHE_MAX_FILES).is_empty());
+        // Pruned once per batch of downloads, starting with the first.
+        assert!(prune_due(0));
+        assert!((1..PRUNE_EVERY_WRITES).all(|n| !prune_due(n)));
+        assert!(prune_due(PRUNE_EVERY_WRITES));
     }
 
     #[test]

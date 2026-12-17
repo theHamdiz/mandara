@@ -558,7 +558,7 @@ fn image(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mu
         ready
     });
     if let Some(path) = &drawn {
-        remember_shown(&id, path, cx);
+        remember_shown(window.window_handle().window_id(), &id, path, cx);
     }
     let shell = styled(div().id(id), &n.style).w(px(w)).h(px(h)).flex_none().rounded(px(radius)).overflow_hidden();
     // A soft placeholder until the picture is decoded; none behind it after
@@ -574,16 +574,22 @@ fn image(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mu
 /// starts over (their pictures stay cached until superseded again).
 const MAX_SHOWN_PICTURES: usize = 256;
 
+/// A plugin image element in one window: one plugin's bar draws the same
+/// element ids on every monitor, each at its own scale.
+type ShownKey = (gpui::WindowId, ElementId);
+
 thread_local! {
     /// The fitted picture each plugin image element drew last.
-    static SHOWN: std::cell::RefCell<std::collections::HashMap<ElementId, PathBuf>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static SHOWN: std::cell::RefCell<std::collections::HashMap<ShownKey, PathBuf>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-/// Records that element `id` draws `path`. The picture it drew before
-/// leaves GPUI's image cache and the atlases unless another element still
-/// draws it: a view showing album covers kept every cover it ever showed.
-fn remember_shown(id: &ElementId, path: &std::path::Path, cx: &mut App) {
-    if let Some(old) = SHOWN.with_borrow_mut(|shown| supersede(shown, id, path)) {
+/// Records that element `id` draws `path` in `window`. The picture it drew
+/// before leaves GPUI's image cache and the atlases unless another element
+/// still draws it: a view showing album covers kept every cover it ever
+/// showed. Bars on monitors with different scales draw their own copies
+/// under the same ids, so each window's are its own.
+fn remember_shown(window: gpui::WindowId, id: &ElementId, path: &std::path::Path, cx: &mut App) {
+    if let Some(old) = SHOWN.with_borrow_mut(|shown| supersede(shown, (window, id.clone()), path)) {
         // Deferred: the window being drawn is reached only outside its update.
         cx.defer(move |cx| crate::image_cache::forget_path(&old, cx));
     }
@@ -591,14 +597,14 @@ fn remember_shown(id: &ElementId, path: &std::path::Path, cx: &mut App) {
 
 /// [`remember_shown`]'s bookkeeping: the picture `id` stops drawing, when no
 /// other element draws it. Allocates only when the picture changes.
-fn supersede(shown: &mut std::collections::HashMap<ElementId, PathBuf>, id: &ElementId, path: &std::path::Path) -> Option<PathBuf> {
-    if shown.get(id).is_some_and(|p| p == path) {
+fn supersede(shown: &mut std::collections::HashMap<ShownKey, PathBuf>, id: ShownKey, path: &std::path::Path) -> Option<PathBuf> {
+    if shown.get(&id).is_some_and(|p| p == path) {
         return None;
     }
-    if shown.len() >= MAX_SHOWN_PICTURES && !shown.contains_key(id) {
+    if shown.len() >= MAX_SHOWN_PICTURES && !shown.contains_key(&id) {
         *shown = std::collections::HashMap::new();
     }
-    let old = shown.insert(id.clone(), path.to_path_buf())?;
+    let old = shown.insert(id, path.to_path_buf())?;
     (!shown.values().any(|p| *p == old)).then_some(old)
 }
 
@@ -757,18 +763,36 @@ mod tests {
     #[test]
     fn a_replaced_picture_is_forgotten_once_nothing_draws_it() {
         let mut shown = std::collections::HashMap::new();
-        let (a, b) = (ElementId::Name("media#3".into()), ElementId::Name("other#1".into()));
+        let window = gpui::WindowId::from(1);
+        let (a, b) = ((window, ElementId::Name("media#3".into())), (window, ElementId::Name("other#1".into())));
         let (one, two) = (std::path::Path::new("/c/cover-1.jpg"), std::path::Path::new("/c/cover-2.jpg"));
-        assert_eq!(supersede(&mut shown, &a, one), None, "the first picture replaces nothing");
-        assert_eq!(supersede(&mut shown, &a, one), None, "redrawing the same picture");
-        assert_eq!(supersede(&mut shown, &b, one), None);
-        assert_eq!(supersede(&mut shown, &a, two), None, "another element still draws cover 1");
-        assert_eq!(supersede(&mut shown, &b, two), Some(one.to_path_buf()), "nothing draws cover 1 any more");
+        assert_eq!(supersede(&mut shown, a.clone(), one), None, "the first picture replaces nothing");
+        assert_eq!(supersede(&mut shown, a.clone(), one), None, "redrawing the same picture");
+        assert_eq!(supersede(&mut shown, b.clone(), one), None);
+        assert_eq!(supersede(&mut shown, a, two), None, "another element still draws cover 1");
+        assert_eq!(supersede(&mut shown, b, two), Some(one.to_path_buf()), "nothing draws cover 1 any more");
         assert_eq!(shown.len(), 2);
         for i in 0..MAX_SHOWN_PICTURES + 1 {
-            supersede(&mut shown, &ElementId::Name(format!("v#{i}").into()), two);
+            supersede(&mut shown, (window, ElementId::Name(format!("v#{i}").into())), two);
         }
         assert!(shown.len() <= MAX_SHOWN_PICTURES, "bounded: {}", shown.len());
+    }
+
+    /// One plugin's bar on two monitors at different scales: the same
+    /// element draws a copy fitted for each, and neither evicts the other.
+    #[test]
+    fn bars_on_monitors_with_different_scales_keep_their_own_copies() {
+        let mut shown = std::collections::HashMap::new();
+        let cover = ElementId::Name("plg-media-0#7".into());
+        let (laptop, external) = (gpui::WindowId::from(1), gpui::WindowId::from(2));
+        let (at_1_5, at_1) = (std::path::Path::new("/c/fit72x72-cover.jpg"), std::path::Path::new("/c/fit48x48-cover.jpg"));
+        for _ in 0..3 {
+            assert_eq!(supersede(&mut shown, (laptop, cover.clone()), at_1_5), None);
+            assert_eq!(supersede(&mut shown, (external, cover.clone()), at_1), None, "redraws never evict the other monitor's copy");
+        }
+        // A new cover on one monitor lets go of that monitor's old copy only.
+        let next = std::path::Path::new("/c/fit72x72-next.jpg");
+        assert_eq!(supersede(&mut shown, (laptop, cover), next), Some(at_1_5.to_path_buf()));
     }
 
     /// One frame of a list: GPUI's sizing probe, then the rows on screen.
