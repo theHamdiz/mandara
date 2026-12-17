@@ -104,8 +104,8 @@ published completely or rolled back, and its **Undo** still works once the
 plugin is back on. If a file can't be put back, the transaction record is
 kept and the next save or undo puts it back first (even one the switch-off
 stops); its error, with the backup, reaches you even after the plugin went
-off. For River, the native mappings are applied live and `init` is left
-unchanged. See [Studio's shortcut editor](studio.md#system).
+off. On River, a save patches the mapping's line in `init` the same way and
+then applies it live. See [Studio's shortcut editor](studio.md#system).
 
 Discovery follows the compositor's launch arguments and environment, including
 Niri's `NIRI_CONFIG`, Sway's reported active file and labwc's merged config
@@ -130,9 +130,9 @@ in their native modes rather than treating every mode as active together.
 Repeated MangoWM includes are read in their current mode; recursive includes
 stop the save with an explanation.
 When several modes load Mandara's managed file, conflicts in each mode are kept.
-For River, this editor applies selected mappings live through `riverctl map`
-and `riverctl unmap`, with Undo. It leaves `init` unchanged. Scanning and
-validation never execute the program.
+For River, this editor patches the selected mapping's line in `init` (with a
+backup and Undo) and applies it live through `riverctl map` and
+`riverctl unmap`. Scanning and validation never execute the program.
 If a River mapping's mode, modifiers or key cannot be resolved, other edits
 are locked too: the editor cannot safely displace an unknown live mapping.
 Shell control flow, sourced scripts and startup programs can hide further
