@@ -243,13 +243,23 @@ pub fn snapshot_paths(
 /// A removed plugin stays out of every layout, so `next`'s bar and sidebar
 /// lists drop the ones `current` removed. Where `current` remembers no
 /// place for one, the place `next` gave it is remembered instead, so
-/// restoring puts it back where the applied settings wanted it.
+/// restoring puts it back where the applied settings wanted it. A plugin
+/// `next` lists as removed that `current` doesn't goes back to the place
+/// `next` remembers for it, so it never ends up on but nowhere (also when
+/// this runs again on a result whose plugin was restored meanwhile).
 pub fn keep_plugin_authority(next: &mut ShellConfig, current: &ShellConfig) {
     let live = &current.plugins;
     next.plugins.grants = live.grants.clone();
     next.plugins.enabled = live.enabled.clone();
     next.plugins.disabled = live.disabled.clone();
     let mut theirs = std::mem::take(&mut next.plugins.removed_places);
+    for id in std::mem::take(&mut next.plugins.removed).iter().filter(|id| !live.is_removed(id)) {
+        if let Some(place) = theirs.remove(id)
+            && next.plugin_places(id).is_empty()
+        {
+            next.put_plugin_places(id, &place);
+        }
+    }
     let mut places = live.removed_places.clone();
     for id in &live.removed {
         let found = next.take_plugin_places(id);
@@ -1077,6 +1087,30 @@ mod tests {
         assert!(next.plugin_places("weather").is_empty() && next.plugin_places("clock").is_empty());
         assert_eq!(next.plugins.removed_places["weather"], wanted);
         assert_eq!(next.plugins.removed_places["clock"], kept);
+    }
+
+    /// A plugin restored while an import ran is on when it finishes, so it
+    /// keeps a place: the one it had before, not none.
+    #[test]
+    fn a_pending_import_puts_a_plugin_restored_meanwhile_back_in_place() {
+        let (text, _) = export_text(&tweaked(), ExportOptions::default()).unwrap();
+        let mut start = ShellConfig::default();
+        let before = start.plugin_places("clock");
+        assert!(!before.is_empty(), "fixture: the clock sits on the bar");
+        remove(&mut start, "clock", true);
+        let imported = import_text(&text, &start).unwrap();
+        assert!(imported.plugin_places("clock").is_empty(), "removed when the import began");
+        let mut live = start.clone();
+        live.plugins.removed.retain(|id| id != "clock");
+        live.plugins.disabled.retain(|id| id != "clock");
+        let place = live.plugins.removed_places.remove("clock").unwrap();
+        live.put_plugin_places("clock", &place);
+        let mut done = imported;
+        keep_plugin_authority(&mut done, &live);
+        assert!(!done.plugins.is_removed("clock"));
+        assert_eq!(done.plugin_places("clock"), before);
+        assert!(!done.plugins.removed_places.contains_key("clock"));
+        assert_eq!(done.bar().height, 28.0);
     }
 
     /// An import that finishes after a plugin was removed keeps the
