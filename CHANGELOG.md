@@ -61,7 +61,7 @@ the overview you open.
   settles a stopped update first, so an earlier rollback copy is never
   mistaken for the update's own. An install or update whose folder can't
   be saved to disk for certain says so and keeps what the next one needs
-  to settle it, the agent's rollback copy is saved before the new agent
+  to settle it (an update still brings the agent along), the agent's rollback copy is saved before the new agent
   goes in, nothing an install or update reads waits on a pipe, a folder
   where the agent should be is reported instead of passing silently, and
   the install tells you how to bring back an agent it had to undo, or how

@@ -10380,6 +10380,7 @@ the count for clean
 the feed's structure is broken
 the file doesn't match its checksum
 the file to share
+the files were switched, but removing the record of the switch couldn't be saved to disk for certain ({error}); the next install removes the copies kept to undo it (if the machine goes down first, it puts the previous files back instead)
 the files were switched, but the record of the switch couldn't be removed ({error}); the next install or uninstall puts the previous files back first, so run the install again
 the files were switched, but they couldn't be saved to disk for certain ({error}); the next install or uninstall puts the previous files back first, so run the install again
 the installed copy isn't the published {version} build

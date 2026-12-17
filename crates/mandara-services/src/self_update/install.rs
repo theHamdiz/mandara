@@ -213,13 +213,25 @@ pub(super) fn fsync_dir(dir: &Path) -> std::io::Result<()> {
 /// machine went down) is settled by the next update or rollback
 /// ([`recover`]). A running process keeps its old inode until it restarts.
 /// Call with the shell locked.
-pub fn replace(exe: &Path, new: &[u8]) -> std::io::Result<()> {
+pub fn replace(exe: &Path, new: &[u8]) -> std::io::Result<Replaced> {
     replace_with(exe, new, &|_| true, true)
+}
+
+/// How [`replace`] ended when it put the new binary in place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Replaced {
+    /// In place, and on disk: the marks of the update are gone.
+    Done,
+    /// In place, but its folder couldn't be synced: every mark of the
+    /// update stays, so the next update or rollback settles it however a
+    /// power loss left it. What to tell the user (translated): the update
+    /// isn't complete. The rest of the update (its companions) still runs.
+    NotSynced(String),
 }
 
 /// Where [`replace`] stands, for tests that stop it there.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum Point {
+pub(super) enum Point {
     /// `mandara.new` is written.
     Staged,
     /// The earlier `mandara.old` is held as `mandara.old.prev`.
@@ -234,7 +246,7 @@ enum Point {
 /// `false` stops it right there as a kill would (nothing more of it runs,
 /// nothing is cleaned up), for tests. `hard_links: false` copies where a
 /// hard link would be made, as on a filesystem without them (tests).
-fn replace_with(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_links: bool) -> std::io::Result<()> {
+fn replace_with(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_links: bool) -> std::io::Result<Replaced> {
     replace_synced(exe, new, go_on, hard_links, &fsync_dir)
 }
 
@@ -242,8 +254,8 @@ fn replace_with(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_link
 /// it fail). A sync before the switch that fails stops the update as any
 /// other failure there does. One after it leaves the new binary in place
 /// and every mark of the update with it (so [`recover`] settles it either
-/// way a power loss leaves it), and says the update isn't complete.
-fn replace_synced(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_links: bool, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+/// way a power loss leaves it): [`Replaced::NotSynced`].
+pub(super) fn replace_synced(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_links: bool, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> std::io::Result<Replaced> {
     use std::os::unix::fs::PermissionsExt as _;
     if !new.starts_with(ELF_MAGIC) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not an executable"));
@@ -299,13 +311,14 @@ fn replace_synced(exe: &Path, new: &[u8], go_on: &dyn Fn(Point) -> bool, hard_li
         Ok(())
     })();
     match result {
+        Ok(()) => Ok(Replaced::Done),
         // Switched but not surely on disk: everything stays for [`recover`].
-        Err(e) if switched.get() && !killed.get() => Err(std::io::Error::new(e.kind(), tf("the new version is in place, but the folder couldn't be saved to disk for certain ({error}), so the update isn't complete: if the machine goes down before it is, the previous version comes back", &[("error", &e)]))),
+        Err(e) if switched.get() && !killed.get() => Ok(Replaced::NotSynced(tf("the new version is in place, but the folder couldn't be saved to disk for certain ({error}), so the update isn't complete: if the machine goes down before it is, the previous version comes back", &[("error", &e)]))),
         Err(e) if !killed.get() => Err(match recover(exe) {
             Ok(()) => e,
             Err(undo) => std::io::Error::new(e.kind(), format!("{e}; {undo}")),
         }),
-        other => other,
+        Err(e) => Err(e),
     }
 }
 
@@ -690,8 +703,8 @@ mod tests {
             assert_eq!(names(dir.path()), before, "earlier: {earlier}");
             // Only the sync after the switch fails.
             let after_switch = |_: &Path| if std::fs::read(&exe).unwrap() == b"\x7fELF two" { Err(std::io::Error::other("sync failed")) } else { Ok(()) };
-            let error = replace_synced(&exe, b"\x7fELF two", &|_| true, true, &after_switch).unwrap_err();
-            assert!(error.to_string().contains("isn't complete"), "{error}");
+            let replaced = replace_synced(&exe, b"\x7fELF two", &|_| true, true, &after_switch).unwrap();
+            assert!(matches!(&replaced, Replaced::NotSynced(m) if m.contains("isn't complete")), "{replaced:?}");
             assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF two");
             let mark = if earlier { "mandara.old.prev" } else { "mandara.old.none" };
             assert!(names(dir.path()).iter().any(|n| n == mark), "earlier: {earlier}: {:?}", names(dir.path()));

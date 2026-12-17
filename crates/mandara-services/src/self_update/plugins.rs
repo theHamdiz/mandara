@@ -277,7 +277,7 @@ fn apply_current(u: &PluginUpdate, opts: ApplyOptions, vetting: &Vetting, progre
     let full_size = u.full.as_ref().map(|f| f.size).unwrap_or_default();
     let use_patch = !opts.full_only && u.patch.is_some() && u.meta.is_some();
     if opts.dry_run {
-        return Ok(ApplyReport { method: if use_patch { Method::Delta } else { Method::Full }, version: u.latest.clone(), downloaded: u.download_size(opts.full_only).unwrap_or_default(), full_size, fallback: None, dry_run: true, companions: Vec::new() });
+        return Ok(ApplyReport { method: if use_patch { Method::Delta } else { Method::Full }, version: u.latest.clone(), downloaded: u.download_size(opts.full_only).unwrap_or_default(), full_size, fallback: None, dry_run: true, companions: Vec::new(), incomplete: None });
     }
     marketplace::moderation::authorize(&u.repo, source)?;
     let installed = std::fs::read_to_string(u.dir.join(".source")).map_err(|error| error.to_string())?;
@@ -301,7 +301,7 @@ fn apply_current(u: &PluginUpdate, opts: ApplyOptions, vetting: &Vetting, progre
                 let swapped = admit(&root, u, vetting, progress).and_then(|()| swap_in(&root, u));
                 let _ = std::fs::remove_dir_all(&scratch);
                 swapped?;
-                return Ok(ApplyReport { method: Method::Delta, version: u.latest.clone(), downloaded: spent, full_size, fallback: None, dry_run: false, companions: Vec::new() });
+                return Ok(ApplyReport { method: Method::Delta, version: u.latest.clone(), downloaded: spent, full_size, fallback: None, dry_run: false, companions: Vec::new(), incomplete: None });
             }
             Err((reason, spent)) => {
                 tracing::info!("{}: delta update unavailable ({reason}); downloading the archive", u.id);
@@ -331,7 +331,7 @@ fn apply_current(u: &PluginUpdate, opts: ApplyOptions, vetting: &Vetting, progre
     })();
     let _ = std::fs::remove_dir_all(&scratch);
     result?;
-    Ok(ApplyReport { method: Method::Full, version: u.latest.clone(), downloaded, full_size, fallback, dry_run: false, companions: Vec::new() })
+    Ok(ApplyReport { method: Method::Full, version: u.latest.clone(), downloaded, full_size, fallback, dry_run: false, companions: Vec::new(), incomplete: None })
 }
 
 /// Releases without update.json or SHA256SUMS: the archive as the

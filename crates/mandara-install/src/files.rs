@@ -297,7 +297,13 @@ fn finish_synced(switch: Switch<'_>, switched: &mut dyn FnMut(&Path), sync: &dyn
                 let _ = kept.keep();
             }
         }
-        let error = std::io::Error::new(error.kind(), mandara_i18n::tf("the files were switched, but the record of the switch couldn't be removed ({error}); the next install or uninstall puts the previous files back first, so run the install again", &[("error", &error)]));
+        let error = match error {
+            Retired::Kept(error) => std::io::Error::new(error.kind(), mandara_i18n::tf("the files were switched, but the record of the switch couldn't be removed ({error}); the next install or uninstall puts the previous files back first, so run the install again", &[("error", &error)])),
+            Retired::NotSynced(error) => std::io::Error::new(
+                error.kind(),
+                mandara_i18n::tf("the files were switched, but removing the record of the switch couldn't be saved to disk for certain ({error}); the next install removes the copies kept to undo it (if the machine goes down first, it puts the previous files back instead)", &[("error", &error)]),
+            ),
+        };
         return Err(InstallError { path: path.to_path_buf(), error, unrestored: Vec::new() });
     }
     // The replaced files are dropped (removed) here.
@@ -365,15 +371,27 @@ fn sync_folder(dir: &Path) -> std::io::Result<()> {
 /// Removes the journal (one already gone counts as removed), its folder
 /// synced: an error when that sync fails too (a power loss may bring the
 /// journal back).
-fn remove_journal(journal: Option<&Path>, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+fn remove_journal(journal: Option<&Path>, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<(), Retired> {
     if let Some(journal) = journal {
         match std::fs::remove_file(journal) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Retired::Kept(e)),
             _ => {}
         }
-        sync(parent(journal))?;
+        sync(parent(journal)).map_err(Retired::NotSynced)?;
     }
     Ok(())
+}
+
+/// Why [`remove_journal`] failed.
+#[derive(Debug)]
+enum Retired {
+    /// The journal is still there: the next install or uninstall undoes the
+    /// switch with it.
+    Kept(std::io::Error),
+    /// The journal is gone, but that isn't surely on disk: the next install
+    /// finds no journal and removes the copies it named ([`sweep_kept`]),
+    /// unless a power loss brings it back, when it undoes the switch.
+    NotSynced(std::io::Error),
 }
 
 /// Removes the copies a switch kept of `dst` ([`keep`]) that no journal
@@ -1218,7 +1236,8 @@ mod tests {
         let last_fails = |_: &Path| if journal.exists() { Ok(()) } else { Err(std::io::Error::other("sync failed")) };
         let switch = prepare(&[(&src.join("mandara"), &shell), (&src.join("mandara-agent"), &agent)]).unwrap();
         let failed = finish_synced(switch, &mut |_| {}, &last_fails).unwrap_err();
-        assert!(failed.error.to_string().contains("record of the switch couldn't be removed"), "{}", failed.error);
+        let said = failed.error.to_string();
+        assert!(said.contains("the next install removes the copies kept to undo it") && !said.contains("couldn't be removed"), "{said}");
         assert!(!interrupted(&shell));
         assert_eq!(names(&bin).iter().filter(|n| n.ends_with(KEPT_SUFFIX)).count(), 2, "{:?}", names(&bin));
         // Nothing to undo: the next switch removes them first.

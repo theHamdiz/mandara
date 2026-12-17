@@ -423,6 +423,10 @@ pub struct ApplyReport {
     pub dry_run: bool,
     /// The companions updated with the shell (empty for plugins and dry runs).
     pub companions: Vec<companions::CompanionUpdate>,
+    /// The new version is in place but its folder couldn't be saved to disk
+    /// for certain, so the update isn't complete (translated; the next
+    /// update or rollback settles it). The companions followed it anyway.
+    pub incomplete: Option<String>,
 }
 
 /// Progress of an update.
@@ -517,7 +521,7 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     if opts.dry_run {
         let method = if use_patch { Method::Delta } else { Method::Full };
         let fallback = (!opts.full_only && plan.patch.is_none()).then(|| t("no patch from your version is published").to_string());
-        return Ok(ApplyReport { method, version: info.latest.clone(), downloaded: info.download_size(opts.full_only).unwrap_or_default(), full_size, fallback, dry_run: true, companions: Vec::new() });
+        return Ok(ApplyReport { method, version: info.latest.clone(), downloaded: info.download_size(opts.full_only).unwrap_or_default(), full_size, fallback, dry_run: true, companions: Vec::new(), incomplete: None });
     }
     let mut downloaded = 0;
     let mut fallback = None;
@@ -537,11 +541,8 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
         match delta {
             Ok((new, spent)) => {
                 progress(Progress::Step(t("Installing…").to_string()));
-                let shell = replace_locked(info, exe, installed.as_deref(), &new)?;
-                drop(new);
-                let companions = companions::update_installed(info, exe, shell.as_deref(), progress);
-                confirm(info, exe, shell.as_deref())?;
-                return Ok(ApplyReport { method: Method::Delta, version: info.latest.clone(), downloaded: spent, full_size, fallback: None, dry_run: false, companions });
+                let (companions, incomplete) = install_and_follow(info, exe, installed.as_deref(), new, progress, &install::fsync_dir)?;
+                return Ok(ApplyReport { method: Method::Delta, version: info.latest.clone(), downloaded: spent, full_size, fallback: None, dry_run: false, companions, incomplete });
             }
             Err((reason, spent)) => {
                 tracing::info!("delta update unavailable ({reason}); downloading the full update");
@@ -555,11 +556,25 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     downloaded += spent;
     let bin = extract_shell(&archive, &plan)?;
     progress(Progress::Step(t("Installing…").to_string()));
-    let shell = replace_locked(info, exe, installed.as_deref(), &bin)?;
-    drop((archive, bin));
+    drop(archive);
+    let (companions, incomplete) = install_and_follow(info, exe, installed.as_deref(), bin, progress, &install::fsync_dir)?;
+    Ok(ApplyReport { method: Method::Full, version: info.latest.clone(), downloaded, full_size, fallback, dry_run: false, companions, incomplete })
+}
+
+/// Puts `new` in place of `exe` ([`replace_locked`], folders synced with
+/// `sync`: [`install::fsync_dir`], tests make it fail), then brings the
+/// installed companions to the same release and checks the shell is still
+/// the one installed. A shell that is in place but not surely on disk
+/// ([`install::Replaced::NotSynced`]) is followed by its companions all
+/// the same (an update run again would find the new version current, so
+/// nothing else would bring them): what to tell the user comes back with
+/// them.
+fn install_and_follow(info: &UpdateInfo, exe: &Path, installed: Option<&str>, new: Vec<u8>, progress: &dyn Fn(Progress), sync: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<(Vec<companions::CompanionUpdate>, Option<String>), String> {
+    let (shell, incomplete) = replace_locked(info, exe, installed, &new, sync)?;
+    drop(new);
     let companions = companions::update_installed(info, exe, shell.as_deref(), progress);
     confirm(info, exe, shell.as_deref())?;
-    Ok(ApplyReport { method: Method::Full, version: info.latest.clone(), downloaded, full_size, fallback, dry_run: false, companions })
+    Ok((companions, incomplete))
 }
 
 /// Whether `exe` may be the Mandara `info` was offered for
@@ -614,14 +629,19 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
 /// meanwhile supersedes this one. Returns the identity of the shell it
 /// installed, read before the lock is released: the companions follow
 /// exactly that shell, never one a rollback put back meanwhile. `None` when
-/// it can't be read back: the companions are then left as they are.
-fn replace_locked(info: &UpdateInfo, exe: &Path, installed: Option<&str>, new: &[u8]) -> Result<Option<String>, String> {
+/// it can't be read back: the companions are then left as they are. With
+/// it, why the update isn't complete, when the new shell is in place but
+/// not surely on disk ([`install::Replaced::NotSynced`]).
+fn replace_locked(info: &UpdateInfo, exe: &Path, installed: Option<&str>, new: &[u8], sync: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<(Option<String>, Option<String>), String> {
     let _lock = companions::lock_for(exe)?;
     if companions::identity(exe).as_deref() != installed {
         return Err(superseded(info, exe));
     }
-    install::replace(exe, new).map_err(|e| format!("{}: {e}", exe.display()))?;
-    Ok(companions::identity(exe))
+    let incomplete = match install::replace_synced(exe, new, &|_| true, true, sync).map_err(|e| format!("{}: {e}", exe.display()))? {
+        install::Replaced::Done => None,
+        install::Replaced::NotSynced(why) => Some(format!("{}: {why}", exe.display())),
+    };
+    Ok((companions::identity(exe), incomplete))
 }
 
 /// Checks, with the shell locked, that `exe` is still `shell`, the binary
@@ -692,6 +712,30 @@ mod tests {
         let published = UpdateInfo { patch: Some(patch), ..info.clone() };
         assert_eq!(offered_for(&published, &fake), Ok(()));
         assert_eq!(sha256_file(&fake).unwrap(), mandara_delta::sha256_hex(b"\x7fELF not really"));
+    }
+
+    /// The new shell in place but its folder not surely on disk: the
+    /// update still brings the companions to its release (run again, it
+    /// would find the new version current and never reach them), and says
+    /// it isn't complete. Synced, it says nothing more.
+    #[test]
+    fn an_update_not_surely_on_disk_still_follows_with_its_companions() {
+        let info = UpdateInfo { available: true, current: "7.0.1".into(), latest: "7.0.2".into(), signed_sums: Some(String::new()), ..Default::default() };
+        for sync_fails in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let exe = dir.path().join("mandara");
+            let agent = dir.path().join(companions::AGENT.binary);
+            std::fs::write(&exe, b"\x7fELF one").unwrap();
+            std::fs::write(&agent, b"\x7fELF agent one").unwrap();
+            let after_switch = |_: &Path| if sync_fails && std::fs::read(&exe).unwrap() == b"\x7fELF two" { Err(std::io::Error::other("sync failed")) } else { Ok(()) };
+            let installed = companions::identity(&exe);
+            let (followed, incomplete) = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || install_and_follow(&info, &exe, installed.as_deref(), b"\x7fELF two".to_vec(), &|_| {}, &after_switch)).unwrap();
+            assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF two");
+            // This release has no agent to download, so the step reports
+            // it: it ran.
+            assert!(matches!(followed.as_slice(), [c] if c.id == companions::AGENT.id && c.error.is_some()), "{followed:?}");
+            assert_eq!(incomplete.as_deref().is_some_and(|m| m.contains("isn't complete")), sync_fails, "{incomplete:?}");
+        }
     }
 
     #[test]

@@ -145,7 +145,7 @@ disk differ until you restart Mandara.
   version (left by a reinstall) stays the very file it was. When the
   folder can't be saved to disk for certain after the switch, the update
   says it isn't complete and keeps what the next update or rollback needs
-  to settle it. Reinstalling a companion you
+  to settle it; its companions still follow it to the new version. Reinstalling a companion you
   can't run gives it back its permission when the file is yours, and
   replaces it with a copy of your own when it isn't (as long as you can
   write its folder).
@@ -200,7 +200,8 @@ disk differ until you restart Mandara.
   does, and the journal before anything is switched; when the switch
   can't be saved to disk for certain, the install fails and keeps the
   journal and the saved copies, so the next install puts the previous
-  files back first. If the
+  files back first (when only the journal's removal can't be saved, the
+  next install just removes the saved copies). If the
   journal can't be removed once both are switched, the install fails and
   keeps the replaced files, so the next install can still undo it. When
   the binary you run to install is the one a stopped install left in

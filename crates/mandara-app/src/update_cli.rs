@@ -298,6 +298,10 @@ pub fn main(args: UpdateArgs) -> Result<()> {
             }
             if !dry_run {
                 println!("installed {} (previous version kept as {})", exe.display(), install::backup_path(&exe).display());
+                // In place but not surely on disk: said, and the rest goes on.
+                if let Some(incomplete) = &report.incomplete {
+                    eprintln!("{incomplete}");
+                }
                 // Companions beside the shell follow it to the same version;
                 // one that couldn't keeps its previous copy.
                 for c in &report.companions {
