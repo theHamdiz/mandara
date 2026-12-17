@@ -341,8 +341,8 @@ fn on_off_on_never_runs_two_equalizers_on_the_same_files() {
             order.lock().unwrap().push("first runs");
             started_tx.send(()).unwrap();
             until_stopped(&rx);
-            // Handing the apps' sound over takes a while.
-            std::thread::sleep(HANDOVER_POLL * 4);
+            // Handing the apps' sound over takes up to a second.
+            std::thread::sleep(HANDOVER_WAIT);
             order.lock().unwrap().push("first ended");
         })
         .unwrap()
@@ -351,7 +351,7 @@ fn on_off_on_never_runs_two_equalizers_on_the_same_files() {
     // Off: returns at once, the hand-over goes on on the worker's thread.
     let asked = Instant::now();
     first.stop(None);
-    assert!(asked.elapsed() < HANDOVER_POLL * 2, "off never waits on the caller's thread");
+    assert!(asked.elapsed() < HANDOVER_WAIT / 2, "off never waits on the caller's thread for the hand-over");
     // On again, right away.
     let second = {
         let order = order.clone();
