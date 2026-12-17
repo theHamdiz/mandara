@@ -4360,6 +4360,7 @@ Looking…
 Looks
 Looks for new Mandara releases in the background and tells you once per version. Updates install as small binary patches, with the full download as the fallback
 Looks text up in your locales/ catalog; labels in views are translated automatically.
+Looks up your location's time zone at open-meteo.com while Weather is on
 Lossless
 Lossless, smallest
 Lossy, smallest
@@ -7213,6 +7214,7 @@ Sets the cursor and its size live in your compositor and in Mandara's compositor
 Sets the cursor in Mandara's compositor drop-in and live
 Sets the icon theme for Mandara's launcher, dock and tray and for GTK, Qt and KDE apps, one setting at a time, and puts back what was there when you follow your desktop again
 Sets the sound theme Mandara's own event sounds play from.
+Sets the system time zone and network time through systemd-timedated; each change asks for your password
 Sets the system time zone and network time, and warns when the clock and your location disagree
 Setting types
 Settings
@@ -10841,6 +10843,7 @@ your default
 {plugin} has no panel
 {plugin} is not floating
 {plugin} is off. Turn it on in Studio → Plugins or with `mandara msg plugins enable {id}`
+{plugin} is off: its settings wait until it is on again
 {plugin} is part of Mandara's core and can't be turned off or removed: {reason}
 {plugin} is switched off (Studio → Plugins)
 {plugin} is up to date

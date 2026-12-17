@@ -11711,3 +11711,6 @@
 "Sets the system time zone and network time, and warns when the clock and your location disagree" = "Задаёт часовой пояс и сетевое время и предупреждает, если часы не совпадают с местоположением"
 "Lets you choose the clock and date formats for the bar and lock screen" = "Позволяет выбрать форматы времени и даты для панели и экрана блокировки"
 "Change the time or formats you see when you switch it off" = "Менять отображаемое время или форматы при отключении"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Задаёт системный часовой пояс и сетевое время через systemd-timedated; каждое изменение запрашивает ваш пароль"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "Определяет часовой пояс вашего местоположения на open-meteo.com, пока включена «Погода»"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} выключен: его настройки ждут, пока он снова не будет включён"
