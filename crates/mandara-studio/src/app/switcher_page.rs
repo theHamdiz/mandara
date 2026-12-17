@@ -41,7 +41,7 @@ impl StudioView {
 
         // Screen time: its plugin switch heads its settings, one group
         // instead of a separate card under a second title.
-        let switch = super::keyboard::switch("plugin-switch-screen-time", screen_time_on, p)
+        let switch = super::keyboard::switch("plugin-switch-screen-time", t("Screen time"), screen_time_on, p)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.plugin_lifecycle(SCREEN_TIME_ID, if screen_time_on { mandara_ui::plugins::lifecycle::Action::Disable } else { mandara_ui::plugins::lifecycle::Action::Enable }, cx);
             }));

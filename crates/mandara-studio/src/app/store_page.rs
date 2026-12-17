@@ -1801,7 +1801,7 @@ impl StudioView {
                         // no switch.
                         locked.chip(p)
                     } else {
-                        super::keyboard::switch(SharedString::from(format!("plugin-{id}")), enabled, p)
+                        super::keyboard::switch(SharedString::from(format!("plugin-{id}")), m.display_name(), enabled, p)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 let action = if enabled { Action::Disable } else { Action::Enable };

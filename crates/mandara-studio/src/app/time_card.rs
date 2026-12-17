@@ -359,7 +359,7 @@ impl Render for TimeCard {
                     (true, false, _) => (t("Off: the clock keeps its own time"), false),
                 };
                 let ntp = s.ntp;
-                let toggle = s.can_ntp.then(|| super::keyboard::switch("time-ntp", ntp, &p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_ntp(!ntp, cx))).into_any_element());
+                let toggle = s.can_ntp.then(|| super::keyboard::switch("time-ntp", t("Set time automatically"), ntp, &p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_ntp(!ntp, cx))).into_any_element());
                 rows.push(Self::entry(&p, "clock", t("Set time automatically").to_string(), sub.to_string(), ok, toggle));
             }
         }

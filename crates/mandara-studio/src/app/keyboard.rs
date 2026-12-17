@@ -7,7 +7,7 @@
 //! handler of its own would act twice. Sliders have no click to reuse; they
 //! step with the arrow keys ([`slider_key`]).
 
-use gpui::{BoxShadow, Div, ElementId, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, div, point, px};
+use gpui::{BoxShadow, Div, ElementId, InteractiveElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, point, px};
 use mandara_core::ToGpui as _;
 use mandara_theme::{Color, MandaraPalette};
 
@@ -51,18 +51,18 @@ pub(super) fn key_row<E: InteractiveElement + Styled>(el: E, p: &MandaraPalette)
     key_target(el, p).p(px(RING_ROOM_PX)).m(px(-RING_ROOM_PX))
 }
 
-/// A switch you can click, reach with Tab and flip with Space or Enter.
-/// Add its `on_click`.
-pub(super) fn switch(id: impl Into<ElementId>, on: bool, p: &MandaraPalette) -> Stateful<Div> {
-    let el = div()
-        .id(id)
-        .flex_none()
-        .rounded_full()
-        .cursor_pointer()
-        .role(gpui::Role::Switch)
-        .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
-        .child(mandara_ui::plugins::network::switch(on, p));
-    key_row(el, p)
+/// Marks `el` as a switch in state `on`, named `label` (what it switches,
+/// translated): assistive technology reads neither its text nor its id.
+/// Every Studio switch goes through here, so none goes unnamed.
+pub(super) fn switch_role<E: StatefulInteractiveElement>(el: E, label: impl Into<SharedString>, on: bool) -> E {
+    el.role(gpui::Role::Switch).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False }).aria_label(label)
+}
+
+/// A switch you can click, reach with Tab and flip with Space or Enter,
+/// named `label` for assistive technology. Add its `on_click`.
+pub(super) fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, p: &MandaraPalette) -> Stateful<Div> {
+    let el = div().id(id).flex_none().rounded_full().cursor_pointer().child(mandara_ui::plugins::network::switch(on, p));
+    key_row(switch_role(el, label, on), p)
 }
 
 /// The page scroll offset (`≤ 0`, GPUI's sign) that shows the span
@@ -114,6 +114,27 @@ pub(super) fn snap(value: f64, (min, max, step): (f64, f64, f64)) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only [`switch_role`] makes a switch, so each one carries a name.
+    #[test]
+    fn every_switch_is_named() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("app/keyboard.rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    if text.contains(concat!("Role::", "Switch")) {
+                        found.push(path.display().to_string());
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        assert!(found.is_empty(), "switches made without a name: {found:?}");
+    }
 
     const RANGE: (f64, f64, f64) = (140.0, 420.0, 4.0);
 

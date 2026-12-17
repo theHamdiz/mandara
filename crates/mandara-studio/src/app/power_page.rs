@@ -480,7 +480,7 @@ impl StudioView {
             .items_center()
             .justify_center()
             .child(icon(glyph, DISC_ICON_PX, accent));
-        let toggle = super::keyboard::switch("idle-enabled", enabled, p)
+        let toggle = super::keyboard::switch("idle-enabled", t("Idle & sleep"), enabled, p)
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 update_config(cx, move |c| c.idle.enabled = !enabled)
             }));
@@ -938,7 +938,7 @@ impl StudioView {
                             .gap(px(SPACE_8_PX))
                             .items_center()
                             .child(
-                                super::keyboard::switch(SharedString::from(format!("idle-b-{i}-on")), on, p)
+                                super::keyboard::switch(SharedString::from(format!("idle-b-{i}-on")), if b.name.trim().is_empty() { t("Behaviour").to_string() } else { b.name.clone() }, on, p)
                                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                         update_config(cx, move |c| {
                                             if let Some(b) = c.idle.behaviors.get_mut(i) {
@@ -1116,7 +1116,7 @@ impl StudioView {
                         el.child(badge(tr(kind_label(e.kind)), p.on_surface_variant))
                     })
                     .child(
-                        super::keyboard::switch(SharedString::from(format!("menu-{i}-on")), on, p)
+                        super::keyboard::switch(SharedString::from(format!("menu-{i}-on")), if e.label.trim().is_empty() { tr(kind_label(e.kind)).to_string() } else { e.label.clone() }, on, p)
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                 update_config(cx, move |c| {
                                     if let Some(e) = c.session_menu.entries.get_mut(i) {
@@ -1438,7 +1438,7 @@ impl StudioView {
                     .items_center()
                     .gap(px(SPACE_8_PX))
                     .child(
-                        super::keyboard::switch(SharedString::from(format!("hook-{i}-on")), on, p)
+                        super::keyboard::switch(SharedString::from(format!("hook-{i}-on")), event.id(), on, p)
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                 update_config(cx, move |c| {
                                     if let Some(r) = c.hooks.rules.get_mut(i) {

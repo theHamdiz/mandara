@@ -461,10 +461,8 @@ impl StudioView {
         let tint = if on { p.urgent_coral } else { p.on_surface_variant };
         card(p)
             .child(
-                super::keyboard::key_row(div().id("audio-mute-all"), p)
+                super::keyboard::key_row(super::keyboard::switch_role(div().id("audio-mute-all"), t("Mute all sound"), on), p)
                     .rounded(px(RADIUS_12_PX))
-                    .role(gpui::Role::Switch)
-                    .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
                     .row()
                     .items_center()
                     .gap(px(SPACE_14_PX))
