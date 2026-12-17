@@ -785,6 +785,16 @@ fn write_config_in(roots: &Roots, cfg: &mandara_config::ShellConfig) -> Result<(
     mandara_config::store::replace_file(&roots.config_file(), cfg).map_err(|e| format!("{e:#}"))
 }
 
+/// `cfg` with the live config's plugin switch-off counts. They only grow,
+/// one per switch-off on this machine, and Studio reads a change in them
+/// as one: a factory reset (counts back to none) or a restored backup
+/// (whatever counts it had) is no switch-off.
+fn keeping_switch_offs(roots: &Roots, mut cfg: mandara_config::ShellConfig) -> mandara_config::ShellConfig {
+    let live = std::fs::read_to_string(roots.config_file()).ok().and_then(|text| mandara_config::store::parse_text(&text).ok());
+    cfg.plugins.switch_offs = live.map(|live| live.plugins.switch_offs).unwrap_or_default();
+    cfg
+}
+
 // ── Backups & factory reset ───────────────────────────────────────────────
 
 pub fn backups_dir() -> PathBuf {
@@ -885,7 +895,7 @@ pub fn factory_reset() -> Result<(PathBuf, Followups), String> {
 /// [`factory_reset`] against `roots`.
 pub fn factory_reset_in(roots: &Roots) -> Result<(PathBuf, Followups), String> {
     let backup = backup_in(roots, "factory-reset")?;
-    write_config_in(roots, &mandara_config::ShellConfig::default())?;
+    write_config_in(roots, &keeping_switch_offs(roots, mandara_config::ShellConfig::default()))?;
     Ok((
         backup,
         vec![
@@ -912,7 +922,7 @@ pub fn restore_in(roots: &Roots, backup: &Path) -> Result<Followups, String> {
         )
     })?;
     backup_in(roots, "before-restore")?;
-    write_config_in(roots, &cfg)?;
+    write_config_in(roots, &keeping_switch_offs(roots, cfg))?;
     Ok(vec![
         cmd(&["config", "reload"]),
         cmd(&["compositor", "sync"]),
@@ -1246,6 +1256,33 @@ mod tests {
         let elsewhere = roots.config.clone();
         settle_backup_in(&roots, &elsewhere, false);
         assert!(elsewhere.is_dir());
+    }
+
+    /// Undoing a factory reset by restoring its backup, or restoring an
+    /// older one, keeps this machine's switch-off counts: Studio reads a
+    /// changed count as a switch-off and would stop a running job.
+    #[test]
+    fn reset_and_restore_keep_the_switch_off_counts() {
+        let (_dir, roots) = sandbox();
+        let read = || -> mandara_config::ShellConfig { toml::from_str(&std::fs::read_to_string(roots.config_file()).unwrap()).unwrap() };
+        let mut counted = mandara_config::ShellConfig::default();
+        counted.plugins.switch_offs.insert("maintenance".into(), 2);
+        write(&roots.config_file(), &toml::to_string(&counted).unwrap());
+        let (backup, _) = factory_reset_in(&roots).unwrap();
+        assert_eq!(read(), counted, "defaults, the counts kept");
+        // A backup with more switch-offs than this config (taken before
+        // an older reset zeroed them) and one with none.
+        let mut more = mandara_config::ShellConfig::default();
+        more.bar_mut().height = 29.0;
+        more.plugins.switch_offs.insert("maintenance".into(), 5);
+        more.plugins.switch_offs.insert("performance".into(), 1);
+        write(&roots.backups().join("more").join("config.toml"), &toml::to_string(&more).unwrap());
+        for backup in [roots.backups().join("more"), backup] {
+            restore_in(&roots, &backup).unwrap();
+            assert_eq!(read().plugins.switch_offs, counted.plugins.switch_offs, "{}", backup.display());
+        }
+        restore_in(&roots, &roots.backups().join("more")).unwrap();
+        assert_eq!(read().bar().height, 29.0, "the rest of the backup comes back");
     }
 
     #[test]
