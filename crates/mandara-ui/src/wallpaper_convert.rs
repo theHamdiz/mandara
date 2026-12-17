@@ -502,14 +502,20 @@ fn prune(keep: &[PathBuf]) {
 }
 
 /// Removes the oldest files of `dir` (except `kept` and partial files)
-/// until it holds at most `limit` bytes.
+/// until it holds at most `limit` bytes. A partial file older than any
+/// conversion runs ([`video_convert::TIMEOUT`]) was left by a crash: it
+/// always goes.
 pub fn prune_dir(dir: &Path, limit: u64, kept: &[PathBuf]) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
         .flatten()
         .filter_map(|e| {
             let m = e.metadata().ok().filter(std::fs::Metadata::is_file)?;
-            Some((m.modified().ok()?, m.len(), e.path()))
+            let (modified, path) = (m.modified().ok()?, e.path());
+            if partial(&path) && modified.elapsed().is_ok_and(|age| age > video_convert::TIMEOUT) {
+                return std::fs::remove_file(&path).is_err().then_some((modified, m.len(), path));
+            }
+            Some((modified, m.len(), path))
         })
         .collect();
     let mut total: u64 = files.iter().map(|f| f.1).sum();
@@ -518,14 +524,18 @@ pub fn prune_dir(dir: &Path, limit: u64, kept: &[PathBuf]) {
         if total <= limit {
             break;
         }
-        let partial = path.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".part"));
-        if partial || kept.contains(&path) {
+        if partial(&path) || kept.contains(&path) {
             continue;
         }
         if std::fs::remove_file(&path).is_ok() {
             total -= len;
         }
     }
+}
+
+/// A conversion's unfinished output ([`video_convert::partial`]).
+fn partial(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".part"))
 }
 
 #[cfg(test)]
@@ -628,5 +638,11 @@ mod tests {
         // Under the limit nothing goes.
         prune_dir(dir.path(), 1000, &[]);
         assert!(shown.exists() && new.exists());
+        // A partial copy older than any conversion was left by a crash: it
+        // goes even under the limit, and a running one stays.
+        let orphan = file(".y.webm.part", 40, video_convert::TIMEOUT.as_secs() + 60);
+        prune_dir(dir.path(), 1000, &[]);
+        assert!(!orphan.exists(), "an orphaned partial copy goes");
+        assert!(part.exists() && shown.exists() && new.exists());
     }
 }
