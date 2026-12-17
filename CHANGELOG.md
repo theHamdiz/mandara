@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Setup works with more Hyprland configs.
+
+### Fixed
+
+- **`mandara setup` on a Hyprland config split into files.** Files loaded
+  with `require("./config.d/binds")` are found as Hyprland finds them, with
+  or without `.lua` or as a folder's `init.lua`, shortcuts included. One
+  that can't be found is skipped with a warning instead of stopping setup.
+
 ## 0.54.0 — 2026-12-18
 
 Plugins can offer theme switchers, bar tuners, whole Studio pages and

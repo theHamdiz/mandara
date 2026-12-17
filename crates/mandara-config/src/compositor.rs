@@ -3123,7 +3123,8 @@ pub fn emit(target: Target, cfg: &ManagedConfig) -> Emitted {
 /// The file an include line pulls in, as written: MangoWM / Hyprland
 /// `source[_optional] = path`, Niri `include [optional=true] "path"`,
 /// Hyprland Lua `require("mod")` / `dofile("path")` (also through `pcall`;
-/// a module name `a.b` is the file `a/b.lua` next to the config).
+/// a module name `a.b` is the file `a/b.lua` next to the config, and a
+/// module path `./a.d/b` is completed by [`lua_file`]).
 pub(crate) fn include_path(target: Target, line: &str) -> Option<String> {
     let line = line.trim();
     match target {
@@ -3326,6 +3327,21 @@ pub(crate) fn resolve_include(base: &Path, raw: &str) -> PathBuf {
     }
 }
 
+/// The file Hyprland's `require` loads for `path`: as written, then with
+/// `.lua`, then its `init.lua`.
+fn lua_file(path: &Path) -> Option<PathBuf> {
+    let mut with_extension = path.as_os_str().to_owned();
+    with_extension.push(".lua");
+    // `a.b` is already `a/b.lua` here: its folder is the name without it.
+    let folder = match path.extension() {
+        Some(ext) if ext == "lua" => path.with_extension(""),
+        _ => path.to_path_buf(),
+    };
+    [path.to_path_buf(), with_extension.into(), folder.join("init.lua")]
+        .into_iter()
+        .find(|file| file.is_file())
+}
+
 /// The files `file` (whose contents are `text`) includes, resolved: one per
 /// include line, or, on Sway, every file a shell-word path names (sway
 /// expands `~`, `$VAR` and globs such as `/etc/sway/config.d/*`, and skips
@@ -3339,6 +3355,10 @@ pub(crate) fn included_files(target: Target, file: &Path, text: &str) -> Vec<Pat
         .into_iter()
         .flat_map(|raw| match target {
             Target::Sway => sway_include_files(file, &raw),
+            Target::Hyprland => {
+                let path = resolve_include(file, &raw);
+                vec![lua_file(&path).unwrap_or(path)]
+            }
             _ => vec![resolve_include(file, &raw)],
         })
         .collect()
@@ -3371,7 +3391,21 @@ pub(crate) fn included_files_bounded_in(
             )?);
             continue;
         }
-        let path = if target == Target::Niri {
+        let path = if target == Target::Hyprland {
+            let found = environment
+                .expand(raw.trim())
+                .and_then(|raw| environment.resolve(file, &raw))
+                .ok()
+                .and_then(|path| lua_file(&path));
+            // One missing file (or a glob) must not stop setup.
+            let Some(path) = found else {
+                if !optional {
+                    tracing::warn!("{}: skipped include \"{raw}\": file not found", file.display());
+                }
+                continue;
+            };
+            path
+        } else if target == Target::Niri {
             environment.resolve(file, std::ffi::OsStr::new(&raw))?
         } else {
             environment.resolve(file, &environment.expand(raw.trim().trim_matches('"'))?)?
@@ -6626,6 +6660,44 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
         assert_eq!(
             chords.into_iter().collect::<Vec<_>>(),
             ["shift+super+s", "super+return", "super+space"]
+        );
+    }
+
+    /// Hyprland 0.57 loads `require("./dir/mod")` as written, then with
+    /// `.lua`, then its `init.lua`. What isn't there is skipped.
+    #[test]
+    fn hyprland_requires_resolve_like_hyprland() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::fs::create_dir_all(d.join("config.d")).unwrap();
+        for (name, key) in [("10-a", "A"), ("20-b", "B"), ("30-c", "C")] {
+            std::fs::write(
+                d.join(format!("config.d/{name}.lua")),
+                format!("hl.bind(\"SUPER + {key}\", hl.dsp.exec_cmd(\"kitty\"))\n"),
+            )
+            .unwrap();
+        }
+        for (name, key) in [("folder", "D"), ("module", "E")] {
+            std::fs::create_dir_all(d.join(name)).unwrap();
+            std::fs::write(
+                d.join(name).join("init.lua"),
+                format!("hl.bind(\"SUPER + {key}\", hl.dsp.exec_cmd(\"kitty\"))\n"),
+            )
+            .unwrap();
+        }
+        let main = d.join("hyprland.lua");
+        std::fs::write(
+            &main,
+            format!(
+                "require(\"./missing\")\nrequire(\"./config.d/*\")\nrequire(\"./folder\")\nrequire(\"module\")\nrequire(\"./config.d/10-a\")\nrequire(\"./config.d/20-b.lua\")\nrequire(\"{}\")\npcall(require, \"./config.d/missing\")\n",
+                d.join("config.d/30-c").display()
+            ),
+        )
+        .unwrap();
+        let chords = existing_chords_checked(Target::Hyprland, &main).unwrap();
+        assert_eq!(
+            chords.into_iter().collect::<Vec<_>>(),
+            ["super+a", "super+b", "super+c", "super+d", "super+e"]
         );
     }
 
