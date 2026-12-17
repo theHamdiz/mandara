@@ -32,7 +32,8 @@ permission you grant.
   the plugin's name beside them and in the page's header ("Moon Phase ›
   Sky"), and never under the name of one of Studio's own pages; the
   keyboard's page-to-page keys reach them too, they refresh on their own
-  like the plugin's other views, and the launcher finds a page as soon as
+  (at most four times a second in Studio, while the plugin's shell
+  surfaces keep its own rate), and the launcher finds a page as soon as
   its plugin is updated. They can load pictures from any public
   website once you allow it. Downloads may be larger (text up to 1 MiB,
   files up to 2 MiB, pictures up to 4 MiB), and the picture cache keeps the

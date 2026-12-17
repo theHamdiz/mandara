@@ -973,7 +973,8 @@ pub fn studio_tab_view(plugin: &str, tab: &str, width: f32, palette: &MandaraPal
     views_of(plugin).track(window);
     watch_grants(cx);
     let shared = instance(&d, cx);
-    // Studio's pages and tabs refresh like the shell's surfaces do.
+    // Studio's pages and tabs refresh on their own too, at most every
+    // 250 ms ([`refresh_on`]).
     follow_refresh(&shared, SurfaceKind::Studio, window, cx);
     follow_config(&d, &shared, cx);
     let context = RenderContext { surface: SurfaceKind::Studio, outlet: tab.to_string(), instance: String::new(), width, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() };

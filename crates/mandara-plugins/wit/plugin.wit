@@ -335,7 +335,8 @@ world plugin {
     /// Input, launcher choices, commands and broker replies.
     export on-event: func(event: event);
     /// How often to render again while a surface is on screen, in ms
-    /// (0 = only after events).
+    /// (0 = only after events). Studio pages and tabs refresh at most
+    /// every 250 ms; shell surfaces keep this rate.
     export refresh-ms: func() -> u32;
     /// Results for a declared `[[launcher]]` provider (at most `limit`).
     export launcher-query: func(provider: string, query: string, limit: u32) -> list<hit>;
