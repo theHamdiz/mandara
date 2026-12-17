@@ -318,12 +318,7 @@ pub fn retire_disabled(
     superseded: &dyn Fn() -> bool,
 ) -> Result<Report> {
     config.validate()?;
-    let mut report = Report::default();
-    // A template switched back on since it was named stays as it is, and
-    // its caller hears so rather than a success.
-    for template in templates.iter().filter(|template| still_on(config, template)) {
-        report.errors.insert(template.clone(), STILL_ON.into());
-    }
+    let mut report = still_on(config, templates);
     if !super::file_io::present(&locations.applied())? {
         return Ok(report);
     }
@@ -365,8 +360,19 @@ pub fn retire_disabled(
 /// is shown).
 pub const STILL_ON: &str = mandara_i18n::tk("It was switched back on, so it was not undone");
 
+/// The templates of `templates` switched back on in `config` since they were
+/// named for undoing, as errors ([`STILL_ON`]): they stay as they are, and
+/// their callers hear so rather than a success.
+pub fn still_on(config: &AppThemesConfig, templates: &[String]) -> Report {
+    let mut report = Report::default();
+    for template in templates.iter().filter(|template| switched_on(config, template)) {
+        report.errors.insert(template.clone(), STILL_ON.into());
+    }
+    report
+}
+
 /// Whether template `template` (`source:app`) is switched on in `config`.
-fn still_on(config: &AppThemesConfig, template: &str) -> bool {
+fn switched_on(config: &AppThemesConfig, template: &str) -> bool {
     match template.split_once(':') {
         Some(("user", app)) => config.user.get(app).is_some_and(|entry| entry.enabled),
         _ => config.enabled.iter().any(|enabled| enabled == template),

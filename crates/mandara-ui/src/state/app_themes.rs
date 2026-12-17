@@ -8,8 +8,35 @@ use std::time::Duration;
 use gpui::{App, Global, Task};
 use mandara_services::app_themes::worker::{Inputs, Worker};
 
-struct AppThemeWorker(Worker);
+/// The worker, and its last status as shown ([`Shown`]).
+#[derive(Default)]
+struct AppThemeWorker(Worker, RefCell<Option<Shown>>);
 impl Global for AppThemeWorker {}
+
+type Report = std::sync::Arc<mandara_services::app_themes::apply::Report>;
+
+/// A status as the worker left it, the language it was shown in, and what
+/// was shown: Studio redraws the App templates page often, and a held
+/// error is translated once, not on every frame.
+struct Shown {
+    raw: Report,
+    lang: mandara_i18n::Lang,
+    shown: Report,
+}
+
+/// `raw` as shown in `lang`, from `cache` while neither changed.
+fn shown(cache: &RefCell<Option<Shown>>, raw: Report, lang: mandara_i18n::Lang) -> Report {
+    let mut cache = cache.borrow_mut();
+    if let Some(last) = cache.as_ref()
+        && std::sync::Arc::ptr_eq(&last.raw, &raw)
+        && last.lang == lang
+    {
+        return last.shown.clone();
+    }
+    let shown = localized(raw.clone());
+    *cache = Some(Shown { raw, lang, shown: shown.clone() });
+    shown
+}
 
 /// A theme crossfade or slider drag writes once after it settles.
 const SETTLE_MILLIS: u64 = 600;
@@ -57,7 +84,7 @@ fn image(cfg: &mandara_config::ShellConfig, dark: bool) -> &std::path::Path {
 
 pub fn app_theme_status(cx: &App) -> std::sync::Arc<mandara_services::app_themes::apply::Report> {
     cx.try_global::<AppThemeWorker>()
-        .map(|worker| localized(worker.0.status()))
+        .map(|worker| shown(&worker.1, worker.0.status(), mandara_i18n::language()))
         .unwrap_or_default()
 }
 
@@ -100,10 +127,11 @@ pub fn export_app_themes_disabling(
 
 /// App templates was switched off: the app-theme exports queued or under
 /// way stop writing ([`Worker::stop_exports`]); `theme apps disable` undos
-/// carry on.
+/// carry on, and what the stopped ones were to undo is undone by the
+/// integrations as they are now.
 pub fn stop_app_theme_exports(cx: &App) {
     if let Some(worker) = cx.try_global::<AppThemeWorker>() {
-        worker.0.stop_exports();
+        worker.0.stop_exports(&super::config(cx).read(cx).get().integrations);
     }
 }
 
@@ -155,7 +183,7 @@ fn submit_inputs(
         })));
     };
     if cx.try_global::<AppThemeWorker>().is_none() {
-        cx.set_global(AppThemeWorker(Default::default()));
+        cx.set_global(AppThemeWorker::default());
     }
     let reply = cx
         .global::<AppThemeWorker>()
@@ -253,6 +281,23 @@ pub fn init_app_theme_sync(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::Plugin;
+
+    /// A status holding a switch-off is translated once per status and
+    /// language, not on every Studio frame.
+    #[test]
+    fn a_held_status_is_translated_once() {
+        use mandara_services::app_themes::{apply::Report, worker::STOPPED};
+        let cache = std::cell::RefCell::default();
+        let raw = std::sync::Arc::new(Report { errors: [("export".into(), STOPPED.into())].into(), ..Default::default() });
+        let first = super::shown(&cache, raw.clone(), mandara_i18n::Lang::En);
+        assert!(!std::sync::Arc::ptr_eq(&first, &raw), "translated");
+        assert!(std::sync::Arc::ptr_eq(&first, &super::shown(&cache, raw.clone(), mandara_i18n::Lang::En)), "the same frame after frame");
+        assert!(!std::sync::Arc::ptr_eq(&first, &super::shown(&cache, raw.clone(), mandara_i18n::Lang::Fr)), "a new language translates again");
+        let next = std::sync::Arc::new((*raw).clone());
+        assert!(!std::sync::Arc::ptr_eq(&first, &super::shown(&cache, next, mandara_i18n::Lang::Fr)), "a new status too");
+        let clean = std::sync::Arc::new(Report::default());
+        assert!(std::sync::Arc::ptr_eq(&clean, &super::shown(&cache, clean.clone(), mandara_i18n::Lang::Fr)), "nothing to translate: no copy");
+    }
 
     #[test]
     fn a_switch_off_is_seen_even_when_it_is_back_on() {
