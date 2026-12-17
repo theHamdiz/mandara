@@ -236,7 +236,7 @@ impl StudioView {
                     }
                 });
             }));
-        let switch = super::keyboard::switch(SharedString::from(format!("nrule-{i}-on")), if rule.app.trim().is_empty() { t("Rule").to_string() } else { rule.app.clone() }, enabled, p)
+        let switch = super::keyboard::switch(SharedString::from(format!("nrule-{i}-on")), if rule.app.trim().is_empty() { SharedString::from(t("Rule")) } else { SharedString::from(rule.app.clone()) }, enabled, p)
             .on_click(move |_: &ClickEvent, _, cx| {
                 update_config(cx, |c| {
                     if let Some(r) = c.notifications.rules.get_mut(i) {

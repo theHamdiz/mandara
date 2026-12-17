@@ -938,7 +938,7 @@ impl StudioView {
                             .gap(px(SPACE_8_PX))
                             .items_center()
                             .child(
-                                super::keyboard::switch(SharedString::from(format!("idle-b-{i}-on")), if b.name.trim().is_empty() { t("Behaviour").to_string() } else { b.name.clone() }, on, p)
+                                super::keyboard::switch(SharedString::from(format!("idle-b-{i}-on")), if b.name.trim().is_empty() { SharedString::from(t("Behaviour")) } else { SharedString::from(b.name.clone()) }, on, p)
                                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                         update_config(cx, move |c| {
                                             if let Some(b) = c.idle.behaviors.get_mut(i) {
@@ -1116,7 +1116,7 @@ impl StudioView {
                         el.child(badge(tr(kind_label(e.kind)), p.on_surface_variant))
                     })
                     .child(
-                        super::keyboard::switch(SharedString::from(format!("menu-{i}-on")), if e.label.trim().is_empty() { tr(kind_label(e.kind)).to_string() } else { e.label.clone() }, on, p)
+                        super::keyboard::switch(SharedString::from(format!("menu-{i}-on")), if e.label.trim().is_empty() { SharedString::from(t(kind_label(e.kind))) } else { SharedString::from(e.label.clone()) }, on, p)
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                 update_config(cx, move |c| {
                                     if let Some(e) = c.session_menu.entries.get_mut(i) {

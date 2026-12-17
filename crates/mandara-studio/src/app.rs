@@ -793,7 +793,7 @@ impl StudioView {
                             .opacity(LOCKED_OPACITY)
                             .child(mandara_ui::plugins::network::switch(on, p)),
                     );
-                let el = keyboard::switch_role(el, tr(setting.label), on);
+                let el = keyboard::switch_role(el, t(setting.label), on);
                 // Only one that can still be turned off is a tab stop.
                 match next {
                     Some(next) => keyboard::key_row(el, p)
@@ -807,7 +807,7 @@ impl StudioView {
             Control::Toggle => {
                 let on = value.as_bool().unwrap_or(false);
                 let setting = setting.clone();
-                keyboard::switch(SharedString::from(format!("t{}", setting.path)), tr(setting.label), on, p)
+                keyboard::switch(SharedString::from(format!("t{}", setting.path)), t(setting.label), on, p)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.apply(&setting, Value::from(!on), cx)
                     }))

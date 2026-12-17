@@ -731,7 +731,7 @@ impl StudioView {
             };
             let toggle = {
                 let ev = e.clone();
-                super::keyboard::switch(SharedString::from(format!("sound-on-{i}")), tr(e.label()), on, p)
+                super::keyboard::switch(SharedString::from(format!("sound-on-{i}")), t(e.label()), on, p)
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         let ev = ev.clone();
                         update_config(cx, move |c| ev.set_in(&mut c.sounds, !on));
