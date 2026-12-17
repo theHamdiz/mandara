@@ -256,6 +256,9 @@ pub struct UsersPage {
     running: usize,
     /// Demo dialog still to open ([`DEMO_DIALOG_ENV`]).
     demo_dialog: Option<String>,
+    /// Tracked by the open dialog's scrim: Studio's Tab walks only the
+    /// controls inside it.
+    dialog_scope: gpui::FocusHandle,
 }
 
 struct PageHandle(Entity<UsersPage>);
@@ -274,12 +277,12 @@ pub(super) fn element(cx: &mut Context<StudioView>) -> AnyElement {
     page.into_any_element()
 }
 
-/// Whether the page shows one of its dialogs (an editor, the add form, a
-/// delete confirmation or the photo editor).
-pub(super) fn dialog_open(cx: &App) -> bool {
-    cx.try_global::<PageHandle>().is_some_and(|h| {
+/// The scope of the dialog the page shows (an editor, the add form, a
+/// delete confirmation or the photo editor), if one is open.
+pub(super) fn dialog_open(cx: &App) -> Option<gpui::FocusHandle> {
+    cx.try_global::<PageHandle>().and_then(|h| {
         let page = h.0.read(cx);
-        page.editor.is_some() || page.adding.is_some() || page.deleting.is_some() || page.avatar.is_some()
+        (page.editor.is_some() || page.adding.is_some() || page.deleting.is_some() || page.avatar.is_some()).then(|| page.dialog_scope.clone())
     })
 }
 
@@ -350,6 +353,7 @@ impl UsersPage {
             stale: false,
             running: 0,
             demo_dialog: if demo { std::env::var(DEMO_DIALOG_ENV).ok() } else { None },
+            dialog_scope: cx.focus_handle(),
         };
         page.reload(cx);
         page
@@ -1050,6 +1054,7 @@ impl UsersPage {
             anchored().position(point(px(0.0), px(0.0))).child(
                 div()
                     .id(SharedString::from(format!("{id}-scrim")))
+                    .track_focus(&self.dialog_scope)
                     .occlude()
                     .w(viewport.width)
                     .h(viewport.height)
@@ -1080,6 +1085,7 @@ impl UsersPage {
                                     .child(
                                         div()
                                             .id(SharedString::from(format!("{id}-close")))
+                                            .tab_index(0)
                                             .size(px(DIM_30_PX))
                                             .rounded_full()
                                             .row()
@@ -1289,6 +1295,7 @@ impl UsersPage {
         let body = div().row().flex_col().gap(px(SPACE_12_PX)).child(top).child(profile).child(account).child(password).into_any_element();
         let delete_btn = div()
             .id("edit-delete")
+            .tab_index(0)
             .h(px(DIM_34_PX))
             .px(px(SPACE_14_PX))
             .rounded_full()
@@ -1314,7 +1321,7 @@ impl UsersPage {
             .items_center()
             .child(delete_btn)
             .child(div().flex_1())
-            .child(button("edit-done", "check", t("Done"), true, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(button("edit-done", "check", t("Done"), true, p).tab_index(0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.editor = None;
                 cx.notify();
             })))
@@ -1413,11 +1420,11 @@ impl UsersPage {
             .items_center()
             .gap(px(SPACE_10_PX))
             .child(div().flex_1())
-            .child(button("add-cancel", "close", t("Cancel"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(button("add-cancel", "close", t("Cancel"), false, p).tab_index(0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.adding = None;
                 cx.notify();
             })))
-            .child(button("add-create", "user-plus", t("Create user"), true, p).when(!ready, |el| el.opacity(ALPHA_45)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            .child(button("add-create", "user-plus", t("Create user"), true, p).tab_index(0).when(!ready, |el| el.opacity(ALPHA_45)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if ready {
                     this.create(cx);
                 }
@@ -1481,13 +1488,14 @@ impl UsersPage {
             .items_center()
             .gap(px(SPACE_10_PX))
             .child(div().flex_1())
-            .child(button("delete-cancel", "close", t("Cancel"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(button("delete-cancel", "close", t("Cancel"), false, p).tab_index(0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.deleting = None;
                 cx.notify();
             })))
             .child(
                 div()
                     .id("delete-confirm")
+                    .tab_index(0)
                     .h(px(DIM_34_PX))
                     .px(px(SPACE_16_PX))
                     .rounded_full()
@@ -1677,7 +1685,7 @@ impl UsersPage {
                                         }
                                     })))
                                     .when(has_photo, |el| {
-                                        el.child(button("avatar-remove", "trash", t("Remove photo"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        el.child(button("avatar-remove", "trash", t("Remove photo"), false, p).tab_index(0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                             if let Some(ed) = this.avatar.as_mut() {
                                                 ed.choice = AvatarChoice::Remove;
                                             }
@@ -1699,11 +1707,11 @@ impl UsersPage {
             .items_center()
             .gap(px(SPACE_10_PX))
             .child(div().flex_1())
-            .child(button("avatar-cancel", "close", t("Cancel"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(button("avatar-cancel", "close", t("Cancel"), false, p).tab_index(0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.avatar = None;
                 cx.notify();
             })))
-            .child(button("avatar-save", "check", t("Save photo"), true, p).when(!changed, |el| el.opacity(ALPHA_45)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            .child(button("avatar-save", "check", t("Save photo"), true, p).tab_index(0).when(!changed, |el| el.opacity(ALPHA_45)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if changed {
                     this.save_avatar(cx);
                 }

@@ -237,6 +237,27 @@ impl StudioView {
                 // Scrolled into view once a frame shows where it landed.
                 self.reveal_focus = REVEAL_FRAMES;
             }
+            // A page's dialog: Tab walks its controls and wraps, skipping
+            // the page's under the scrim. Nothing there to reach: focus
+            // stays where it was.
+            "tab" if !m.control && !m.alt && !m.platform && self.dialog_tab_scope.is_some() => {
+                let Some(scope) = self.dialog_tab_scope.clone() else { return false };
+                let start = window.focused(cx);
+                let reached = tab_within(TAB_STOPS_MAX, || {
+                    if m.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    scope.contains_focused(window, cx)
+                });
+                if !reached {
+                    match start {
+                        Some(handle) => window.focus(&handle, cx),
+                        None => window.blur(cx),
+                    }
+                }
+            }
             _ if !nav_focused || m.control || m.alt || m.platform => return false,
             "down" => self.step_section(1, cx),
             "up" => self.step_section(-1, cx),
@@ -868,9 +889,55 @@ fn quick_icon(path: &str) -> &'static str {
     }
 }
 
+/// Tab stops a dialog walk passes at most before giving up: far more than
+/// any Studio page draws.
+const TAB_STOPS_MAX: usize = 1024;
+
+/// Steps focus with `step` (which says whether focus is now inside the
+/// dialog) until it is, at most `limit` times. Tab stops are a ring, so
+/// from the page under a dialog this lands on the dialog's first control
+/// (its last with Shift), and from a dialog's control on the next one.
+fn tab_within(limit: usize, mut step: impl FnMut() -> bool) -> bool {
+    (0..limit).any(|_| step())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tab in a page dialog over a ring of tab stops: page controls
+    /// (`false`) around the dialog's two buttons (`true`).
+    #[test]
+    fn tab_reaches_a_page_dialogs_buttons_and_never_the_page() {
+        let ring = [false, false, true, true, false];
+        let walk = |start: usize, back: bool, presses: usize| {
+            let mut at = start;
+            for _ in 0..presses {
+                assert!(tab_within(TAB_STOPS_MAX, || {
+                    at = if back { (at + ring.len() - 1) % ring.len() } else { (at + 1) % ring.len() };
+                    ring[at]
+                }));
+            }
+            at
+        };
+        // From the control under the scrim to the first button, the
+        // second, and round to the first again.
+        assert_eq!(walk(0, false, 1), 2);
+        assert_eq!(walk(0, false, 2), 3);
+        assert_eq!(walk(0, false, 3), 2);
+        // Shift-Tab: the last button first, then wrapping inside.
+        assert_eq!(walk(0, true, 1), 3);
+        assert_eq!(walk(0, true, 2), 2);
+        assert_eq!(walk(0, true, 3), 3);
+        // A dialog with no tab stops is never left for the page: the
+        // walk gives up, and the caller puts focus back.
+        let mut steps = 0;
+        assert!(!tab_within(TAB_STOPS_MAX, || {
+            steps += 1;
+            false
+        }));
+        assert_eq!(steps, TAB_STOPS_MAX);
+    }
 
     /// The sidebar's per-page counts agree with the page: a setting of a
     /// plugin that is off is neither shown nor counted (#328).
