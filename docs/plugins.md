@@ -476,7 +476,8 @@ The **Equalizer** plugin (opt-in) shapes everything you hear with ten bands
 effects app.
 
 - **Presets.** Flat, Bass boost, Vocal, Night (softer lows and highs for
-  late listening), Treble boost, Loudness and Laptop speakers are built in.
+  late listening), Treble boost, Loudness, Rock and Laptop speakers are built
+  in.
   Moving a band on one of them makes it *Custom*; save that as a preset of
   yours, then rename, delete, import or export it. An output can have its
   own preset (headphones and speakers rarely want the same curve), so

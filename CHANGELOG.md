@@ -14,7 +14,7 @@ can switch off in Studio → Plugins without losing a setting.
 - **A ten-band equalizer, with nothing else to install (#376).** The new
   Equalizer plugin (opt-in, in Studio → Plugins) shapes everything you
   hear through PipeWire itself. Pick Flat, Bass boost, Vocal, Night,
-  Treble boost, Loudness or Laptop speakers, move the bands to make your
+  Treble boost, Loudness, Rock or Laptop speakers, move the bands to make your
   own, and save, rename, import or export them as small preset files. Give
   your headphones and your speakers their own presets, and the curve
   follows when you switch. The bar panel shows the response curve, and an
