@@ -41,6 +41,34 @@ impl Inputs {
     fn retiring(&self) -> Self {
         Self { undo_only: Some(self.retire.clone()), retire: Vec::new(), ..self.clone() }
     }
+
+    /// Whether `self` writes what `other` writes, whatever templates each
+    /// retires: the debounced export a `theme apps disable` triggers joins
+    /// the disable's own.
+    fn same_export(&self, other: &Self) -> bool {
+        let Self { palette, source, adjustments, integrations, font_family, image, undo_only, retire: _ } = self;
+        *palette == other.palette && *source == other.source && *adjustments == other.adjustments && *integrations == other.integrations && *font_family == other.font_family && *image == other.image && *undo_only == other.undo_only
+    }
+
+    /// Whether running `self` does all `other` asks: the same export, and
+    /// every template `other` retires among `self`'s.
+    fn covers(&self, other: &Self) -> bool {
+        self.same_export(other) && other.retire.iter().all(|template| self.retire.contains(template))
+    }
+
+    /// Adds the templates `other` was to retire (or undo) to this request,
+    /// which replaces it: it undoes them as an undo, else retires them. (An
+    /// undo takes an earlier undo's templates in [`Worker::queue`].)
+    fn take_over(&mut self, other: &Self) {
+        let export = self.undo_only.is_none();
+        let templates = other.retire.iter().chain(other.undo_only.iter().flatten().filter(|_| export));
+        let into = self.undo_only.as_mut().unwrap_or(&mut self.retire);
+        for template in templates {
+            if !into.contains(template) {
+                into.push(template.clone());
+            }
+        }
+    }
 }
 
 pub fn targets(i: &IntegrationsConfig) -> (Targets, AppTargets) {
@@ -172,7 +200,7 @@ impl Worker {
                     }
                     let previous = {
                         let requests = queue.lock();
-                        (!force && requests.completed.as_deref() == Some(inputs.as_ref()))
+                        (!force && requests.completed.as_deref().is_some_and(|completed| completed.covers(&inputs)))
                             .then(|| requests.status.clone())
                     };
                     let (report, finished) = if let Some(previous) = previous {
@@ -247,14 +275,16 @@ impl Worker {
     fn queue(&self, mut inputs: Inputs, force: bool, mut replies: Vec<async_channel::Sender<Arc<Report>>>) {
         let mut requests = self.requests.lock();
         if !force {
+            // A waiting request takes on what this one retires; one under
+            // way is joined only when it already retires all of it.
             let matching_pending = requests
                 .pending
                 .as_ref()
-                .is_some_and(|request| *request.inputs == inputs);
+                .is_some_and(|request| request.inputs.same_export(&inputs));
             // A stopped export is never joined: it writes nothing more.
             let matching_active = requests.pending.is_none()
                 && requests.active.as_ref().is_some_and(|request| {
-                    *request.inputs == inputs && !stopped(&request.inputs, request.generation, &self.stopped)
+                    request.inputs.covers(&inputs) && !stopped(&request.inputs, request.generation, &self.stopped)
                 });
             let matching = if matching_pending {
                 requests.pending.as_mut()
@@ -264,6 +294,9 @@ impl Worker {
                 None
             };
             if let Some(request) = matching {
+                if !request.inputs.covers(&inputs) {
+                    Arc::make_mut(&mut request.inputs).take_over(&inputs);
+                }
                 if request.replies.len() + replies.len() <= MAX_WAITERS {
                     request.replies.append(&mut replies);
                 } else {
@@ -292,6 +325,14 @@ impl Worker {
                     replies.append(&mut request.replies);
                 }
             }
+        }
+        // This request replaces the one waiting and supersedes the one under
+        // way (a stopped export already left its undo): the templates they
+        // were to retire or undo are this one's to retire or undo instead.
+        let Requests { pending, active, .. } = &*requests;
+        let superseded = active.as_ref().filter(|request| !stopped(&request.inputs, request.generation, &self.stopped));
+        for request in pending.iter().chain(superseded) {
+            inputs.take_over(&request.inputs);
         }
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         if let Some(old) = requests.pending.take() {
@@ -521,6 +562,8 @@ mod tests {
         release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
         /// What each export was asked to undo.
         undos: Arc<std::sync::Mutex<Vec<Option<Vec<String>>>>>,
+        /// What each export was asked to retire.
+        retires: Arc<std::sync::Mutex<Vec<Vec<String>>>>,
         /// Whether the first export, once released, would stop before its
         /// next app or template.
         first_stopped: Arc<AtomicBool>,
@@ -534,6 +577,7 @@ mod tests {
         ) -> anyhow::Result<Report> {
             let number = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
             self.undos.lock().unwrap().push(inputs.undo_only.clone());
+            self.retires.lock().unwrap().push(inputs.retire.clone());
             if number == 1 {
                 self.started.send(()).unwrap();
                 self.release.lock().unwrap().recv().unwrap();
@@ -678,6 +722,7 @@ mod tests {
             started,
             release: std::sync::Mutex::new(blocked),
             undos: Default::default(),
+            retires: Default::default(),
             first_stopped: Default::default(),
         });
         let first = worker.submit(inputs(), true);
@@ -701,16 +746,17 @@ mod tests {
         worker: Worker,
         calls: Arc<std::sync::atomic::AtomicUsize>,
         undos: Arc<std::sync::Mutex<Vec<Option<Vec<String>>>>>,
+        retires: Arc<std::sync::Mutex<Vec<Vec<String>>>>,
         first_stopped: Arc<AtomicBool>,
         started: std::sync::mpsc::Receiver<()>,
         release: std::sync::mpsc::Sender<()>,
     }
     fn blocked() -> Blocked {
-        let (calls, undos, first_stopped) = (Arc::new(std::sync::atomic::AtomicUsize::new(0)), Arc::default(), Arc::new(AtomicBool::new(false)));
+        let (calls, undos, retires, first_stopped) = (Arc::new(std::sync::atomic::AtomicUsize::new(0)), Arc::default(), Arc::default(), Arc::new(AtomicBool::new(false)));
         let (started, waiting) = std::sync::mpsc::channel();
         let (release, blocked) = std::sync::mpsc::channel();
-        let worker = Worker::new(Mock { calls: calls.clone(), started, release: std::sync::Mutex::new(blocked), undos: Arc::clone(&undos), first_stopped: first_stopped.clone() });
-        Blocked { worker, calls, undos, first_stopped, started: waiting, release }
+        let worker = Worker::new(Mock { calls: calls.clone(), started, release: std::sync::Mutex::new(blocked), undos: Arc::clone(&undos), retires: Arc::clone(&retires), first_stopped: first_stopped.clone() });
+        Blocked { worker, calls, undos, retires, first_stopped, started: waiting, release }
     }
     fn stopped_report(report: &Report) -> bool {
         report.errors.values().any(|error| error == STOPPED)
@@ -824,7 +870,6 @@ mod tests {
     /// switch-off stopping that export still undoes the template.
     #[test]
     fn a_disable_whose_export_is_stopped_still_undoes_its_template() {
-        let disable = |template: &str| Inputs { retire: vec![template.to_owned()], ..inputs() };
         // Running when App templates goes off.
         let b = blocked();
         let running = b.worker.submit(disable("community:bat"), true);
@@ -844,6 +889,71 @@ mod tests {
         assert!(stopped_report(&export.recv_blocking().unwrap()));
         assert!(waiting.recv_blocking().unwrap().errors.is_empty());
         assert_eq!(*b.undos.lock().unwrap(), vec![None, Some(vec!["user:own".to_owned()])]);
+    }
+
+    fn disable(template: &str) -> Inputs {
+        Inputs { retire: vec![template.to_owned()], ..inputs() }
+    }
+
+    /// The automatic export `theme apps disable` sets off joins the
+    /// disable's own export, queued or running: nobody hears it was
+    /// replaced, and a switch-off still undoes the template.
+    #[test]
+    fn the_export_a_disable_sets_off_joins_it() {
+        let b = blocked();
+        let running = b.worker.submit(disable("community:bat"), true);
+        b.started.recv().unwrap();
+        let automatic = b.worker.submit(inputs(), false);
+        b.release.send(()).unwrap();
+        let (disabled, joined) = (running.recv_blocking().unwrap(), automatic.recv_blocking().unwrap());
+        assert!(disabled.errors.is_empty(), "{:?}", disabled.errors);
+        assert!(Arc::ptr_eq(&disabled, &joined));
+        // It did all an automatic export would: reused.
+        assert!(Arc::ptr_eq(&disabled, &b.worker.submit(inputs(), false).recv_blocking().unwrap()));
+        assert_eq!(b.calls.load(Ordering::SeqCst), 1);
+        // Queued behind another export when App templates goes off.
+        let b = blocked();
+        let mut other = inputs();
+        other.font_family = "Other".into();
+        let export = b.worker.submit(other, true);
+        b.started.recv().unwrap();
+        let waiting = b.worker.submit(disable("community:bat"), true);
+        let automatic = b.worker.submit(inputs(), false);
+        b.worker.stop_exports();
+        b.release.send(()).unwrap();
+        assert!(stopped_report(&export.recv_blocking().unwrap()));
+        for caller in [waiting, automatic] {
+            assert!(caller.recv_blocking().unwrap().errors.is_empty());
+        }
+        assert_eq!(b.undos.lock().unwrap().last(), Some(&Some(vec!["community:bat".to_owned()])));
+    }
+
+    /// A newer export replacing a disable's export, waiting or running,
+    /// retires its template in its place.
+    #[test]
+    fn a_newer_export_retires_what_the_one_it_replaces_was_to() {
+        let mut newer = inputs();
+        newer.font_family = "Newer".into();
+        // Waiting.
+        let b = blocked();
+        let running = b.worker.submit(inputs(), true);
+        b.started.recv().unwrap();
+        let replaced = b.worker.submit(disable("community:bat"), true);
+        let last = b.worker.submit(newer.clone(), true);
+        b.release.send(()).unwrap();
+        let _ = running.recv_blocking();
+        assert!(replaced.recv_blocking().unwrap().errors.values().any(|e| e == REPLACED));
+        assert!(last.recv_blocking().unwrap().errors.is_empty());
+        assert_eq!(b.retires.lock().unwrap().last(), Some(&vec!["community:bat".to_owned()]));
+        // Running.
+        let b = blocked();
+        let running = b.worker.submit(disable("user:own"), true);
+        b.started.recv().unwrap();
+        let last = b.worker.submit(newer, true);
+        b.release.send(()).unwrap();
+        let _ = running.recv_blocking();
+        assert!(last.recv_blocking().unwrap().errors.is_empty());
+        assert_eq!(b.retires.lock().unwrap().last(), Some(&vec!["user:own".to_owned()]));
     }
 
     #[test]
