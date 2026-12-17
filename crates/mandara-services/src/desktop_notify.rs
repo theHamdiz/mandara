@@ -19,19 +19,36 @@ const SERVER_DEFAULT_TIMEOUT: i32 = -1;
 
 /// Posts a notification with one action labelled `action`.
 pub fn post_with_action(app: &str, icon: &str, summary: &str, body: &str, action: &str) -> async_channel::Receiver<bool> {
-    let (tx, rx) = async_channel::bounded(1);
+    post_with_action_confirmed(app, icon, summary, body, action).clicked
+}
+
+/// The answers to a notification posted with [`post_with_action_confirmed`].
+pub struct Posted {
+    /// `true` once the notification server accepted it; closed without an
+    /// answer when it couldn't be posted.
+    pub accepted: async_channel::Receiver<bool>,
+    /// As [`post_with_action`]'s channel.
+    pub clicked: async_channel::Receiver<bool>,
+}
+
+/// [`post_with_action`], also telling whether the notification was posted.
+pub fn post_with_action_confirmed(app: &str, icon: &str, summary: &str, body: &str, action: &str) -> Posted {
+    let (accepted_tx, accepted) = async_channel::bounded(1);
+    let (tx, clicked) = async_channel::bounded(1);
     let (app, icon, summary, body, action) = (app.to_string(), icon.to_string(), summary.to_string(), body.to_string(), action.to_string());
     crate::runtime::spawn("desktop-notify", async move {
-        let clicked = post(&app, &icon, &summary, &body, &action).await.unwrap_or_else(|e| {
+        let result = post(&app, &icon, &summary, &body, &action, &accepted_tx).await;
+        drop(accepted_tx);
+        let clicked = result.unwrap_or_else(|e| {
             tracing::debug!("notification: {e}");
             false
         });
         let _ = tx.send(clicked).await;
     });
-    rx
+    Posted { accepted, clicked }
 }
 
-async fn post(app: &str, icon: &str, summary: &str, body: &str, action: &str) -> zbus::Result<bool> {
+async fn post(app: &str, icon: &str, summary: &str, body: &str, action: &str, accepted: &async_channel::Sender<bool>) -> zbus::Result<bool> {
     let conn = crate::runtime::session().await?;
     let proxy = crate::actor::proxy(&conn, NOTIFICATIONS, NOTIFICATIONS_PATH, NOTIFICATIONS).await?;
     // Subscribed before posting, so a quick click is never missed.
@@ -40,6 +57,7 @@ async fn post(app: &str, icon: &str, summary: &str, body: &str, action: &str) ->
     let actions = vec![DEFAULT_ACTION, action];
     let hints: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
     let id: u32 = proxy.call("Notify", &(app, 0u32, icon, summary, body, actions, hints, SERVER_DEFAULT_TIMEOUT)).await?;
+    let _ = accepted.try_send(true);
     loop {
         use futures::future::Either;
         match futures::future::select(invoked.next(), closed.next()).await {

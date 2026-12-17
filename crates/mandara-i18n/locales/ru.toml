@@ -11622,5 +11622,5 @@
 "{network} needs a password to connect." = "Для подключения к {network} нужен пароль."
 "That's too long: at most {n} characters" = "Слишком длинно: не более {n} символов"
 "The running shell is older than Studio" = "Запущенная оболочка старше Studio"
-"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "Она не смогла применить {settings} и пока сохраняет текущие значения. Studio их сохранила, и они вступят в силу после перезапуска оболочки."
+"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them to your settings file, which the shell reads again when it restarts." = "Она не смогла применить {settings} и пока сохраняет текущие значения. Studio сохранила их в файле настроек, который оболочка заново читает при перезапуске."
 "Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "Mandara не может прочитать {settings} ({error}). Всё остальное в файле читается, а эти значения остаются в нём в том виде, в каком записаны."

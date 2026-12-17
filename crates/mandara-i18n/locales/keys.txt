@@ -3787,7 +3787,7 @@ It can talk to other apps and services directly
 It can use your SSH or GPG keys
 It can't be stopped now: packages are being installed
 It comes from your daily collections once one is downloaded
-It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts.
+It couldn't apply {settings}, so it keeps their current values for now. Studio saved them to your settings file, which the shell reads again when it restarts.
 It crashes or runs past its time budget: {error}
 It draws the wallpaper's subject over the desktop clock; switch the depth effect off in Studio → Wallpaper instead
 It fails to start: {error}

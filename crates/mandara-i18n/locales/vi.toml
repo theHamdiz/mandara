@@ -11281,5 +11281,5 @@
 "{network} needs a password to connect." = "{network} cần mật khẩu để kết nối."
 "That's too long: at most {n} characters" = "Quá dài: tối đa {n} ký tự"
 "The running shell is older than Studio" = "Shell đang chạy cũ hơn Studio"
-"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "Shell không áp dụng được {settings}, nên tạm thời giữ giá trị hiện tại. Studio đã lưu chúng và chúng sẽ có hiệu lực khi shell khởi động lại."
+"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them to your settings file, which the shell reads again when it restarts." = "Shell không áp dụng được {settings}, nên tạm thời giữ giá trị hiện tại. Studio đã lưu chúng vào tệp cài đặt của bạn, tệp mà shell đọc lại khi khởi động lại."
 "Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "Mandara không đọc được {settings} ({error}). Mọi thứ khác trong tệp vẫn đọc được, và các giá trị này được giữ nguyên trong đó như đã viết."

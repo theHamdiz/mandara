@@ -28,7 +28,7 @@ pub(super) fn notice(p: &MandaraPalette, cx: &App) -> Option<AnyElement> {
             p.warning_amber,
             t("The running shell is older than Studio"),
             tf(
-                "It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts.",
+                "It couldn't apply {settings}, so it keeps their current values for now. Studio saved them to your settings file, which the shell reads again when it restarts.",
                 &[("settings", &settings)],
             ),
             p,
@@ -92,14 +92,20 @@ pub(super) fn restart_shell(cx: &mut App) {
     }
     let saved = (plan == Restart::SavedFirst).then(|| mandara_ui::state::save_now(cx));
     cx.spawn(async move |cx| {
-        if let Some(saved) = saved
-            && let Err(error) = saved.await
-        {
-            tracing::warn!("Studio couldn't save what the shell declined, so the shell keeps running: {error}");
-            RESTARTING.store(false, Ordering::Release);
-            return;
-        }
-        let generation = cx.update(|cx| mandara_ui::state::declined_generation(cx));
+        let settled = settle(
+            saved,
+            || cx.update(|cx| (!mandara_ui::state::declined_waiting(cx)).then(|| mandara_ui::state::declined_generation(cx))),
+            || cx.update(mandara_ui::state::save_now),
+        )
+        .await;
+        let generation = match settled {
+            Ok(generation) => generation,
+            Err(error) => {
+                tracing::warn!("Studio couldn't save what the shell declined, so the shell keeps running: {error}");
+                RESTARTING.store(false, Ordering::Release);
+                return;
+            }
+        };
         let (done, answered) = async_channel::bounded(1);
         let waiting = std::thread::Builder::new().name("mandara-restart".into()).spawn(move || {
             let identity = || info.as_ref().and_then(|info| (info.0)()).as_ref().and_then(crate::perf::shell_identity);
@@ -113,6 +119,31 @@ pub(super) fn restart_shell(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Saves after the first one ends while more waits.
+const RESAVES: usize = 3;
+
+/// Waits for `saved` (Studio's save of what the shell declined), then saves
+/// again while a setting declined meanwhile still waits for a save
+/// (`settled` is `None`), up to [`RESAVES`] times: the restart must not run
+/// before every declined setting is on disk. `Ok` with what `settled`
+/// answered once nothing waits.
+async fn settle<F: std::future::Future<Output = Result<(), String>>>(
+    saved: Option<F>,
+    mut settled: impl FnMut() -> Option<u64>,
+    mut save: impl FnMut() -> F,
+) -> Result<u64, String> {
+    if let Some(saved) = saved {
+        saved.await?;
+    }
+    for _ in 0..RESAVES {
+        if let Some(generation) = settled() {
+            return Ok(generation);
+        }
+        save().await?;
+    }
+    settled().ok_or_else(|| "settings the shell declined keep arriving".to_string())
 }
 
 /// Restarts the shell and waits up to `wait` for a new one to answer: a
@@ -150,6 +181,35 @@ mod tests {
     use crate::perf::shell_identity;
     use serde_json::json;
     use std::cell::RefCell;
+
+    /// A setting the shell declined while Studio was saving is saved too
+    /// before the restart; a failing save stops it.
+    #[test]
+    fn a_restart_waits_for_every_declined_setting_to_be_saved() {
+        use mandara_services::runtime::block_on as block;
+        let saves = std::cell::Cell::new(0);
+        let waiting = std::cell::Cell::new(true);
+        let save = || {
+            saves.set(saves.get() + 1);
+            waiting.set(false);
+            std::future::ready(Ok(()))
+        };
+        // Declined during the first save: one more.
+        let first = Some(std::future::ready(Ok(())));
+        let settled = block(settle(first, || (!waiting.get()).then_some(7), save));
+        assert_eq!((settled, saves.get()), (Ok(7), 1));
+        // Nothing waits: no save.
+        assert_eq!(block(settle(None::<std::future::Ready<_>>, || Some(3), || std::future::ready(Ok(())))), Ok(3));
+        // A save that fails stops it, even when nothing waits after it.
+        let waiting = std::cell::Cell::new(true);
+        let failing = || {
+            waiting.set(false);
+            std::future::ready(Err("disk full".to_string()))
+        };
+        assert!(block(settle(None, || (!waiting.get()).then_some(1), failing)).is_err());
+        let endless = || std::future::ready(Ok(()));
+        assert!(block(settle(None, || None, endless)).is_err(), "declines that keep arriving");
+    }
 
     const SOON: Duration = Duration::from_millis(1);
     const LONG: Duration = Duration::from_secs(5);

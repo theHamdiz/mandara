@@ -11280,5 +11280,5 @@
 "{network} needs a password to connect." = "{network} precisa de uma senha para conectar."
 "That's too long: at most {n} characters" = "Muito longo: no máximo {n} caracteres"
 "The running shell is older than Studio" = "O shell em execução é mais antigo que o Studio"
-"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "Ele não conseguiu aplicar {settings}, então mantém os valores atuais por enquanto. O Studio os salvou, e eles valem quando o shell reiniciar."
+"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them to your settings file, which the shell reads again when it restarts." = "Ele não conseguiu aplicar {settings}, então mantém os valores atuais por enquanto. O Studio os salvou no seu arquivo de configurações, que o shell lê de novo ao reiniciar."
 "Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "O Mandara não consegue ler {settings} ({error}). Todo o resto do arquivo é lido, e esses valores ficam nele como estão escritos."

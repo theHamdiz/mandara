@@ -356,13 +356,15 @@ impl DeclinedWaiting {
         self.waiting.iter().map(|(ticket, _)| *ticket).collect()
     }
 
-    /// Forgets what `applied` covers (see [`still_declined`]).
+    /// Forgets what `applied` covers (see [`still_declined`]), and a
+    /// ticket with nothing left, which no save need wait for.
     fn applied(&mut self, applied: &[String]) {
-        for (_, settings) in &mut self.waiting {
+        self.waiting.retain_mut(|(_, settings)| {
             if let Some(left) = still_declined(settings, applied) {
                 *settings = left;
             }
-        }
+            !settings.is_empty()
+        });
     }
 
     /// What is left of the settings held with `tickets`, now saved.
@@ -652,34 +654,48 @@ fn schedule_flush(cx: &mut App) {
 /// Tells the person about a problem with their settings file in a
 /// notification; a click opens Studio's Maintenance page, where the config
 /// check and its repair are.
-fn notify_with_studio(summary: &str, body: &str, cx: &mut App) {
-    let clicked = mandara_services::desktop_notify::post_with_action(t("Mandara Shell"), "dialog-warning", summary, body, t("Open Studio"));
+/// Returns whether the notification server took it (see
+/// [`mandara_services::desktop_notify::Posted::accepted`]).
+fn notify_with_studio(summary: &str, body: &str, cx: &mut App) -> async_channel::Receiver<bool> {
+    let mandara_services::desktop_notify::Posted { accepted, clicked } =
+        mandara_services::desktop_notify::post_with_action_confirmed(t("Mandara Shell"), "dialog-warning", summary, body, t("Open Studio"));
     cx.spawn(async move |cx| {
         if clicked.recv().await == Ok(true) {
             cx.update(|cx| open_studio_at(Some("maintenance".into()), cx));
         }
     })
     .detach();
+    accepted
 }
 
 /// Says that opening the config file reset some of its settings
 /// (`ConfigStore::repaired`), and where the original file is kept.
 pub fn announce_repaired_config(repaired: &mandara_config::Repaired, cx: &mut App) {
     let file = repaired.backup.display().to_string();
-    notify_with_studio(
+    let accepted = notify_with_studio(
         t("Some of your settings were reset"),
         &tf("{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}.", &[("settings", &repaired.dropped.join(", ")), ("file", &file)]),
         cx,
     );
-    // Told once: a setup check or Studio may have made the copy first.
+    // Told once: a setup check or Studio may have made the copy first. Only
+    // once the notification was posted: without a notification server the
+    // next start tells you instead.
     let repaired = repaired.clone();
     cx.background_executor()
-        .spawn(async move {
+        .spawn(once_posted(accepted, move || {
             if let Err(error) = repaired.mark_announced() {
                 tracing::warn!("{}: {error}", repaired.backup.display());
             }
-        })
+        }))
         .detach();
+}
+
+/// Runs `then` once the notification server accepted a notification, and
+/// never when it couldn't be posted.
+async fn once_posted(accepted: async_channel::Receiver<bool>, then: impl FnOnce()) {
+    if accepted.recv().await == Ok(true) {
+        then();
+    }
 }
 
 /// Re-reads the config file after an external edit and applies it.
@@ -889,9 +905,28 @@ mod tests {
         let second = waiting.tickets();
         waiting.hold(vec!["bars.main.layout".into()]);
         waiting.applied(&["bars".into()]);
+        assert_eq!(waiting.tickets(), second, "nothing left to wait for on the third");
         assert_eq!(waiting.release(&waiting.tickets()), ["studio"]);
         assert!(waiting.tickets().is_empty());
         assert_eq!(second.len(), 1);
+        // Everything it held applied: no restart waits for a save.
+        waiting.hold(vec!["bars.main.layout".into()]);
+        waiting.applied(&["bars".into()]);
+        assert!(waiting.waiting.is_empty());
+    }
+
+    /// The repair notice counts as told only once it was posted.
+    #[test]
+    fn a_notice_that_couldnt_be_posted_is_not_told() {
+        let told = std::cell::Cell::new(0);
+        let (tx, accepted) = async_channel::bounded(1);
+        drop(tx);
+        mandara_services::runtime::block_on(once_posted(accepted, || told.set(told.get() + 1)));
+        assert_eq!(told.get(), 0, "no notification server");
+        let (tx, accepted) = async_channel::bounded(1);
+        tx.try_send(true).unwrap();
+        mandara_services::runtime::block_on(once_posted(accepted, || told.set(told.get() + 1)));
+        assert_eq!(told.get(), 1);
     }
 
     /// A save releases only what was held when it was queued: a setting

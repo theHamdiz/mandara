@@ -11622,5 +11622,5 @@
 "{network} needs a password to connect." = "{network} ağına bağlanmak için parola gerekiyor."
 "That's too long: at most {n} characters" = "Çok uzun: en fazla {n} karakter"
 "The running shell is older than Studio" = "Çalışan shell, Studio'dan daha eski"
-"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "{settings} uygulanamadı, bu yüzden şimdilik mevcut değerler korunuyor. Studio bunları kaydetti; shell yeniden başladığında geçerli olacaklar."
+"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them to your settings file, which the shell reads again when it restarts." = "{settings} uygulanamadı, bu yüzden şimdilik mevcut değerler korunuyor. Studio bunları ayar dosyanıza kaydetti; shell yeniden başladığında bu dosyayı yeniden okur."
 "Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "Mandara {settings} değerini okuyamıyor ({error}). Dosyadaki geri kalan her şey okunur ve bunlar dosyada yazıldığı gibi kalır."

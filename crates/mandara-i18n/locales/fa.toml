@@ -11382,5 +11382,5 @@
 "{network} needs a password to connect." = "{network} برای اتصال به گذرواژه نیاز دارد."
 "That's too long: at most {n} characters" = "خیلی طولانی است: حداکثر {n} نویسه"
 "The running shell is older than Studio" = "پوستهٔ در حال اجرا از Studio قدیمی‌تر است"
-"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "نتوانست {settings} را اعمال کند، پس فعلاً مقدارهای کنونی را نگه می‌دارد. Studio آن‌ها را ذخیره کرد و با راه‌اندازی دوبارهٔ پوسته اعمال می‌شوند."
+"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them to your settings file, which the shell reads again when it restarts." = "نتوانست {settings} را اعمال کند، پس فعلاً مقدارهای کنونی را نگه می‌دارد. Studio آن‌ها را در پروندهٔ تنظیمات شما ذخیره کرد که پوسته هنگام راه‌اندازی دوباره آن را دوباره می‌خواند."
 "Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "Mandara نمی‌تواند {settings} را بخواند ({error}). بقیهٔ فایل خوانده می‌شود و این‌ها همان‌طور که نوشته شده‌اند در آن می‌مانند."

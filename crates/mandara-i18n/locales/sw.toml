@@ -11281,5 +11281,5 @@
 "{network} needs a password to connect." = "{network} inahitaji nenosiri ili kuunganisha."
 "That's too long: at most {n} characters" = "Ni ndefu mno: herufi {n} kwa upeo"
 "The running shell is older than Studio" = "Ganda linaloendeshwa ni la zamani kuliko Studio"
-"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "Halikuweza kutumia {settings}, kwa hiyo kwa sasa linabaki na thamani zake za sasa. Studio imezihifadhi, na zitatumika ganda litakapoanzishwa upya."
+"It couldn't apply {settings}, so it keeps their current values for now. Studio saved them to your settings file, which the shell reads again when it restarts." = "Halikuweza kutumia {settings}, kwa hiyo kwa sasa linabaki na thamani zake za sasa. Studio imezihifadhi kwenye faili lako la mipangilio, ambalo ganda husoma tena linapoanzishwa upya."
 "Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "Mandara haiwezi kusoma {settings} ({error}). Kila kitu kingine kwenye faili kinasomeka, na hizi zinabaki ndani yake kama zilivyoandikwa."
