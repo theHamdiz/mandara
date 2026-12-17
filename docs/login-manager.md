@@ -860,7 +860,9 @@ under the field, follow-up prompts (OTP codes, "new password") reuse it.
 * **Where did the session's output go?** — the login compositor and your
   session write to the journal, not the console: `journalctl -b -t
   mandara-greeter` shows the login screen's compositor, `journalctl -b -t
-  mandara-session` your session's own output (standard error as errors).
+  mandara-session` your session's own output, at informational level like
+  a service's output (a line starting with `<3>` and the like keeps its own
+  level). The shell itself logs as `mandara`, each message once.
 * **"Calling import-environment without a list of variable names is
   deprecated" at login** — Niri's `niri-session` wrapper still uses the bare
   `systemctl --user import-environment` call. When Mandara Login starts a Niri

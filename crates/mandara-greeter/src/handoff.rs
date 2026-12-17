@@ -28,9 +28,15 @@ pub fn run(argv: &[String]) -> anyhow::Result<()> {
     // greetd gives only the login screen's own session `GREETD_SOCK`.
     let identifier = if std::env::var_os("GREETD_SOCK").is_some() { crate::session_log::GREETER_IDENTIFIER } else { crate::session_log::SESSION_IDENTIFIER };
     mandara_services::vt::prepare(crate::console::system_fill());
-    crate::session_log::redirect(identifier);
+    let journal_stream = crate::session_log::redirect(identifier);
     let mut command = Command::new(program);
     command.args(args);
+    // Programs that log to the journal themselves (the shell) see that
+    // their stderr already is the journal, as under a systemd service.
+    match journal_stream {
+        Some(id) => command.env(crate::session_log::JOURNAL_STREAM, id),
+        None => command.env_remove(crate::session_log::JOURNAL_STREAM),
+    };
     // Mandara patch: niri's session wrapper still calls a bare
     // `systemctl --user import-environment`, which systemd 262+ warns about on
     // every login. Fix it here so the packaged wrapper (and its future

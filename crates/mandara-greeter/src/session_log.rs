@@ -8,28 +8,39 @@
 //! `mandara-greeter` for the login screen's own compositor) and never reach
 //! the console. Without a journal (FreeBSD, other init systems, any error)
 //! they go to `/dev/null`.
+//!
+//! Like a systemd service's output, both fds share one stream at
+//! informational priority with `level_prefix` on: compositors write routine
+//! lines to stderr, so stderr is not an error by itself, and a line opened
+//! with `<n>` (`sd-daemon.h`) keeps its own level. `JOURNAL_STREAM` names
+//! the stream, so programs that log to the journal natively (the shell
+//! does) know their stderr is already the journal and don't store each
+//! message twice.
 
 use std::io::{self, Write as _};
-use std::os::fd::{IntoRawFd as _, RawFd};
+use std::os::fd::IntoRawFd as _;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 /// systemd's stdout stream socket.
 pub const JOURNAL_STDOUT: &str = "/run/systemd/journal/stdout";
+/// The variable naming the journal stream stdout and stderr go to
+/// (`<device>:<inode>`, systemd's convention).
+pub const JOURNAL_STREAM: &str = "JOURNAL_STREAM";
 /// The journal identifier of a desktop session's output.
 pub const SESSION_IDENTIFIER: &str = "mandara-session";
 /// The journal identifier of the login screen compositor's output.
 pub const GREETER_IDENTIFIER: &str = "mandara-greeter";
-/// syslog priorities: stdout lines are informational, stderr lines errors.
-const STDOUT_PRIORITY: u8 = 6;
-const STDERR_PRIORITY: u8 = 3;
+/// syslog priority of a line without a `<n>` prefix: informational, as
+/// systemd gives a service's stdout and stderr.
+const PRIORITY: u8 = 6;
 
 /// The header that opens a journal stdout stream (systemd's
 /// `sd_journal_stream_fd` protocol): the identifier, an empty unit id, the
-/// priority, `level_prefix` 0 (a line starting with `<n>` stays text), and
-/// no forwarding to syslog, the kernel log or the console.
+/// default priority, `level_prefix` 1 (a line opened with `<n>` is logged
+/// at level n), and no forwarding to syslog, the kernel log or the console.
 pub fn header(identifier: &str, priority: u8) -> Vec<u8> {
-    format!("{identifier}\n\n{priority}\n0\n0\n0\n0\n").into_bytes()
+    format!("{identifier}\n\n{priority}\n1\n0\n0\n0\n").into_bytes()
 }
 
 /// Opens a journal stream at `socket` for `identifier` at `priority`.
@@ -41,42 +52,40 @@ fn stream(socket: &Path, identifier: &str, priority: u8) -> io::Result<UnixStrea
     Ok(stream)
 }
 
-/// Points fds 1 and 2 at journal streams from `socket` labelled
-/// `identifier`, each falling back to `/dev/null`. Returns how many went to
-/// the journal.
-pub fn redirect_at(socket: &Path, identifier: &str) -> usize {
-    let mut journaled = 0;
-    for (fd, priority) in [(1, STDOUT_PRIORITY), (2, STDERR_PRIORITY)] {
-        let target = match stream(socket, identifier, priority) {
-            Ok(stream) => {
-                journaled += 1;
-                stream.into_raw_fd()
-            }
-            Err(_) => match std::fs::OpenOptions::new().write(true).open("/dev/null") {
-                Ok(null) => null.into_raw_fd(),
-                Err(_) => continue,
-            },
-        };
-        dup_onto(target, fd);
+/// `JOURNAL_STREAM`'s value for `stream`: its `<device>:<inode>`, as
+/// systemd sets it for a service (`sd_journal_stream_fd(3)`).
+fn stream_id(stream: &UnixStream) -> Option<String> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = std::fs::File::from(std::os::fd::OwnedFd::from(stream.try_clone().ok()?)).metadata().ok()?;
+    Some(format!("{}:{}", meta.dev(), meta.ino()))
+}
+
+/// Points fds 1 and 2 at one journal stream from `socket` labelled
+/// `identifier`, or at `/dev/null` without one. Returns the stream's
+/// `JOURNAL_STREAM` value when the output went to the journal.
+pub fn redirect_at(socket: &Path, identifier: &str) -> Option<String> {
+    let (target, id) = match stream(socket, identifier, PRIORITY) {
+        Ok(stream) => {
+            let id = stream_id(&stream);
+            (stream.into_raw_fd(), id)
+        }
+        Err(_) => (std::fs::OpenOptions::new().write(true).open("/dev/null").ok()?.into_raw_fd(), None),
+    };
+    // SAFETY: `target` is an fd this process just opened and owns; dup2
+    // replaces 1 and 2 atomically, then the original is closed.
+    unsafe {
+        let _ = libc::dup2(target, 1);
+        let _ = libc::dup2(target, 2);
+        if target > 2 {
+            let _ = libc::close(target);
+        }
     }
-    journaled
+    id
 }
 
 /// Points stdout and stderr at the journal (see [`redirect_at`]).
-pub fn redirect(identifier: &str) -> usize {
+pub fn redirect(identifier: &str) -> Option<String> {
     redirect_at(Path::new(JOURNAL_STDOUT), identifier)
-}
-
-/// Moves `from` onto `to`, closing `from`.
-fn dup_onto(from: RawFd, to: RawFd) {
-    // SAFETY: `from` is an fd this process just opened and owns; dup2
-    // replaces `to` atomically, then the original is closed.
-    unsafe {
-        let _ = libc::dup2(from, to);
-        if from != to {
-            let _ = libc::close(from);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -85,10 +94,24 @@ mod tests {
     use std::io::Read as _;
     use std::os::unix::net::UnixListener;
 
+    /// Informational by default, `<n>` prefixes honoured, nothing
+    /// forwarded: stderr's routine lines never land at err.
     #[test]
     fn the_header_follows_the_stdout_stream_protocol() {
-        assert_eq!(header(SESSION_IDENTIFIER, STDOUT_PRIORITY), b"mandara-session\n\n6\n0\n0\n0\n0\n");
-        assert_eq!(header(GREETER_IDENTIFIER, STDERR_PRIORITY), b"mandara-greeter\n\n3\n0\n0\n0\n0\n");
+        assert_eq!(PRIORITY, 6);
+        assert_eq!(header(SESSION_IDENTIFIER, PRIORITY), b"mandara-session\n\n6\n1\n0\n0\n0\n");
+        assert_eq!(header(GREETER_IDENTIFIER, PRIORITY), b"mandara-greeter\n\n6\n1\n0\n0\n0\n");
+    }
+
+    #[test]
+    fn the_stream_is_named_for_journal_stream() {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("stdout");
+        let _listener = UnixListener::bind(&socket).unwrap();
+        let client = stream(&socket, SESSION_IDENTIFIER, PRIORITY).unwrap();
+        let meta = std::fs::File::from(std::os::fd::OwnedFd::from(client.try_clone().unwrap())).metadata().unwrap();
+        assert_eq!(stream_id(&client), Some(format!("{}:{}", meta.dev(), meta.ino())));
     }
 
     #[test]
@@ -96,18 +119,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("stdout");
         let listener = UnixListener::bind(&socket).unwrap();
-        let mut client = stream(&socket, SESSION_IDENTIFIER, STDERR_PRIORITY).unwrap();
-        client.write_all(b"cage: hello\n").unwrap();
+        let mut client = stream(&socket, SESSION_IDENTIFIER, PRIORITY).unwrap();
+        client.write_all(b"cage: hello\n<3>cage: no outputs\n").unwrap();
         drop(client);
         let (mut peer, _) = listener.accept().unwrap();
         let mut got = Vec::new();
         peer.read_to_end(&mut got).unwrap();
-        assert_eq!(got, b"mandara-session\n\n3\n0\n0\n0\n0\ncage: hello\n");
+        assert_eq!(got, b"mandara-session\n\n6\n1\n0\n0\n0\ncage: hello\n<3>cage: no outputs\n");
     }
 
     #[test]
     fn no_journal_is_an_error_not_a_hang() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(stream(&dir.path().join("missing"), SESSION_IDENTIFIER, STDOUT_PRIORITY).is_err());
+        assert!(stream(&dir.path().join("missing"), SESSION_IDENTIFIER, PRIORITY).is_err());
     }
 }
