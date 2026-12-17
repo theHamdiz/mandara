@@ -785,14 +785,13 @@ fn write_config_in(roots: &Roots, cfg: &mandara_config::ShellConfig) -> Result<(
     mandara_config::store::replace_file(&roots.config_file(), cfg).map_err(|e| format!("{e:#}"))
 }
 
-/// `cfg` with the live config's plugin switch-off counts. They only grow,
+/// Replaces the config with `cfg`, keeping the live file's plugin
+/// switch-off counts (read under the replacement's lock). They only grow,
 /// one per switch-off on this machine, and Studio reads a change in them
 /// as one: a factory reset (counts back to none) or a restored backup
 /// (whatever counts it had) is no switch-off.
-fn keeping_switch_offs(roots: &Roots, mut cfg: mandara_config::ShellConfig) -> mandara_config::ShellConfig {
-    let live = std::fs::read_to_string(roots.config_file()).ok().and_then(|text| mandara_config::store::parse_text(&text).ok());
-    cfg.plugins.switch_offs = live.map(|live| live.plugins.switch_offs).unwrap_or_default();
-    cfg
+fn write_config_keeping_switch_offs_in(roots: &Roots, cfg: &mandara_config::ShellConfig) -> Result<(), String> {
+    mandara_config::store::replace_file_keeping_switch_offs(&roots.config_file(), cfg).map_err(|e| format!("{e:#}"))
 }
 
 // ── Backups & factory reset ───────────────────────────────────────────────
@@ -895,7 +894,7 @@ pub fn factory_reset() -> Result<(PathBuf, Followups), String> {
 /// [`factory_reset`] against `roots`.
 pub fn factory_reset_in(roots: &Roots) -> Result<(PathBuf, Followups), String> {
     let backup = backup_in(roots, "factory-reset")?;
-    write_config_in(roots, &keeping_switch_offs(roots, mandara_config::ShellConfig::default()))?;
+    write_config_keeping_switch_offs_in(roots, &mandara_config::ShellConfig::default())?;
     Ok((
         backup,
         vec![
@@ -922,7 +921,7 @@ pub fn restore_in(roots: &Roots, backup: &Path) -> Result<Followups, String> {
         )
     })?;
     backup_in(roots, "before-restore")?;
-    write_config_in(roots, &keeping_switch_offs(roots, cfg))?;
+    write_config_keeping_switch_offs_in(roots, &cfg)?;
     Ok(vec![
         cmd(&["config", "reload"]),
         cmd(&["compositor", "sync"]),
