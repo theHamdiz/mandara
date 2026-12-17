@@ -518,7 +518,12 @@ static FIT_PRUNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// [`cache::STAGING_ABANDONED`] untouched, even where its process id now
 /// belongs to another process.
 fn prune(dir: &Path, limit: u64) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    !prune_listed(dir, limit).is_empty()
+}
+
+/// [`prune`], returning the finished files it removed.
+fn prune_listed(dir: &Path, limit: u64) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let now = std::time::SystemTime::now();
     let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
         .flatten()
@@ -537,17 +542,17 @@ fn prune(dir: &Path, limit: u64) -> bool {
         .collect();
     let mut total: u64 = files.iter().map(|f| f.1).sum();
     if total <= limit {
-        return false;
+        return Vec::new();
     }
     files.sort();
-    let mut removed = false;
+    let mut removed = Vec::new();
     for (_, len, path) in files {
         if total <= limit * 9 / 10 {
             break;
         }
         if std::fs::remove_file(&path).is_ok() {
             total -= len;
-            removed = true;
+            removed.push(path);
         }
     }
     removed
@@ -669,19 +674,69 @@ const BACKDROP_SIGMA: f32 = 7.0;
 /// Counts the prunes that removed picker images. A picker job notes the
 /// count at which its file was known to exist (before its cache check, or
 /// after its own prune for a file it wrote); a result whose count is older
-/// than the worker's when it arrives may name a deleted file, so it is not
-/// published but left to be asked for again ([`Thumbnails::finish`]). The
-/// worker also forgets every remembered picker path when the count moves
-/// (like [`FIT_PRUNED`]).
+/// than the worker's when it arrives is not published when a prune since
+/// removed its very file (it is left to be asked for again,
+/// [`Thumbnails::finish`]). The worker forgets the remembered picker paths
+/// those prunes removed, and only those ([`PICKER_PRUNED`]).
 static PICKER_PRUNES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The picker files the latest prunes removed, each with the
+/// [`PICKER_PRUNES`] count that prune made, oldest first, and the count up
+/// to which older ones were let go (past [`MAX_PRUNED_REMEMBERED`]): what a
+/// prune removed before that is no longer known, so a picker path from then
+/// is treated as removed.
+static PICKER_PRUNED: std::sync::Mutex<PrunedFiles> = std::sync::Mutex::new(PrunedFiles { files: std::collections::VecDeque::new(), forgotten: 0 });
+
+/// The picker files prunes removed lately ([`PICKER_PRUNED`]).
+struct PrunedFiles {
+    files: std::collections::VecDeque<(u64, PathBuf)>,
+    forgotten: u64,
+}
+
+/// How many removed picker files [`PICKER_PRUNED`] remembers (a prune
+/// removes a tenth of the cache's 200 MB, a few hundred files at most).
+const MAX_PRUNED_REMEMBERED: usize = 2048;
+
 /// [`prune`] for the picker cache: counts a prune that removed files in
-/// [`PICKER_PRUNES`] and returns the count after it.
+/// [`PICKER_PRUNES`], records them in [`PICKER_PRUNED`], and returns the
+/// count after it.
 fn prune_picker(dir: &Path) -> u64 {
+    note_picker_pruned(prune_listed(dir, PICKER_CACHE_BYTES))
+}
+
+/// Records picker files a prune `removed` (counting it), and returns the
+/// [`PICKER_PRUNES`] count after it.
+fn note_picker_pruned(removed: Vec<PathBuf>) -> u64 {
     use std::sync::atomic::Ordering::SeqCst;
-    // Removed first, counted after: a job that read the count before a
-    // removal sees it change.
-    if prune(dir, PICKER_CACHE_BYTES) { PICKER_PRUNES.fetch_add(1, SeqCst) + 1 } else { PICKER_PRUNES.load(SeqCst) }
+    if removed.is_empty() {
+        return PICKER_PRUNES.load(SeqCst);
+    }
+    // Removed first, then recorded and counted together: a job that read
+    // the count before a removal sees it change, and finds what it removed.
+    let mut pruned = PICKER_PRUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let count = PICKER_PRUNES.load(SeqCst) + 1;
+    pruned.files.extend(removed.into_iter().map(|path| (count, path)));
+    while pruned.files.len() > MAX_PRUNED_REMEMBERED {
+        if let Some((n, _)) = pruned.files.pop_front() {
+            pruned.forgotten = pruned.forgotten.max(n);
+        }
+    }
+    PICKER_PRUNES.store(count, SeqCst);
+    count
+}
+
+/// Whether a prune removed the picker file at `path` lately (it may have
+/// been made again since).
+fn picker_was_pruned(path: &Path) -> bool {
+    let pruned = PICKER_PRUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    pruned.files.iter().any(|(_, p)| p == path)
+}
+
+/// The picker files prunes removed after the [`PICKER_PRUNES`] count
+/// `since`; `None` when some of them are no longer known (all may be gone).
+fn picker_pruned_since(since: u64) -> Option<Vec<PathBuf>> {
+    let pruned = PICKER_PRUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    (since >= pruned.forgotten).then(|| pruned.files.iter().filter(|(n, _)| *n > since).map(|(_, p)| p.clone()).collect())
 }
 
 /// A picker image size (logical px × `scale`) rounded up to [`PICKER_STEP`],
@@ -1032,13 +1087,15 @@ impl Thumbnails {
     }
 
     /// Records a finished job, the picker cache's prune count being
-    /// `prunes`. Remembered picker paths are forgotten when that count moved
-    /// (they may name deleted files; they are made again when next asked
-    /// for, a cheap check when the file stayed), and a picker result whose
-    /// file may have been pruned since it was found or written is not
+    /// `prunes`. When that count moved, the remembered picker paths the
+    /// prunes since removed are forgotten (made again when next asked for),
+    /// and only those: what they spared stays shown. A picker result whose
+    /// very file a prune removed since it was found or written is not
     /// published: the job can be asked for again. Returns a published picker
-    /// image's path.
-    fn finish(&mut self, job: Job, result: Result<Made, Failure>, prunes: u64) -> Option<&Path> {
+    /// image's path, and whether its file was removed and made again since
+    /// it was last remembered (what GPUI holds for it is from the removed
+    /// file then).
+    fn finish(&mut self, job: Job, result: Result<Made, Failure>, prunes: u64) -> Option<(&Path, bool)> {
         self.requested.remove(&job);
         // The maps only remember where cached files are: past a bound they
         // start over (the files stay on disk).
@@ -1051,19 +1108,36 @@ impl Thumbnails {
         if self.passing.len() >= MAX_REMEMBERED_THUMBS {
             self.passing = HashMap::new();
         }
+        let picker = |job: &Job| job.2 & (PICKER_JOB | BLUR_JOB) != 0;
         if self.picker_prunes != prunes {
-            self.ready.retain(|job, _| job.2 & (PICKER_JOB | BLUR_JOB) == 0);
+            match picker_pruned_since(self.picker_prunes) {
+                Some(removed) => {
+                    let removed: HashSet<&Path> = removed.iter().map(PathBuf::as_path).collect();
+                    self.ready.retain(|job, made| !picker(job) || !removed.contains(made.as_path()));
+                }
+                // Not known which: all of them.
+                None => self.ready.retain(|job, _| !picker(job)),
+            }
             self.picker_prunes = prunes;
         }
         match result {
-            Ok((_, Some(seen))) if seen != prunes => {
+            Ok((made, Some(seen))) => {
                 self.passing.remove(&job);
-                None
-            }
-            Ok((made, seen)) => {
-                self.passing.remove(&job);
+                // Removed by a prune since it was found or written: not
+                // published (asked for again). Made again after a prune
+                // removed it: published, and said so.
+                let stale = seen != prunes && picker_pruned_since(seen).is_none_or(|removed| removed.contains(&made));
+                if stale {
+                    return None;
+                }
+                let remade = picker_was_pruned(&made);
                 let path = self.ready.entry(job).insert_entry(made).into_mut();
-                seen.is_some().then_some(path.as_path())
+                Some((path.as_path(), remade))
+            }
+            Ok((made, None)) => {
+                self.passing.remove(&job);
+                self.ready.insert(job, made);
+                None
             }
             Err(Failure::Lasting(err)) => {
                 tracing::debug!("thumbnail: {err}");
@@ -1115,10 +1189,18 @@ impl Thumbnails {
                     if FIT_PRUNED.swap(false, std::sync::atomic::Ordering::Relaxed) {
                         t.ready.retain(|job, _| job.2 & FIT_JOB == 0);
                     }
-                    if let Some(path) = t.finish(job, result, PICKER_PRUNES.load(std::sync::atomic::Ordering::SeqCst)) {
+                    match t.finish(job, result, PICKER_PRUNES.load(std::sync::atomic::Ordering::SeqCst)) {
+                        // Made again after a prune removed it: anything GPUI
+                        // holds for it (a failed load, or one still pending
+                        // from while the file was gone) is from the removed
+                        // file, so it goes, as for a repaired thumbnail.
+                        Some((path, true)) => crate::image_cache::forget_path(path, cx),
                         // The same path may have been drawn while its file was
                         // gone: a failed load must not stick to the new file.
-                        crate::image_cache::forget_failed(path, cx);
+                        Some((path, false)) => {
+                            crate::image_cache::forget_failed(path, cx);
+                        }
+                        None => {}
                     }
                     // A thumbnail a job made again from its original: what
                     // GPUI holds for it (a failed load, or one still reading
@@ -2582,6 +2664,49 @@ fn slot_width(rel: f32, big: f32, small: f32) -> f32 {
     small + (big - small) * (1.0 - rel.abs()).clamp(0.0, 1.0)
 }
 
+/// Carousel: where its cards are painted, the picker `shown` that far
+/// (cards rise and fan out from the centre `(cx0, cy0)` as it appears) on
+/// an output `sw` wide.
+#[derive(Copy, Clone)]
+struct Carousel {
+    cx0: f32,
+    cy0: f32,
+    small: f32,
+    big: f32,
+    gap: f32,
+    shown: f32,
+    sw: f32,
+}
+
+impl Carousel {
+    /// Box `(x, y, w, h)` of the card `rel` places from the focus.
+    fn card(&self, rel: f32) -> (f32, f32, f32, f32) {
+        let w = slot_width(rel, self.big, self.small);
+        let h = w / CARD_ASPECT;
+        let x = self.cx0 + slot_center(rel, self.big, self.small, self.gap) * (0.85 + 0.15 * self.shown) - w / 2.0;
+        let y = self.cy0 - h / 2.0 + (1.0 - self.shown) * 50.0;
+        (x, y, w, h)
+    }
+
+    /// Whether the card `rel` places from the focus is on screen.
+    fn on_screen(&self, rel: f32) -> bool {
+        let (x, _, w, _) = self.card(rel);
+        x + w >= 0.0 && x <= self.sw
+    }
+
+    /// The slot (out of `lo..=hi`) whose card, painted with the focus at
+    /// `offset`, holds `p`. Later cards are painted over earlier ones, so
+    /// the frontmost card under `p` wins, and a card behind it is found only
+    /// where it shows.
+    fn slot_at(&self, p: (f32, f32), offset: f32, lo: usize, hi: usize) -> Option<usize> {
+        (lo..=hi).rev().find(|&slot| {
+            let rel = slot as f32 - offset;
+            let (x, y, w, h) = self.card(rel);
+            self.on_screen(rel) && p.0 >= x && p.0 <= x + w && p.1 >= y && p.1 <= y + h
+        })
+    }
+}
+
 /// Slices layout (Omarchy-style): a large 16:9 preview with slanted slices
 /// overlapping on either side.
 #[derive(Copy, Clone)]
@@ -2631,6 +2756,13 @@ impl Slices {
         (l.0 + (r.0 - l.0) * t, l.1 + (r.1 - l.1) * t, l.2 + (r.2 - l.2) * t, l.3 + (r.3 - l.3) * t)
     }
 
+    /// Whether the item `rel` places from the focus is on an output `sw`
+    /// wide.
+    fn on_screen(&self, rel: f32, sw: f32) -> bool {
+        let [_, tr, _, bl] = self.outline(rel, 0.0);
+        tr.0 >= 0.0 && bl.0 <= sw
+    }
+
     /// The slanted outline the item `rel` places from the focus is painted
     /// as, `rise` lower (its pictures are slanted alike): top left, top
     /// right, bottom right, bottom left. The top edge leans [`SHEAR`] of
@@ -2642,10 +2774,31 @@ impl Slices {
         [(left + lean, y), (left + w + lean, y), (left + w, y + h), (left, y + h)]
     }
 
-    /// Whether `p` is on the item `rel` places from the focus as it is
-    /// painted, `rise` lower ([`Self::outline`]).
-    fn contains(&self, rel: f32, rise: f32, p: (f32, f32)) -> bool {
+    /// The outline a press on the item `rel` places from the focus finds
+    /// it in, `rise` lower: its frame ([`Self::outline`]), and with its
+    /// `large` picture painted, that picture too. Both pictures are made
+    /// slanted at their own shape and stretched to the item's box, so while
+    /// the strip glides (the box between a slice's shape and the preview's)
+    /// the large one leans less than the frame; the two share the box's top
+    /// right and bottom left corners, so the one leaning less holds both.
+    fn hit_outline(&self, rel: f32, rise: f32, large: bool) -> [(f32, f32); 4] {
         let [tl, tr, br, bl] = self.outline(rel, rise);
+        if !large {
+            return [tl, tr, br, bl];
+        }
+        // The large picture's lean: its share of the made picture's width
+        // (its height's SHEAR beside its width), of the box's width.
+        let (ew, eh) = self.expanded;
+        let share = SHEAR * eh / (ew + SHEAR * eh);
+        let lean = (tl.0 - bl.0).min(share * (tr.0 - bl.0));
+        [(bl.0 + lean, tl.1), tr, (tr.0 - lean, bl.1), bl]
+    }
+
+    /// Whether `p` is on the item `rel` places from the focus as it is
+    /// painted, `rise` lower, its `large` picture painted or not
+    /// ([`Self::hit_outline`]).
+    fn contains(&self, rel: f32, rise: f32, large: bool, p: (f32, f32)) -> bool {
+        let [tl, tr, br, bl] = self.hit_outline(rel, rise, large);
         let h = bl.1 - tl.1;
         if h <= 0.0 || p.1 < tl.1 || p.1 > bl.1 {
             return false;
@@ -2656,21 +2809,38 @@ impl Slices {
     }
 
     /// The slot (out of `lo..=hi`) whose slice, painted with the focus at
-    /// `offset` and `rise` lower, holds `p`. Slices nearer the focus are
-    /// painted over farther ones (of two as near, the later one), so they
-    /// win.
-    fn slot_at(&self, p: (f32, f32), offset: f32, rise: f32, lo: usize, hi: usize) -> Option<usize> {
+    /// `offset` and `rise` lower (the slots in `large` with their large
+    /// picture painted), holds `p`. Slices nearer the focus are painted
+    /// over farther ones (of two as near, the later one), so they win.
+    fn slot_at(&self, p: (f32, f32), offset: f32, rise: f32, lo: usize, hi: usize, large: LargeShown) -> Option<usize> {
         let mut front: Option<(f32, usize)> = None;
         for slot in lo..=hi {
             let rel = slot as f32 - offset;
             if front.is_some_and(|(d, _)| rel.abs() > d) {
                 continue;
             }
-            if self.contains(rel, rise, p) {
+            if self.contains(rel, rise, large.has(slot), p) {
                 front = Some((rel.abs(), slot));
             }
         }
         front.map(|(_, slot)| slot)
+    }
+}
+
+/// Slices: the slots whose large picture is painted (at most the two the
+/// strip glides between).
+#[derive(Copy, Clone, Default, Debug)]
+struct LargeShown([Option<usize>; 2]);
+
+impl LargeShown {
+    fn add(&mut self, slot: usize) {
+        if let Some(free) = self.0.iter_mut().find(|s| s.is_none()) {
+            *free = Some(slot);
+        }
+    }
+
+    fn has(&self, slot: usize) -> bool {
+        self.0.contains(&Some(slot))
     }
 }
 
@@ -2952,6 +3122,24 @@ impl JobList<'_> {
     fn around(&self, jobs: &mut Vec<Job>, centre: usize, reach: isize, w: u32, h: u32) {
         jobs.extend(slots_by_distance(centre, self.shown.len(), reach).map(|slot| self.job(slot, w, h)));
     }
+}
+
+/// Slices' jobs, the most important last: the slices around the
+/// selection the spring heads for, then those drawn around the spring
+/// (`drawn`), and the large pictures of the selection and its neighbours
+/// after them once the selection is on screen (`shown`); until then (a
+/// long jump still gliding) those wait behind every slice drawn.
+fn slices_jobs(list: JobList, selected: usize, drawn: &Drawn, shown: bool, reach: isize, slice: (u32, u32), large: (u32, u32)) -> Vec<Job> {
+    let mut jobs = Vec::new();
+    if !shown {
+        list.around(&mut jobs, selected, 1, large.0, large.1);
+    }
+    list.around(&mut jobs, selected, reach, slice.0, slice.1);
+    list.around(&mut jobs, drawn.near, drawn.reach, slice.0, slice.1);
+    if shown {
+        list.around(&mut jobs, selected, 1, large.0, large.1);
+    }
+    jobs
 }
 
 /// Rays' jobs, the most important last: the large pictures (`detail`) of
@@ -3693,7 +3881,6 @@ impl Render for PickerView {
             let frame = PickerFrame { sw, sh, size, offset, alpha: shown_alpha, rtl: mandara_i18n::language().is_rtl(), palette: &palette, current: current.as_deref(), names: cfg.wallpaper.picker_names };
             layer = if style == mandara_config::PickerStyle::Rays { self.rays_layer(&frame, window, cx) } else { self.arc_layer(&frame, window, cx) };
         }
-        let drawn_list = self.presses.list;
         if style == mandara_config::PickerStyle::Slices && !self.shown.is_empty() {
             // Slanted variants at device-pixel sizes (quantized so the cache
             // keys stay stable), the preview one a bit under full resolution.
@@ -3702,18 +3889,13 @@ impl Render for PickerView {
             let (sjw, sjh) = (q8(slices.slice.0), q8(slices.slice.1));
             let (bjw, bjh) = (q8(slices.expanded.0 * 0.8), q8(slices.expanded.1 * 0.8));
             // The slices drawn around the spring come first, then those
-            // around the selection, and its and its neighbours' large ones.
+            // around the selection; its and its neighbours' large ones
+            // before both once it is drawn, after both until then.
             let d = self.offset_within(offset, reach);
             let (offset, lo, hi) = (d.offset, d.lo, d.hi);
             self.want_jobs(
                 self.jobs_key(3, [sjw, sjh, bjw, bjh], d.near, d.reach, 0),
-                |this| {
-                    let (list, mut jobs) = (this.job_list(), Vec::new());
-                    list.around(&mut jobs, this.selected, reach, sjw, sjh);
-                    list.around(&mut jobs, d.near, d.reach, sjw, sjh);
-                    list.around(&mut jobs, this.selected, 1, bjw, bjh);
-                    jobs
-                },
+                |this| slices_jobs(this.job_list(), this.selected, &d, slices.on_screen(this.selected as f32 - d.offset, sw), reach, (sjw, sjh), (bjw, bjh)),
                 cx,
             );
             let thumbs = self.thumbs.read(cx);
@@ -3727,6 +3909,7 @@ impl Render for PickerView {
                     self.retained.keep(p);
                 }
             }
+            let mut large_shown = LargeShown::default();
             for slot in order {
                 let path = &self.all[self.shown[slot]];
                 let rel = slot as f32 - offset;
@@ -3759,6 +3942,9 @@ impl Render for PickerView {
                 let big_img = big_img.filter(|_| e > 0.0).map(|p| crate::image_cache::picture(p, cx));
                 let slice_img = slice_img.map(|p| crate::image_cache::picture(p, cx));
                 let big_drawn = big_img.as_ref().is_some_and(|b| b.1);
+                if big_drawn {
+                    large_shown.add(slot);
+                }
                 let ready = big_drawn || slice_img.as_ref().is_some_and(|s| s.1);
                 let placeholder = palette.surface_container_high.with_alpha(0.7);
                 let (under, over) = crossfade(big_drawn, e, shown_alpha);
@@ -3811,7 +3997,7 @@ impl Render for PickerView {
             // One layer over the slices takes their clicks, finding the slice
             // under the pointer as it is painted (slanted), the nearest
             // first; a press elsewhere dismisses the picker.
-            let slice_at = move |p: (f32, f32)| slices.slot_at(p, offset, rise, lo, hi);
+            let slice_at = move |p: (f32, f32)| slices.slot_at(p, offset, rise, lo, hi, large_shown);
             cards.push(self.click_layer("slices", slice_at, |_| false, true, cx));
         } else if style == mandara_config::PickerStyle::Carousel && !self.shown.is_empty() {
             // The cards drawn around the spring come first, then those
@@ -3829,16 +4015,14 @@ impl Render for PickerView {
                 cx,
             );
             let thumbs = self.thumbs.read(cx);
+            let carousel = Carousel { cx0, cy0, small, big, gap, shown: shown_alpha, sw };
             for slot in lo..=hi {
                 let path = &self.all[self.shown[slot]];
                 let rel = slot as f32 - offset;
-                let w = slot_width(rel, big, small);
-                let h = w / CARD_ASPECT;
                 // Entrance: cards rise and fan out from the centre.
-                let x = cx0 + slot_center(rel, big, small, gap) * (0.85 + 0.15 * shown_alpha) - w / 2.0;
-                let y = cy0 - h / 2.0 + (1.0 - shown_alpha) * 50.0;
+                let (x, y, w, h) = carousel.card(rel);
                 let thumb = thumbs.get(path);
-                if x + w < 0.0 || x > sw {
+                if !carousel.on_screen(rel) {
                     // Off screen for now, about to slide in.
                     if let Some(p) = thumb {
                         self.retained.keep(p);
@@ -3909,16 +4093,16 @@ impl Render for PickerView {
                             )
                         })
                         .keep_inside()
-                        // Added after `keep_inside`, so it hears the press first.
-                        // The card's box is where it is painted, the later one
-                        // over the earlier: the press is remembered by the
-                        // wallpaper drawn there, and the click picks it only
-                        // when its release is on the same one.
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.press(CAROUSEL_ID, drawn_list, Some(slot))))
-                        .on_click(cx.listener(move |this, _, _, cx| this.release(CAROUSEL_ID, drawn_list, Some(slot), cx)))
                         .into_any_element(),
                 );
             }
+            // One layer over the cards takes their clicks, finding the card
+            // painted under the pointer, the frontmost first: the press is
+            // remembered by the wallpaper drawn there, and the click picks it
+            // only when its release is on the same one (a release over a card
+            // in front of it is on that one). A press elsewhere dismisses.
+            let card_at = move |p: (f32, f32)| carousel.slot_at(p, offset, lo, hi);
+            cards.push(self.click_layer(CAROUSEL_ID, card_at, |_| false, true, cx));
         }
 
         // The light controls: one floating pill under the focused card.
@@ -4443,6 +4627,25 @@ mod tests {
         assert_eq!(jobs.last(), Some(&(all[near].clone(), 0, 0)), "the ray the spring is nearest first of all");
         // At rest the selection's large picture comes first.
         assert_eq!(rays_jobs(list, selected, selected, reach, detail).last(), Some(&(all[selected].clone(), detail.0, detail.1)));
+        // Slices alike: while the selection is still slots away, every
+        // slice drawn comes before its and its neighbours' large pictures;
+        // once it is drawn, those come first.
+        let slices = Slices::new(2560.0, 1440.0, 1.0, carousel_centre(1440.0));
+        let reach = slices.reach();
+        let (offset, _) = within_reach(0.0, 0.0, selected as f32, reach as f32);
+        let drawn = drawn_window(offset, n, reach);
+        let shown = slices.on_screen(selected as f32 - drawn.offset, 2560.0);
+        assert!(!shown, "the selection is not on screen yet");
+        let (small, large) = ((360, 680), (1024, 576));
+        let jobs = slices_jobs(list, selected, &drawn, shown, reach, small, large);
+        let first_small = (drawn.lo..=drawn.hi).map(|slot| rank(&jobs, &(all[slot].clone(), small.0, small.1))).min().unwrap();
+        for path in &all[selected.saturating_sub(1)..=(selected + 1).min(n - 1)] {
+            assert!(rank(&jobs, &(path.clone(), large.0, large.1)) < first_small, "Slices: the large picture of {path:?} waits behind every slice drawn");
+        }
+        assert_eq!(jobs.last(), Some(&(all[drawn.near].clone(), small.0, small.1)), "the slice the spring is nearest first of all");
+        let at_rest = drawn_window(selected as f32, n, reach);
+        assert!(slices.on_screen(0.0, 2560.0));
+        assert_eq!(slices_jobs(list, selected, &at_rest, true, reach, small, large).last(), Some(&(all[selected].clone(), large.0, large.1)), "drawn: its large picture first");
         let (arc, preview) = arc_geometry(2560.0, 1440.0, 1.6, false);
         assert!(preview.is_some());
         let reach = arc.reach();
@@ -4541,7 +4744,7 @@ mod tests {
                 on_screen((pts[3].0, pts[0].1, pts[1].0 - pts[3].0, pts[3].1 - pts[0].1), &what("Slices"));
                 assert!(cy + slices.expanded.1 / 2.0 + CAROUSEL_CONTROLS_GAP + CONTROLS_H <= sh, "{sw}×{sh} {}: the controls fit", what("Slices"));
                 let middle = ((pts[0].0 + pts[2].0) / 2.0, (pts[0].1 + pts[2].1) / 2.0);
-                assert_eq!(slices.slot_at(middle, 3.0, 0.0, 0, 6), Some(3), "{}", what("Slices"));
+                assert_eq!(slices.slot_at(middle, 3.0, 0.0, 0, 6, LargeShown::default()), Some(3), "{}", what("Slices"));
                 // Carousel: the focused card and the controls under it; the
                 // side cards are never wider than it.
                 for focus in [1.5, DEFAULT_FOCUS, 4.0] {
@@ -4616,19 +4819,59 @@ mod tests {
         assert!((tl.0 - bl.0 - SHEAR * h).abs() < 1e-3 && (tr.0 - br.0 - SHEAR * h).abs() < 1e-3, "the top leans right");
         // The box's top-left corner is outside the slant: not this slice.
         let corner = (bl.0 + 2.0, tl.1 + 2.0);
-        assert!(!slices.contains(1.0, 0.0, corner));
-        assert!(slices.contains(1.0, 0.0, ((tl.0 + br.0) / 2.0, (tl.1 + br.1) / 2.0)));
+        assert!(!slices.contains(1.0, 0.0, false, corner));
+        assert!(slices.contains(1.0, 0.0, false, ((tl.0 + br.0) / 2.0, (tl.1 + br.1) / 2.0)));
         // The focused preview and the first slice overlap; the preview is
         // nearer the focus, so painted over it, and wins.
         let focus = slices.outline(0.0, 0.0);
         let both = ((focus[1].0 + focus[2].0) / 2.0 - 2.0, (focus[1].1 + focus[2].1) / 2.0);
-        assert!(slices.contains(0.0, 0.0, both) && slices.contains(1.0, 0.0, both), "they overlap there");
-        assert_eq!(slices.slot_at(both, 5.0, 0.0, 0, 9), Some(5));
-        assert_eq!(slices.slot_at(both, 6.0, 0.0, 0, 9), Some(6), "focused on the other one now");
+        assert!(slices.contains(0.0, 0.0, false, both) && slices.contains(1.0, 0.0, false, both), "they overlap there");
+        assert_eq!(slices.slot_at(both, 5.0, 0.0, 0, 9, LargeShown::default()), Some(5));
+        assert_eq!(slices.slot_at(both, 6.0, 0.0, 0, 9, LargeShown::default()), Some(6), "focused on the other one now");
         // Rising with the picker moves the hit area with the slices.
         let mid = ((focus[0].0 + focus[2].0) / 2.0, (focus[0].1 + focus[2].1) / 2.0);
-        assert_eq!(slices.slot_at((mid.0, mid.1 + 40.0), 5.0, 40.0, 0, 9), Some(5));
-        assert_eq!(slices.slot_at((mid.0, 2.0), 5.0, 0.0, 0, 9), None, "above them");
+        assert_eq!(slices.slot_at((mid.0, mid.1 + 40.0), 5.0, 40.0, 0, 9, LargeShown::default()), Some(5));
+        assert_eq!(slices.slot_at((mid.0, 2.0), 5.0, 0.0, 0, 9, LargeShown::default()), None, "above them");
+        // Halfway between two wallpapers on a 2560×1440 output (size 1):
+        // slot 5's box is between a slice's shape and the preview's, and its
+        // large picture (made 1024×576, leaning 115 px of 1139) is stretched
+        // to it, so it leans less than the frame. A press on that picture,
+        // near its upper edge, picks it; it would miss the frame alone.
+        let slices = Slices::new(2560.0, 1440.0, 1.0, 690.0);
+        let mut large = LargeShown::default();
+        large.add(5);
+        let press = (543.0, 351.0);
+        assert_eq!(slices.slot_at(press, 5.5, 0.0, 0, 9, LargeShown::default()), None, "outside the frame");
+        assert_eq!(slices.slot_at(press, 5.5, 0.0, 0, 9, large), Some(5), "on the painted picture");
+        let [_, _, _, bl] = slices.outline(-0.5, 0.0);
+        let painted_left = bl.0 + 115.0 / 1139.0 * (slices.outline(-0.5, 0.0)[1].0 - bl.0) * (1.0 - (press.1 - slices.outline(-0.5, 0.0)[0].1) / (bl.1 - slices.outline(-0.5, 0.0)[0].1));
+        assert!((painted_left - 522.0).abs() < 2.0, "the picture's edge there: {painted_left}");
+        // Left of the painted picture: nothing, so the press dismisses.
+        assert_eq!(slices.slot_at((painted_left - 6.0, 351.0), 5.5, 0.0, 0, 9, large), None);
+    }
+
+    /// Carousel cards that overlap (as they fan out while the picker
+    /// appears) are found as painted: the later card over the earlier one,
+    /// so a release over the card in front is on that card, and the card
+    /// behind is found only where it shows.
+    #[test]
+    fn carousel_presses_find_the_frontmost_card() {
+        let (sw, sh) = (2560.0, 1440.0);
+        let (small, big, gap) = carousel_metrics(sw, sh, 1.0, 1.0);
+        let carousel = Carousel { cx0: sw / 2.0, cy0: carousel_centre(sh), small, big, gap, shown: 0.0, sw };
+        let (back, front) = (carousel.card(0.0), carousel.card(1.0));
+        assert!(front.0 < back.0 + back.2, "they overlap while the picker appears");
+        // Where both are: the front one (slot 6 over slot 5).
+        let both = ((front.0 + back.0 + back.2) / 2.0, front.1 + front.3 / 2.0);
+        assert_eq!(carousel.slot_at(both, 5.0, 0, 9), Some(6));
+        // Where only the back one shows: it.
+        let exposed = (back.0 + 4.0, back.1 + back.3 / 2.0);
+        assert!(exposed.0 < front.0);
+        assert_eq!(carousel.slot_at(exposed, 5.0, 0, 9), Some(5));
+        // Beside every card: none, so the press dismisses.
+        assert_eq!(carousel.slot_at((2.0, 2.0), 5.0, 0, 9), None);
+        let last = carousel.card(1.0);
+        assert_eq!(carousel.slot_at((last.0 + last.2 + 2.0, last.1 + last.3 / 2.0), 5.0, 0, 6), None, "right of the last card drawn");
     }
 
     /// A click picks only what its press and release were both on, as they
@@ -4749,8 +4992,8 @@ mod tests {
     /// A picker image found in the cache and then pruned by another job
     /// before its result arrives is not published (it would name a deleted
     /// file for good): it can be asked for again, and the next run makes it
-    /// anew. Remembered picker paths are forgotten when the prune count
-    /// moves; other thumbnails stay.
+    /// anew. Remembered picker paths a prune removed are forgotten; those
+    /// it spared, and other thumbnails, stay.
     #[test]
     fn a_pruned_picker_image_is_not_published() {
         let root = std::env::temp_dir().join(format!("mandara-picker-prune-test-{}", std::process::id()));
@@ -4770,20 +5013,30 @@ mod tests {
         assert_eq!(hit, made);
         // ...another prunes it before the hit is published.
         std::fs::remove_file(&hit).unwrap();
-        let prunes = PICKER_PRUNES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let prunes = note_picker_pruned(vec![hit.clone()]);
         assert_eq!(t.finish(job.clone(), Ok((hit.clone(), Some(seen))), prunes), None, "stale: not published");
         assert!(t.get_job(&job).is_none() && !t.failed_job(&job));
         assert!(t.get_job(&plain).is_some(), "other thumbnails stay");
-        // It can be asked for again, and is made anew.
+        // It can be asked for again, and is made anew: published, as a file
+        // made again (what GPUI holds for its path is from the removed one).
         t.enqueue([job.clone()], true);
         assert!(t.requested.contains(&job), "asked for again");
         let (again, seen) = picker_image_counted(&src, 160, 208, Framing::Wallpaper, &cache).unwrap();
         assert!(again.exists() && seen == prunes);
-        assert_eq!(t.finish(job.clone(), Ok((again.clone(), Some(seen))), prunes), Some(again.as_path()), "published");
+        assert_eq!(t.finish(job.clone(), Ok((again.clone(), Some(seen))), prunes), Some((again.as_path(), true)), "published");
         assert_eq!(t.get_job(&job), Some(&again));
-        // A later prune forgets it with the next result.
-        assert_eq!(t.finish(plain.clone(), Ok((PathBuf::from("/cache/thumb.jpg"), None)), prunes + 1), None);
-        assert!(t.get_job(&job).is_none() && t.get_job(&plain).is_some());
+        // A prune that spared it keeps it shown, and a result found before
+        // that prune is still published.
+        let other: Job = (src.clone(), 320, 416 | PICKER_JOB);
+        let (other_made, other_seen) = picker_image_counted(&src, 320, 416, Framing::Wallpaper, &cache).unwrap();
+        let prunes = note_picker_pruned(vec![root.join("cache/picker/someone-else.jpg")]);
+        assert_eq!(t.finish(other.clone(), Ok((other_made.clone(), Some(other_seen))), prunes).map(|(p, _)| p.to_path_buf()), Some(other_made.clone()), "its file stayed");
+        assert_eq!(t.get_job(&job), Some(&again), "spared: still shown");
+        // A prune that removed it forgets it with the next result; the
+        // others stay.
+        let prunes = note_picker_pruned(vec![again.clone()]);
+        assert_eq!(t.finish(plain.clone(), Ok((PathBuf::from("/cache/thumb.jpg"), None)), prunes), None);
+        assert!(t.get_job(&job).is_none() && t.get_job(&plain).is_some() && t.get_job(&other) == Some(&other_made));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -130,7 +130,11 @@ and MangoWM's overview settings in Studio now change the overview you open.
   applies. A slice keeps the same
   brightness while its sharper picture fades in, also as the picker opens
   and closes. A wallpaper whose file name holds a line break is named on
-  one line, so a click on its name never closes the picker. (#325)
+  one line, so a click on its name never closes the picker. A cache
+  cleanup only reloads the pictures it removed, a long jump in Slices
+  makes the large picture it heads for after the slices on screen, a
+  slice gliding into place picks where its picture is drawn, and a click
+  on Carousel cards that overlap picks the one in front. (#325)
 - **Turned text draws in full and in the right order.** Text turned into
   view from just outside its box, also in a tall line, is no longer cut
   away, and it sits in the right place between what is drawn before and
