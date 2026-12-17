@@ -243,7 +243,8 @@ can switch off in Studio → Plugins without losing a setting.
   more than 150 font files into memory, where now about ten are opened.
   Notification app icons are drawn from a copy at their size instead of
   one twice the icon's own canvas, and a plugin picture that changes,
-  such as an album cover, lets go of the one it replaced. A custom
+  such as an album cover, lets go of the one it replaced, as does a
+  window that closes, such as a floating panel docked again. A custom
   keyboard layout label is worked out once per layout, in the
   background, instead of reading the system's list of layouts into the
   shell for good; the Sound panel stops copying its app rows on every
