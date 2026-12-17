@@ -3117,7 +3117,9 @@ impl Render for StudioView {
                     .end_inset(edge),
             );
 
-        let modal = self.plugin_modal_layer(&cfg, &p, window, cx);
+        // Over Bars, it shows the selected bar, the one its edits change.
+        let shown = self.modal_open().then(|| self.view_config(&cfg));
+        let modal = self.plugin_modal_layer(shown.as_ref().unwrap_or(&cfg), &p, window, cx);
         let edge_choice = self.stash_collision_layer(&cfg, &p, cx);
         let dock_picker = self.dock_picker_layer(&p, cx);
         let template_review = self.template_review_layer(&p, window, cx);
