@@ -2509,6 +2509,32 @@ pub fn open_launcher_with(text: String, cx: &mut App) -> bool {
     true
 }
 
+/// What a launcher does with a plugin update.
+#[derive(Debug, PartialEq)]
+enum PluginUpdate {
+    /// Build the index again (plugins were added, reloaded or removed),
+    /// then refilter.
+    Rebuild,
+    /// Refilter: a plugin it asked has new results.
+    Refilter,
+    /// Closing: nothing is rebuilt now (what it holds may be released),
+    /// but the index is built again if it opens once more.
+    Later,
+    Nothing,
+}
+
+/// [`PluginUpdate`] for an update that `rebuilds` the index or `affects`
+/// a plugin the launcher asked, while it is open or `closing`.
+fn plugin_update(rebuilds: bool, affects: bool, closing: bool) -> PluginUpdate {
+    match (closing, rebuilds, affects) {
+        (true, true, _) => PluginUpdate::Later,
+        (true, false, _) => PluginUpdate::Nothing,
+        (false, true, _) => PluginUpdate::Rebuild,
+        (false, false, true) => PluginUpdate::Refilter,
+        (false, false, false) => PluginUpdate::Nothing,
+    }
+}
+
 pub struct LauncherView {
     agent: Option<launcher_agent::Agent>,
     /// The AI Shell Agent is switched on (`!` goes to it), as of the last
@@ -2599,6 +2625,9 @@ pub struct LauncherView {
     pictures_observed: bool,
     clock: FrameClock,
     closing: bool,
+    /// Plugins were reloaded while it was closing: the index is built
+    /// again when it opens once more ([`plugin_update`]).
+    index_stale: bool,
     /// Pointer has been inside the drawer (enables leave-to-close).
     entered: bool,
     leave_task: Option<gpui::Task<()>>,
@@ -2686,6 +2715,11 @@ impl LauncherView {
             if !this.closing {
                 this.entered = false;
                 this.leave_task = None;
+                // Plugins reloaded while it closed: what they declare may
+                // have changed, so the index is built again first.
+                if std::mem::take(&mut this.index_stale) {
+                    this.index = build_index(cx);
+                }
                 if let Some(seed) = cx.default_global::<LauncherSeed>().0.take() {
                     this.take_seed(seed, cx);
                 } else if was_closing {
@@ -2787,14 +2821,15 @@ impl LauncherView {
         .detach();
         let plugin_updates = crate::plugins::external::launcher_updates::events(cx);
         cx.subscribe(&plugin_updates, |this, _, change, cx| {
-            if this.closing || this.released {
-                return;
-            }
-            if change.rebuilds_index() {
-                this.index = build_index(cx);
-                this.refilter_preserving_selection(cx);
-            } else if change.affects(&this.ctx.plugin_sources) {
-                this.refilter_preserving_selection(cx);
+            let affects = change.affects(&this.ctx.plugin_sources);
+            match plugin_update(change.rebuilds_index(), affects, this.closing || this.released) {
+                PluginUpdate::Rebuild => {
+                    this.index = build_index(cx);
+                    this.refilter_preserving_selection(cx);
+                }
+                PluginUpdate::Refilter => this.refilter_preserving_selection(cx),
+                PluginUpdate::Later => this.index_stale = true,
+                PluginUpdate::Nothing => {}
             }
         })
         .detach();
@@ -2897,6 +2932,7 @@ impl LauncherView {
             pictures_observed: false,
             clock: FrameClock::new(),
             closing: false,
+            index_stale: false,
             entered: false,
             leave_task: None,
             first: FirstFrame::new(expected),
@@ -4720,6 +4756,22 @@ fn complete_spilled_clipboard_lookup<T>(
 mod tests {
     use super::*;
     use mandara_plugins::PluginRegistry;
+
+    /// A plugin reload while the launcher closes isn't lost: nothing is
+    /// rebuilt then, but the index is built again if it opens once more.
+    #[test]
+    fn a_reload_while_closing_rebuilds_the_index_on_reopening() {
+        assert_eq!(plugin_update(true, false, true), PluginUpdate::Later);
+        assert_eq!(plugin_update(false, true, true), PluginUpdate::Nothing, "a closing launcher never refilters");
+        assert_eq!(plugin_update(true, false, false), PluginUpdate::Rebuild);
+        assert_eq!(plugin_update(false, true, false), PluginUpdate::Refilter);
+        assert_eq!(plugin_update(false, false, false), PluginUpdate::Nothing);
+        // The reopening path builds it again before refiltering.
+        let src = include_str!("overlays.rs");
+        let reopen = &src[src.find("Reopening while the close animation runs revives the surface").unwrap()..];
+        let rebuild = reopen.find("if std::mem::take(&mut this.index_stale)").unwrap();
+        assert!(rebuild < reopen.find("this.take_seed(seed, cx)").unwrap() && rebuild < reopen.find("this.refilter_preserving_selection(cx)").unwrap());
+    }
 
     /// The built-in registry with every plugin switched on.
     fn fixture() -> (PluginRegistry, mandara_config::ShellConfig, Vec<Item>) {
