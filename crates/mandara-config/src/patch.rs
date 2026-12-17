@@ -693,8 +693,7 @@ mod tests {
         // Meanwhile that bar goes and a new one comes under its id.
         let shell = edited(&base, |c| {
             assert!(c.bars.remove("main"));
-            let mut bar = crate::BarConfig::default();
-            bar.side_gap = 20.0;
+            let bar = crate::BarConfig { side_gap: 20.0, ..Default::default() };
             assert_eq!(c.bars.add(bar, None).as_deref(), Some("main"));
             assert!(c.bars.make_primary("main"));
         });
