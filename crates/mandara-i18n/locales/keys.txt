@@ -4436,7 +4436,7 @@ Mandara asks for Wi-Fi, VPN and mobile passwords NetworkManager needs (restart t
 Mandara asks for your administrator password, backs up greetd's PAM file and changes only its own marked lines.
 Mandara asks for your keyring password when an app needs a saved secret (gnome-keyring / Secret Service). Skipped while another prompter, such as GNOME Shell, is running
 Mandara asks for your password when an app needs administrator rights (polkit). Skipped if another agent is already running
-Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written.
+Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written.
 Mandara can't set this on Sway
 Mandara can't set window animations on this compositor yet
 Mandara can't tell which bootloader starts this machine ({why}), so the menu can't be changed safely. The splash still can.

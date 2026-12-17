@@ -274,14 +274,24 @@ pub fn open_studio_at(section: Option<String>, cx: &mut App) {
 
 /// Forwards every config change to another process (Studio → shell).
 /// Acknowledges actual delivery; a failed or closed reply falls back to a
-/// local save. `None` means the other process is already known to be offline.
+/// local save. `None` means nothing forwards changes any more.
 #[derive(Clone)]
 pub struct ConfigMirror(pub std::rc::Rc<dyn Fn(
             std::sync::Arc<ShellConfig>,
             std::sync::Arc<ShellConfig>,
-        ) -> Option<async_channel::Receiver<Delivery>>,
+        ) -> Option<Queued>,
     >);
 impl Global for ConfigMirror {}
+
+/// A change handed to [`ConfigMirror`].
+pub struct Queued {
+    /// How the other process took it.
+    pub reply: async_channel::Receiver<Delivery>,
+    /// The other process is known to be offline: the change is saved here
+    /// at once, and the reply (when it answers after all) still says what
+    /// it applied and what it left out.
+    pub offline: bool,
+}
 
 /// How the other process took a forwarded change.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -402,6 +412,25 @@ fn finish_save(saved: mandara_config::store::Saved, cx: &mut App) -> Result<(), 
     Ok(())
 }
 
+/// How many times [`save_now`] asks again when a newer save took its place.
+const SAVE_NOW_TRIES: usize = 3;
+
+/// Saves the pending preferences now, off the UI thread: resolves once
+/// they are on disk, or with why they aren't.
+pub fn save_now(cx: &mut App) -> gpui::Task<Result<(), String>> {
+    cx.spawn(async move |cx| {
+        for _ in 0..SAVE_NOW_TRIES {
+            match save_once(cx).await {
+                Saving::Done => return Ok(()),
+                Saving::Failed(error) => return Err(error),
+                // A newer save took its place: this one ends once that's written.
+                Saving::Superseded => {}
+            }
+        }
+        Err("other saves kept replacing this one".to_string())
+    })
+}
+
 /// Saves pending preferences before handing over to another shell process.
 pub fn flush_config(cx: &mut App) -> Result<(), String> {
     let Some(reply) = queue_save(cx) else {
@@ -430,23 +459,34 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut ShellConfig)) {
     let after = config.read(cx).snapshot();
     crate::plugins::external::config_changed(&before, &after, cx);
     sync_theme_from_config(cx);
-    let delivery = cx.try_global::<ConfigMirror>().cloned().and_then(|mirror| (mirror.0)(before, config.read(cx).snapshot()));
-    if let Some(delivery) = delivery {
+    let queued = cx.try_global::<ConfigMirror>().cloned().and_then(|mirror| (mirror.0)(before, config.read(cx).snapshot()));
+    if let Some(Queued { reply, offline }) = queued {
+        if offline {
+            schedule_flush(cx);
+        }
         // Delivery is independent of the save debounce. A later successful
         // edit must not discard an earlier failed delivery's local save.
         // The mirror closes superseded pending replies, keeping at most
         // one in-flight and one pending delivery waiter.
-        cx.spawn(async move |cx| match delivery.recv().await {
+        cx.spawn(async move |cx| match reply.recv().await {
             Ok(Delivery::Applied(applied)) => cx.update(|cx| shell_applied(&applied, cx)),
             Err(_) => {}
             Ok(Delivery::Failed) => cx.update(schedule_flush),
             // The shell kept its own values for these: save the change
-            // here, so the file has it for the shell's next start.
-            Ok(Delivery::Partial { applied, declined }) => cx.update(|cx| {
-                shell_applied(&applied, cx);
-                shell_declined(declined, cx);
-                schedule_flush(cx);
-            }),
+            // here, so the file has it for the shell's next start. Studio
+            // says so once the file has it.
+            Ok(Delivery::Partial { applied, declined }) => {
+                cx.update(|cx| shell_applied(&applied, cx));
+                let saved = cx.update(save_now).await;
+                cx.update(|cx| match saved {
+                    Ok(()) => shell_declined(declined, cx),
+                    // Retried, and you hear if saving keeps failing.
+                    Err(error) => {
+                        tracing::warn!("saving what the running shell couldn't apply: {error}");
+                        schedule_flush(cx);
+                    }
+                });
+            }
         })
         .detach();
     } else {
@@ -540,6 +580,15 @@ pub fn announce_repaired_config(repaired: &mandara_config::Repaired, cx: &mut Ap
         &tf("{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}.", &[("settings", &repaired.dropped.join(", ")), ("file", &file)]),
         cx,
     );
+    // Told once: a setup check or Studio may have made the copy first.
+    let repaired = repaired.clone();
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(error) = repaired.mark_announced() {
+                tracing::warn!("{}: {error}", repaired.backup.display());
+            }
+        })
+        .detach();
 }
 
 /// Re-reads the config file after an external edit and applies it.

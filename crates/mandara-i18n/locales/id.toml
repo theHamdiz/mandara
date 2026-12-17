@@ -11383,4 +11383,4 @@
 "That's too long: at most {n} characters" = "Terlalu panjang: paling banyak {n} karakter"
 "The running shell is older than Studio" = "Shell yang berjalan lebih lama daripada Studio"
 "It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "Shell tidak dapat menerapkan {settings}, jadi untuk sementara tetap memakai nilai saat ini. Studio sudah menyimpannya, dan akan berlaku saat shell dimulai ulang."
-"Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written." = "Mandara tidak dapat membaca {settings} ({error}). Semua yang lain tetap dimuat, dan nilai ini tetap ada di berkas seperti yang tertulis."
+"Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "Mandara tidak dapat membaca {settings} ({error}). Semua yang lain di berkas tetap terbaca, dan nilai ini tetap ada di sana seperti yang tertulis."

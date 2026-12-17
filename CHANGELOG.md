@@ -20,7 +20,10 @@ longer costs you settings.
   version doesn't recognise, so updating again brings it back. Studio tells
   you when the running shell couldn't apply something yet and offers to
   restart it, and the shell names such a setting once instead of on every
-  start. (#364)
+  start. A setting inside a list whose entries share an id or name can't be
+  told apart from its neighbours: it is kept only until you change that
+  list, and the copy Mandara keeps beside the config still has it. The log
+  names such a setting without its value. (#364)
 
 ## 0.53.1 — 2026-12-16
 

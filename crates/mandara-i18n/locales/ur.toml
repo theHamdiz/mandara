@@ -11383,4 +11383,4 @@
 "That's too long: at most {n} characters" = "بہت لمبا: زیادہ سے زیادہ {n} حروف"
 "The running shell is older than Studio" = "چلتا ہوا شیل Studio سے پرانا ہے"
 "It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "یہ {settings} لاگو نہیں کر سکا، اس لیے فی الحال ان کی موجودہ قدریں رکھے ہوئے ہے۔ Studio نے انہیں محفوظ کر لیا ہے، اور شیل ری اسٹارٹ ہونے پر یہ لاگو ہوں گی۔"
-"Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written." = "Mandara {settings} نہیں پڑھ سکتا ({error})۔ باقی سب لوڈ ہوتا ہے، اور یہ فائل میں ویسے ہی رہتی ہیں جیسے لکھی گئی ہیں۔"
+"Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "Mandara {settings} نہیں پڑھ سکتا ({error})۔ فائل میں باقی سب پڑھا جاتا ہے، اور یہ اس میں ویسے ہی رہتی ہیں جیسے لکھی گئی ہیں۔"

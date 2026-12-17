@@ -11281,4 +11281,4 @@
 "That's too long: at most {n} characters" = "Muito longo: no máximo {n} caracteres"
 "The running shell is older than Studio" = "O shell em execução é mais antigo que o Studio"
 "It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "Ele não conseguiu aplicar {settings}, então mantém os valores atuais por enquanto. O Studio os salvou, e eles valem quando o shell reiniciar."
-"Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written." = "O Mandara não consegue ler {settings} ({error}). Todo o resto é carregado, e esses valores ficam no arquivo como estão escritos."
+"Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "O Mandara não consegue ler {settings} ({error}). Todo o resto do arquivo é lido, e esses valores ficam nele como estão escritos."

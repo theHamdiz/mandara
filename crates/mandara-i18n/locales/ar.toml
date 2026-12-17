@@ -11627,4 +11627,4 @@
 "That's too long: at most {n} characters" = "طويل جدًا: {n} حرف كحد أقصى"
 "The running shell is older than Studio" = "الواجهة العاملة أقدم من Studio"
 "It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "تعذّر عليها تطبيق {settings}، لذا تحتفظ بقيمها الحالية الآن. حفظها Studio، وستسري عند إعادة تشغيل الواجهة."
-"Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written." = "لا يستطيع Mandara قراءة {settings} ‏({error}). يُحمَّل كل ما عداها، وتبقى هذه في الملف كما كُتبت."
+"Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "لا يستطيع Mandara قراءة {settings} ‏({error}). يُقرأ كل ما عداها في الملف، وتبقى هذه فيه كما كُتبت."

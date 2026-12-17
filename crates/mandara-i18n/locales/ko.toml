@@ -11382,4 +11382,4 @@
 "That's too long: at most {n} characters" = "너무 깁니다: 최대 {n}자"
 "The running shell is older than Studio" = "실행 중인 셸이 Studio보다 오래된 버전입니다"
 "It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "{settings}을(를) 적용하지 못해 지금은 현재 값을 유지합니다. Studio가 저장해 두었으며, 셸을 다시 시작하면 적용됩니다."
-"Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written." = "Mandara가 {settings}을(를) 읽을 수 없습니다({error}). 나머지는 모두 불러오며, 이 값들은 작성된 그대로 파일에 남습니다."
+"Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "Mandara가 {settings}을(를) 읽을 수 없습니다({error}). 파일의 나머지는 모두 읽히며, 이 값들은 작성된 그대로 파일에 남습니다."

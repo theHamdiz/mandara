@@ -11623,4 +11623,4 @@
 "That's too long: at most {n} characters" = "Слишком длинно: не более {n} символов"
 "The running shell is older than Studio" = "Запущенная оболочка старше Studio"
 "It couldn't apply {settings}, so it keeps their current values for now. Studio saved them, and they take effect when the shell restarts." = "Она не смогла применить {settings} и пока сохраняет текущие значения. Studio их сохранила, и они вступят в силу после перезапуска оболочки."
-"Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written." = "Mandara не может прочитать {settings} ({error}). Всё остальное загружается, а эти значения остаются в файле в том виде, в каком записаны."
+"Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written." = "Mandara не может прочитать {settings} ({error}). Всё остальное в файле читается, а эти значения остаются в нём в том виде, в каком записаны."

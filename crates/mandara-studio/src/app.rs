@@ -2702,12 +2702,11 @@ impl StudioView {
                 ))
                 .child(label)
                 .on_click(move |_, _, cx| {
-                    if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
-                        ipc.fire(args.iter().map(|a| a.to_string()).collect());
-                    }
                     if args == ["restart"] {
                         // It restarts reading what it declined from the file.
-                        mandara_ui::state::clear_shell_declined(cx);
+                        shell_declined::restart_shell(cx);
+                    } else if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
+                        ipc.fire(args.iter().map(|a| a.to_string()).collect());
                     }
                 })
         };

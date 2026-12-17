@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use mandara_config::{ShellConfig, patch::ConfigPatch};
-use mandara_ui::state::Delivery;
+use mandara_ui::state::{Delivery, Queued};
 
 /// One coalesced request waits while the previous delivery is in flight.
 const PENDING_CONFIGS: usize = 1;
@@ -51,13 +51,11 @@ impl Mirror {
         })
     }
 
-    /// Known offline: save locally while still trying to reconnect. Otherwise
-    /// wait for the shell's reply before trusting it to save these edits.
-    pub fn queue(
-        &self,
-        mut before: Arc<ShellConfig>,
-        after: Arc<ShellConfig>,
-    ) -> Option<async_channel::Receiver<Delivery>> {
+    /// Known offline: save locally while still trying to reconnect (the
+    /// reply still says what a shell that answers after all left out).
+    /// Otherwise wait for the shell's reply before trusting it to save these
+    /// edits. `None` once the worker is gone.
+    pub fn queue(&self, mut before: Arc<ShellConfig>, after: Arc<ShellConfig>) -> Option<Queued> {
         let wait = self.alive.load(Ordering::Relaxed);
         let (reply, received) = async_channel::bounded(1);
         let mut slot = self.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -75,7 +73,10 @@ impl Mirror {
         }
         // A full wake-up channel already points at this pending request.
         let _ = self.requests.try_send(());
-        wait.then_some(received)
+        Some(Queued {
+            reply: received,
+            offline: !wait,
+        })
     }
 }
 
@@ -147,7 +148,9 @@ mod tests {
         before: &ShellConfig,
         after: &ShellConfig,
     ) -> Option<async_channel::Receiver<Delivery>> {
-        mirror.queue(Arc::new(before.clone()), Arc::new(after.clone()))
+        mirror
+            .queue(Arc::new(before.clone()), Arc::new(after.clone()))
+            .map(|queued| queued.reply)
     }
 
     fn fixture(alive: bool) -> (Mirror, async_channel::Receiver<()>) {
@@ -314,10 +317,33 @@ mod tests {
     #[test]
     fn offline_studio_saves_immediately_and_can_reconnect() {
         let (mirror, requests) = fixture(false);
-        assert!(queue(&mirror, &ShellConfig::default(), &ShellConfig::default()).is_none());
+        let queued = mirror.queue(Arc::default(), Arc::default()).unwrap();
+        assert!(queued.offline, "Studio saves this edit itself at once");
         mirror.requests.close();
         forward(requests, &mirror.pending, &mirror.alive, |_| Delivery::Applied(Vec::new()));
         assert!(mirror.alive.load(Ordering::Relaxed));
+    }
+
+    /// Queued while the shell seemed gone, an edit a returning shell takes
+    /// only in part still names what it left out.
+    #[test]
+    fn a_shell_back_from_offline_still_names_what_it_left_out() {
+        let (mirror, requests) = fixture(false);
+        let a = ShellConfig::default();
+        let mut b = a.clone();
+        b.bar_mut().height = 37.0;
+        let queued = mirror.queue(Arc::new(a), Arc::new(b)).unwrap();
+        assert!(queued.offline);
+        mirror.requests.close();
+        let declined = serde_json::json!({"applied": "partial", "rejected": ["bars.main.height"]});
+        forward(requests, &mirror.pending, &mirror.alive, |_| delivery(Some(&declined)));
+        assert_eq!(
+            queued.reply.recv_blocking(),
+            Ok(Delivery::Partial {
+                applied: Vec::new(),
+                declined: vec!["bars.main.height".into()]
+            })
+        );
     }
 
     #[test]

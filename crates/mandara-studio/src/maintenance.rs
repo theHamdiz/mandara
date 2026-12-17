@@ -359,14 +359,15 @@ pub fn check_in(roots: &Roots, id: CheckId, installed_fonts: &[String]) -> Healt
                     Health::Warn(t("No config file yet — defaults are in use").into())
                 }
                 Err(e) => Health::Broken(format!("{}: {e}", path.display())),
-                // As the store reads it, so "OK" means the shell loads it
+                // As the store reads it, so "OK" means the shell reads it
                 // whole. A value it can't read (a typo, or one a newer
-                // version wrote) is still named: the shell loads the rest.
+                // version wrote) is still named: the rest of the file reads
+                // (whether the shell can keep its copy is said at start).
                 Ok(text) => match mandara_config::store::parse_text(&text) {
                     Ok(_) => Health::Ok(path.display().to_string()),
                     Err(e) => match mandara_config::store::parse_text_contained(&text) {
                         Ok((_, unread)) if !unread.is_empty() => Health::Warn(tf(
-                            "Mandara can't read {settings} ({error}). Everything else loads, and these stay in the file as written.",
+                            "Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written.",
                             &[("settings", &unread.join(", ")), ("error", &format!("{e:#}"))],
                         )),
                         _ => Health::Broken(tf(
