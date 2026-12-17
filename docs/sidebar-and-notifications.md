@@ -82,7 +82,10 @@
   block, silence, keep out of the history, change urgency or let an app
   through **do not disturb**, which can switch itself on while you share your
   screen, for fullscreen apps, on a schedule (**quiet hours**) or for a while
-  (`notifications dnd on 1h`).
+  (`notifications dnd on 1h`). **While sharing the screen** shows off until
+  you switch it on, which has Mandara watch screen sharing for it; until
+  then it quiets only for Mandara's recorder and for sharing that Privacy
+  center or Presentation mode already watches.
 
 In the notification center or sidebar, drag a history card left or right to
 dismiss it. Small drags spring back, and vertical gestures keep the card.
