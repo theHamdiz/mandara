@@ -134,17 +134,33 @@ mod tests {
         // Another version compares again.
         assert!(same_with(&last, Some(&memo), "0.54.1", &a, &b, counting(&reads)));
         assert_eq!(reads.get(), 2);
-        // An update replaces the binary: read again, and the answer changes.
+        // An update replaces the binary (another size, a new file): read
+        // again, and the answer changes. Its time is set explicitly, so a
+        // kernel with coarse timestamps or a reused inode can't hide it.
         std::fs::remove_file(&a).unwrap();
-        std::fs::write(&a, "build 2").unwrap();
+        std::fs::write(&a, "build 2, rebuilt").unwrap();
+        touch(&a, 10);
         assert!(!same_with(&last, Some(&memo), "0.54.1", &a, &b, counting(&reads)));
         assert_eq!(reads.get(), 3);
         assert!(!same_with(&Mutex::new(None), Some(&memo), "0.54.1", &a, &b, counting(&reads)));
         assert_eq!(reads.get(), 3);
-        // The login screen's copy is refreshed in place: read again.
-        std::fs::write(&b, "build 2").unwrap();
-        assert!(same_with(&last, Some(&memo), "0.54.1", &a, &b, counting(&reads)));
+        // The login screen's copy is rewritten in place with the same size:
+        // its later modification time alone makes it read again.
+        std::fs::write(&b, "build 2, rebuilt").unwrap();
+        std::fs::write(&b, "build 2, REBUILT").unwrap();
+        touch(&b, 10);
+        assert!(!same_with(&last, Some(&memo), "0.54.1", &a, &b, counting(&reads)));
         assert_eq!(reads.get(), 4);
+        std::fs::write(&b, "build 2, rebuilt").unwrap();
+        touch(&b, 20);
+        assert!(same_with(&last, Some(&memo), "0.54.1", &a, &b, counting(&reads)));
+        assert_eq!(reads.get(), 5);
+    }
+
+    /// Sets `path`'s modification time `seconds` from now.
+    fn touch(path: &Path, seconds: u64) {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(seconds)).unwrap();
     }
 
     #[test]

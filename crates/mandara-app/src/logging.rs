@@ -45,10 +45,16 @@ pub fn stderr_is_journal() -> bool {
     std::fs::metadata("/proc/self/fd/2").is_ok_and(|m| stream.to_str().is_some_and(|s| names_stream(s, m.dev(), m.ino())))
 }
 
-/// Whether stderr is a terminal (colours only make sense there).
-pub fn stderr_is_terminal() -> bool {
+/// Whether log lines on stderr get colours: only on a terminal, and never
+/// when `NO_COLOR` is set to anything but an empty value (no-color.org).
+pub fn stderr_colours() -> bool {
     // SAFETY: isatty only inspects fd 2.
-    unsafe { libc::isatty(2) == 1 }
+    colours(unsafe { libc::isatty(2) == 1 }, std::env::var_os("NO_COLOR").as_deref())
+}
+
+/// [`stderr_colours`] from whether stderr is a terminal and `NO_COLOR`.
+pub fn colours(terminal: bool, no_color: Option<&std::ffi::OsStr>) -> bool {
+    terminal && no_color.is_none_or(|v| v.is_empty())
 }
 
 /// Whether stderr (fd 2) is a Linux VT.
@@ -139,13 +145,21 @@ mod tests {
     }
 
     /// Lines written to a journal stream (or any non-terminal) carry no
-    /// colour codes.
+    /// colour codes, and neither does a terminal with `NO_COLOR` set.
     #[test]
     fn non_terminal_stderr_gets_no_colour_codes() {
-        let stderr = tempfile::NamedTempFile::new().unwrap();
-        let subscriber = super::subscriber(stderr.reopen().unwrap(), None, "info".into(), super::Route::Stderr, false);
-        tracing::subscriber::with_default(subscriber, || tracing::warn!("plain"));
-        let text = std::fs::read_to_string(stderr.path()).unwrap();
-        assert!(text.contains("plain") && !text.contains('\x1b'), "{text:?}");
+        use super::colours;
+        use std::ffi::OsStr;
+        assert!(colours(true, None));
+        assert!(colours(true, Some(OsStr::new(""))), "an empty NO_COLOR is unset");
+        assert!(!colours(true, Some(OsStr::new("1"))));
+        assert!(!colours(false, None));
+        for ansi in [colours(false, None), colours(true, Some(OsStr::new("1")))] {
+            let stderr = tempfile::NamedTempFile::new().unwrap();
+            let subscriber = super::subscriber(stderr.reopen().unwrap(), None, "info".into(), super::Route::Stderr, ansi);
+            tracing::subscriber::with_default(subscriber, || tracing::warn!("plain"));
+            let text = std::fs::read_to_string(stderr.path()).unwrap();
+            assert!(text.contains("plain") && !text.contains('\x1b'), "{text:?}");
+        }
     }
 }

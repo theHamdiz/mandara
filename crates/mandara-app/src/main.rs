@@ -247,7 +247,7 @@ fn run() -> Result<()> {
         tracing_subscriber::EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| "info,naga=warn,wgpu=warn,wgpu_hal=error,blade=warn".into()),
         route,
-        logging::stderr_is_terminal(),
+        logging::stderr_colours(),
     )
         .init();
     mandara_plugins::install_panic_hook();
