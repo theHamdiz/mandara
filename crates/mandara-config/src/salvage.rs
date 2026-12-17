@@ -236,14 +236,10 @@ impl Work<'_> {
             .filter_map(|(key, value)| Some((key.clone(), value.clone()?)))
             .collect();
         // The file's keys the entry needs before it reads at all (a kind
-        // tag, a required field): none, one or two of them, each kept as
-        // the file has it. Everything else is then contained key by key.
-        let count = table.len();
-        let candidates = std::iter::once(Vec::new())
-            .chain((0..count).map(|one| vec![one]))
-            .chain((0..count).flat_map(|one| (one + 1..count).map(move |two| vec![one, two])));
+        // tag, required fields), each kept as the file has it ([`skeletons`]).
+        // Everything else is then contained key by key.
         let mut skeleton = None;
-        for picked in candidates {
+        for picked in skeletons(table.len()) {
             let mut trial = stripped.clone();
             for (index, (key, value)) in table.iter().enumerate() {
                 if picked.contains(&index) {
@@ -331,18 +327,44 @@ impl Work<'_> {
     }
 }
 
+/// Most keys a table can have for [`skeletons`] to try pairs of them, and
+/// all of them but one: tables that need either (a tagged entry with a
+/// required field, a wallpaper theme whose seed is the problem) are small.
+const PAIRED_KEYS: usize = 24;
+
+/// The sets of a table's `count` keys tried, in turn, as the keys it needs
+/// before it reads at all: none, each one alone, and, in a table of at most
+/// [`PAIRED_KEYS`] keys, each pair and every key but one. At most about
+/// `count` sets past that size, so an entry that never reads (a kind this
+/// version doesn't know) costs a bounded number of trials.
+fn skeletons(count: usize) -> impl Iterator<Item = Vec<usize>> {
+    let small = count <= PAIRED_KEYS;
+    let pairs = (0..count)
+        .filter(move |_| small)
+        .flat_map(move |one| (one + 1..count).map(move |two| vec![one, two]));
+    // With three keys or fewer, these are the pairs (or all of them, alone).
+    let all_but_one = (0..count)
+        .filter(move |_| small && count > 3)
+        .map(move |left_out| (0..count).filter(|key| *key != left_out).collect());
+    std::iter::once(Vec::new())
+        .chain((0..count).map(|one| vec![one]))
+        .chain(pairs)
+        .chain(all_but_one)
+}
+
 /// The field that tells a list's entries apart, as preference patches
-/// address them: `id`, else `name`, when every entry has its own (set, and
-/// unique in the list). Otherwise no entry has an identity, and the list is
-/// carried over as a whole: a repaired value is never put into a different
-/// entry that has the same name.
-fn identity_field(items: &[Value]) -> Option<&'static str> {
+/// address them: `id`, else `name`, when every entry has its own (set,
+/// unique in the list, and as loading keeps it: a padded one is trimmed, so
+/// a save would no longer find it). Otherwise no entry has an identity, and
+/// the list is carried over as a whole: a repaired value is never put into
+/// a different entry that has the same name.
+pub(crate) fn identity_field(items: &[Value]) -> Option<&'static str> {
     ["id", "name"].into_iter().find(|field| {
         let mut seen = HashSet::with_capacity(items.len());
         items.iter().all(|item| {
             item.get(*field)
                 .and_then(Value::as_str)
-                .is_some_and(|id| !id.is_empty() && seen.insert(id))
+                .is_some_and(|id| !id.is_empty() && id.trim() == id && seen.insert(id))
         })
     })
 }
@@ -353,16 +375,32 @@ fn identity(item: &Value, field: Option<&'static str>) -> Option<(&'static str, 
     Some((field, item.get(field)?.as_str()?.to_string()))
 }
 
-fn find<'v>(items: &'v [Value], (field, id): &(&'static str, String)) -> Option<&'v Value> {
-    items
-        .iter()
-        .find(|item| item.get(*field).and_then(Value::as_str) == Some(id.as_str()))
+/// The one entry of `items` with this identity: none when two have it (the
+/// list it is looked up in may not tell its entries apart).
+fn find<'v>(items: &'v [Value], id: &(&'static str, String)) -> Option<&'v Value> {
+    find_index(items, id).map(|at| &items[at])
 }
 
 fn find_index(items: &[Value], (field, id): &(&'static str, String)) -> Option<usize> {
-    items
-        .iter()
-        .position(|item| item.get(*field).and_then(Value::as_str) == Some(id.as_str()))
+    unique_at(items, field, id)
+}
+
+/// The position of the one entry of `items` whose `field` is `id`.
+fn unique_at(items: &[Value], field: &str, id: &str) -> Option<usize> {
+    let has = |item: &Value| item.get(field).and_then(Value::as_str) == Some(id);
+    let at = items.iter().position(has)?;
+    (!items[at + 1..].iter().any(has)).then_some(at)
+}
+
+/// The one entry of `items` whose `field` is `id`.
+pub(crate) fn entry<'v>(items: &'v [Value], field: &str, id: &str) -> Option<&'v Value> {
+    unique_at(items, field, id).map(|at| &items[at])
+}
+
+/// [`entry`], to change it.
+pub(crate) fn entry_mut<'v>(items: &'v mut [Value], field: &str, id: &str) -> Option<&'v mut Value> {
+    let at = unique_at(items, field, id)?;
+    Some(&mut items[at])
 }
 
 /// The value at `nav` (positions are into the section being built).
@@ -474,9 +512,12 @@ pub(crate) fn restore(out: &mut Table, saved: &Table, units: &[Repair]) -> Vec<R
                 let Some(items) = list_mut(out, parent) else {
                     continue;
                 };
+                let (field, name) = id;
+                let taken = items.iter().any(|item| item.get(*field).and_then(Value::as_str) == Some(name.as_str()));
                 match find_index(items, id) {
-                    // Left out when read: it goes back where it was.
-                    None if removed => {
+                    // Left out when read: it goes back where it was, unless
+                    // an entry has its identity now.
+                    None if removed && !taken => {
                         items.insert((*index).min(items.len()), raw.clone());
                         true
                     }
@@ -869,6 +910,81 @@ mod tests {
                 "{what}: not written back as it was"
             );
         }
+    }
+
+    /// The config in use has two behaviours named `dim`; the file has one,
+    /// with a power source this version can't read. Neither of the two in
+    /// use is its own, so it takes the default, and the file keeps its value.
+    #[test]
+    fn a_value_is_never_taken_from_an_entry_whose_name_is_shared() {
+        use crate::power::PowerSource;
+        let text = format!("[[idle.behaviors]]\nname = \"dim\"\npower = \"{FUTURE}\"\ntimeout_s = 300\n");
+        let mut base = ShellConfig::default();
+        let dim = |power, timeout_s| crate::power::IdleBehavior {
+            name: "dim".into(),
+            power,
+            timeout_s,
+            ..Default::default()
+        };
+        base.idle.behaviors = vec![dim(PowerSource::Ac, 60), dim(PowerSource::Battery, 300)];
+        let salvaged = salvage(&text, Some(&base)).unwrap();
+        assert_eq!(salvaged.repairs.len(), 1);
+        assert!(salvaged.repairs[0].removed, "nothing in use took its place");
+        let behaviors = &salvaged.config.idle.behaviors;
+        assert_eq!(behaviors.len(), 1);
+        assert_eq!((behaviors[0].power, behaviors[0].timeout_s), (PowerSource::default(), 300));
+        // Unique in use, the value in use is taken as before.
+        base.idle.behaviors.truncate(1);
+        let salvaged = salvage(&text, Some(&base)).unwrap();
+        assert_eq!(salvaged.config.idle.behaviors[0].power, PowerSource::Ac);
+    }
+
+    /// A wallpaper theme needs its kind, picture and variant together; only
+    /// its seed is unreadable, so only the seed goes back to its default.
+    #[test]
+    fn a_wallpaper_theme_with_an_unreadable_seed_keeps_its_picture() {
+        let text = "[theme.source]\nkind = \"wallpaper\"\npath = \"/w/dunes.jpg\"\nvariant = \"vibrant\"\nseed = \"later\"\n";
+        let salvaged = salvage(text, None).unwrap();
+        let paths: Vec<String> = salvaged.repairs.iter().map(Repair::path).collect();
+        assert_eq!(paths, ["theme.source.seed"]);
+        match &salvaged.config.theme.source {
+            mandara_theme::ThemeSource::Wallpaper { path, seed, .. } => {
+                assert_eq!((path.to_str(), *seed), (Some("/w/dunes.jpg"), 0));
+            }
+            other => panic!("the wallpaper theme was dropped: {other:?}"),
+        }
+    }
+
+    /// An entry that never reads costs about one trial per key once it has
+    /// many: no pairs, no every-key-but-one.
+    #[test]
+    fn the_trials_for_an_entry_that_never_reads_are_bounded() {
+        assert_eq!(skeletons(4).count(), 1 + 4 + 6 + 4);
+        assert_eq!(skeletons(3).count(), 1 + 3 + 3, "all but one are the pairs");
+        assert_eq!(skeletons(PAIRED_KEYS).count(), 1 + PAIRED_KEYS + PAIRED_KEYS * (PAIRED_KEYS - 1) / 2 + PAIRED_KEYS);
+        assert_eq!(skeletons(1000).count(), 1 + 1000);
+        let keys: usize = skeletons(1000).map(|picked| picked.len()).sum();
+        assert_eq!(keys, 1000, "each key alone, once");
+    }
+
+    /// A widget whose id loading changes (` clock-1 ` is trimmed) has no
+    /// identity a save could find again: its list is carried over whole, so
+    /// its unreadable anchor is written back while the list is unchanged.
+    #[test]
+    fn a_padded_id_carries_its_list_over_whole() {
+        let text = format!(
+            "[[desktop.widgets.items]]\nid = \" clock-1 \"\nkind = \"clock\"\n\
+             [desktop.widgets.items.place]\nanchor = \"{FUTURE}\"\nx = 0.25\n"
+        );
+        let file: Table = toml::from_str(&text).unwrap();
+        let salvaged = salvage(&text, None).unwrap();
+        assert_eq!(salvaged.repairs.iter().map(Repair::path).collect::<Vec<_>>(), ["desktop.widgets.items[0].place.anchor"]);
+        let mut config = salvaged.config.clone();
+        crate::desktop_widgets::migrate(&mut config);
+        let saved = crate::profiles::to_table(&config).unwrap();
+        let mut out = saved.clone();
+        restore(&mut out, &saved, &preserved(&file, &salvaged.repairs));
+        assert_eq!(out["desktop"]["widgets"]["items"], file["desktop"]["widgets"]["items"], "written back as it was");
     }
 
     #[test]

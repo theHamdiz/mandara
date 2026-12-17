@@ -271,7 +271,21 @@ impl ConfigPatch {
         let mut rejected = Vec::new();
         unreadable(&edits, &mut take, &mut rejected);
         // One more try for an edit that only fits after a later one.
+        let unread = rejected.len();
         rejected.retain(|edit| !take(std::slice::from_ref(edit)));
+        if rejected.len() < unread {
+            // A list entry taken now went to the end of its list: the
+            // orderings taken put it where the patch has it again (entries
+            // added elsewhere since stay after the ones it names).
+            let orders: Vec<&Edit> = self
+                .edits
+                .iter()
+                .filter(|edit| edit.order.is_some() && !rejected.iter().any(|no| std::ptr::eq(*no, *edit)))
+                .collect();
+            if !orders.is_empty() {
+                take(&orders);
+            }
+        }
         Ok(Applied {
             config: next,
             rejected: rejected.iter().map(|edit| edit.describe()).collect(),
@@ -637,6 +651,38 @@ mod tests {
     /// edits that don't read are spread (a small batch is tried edit by
     /// edit), and about 2·k·log2(n) times for k of them in a large batch,
     /// early ones included; every other edit applies, in order.
+    /// A full list of 16 app-template sources, the last replaced by a new
+    /// one at the front, with an edit this version can't read: the new
+    /// source only fits once the old one went, and still lands first.
+    #[test]
+    fn an_entry_that_fits_only_after_a_later_edit_keeps_its_place() {
+        use crate::app_themes::{CatalogKind, CatalogSource};
+        let source = |id: &str| CatalogSource {
+            id: id.into(),
+            name: id.into(),
+            kind: CatalogKind::Index,
+            index_url: format!("https://example.com/{id}"),
+            files_url: format!("https://example.com/{id}/{{app}}/{{file}}"),
+            directory_url: String::new(),
+        };
+        let mut before = ShellConfig::default();
+        before.integrations.app_themes.sources = (1..=16).map(|n| source(&format!("s{n}"))).collect();
+        let mut after = before.clone();
+        after.integrations.app_themes.sources.pop();
+        after.integrations.app_themes.sources.insert(0, source("c"));
+        let mut patch = serde_json::to_value(ConfigPatch::between(&before, &after).unwrap()).unwrap();
+        patch["edits"].as_array_mut().unwrap().push(serde_json::json!({
+            "path": ["bars", "main", "layout"],
+            "value": "from-a-newer-mandara",
+        }));
+        let patch: ConfigPatch = serde_json::from_value(patch).unwrap();
+        let applied = patch.apply_contained(&before).unwrap();
+        assert_eq!(applied.rejected, ["bars.main.layout"]);
+        let ids: Vec<&str> = applied.config.integrations.app_themes.sources.iter().map(|s| s.id.as_str()).collect();
+        let expected: Vec<String> = std::iter::once("c".to_string()).chain((1..=15).map(|n| format!("s{n}"))).collect();
+        assert_eq!(ids, expected);
+    }
+
     #[test]
     fn finding_the_edits_that_dont_read_takes_few_reads() {
         let cases: [(usize, Vec<usize>, usize); 14] = [
