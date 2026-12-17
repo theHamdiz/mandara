@@ -1347,8 +1347,9 @@ impl<'a> Installer<'a> {
             }
         };
         files::install_verified(&pairs, &checked, &mut verify).map_err(|e| install_error(&e))?;
-        // Checked, and reported, before the lock is released.
-        let version = self.run(Cmd::new(&[bin.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).filter(|o| o.success).and_then(|o| o.stdout.lines().next().map(|l| l.split_once(' ').map_or(l, |(_, v)| v).to_string())).unwrap_or_else(|| "installed".into());
+        // Checked, and reported, before the lock is released: bounded, so a
+        // binary that hangs can't hold the folder's lock.
+        let version = self.run(Cmd::new(&[bin.to_string_lossy().as_ref(), "--version"]).io(Io::Capture).bounded(COMPANION_INFO_TIMEOUT, COMPANION_INFO_BYTES)).filter(|o| o.success).and_then(|o| o.stdout.lines().next().map(|l| l.split_once(' ').map_or(l, |(_, v)| v).to_string())).unwrap_or_else(|| "installed".into());
         self.say(Level::Ok, format!("{} ({version})", bin.display()));
         // Each companion must answer as itself, for this version, once in
         // place too.

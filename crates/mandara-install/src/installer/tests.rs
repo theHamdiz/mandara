@@ -990,6 +990,10 @@ fn companions_come_from_the_same_release_checked_and_beside_the_shell() {
     // The handshake is bounded, and only a valid one for this version is a success.
     let asked = host.ran.iter().find(|c| c.display() == info).unwrap();
     assert!(asked.bound.is_some_and(|(timeout, limit)| timeout <= Duration::from_secs(10) && limit <= 64 << 10), "{asked:?}");
+    // So is the shell's own `--version`, run while the folder's lock is held.
+    let shell = f.home().join(".local/bin/mandara");
+    let version = host.ran.iter().find(|c| c.display() == format!("{} --version", shell.display())).unwrap_or_else(|| panic!("{:?}", host.ran()));
+    assert!(version.bound.is_some_and(|(timeout, limit)| timeout <= Duration::from_secs(10) && limit <= 64 << 10), "{version:?}");
     assert!(host.text().contains(&format!("{} (companion: AI Shell Agent)", agent.display())), "{}", host.text());
     let other = Companion { id: "other", ..registry::AGENT };
     let newer = Companion { protocol: registry::AGENT.protocol + 1, ..registry::AGENT };
