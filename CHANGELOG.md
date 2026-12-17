@@ -122,7 +122,10 @@ and MangoWM's overview settings in Studio now change the overview you open.
   Mandara restarts. The cache cleanup no longer removes pictures that are
   still being saved, however long saving one pauses, which made them late.
   A cached thumbnail that is damaged is made again from the wallpaper
-  instead of leaving its card blank, and a Wallhaven download that
+  instead of leaving its card blank, also when two pictures repair it at
+  once, and it shows again wherever it was drawn. A press beside Arc's
+  cards as the picker opens closes it instead of landing on a card not
+  shown yet, and a Wallhaven download that
   finishes late never changes which wallpaper a click on the Arc preview
   applies. A slice keeps the same
   brightness while its sharper picture fades in, also as the picker opens

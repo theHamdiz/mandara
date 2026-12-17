@@ -364,6 +364,7 @@ pub(super) struct ArcLayout {
     gap: f32,
     lift: f32,
     width: f32,
+    height: f32,
     rtl: bool,
 }
 
@@ -381,7 +382,7 @@ impl ArcLayout {
     pub fn new(w: f32, h: f32, size: f32, rtl: bool) -> Self {
         let small = ARC_CARD_W * size;
         let big = small * ARC_FOCUS;
-        Self { mid_x: w / 2.0, base_y: h - ARC_BOTTOM - big * ARC_ASPECT / 2.0, radius: (w * ARC_RADIUS).max(1.0), small, big, gap: ARC_GAP * size, lift: ARC_LIFT * size, width: w, rtl }
+        Self { mid_x: w / 2.0, base_y: h - ARC_BOTTOM - big * ARC_ASPECT / 2.0, radius: (w * ARC_RADIUS).max(1.0), small, big, gap: ARC_GAP * size, lift: ARC_LIFT * size, width: w, height: h, rtl }
     }
 
     /// The card `rel` slots from the focused one.
@@ -414,19 +415,30 @@ impl ArcLayout {
         (self.big, self.big * ARC_ASPECT)
     }
 
-    /// The slot (out of `lo..=hi`) whose card, painted turned and `rise`
-    /// lower with the focus at `offset` ([`Card::contains`]), holds `p`.
-    /// Cards nearer the focus are painted over farther ones, so they win.
+    /// Whether the card `rel` slots from the focus, `rise` lower, is
+    /// painted: one wholly off the output (about to slide in) is not, and
+    /// so takes no presses either ([`Self::card_at`]).
+    pub fn paints(&self, rel: f32, rise: f32) -> bool {
+        let card = self.card(rel);
+        let (w, h) = card.size;
+        let (x, y) = (card.centre.0 - w / 2.0, card.centre.1 - h / 2.0 + rise);
+        !(x + w * 2.0 < 0.0 || x - w > self.width || y > self.height)
+    }
+
+    /// The slot (out of `lo..=hi`) whose card, painted ([`Self::paints`])
+    /// turned and `rise` lower with the focus at `offset`
+    /// ([`Card::contains`]), holds `p`. Cards nearer the focus are painted
+    /// over farther ones, so they win.
     pub fn card_at(&self, p: (f32, f32), offset: f32, rise: f32, lo: usize, hi: usize, shape: CardShape) -> Option<usize> {
-        let p = (p.0, p.1 - rise);
+        let raised = (p.0, p.1 - rise);
         let mut front: Option<(f32, usize)> = None;
         for slot in lo..=hi {
             let rel = slot as f32 - offset;
             // Of two cards as near, the later one is painted over the other.
-            if front.is_some_and(|(d, _)| rel.abs() > d) {
+            if front.is_some_and(|(d, _)| rel.abs() > d) || !self.paints(rel, rise) {
                 continue;
             }
-            if self.card(rel).contains(p, shape) {
+            if self.card(rel).contains(raised, shape) {
                 front = Some((rel.abs(), slot));
             }
         }

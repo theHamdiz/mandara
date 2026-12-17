@@ -214,15 +214,39 @@ pub fn thumbnail_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
 }
 
 /// `path`'s thumbnail ([`thumbnail_in`]), decoded. A cached thumbnail that
-/// can't be decoded (cut short, damaged) is made again from the original:
-/// only an original that can't be read or decoded fails for good.
+/// can't be decoded (cut short, damaged) is made again from the original
+/// and put in its place with one rename (never removed first: another job
+/// may be repairing it too, and a reader always finds a whole file), and
+/// the pixels just made are returned, never read back from the shared
+/// path. Only an original that can't be read or decoded fails for good.
+/// The repaired path is noted for the worker ([`take_repaired_thumbnails`]).
 fn decoded_thumbnail(path: &Path, cache: &Path) -> Result<image::DynamicImage, String> {
     let cached = thumbnail_in(path, cache)?;
     if let Ok(img) = image::open(&cached) {
         return Ok(img);
     }
-    let _ = std::fs::remove_file(&cached);
-    image::open(thumbnail_in(path, cache)?).map_err(|e| format!("{}: {e}", path.display()))
+    let thumb = cover(&*open_still(path)?, THUMB_W, THUMB_H);
+    save_jpeg(&thumb, &cached, THUMB_QUALITY)?;
+    let mut repaired = REPAIRED_THUMBNAILS.lock().unwrap_or_else(|e| e.into_inner());
+    if !repaired.contains(&cached) {
+        if repaired.len() == MAX_REPAIRED_THUMBNAILS {
+            repaired.remove(0);
+        }
+        repaired.push(cached);
+    }
+    Ok(thumb)
+}
+
+/// Thumbnails [`decoded_thumbnail`] made again since the worker last
+/// looked: each file changed under the same path, so GPUI's entry for it
+/// (a failed or still pending load of the damaged file) must go.
+static REPAIRED_THUMBNAILS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+/// Most repaired thumbnails noted at once (the oldest is let go first).
+const MAX_REPAIRED_THUMBNAILS: usize = 64;
+
+/// The thumbnails repaired since the last call ([`REPAIRED_THUMBNAILS`]).
+fn take_repaired_thumbnails() -> Vec<PathBuf> {
+    std::mem::take(&mut *REPAIRED_THUMBNAILS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// Longest edge of a [`preview`] (a large card at 1.5× fits in it).
@@ -1095,6 +1119,12 @@ impl Thumbnails {
                         // The same path may have been drawn while its file was
                         // gone: a failed load must not stick to the new file.
                         crate::image_cache::forget_failed(path, cx);
+                    }
+                    // A thumbnail a job made again from its original: what
+                    // GPUI holds for it (a failed load, or one still reading
+                    // the damaged file) is dropped, so it loads the new file.
+                    for thumb in take_repaired_thumbnails() {
+                        crate::image_cache::forget_path(&thumb, cx);
                     }
                     t.pump(cx);
                     cx.notify();
@@ -3497,8 +3527,9 @@ impl PickerView {
             let (w, h) = card.size;
             let (x, y) = (card.centre.0 - w / 2.0, card.centre.1 - h / 2.0 + rise);
             let picture = thumbs.get_at(path, cjw, card_job);
-            if x + w * 2.0 < 0.0 || x - w > f.sw || y > f.sh {
-                // Off screen for now, about to slide in.
+            if !arc.paints(rel, rise) {
+                // Off screen for now, about to slide in (and taking no
+                // presses: [`fan::ArcLayout::card_at`] asks the same).
                 if let Some(p) = picture {
                     self.retained.keep(p);
                 }
@@ -4842,6 +4873,27 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// During the entrance on a 2560×1440 output at size 0.6, focused on
+    /// slot 20 of 33 or more, the card 12 slots on is not painted yet (its
+    /// upright top is below the output) though its turned body reaches a
+    /// point on it: a press there is no card's, and reaches the picker
+    /// behind (dismissing it). Painted cards are still hit by their turned
+    /// shape.
+    #[test]
+    fn an_arc_card_that_isnt_painted_takes_no_press() {
+        let (arc, _) = arc_geometry(2560.0, 1440.0, 0.6, false);
+        let shape = fan::CardShape { radius: crate::style::radius(ARC_CARD_RADIUS), caption: None };
+        let (offset, rise) = (20.0, (1.0 - 0.30) * ARC_RISE);
+        let p = (2318.4, 1438.4);
+        assert!(!arc.paints(12.0, rise), "slot 32 isn't painted yet");
+        assert!(arc.card(12.0).contains((p.0, p.1 - rise), shape), "its turned body reaches the point");
+        assert_eq!(arc.card_at(p, offset, rise, 0, 40, shape), None);
+        // Once the entrance is over it is painted, and hit as it is.
+        assert!(arc.paints(12.0, 0.0));
+        let card = arc.card(12.0);
+        assert_eq!(arc.card_at(card.centre, offset, 0.0, 0, 40, shape), Some(32));
+    }
+
     /// A cached thumbnail that can't be decoded (cut short) is made again
     /// from the readable original: an Arc card and its backdrop come out,
     /// rather than failing for good.
@@ -4860,10 +4912,49 @@ mod tests {
         std::fs::write(&thumb, &cut).unwrap();
         let backdrop = picker_backdrop_in(&src, &cache).unwrap();
         assert_eq!(image::open(backdrop).unwrap().width(), BACKDROP_W);
+        assert!(take_repaired_thumbnails().contains(&thumb), "the worker hears of the repaired thumbnail");
         // An original that can't be read still fails.
         std::fs::write(&thumb, &cut).unwrap();
         std::fs::write(&src, b"not a picture").unwrap();
         assert!(picker_image_in(&src, 200, 300, Framing::Thumbnail, &cache).is_err());
+    }
+
+    /// Jobs repairing the same damaged thumbnail while it is damaged again
+    /// (each time in one rename, as another version's writer would) all
+    /// get its pixels: a repair never removes the shared file, nor reads
+    /// it back.
+    #[test]
+    fn repairing_a_shared_thumbnail_never_loses_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, cache) = (dir.path().join("wall.png"), dir.path().join("cache"));
+        image::RgbImage::from_pixel(1600, 1000, image::Rgb([40, 200, 40])).save(&src).unwrap();
+        let thumb = thumbnail_in(&src, &cache).unwrap();
+        let cut = std::fs::read(&thumb).unwrap()[..20].to_vec();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let staged = dir.path().join("cut.jpg");
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::fs::write(&staged, &cut).unwrap();
+                    std::fs::rename(&staged, &thumb).unwrap();
+                }
+            });
+            let jobs: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        for _ in 0..40 {
+                            let img = decoded_thumbnail(&src, &cache).unwrap();
+                            assert_eq!((img.width(), img.height()), (THUMB_W, THUMB_H));
+                        }
+                    })
+                })
+                .collect();
+            for job in jobs {
+                let joined = job.join();
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                joined.unwrap();
+            }
+        });
     }
 
     #[test]
