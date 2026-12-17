@@ -395,7 +395,7 @@
 "Alt+Space" = "Alt+Space"
 "Alt+Tab and screen time" = "Alt+Tab و زمان استفاده از صفحه"
 "Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`" = "Alt+Tab فرمان `mandara msg switcher next` و Alt+Shift+Tab فرمان `switcher prev` را اجرا می‌کند"
-"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard" = "تعویض‌گر پنجرهٔ Alt-Tab: next / prev آن را باز می‌کنند یا انتخاب را جابه‌جا می‌کنند (رها کردن Alt جابه‌جا می‌شود)؛ commit، cancel؛ open تا Enter باز می‌ماند؛ demo بدون گرفتن صفحه‌کلید پیش‌نمایش می‌دهد"
+"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace" = "تعویض‌گر پنجرهٔ Alt-Tab: next / prev آن را باز می‌کنند یا انتخاب را جابه‌جا می‌کنند (رها کردن Alt جابه‌جا می‌شود)؛ commit، cancel؛ open تا Enter باز می‌ماند؛ demo بدون گرفتن صفحه‌کلید پیش‌نمایش می‌دهد؛ --grouped آن را گروه‌بندی‌شده بر اساس فضای کاری باز می‌کند"
 "AltGr" = "AltGr"
 "Always" = "همیشه"
 "Always above other windows" = "همیشه بالای پنجره‌های دیگر"
@@ -11480,3 +11480,12 @@
 "Remove or stop a shortcut you already have when you switch it off" = "هنگام خاموش کردن، میان‌بری را که دارید حذف یا متوقف کند"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "«میان‌برهای صفحه‌کلید» پیش از نوشتن این تغییر خاموش شد. چیزی تغییر نکرد."
 "A compositor shortcut change failed" = "تغییر یک میان‌بر کامپوزیتور ناموفق بود"
+
+# ── Window switcher: group by workspace ──────────────────────
+"Group by workspace" = "گروه‌بندی بر اساس فضای کاری"
+"A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own" = "یک بخش برچسب‌دار برای هر فضای کاری، به ترتیب؛ `mandara msg switcher open --grouped` این نما را جداگانه باز می‌کند"
+"Workspace {id}" = "فضای کاری {id}"
+"This workspace" = "این فضای کاری"
+"Only next, prev, open and demo take --grouped" = "فقط next، prev، open و demo گزینهٔ --grouped را می‌پذیرند"
+"--grouped: one section per workspace, for next, prev, open and demo" = "--grouped: یک بخش برای هر فضای کاری، برای next، prev، open و demo"
+"Windows by workspace" = "پنجره‌ها بر اساس فضای کاری"

@@ -24,6 +24,7 @@
 --empty to delete the items instead of keeping them restorable
 --every 6h, --mode, --keep N, --video, --apply
 --grade needs sahih, hasan or daif
+--grouped: one section per workspace, for next, prev, open and demo
 --index needs a number
 --level takes a number from 0 to 100
 --purge-data (leftovers to the Trash), --dry-run, --confirm-default (allow removing a default app)
@@ -201,6 +202,7 @@ A hairline, or only the gap
 A hook still running after this is stopped (rules can set their own)
 A label above the icon under the pointer
 A label: size, bold and tone style it
+A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own
 A lantern of scalloped accent buttons and tonal tiles hanging from the top edge
 A launch counts half as much after this many days
 A library of the hadith collections, downloaded on demand, with a hadith of the day, a reader, search and bookmarks (opt-in)
@@ -601,7 +603,7 @@ Alt+Space
 Alt+Tab and screen time
 Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`
 Alt-Tab between your windows, with live previews
-Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard
+Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace
 AltGr
 Although the world is full of suffering, it is full also of the overcoming of it.
 Always
@@ -3228,6 +3230,7 @@ Grid icon size
 Grid shows app icons while browsing and while you type plain words; prefixed searches stay a list
 Grooves
 Group
+Group by workspace
 Group capsules
 Group results
 Group tab bar
@@ -5589,6 +5592,7 @@ Only https:// links are accepted
 Only https:// links are fetched
 Only https:// links can be installed
 Only in {desktops}
+Only next, prev, open and demo take --grouped
 Only on this display
 Only sounds you cause (volume, screenshots) and battery alerts play
 Only split bars have gaps: glass pills, island, micro pill and notch
@@ -8790,6 +8794,7 @@ This version ({version}) isn't recommended: {class}: {reason}
 This volume is encrypted. Enter its passphrase to open it.
 This week {used}
 This week {used} of {budget} ({percent}%)
+This workspace
 This workspace only
 Those presets also set matching window animations in your compositor's Mandara drop-in
 Thread fade
@@ -9683,6 +9688,7 @@ Window switcher
 Window title
 Window titles under the previews
 Windows
+Windows by workspace
 Windows get focus when the pointer enters them
 Windows in master
 Windows in plain searches
@@ -9727,6 +9733,7 @@ Workspace overview · all tags
 Workspace overview · occupied
 Workspace overview · scroll all
 Workspace overview · scroll occupied
+Workspace {id}
 Workspaces
 World
 World clock

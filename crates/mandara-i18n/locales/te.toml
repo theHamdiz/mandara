@@ -2493,7 +2493,7 @@
 "Alt+Shift" = "Alt+Shift"
 "Alt+Space" = "Alt+Space"
 "Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`" = "Alt+Tab `mandara msg switcher next` నడుపుతుంది, Alt+Shift+Tab `switcher prev`"
-"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard" = "Alt-Tab విండో మార్పిడి: next / prev తెరుస్తాయి లేదా ఎంపికను జరుపుతాయి (Alt వదిలితే మారుతుంది); commit, cancel; open Enter వరకు ఉంటుంది; demo కీబోర్డు పట్టుకోకుండా మునుజూపు"
+"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace" = "Alt-Tab విండో మార్పిడి: next / prev తెరుస్తాయి లేదా ఎంపికను జరుపుతాయి (Alt వదిలితే మారుతుంది); commit, cancel; open Enter వరకు ఉంటుంది; demo కీబోర్డు పట్టుకోకుండా మునుజూపు; --grouped పని ప్రదేశాల వారీగా సమూహపరిచి తెరుస్తుంది"
 "Always clear of the bar; left and right draw a vertical pill" = "ఎప్పుడూ పట్టీకి దూరంగా; ఎడమ మరియు కుడి నిలువు పిల్ గీస్తాయి"
 "An app starts or stops using the microphone, camera or screen" = "యాప్ మైక్రోఫోన్, కెమెరా లేదా స్క్రీన్ వాడటం మొదలుపెట్టినా ఆపినా"
 "Animation speed" = "యానిమేషన్ వేగం"
@@ -11380,3 +11380,12 @@
 "Remove or stop a shortcut you already have when you switch it off" = "ఆఫ్ చేసినప్పుడు మీకు ఉన్న షార్ట్‌కట్‌ను తొలగించడం లేదా ఆపడం"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "ఈ మార్పు రాయక ముందే కీబోర్డ్ షార్ట్‌కట్‌లు ఆఫ్ చేయబడ్డాయి. ఏదీ మారలేదు."
 "A compositor shortcut change failed" = "కంపోజిటర్ షార్ట్‌కట్ మార్పు విఫలమైంది"
+
+# ── Window switcher: group by workspace ──────────────────────
+"Group by workspace" = "పని ప్రదేశాల వారీగా సమూహం"
+"A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own" = "ప్రతి పని ప్రదేశానికి క్రమంగా పేరున్న ఒక విభాగం; `mandara msg switcher open --grouped` ఈ వీక్షణను విడిగా తెరుస్తుంది"
+"Workspace {id}" = "పని ప్రదేశం {id}"
+"This workspace" = "ఈ పని ప్రదేశం"
+"Only next, prev, open and demo take --grouped" = "next, prev, open, demo మాత్రమే --grouped తీసుకుంటాయి"
+"--grouped: one section per workspace, for next, prev, open and demo" = "--grouped: ప్రతి పని ప్రదేశానికి ఒక విభాగం, next, prev, open, demo కోసం"
+"Windows by workspace" = "పని ప్రదేశాల వారీగా విండోలు"

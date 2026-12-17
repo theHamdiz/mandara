@@ -395,7 +395,7 @@
 "Alt+Space" = "Alt+Space"
 "Alt+Tab and screen time" = "Alt+Tab dan waktu layar"
 "Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`" = "Alt+Tab menjalankan `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`"
-"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard" = "Pengalih jendela Alt-Tab: next / prev membukanya atau memindahkan pilihan (melepas Alt beralih); commit, cancel; open bertahan sampai Enter; demo menampilkan pratinjau tanpa mengambil alih keyboard"
+"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace" = "Pengalih jendela Alt-Tab: next / prev membukanya atau memindahkan pilihan (melepas Alt beralih); commit, cancel; open bertahan sampai Enter; demo menampilkan pratinjau tanpa mengambil alih keyboard; --grouped membukanya dikelompokkan per ruang kerja"
 "AltGr" = "AltGr"
 "Always" = "Selalu"
 "Always above other windows" = "Selalu di atas jendela lain"
@@ -11480,3 +11480,12 @@
 "Remove or stop a shortcut you already have when you switch it off" = "Menghapus atau menghentikan pintasan yang sudah ada saat Anda mematikannya"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Pintasan keyboard dimatikan sebelum perubahan ini ditulis. Tidak ada yang diubah."
 "A compositor shortcut change failed" = "Perubahan pintasan compositor gagal"
+
+# ── Window switcher: group by workspace ──────────────────────
+"Group by workspace" = "Kelompokkan per ruang kerja"
+"A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own" = "Satu bagian berlabel per ruang kerja, berurutan; `mandara msg switcher open --grouped` membuka tampilan ini secara tersendiri"
+"Workspace {id}" = "Ruang kerja {id}"
+"This workspace" = "Ruang kerja ini"
+"Only next, prev, open and demo take --grouped" = "Hanya next, prev, open, dan demo yang menerima --grouped"
+"--grouped: one section per workspace, for next, prev, open and demo" = "--grouped: satu bagian per ruang kerja, untuk next, prev, open, dan demo"
+"Windows by workspace" = "Jendela per ruang kerja"

@@ -2500,7 +2500,7 @@
 "Alt+Shift" = "Alt+Shift"
 "Alt+Space" = "Alt+Space"
 "Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`" = "Alt+Tab führt `mandara msg switcher next` aus, Alt+Shift+Tab `switcher prev`"
-"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard" = "Alt-Tab-Fensterwechsler: next / prev öffnen ihn oder bewegen die Auswahl (Loslassen von Alt wechselt); commit, cancel; open bleibt bis Enter offen; demo zeigt eine Vorschau, ohne die Tastatur zu belegen"
+"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace" = "Alt-Tab-Fensterwechsler: next / prev öffnen ihn oder bewegen die Auswahl (Loslassen von Alt wechselt); commit, cancel; open bleibt bis Enter offen; demo zeigt eine Vorschau, ohne die Tastatur zu belegen; --grouped öffnet ihn nach Arbeitsflächen gruppiert"
 "Always clear of the bar; left and right draw a vertical pill" = "Immer abseits der Leiste; links und rechts zeichnen eine senkrechte Pille"
 "An app starts or stops using the microphone, camera or screen" = "Eine App beginnt oder beendet die Nutzung von Mikrofon, Kamera oder Bildschirm"
 "Animation speed" = "Animationsgeschwindigkeit"
@@ -11719,3 +11719,12 @@
 "Remove or stop a shortcut you already have when you switch it off" = "Beim Ausschalten ein vorhandenes Kürzel entfernen oder stilllegen"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Tastenkürzel wurde ausgeschaltet, bevor diese Änderung geschrieben wurde. Es wurde nichts geändert."
 "A compositor shortcut change failed" = "Eine Änderung an einem Compositor-Kürzel ist fehlgeschlagen"
+
+# ── Window switcher: group by workspace ──────────────────────
+"Group by workspace" = "Nach Arbeitsfläche gruppieren"
+"A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own" = "Ein beschrifteter Abschnitt pro Arbeitsfläche, der Reihe nach; `mandara msg switcher open --grouped` öffnet diese Ansicht eigens"
+"Workspace {id}" = "Arbeitsfläche {id}"
+"This workspace" = "Diese Arbeitsfläche"
+"Only next, prev, open and demo take --grouped" = "Nur next, prev, open und demo nehmen --grouped an"
+"--grouped: one section per workspace, for next, prev, open and demo" = "--grouped: ein Abschnitt pro Arbeitsfläche, für next, prev, open und demo"
+"Windows by workspace" = "Fenster nach Arbeitsfläche"

@@ -2625,7 +2625,7 @@
 "Alt+Shift" = "Alt+Shift"
 "Alt+Space" = "Alt+Space"
 "Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`" = "Alt+Tab `mandara msg switcher next` चलाता है, Alt+Shift+Tab `switcher prev`"
-"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard" = "Alt-Tab विंडो स्विचर: next / prev इसे खोलते हैं या चयन आगे बढ़ाते हैं (Alt छोड़ने पर स्विच होता है); commit, cancel; open, Enter तक खुला रहता है; demo कीबोर्ड पकड़े बिना पूर्वावलोकन दिखाता है"
+"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace" = "Alt-Tab विंडो स्विचर: next / prev इसे खोलते हैं या चयन आगे बढ़ाते हैं (Alt छोड़ने पर स्विच होता है); commit, cancel; open, Enter तक खुला रहता है; demo कीबोर्ड पकड़े बिना पूर्वावलोकन दिखाता है; --grouped इसे वर्कस्पेस के अनुसार समूहित करके खोलता है"
 "Always clear of the bar; left and right draw a vertical pill" = "हमेशा बार से हटकर; बाएं और दाएं पर वर्टिकल पिल बनती है"
 "An app starts or stops using the microphone, camera or screen" = "कोई ऐप माइक्रोफ़ोन, कैमरा या स्क्रीन का उपयोग शुरू या बंद करता है"
 "Animation speed" = "एनिमेशन की गति"
@@ -11723,3 +11723,12 @@
 "Remove or stop a shortcut you already have when you switch it off" = "बंद करने पर आपका कोई मौजूदा शॉर्टकट हटाना या रोकना"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "यह बदलाव लिखे जाने से पहले कीबोर्ड शॉर्टकट बंद कर दिया गया। कुछ नहीं बदला।"
 "A compositor shortcut change failed" = "कंपोज़िटर के एक शॉर्टकट का बदलाव विफल रहा"
+
+# ── Window switcher: group by workspace ──────────────────────
+"Group by workspace" = "वर्कस्पेस के अनुसार समूह बनाएँ"
+"A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own" = "हर वर्कस्पेस के लिए क्रम से एक नामित खंड; `mandara msg switcher open --grouped` यह दृश्य अलग से खोलता है"
+"Workspace {id}" = "वर्कस्पेस {id}"
+"This workspace" = "यह वर्कस्पेस"
+"Only next, prev, open and demo take --grouped" = "केवल next, prev, open और demo ही --grouped लेते हैं"
+"--grouped: one section per workspace, for next, prev, open and demo" = "--grouped: हर वर्कस्पेस का एक खंड, next, prev, open और demo के लिए"
+"Windows by workspace" = "वर्कस्पेस के अनुसार विंडो"

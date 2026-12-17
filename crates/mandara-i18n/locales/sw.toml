@@ -2493,7 +2493,7 @@
 "Alt+Shift" = "Alt+Shift"
 "Alt+Space" = "Alt+Space"
 "Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`" = "Alt+Tab huendesha `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`"
-"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard" = "Kibadilisha madirisha cha Alt-Tab: next / prev hufungua au kusogeza uteuzi (kuachia Alt hubadili); commit, cancel; open hubaki hadi Enter; onyesho huhakiki bila kunyakua kibodi"
+"Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace" = "Kibadilisha madirisha cha Alt-Tab: next / prev hufungua au kusogeza uteuzi (kuachia Alt hubadili); commit, cancel; open hubaki hadi Enter; onyesho huhakiki bila kunyakua kibodi; --grouped hulifungua likiwa limepangwa kwa eneo kazi"
 "Always clear of the bar; left and right draw a vertical pill" = "Daima nje ya upau; kushoto na kulia huchora kidonge cha wima"
 "An app starts or stops using the microphone, camera or screen" = "Programu inaanza au kuacha kutumia kipaza sauti, kamera au skrini"
 "Animation speed" = "Kasi ya uhuishaji"
@@ -11379,3 +11379,12 @@
 "Remove or stop a shortcut you already have when you switch it off" = "Kuondoa au kusimamisha mkato ulio nao unapokizima"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Mikato ya kibodi ilizimwa kabla mabadiliko haya hayajaandikwa. Hakuna kilichobadilishwa."
 "A compositor shortcut change failed" = "Badiliko la njia ya mkato ya kompoziti limeshindikana"
+
+# ── Window switcher: group by workspace ──────────────────────
+"Group by workspace" = "Panga kwa eneo kazi"
+"A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own" = "Sehemu yenye jina kwa kila eneo kazi, kwa mpangilio; `mandara msg switcher open --grouped` hufungua mwonekano huu peke yake"
+"Workspace {id}" = "Eneo kazi {id}"
+"This workspace" = "Eneo kazi hili"
+"Only next, prev, open and demo take --grouped" = "Ni next, prev, open na demo tu zinazokubali --grouped"
+"--grouped: one section per workspace, for next, prev, open and demo" = "--grouped: sehemu moja kwa kila eneo kazi, kwa next, prev, open na demo"
+"Windows by workspace" = "Madirisha kwa eneo kazi"
