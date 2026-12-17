@@ -1187,6 +1187,10 @@ pub fn apply_checked_until(families: &Families, targets: Targets, env: &ApplyEnv
     let mut record = load_with_journal(&env.record).map_err(SyncError::other)?.unwrap_or_default();
     let _ = cleanup_phantom_entries(env, &mut record);
     let mut report = Report::default();
+    // An entry still owned only through the old families keeps them as its
+    // own, so a group this apply never reaches (stopped, or failing) stays
+    // restorable once `families` moves on.
+    pin_ownership(env, &mut record.before, record.families.as_ref(), families);
     // So a mid-apply restore knows which values Mandara meant to own.
     record.families = Some(families.clone());
     checkpoint(env, &mut record).map_err(SyncError::other)?;
@@ -1371,14 +1375,7 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                     continue;
                 }
             };
-            let mandara = before.written.clone().or_else(|| {
-                applied.as_ref().map(|f| match key.as_str() {
-                    "font-name" => f.gtk_ui(),
-                    "document-font-name" => f.gtk_document(),
-                    "monospace-font-name" => f.gtk_mono(),
-                    _ => String::new(),
-                })
-            });
+            let mandara = before.written.clone().or_else(|| applied.as_ref().map(|f| expected_gsettings(&key, f).unwrap_or_default()));
             if mandara.as_ref() == Some(&now) {
                 match previous {
                     Some(ref old) if gsettings.set(&key, old) => {
@@ -1530,6 +1527,41 @@ fn ini_meta(target: &str) -> Option<(&str, &'static str, &str)> {
         _ => return None,
     };
     Some((file, section, key))
+}
+
+/// What Mandara writes to gsettings `key` for `f`.
+fn expected_gsettings(key: &str, f: &Families) -> Option<String> {
+    match key {
+        "font-name" => Some(f.gtk_ui()),
+        "document-font-name" => Some(f.gtk_document()),
+        "monospace-font-name" => Some(f.gtk_mono()),
+        _ => None,
+    }
+}
+
+/// Gives each entry in `before` with no written value of its own (from an
+/// older build, or a write interrupted before it was recorded) the value
+/// `old` families put there, before the record's families move to `next`:
+/// restore recognises such an entry only through the families, and the
+/// group holding it may not run this time (Typography switched off between
+/// groups, or the group failing). A Fontconfig body counts only when it is
+/// on disk as `old` wrote it. Nothing changes when the families stay.
+fn pin_ownership(env: &ApplyEnv, before: &mut [Before], old: Option<&Families>, next: &Families) {
+    let Some(old) = old.filter(|old| *old != next) else { return };
+    for entry in before.iter_mut().filter(|b| b.written.is_none()) {
+        entry.written = if let Some(key) = entry.target.strip_prefix("gsettings:") {
+            expected_gsettings(key, old)
+        } else if let Some((rel, _, key)) = ini_meta(&entry.target) {
+            expected_ini(rel, key, old)
+        } else if let Some(path) = fontconfig_target_path(env, &entry.target) {
+            std::fs::read_to_string(path)
+                .ok()
+                .filter(|disk| matches_written_fontconfig(None, disk, Some(old)))
+                .map(|disk| digest_tag(&disk))
+        } else {
+            None
+        };
+    }
 }
 
 fn expected_ini(file: &str, key: &str, f: &Families) -> Option<String> {
@@ -2566,6 +2598,49 @@ mod tests {
         assert!(!fc.exists());
         assert_eq!(std::fs::read_to_string(cfg.join("gtk-3.0/settings.ini")).unwrap(), "[Settings]\ngtk-font-name=Old 10\n");
         assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Old 10"));
+        assert!(!active(&env));
+    }
+
+    /// An entry owned only through the record's families (an older or
+    /// interrupted record) in a group a stopped apply never reaches is
+    /// still restored: the old families' value is pinned to it before the
+    /// new families are recorded.
+    #[test]
+    fn a_group_a_stopped_apply_skips_still_restores_its_old_value() {
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let cfg = &env.config;
+        let old = families();
+        let next = Families { ui: "Noto Sans".into(), display: "Noto Serif".into(), arabic: "Noto Naskh Arabic".into(), mono: "Noto Sans Mono".into() };
+        std::fs::create_dir_all(cfg.join("gtk-3.0")).unwrap();
+        std::fs::write(cfg.join("gtk-3.0/settings.ini"), format!("[Settings]\ngtk-font-name={}\n", old.gtk_ui())).unwrap();
+        let fc = cfg.join(FONTCONFIG_REL);
+        write(&fc, &fontconfig_body(&old)).unwrap();
+        let gs = FakeGs::default();
+        gs.0.borrow_mut().insert("font-name".into(), old.gtk_ui());
+        let pending = |target: &str, group: &str, value: Option<&str>, created: bool| Before { target: target.into(), group: group.into(), value: value.map(Into::into), created, written: None, pending_written: None };
+        let mut record = Record {
+            tx_id: 0,
+            families: Some(old.clone()),
+            before: vec![
+                pending(FONTCONFIG_REL, "fontconfig", None, true),
+                pending("gtk-3.0/settings.ini::gtk-font-name", "gtk", Some("Old 10"), false),
+                pending("gsettings:font-name", "gtk", Some("Old 10"), false),
+            ],
+        };
+        persist_record(&env, &mut record).unwrap();
+
+        // Switched off once Fontconfig holds the new families: GTK never runs.
+        let targets = Targets { fontconfig: true, gtk: true, qt: false, kde: false, browsers: false };
+        let next_body = fontconfig_body(&next);
+        apply_checked_until(&next, targets, &env, &gs, &|| std::fs::read_to_string(&fc).is_ok_and(|t| t == next_body)).unwrap();
+        assert_eq!(std::fs::read_to_string(cfg.join("gtk-3.0/settings.ini")).unwrap(), format!("[Settings]\ngtk-font-name={}\n", old.gtk_ui()), "GTK was skipped");
+
+        let back = restore(&env, &gs).unwrap();
+        assert!(back.kept.is_empty(), "nothing taken for the user's own: {:?}", back.kept);
+        assert_eq!(std::fs::read_to_string(cfg.join("gtk-3.0/settings.ini")).unwrap(), "[Settings]\ngtk-font-name=Old 10\n");
+        assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Old 10"));
+        assert!(!fc.exists());
         assert!(!active(&env));
     }
 
