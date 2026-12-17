@@ -351,6 +351,7 @@ impl ConfigStore {
                 &mut Arc::make_mut(&mut merged).plugins,
             );
         }
+        crate::plugin_switches::keep_greater(&disk.plugins, &mut merged);
         Ok(merged)
     }
 
@@ -495,6 +496,7 @@ impl ConfigStore {
                 &mut Arc::make_mut(&mut next).plugins,
             );
         }
+        crate::plugin_switches::keep_greater(&cfg.plugins, &mut next);
         // A previous rename may have published these edits before its sync failed.
         if self.dirty && next == cfg {
             confirm_saved(&self.path)?;
@@ -1261,6 +1263,46 @@ mod tests {
             store.get().bar().center,
             vec!["clock".to_string(), "media".to_string()]
         );
+    }
+
+    /// Off and back on, counted once.
+    fn cycle(store: &mut ConfigStore, id: &str) {
+        store.update(|c| c.plugins.disabled.push(id.into()));
+        store.update(|c| c.plugins.disabled.retain(|d| d != id));
+    }
+
+    /// A switch-off counted by another writer survives an unsaved local
+    /// off-and-on: replaying local edits onto the newer file never lowers a
+    /// count, so the reload sees it grow (and Studio lets go of the page).
+    #[test]
+    fn a_stale_local_count_cannot_lower_a_newer_one_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut other = ConfigStore::open(&path).unwrap();
+        let mut studio = ConfigStore::open(&path).unwrap();
+        assert_eq!(studio.get().plugins.switch_offs("maintenance"), 0);
+        cycle(&mut studio, "maintenance");
+        assert_eq!(studio.get().plugins.switch_offs("maintenance"), 1);
+        assert!(studio.is_dirty());
+        cycle(&mut other, "maintenance");
+        cycle(&mut other, "maintenance");
+        other.flush().unwrap();
+        assert_eq!(studio.reload_from_disk().unwrap(), ReloadOutcome::Changed, "the count grew");
+        assert_eq!(studio.get().plugins.switch_offs("maintenance"), 2);
+        studio.flush().unwrap();
+        assert_eq!(ConfigStore::open(&path).unwrap().get().plugins.switch_offs("maintenance"), 2);
+
+        // A background read finishing after a local off-and-on.
+        let request = studio.reload_request();
+        for _ in 0..2 {
+            cycle(&mut other, "maintenance");
+        }
+        other.flush().unwrap();
+        let loaded = request.read().unwrap();
+        cycle(&mut studio, "maintenance");
+        assert_eq!(studio.get().plugins.switch_offs("maintenance"), 3);
+        assert_eq!(studio.finish_reload(loaded).unwrap(), ReloadOutcome::Changed);
+        assert_eq!(studio.get().plugins.switch_offs("maintenance"), 4);
     }
 
     #[test]
