@@ -48,10 +48,13 @@ impl Mirror {
             .spawn(move || {
                 let deliver = |patch: ConfigPatch| {
                     let Ok(json) = serde_json::to_string(&patch) else {
-                        return false;
+                        return Delivery::Lost;
                     };
-                    crate::ipc::send(&socket, &["config".into(), "patch".into(), json])
-                        .is_ok_and(|reply| reply.ok)
+                    match crate::ipc::send(&socket, &["config".into(), "patch".into(), json]) {
+                        Ok(reply) if reply.ok => Delivery::Taken,
+                        Ok(_) => Delivery::Refused,
+                        Err(_) => Delivery::Lost,
+                    }
                 };
                 forward(receiver, &worker_pending, &worker_alive, deliver, std::thread::park_timeout);
             })?;
@@ -97,11 +100,51 @@ impl Mirror {
     }
 }
 
+/// What became of one patch sent to the shell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Delivery {
+    Taken,
+    /// The shell answered no: an older one refuses edits it can't read.
+    Refused,
+    /// No answer: the shell isn't running, or the socket broke.
+    Lost,
+}
+
+/// Whether the shell reads [`ConfigPatch::member`] edits. One older than
+/// them refuses every patch holding one, so once a member patch is refused
+/// by a shell never seen taking one, the rest of the session goes in whole
+/// values, as before them.
+#[derive(Default)]
+struct Members {
+    taken: bool,
+    refused: bool,
+}
+
+impl Members {
+    /// Sends `patches` in order, each only once the one before was taken:
+    /// whether all were, and whether this shell just turned out to refuse
+    /// member edits.
+    fn send(&mut self, patches: Vec<ConfigPatch>, deliver: &mut impl FnMut(ConfigPatch) -> Delivery) -> (bool, bool) {
+        for patch in patches {
+            let members = patch.has_members();
+            match deliver(patch) {
+                Delivery::Taken => self.taken |= members,
+                Delivery::Refused if members && !self.taken => {
+                    self.refused = true;
+                    return (false, true);
+                }
+                Delivery::Refused | Delivery::Lost => return (false, false),
+            }
+        }
+        (true, false)
+    }
+}
+
 fn forward(
     receiver: async_channel::Receiver<()>,
     pending: &Pending,
     alive: &AtomicBool,
-    mut deliver: impl FnMut(ConfigPatch) -> bool,
+    mut deliver: impl FnMut(ConfigPatch) -> Delivery,
     mut pause: impl FnMut(Duration),
 ) {
     // Plugins a failed delivery may have left between their off and on,
@@ -109,6 +152,7 @@ fn forward(
     let mut unsettled: Vec<String> = Vec::new();
     let mut target: Option<Arc<ShellConfig>> = None;
     let mut retry = SETTLE_RETRY_FIRST;
+    let mut members = Members::default();
     loop {
         let woke = if unsettled.is_empty() {
             if receiver.recv_blocking().is_err() {
@@ -133,11 +177,16 @@ fn forward(
         };
         let Some(request) = request else {
             // Retry: bring each unsettled plugin to the latest edit.
-            if let Some(target) = &target {
-                let ok = deliver(settle(&unsettled, target));
+            if let Some(goal) = &target {
+                let settling = if members.refused { whole_lists(goal) } else { settle(&unsettled, goal) };
+                let (mut ok, old_shell) = members.send(vec![settling], &mut deliver);
+                if old_shell {
+                    ok = members.send(vec![whole_lists(goal)], &mut deliver).0;
+                }
                 alive.store(ok, Ordering::Relaxed);
                 if ok {
                     unsettled.clear();
+                    target = None;
                     retry = SETTLE_RETRY_FIRST;
                 }
             }
@@ -148,7 +197,12 @@ fn forward(
                 unsettled.push(id.clone());
             }
         }
-        let ok = steps(&request, &unsettled).is_some_and(|steps| steps.into_iter().all(&mut deliver));
+        let planned = if members.refused { whole_steps(&request) } else { steps(&request, &unsettled) };
+        let (mut ok, old_shell) = planned.map_or((false, false), |steps| members.send(steps, &mut deliver));
+        if old_shell {
+            // Whole plugin lists, as Studio has them, settle the rest too.
+            ok = whole_steps(&request).is_some_and(|steps| members.send(steps, &mut deliver).0);
+        }
         if ok {
             unsettled.clear();
             retry = SETTLE_RETRY_FIRST;
@@ -168,6 +222,11 @@ fn forward(
 /// meanwhile stays as it is.
 /// `None`: the request can't be put as a patch.
 fn steps(request: &Request, unsettled: &[String]) -> Option<Vec<ConfigPatch>> {
+    // Nothing moving (no cycle, nothing unsettled): the plain patch, with
+    // no copy of the config to keep the plugin lists out of it.
+    if unsettled.is_empty() {
+        return Some(vec![ConfigPatch::between(&request.before, &request.after).ok()?]);
+    }
     let mut first = ConfigPatch::between(&request.before, &steady(&request.before, &request.after, unsettled)).ok()?;
     if request.cycled.is_empty() {
         first.extend(settle(unsettled, &request.after));
@@ -178,6 +237,31 @@ fn steps(request: &Request, unsettled: &[String]) -> Option<Vec<ConfigPatch>> {
         first.member(&["plugins", "enabled"], id, false);
     }
     Some(vec![first, settle(unsettled, &request.after)])
+}
+
+/// [`steps`] for a shell older than member edits: whole values, the cycle
+/// through a copy of `after` with its plugins off.
+fn whole_steps(request: &Request) -> Option<Vec<ConfigPatch>> {
+    if request.cycled.is_empty() {
+        return Some(vec![ConfigPatch::between(&request.before, &request.after).ok()?]);
+    }
+    let mut through = (*request.after).clone();
+    for id in &request.cycled {
+        through.plugins.enabled.retain(|e| e != id);
+        if !off(&through, id) {
+            through.plugins.disabled.push(id.clone());
+        }
+    }
+    Some(vec![ConfigPatch::between(&request.before, &through).ok()?, ConfigPatch::between(&through, &request.after).ok()?])
+}
+
+/// `target`'s plugin lists as whole values (for a shell older than member
+/// edits).
+fn whole_lists(target: &ShellConfig) -> ConfigPatch {
+    let mut patch = ConfigPatch::default();
+    patch.set(&["plugins", "enabled"], serde_json::Value::from(target.plugins.enabled.clone()));
+    patch.set(&["plugins", "disabled"], serde_json::Value::from(target.plugins.disabled.clone()));
+    patch
 }
 
 /// `after`, keeping `before`'s plugin lists where they differ only in the
@@ -243,19 +327,24 @@ mod tests {
     }
 
     /// Runs the delivery loop without pausing between retries.
-    fn fwd(requests: async_channel::Receiver<()>, mirror: &Mirror, deliver: impl FnMut(ConfigPatch) -> bool) {
-        forward(requests, &mirror.pending, &mirror.alive, deliver, |_| {});
+    fn fwd(requests: async_channel::Receiver<()>, mirror: &Mirror, mut deliver: impl FnMut(ConfigPatch) -> bool) {
+        forward(requests, &mirror.pending, &mirror.alive, |patch| if deliver(patch) { Delivery::Taken } else { Delivery::Lost }, |_| {});
     }
 
     /// [`fwd`] for a test that leaves the queue open: closed if the worker
     /// still runs after `BOUND`, so one that stops retrying (or waits for
     /// an edit that never comes) fails the test instead of hanging it.
-    fn fwd_bounded(requests: async_channel::Receiver<()>, mirror: &Mirror, deliver: impl FnMut(ConfigPatch) -> bool + Send) {
+    fn fwd_bounded(requests: async_channel::Receiver<()>, mirror: &Mirror, mut deliver: impl FnMut(ConfigPatch) -> bool + Send) {
+        forward_bounded(requests, mirror, move |patch| if deliver(patch) { Delivery::Taken } else { Delivery::Lost });
+    }
+
+    /// [`forward`] closed after a bound, like [`fwd_bounded`].
+    fn forward_bounded(requests: async_channel::Receiver<()>, mirror: &Mirror, deliver: impl FnMut(ConfigPatch) -> Delivery + Send) {
         const BOUND: Duration = Duration::from_secs(10);
         let (done, finished) = std::sync::mpsc::channel();
         std::thread::scope(|s| {
             s.spawn(move || {
-                fwd(requests, mirror, deliver);
+                forward(requests, &mirror.pending, &mirror.alive, deliver, |_| {});
                 let _ = done.send(());
             });
             if finished.recv_timeout(BOUND).is_err() {
@@ -526,6 +615,52 @@ mod tests {
         assert_eq!(state(&shell, "screen-time"), (true, false));
         assert_eq!(shell.bar().height, 41.0);
         assert_eq!(later.unwrap().recv_blocking(), Ok(true));
+    }
+
+    /// A shell older than member edits refuses the first patch holding
+    /// one: that request goes again in whole values, and so does the rest
+    /// of the session, so mirroring carries on.
+    #[test]
+    fn an_older_shell_gets_whole_values_and_keeps_mirroring() {
+        let (before, off, back, mut shell) = cycle_with_independent_offs();
+        let (mirror, requests) = fixture(true);
+        queue(&mirror, &before, &off);
+        let first = queue(&mirror, &off, &back).unwrap();
+        let (mut refused, mut taken) = (0, 0);
+        let mut seen = Vec::new();
+        let mut taller = back.clone();
+        taller.bar_mut().height = 41.0;
+        let mut later = Vec::new();
+        forward_bounded(
+            requests,
+            &mirror,
+            |patch| {
+                if patch.has_members() {
+                    refused += 1;
+                    return Delivery::Refused;
+                }
+                shell = patch.apply(&shell).unwrap();
+                seen.push(state(&shell, "screen-time"));
+                taken += 1;
+                match taken {
+                    // The cycle went through: a plain edit, then another cycle.
+                    2 => later.extend(queue(&mirror, &back, &taller)),
+                    3 => {
+                        queue(&mirror, &taller, &off);
+                        later.extend(queue(&mirror, &off, &taller));
+                        mirror.requests.close();
+                    }
+                    _ => {}
+                }
+                Delivery::Taken
+            },
+        );
+        assert_eq!(refused, 1, "member edits are tried once, then whole values");
+        assert_eq!(first.recv_blocking(), Ok(true));
+        assert!(later.iter().all(|r| r.recv_blocking() == Ok(true)), "later edits still mirror");
+        assert_eq!(seen, [(false, true), (true, false), (true, false), (false, true), (true, false)]);
+        assert_eq!(shell.bar().height, 41.0);
+        assert!(mirror.alive.load(Ordering::Relaxed));
     }
 
     #[test]

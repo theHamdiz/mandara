@@ -73,7 +73,8 @@ can switch off in Studio → Plugins without losing a setting.
   and switching it off and straight back on from Studio still closes the
   old switcher first, without undoing a plugin you switched off in the
   shell meanwhile; if the shell takes the off but not the on, Studio
-  switches it back on as soon as the shell answers again. Screen time keeps its place on the page,
+  switches it back on as soon as the shell answers again (a shell older
+  than this Studio gets the whole plugin lists, as before). Screen time keeps its place on the page,
   now in tidy grouped sections. Mandara now has 92 built-in plugins. (#328)
 
 ### Improved
