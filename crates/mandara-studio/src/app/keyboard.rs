@@ -102,7 +102,13 @@ pub(super) fn slider_key(key: &str, rtl: bool, value: f64, (min, max, step): (f6
         k if k == lower => value - step,
         _ => return None,
     };
-    Some(((next / step).round() * step).clamp(min, max))
+    Some(snap(next, (min, max, step)))
+}
+
+/// `value` on a slider's step grid, counted from `min` (so a range such as
+/// 3 to 9 in steps of 2 keeps its odd values), within `min..=max`.
+pub(super) fn snap(value: f64, (min, max, step): (f64, f64, f64)) -> f64 {
+    (min + ((value - min) / step).round() * step).clamp(min, max)
 }
 
 #[cfg(test)]
@@ -132,6 +138,17 @@ mod tests {
         assert_eq!(slider_key("left", true, 200.0, RANGE), Some(204.0));
         assert_eq!(slider_key("right", true, 200.0, RANGE), Some(196.0));
         assert_eq!(slider_key("up", true, 200.0, RANGE), Some(204.0));
+    }
+
+    #[test]
+    fn the_step_grid_starts_at_the_minimum() {
+        // Lyrics rows: 3 to 9 in steps of 2.
+        let rows = (3.0, 9.0, 2.0);
+        assert_eq!(slider_key("home", false, 7.0, rows), Some(3.0), "Home reaches the minimum");
+        assert_eq!(slider_key("end", false, 3.0, rows), Some(9.0));
+        assert_eq!(slider_key("right", false, 5.0, rows), Some(7.0));
+        assert_eq!(slider_key("left", false, 5.0, rows), Some(3.0));
+        assert_eq!(snap(6.2, rows), 7.0, "half way rounds up to the next odd value");
     }
 
     #[test]

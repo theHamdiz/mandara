@@ -591,6 +591,7 @@ impl StudioView {
         };
         let image = self.boot_image(&det, sub, p, cx);
         let dialog = self.boot_dialog(p, window, cx);
+        self.page_dialog |= dialog.is_some();
         div().row().flex_col().gap(px(PAGE_SECTION_GAP_PX)).child(head).child(status).child(tabs).child(image).child(body).children(dialog).into_any_element()
     }
 
