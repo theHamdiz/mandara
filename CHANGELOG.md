@@ -165,6 +165,10 @@ Mandara can't show now says so instead of failing quietly.
   ffmpeg leaves out H.264 and HEVC (Fedora's ffmpeg-free, for one), so
   converting a phone clip failed with ffmpeg's own error. Mandara now says
   to install the full ffmpeg, with the command for RPM Fusion's on Fedora.
+Signing in, signing out, restarting and shutting down stay smooth and
+quiet: no more text console between screens, and updates keep the login
+screen current.
+
 ### Fixed
 
 - **Signing in and out no longer flashes the text console.** Between Mandara
@@ -181,7 +185,9 @@ Mandara can't show now says so instead of failing quietly.
 
 - The login screen's compositor and your session now log to the journal
   (`journalctl -t mandara-greeter`, `journalctl -t mandara-session`) instead
-  of being discarded.
+  of being discarded. A journal that is slow to answer never delays signing
+  in, and refreshing the login screen after an update never switches login
+  managers or replaces your login compositor's settings.
 
 ## 0.53.1 — 2026-12-16
 

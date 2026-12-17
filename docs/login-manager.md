@@ -65,6 +65,12 @@ login screen runs an older copy of Mandara"** with an **Update login screen**
 button, and the shell offers the same once in a notification. In a
 terminal, `sudo mandara greeter use mandara --apply` does the same.
 
+An update's refresh only refreshes: it changes nothing when another login
+screen was chosen in the meantime, never switches login managers, and keeps
+your Niri or Hyprland login compositor settings
+(`/etc/mandara/greeter-niri.kdl`, `/etc/mandara/greeter-hyprland.conf`)
+when they exist.
+
 ## Switch login screens: `greeter list` / `use` / `restore`
 
 ```sh
@@ -862,7 +868,9 @@ under the field, follow-up prompts (OTP codes, "new password") reuse it.
   mandara-greeter` shows the login screen's compositor, `journalctl -b -t
   mandara-session` your session's own output, at informational level like
   a service's output (a line starting with `<3>` and the like keeps its own
-  level). The shell itself logs as `mandara`, each message once.
+  level). The shell itself logs as `mandara`, each message once. When the
+  journal doesn't answer within a quarter of a second, the output is
+  dropped instead, so a busy journal never delays signing in.
 * **"Calling import-environment without a list of variable names is
   deprecated" at login** — Niri's `niri-session` wrapper still uses the bare
   `systemctl --user import-environment` call. When Mandara Login starts a Niri
