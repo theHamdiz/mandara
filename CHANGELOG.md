@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+A burst of notifications always ends on the newest one.
+
+### Fixed
+
+- **The newest notification shows in a burst.** When many changed at once
+  while the desktop was busy, the last change could stay hidden until the
+  next notification.
+
 ## 0.54.0 — 2026-12-18
 
 Plugins can offer theme switchers, bar tuners, whole Studio pages and
