@@ -137,7 +137,14 @@ Login screen — switch plan
   back if the switch had moved it. It runs only the service commands that
   switch could have written, for its own units. Backups made by older
   releases in `/var/lib/mandara-greeter/backups` still restore when root
-  owns them and nobody else can write them.
+  owns them and nobody else can write them. An update's refresh keeps a
+  backup too, but `restore latest` passes over it and undoes your last
+  switch; restore a refresh by its id. Greetd's console drop-in is tidied
+  last: if that or `systemctl daemon-reload` fails, everything else is
+  already back and the message says what is left.
+* Switches, restores and refreshes take one lock and check that greetd's
+  config hasn't changed since they were planned, so two of them never
+  undo each other.
 * `MANDARA_GREETER_DRY_RUN=1` turns `use` and `restore` (and Studio's
   switch) into plan-only runs.
 
@@ -871,9 +878,13 @@ under the field, follow-up prompts (OTP codes, "new password") reuse it.
   mandara-greeter` shows the login screen's compositor, `journalctl -b -t
   mandara-session` your session's own output, at informational level like
   a service's output (a line starting with `<3>` and the like keeps its own
-  level). The shell itself logs as `mandara`, each message once. When the
-  journal doesn't answer within a quarter of a second, the output is
-  dropped instead, so a busy journal never delays signing in.
+  level). The shell itself logs as `mandara`, each message once. Opening
+  the journal stream at sign-in is limited to a quarter of a second: if the
+  journal doesn't take it in time, the output goes to `/dev/null` instead.
+  Once the stream is open it behaves like any service's output, so a
+  journal that stops reading later can make a program writing a lot of
+  output wait for it (check `systemctl status systemd-journald` if a
+  session hangs that way).
 * **"Calling import-environment without a list of variable names is
   deprecated" at login** — Niri's `niri-session` wrapper still uses the bare
   `systemctl --user import-environment` call. When Mandara Login starts a Niri
