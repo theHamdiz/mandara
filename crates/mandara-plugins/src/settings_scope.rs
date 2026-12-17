@@ -899,28 +899,39 @@ pub fn apply(cfg: &mut ShellConfig, scope: &str, changes: &[(String, Value)]) ->
 
 /// [`apply`] with explicit number ranges.
 pub fn apply_with(cfg: &mut ShellConfig, scope: &str, changes: &[(String, Value)], ranges: Rules) -> Result<Vec<Value>, String> {
+    // Every set works on a copy that replaces the config only once every
+    // change landed and every answer was made: an error anywhere leaves
+    // the config as it was.
+    let mut copy = cfg.clone();
+    let stored = apply_to_copy_with(&mut copy, scope, changes, ranges)?;
+    *cfg = copy;
+    Ok(stored)
+}
+
+/// [`apply`] on a copy the caller already owns and drops on an error (part
+/// of a batch may be in it then): whether the set would land, and its
+/// answer, without a second copy of the config.
+pub fn apply_to_copy(copy: &mut ShellConfig, scope: &str, changes: &[(String, Value)]) -> Result<Vec<Value>, String> {
+    apply_to_copy_with(copy, scope, changes, &registered_ranges)
+}
+
+fn apply_to_copy_with(copy: &mut ShellConfig, scope: &str, changes: &[(String, Value)], ranges: Rules) -> Result<Vec<Value>, String> {
     if changes.is_empty() || changes.len() > MAX_BATCH {
         return Err(format!("a set changes 1 to {MAX_BATCH} settings"));
     }
     check_batch(changes)?;
-    // Every set works on a copy that replaces the config only once every
-    // change landed and every answer was made: an error anywhere leaves
-    // the config as it was.
     let batch = changes.len() > 1;
-    let mut copy = cfg.clone();
     for (pointer, value) in changes {
-        authorize(scope, pointer).and_then(|()| write_with(&mut copy, pointer, value.clone(), ranges)).map_err(|e| if batch { format!("{pointer}: {e} (nothing was changed)") } else { e })?;
+        authorize(scope, pointer).and_then(|()| write_with(copy, pointer, value.clone(), ranges)).map_err(|e| if batch { format!("{pointer}: {e} (nothing was changed)") } else { e })?;
     }
-    let stored = changes
+    changes
         .iter()
         .map(|(pointer, value)| {
-            let shown = answer(&stored_at(&copy, pointer)?, value);
+            let shown = answer(&stored_at(copy, pointer)?, value);
             check_value(&shown).map_err(|_| format!("{pointer} holds something plugins can't read (nothing was changed)"))?;
             Ok(shown)
         })
-        .collect::<Result<Vec<_>, String>>()?;
-    *cfg = copy;
-    Ok(stored)
+        .collect()
 }
 
 /// `/bars/<id>/…` as Studio's registry names it (`/bar/…`).
@@ -1172,6 +1183,31 @@ mod tests {
         let bad = vec![("/style/shadows".to_string(), serde_json::json!(true)), ("/style/radius_scale".to_string(), serde_json::json!(99.0))];
         assert!(apply_with(&mut cfg, "/style", &bad, &ranges).unwrap_err().contains("nothing was changed"));
         assert_eq!(cfg, before, "the first change was undone with the second's refusal");
+    }
+
+    /// Checking a plugin's replacement on a copy the broker owns answers
+    /// as [`apply`] does and leaves the copy as `apply` leaves the config,
+    /// without a second copy of its own.
+    #[test]
+    fn checking_on_an_owned_copy_answers_as_apply() {
+        let change = |pointer: &str, value: Value| (pointer.to_string(), value);
+        let sets = [
+            ("/style", vec![change("/style/radius_scale", serde_json::json!(1.5))]),
+            ("/style", vec![change("/style/radius_scale", serde_json::json!(1.5)), change("/style/shadows", serde_json::json!(false))]),
+            ("/style", vec![change("/style/shadows", serde_json::json!(false)), change("/style/radius_scale", serde_json::json!(99.0))]),
+            ("/style", vec![change("/theme/mode", serde_json::json!("dark"))]),
+            ("/bar", vec![change("/bar/height", serde_json::json!(40))]),
+            ("/style", Vec::new()),
+        ];
+        for (scope, changes) in sets {
+            let mut applied = ShellConfig::default();
+            let answer = apply_with(&mut applied, scope, &changes, &ranges);
+            let mut copy = ShellConfig::default();
+            assert_eq!(apply_to_copy_with(&mut copy, scope, &changes, &ranges), answer, "{changes:?}");
+            if answer.is_ok() {
+                assert_eq!(copy, applied, "{changes:?}");
+            }
+        }
     }
 
     /// An object names the keys it changes: the rest keep their values

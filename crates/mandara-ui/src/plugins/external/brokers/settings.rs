@@ -138,8 +138,9 @@ fn queue(change: Change, cx: &mut App) -> Option<Result<Value, String>> {
     let replaces = PENDING.with(|p| p.borrow().changes.iter().any(|c| c.same_settings(&change)));
     if replaces && let SettingsRequest::Set(changes) = &change.request {
         // A refused replacement must not cost the waiting change its turn.
-        let mut copy = (*crate::state::config(cx).read(cx).snapshot()).clone();
-        if let Err(why) = settings_scope::apply(&mut copy, &change.scope, changes) {
+        // Checked on one copy of the live config, thrown away after.
+        let mut copy = crate::state::config(cx).read(cx).get().clone();
+        if let Err(why) = settings_scope::apply_to_copy(&mut copy, &change.scope, changes) {
             return Some(Err(why));
         }
     }
