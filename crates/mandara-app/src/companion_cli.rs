@@ -90,7 +90,7 @@ pub fn main(args: CompanionArgs) -> Result<()> {
             let s = companions::status(c);
             println!("installed {} ({})", path.display(), s.describe());
             if !s.usable() {
-                bail!("{} doesn't answer as the {} companion", path.display(), c.id);
+                bail!("{} isn't ready for this Mandara: {}", path.display(), s.describe());
             }
             Ok(())
         }

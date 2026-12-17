@@ -637,6 +637,7 @@ An explicit socket grant
 An image is already being prepared
 An include path is too long.
 An install finishing without a notification
+An install stopped halfway is undone first, which may change {path}: a copy of this binary is installed instead
 An install that was stopped halfway couldn't be undone ({error}); nothing else was changed
 An install that was stopped halfway was undone first, which changed {path}; run the install again
 An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}
@@ -645,6 +646,7 @@ An island per group
 An outline that thickens while focused, with the hint floating into it
 An outlined track whose small thumb grows and shows a check when on
 An update is already running
+An update that was stopped halfway couldn't be settled ({error}), so nothing was rolled back
 An-Nawawi's Forty
 Analects 1.1
 Analects 13.17
@@ -3732,7 +3734,7 @@ Installed {themes}
 Installed {themes}; skipped {skipped}
 Installed {version}
 Installed · {version}
-Installed · {version} (an update to {shell} is available)
+Installed · {version}: update it to {shell} before using it
 Installed, but not unlocked when you log in
 Installing
 Installing native packages is turned off in the App Installer settings
@@ -10374,6 +10376,7 @@ the count for clean
 the feed's structure is broken
 the file doesn't match its checksum
 the file to share
+the files were switched, but the record of the switch couldn't be removed ({error}); the next install or uninstall puts the previous files back first, so run the install again
 the installed copy isn't the published {version} build
 the new name
 the patch couldn't be used ({reason})
@@ -10791,10 +10794,10 @@ your default
 {path} already exists, so no command is added
 {path} changed after it was checked (an update finished there), so it wasn't installed; run the install again
 {path} changed while its companions were updating
-{path} couldn't be kept for a rollback ({error}), so the update was undone and Mandara is as it was
 {path} couldn't be put back ({error}); the file it replaced is kept at {kept}
 {path} couldn't be removed again ({error})
 {path} didn't say its version, so nothing was installed beside it
+{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`)
 {path} in the archive doesn't match update.json
 {path} in the archive isn't an executable
 {path} is a custom autostart entry; Mandara left it unchanged
@@ -10814,6 +10817,7 @@ your default
 {path} isn't a file (folders are never shared)
 {path} isn't a folder
 {path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again
+{path} isn't the binary this installer was started from any more, and an install stopped halfway there must be undone first; run the install from the release or build you want installed (`mandara install --latest`, or `target/release/mandara install`)
 {path} isn't writable; re-run `mandara install --companion {id}`
 {path} isn't writable; re-run `mandara install` to update it
 {path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again

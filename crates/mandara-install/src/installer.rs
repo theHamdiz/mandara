@@ -230,18 +230,34 @@ struct Stage {
     /// were staged for. When `exe` is the installed binary itself (nothing
     /// to copy), it must still be that file when the companions are written.
     shell_id: Option<String>,
+    /// The companions come from a build (beside a local binary, or a
+    /// source build), not from a signed release: each must answer as itself
+    /// for the shell's version before anything is replaced.
+    check_companions: bool,
 }
 
 impl Stage {
     /// The running binary (`facts`), with the packs beside it when it's an
     /// unpacked tarball (`<dir>/bin/mandara` and
     /// `<dir>/share/mandara/locales/<v>/`).
-    fn embedded(facts: &Facts) -> Stage {
-        let exe = facts.exe.clone();
+    /// `kept` is the copy of the running binary made before an undo could
+    /// change its path ([`Installer::keep_this`]): installed in its place.
+    fn embedded(facts: &Facts, kept: Option<&Kept>) -> Stage {
         let version = mandara_version::version().to_string();
-        let packs = exe.parent().and_then(Path::parent).map(|top| top.join("share").join(packs::DIR).join(&version)).map(|dir| Lang::ALL.into_iter().filter_map(|l| std::fs::read(dir.join(packs::file_name(l))).ok().map(|b| (l, b))).collect()).unwrap_or_default();
-        Stage { exe, desktop: files::DESKTOP_ENTRY.to_string(), icon: files::ICON_SVG.to_vec(), packs: (version, packs), companions: Vec::new(), shell_id: facts.exe_identity.clone() }
+        let packs = facts.exe.parent().and_then(Path::parent).map(|top| top.join("share").join(packs::DIR).join(&version)).map(|dir| Lang::ALL.into_iter().filter_map(|l| std::fs::read(dir.join(packs::file_name(l))).ok().map(|b| (l, b))).collect()).unwrap_or_default();
+        let (exe, shell_id) = match kept {
+            Some(k) => (k.path.clone(), k.identity.clone()),
+            None => (facts.exe.clone(), facts.exe_identity.clone()),
+        };
+        Stage { exe, desktop: files::DESKTOP_ENTRY.to_string(), icon: files::ICON_SVG.to_vec(), packs: (version, packs), companions: Vec::new(), shell_id, check_companions: false }
     }
+}
+
+/// A copy of the running binary, kept in the installer's temporary folder.
+struct Kept {
+    path: PathBuf,
+    /// Its identity ([`registry::identity`]).
+    identity: Option<String>,
 }
 
 /// The packs inside a release tarball for `version`.
@@ -264,6 +280,9 @@ pub struct Installer<'a> {
     paths: Paths,
     privilege: Privilege,
     tmp: Option<TempDir>,
+    /// The running binary, copied before an undo could change its path
+    /// ([`Self::keep_this`]): what "this binary" installs.
+    kept: Option<Kept>,
     /// The package databases were brought up to date in this run (or, in a
     /// dry run, would have been).
     synced: bool,
@@ -304,7 +323,7 @@ impl<'a> Installer<'a> {
         let prefix = args.prefix.as_deref().map(|p| facts.cwd.join(p));
         let paths = Paths::new(prefix.as_deref(), &facts.home, xdg);
         let privilege = Privilege::detect(facts.is_root, |p| host.has_program(p));
-        Installer { host, probe, facts, args, paths, privilege, tmp: None, synced: false, setup: None, layer: Layer::default(), root_files_skipped: false }
+        Installer { host, probe, facts, args, paths, privilege, tmp: None, kept: None, synced: false, setup: None, layer: Layer::default(), root_files_skipped: false }
     }
 
     pub fn paths(&self) -> &Paths {
@@ -446,6 +465,12 @@ impl<'a> Installer<'a> {
         if !self.preflight()? {
             self.say(Level::Info, t("Cancelled — nothing was changed."));
             return Ok(());
+        }
+        // The running binary is what "this binary" installs: an undo below
+        // may remove or replace the very file it runs from, so it is copied
+        // aside first.
+        if source == Source::This {
+            self.keep_this()?;
         }
         // An install stopped halfway goes first, so the shell and its
         // companions match again before anything is decided.
@@ -834,29 +859,35 @@ impl<'a> Installer<'a> {
     /// explicitly opts out. Local source builds have no release to check.
     fn verify_self(&mut self) -> Result<Stage, String> {
         self.say(Level::Step, "Checking this binary");
-        let exe = self.facts.exe.clone();
+        let stage = Stage::embedded(&self.facts, self.kept.as_ref());
         let version = mandara_version::version();
         if let Some(checkout) = self.facts.exe_checkout.clone() {
             self.say(Level::Ok, format!("{version} · local build from {} (no published checksum to check)", checkout.display()));
-            return self.with_companions(Stage::embedded(&self.facts));
+            return self.with_companions(stage);
         }
         if !self.facts.fingerprinted {
             self.say(Level::Ok, format!("{version} · local build, e.g. `cargo install` (no published checksum to check)"));
-            return self.with_companions(Stage::embedded(&self.facts));
+            return self.with_companions(stage);
         }
-        let bytes = std::fs::read(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+        // What is checked is what gets installed (the kept copy, when there
+        // is one).
+        let bytes = std::fs::read(&stage.exe).map_err(|e| format!("{}: {e}", stage.exe.display()))?;
         match self.self_check(&bytes, version, &platform::compiled_target()) {
             SelfCheck::Verified(what) => self.say(Level::Ok, format!("{version} · SHA-256 verified against {what}")),
             SelfCheck::Mismatch(why) | SelfCheck::Unavailable(why) if self.args.no_verify => self.say(Level::Warn, format!("{why}; installing anyway (--no-verify)")),
             SelfCheck::Mismatch(why) => return Err(format!("this binary doesn't match its release: {why}. Download the release again, or pass --no-verify to install it anyway")),
             SelfCheck::Unavailable(why) => return Err(tf("Could not verify this binary: {reason}. Mandara was not installed. Check your connection and try again.", &[("reason", &why)])),
         }
-        self.with_companions(Stage::embedded(&self.facts))
+        drop(bytes);
+        self.with_companions(stage)
     }
 
-    /// `stage` with the running binary's companions ([`Self::companions_for_this`]).
+    /// `stage` with the running binary's companions ([`Self::companions_for_this`]);
+    /// those of a local build must answer for its version before anything
+    /// is replaced.
     fn with_companions(&mut self, mut stage: Stage) -> Result<Stage, String> {
         stage.companions = self.companions_for_this()?;
+        stage.check_companions = self.facts.exe_checkout.is_some() || !self.facts.fingerprinted;
         Ok(stage)
     }
 
@@ -1085,7 +1116,7 @@ impl<'a> Installer<'a> {
             companions.push((c, self.fetch_companion(c, &base, &version, &sums)?));
         }
         let shell_id = registry::identity(&exe);
-        Ok(Some(Stage { exe, desktop, icon, packs: (version, packs), companions, shell_id }))
+        Ok(Some(Stage { exe, desktop, icon, packs: (version, packs), companions, shell_id, check_companions: false }))
     }
 
     /// A release build from source (`cargo xtask build`). `None` in a dry run.
@@ -1166,7 +1197,7 @@ impl<'a> Installer<'a> {
             companions.push((c, built));
         }
         let shell_id = registry::identity(&exe);
-        Ok(Some(Stage { exe, desktop, icon, packs: (built_version, packs), companions, shell_id }))
+        Ok(Some(Stage { exe, desktop, icon, packs: (built_version, packs), companions, shell_id, check_companions: true }))
     }
 
     /// The second word of `<tool> --version`.
@@ -1295,12 +1326,30 @@ impl<'a> Installer<'a> {
             }
             _ => Ok(()),
         };
-        files::install_checked(&pairs, &checked).map_err(|e| install_error(&e))?;
+        // A built companion (beside a local build, or from a source build;
+        // not from the signed release) must answer as itself for this
+        // shell's version before anything is replaced: asked of the very
+        // copy that would be renamed into place (or the installed file, when
+        // it is the companion itself and stays). One that doesn't (an older
+        // build left beside a newer `mandara`) stops the install with the
+        // installed pair untouched.
+        let shell_version = stage.packs.0.clone();
+        let mut verify = |src: &Path, dst: &Path, file: &Path| {
+            let Some(c) = stage.check_companions.then(|| companions.iter().zip(&dests).find(|(_, d)| d.as_path() == dst).map(|((c, _), _)| *c)).flatten() else { return Ok(()) };
+            match self.companion_problem(c, file, &shell_version) {
+                None => Ok(()),
+                Some(problem) => Err(std::io::Error::other(tf(
+                    "{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`)",
+                    &[("path", &src.display()), ("title", &mandara_i18n::tr(c.title)), ("version", &shell_version), ("problem", &problem), ("package", &c.package)],
+                ))),
+            }
+        };
+        files::install_verified(&pairs, &checked, &mut verify).map_err(|e| install_error(&e))?;
         // Checked, and reported, before the lock is released.
         let version = self.run(Cmd::new(&[bin.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).filter(|o| o.success).and_then(|o| o.stdout.lines().next().map(|l| l.split_once(' ').map_or(l, |(_, v)| v).to_string())).unwrap_or_else(|| "installed".into());
         self.say(Level::Ok, format!("{} ({version})", bin.display()));
-        // Each companion must answer as itself, for this version.
-        let shell_version = stage.packs.0.clone();
+        // Each companion must answer as itself, for this version, once in
+        // place too.
         for (c, dest) in companions.iter().map(|(c, _)| *c).zip(dests) {
             let title = mandara_i18n::tr(c.title);
             match self.companion_problem(c, &dest, &shell_version) {
@@ -1356,6 +1405,45 @@ impl<'a> Installer<'a> {
         Ok(())
     }
 
+    /// Copies the running binary into the temporary folder when an
+    /// install stopped halfway is about to be undone in the folder it runs
+    /// from: undoing it may remove that file (a fresh install it was part
+    /// of) or put an older one at its path (an upgrade). The copy is of the
+    /// running binary itself (its identity checked on the open file, which
+    /// is what is copied), and it is what gets checked and installed. When
+    /// the path no longer holds the running binary and there is no other
+    /// way to name it, nothing is changed and you are told to run the
+    /// install from the release or build you want.
+    fn keep_this(&mut self) -> Result<(), String> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let bin = self.paths.binary();
+        if self.dry() || self.kept.is_some() || !files::interrupted(&bin) {
+            return Ok(());
+        }
+        let folder = |p: &Path| p.parent().and_then(|d| std::fs::canonicalize(d).ok());
+        if folder(&self.facts.exe).is_none() || folder(&self.facts.exe) != std::fs::canonicalize(&self.paths.bin_dir).ok() {
+            return Ok(());
+        }
+        let exe = self.facts.exe.clone();
+        let refused = || tf("{path} isn't the binary this installer was started from any more, and an install stopped halfway there must be undone first; run the install from the release or build you want installed (`mandara install --latest`, or `target/release/mandara install`)", &[("path", &exe.display())]);
+        let running = self.facts.exe_identity.clone().ok_or_else(refused)?;
+        // The path, while it is still the running binary; on Linux the
+        // running image itself otherwise.
+        let images: &[&Path] = if cfg!(target_os = "linux") { &[exe.as_path(), Path::new("/proc/self/exe")] } else { &[exe.as_path()] };
+        let mut source = images.iter().filter_map(|p| std::fs::File::open(p).ok()).find(|f| f.metadata().ok().as_ref().and_then(registry::identity_of).as_ref() == Some(&running)).ok_or_else(refused)?;
+        let path = self.tmp()?.join(files::BINARY);
+        let copied = (|| {
+            let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+            std::io::copy(&mut source, &mut out)?;
+            out.set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
+            out.sync_all()
+        })();
+        copied.map_err(|e| format!("{}: {e}", path.display()))?;
+        self.say(Level::Detail, tf("An install stopped halfway is undone first, which may change {path}: a copy of this binary is installed instead", &[("path", &exe.display())]));
+        self.kept = Some(Kept { identity: registry::identity(&path), path });
+        Ok(())
+    }
+
     /// [`Self::undo_interrupted`] for a caller holding the shell's lock
     /// (never in a dry run); `true` when it changed any file.
     fn undo_locked(&mut self, bin: &Path) -> Result<bool, String> {
@@ -1404,8 +1492,12 @@ impl<'a> Installer<'a> {
             }
         }
         // A shell that is a link into another folder runs from there, and
-        // looks for its companions there: none are written beside the link.
+        // looks for its companions there: none are written beside a link
+        // the install keeps (the shell staged is that file itself). One the
+        // switch replaces with the new shell is no obstacle: that shell
+        // then runs from this folder and finds them here.
         if !out.is_empty()
+            && shell_kept
             && let Some(target) = link_elsewhere(bin)
         {
             return Err(tf("{path} is a link to {target}, which looks for its companions beside itself: install with that prefix, or replace the link with Mandara itself; nothing was changed", &[("path", &bin.display()), ("target", &target.display())]));
@@ -2033,11 +2125,6 @@ impl<'a> Installer<'a> {
     }
 }
 
-/// Whether an rc.conf value (`sysrc -n` output) means yes: `YES`, `TRUE`,
-/// `ON` or `1`, any case, as rc.subr's `checkyesno` reads it.
-/// Why the shell and its companions couldn't be switched: the first error,
-/// then each switched file that couldn't be put back and where the file it
-/// replaced is kept, in the user's language.
 /// Where `bin` really is when it is a link to a file in another folder
 /// (`None`: a file, a link within its own folder, or nothing).
 fn link_elsewhere(bin: &Path) -> Option<PathBuf> {
@@ -2049,6 +2136,9 @@ fn link_elsewhere(bin: &Path) -> Option<PathBuf> {
     (target.parent() != Some(folder.as_path())).then_some(target)
 }
 
+/// Why the shell and its companions couldn't be switched: the first error,
+/// then each switched file that couldn't be put back and where the file it
+/// replaced is kept, in the user's language.
 fn install_error(e: &files::InstallError) -> String {
     let mut out = format!("{}: {}", e.path.display(), e.error);
     for lost in &e.unrestored {
@@ -2069,6 +2159,8 @@ fn lock_error(e: &LockError) -> String {
     }
 }
 
+/// Whether an rc.conf value (`sysrc -n` output) means yes: `YES`, `TRUE`,
+/// `ON` or `1`, any case, as rc.subr's `checkyesno` reads it.
 fn rc_yes(value: &str) -> bool {
     matches!(value.trim().to_ascii_uppercase().as_str(), "YES" | "TRUE" | "ON" | "1")
 }

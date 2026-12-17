@@ -854,8 +854,9 @@ changes nothing.
 the same release as the shell (its own archive, checked against the signed
 `SHA256SUMS`), from beside a local build, or built with `--from-source`
 (`cargo xtask build`; without companions it passes `--no-companions`).
-Companions already installed are kept at the shell's version; `mandara
-uninstall` removes them.
+A built companion must answer as itself for the shell's version before
+anything is replaced. Companions already installed are kept at the
+shell's version; `mandara uninstall` removes them.
 
 Every release also carries version-less copies of the tarballs
 (`mandara-<target>.tar.gz`), so

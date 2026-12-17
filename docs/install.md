@@ -150,10 +150,16 @@ AI Shell Agent**, or now with `--companion agent`. Companions already
 installed are kept at the shell's version, and they live right beside
 `mandara`. One exception: if a companion's download fails during a
 self-update, the new Mandara stays installed beside the old companion and
-the update says so; install the companion again with
-`mandara companion install agent` (or in Studio). The shell and its companions are switched together; an install
-that is stopped between the two (killed, or the machine went down) is undone
-by the next `mandara install` or `mandara uninstall`, which says so.
+the update says so. The old companion can't serve the new Mandara, so
+reopen Studio first and press **Update** under AI Shell Agent, or run
+`mandara companion install agent` (a Mandara still running the previous
+version needs a restart before it uses the new agent). The shell and
+its companions are switched together; an install that is stopped between
+the two (killed, or the machine went down) is undone by the next
+`mandara install` or `mandara uninstall`, which says so. A companion from
+a local build must answer for the shell's version before anything is
+replaced, so an older `mandara-agent` left beside a newer `mandara` stops
+the install with nothing changed.
 
 ### Languages
 

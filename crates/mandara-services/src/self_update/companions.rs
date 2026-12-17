@@ -77,7 +77,8 @@ pub enum State {
     /// Not installed next to the shell.
     Missing,
     /// Speaks this shell's protocol. `current`: the same version as the
-    /// shell (otherwise it works, but an update brings it in line).
+    /// shell. One of another release refuses this shell's requests, so it
+    /// must be updated before it can be used.
     Ready { version: String, current: bool },
     /// Speaks another protocol: it must be updated before it can be used.
     Incompatible { version: String, protocol: u32 },
@@ -118,9 +119,12 @@ pub struct Status {
 }
 
 impl Status {
-    /// The companion can serve requests from this shell.
+    /// The companion can serve requests from this shell: it speaks its
+    /// protocol and is its release (one of another release refuses every
+    /// request, `command_agent::decode`; that check still stands for one
+    /// replaced after this status was read).
     pub fn usable(&self) -> bool {
-        matches!(self.state, State::Ready { .. })
+        matches!(self.state, State::Ready { current: true, .. })
     }
 
     /// One line for people (translated).
@@ -128,7 +132,7 @@ impl Status {
         match &self.state {
             State::Missing => t("Not installed").to_string(),
             State::Ready { version, current: true } => tf("Installed · {version}", &[("version", version)]),
-            State::Ready { version, current: false } => tf("Installed · {version} (an update to {shell} is available)", &[("version", version), ("shell", &super::running_version())]),
+            State::Ready { version, current: false } => tf("Installed · {version}: update it to {shell} before using it", &[("version", version), ("shell", &super::running_version())]),
             State::Incompatible { version, .. } => tf("Version {version} doesn't match this Mandara; update it", &[("version", version)]),
             State::Broken { reason } => tf("Not working: {reason}", &[("reason", reason)]),
         }
@@ -398,16 +402,30 @@ fn same_file(a: &Path, b: &Path) -> bool {
 ///
 /// Call with the shell locked ([`lock_for`]).
 fn commit(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn Fn() -> bool) -> std::io::Result<()> {
+    commit_with(dest, bin, shell_backup, same_release, &access)
+}
+
+/// [`commit`], with `access` saying what you may do with the file at a
+/// path ([`access`]).
+fn commit_with(dest: &Path, bin: &[u8], shell_backup: &Path, same_release: &dyn Fn() -> bool, access: &dyn Fn(&Path) -> Access) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
-    // Already this very file (a repair or reinstall of the same version):
-    // nothing is replaced, so no rollback copy is made of it either; only
-    // its permission to run is put back when it lost it.
+    // Already this very file (a repair or reinstall of the same version)
+    // that you can run: nothing is replaced, so no rollback copy is made of
+    // it either. Yours but not runnable: its permission to run is put back
+    // in place. Someone else's that you can't run: it is replaced below by
+    // a copy of your own, as any other file is (when the folder lets you).
     if holds(dest, bin) {
-        if !executable(dest) {
-            std::fs::set_permissions(dest, std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
+        match access(dest) {
+            Access::Run => return Ok(()),
+            Access::Repair => {
+                std::fs::set_permissions(dest, std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
+                if access(dest) == Access::Run {
+                    return Ok(());
+                }
+            }
+            Access::Neither => {}
         }
-        return Ok(());
     }
     let dir = dest.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
@@ -585,7 +603,7 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
                 }
                 if now == before {
                     commit(&path, &bin, &shell_backup, &|| same_release(companion, &path, &shell_backup)).map_err(|e| format!("{}: {e}", path.display()))?;
-                } else if !(holds(&path, &bin) && executable(&path)) {
+                } else if !replaced_with(&path, &bin, &access) {
                     return Err(tf("another install changed {path} meanwhile", &[("path", &path.display())]));
                 }
                 Ok(true)
@@ -608,15 +626,40 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
     out
 }
 
-/// Whether the file at `path` may be run by its owner (the mode installs
-/// give it, [`MODE_EXECUTABLE`], or any other with that bit).
-fn executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & OWNER_EXECUTE != 0)
+/// Whether another install that replaced the companion at `path` while
+/// an update downloaded it put there exactly the file the update would
+/// write (`bin`), one you can run (`access`): only then does it count as
+/// updated.
+fn replaced_with(path: &Path, bin: &[u8], access: &dyn Fn(&Path) -> Access) -> bool {
+    holds(path, bin) && access(path) == Access::Run
 }
 
-/// The owner's execute bit.
-const OWNER_EXECUTE: u32 = 0o100;
+/// What you (the user running Mandara) may do with an installed file.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Access {
+    /// Run it (the kernel's own execute check for you: owner, group and
+    /// other bits, ACLs, root).
+    Run,
+    /// Not run it, but it is yours, so its mode can be put back.
+    Repair,
+    /// Neither: it is someone else's, or not a file.
+    Neither,
+}
+
+/// [`Access`] to the file at `path`.
+fn access(path: &Path) -> Access {
+    use std::os::unix::fs::MetadataExt as _;
+    let Ok(meta) = std::fs::metadata(path) else { return Access::Neither };
+    if !meta.is_file() {
+        Access::Neither
+    } else if rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok() {
+        Access::Run
+    } else if meta.uid() == rustix::process::geteuid().as_raw() {
+        Access::Repair
+    } else {
+        Access::Neither
+    }
+}
 
 /// Whether the file at `path` holds exactly `bytes`, compared as it is
 /// read (never a second copy in memory).
@@ -720,6 +763,24 @@ mod tests {
         assert_eq!(over, State::Broken { reason: "its answer is too long".into() });
     }
 
+    /// A companion of another release (kept beside a new shell after its
+    /// update failed) refuses that shell's requests, so it isn't usable, and
+    /// its status says it must be updated first; only this release's is.
+    #[test]
+    fn only_the_shells_own_release_is_usable() {
+        let version = super::super::running_version();
+        let status = |state| Status { id: AGENT.id, title: AGENT.title, binary: AGENT.binary, path: PathBuf::new(), size: None, state, ownership: Ownership::SelfManaged, note: None };
+        let current = status(State::Ready { version: version.into(), current: true });
+        assert!(current.usable());
+        let older = status(State::Ready { version: "0.0.1".into(), current: false });
+        assert!(!older.usable(), "it would refuse every request");
+        let said = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || older.describe());
+        assert_eq!(said, format!("Installed · 0.0.1: update it to {version} before using it"));
+        for state in [State::Missing, State::Incompatible { version: "9".into(), protocol: 0 }, State::Broken { reason: "x".into() }] {
+            assert!(!status(state).usable());
+        }
+    }
+
     /// Answers that aren't handshakes are explained in the user's language.
     #[test]
     fn malformed_answers_are_explained() {
@@ -814,18 +875,53 @@ mod tests {
     /// reinstall, in place: no rollback copy is made of it.
     #[test]
     fn a_matching_companion_that_cant_run_gets_its_permission_back() {
-        use std::os::unix::fs::PermissionsExt as _;
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         let dir = tempfile::tempdir().unwrap();
         let (exe, agent) = (dir.path().join("mandara"), dir.path().join(AGENT.binary));
         let shell_backup = install::backup_path(&exe);
         std::fs::write(&shell_backup, b"\x7fELF previous").unwrap();
         std::fs::write(&agent, b"\x7fELF agent").unwrap();
         std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(!executable(&agent));
+        assert_eq!(access(&agent), Access::Repair, "yours, not runnable");
+        let inode = std::fs::metadata(&agent).unwrap().ino();
         commit(&agent, b"\x7fELF agent", &shell_backup).unwrap();
         assert_eq!(std::fs::metadata(&agent).unwrap().permissions().mode() & 0o777, MODE_EXECUTABLE);
+        assert_eq!(std::fs::metadata(&agent).unwrap().ino(), inode, "repaired in place");
+        assert_eq!(access(&agent), Access::Run);
         assert!(!install::backup_path(&agent).exists(), "nothing was replaced, so nothing is kept");
         assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent");
+    }
+
+    /// A matching companion you can't run and can't repair (another
+    /// account's, even with its owner's execute bit) is replaced through
+    /// staging by a copy of your own that you can run; a concurrent
+    /// replacement counts as updated only when you can run it.
+    #[test]
+    fn a_matching_companion_you_cant_run_is_replaced_by_your_own() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, agent) = (dir.path().join("mandara"), dir.path().join(AGENT.binary));
+        let shell_backup = install::backup_path(&exe);
+        std::fs::write(&agent, b"\x7fELF agent").unwrap();
+        // Mode 0744 is runnable by its owner only; this one belongs to
+        // "another account" (what the kernel would answer for you).
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o744)).unwrap();
+        let inode = std::fs::metadata(&agent).unwrap().ino();
+        let foreign = |p: &Path| if std::fs::metadata(p).is_ok_and(|m| m.ino() == inode) { Access::Neither } else { access(p) };
+        assert!(!replaced_with(&agent, b"\x7fELF agent", &foreign), "a replacement you can't run isn't an update");
+        commit_with(&agent, b"\x7fELF agent", &shell_backup, &|| true, &foreign).unwrap();
+        let meta = std::fs::metadata(&agent).unwrap();
+        assert_ne!(meta.ino(), inode, "a new file, not the other account's");
+        assert_eq!((meta.uid(), meta.permissions().mode() & 0o777), (rustix::process::geteuid().as_raw(), MODE_EXECUTABLE));
+        assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent");
+        assert!(staged_files(dir.path()).is_empty());
+        assert!(replaced_with(&agent, b"\x7fELF agent", &access));
+        assert!(!replaced_with(&agent, b"\x7fELF other", &access));
+        // Yours without any execute bit: neither runnable nor an update.
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!replaced_with(&agent, b"\x7fELF agent", &access));
+        assert_eq!(access(&dir.path().join("absent")), Access::Neither);
+        assert_eq!(access(dir.path()), Access::Neither, "a folder is no companion");
     }
 
     fn staged_files(dir: &Path) -> Vec<String> {

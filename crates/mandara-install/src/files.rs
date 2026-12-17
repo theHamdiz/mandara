@@ -133,7 +133,9 @@ pub struct Unrestored {
 /// 3. Each is renamed into place. An error puts every replaced file back
 ///    (and removes one that wasn't there before); the journal stays only
 ///    when something couldn't be.
-/// 4. The journal goes, then the kept copies.
+/// 4. The journal goes, then the kept copies. A journal that can't be
+///    removed keeps them, and the install fails: the next install or
+///    uninstall undoes the switch with them ([`undo_interrupted`]).
 ///
 /// Installing a file over itself is a no-op. On error, the destination
 /// concerned is returned with the error, and with every switched
@@ -147,7 +149,17 @@ pub fn install_binaries(pairs: &[(&Path, &Path)]) -> Result<(), InstallError> {
 /// open and before anything is copied from it: what is copied is exactly
 /// the file it accepted, whatever its path holds by then.
 pub fn install_checked(pairs: &[(&Path, &Path)], check: &dyn Fn(&Path, &std::fs::File) -> std::io::Result<()>) -> Result<(), InstallError> {
-    finish(prepare_checked(pairs, check)?, &mut |_| {})
+    install_verified(pairs, check, &mut |_, _, _| Ok(()))
+}
+
+/// [`install_checked`], with `verify` asked about every destination's
+/// file once all are staged and before any is switched: `(src, dst,
+/// file)`, where `file` is the staged copy that would be renamed to `dst`
+/// (closed, so it can be run), or `dst` itself when `src` already is that
+/// file and it stays. An error there changes nothing: every staged and kept
+/// copy goes, and the installed files stay as they were.
+pub fn install_verified(pairs: &[(&Path, &Path)], check: &dyn Fn(&Path, &std::fs::File) -> std::io::Result<()>, verify: &mut dyn FnMut(&Path, &Path, &Path) -> std::io::Result<()>) -> Result<(), InstallError> {
+    finish(prepare_checked(pairs, check, verify)?, &mut |_| {})
 }
 
 /// A switch staged by [`prepare`] and not yet made: each destination with
@@ -162,12 +174,11 @@ pub(crate) struct Switch<'a> {
 /// Steps 1 and 2 of [`install_binaries`].
 #[cfg(test)]
 pub(crate) fn prepare<'a>(pairs: &[(&Path, &'a Path)]) -> Result<Switch<'a>, InstallError> {
-    prepare_checked(pairs, &|_, _| Ok(()))
+    prepare_checked(pairs, &|_, _| Ok(()), &mut |_, _, _| Ok(()))
 }
 
-/// [`prepare`] with the check of [`install_checked`].
-fn prepare_checked<'a>(pairs: &[(&Path, &'a Path)], check: &dyn Fn(&Path, &std::fs::File) -> std::io::Result<()>) -> Result<Switch<'a>, InstallError> {
-    use mandara_version::companions::identity;
+/// [`prepare`] with the check and verification of [`install_verified`].
+fn prepare_checked<'a>(pairs: &[(&Path, &'a Path)], check: &dyn Fn(&Path, &std::fs::File) -> std::io::Result<()>, verify: &mut dyn FnMut(&Path, &Path, &Path) -> std::io::Result<()>) -> Result<Switch<'a>, InstallError> {
     use std::os::unix::fs::PermissionsExt as _;
     // Never over the record of a switch still to be undone.
     if let Some(&(_, first)) = pairs.first()
@@ -177,8 +188,12 @@ fn prepare_checked<'a>(pairs: &[(&Path, &'a Path)], check: &dyn Fn(&Path, &std::
     }
     let mut entries = Vec::with_capacity(pairs.len());
     let mut before = Vec::with_capacity(pairs.len());
+    // What `verify` is asked about: each staged copy (by its place in
+    // `entries`) or a destination that stays as it is.
+    let mut to_verify: Vec<(&Path, &'a Path, Option<usize>)> = Vec::with_capacity(pairs.len());
     for &(src, dst) in pairs {
         if same_file(src, dst) {
+            to_verify.push((src, dst, None));
             continue;
         }
         let at = |error: std::io::Error| InstallError { path: dst.to_path_buf(), error, unrestored: Vec::new() };
@@ -188,16 +203,18 @@ fn prepare_checked<'a>(pairs: &[(&Path, &'a Path)], check: &dyn Fn(&Path, &std::
         std::io::copy(&mut source, tmp.as_file_mut()).map_err(at)?;
         tmp.as_file().set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE)).map_err(at)?;
         tmp.as_file().sync_all().map_err(at)?;
-        // What the destination is before the switch, then kept.
-        let was = identity(dst);
-        let kept = match dst.symlink_metadata() {
-            Ok(_) => keep(dst).map(Some),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
-        .map_err(at)?;
+        // What the destination is before the switch (the entry itself,
+        // never what a link leads to), then kept.
+        let was = entry_identity(dst).map_err(at)?;
+        let kept = if was.is_some() { Some(keep(dst).map_err(at)?) } else { None };
+        to_verify.push((src, dst, Some(entries.len())));
         entries.push((tmp.into_temp_path(), dst, kept));
         before.push(was);
+    }
+    // Everything is staged (and closed): checked before anything switches.
+    for (src, dst, staged) in to_verify {
+        let file = staged.map_or(dst, |i| &*entries[i].0);
+        verify(src, dst, file).map_err(|error| InstallError { path: dst.to_path_buf(), error, unrestored: Vec::new() })?;
     }
     // Beside the first destination given, even when that one is already
     // in place: the one place the next install looks.
@@ -236,8 +253,10 @@ pub(crate) fn finish(switch: Switch<'_>, switched: &mut dyn FnMut(&Path)) -> Res
                 // Everything is back: nothing is left to undo. What
                 // couldn't be put back stays journaled (and its file kept),
                 // so the next install finishes it.
+                // (One that can't be removed names only files that are
+                // back: undoing it changes nothing.)
                 if unrestored.is_empty() {
-                    remove_journal(journal.as_deref());
+                    let _ = remove_journal(journal.as_deref());
                 }
                 return Err(InstallError { path: dst.to_path_buf(), error: e.error, unrestored });
             }
@@ -249,10 +268,18 @@ pub(crate) fn finish(switch: Switch<'_>, switched: &mut dyn FnMut(&Path)) -> Res
         }
     }
     // Done: the journal goes before the copies it names, so a journal
-    // always finds what it needs to undo the switch. (One that can't be
-    // removed only makes the next install undo this one before it installs
-    // again.)
-    remove_journal(journal.as_deref());
+    // always finds what it needs to undo the switch. One that can't be
+    // removed keeps them all: the next install or uninstall undoes this
+    // switch with them before it does anything else.
+    if let (Some(path), Err(error)) = (journal.as_deref(), remove_journal(journal.as_deref())) {
+        for (_, kept) in done {
+            if let Some(kept) = kept {
+                let _ = kept.keep();
+            }
+        }
+        let error = std::io::Error::new(error.kind(), mandara_i18n::tf("the files were switched, but the record of the switch couldn't be removed ({error}); the next install or uninstall puts the previous files back first, so run the install again", &[("error", &error)]));
+        return Err(InstallError { path: path.to_path_buf(), error, unrestored: Vec::new() });
+    }
     // The replaced files are dropped (removed) here.
     drop(done);
     Ok(())
@@ -278,15 +305,15 @@ fn journal_path(first: &Path) -> PathBuf {
 /// renamed into place), the file's it replaces (`before`) and its kept
 /// copy's (the same file when kept as a hard link).
 fn write_journal(first: &Path, entries: &[(tempfile::TempPath, &Path, Option<tempfile::TempPath>)], before: &[Option<String>]) -> std::io::Result<PathBuf> {
-    use mandara_version::companions::{encode_path, identity};
+    use mandara_version::companions::encode_path;
     use std::io::Write as _;
     let name = |p: &Path| p.file_name().map(|n| encode_path(Path::new(n))).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, p.display().to_string()));
     let id = |id: Option<String>| id.as_deref().map_or_else(|| NONE_FIELD.to_string(), |id| encode_path(Path::new(id)));
     let mut text = format!("{JOURNAL_HEADER}\n");
     for ((staged, dst, kept), was) in entries.iter().zip(before) {
-        let new = identity(staged).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, staged.display().to_string()))?;
+        let new = entry_identity(staged)?.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, staged.display().to_string()))?;
         let kept_name = kept.as_deref().map(name).transpose()?.unwrap_or_else(|| NONE_FIELD.to_string());
-        let kept_id = kept.as_deref().and_then(identity);
+        let kept_id = kept.as_deref().map(entry_identity).transpose()?.flatten();
         text.push_str(&format!("{} {} {kept_name} {} {} {}\n", name(dst)?, name(staged)?, id(Some(new)), id(was.clone()), id(kept_id)));
     }
     let path = journal_path(first);
@@ -300,12 +327,35 @@ fn write_journal(first: &Path, entries: &[(tempfile::TempPath, &Path, Option<tem
     Ok(path)
 }
 
-fn remove_journal(journal: Option<&Path>) {
+/// Removes the journal (one already gone counts as removed).
+fn remove_journal(journal: Option<&Path>) -> std::io::Result<()> {
     if let Some(journal) = journal {
-        let _ = std::fs::remove_file(journal);
+        match std::fs::remove_file(journal) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
         if let Ok(d) = std::fs::File::open(parent(journal)) {
             let _ = d.sync_all();
         }
+    }
+    Ok(())
+}
+
+/// What the entry at `path` is, never following a link: a file's identity
+/// ([`mandara_version::companions::identity_of`]), or the link's (or any
+/// other entry's) own, so a link, dangling or not, is told apart from what
+/// it leads to and from nothing at all. `None`: there is nothing there. Any
+/// other error is returned, never taken for either.
+fn entry_identity(path: &Path) -> std::io::Result<Option<String>> {
+    use std::os::unix::fs::MetadataExt as _;
+    match path.symlink_metadata() {
+        Ok(m) if m.is_file() => Ok(mandara_version::companions::identity_of(&m)),
+        Ok(m) => {
+            let kind = if m.file_type().is_symlink() { "link" } else { "other" };
+            Ok(Some(format!("{kind} {} {} {} {} {}", m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec())))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -334,13 +384,25 @@ enum Stands {
 }
 
 impl Journaled {
-    fn stands(&self) -> Stands {
-        let now = mandara_version::companions::identity(&self.dst);
-        match now.as_deref() {
+    /// Where the destination stands, judged by the entry itself (a link
+    /// is never followed). One whose entry can't be read is an error: it is
+    /// neither the file nor nothing.
+    fn stands(&self) -> std::io::Result<Stands> {
+        let now = entry_identity(&self.dst).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", self.dst.display())))?;
+        Ok(match now.as_deref() {
             Some(id) if id == self.new => Stands::New,
             Some(id) if self.before.as_deref() == Some(id) || self.kept_id.as_deref() == Some(id) => Stands::Before,
-            None if self.before.is_none() && self.dst.symlink_metadata().is_err() => Stands::Before,
+            None if self.before.is_none() => Stands::Before,
             _ => Stands::Changed,
+        })
+    }
+
+    /// Whether what it was before can be put back: there was nothing, or
+    /// its kept copy is still there.
+    fn restorable(&self) -> std::io::Result<bool> {
+        match &self.kept {
+            None => Ok(true),
+            Some(kept) => entry_identity(kept).map(|id| id.is_some()).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", kept.display()))),
         }
     }
 }
@@ -391,7 +453,11 @@ pub fn interrupted(first: &Path) -> bool {
 /// staged and kept copies go. Files are put back before any copy is
 /// removed, and the journal goes last, so an undo stopped at any point
 /// finishes when run again. A journal that can't be read, or names
-/// anything but a file in its folder, is removed.
+/// anything but a file in its folder, is removed. Where each destination
+/// stands is judged by the entry itself (a link, dangling or not, is never
+/// followed); one that can't be looked at stops the undo with an error and
+/// the journal stays. A switched destination whose kept copy is gone can't
+/// be put back, so the switch then stands as it is.
 pub fn undo_interrupted(first: &Path) -> std::io::Result<Vec<PathBuf>> {
     let journal = journal_path(first);
     let text = match std::fs::read_to_string(&journal) {
@@ -404,10 +470,17 @@ pub fn undo_interrupted(first: &Path) -> std::io::Result<Vec<PathBuf>> {
         _ => Ok(()),
     };
     let entries = read_journal(&text, parent(first)).unwrap_or_default();
-    let stands: Vec<Stands> = entries.iter().map(Journaled::stands).collect();
+    let stands = entries.iter().map(Journaled::stands).collect::<std::io::Result<Vec<Stands>>>()?;
+    // A kept copy that is gone (removed by hand) can't be put back: the
+    // switch then stands as it is, as when something changed since, rather
+    // than leave a journal no undo can finish.
+    let mut restorable = true;
+    for (e, _) in entries.iter().zip(&stands).filter(|(_, s)| **s == Stands::New) {
+        restorable &= e.restorable()?;
+    }
     let mut undone = Vec::new();
     // 1. Put back, newest first, only when nothing changed since.
-    if !stands.contains(&Stands::Changed) {
+    if restorable && !stands.contains(&Stands::Changed) {
         for (e, _) in entries.iter().zip(&stands).rev().filter(|(_, s)| **s == Stands::New) {
             match &e.kept {
                 Some(kept) => std::fs::rename(kept, &e.dst).map_err(|err| std::io::Error::new(err.kind(), format!("{}: {err}", e.dst.display())))?,
@@ -926,6 +999,132 @@ mod tests {
         let failed = install_checked(&[(&new_shell, &shell), (&new_agent, &agent)], &only).unwrap_err();
         assert_eq!(failed.path, shell);
         assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 2".to_vec(), b"agent 2".to_vec()));
+        assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
+    }
+
+    /// Both files switched, then the journal couldn't be removed (here a
+    /// folder took its name): the install fails and keeps every replaced
+    /// file, so once the journal can be read again the next install puts
+    /// the previous pair back with them, instead of failing on copies
+    /// that are gone.
+    #[test]
+    fn a_journal_that_cant_be_removed_keeps_the_replaced_files() {
+        let (_dir, bin, src) = pair_fixture();
+        let (shell, agent) = (bin.join("mandara"), bin.join("mandara-agent"));
+        let switch = prepare(&[(&src.join("mandara"), &shell), (&src.join("mandara-agent"), &agent)]).unwrap();
+        let journal = journal_path(&shell);
+        let text = std::fs::read(&journal).unwrap();
+        let failed = finish(switch, &mut |dst| {
+            if dst == agent {
+                std::fs::remove_file(&journal).unwrap();
+                std::fs::create_dir(&journal).unwrap();
+                std::fs::write(journal.join("x"), b"").unwrap();
+            }
+        })
+        .unwrap_err();
+        assert_eq!(failed.path, journal);
+        assert!(failed.unrestored.is_empty(), "{failed:?}");
+        assert!(failed.error.to_string().contains("record of the switch couldn't be removed"), "{}", failed.error);
+        assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 2".to_vec(), b"agent 2".to_vec()));
+        let kept: Vec<String> = names(&bin).into_iter().filter(|n| n.ends_with(KEPT_SUFFIX)).collect();
+        assert_eq!(kept.len(), 2, "both replaced files are kept: {:?}", names(&bin));
+        // The journal is readable again: the next install undoes the switch.
+        std::fs::remove_dir_all(&journal).unwrap();
+        std::fs::write(&journal, text).unwrap();
+        let mut undone = undo_interrupted(&shell).unwrap();
+        undone.sort();
+        assert_eq!(undone, [shell.clone(), agent.clone()]);
+        assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
+        assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
+    }
+
+    /// A destination that is a link is recorded as the link itself: an
+    /// agent that is a dangling link the switch never reached counts as
+    /// unchanged, so the shell is put back, and the link stays as it was.
+    /// So does a link to a file.
+    #[test]
+    fn an_unchanged_link_counts_as_unchanged_when_undoing() {
+        for dangling in [true, false] {
+            let (dir, bin, src) = pair_fixture();
+            let (shell, agent) = (bin.join("mandara"), bin.join("mandara-agent"));
+            std::fs::remove_file(&agent).unwrap();
+            let target = dir.path().join("agent-elsewhere");
+            if !dangling {
+                std::fs::write(&target, b"agent 1").unwrap();
+            }
+            std::os::unix::fs::symlink(&target, &agent).unwrap();
+            stopped_after_the_shell(&src, &shell, &agent);
+            assert_eq!(undo_interrupted(&shell).unwrap(), std::slice::from_ref(&shell), "dangling: {dangling}");
+            assert_eq!(std::fs::read(&shell).unwrap(), b"shell 1");
+            assert_eq!(std::fs::read_link(&agent).unwrap(), target);
+            assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
+        }
+    }
+
+    /// An absent entry, a dangling link and one that can't be looked at
+    /// are told apart: the last is an error, never "nothing there", so an
+    /// undo stops and keeps its journal.
+    #[test]
+    fn entries_are_identified_without_following_links() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let (file, link) = (dir.path().join("file"), dir.path().join("link"));
+        assert_eq!(entry_identity(&file).unwrap(), None);
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let dangling = entry_identity(&link).unwrap().unwrap();
+        assert!(dangling.starts_with("link "), "{dangling}");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(entry_identity(&link).unwrap().unwrap(), dangling, "the link, not what it leads to");
+        assert_eq!(entry_identity(&file).unwrap(), mandara_version::companions::identity(&file));
+        // A folder that can't be searched: its entries can't be looked at.
+        let closed = dir.path().join("closed");
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::write(closed.join("mandara"), b"x").unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let privileged = closed.join("mandara").symlink_metadata().is_ok();
+        if !privileged {
+            assert_eq!(entry_identity(&closed.join("mandara")).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+            let e = Journaled { dst: closed.join("mandara"), staged: closed.join(".s"), kept: None, new: "new".into(), before: None, kept_id: None };
+            assert!(e.stands().is_err(), "neither the new file nor nothing");
+        }
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// A switched shell whose kept copy was removed by hand can't be put
+    /// back: the undo leaves the switch as it is and retires the journal,
+    /// instead of failing on every install from then on.
+    #[test]
+    fn an_undo_without_the_kept_copy_lets_the_switch_stand() {
+        let (_dir, bin, src) = pair_fixture();
+        let (shell, agent) = (bin.join("mandara"), bin.join("mandara-agent"));
+        stopped_after_the_shell(&src, &shell, &agent);
+        let kept = names(&bin).into_iter().find(|n| n.starts_with(".mandara.") && n.ends_with(KEPT_SUFFIX)).unwrap();
+        std::fs::remove_file(bin.join(kept)).unwrap();
+        assert_eq!(undo_interrupted(&shell).unwrap(), Vec::<PathBuf>::new());
+        assert!(!interrupted(&shell));
+        assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(&agent).unwrap()), (b"shell 2".to_vec(), b"agent 1".to_vec()));
+        assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
+    }
+
+    /// `verify` sees each staged copy (exactly what would be renamed into
+    /// place) and each destination that stays as it is, before anything
+    /// switches; refusing one changes nothing and leaves nothing behind.
+    #[test]
+    fn verification_runs_on_the_staged_copies_before_any_switch() {
+        let (_dir, bin, src) = pair_fixture();
+        let (shell, agent) = (bin.join("mandara"), bin.join("mandara-agent"));
+        let mut seen = Vec::new();
+        let failed = install_verified(&[(&src.join("mandara"), &shell), (&agent, &agent), (&src.join("mandara-agent"), &bin.join("other"))], &|_, _| Ok(()), &mut |src, dst, file| {
+            seen.push((src.to_path_buf(), dst.to_path_buf(), std::fs::read(file).unwrap()));
+            // Nothing has switched yet.
+            assert_eq!(std::fs::read(&shell).unwrap(), b"shell 1");
+            if dst.ends_with("other") { Err(std::io::Error::other("not this version")) } else { Ok(()) }
+        })
+        .unwrap_err();
+        assert_eq!(failed.path, bin.join("other"));
+        assert_eq!(seen, [(src.join("mandara"), shell.clone(), b"shell 2".to_vec()), (agent.clone(), agent.clone(), b"agent 1".to_vec()), (src.join("mandara-agent"), bin.join("other"), b"agent 2".to_vec())]);
+        assert_eq!(std::fs::read(&shell).unwrap(), b"shell 1");
+        assert!(!interrupted(&shell));
         assert_eq!(names(&bin), ["mandara", "mandara-agent"]);
     }
 

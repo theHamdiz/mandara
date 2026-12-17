@@ -124,12 +124,22 @@ disk differ until you restart Mandara.
   companion together with Mandara, and rolling back puts both back. A
   companion that can't be updated (its download failed, say) keeps its old
   copy beside the new Mandara, is reported (on the update card and by
-  `mandara update apply`), and is never left half-written; install it again
-  with `mandara companion install agent` or in Studio. An update offer
-  shown before another update or install finished is refused once that
-  newer Mandara says its version, and an update never stays in place
-  without its `mandara.old`. Reinstalling a companion that lost its
-  permission to run gives it back.
+  `mandara update apply`), and is never left half-written. Until it is
+  updated it refuses the new Mandara's requests, and Studio says it must be
+  updated before use. To repair it, **reopen Studio first** (the Studio
+  still open is the previous release, and its install is refused once a
+  newer Mandara is on disk), then press **Update** under AI Shell Agent. Or
+  run `mandara companion install agent`; a Mandara still running the
+  previous version (one that didn't restart after the update) needs a
+  restart before it uses the new agent. An update offer shown before another
+  update or install finished is refused once that newer Mandara says its
+  version. The version being replaced becomes `mandara.old` before the new
+  one is switched in, so an update stopped at any point (killed, or the
+  machine went down) still rolls back to exactly that version; the next
+  update or rollback tidies up what it left. Reinstalling a companion you
+  can't run gives it back its permission when the file is yours, and
+  replaces it with a copy of your own when it isn't (as long as you can
+  write its folder).
 - **Rollback:** a companion's previous copy (`mandara-agent.old`) is only
   restored together with the `mandara.old` it was kept with. A hidden
   `.mandara-agent.old.pair` beside it records which shell copy that is, so a
@@ -167,12 +177,25 @@ disk differ until you restart Mandara.
   the next `mandara install` or `mandara uninstall` undo it first, under the
   same lock it writes with, as long as nothing replaced any of those files
   since, and say so (it finds the journal through any path to that folder,
-  and an install never writes over one still to be undone). The shell
+  judges a link by the link itself, and an install never writes over a
+  journal still to be undone). If the journal can't be removed once both
+  are switched, the install fails and keeps the replaced files, so the
+  next install can still undo it. When the binary you run to install is
+  the one a stopped install left in place, it is copied aside before that
+  undo, and the copy is what gets checked and installed. The shell
   copied into another prefix is the very file that was checked. A
   `mandara` in the prefix that is a link into another folder gets no
-  companions: install with that folder's prefix, or replace the link. It then checks that the agent answers as itself for
-  that version within five seconds (an answer longer than 4 KB is refused),
-  warning with the repair command if not; companions already installed are
+  companions when the install keeps that link (the installed shell
+  installing its own companions): install with that folder's prefix, or
+  replace the link. An install that puts a new shell there replaces the
+  link too, and the companions go beside it. A companion built beside a
+  local build (or by `--from-source`) is asked first, before anything is
+  replaced: one that doesn't answer as itself for that version (an older
+  `mandara-agent` left by `cargo build -p mandara` alone, say) stops the
+  install with the installed pair untouched. Once in place, every
+  companion is asked again that it answers as itself for that version
+  within five seconds (an answer longer than 4 KB is refused), warning
+  with the repair command if not; companions already installed are
   always kept at the shell's version, and `mandara uninstall` removes them
   with their rollback copies.
 - **From source:** `cargo xtask build` builds `mandara` and `mandara-agent`

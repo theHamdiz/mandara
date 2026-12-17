@@ -221,7 +221,9 @@ impl AgentPage {
                         State::Ready { current: true, .. } => (t("Reinstall"), "refresh"),
                         _ => (t("Update"), "refresh"),
                     };
-                    actions = actions.child(Self::action_button("agent-companion-install", glyph, label, matches!(status.state, State::Missing | State::Incompatible { .. }), Action::CompanionInstall, p, cx));
+                    // Emphasized whenever the agent can't serve this
+                    // Mandara yet (missing, another release or protocol).
+                    actions = actions.child(Self::action_button("agent-companion-install", glyph, label, !status.usable(), Action::CompanionInstall, p, cx));
                     if status.state != State::Missing {
                         actions = actions.child(Self::action_button("agent-companion-remove", "trash", t("Remove"), false, Action::CompanionRemove, p, cx));
                     }
