@@ -389,6 +389,8 @@ const GPUI_WORKERS: usize = 4;
 /// gets the full mask back, so nothing is pinned.
 fn application() -> gpui::Application {
     use std::mem::zeroed;
+    // Creating the platform reads every font, one at a time.
+    mandara_services::system_fonts::warm();
     // SAFETY: the CPU set is plain data; the libc calls get valid pointers and
     // its exact size, and only change scheduling affinity.
     unsafe {

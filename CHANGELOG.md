@@ -6,6 +6,13 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The desktop shows up sooner after you log in.
+
+### Improved
+
+- **Quicker first start after boot.** Mandara reads the installed fonts in
+  parallel, so with many fonts the wallpaper and the bar appear sooner.
+
 ## 0.54.0 — 2026-12-18
 
 Plugins can offer theme switchers, bar tuners, whole Studio pages and
