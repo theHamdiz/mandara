@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara wakes the processor less often while idle.
+
+### Improved
+
+- **Fewer wakeups while idle.** Watching Caps Lock, Num Lock and the
+  keyboard backlight for the on-screen displays wakes the processor far
+  less often.
+
 ## 0.54.0 — 2026-12-18
 
 Plugins can offer theme switchers, bar tuners, whole Studio pages and
