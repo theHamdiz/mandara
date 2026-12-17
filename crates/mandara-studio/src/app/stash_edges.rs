@@ -322,6 +322,15 @@ impl StudioView {
         Some(
             div()
                 .id("stash-collision")
+                .track_focus(&self.stash_dialog_scope)
+                // Escape keeps the catcher, as "Keep the catcher" does.
+                .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| {
+                    if e.keystroke.key == "escape" {
+                        this.stash_edges.pending = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
                 .absolute()
                 .inset_0()
                 .bg(gpui::black().opacity(0.4))
@@ -346,11 +355,11 @@ impl StudioView {
                                 .row()
                                 .flex_wrap()
                                 .gap(px(SPACE_8_PX))
-                                .child(button("stash-keep-catcher", "stash", t("Keep the catcher"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                .child(super::keyboard::key_target(button("stash-keep-catcher", "stash", t("Keep the catcher"), false, p), p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.stash_edges.pending = None;
                                     cx.notify();
                                 })))
-                                .child(button("stash-give-edge", "check", t("Give the edge to the new setting"), true, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                .child(super::keyboard::key_target_in(button("stash-give-edge", "check", t("Give the edge to the new setting"), true, p), p.on_primary).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     if let Some(pending) = this.stash_edges.pending.take() {
                                         let mut next = *pending.next;
                                         for (edge, _) in &pending.hits {

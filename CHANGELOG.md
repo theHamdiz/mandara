@@ -84,8 +84,10 @@ can switch off in Studio → Plugins without losing a setting.
   scrolling to keep it in view: Space or Enter flips a switch, presses a
   button or opens a section, and the arrow keys, Page Up/Down, Home and
   End move a slider. While a dialog is open, Tab moves between its
-  buttons (Boot's review, removing an app, the Users dialogs) and stays
-  out of the page behind it. Screen readers hear the name of each switch. A slider whose range starts between its steps, such as
+  buttons (Boot's review, removing an app, the Users dialogs, the Stash
+  edge question, which Escape answers with "Keep the catcher"), showing
+  the ring there too, and stays out of the page behind it. Screen readers
+  hear the name of each switch. A slider whose range starts between its steps, such as
   Lyrics rows (3 to 9), now reaches every value by keyboard or by
   dragging, and Home goes right to its start. Searching for a setting of a plugin that's off now
   says nothing matches instead of showing an empty page. (#328)
