@@ -11641,6 +11641,7 @@
 "Install it in Studio → AI Shell Agent" = "इसे Studio → AI शेल एजेंट में इंस्टॉल करें"
 "Installed by your package manager, together with Mandara" = "आपके पैकेज मैनेजर ने इसे Mandara के साथ इंस्टॉल किया है"
 "Installed · {version}" = "इंस्टॉल है · {version}"
+"Installed · {version} (an update to {shell} is available)" = "इंस्टॉल है · {version} ({shell} का अपडेट उपलब्ध है)"
 "Installed · {version}: update it to {shell} before using it" = "इंस्टॉल है · {version}: इस्तेमाल से पहले इसे {shell} पर अपडेट करें"
 "Looking up Mandara {version}…" = "Mandara {version} खोजा जा रहा है…"
 "Mandara {version} has no published release (a development build?)" = "Mandara {version} की कोई प्रकाशित रिलीज़ नहीं है (डेवलपमेंट बिल्ड?)"

@@ -11639,6 +11639,7 @@
 "Install it in Studio → AI Shell Agent" = "Installez-le dans Studio → Agent IA du shell"
 "Installed by your package manager, together with Mandara" = "Installé par votre gestionnaire de paquets avec Mandara"
 "Installed · {version}" = "Installé · {version}"
+"Installed · {version} (an update to {shell} is available)" = "Installé · {version} (mise à jour vers {shell} disponible)"
 "Installed · {version}: update it to {shell} before using it" = "Installé · {version} : mettez-le à jour vers {shell} avant de l'utiliser"
 "Looking up Mandara {version}…" = "Recherche de Mandara {version}…"
 "Mandara {version} has no published release (a development build?)" = "Mandara {version} n’a pas de version publiée (une version de développement ?)"

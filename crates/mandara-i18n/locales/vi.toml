@@ -11297,6 +11297,7 @@
 "Install it in Studio → AI Shell Agent" = "Cài đặt trong Studio → Trợ lý shell AI"
 "Installed by your package manager, together with Mandara" = "Được trình quản lý gói cài đặt cùng với Mandara"
 "Installed · {version}" = "Đã cài · {version}"
+"Installed · {version} (an update to {shell} is available)" = "Đã cài · {version} (có bản cập nhật lên {shell})"
 "Installed · {version}: update it to {shell} before using it" = "Đã cài · {version}: hãy cập nhật lên {shell} trước khi dùng"
 "Looking up Mandara {version}…" = "Đang tìm Mandara {version}…"
 "Mandara {version} has no published release (a development build?)" = "Mandara {version} không có bản phát hành công khai (bản dựng phát triển?)"

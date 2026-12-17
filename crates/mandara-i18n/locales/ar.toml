@@ -11642,6 +11642,7 @@
 "Install it in Studio → AI Shell Agent" = "ثبّته من الستوديو ← وكيل أوامر ذكي"
 "Installed by your package manager, together with Mandara" = "ثبّته مدير الحزم لديك مع المندرة"
 "Installed · {version}" = "مثبّت · {version}"
+"Installed · {version} (an update to {shell} is available)" = "مثبّت · {version} (يتوفر تحديث إلى {shell})"
 "Installed · {version}: update it to {shell} before using it" = "مثبّت · {version}: حدّثه إلى {shell} قبل استخدامه"
 "Looking up Mandara {version}…" = "جارٍ البحث عن المندرة {version}…"
 "Mandara {version} has no published release (a development build?)" = "لا يوجد إصدار منشور للمندرة {version} (نسخة تطوير؟)"

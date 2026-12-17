@@ -152,10 +152,11 @@ companions too, installed from their Studio pages. Companions already
 installed are kept at the shell's version, and they live right beside
 `mandara`. One exception: if a companion's download fails during a
 self-update, the new Mandara stays installed beside the old companion and
-the update says so. The old companion can't serve the new Mandara, so
-reopen Studio first and press **Update** on that companion's Studio page,
-or run `mandara companion install <id>` (a Mandara still running the
-previous version needs a restart before it uses the new companion). The
+the update says so. An old agent can't serve the new Mandara (the other
+companions keep working until updated). Reopen Studio first and press
+**Update** on that companion's Studio page, or run
+`mandara companion install <id>` (a Mandara still running the previous
+version needs a restart before it uses the new companion). The
 shell and its companions are switched together; an install that is
 stopped between the two (killed, or the machine went down) is undone by
 the next `mandara install` or `mandara uninstall`, which says so. That

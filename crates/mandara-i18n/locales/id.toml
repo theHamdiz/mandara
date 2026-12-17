@@ -11398,6 +11398,7 @@
 "Install it in Studio → AI Shell Agent" = "Pasang di Studio → Agen shell AI"
 "Installed by your package manager, together with Mandara" = "Dipasang oleh manajer paket Anda bersama Mandara"
 "Installed · {version}" = "Terpasang · {version}"
+"Installed · {version} (an update to {shell} is available)" = "Terpasang · {version} (pembaruan ke {shell} tersedia)"
 "Installed · {version}: update it to {shell} before using it" = "Terpasang · {version}: perbarui ke {shell} sebelum digunakan"
 "Looking up Mandara {version}…" = "Mencari Mandara {version}…"
 "Mandara {version} has no published release (a development build?)" = "Mandara {version} tidak punya rilis yang diterbitkan (build pengembangan?)"

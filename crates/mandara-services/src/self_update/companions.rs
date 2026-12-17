@@ -165,8 +165,9 @@ pub enum State {
     /// Not installed next to the shell.
     Missing,
     /// Speaks this shell's protocol. `current`: the same version as the
-    /// shell. One of another release refuses this shell's requests, so it
-    /// must be updated before it can be used.
+    /// shell. An agent of another release refuses this shell's requests,
+    /// so it must be updated before it can be used; the other companions
+    /// work, and an update brings them in line ([`same_release_only`]).
     Ready { version: String, current: bool },
     /// Speaks another protocol: it must be updated before it can be used.
     Incompatible { version: String, protocol: u32 },
@@ -208,11 +209,15 @@ pub struct Status {
 
 impl Status {
     /// The companion can serve requests from this shell: it speaks its
-    /// protocol and is its release (one of another release refuses every
-    /// request, `command_agent::decode`; that check still stands for one
-    /// replaced after this status was read).
+    /// protocol, and is its release when it must be ([`same_release_only`]:
+    /// the agent of another release refuses every request,
+    /// `command_agent::decode`, a check that still stands for one replaced
+    /// after this status was read).
     pub fn usable(&self) -> bool {
-        matches!(self.state, State::Ready { current: true, .. })
+        match self.state {
+            State::Ready { current, .. } => current || !same_release_only(self.id),
+            _ => false,
+        }
     }
 
     /// One line for people (translated).
@@ -220,11 +225,19 @@ impl Status {
         match &self.state {
             State::Missing => t("Not installed").to_string(),
             State::Ready { version, current: true } => tf("Installed · {version}", &[("version", version)]),
-            State::Ready { version, current: false } => tf("Installed · {version}: update it to {shell} before using it", &[("version", version), ("shell", &super::running_version())]),
+            State::Ready { version, current: false } if same_release_only(self.id) => tf("Installed · {version}: update it to {shell} before using it", &[("version", version), ("shell", &super::running_version())]),
+            State::Ready { version, current: false } => tf("Installed · {version} (an update to {shell} is available)", &[("version", version), ("shell", &super::running_version())]),
             State::Incompatible { version, .. } => tf("Version {version} doesn't match this Mandara; update it", &[("version", version)]),
             State::Broken { reason } => tf("Not working: {reason}", &[("reason", reason)]),
         }
     }
+}
+
+/// Whether the companion `id` serves only a shell of its own release (the
+/// agent: its requests are refused otherwise); the others serve any shell
+/// that speaks their protocol, an update only bringing them in line.
+fn same_release_only(id: &str) -> bool {
+    id == AGENT.id
 }
 
 /// Who manages companions for the shell at `shell_exe` (no package
@@ -1358,9 +1371,10 @@ mod tests {
         assert_eq!(over, State::Broken { reason: "its answer is too long".into() });
     }
 
-    /// A companion of another release (kept beside a new shell after its
+    /// An agent of another release (kept beside a new shell after its
     /// update failed) refuses that shell's requests, so it isn't usable, and
     /// its status says it must be updated first; only this release's is.
+    /// The other companions of another release stay usable.
     #[test]
     fn only_the_shells_own_release_is_usable() {
         let version = super::super::running_version();
@@ -1373,6 +1387,14 @@ mod tests {
         assert_eq!(said, format!("Installed · 0.0.1: update it to {version} before using it"));
         for state in [State::Missing, State::Incompatible { version: "9".into(), protocol: 0 }, State::Broken { reason: "x".into() }] {
             assert!(!status(state).usable());
+        }
+        // The others serve any shell speaking their protocol: one of
+        // another release still works, and an update is offered.
+        for other in [&WALLGEN, &BOOT_LOOK] {
+            let older = Status { id: other.id, title: other.title, binary: other.binary, ..status(State::Ready { version: "0.0.1".into(), current: false }) };
+            assert!(older.usable(), "{}", other.id);
+            let said = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || older.describe());
+            assert_eq!(said, format!("Installed · 0.0.1 (an update to {version} is available)"));
         }
     }
 
@@ -1530,6 +1552,45 @@ mod tests {
         assert!(!replaced_with(&agent, b"\x7fELF agent", &access));
         assert_eq!(access(&dir.path().join("absent")), Access::Neither);
         assert_eq!(access(dir.path()), Access::Neither, "a folder is no companion");
+    }
+
+    /// An update's commit judges the companion in place by what you may
+    /// do with it: one already holding the release that you can run stays,
+    /// yours but not runnable is repaired in place, another account's is
+    /// replaced by the staged copy of your own; one replaced meanwhile
+    /// counts as updated only when you can run it.
+    #[test]
+    fn an_update_commits_by_what_you_can_run() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, agent) = (dir.path().join("mandara"), dir.path().join(AGENT.binary));
+        let shell_backup = install::backup_path(&exe);
+        let bin: &[u8] = b"\x7fELF agent";
+        std::fs::write(&agent, bin).unwrap();
+        let sha = super::super::sha256_file(&agent).unwrap();
+        let staged = || StagedFile { file: stage(&agent, bin).unwrap(), size: bin.len() as u64, sha256: sha.clone() };
+        let ino = || std::fs::metadata(&agent).unwrap().ino();
+        // Yours, not runnable: repaired in place, the staged copy unused.
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let (inode, before) = (ino(), identity(&agent));
+        assert_eq!(commit_one(&agent, before.as_deref(), staged(), &shell_backup, &|| true, &access, &install::fsync_dir), Ok(Some(install::Replaced::Done)));
+        assert_eq!((ino(), access(&agent)), (inode, Access::Run));
+        assert!(staged_files(dir.path()).is_empty());
+        // Another account's: replaced by your own copy.
+        let foreign = |p: &Path| if std::fs::metadata(p).is_ok_and(|m| m.ino() == inode) { Access::Neither } else { access(p) };
+        let before = identity(&agent);
+        assert_eq!(commit_one(&agent, before.as_deref(), staged(), &shell_backup, &|| true, &foreign, &install::fsync_dir), Ok(Some(install::Replaced::Done)));
+        assert_ne!(ino(), inode, "a new file, not the other account's");
+        assert_eq!((std::fs::read(&agent).unwrap(), access(&agent)), (bin.to_vec(), Access::Run));
+        // Replaced meanwhile by exactly this release: an update only when
+        // you can run it.
+        let inode = ino();
+        let foreign = |p: &Path| if std::fs::metadata(p).is_ok_and(|m| m.ino() == inode) { Access::Neither } else { access(p) };
+        let error = commit_one(&agent, Some("another file"), staged(), &shell_backup, &|| true, &foreign, &install::fsync_dir).unwrap_err();
+        assert!(error.contains("changed") && error.contains("meanwhile"), "{error}");
+        assert_eq!(ino(), inode, "a conflict is left as it is");
+        assert_eq!(commit_one(&agent, Some("another file"), staged(), &shell_backup, &|| true, &access, &install::fsync_dir), Ok(Some(install::Replaced::Done)));
+        assert!(staged_files(dir.path()).is_empty());
     }
 
     fn staged_files(dir: &Path) -> Vec<String> {

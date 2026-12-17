@@ -3753,6 +3753,7 @@ Installed {themes}
 Installed {themes}; skipped {skipped}
 Installed {version}
 Installed · {version}
+Installed · {version} (an update to {shell} is available)
 Installed · {version}: update it to {shell} before using it
 Installed, but not unlocked when you log in
 Installing

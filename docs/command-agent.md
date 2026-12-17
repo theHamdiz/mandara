@@ -136,9 +136,10 @@ Mandara.
   companion that can't be updated (its download failed, say) keeps its old
   copy beside the new Mandara, is reported (on the update card and by
   `mandara update apply`, naming the Studio page it is installed from), and
-  is never left half-written. Until it is updated it refuses the new
-  Mandara's requests, and Studio says it must be updated before use. To
-  repair it, **reopen Studio first** (the Studio still open is the previous
+  is never left half-written. An agent left on its old version refuses the
+  new Mandara's requests until it is updated, and Studio says it must be
+  updated before use (the wallpaper generator and Boot look keep working
+  and offer the update). To repair it, **reopen Studio first** (the Studio still open is the previous
   release, and its install is refused once a newer Mandara is on disk),
   then press **Update** on its Studio page. Or run
   `mandara companion install <id>`; a Mandara still running the previous

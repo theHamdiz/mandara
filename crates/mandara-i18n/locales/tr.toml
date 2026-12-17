@@ -11638,6 +11638,7 @@
 "Install it in Studio → AI Shell Agent" = "Studio → Yapay zekâ kabuk aracısı bölümünden kurun"
 "Installed by your package manager, together with Mandara" = "Paket yöneticiniz tarafından Mandara ile birlikte kuruldu"
 "Installed · {version}" = "Kurulu · {version}"
+"Installed · {version} (an update to {shell} is available)" = "Kurulu · {version} ({shell} güncellemesi var)"
 "Installed · {version}: update it to {shell} before using it" = "Kurulu · {version}: kullanmadan önce {shell} sürümüne güncelleyin"
 "Looking up Mandara {version}…" = "Mandara {version} aranıyor…"
 "Mandara {version} has no published release (a development build?)" = "Mandara {version} için yayımlanmış bir sürüm yok (geliştirme derlemesi mi?)"

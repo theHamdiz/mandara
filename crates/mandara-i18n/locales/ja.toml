@@ -11640,6 +11640,7 @@
 "Install it in Studio → AI Shell Agent" = "Studio → AI シェルエージェント でインストールしてください"
 "Installed by your package manager, together with Mandara" = "パッケージマネージャーが Mandara と一緒にインストールしました"
 "Installed · {version}" = "インストール済み · {version}"
+"Installed · {version} (an update to {shell} is available)" = "インストール済み · {version}（{shell} へのアップデートがあります）"
 "Installed · {version}: update it to {shell} before using it" = "インストール済み · {version}：使う前に {shell} へ更新してください"
 "Looking up Mandara {version}…" = "Mandara {version} を確認中…"
 "Mandara {version} has no published release (a development build?)" = "Mandara {version} には公開リリースがありません（開発ビルドですか？）"

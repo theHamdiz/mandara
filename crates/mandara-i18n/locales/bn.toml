@@ -11399,6 +11399,7 @@
 "Install it in Studio → AI Shell Agent" = "এটি Studio → AI শেল সহকারী থেকে ইনস্টল করুন"
 "Installed by your package manager, together with Mandara" = "আপনার প্যাকেজ ম্যানেজার এটি Mandara-র সঙ্গে ইনস্টল করেছে"
 "Installed · {version}" = "ইনস্টল করা · {version}"
+"Installed · {version} (an update to {shell} is available)" = "ইনস্টল করা · {version} ({shell}-এ আপডেট পাওয়া যাচ্ছে)"
 "Installed · {version}: update it to {shell} before using it" = "ইনস্টল করা · {version}: ব্যবহারের আগে এটি {shell}-এ আপডেট করুন"
 "Looking up Mandara {version}…" = "Mandara {version} খোঁজা হচ্ছে…"
 "Mandara {version} has no published release (a development build?)" = "Mandara {version}-এর কোনো প্রকাশিত রিলিজ নেই (ডেভেলপমেন্ট বিল্ড?)"

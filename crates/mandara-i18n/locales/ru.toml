@@ -11638,6 +11638,7 @@
 "Install it in Studio → AI Shell Agent" = "Установите его в Studio → ИИ-агент оболочки"
 "Installed by your package manager, together with Mandara" = "Установлен вашим менеджером пакетов вместе с Mandara"
 "Installed · {version}" = "Установлен · {version}"
+"Installed · {version} (an update to {shell} is available)" = "Установлен · {version} (доступно обновление до {shell})"
 "Installed · {version}: update it to {shell} before using it" = "Установлен · {version}: перед использованием обновите до {shell}"
 "Looking up Mandara {version}…" = "Поиск Mandara {version}…"
 "Mandara {version} has no published release (a development build?)" = "У Mandara {version} нет опубликованного выпуска (сборка для разработки?)"

@@ -11634,6 +11634,7 @@
 "Install it in Studio → AI Shell Agent" = "请在 Studio → AI Shell 助手 中安装"
 "Installed by your package manager, together with Mandara" = "由你的包管理器随 Mandara 一起安装"
 "Installed · {version}" = "已安装 · {version}"
+"Installed · {version} (an update to {shell} is available)" = "已安装 · {version}（可更新到 {shell}）"
 "Installed · {version}: update it to {shell} before using it" = "已安装 · {version}：使用前请更新到 {shell}"
 "Looking up Mandara {version}…" = "正在查找 Mandara {version}…"
 "Mandara {version} has no published release (a development build?)" = "Mandara {version} 没有已发布的版本（开发构建？）"
