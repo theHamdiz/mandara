@@ -233,6 +233,7 @@ mandara msg dock stack open Downloads   # open a stack's fan / grid by name, pat
 mandara msg dock applications open     # the Applications folder's app grid; close|toggle
 mandara msg dock trash               # item count; dock trash empty --yes (deletes for good)
 mandara msg switcher next            # prev|open|commit|cancel|demo|status|bind (Alt+Tab); refused while the Window switcher plugin is off
+mandara msg switcher open --grouped  # one section per workspace (also next|prev|demo --grouped); status lists the sections
 mandara msg window list              # window focus|close|minimize|maximize|fullscreen <id>, window active
 mandara msg screentime today         # week, app <id>, reset today|all, track on|off
 mandara msg clipboard pin <id>       # unpin, list, copy, delete, clear [all], record on|off, edit <id>
