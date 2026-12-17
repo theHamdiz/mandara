@@ -31,8 +31,12 @@ const STARTUP_DELAY: Duration = Duration::from_secs(20);
 const POSTED_PREFIX: &str = "posted ";
 
 /// Where the shell's offers ([`Offers`]) are kept in the cache folder: the
-/// notification history outlives the shell, and its Install button with it
-/// (ids are never reused: the service goes on from the highest kept).
+/// notification history outlives the shell, and its Install button with it.
+/// An id alone doesn't name the shell's notification after a restart (the
+/// service goes on from the highest id kept, so a dismissed offer's id comes
+/// back for another app's notification): an offer is answered only on a
+/// notification the shell posted itself ([`shells_own`]), and the restored
+/// ones whose notification is gone are dropped once the history is in.
 const OFFERS_FILE: &str = "companions-offered.json";
 
 thread_local! {
@@ -76,15 +80,38 @@ impl Offers {
         offers
     }
 
+    /// An offer of an earlier run, read back: kept unless one for its
+    /// companion was posted since (that one is newer).
+    fn restore(&mut self, id: u32, companion: &'static Companion) {
+        if !self.0.iter().any(|(_, c)| c.id == companion.id) {
+            self.0.push((id, companion));
+        }
+    }
+
+    /// Drops the offers whose notification isn't the shell's own one still
+    /// there (`alive`); whether any went.
+    fn keep_alive(&mut self, alive: impl Fn(u32) -> bool) -> bool {
+        let before = self.0.len();
+        self.0.retain(|&(i, _)| alive(i));
+        self.0.len() != before
+    }
+
     /// The companion the action `key` of notification `id` installs, when
     /// that notification is the shell's offer for it and still there
-    /// (`alive`); the offer is answered then. `None`: it isn't one.
+    /// (`alive`: also the shell's own); the offer is answered then. `None`:
+    /// it isn't one.
     fn take(&mut self, id: u32, key: &str, alive: impl Fn(u32) -> bool) -> Option<&'static Companion> {
-        self.0.retain(|&(i, _)| alive(i));
+        self.keep_alive(&alive);
         let companion = companions::install_action_target(key)?;
         let at = self.0.iter().position(|&(i, c)| i == id && c.id == companion.id)?;
         Some(self.0.swap_remove(at).1)
     }
+}
+
+/// Whether notification `id` is in `items` and the shell posted it itself
+/// (never another app's, whatever id or action key it has).
+fn shells_own(items: &[mandara_services::Notification], id: u32) -> bool {
+    items.iter().any(|n| n.id == id && n.own)
 }
 
 /// [`OFFERS_FILE`] in the cache folder.
@@ -112,13 +139,24 @@ fn keep_offers(cx: &App) {
 }
 
 pub fn init(cx: &mut App) {
-    // The offers of an earlier run whose notifications may still be in the
-    // history: answered as if posted now ([`Offers::take`] drops those gone).
-    if let Ok(bytes) = std::fs::read(offers_file()) {
-        OFFERS.set(Offers::from_json(&bytes));
-    }
     cx.spawn(async move |cx: &mut AsyncApp| {
+        // The offers of an earlier run whose notifications may still be in
+        // the history, read off the UI thread: answered as if posted now.
+        if let Ok(bytes) = cx.background_executor().spawn(async { std::fs::read(offers_file()) }).await {
+            let restored = Offers::from_json(&bytes);
+            OFFERS.with_borrow_mut(|o| restored.0.into_iter().for_each(|(id, c)| o.restore(id, c)));
+        }
         cx.background_executor().timer(STARTUP_DELAY).await;
+        // The history is in by now: a restored offer whose notification is
+        // gone (dismissed or cleared before the restart) goes with it.
+        cx.update(|cx| {
+            let hub = hub(cx);
+            let items = &hub.read(cx).notifications.items;
+            let dropped = OFFERS.with_borrow_mut(|o| o.keep_alive(|i| shells_own(items, i)));
+            if dropped {
+                keep_offers(cx);
+            }
+        });
         let wanted = cx.update(|cx| companions::wanted_by(config(cx).read(cx).get()));
         let notices = cx.background_executor().spawn(async move { companions::restore_missing(wanted) }).await;
         let mut shown = Vec::new();
@@ -170,7 +208,7 @@ pub fn install(id: u32, key: &str, cx: &mut App) {
     }
     let hub = hub(cx);
     let items = &hub.read(cx).notifications.items;
-    let taken = OFFERS.with_borrow_mut(|o| o.take(id, key, |i| items.iter().any(|n| n.id == i)));
+    let taken = OFFERS.with_borrow_mut(|o| o.take(id, key, |i| shells_own(items, i)));
     keep_offers(cx);
     let Some(companion) = taken else {
         tracing::warn!("ignored {key} on notification {id}: the shell didn't offer it there");
@@ -211,7 +249,7 @@ mod tests {
     use mandara_plugins::PluginRegistry;
     use mandara_services::self_update::companions::{self, AGENT, BOOT_LOOK, WALLGEN};
 
-    use super::{Offers, posted_id};
+    use super::{Offers, posted_id, shells_own};
 
     /// The services decide which plugins are on without the registry (the
     /// updater and the CLI have none): for the wallpaper generator and Boot
@@ -270,6 +308,35 @@ mod tests {
         assert_eq!(again.take(8, &key(&WALLGEN), |_| true).map(|c| c.id), Some("wallgen"));
         assert!(Offers::from_json(br#"[[3, "not-a-companion"]]"#).0.is_empty(), "an unknown companion offers nothing");
         assert!(Offers::from_json(b"garbage").0.is_empty());
+    }
+
+    /// An offer dismissed before a restart is not answered on another
+    /// app's notification that got its id back, even with the same action
+    /// key; the shell's own notification with it still is.
+    #[test]
+    fn a_restored_offer_answers_only_the_shells_own_notification() {
+        let key = |c: &companions::Companion| companions::install_action(c).0;
+        let note = |id: u32, own: bool| mandara_services::Notification { id, own, actions: vec![(key(&AGENT), "Open".into())], ..Default::default() };
+        let mut saved = Offers::default();
+        saved.offer(12, &AGENT);
+        // Restarted: id 12 now belongs to another app.
+        let history = [note(12, false)];
+        let mut offers = Offers::from_json(&saved.to_json());
+        assert_eq!(offers.take(12, &key(&AGENT), |i| shells_own(&history, i)), None, "another app's notification");
+        assert!(offers.0.is_empty(), "and the offer is dropped");
+        let mut offers = Offers::from_json(&saved.to_json());
+        assert!(offers.keep_alive(|i| shells_own(&history, i)), "dropped once the history is in");
+        assert!(offers.0.is_empty());
+        // The shell's own notification, kept across the restart: answered.
+        let history = [note(12, true)];
+        let mut offers = Offers::from_json(&saved.to_json());
+        assert!(!offers.keep_alive(|i| shells_own(&history, i)));
+        assert_eq!(offers.take(12, &key(&AGENT), |i| shells_own(&history, i)).map(|c| c.id), Some("agent"));
+        // A newer offer of this run wins over a restored one.
+        let mut offers = Offers::default();
+        offers.offer(20, &AGENT);
+        offers.restore(12, &AGENT);
+        assert_eq!(offers.0.iter().map(|&(i, _)| i).collect::<Vec<_>>(), [20]);
     }
 
     #[test]

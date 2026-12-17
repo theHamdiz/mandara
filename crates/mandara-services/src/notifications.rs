@@ -80,6 +80,11 @@ pub struct Notification {
     /// Repeats folded into this one (`dedupe`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub repeats: u32,
+    /// Posted by the shell itself ([`NotificationCommand::PostActions`]),
+    /// never by another app over D-Bus: its actions are the shell's to
+    /// answer. A replacement or a repeat folded in carries the newer post's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -540,6 +545,8 @@ impl Server {
             resident: hint_bool(&hints, "resident"),
             progress,
             repeats: 0,
+            // Another app's, whatever it claims to be.
+            own: false,
         };
         let draft = Draft {
             n,
@@ -803,6 +810,7 @@ pub fn spawn_notification_service() -> NotificationService {
                         summary,
                         body,
                         actions,
+                        own: true,
                         timestamp: chrono::Local::now().timestamp(),
                         expire_timeout: EXPIRE_DEFAULT,
                         popup: true,
