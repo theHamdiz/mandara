@@ -178,7 +178,8 @@ can switch off in Studio → Plugins without losing a setting.
   `mandara msg theme apps disable` still undoes the template you name,
   and only that one. Screen readers hear the name of every switch on
   the page, and of the remaining Studio switches (Network, Bluetooth,
-  Applications' autostart and the Users editor) too. Mandara now has 98
+  Applications' autostart, the Users editor and a plugin's permission
+  switches) too. Mandara now has 98
   built-in plugins. (#334)
 
 
