@@ -621,7 +621,8 @@ changes; nothing runs at idle and nothing polls. Measurements are in
   Permissions and can switch off at any moment. Reading the clipboard,
   opening a page, setting a wallpaper, starting a live wallpaper, closing a
   window and changing a setting only work right after you click or type in
-  the plugin.
+  the plugin, or choose it in the launcher: a plugin command a shortcut, a
+  hook, a script or an agent runs never counts as your click.
 - **Appearance settings, never the rest.** A settings permission (such as
   "Read and change Bars › Height") lets a theme switcher or a bar tuner
   change how Mandara looks, live, the way Studio does. It reaches
@@ -629,9 +630,15 @@ changes; nothing runs at idle and nothing polls. Measurements are in
   plugins, shortcuts, the compositor or security settings, whatever the
   plugin asks for. A change touches only the settings it names, never a
   theme you don't have, and never the fonts your other apps share while
-  Typography → "Apply Mandara fonts to the desktop" is on. The shell
-  commits every change and checks the permission again first, also when
-  Studio is open on its own.
+  Typography → "Apply Mandara fonts to the desktop" is on. Nor can it
+  reach past its own settings: it can't change your windows' gaps while
+  they follow the bar, nor start fetching the weather by showing the
+  desktop clock. The shell commits every change and checks the permission
+  again first, also when Studio is open on its own. Only when no shell is
+  running does Studio save the change itself, and only if the permission
+  is still granted both in Studio and in the saved settings file; if the
+  shell took a change but didn't answer in time, the plugin is told the
+  change may have landed rather than that it failed.
 - **Settings.** A plugin declares its settings in `plugin.toml`, and Studio
   builds its settings modal from them. The older `commands` permission
   lets it use Mandara's interface (open panels, control media and volume,

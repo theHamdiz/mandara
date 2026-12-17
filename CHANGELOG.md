@@ -25,9 +25,17 @@ permission you grant.
   settings touches only the ones it names, a plugin can't pick a theme you
   don't have or a colour that isn't one, moving the desktop clock moves
   its widget, and while your fonts are shared with your other apps a
-  plugin can change only the shell's own. With Studio open on its own,
-  the shell checks the plugin's permission again before anything changes
-  and tells the plugin what really happened. Plugins can also add up to
+  plugin can change only the shell's own. A plugin's change can't reach
+  past its own settings either: it can't move your windows' gaps while
+  they follow the bar, or start fetching the weather by showing the
+  desktop clock. Only a click or key press in the plugin, or choosing it
+  in the launcher, counts as your go-ahead: a plugin command a shortcut, a
+  hook or a script runs doesn't. With Studio open on its own, the shell
+  checks the plugin's permission again before anything changes and tells
+  the plugin what really happened (or that a change may still land, when
+  the shell answers too late); with no shell running, Studio saves a
+  plugin's change only if the permission is still granted in your saved
+  settings too. Plugins can also add up to
   two whole pages to Studio, listed under Extend while they are on with
   the plugin's name beside them and in the page's header ("Moon Phase ›
   Sky"), and never under the name of one of Studio's own pages; the

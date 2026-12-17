@@ -444,8 +444,12 @@ the grant stop drawing. Ask only for what you use.
 **User gestures.** Reading the clipboard, opening a page, setting a
 wallpaper, starting a live wallpaper, closing a window, changing a
 setting and opening the folder chooser only work while
-your plugin handles a click, key press, typed text, launcher choice or
-command: never from a render, a timer or a reply. One gesture allows one
+your plugin handles the person's own input: a click, key press or typed
+text in your view, or a launcher result or command they chose in the
+launcher (Enter or a click). A command run any other way (`mandara msg
+plugins run` from a shortcut, a hook, a script or an agent) reaches your
+plugin as usual but is no gesture, and neither is a render, a timer or a
+reply. One gesture allows one
 such request; a request made at another time fails at once. For settings,
 that one request may be a batch: a "Coastal preset" button changes its
 radius, opacity and font together with one `set {changes: […]}`, which
@@ -532,18 +536,37 @@ System fonts → "Apply Mandara fonts to the desktop" is on, the interface,
 display, Arabic and monospace families (your other apps use them too) are
 refused; the per-surface families stay open. The desktop clock's `clock_x`, `clock_y`,
 `clock_scale`, `clock_style`, `show_date` and `desktop_clock` move and
-switch the clock widget they mirror (a change the widgets can't show, such
-as switching the clock off while a second clock is on, is refused).
+switch the clock widget they mirror, however small the change (a change
+the widgets can't show, such as switching the clock off while a second
+clock is on, is refused; only the keys you write are checked). A change
+is also refused when it would reach past its own settings: a bar's
+`side_gap` that would change your windows' gaps while Compositor → "Gaps
+follow the bar" is on, or a clock (or its date line) that would start
+fetching the weather for the person's location.
 Settings are committed by the running shell: in Studio open on its own, a
 plugin's `get` and `set` go to the shell, which checks the grant again
 (one withdrawn or changed since Studio saw it is refused with `Plugin
 permissions changed. Try again.`), applies a `set` all or none to its own
-config and answers with what happened. Changes wait for a short write
-tick, so dragging a slider writes at most once a tick: a newer change to
-the same settings replaces the waiting one (that request is answered with
-`{pointer, replaced: true}`; a newer change the live config would refuse
-is refused at once and the waiting one stays), and at most 32 requests
-wait across plugins. A plugin may declare at most 16 settings permissions.
+config and answers with what happened. If the shell took the requests
+but its answer didn't come back in time, the answer is the error `the
+shell didn't answer in time: the change may have landed (read the setting
+to see)`: unlike any other error, the change may have landed, so read the
+setting before trying again (the shell drops a request it hadn't started
+once nobody waits for it). Only when no shell is running at all does
+Studio commit the change itself: it checks your grant in Studio and again
+in the saved config file (one withdrawn or changed there, by a shell that
+has since stopped, is refused the same way), applies a `set` all or none
+to the file as it is, and the running shell, once started, reads it like
+any other edit. Changes wait for a short write tick, so dragging a slider
+writes at most once a tick: a newer change to the same settings replaces
+the waiting one, answered with `{pointer, replaced: true}` (for a batch,
+`{changes: [{pointer}, …], replaced: true}`, naming each of its settings).
+A newer change the live config would refuse is refused at once and the
+waiting one stays; in Studio on its own, where the shell decides, the
+waiting change goes along before the newer one and is answered with its
+own outcome, so a newer one the shell refuses leaves it. At most 32
+requests wait across plugins. A plugin may declare at most 16 settings
+permissions.
 
 **Limits.** At most 8 requests wait or run per plugin and 8 subscriptions
 stay open; a request payload is at most 16384 bytes (16 KiB) of JSON and a
