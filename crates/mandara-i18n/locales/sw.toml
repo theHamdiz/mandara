@@ -11367,3 +11367,6 @@
 "Sets the system time zone and network time, and warns when the clock and your location disagree" = "Huweka saa za eneo na saa ya mtandao, na huonya saa na mahali pako visipolingana"
 "Lets you choose the clock and date formats for the bar and lock screen" = "Hukuruhusu kuchagua miundo ya saa na tarehe kwa upau na skrini ya kufunga"
 "Change the time or formats you see when you switch it off" = "Kubadilisha saa au miundo unayoona unapokizima"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Huweka saa za eneo la mfumo na saa ya mtandao kupitia systemd-timedated; kila badiliko linaomba nenosiri lako"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "Hutafuta saa za eneo la mahali pako kwenye open-meteo.com wakati Hali ya hewa imewashwa"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} imezimwa: mipangilio yake inasubiri hadi iwashwe tena"

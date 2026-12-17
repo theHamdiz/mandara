@@ -11712,3 +11712,6 @@
 "Sets the system time zone and network time, and warns when the clock and your location disagree" = "يضبط المنطقة الزمنية للنظام ووقت الشبكة، وينبّهك عندما تختلف الساعة عن موقعك"
 "Lets you choose the clock and date formats for the bar and lock screen" = "يتيح لك اختيار تنسيقات الساعة والتاريخ للشريط وشاشة القفل"
 "Change the time or formats you see when you switch it off" = "يغيّر الوقت أو التنسيقات التي تراها عند إيقافه"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "يضبط المنطقة الزمنية للنظام ووقت الشبكة عبر systemd-timedated؛ ويطلب كل تغيير كلمة مرورك"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "يبحث عن المنطقة الزمنية لموقعك في open-meteo.com ما دام الطقس مفعّلًا"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} متوقف: إعداداته تنتظر حتى يُشغَّل من جديد"

@@ -11711,3 +11711,6 @@
 "Sets the system time zone and network time, and warns when the clock and your location disagree" = "सिस्टम टाइम ज़ोन और नेटवर्क समय सेट करता है, और घड़ी व आपके स्थान में अंतर होने पर चेताता है"
 "Lets you choose the clock and date formats for the bar and lock screen" = "बार और लॉक स्क्रीन के लिए घड़ी और तारीख़ के फ़ॉर्मैट चुनने देता है"
 "Change the time or formats you see when you switch it off" = "बंद करने पर दिखने वाला समय या फ़ॉर्मैट बदलना"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "systemd-timedated के ज़रिए सिस्टम का समय क्षेत्र और नेटवर्क समय सेट करता है; हर बदलाव आपका पासवर्ड माँगता है"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "मौसम चालू रहने पर open-meteo.com पर आपके स्थान का समय क्षेत्र ढूँढता है"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} बंद है: इसकी सेटिंग्स इसके फिर से चालू होने तक रुकी रहती हैं"

@@ -11368,3 +11368,6 @@
 "Sets the system time zone and network time, and warns when the clock and your location disagree" = "Imposta fuso orario e ora di rete, e avvisa quando orologio e posizione non coincidono"
 "Lets you choose the clock and date formats for the bar and lock screen" = "Ti permette di scegliere i formati di ora e data per la barra e la schermata di blocco"
 "Change the time or formats you see when you switch it off" = "Cambiare l'ora o i formati che vedi quando lo spegni"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Imposta il fuso orario di sistema e l'ora di rete tramite systemd-timedated; ogni modifica chiede la tua password"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "Cerca il fuso orario della tua posizione su open-meteo.com mentre Meteo è attivo"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} è disattivato: le sue impostazioni attendono finché non viene riattivato"

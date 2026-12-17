@@ -11468,3 +11468,6 @@
 "Sets the system time zone and network time, and warns when the clock and your location disagree" = "سسٹم ٹائم زون اور نیٹ ورک وقت سیٹ کرتا ہے، اور گھڑی اور آپ کا مقام نہ ملیں تو خبردار کرتا ہے"
 "Lets you choose the clock and date formats for the bar and lock screen" = "بار اور لاک اسکرین کے لیے گھڑی اور تاریخ کے فارمیٹ چننے دیتا ہے"
 "Change the time or formats you see when you switch it off" = "بند کرنے پر نظر آنے والا وقت یا فارمیٹ بدلنا"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "systemd-timedated کے ذریعے سسٹم کا ٹائم زون اور نیٹ ورک ٹائم سیٹ کرتا ہے؛ ہر تبدیلی آپ کا پاس ورڈ مانگتی ہے"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "موسم آن ہونے تک open-meteo.com پر آپ کے مقام کا ٹائم زون تلاش کرتا ہے"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} بند ہے: اس کی ترتیبات دوبارہ آن ہونے تک منتظر رہتی ہیں"

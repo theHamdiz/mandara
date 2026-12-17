@@ -11708,3 +11708,6 @@
 "Sets the system time zone and network time, and warns when the clock and your location disagree" = "Sistem saat dilimini ve ağ saatini ayarlar, saat ile konumunuz uyuşmadığında uyarır"
 "Lets you choose the clock and date formats for the bar and lock screen" = "Çubuk ve kilit ekranı için saat ve tarih biçimlerini seçmenizi sağlar"
 "Change the time or formats you see when you switch it off" = "Kapattığınızda gördüğünüz saati ya da biçimleri değiştirmek"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Sistem saat dilimini ve ağ saatini systemd-timedated üzerinden ayarlar; her değişiklik parolanızı sorar"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "Hava durumu açıkken konumunuzun saat dilimini open-meteo.com'da arar"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} kapalı: ayarları yeniden açılana kadar bekler"

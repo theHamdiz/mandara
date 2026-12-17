@@ -159,8 +159,12 @@ can switch off in Studio → Plugins without losing a setting.
   bar clock's formats and calendar options while it's on. Your location,
   weather, week start and calendar events stay on the page. A time zone
   or network time change still waiting for your password when you switch
-  it off isn't lost: switch it back on and Studio shows it waiting, then
-  its result. Mandara now has 99 built-in plugins. (#335)
+  it off isn't lost: switch it back on while it is still waiting and
+  Studio shows it waiting, then its result (one that finished meanwhile
+  isn't shown; the card reads the clock afresh). Switched off, its
+  settings offer it instead of an empty list, and its details say it
+  sets the system clock (asking for your password) and looks up your
+  location's time zone online. Mandara now has 99 built-in plugins. (#335)
 
 
 ### Improved
