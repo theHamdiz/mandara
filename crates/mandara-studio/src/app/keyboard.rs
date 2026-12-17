@@ -120,7 +120,13 @@ mod tests {
     /// shared one, or `form`'s) than it names switches.
     #[test]
     fn every_switch_is_named() {
-        const KNOBS: [&str; 3] = ["network::switch(", "form::switch(", ".child(switch("];
+        // Every knob drawn by path (`network::`, `form::`, `toggles::`,
+        // `panel_fx::`, `mandara_ui::components::toggles::` …) or by its
+        // imported name; `keyboard::switch` names its own. Still pictures
+        // (`switch_still`, `switch_as` previews) aren't switches.
+        fn knobs(text: &str) -> usize {
+            text.matches("::switch(").count() - text.matches("keyboard::switch(").count() + text.matches(".child(switch(").count()
+        }
         fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
             for entry in std::fs::read_dir(dir).unwrap().flatten() {
                 let path = entry.path();
@@ -128,8 +134,7 @@ mod tests {
                     walk(&path, found);
                 } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("app/keyboard.rs") && !path.ends_with("app/form.rs") {
                     let text = std::fs::read_to_string(&path).unwrap();
-                    let knobs: usize = KNOBS.iter().map(|k| text.matches(k).count()).sum();
-                    if text.contains(concat!("Role::", "Switch")) || knobs > text.matches("switch_role(").count() {
+                    if text.contains(concat!("Role::", "Switch")) || knobs(&text) > text.matches("switch_role(").count() {
                         found.push(path.display().to_string());
                     }
                 }
