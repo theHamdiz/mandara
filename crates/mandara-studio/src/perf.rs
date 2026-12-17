@@ -139,6 +139,12 @@ pub struct PerfMonitor {
     /// The running loop's session, bumped by [`PerfMonitor::end_session`]:
     /// a loop from an older session drops its reading and stops.
     session: u64,
+    /// Shell readings taken so far: `shell` holds the newest of them.
+    taken: u64,
+    /// The first reading Performance's page may show. Switched off while
+    /// Home keeps the sampler (and its CPU trend) going, Performance starts
+    /// again from the newest reading, as after [`PerfMonitor::end_session`].
+    performance_from: u64,
 }
 
 impl PerfMonitor {
@@ -146,20 +152,46 @@ impl PerfMonitor {
         self.shell.back().copied()
     }
 
-    /// Average shell CPU over the kept history.
+    /// The readings Performance's page graphs: the kept history, from
+    /// the newest reading at its last switch-off on.
+    pub fn performance_history(&self) -> std::collections::vec_deque::Iter<'_, Usage> {
+        let first_kept = self.taken.saturating_sub(self.shell.len() as u64);
+        let skip = self.performance_from.saturating_sub(first_kept).min(self.shell.len() as u64) as usize;
+        self.shell.range(skip..)
+    }
+
+    /// Average shell CPU over Performance's history.
     pub fn average_cpu(&self) -> f32 {
-        if self.shell.is_empty() {
+        let history = self.performance_history();
+        let n = history.len();
+        if n == 0 {
             return 0.0;
         }
-        self.shell.iter().map(|u| u.cpu).sum::<f32>() / self.shell.len() as f32
+        history.map(|u| u.cpu).sum::<f32>() / n as f32
     }
 
     pub fn peak_rss(&self) -> f32 {
-        self.shell.iter().map(|u| u.rss_mib).fold(0.0, f32::max)
+        self.performance_history().map(|u| u.rss_mib).fold(0.0, f32::max)
     }
 
     pub fn peak_vram(&self) -> f32 {
-        self.shell.iter().filter_map(|u| u.vram_mib).fold(0.0, f32::max)
+        self.performance_history().filter_map(|u| u.vram_mib).fold(0.0, f32::max)
+    }
+
+    /// Keeps a new shell reading, the oldest going past [`HISTORY`].
+    fn record(&mut self, usage: Usage) {
+        self.shell.push_back(usage);
+        self.taken += 1;
+        while self.shell.len() > HISTORY {
+            self.shell.pop_front();
+        }
+    }
+
+    /// Performance was switched off or removed while Home keeps sampling:
+    /// Home's CPU trend stays, and Performance, switched back on, shows
+    /// nothing older than the newest reading.
+    pub(crate) fn forget_for_performance(&mut self) {
+        self.performance_from = self.taken.saturating_sub(1);
     }
 
     /// The sampler stopped (nothing on screen shows the figures, or
@@ -192,6 +224,7 @@ impl PerfMonitor {
         self.session = self.session.wrapping_add(1);
         self.polling = false;
         self.release_history();
+        self.forget_for_performance();
         self.studio = Usage::default();
     }
 }
@@ -359,12 +392,7 @@ pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) 
                     }
                     m.shell_pid = pid;
                     match shell_raw {
-                        Some(now) => {
-                            m.shell.push_back(usage(shell_prev, now, hz));
-                            while m.shell.len() > HISTORY {
-                                m.shell.pop_front();
-                            }
-                        }
+                        Some(now) => m.record(usage(shell_prev, now, hz)),
                         None => m.shell.clear(),
                     }
                     if let Some(now) = studio_raw {
@@ -432,6 +460,35 @@ mod tests {
         let second = m.begin().expect("sampling starts again");
         assert_ne!(first, second);
         assert!(m.current(second) && !m.current(first));
+    }
+
+    /// Switched off while Home shows: Home's CPU trend stays, and
+    /// Performance, switched back on, graphs nothing from before but the
+    /// newest reading, then the new ones.
+    #[test]
+    fn performance_back_on_shows_no_history_from_before_its_switch_off() {
+        let mut m = PerfMonitor::default();
+        let reading = |i: usize| Usage { cpu: i as f32, rss_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32) };
+        for i in 0..HISTORY + 5 {
+            m.record(reading(i));
+        }
+        assert_eq!(m.performance_history().len(), HISTORY);
+        m.forget_for_performance();
+        assert_eq!(m.shell.len(), HISTORY, "Home's CPU trend survives");
+        let newest = reading(HISTORY + 4);
+        assert_eq!(m.performance_history().copied().collect::<Vec<_>>(), [newest], "only the newest reading");
+        assert_eq!(m.peak_rss(), newest.rss_mib);
+        assert_eq!(m.peak_vram(), newest.vram_mib.unwrap_or_default());
+        assert_eq!(m.average_cpu(), newest.cpu);
+        m.record(reading(1));
+        assert_eq!(m.performance_history().len(), 2);
+        assert_eq!(m.peak_rss(), newest.rss_mib, "a new, lower reading doesn't bring the old peaks back");
+        // The sampler stops, then starts again: still nothing older.
+        m.release_history();
+        m.record(reading(2));
+        assert_eq!(m.performance_history().count(), 2);
+        m.shell.clear();
+        assert_eq!(m.performance_history().count(), 0);
     }
 
     #[test]
