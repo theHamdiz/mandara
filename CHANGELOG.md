@@ -182,6 +182,13 @@ can switch off in Studio → Plugins without losing a setting.
   Lyrics rows (3 to 9), now reaches every value by keyboard or by
   dragging, and Home goes right to its start. Searching for a setting of a plugin that's off now
   says nothing matches instead of showing an empty page. (#328)
+- **A switched-off plugin's settings offer it back.** While a plugin is
+  off or removed, the settings it gates leave its settings in Studio →
+  Plugins, and its count no longer includes them: the settings offer
+  Turn on (or Restore) above anything that still applies, instead of rows
+  that change nothing or an empty list. This covers Compositor, Privacy
+  center, Window switcher, Typography, App templates, Motion, Date, time
+  & location, Wallhaven, Cursor themes and Sound themes. (#335)
 
 ### Fixed
 
