@@ -11720,3 +11720,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Liste les raccourcis de votre compositeur et les modifie en sécurité, avec sauvegarde et annulation"
 "Remove or stop a shortcut you already have when you switch it off" = "Retirer ou désactiver un raccourci existant quand vous le désactivez"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Raccourcis clavier a été désactivé avant l'écriture de cette modification. Rien n'a été modifié."
+"A compositor shortcut change failed" = "Une modification de raccourci du compositeur a échoué"

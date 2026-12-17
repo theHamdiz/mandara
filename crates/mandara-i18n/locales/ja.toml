@@ -11721,3 +11721,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "コンポジター自身のショートカットを一覧にし、バックアップと取り消し付きで安全に編集します"
 "Remove or stop a shortcut you already have when you switch it off" = "オフにしたときに既存のショートカットを削除・停止すること"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "この変更を書き込む前にキーボードショートカットがオフになりました。何も変更されていません。"
+"A compositor shortcut change failed" = "コンポジターのショートカットの変更に失敗しました"

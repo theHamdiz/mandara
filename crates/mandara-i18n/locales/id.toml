@@ -11479,3 +11479,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Menampilkan pintasan compositor Anda dan menyuntingnya dengan aman, dengan cadangan dan urung"
 "Remove or stop a shortcut you already have when you switch it off" = "Menghapus atau menghentikan pintasan yang sudah ada saat Anda mematikannya"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Pintasan keyboard dimatikan sebelum perubahan ini ditulis. Tidak ada yang diubah."
+"A compositor shortcut change failed" = "Perubahan pintasan compositor gagal"

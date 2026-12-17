@@ -7,9 +7,9 @@ mod permissions;
 mod ticket;
 mod transaction;
 
-pub use ticket::{Editing, SWITCHED_OFF, Stops, Ticket};
+pub use ticket::{Editing, PLUGIN_ID, SWITCHED_OFF, Stops, Ticket};
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
 use mandara_config::{
@@ -110,12 +110,37 @@ pub fn load() -> Result<Session> {
     })
 }
 
-/// Waits for the shared compositor lock, then checks Studio's word that the
-/// request still stands: the plugin may have gone off during the wait.
-fn lock_for(ticket: &Ticket) -> Result<std::fs::File> {
+/// The first file of the transaction a request on `file` runs, where an
+/// interrupted one keeps its journal: COSMIC writes its one custom map (the
+/// session's root), every other compositor the edited file first.
+fn transaction_file<'a>(session: &'a Session, file: &'a Path) -> &'a Path {
+    if session.target == Target::Cosmic { &session.root } else { file }
+}
+
+/// Waits for the shared compositor lock (the plugin may go off during the
+/// wait), loads the session and puts back an earlier
+/// interrupted transaction on `file` (a crash, or a rollback that couldn't
+/// restore a file), then checks Studio's word. The repair runs whether or
+/// not this request still stands, so the native file and Mandara's drop-in
+/// never stay out of step until a wanted edit comes along; it writes nothing
+/// of this request's own. Its failure is reported before a switch-off is.
+fn load_recovered(ticket: &Ticket, file: &Path) -> Result<(std::fs::File, Session)> {
     let lock = mandara_config::compositor_theme::lock()?;
+    Ok((lock, recovered(ticket, load(), file)?))
+}
+
+/// [`load_recovered`] past the lock, with the session as `load` left it.
+fn recovered(ticket: &Ticket, session: Result<Session>, file: &Path) -> Result<Session> {
+    if let Ok(session) = &session {
+        recover(transaction_file(session, file))?;
+    }
     ticket.live()?;
-    Ok(lock)
+    session
+}
+
+/// Puts back an interrupted transaction whose first file is `file`.
+fn recover(file: &Path) -> Result<()> {
+    mandara_config::doctor::theme::recover_interrupted(file).map(drop)
 }
 
 /// Called on one blocking worker. A caller keeps only one mutation in flight.
@@ -128,8 +153,7 @@ pub fn save(
     ticket: &Ticket,
     preferences: &dyn Fn() -> Result<Preferences>,
 ) -> Result<Saved> {
-    let _lock = lock_for(ticket)?;
-    let session = load()?;
+    let (_lock, session) = load_recovered(ticket, &id.file)?;
     ensure!(
         session.scan.errors.is_empty(),
         "{}",
@@ -249,8 +273,7 @@ pub fn undo(
     match edit {
         Undo::Native(edit) => save(&edit.id, &edit.values, ticket, preferences),
         Undo::Cosmic(edit) => {
-            let _lock = lock_for(ticket)?;
-            let session = load()?;
+            let (_lock, session) = load_recovered(ticket, &edit.file)?;
             let initial = preferences()?;
             ticket.admit(&initial)?;
             ensure!(
@@ -276,6 +299,44 @@ pub fn undo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CodeRabbit #356: a Save or Undo stopped by a switch-off still puts
+    /// back an earlier interrupted transaction first (the native file and
+    /// Mandara's drop-in never stay out of step), then writes nothing of
+    /// its own; the refusal is remembered. A recovery that fails is
+    /// reported, never hidden behind the switch-off.
+    #[test]
+    fn a_stopped_request_still_puts_back_an_interrupted_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let native = dir.path().join("config.conf");
+        let backup = dir.path().join("config.conf.bak");
+        std::fs::write(&native, "bind=SUPER,W,killclient\n").unwrap();
+        std::fs::write(&backup, "bind=SUPER,Q,killclient\n").unwrap();
+        let hash = |body: &str| format!("{:016x}", mandara_theme::templates::fnv1a(body.as_bytes()));
+        let journal = mandara_config::doctor::theme::journal_path(&native);
+        let record = |backup: &Path| format!(
+            "[[files]]\npath = {:?}\nbackup = {:?}\noriginal = {:?}\npublished = [{:?}]\n",
+            native.display().to_string(), backup.display().to_string(), hash("bind=SUPER,Q,killclient\n"), hash("bind=SUPER,W,killclient\n"),
+        );
+        std::fs::write(&journal, record(&backup)).unwrap();
+        let session = || Ok(Session { target: Target::Mango, root: native.clone(), scan: keybinds::scan_from(Target::Mango, &native), primary_mod_is_alt: false, environment: Default::default() });
+        let stops = Stops::default();
+        let ticket = stops.ticket(0);
+        stops.stop();
+        let error = recovered(&ticket, session(), &native).map(drop).unwrap_err();
+        assert_eq!(error.to_string(), t(SWITCHED_OFF).to_string());
+        assert!(ticket.refused());
+        assert_eq!(std::fs::read_to_string(&native).unwrap(), "bind=SUPER,Q,killclient\n", "put back");
+        assert!(!journal.exists(), "finished");
+        // A recovery that can't finish is the error, not the switch-off.
+        std::fs::write(&native, "bind=SUPER,W,killclient\n").unwrap();
+        std::fs::write(&journal, record(&dir.path().join("missing"))).unwrap();
+        let ticket = stops.ticket(0);
+        stops.stop();
+        let error = recovered(&ticket, session(), &native).map(drop).unwrap_err();
+        assert!(format!("{error:#}").contains("missing") && !ticket.refused(), "{error:#}");
+        assert!(journal.exists(), "kept for the next attempt");
+    }
 
     #[test]
     fn river_programs_with_unaccounted_mappings_lock_every_editable_row() {

@@ -11714,3 +11714,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Muestra los atajos propios de tu compositor y los edita con seguridad, con copia y deshacer"
 "Remove or stop a shortcut you already have when you switch it off" = "Quitar o detener un atajo que ya tienes al desactivarlo"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Atajos de teclado se desactivó antes de escribir este cambio. No se cambió nada."
+"A compositor shortcut change failed" = "Falló un cambio de atajo del compositor"

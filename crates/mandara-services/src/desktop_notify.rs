@@ -22,7 +22,7 @@ pub fn post_with_action(app: &str, icon: &str, summary: &str, body: &str, action
     let (tx, rx) = async_channel::bounded(1);
     let (app, icon, summary, body, action) = (app.to_string(), icon.to_string(), summary.to_string(), body.to_string(), action.to_string());
     crate::runtime::spawn("desktop-notify", async move {
-        let clicked = post(&app, &icon, &summary, &body, &action).await.unwrap_or_else(|e| {
+        let clicked = with_action(&app, &icon, &summary, &body, &action).await.unwrap_or_else(|e| {
             tracing::debug!("notification: {e}");
             false
         });
@@ -31,7 +31,25 @@ pub fn post_with_action(app: &str, icon: &str, summary: &str, body: &str, action
     rx
 }
 
-async fn post(app: &str, icon: &str, summary: &str, body: &str, action: &str) -> zbus::Result<bool> {
+/// Posts a plain notification (no action); a failure to post is only
+/// logged. Used where a message must not be lost though its page is gone.
+pub fn post(app: &str, icon: &str, summary: &str, body: &str) {
+    let (app, icon, summary, body) = (app.to_string(), icon.to_string(), summary.to_string(), body.to_string());
+    crate::runtime::spawn("desktop-notify", async move {
+        if let Err(e) = notify(&app, &icon, &summary, &body).await {
+            tracing::warn!("notification: {e}: {summary}: {body}");
+        }
+    });
+}
+
+async fn notify(app: &str, icon: &str, summary: &str, body: &str) -> zbus::Result<u32> {
+    let conn = crate::runtime::session().await?;
+    let proxy = crate::actor::proxy(&conn, NOTIFICATIONS, NOTIFICATIONS_PATH, NOTIFICATIONS).await?;
+    let hints: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
+    proxy.call("Notify", &(app, 0u32, icon, summary, body, Vec::<&str>::new(), hints, SERVER_DEFAULT_TIMEOUT)).await
+}
+
+async fn with_action(app: &str, icon: &str, summary: &str, body: &str, action: &str) -> zbus::Result<bool> {
     let conn = crate::runtime::session().await?;
     let proxy = crate::actor::proxy(&conn, NOTIFICATIONS, NOTIFICATIONS_PATH, NOTIFICATIONS).await?;
     // Subscribed before posting, so a quick click is never missed.

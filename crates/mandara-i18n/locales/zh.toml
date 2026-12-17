@@ -11715,3 +11715,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "列出合成器自身的快捷键，并安全编辑，带备份与撤销"
 "Remove or stop a shortcut you already have when you switch it off" = "关闭时删除或停用你已有的快捷键"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "在写入此更改之前，键盘快捷键已关闭。没有任何更改。"
+"A compositor shortcut change failed" = "合成器快捷键更改失败"

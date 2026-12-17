@@ -133,6 +133,7 @@ A clear sky. A good day to be outside.
 A click opens the launcher
 A clock on the desktop
 A collection needs a name
+A compositor shortcut change failed
 A connection named "{name}" already exists
 A connection's IPv4 method, addresses, gateway and DNS
 A container using this much CPU (percent of one core) is highlighted

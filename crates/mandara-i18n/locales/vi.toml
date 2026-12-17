@@ -11378,3 +11378,4 @@
 "Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Liệt kê phím tắt riêng của trình tổng hợp và sửa an toàn, có sao lưu và hoàn tác"
 "Remove or stop a shortcut you already have when you switch it off" = "Gỡ hoặc dừng phím tắt bạn đang có khi tắt nó"
 "Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Phím tắt đã bị tắt trước khi thay đổi này được ghi. Không có gì thay đổi."
+"A compositor shortcut change failed" = "Thay đổi phím tắt của trình tổng hợp không thành công"

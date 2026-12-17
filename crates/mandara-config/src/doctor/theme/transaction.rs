@@ -3,7 +3,7 @@
 use anyhow::{Context as _, Result, ensure};
 use mandara_i18n::{t, tf};
 use mandara_theme::templates::{FileStamp, WriteLock};
-use std::{borrow::Cow, fs, path::Path};
+use std::{borrow::Cow, path::Path};
 
 use super::{LiveCheck, journal::{self, Journal}};
 
@@ -23,15 +23,16 @@ pub trait BatchValidator {
     /// Parse a candidate without executing user configuration code.
     fn validate(&self, path: &Path, body: &str) -> Result<()>;
     fn before(&self) -> LiveCheck;
-    /// Whether the caller still wants the write. Asked first when an earlier
-    /// interrupted transaction left its journal behind, before that one is
-    /// recovered (recovery rewrites the files it names), and always as the
-    /// last word before this transaction writes: after every wait (the write
-    /// fences and the checker's baseline run) and before the first backup.
-    /// An error from either call changes nothing, the leftover journal
-    /// included. Once the last one has passed, the transaction runs to the
-    /// end: it is published completely or rolled back completely, never left
-    /// half-written.
+    /// Whether the caller still wants the write: the last word before this
+    /// transaction writes, after every wait (the write fences and the
+    /// checker's baseline run) and before the first backup. An error here
+    /// writes nothing of this transaction's own. An earlier interrupted
+    /// transaction's journal was already recovered by then, whatever the
+    /// answer: that puts back files a crash or a failed rollback left half
+    /// published, and must not wait for a new edit to be wanted. Once this
+    /// has passed, the transaction runs to the end: it is published
+    /// completely or rolled back completely; a rollback that can't restore a
+    /// file keeps the journal, so the next transaction finishes it.
     fn begin(&self) -> Result<()> {
         Ok(())
     }
@@ -80,12 +81,9 @@ fn guarded_batch_using(
     // A crash or an incomplete rollback of an earlier transaction can leave
     // half of it published; put that back before building on these files. The
     // caller's `before` snapshots were read earlier, so the stamp checks below
-    // report "changed" and the edit is simply retried. Recovery writes, so a
-    // caller that no longer wants to write is asked first, but only when a
-    // journal is there to recover (the usual case costs nothing more).
-    if !matches!(fs::symlink_metadata(journal::journal_path(edits[0].lock.path())), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
-        validator.begin()?;
-    }
+    // report "changed" and the edit is simply retried. This runs before the
+    // caller is asked whether it still wants its own write: the repair
+    // doesn't depend on that.
     journal::recover_interrupted(edits[0].lock.path())?;
     let mut original = [None; MAX_FILES];
     let mut written = [None; MAX_FILES];
@@ -670,19 +668,19 @@ mod tests {
     }
 
     /// A caller that no longer wants to write (Keyboard shortcuts switched
-    /// off) must not set off the recovery of an earlier interrupted batch
-    /// either: recovery rewrites files. The leftover journal and both files
-    /// stay exactly as they were; a caller that still wants the write
-    /// recovers them as before.
+    /// off) still has an earlier interrupted batch put back first: the
+    /// native file and the generated companion never stay out of step
+    /// waiting for an edit that is wanted. It writes nothing of its own.
     #[test]
-    fn a_refused_begin_leaves_an_interrupted_batch_and_its_journal_alone() {
+    fn a_refused_begin_still_puts_back_an_interrupted_batch() {
         struct Refused;
         impl BatchValidator for Refused {
             fn validate(&self, _: &Path, _: &str) -> Result<()> {
                 Ok(())
             }
             fn before(&self) -> LiveCheck {
-                panic!("a refused caller never reaches the checker")
+                // The checker's baseline runs; the refusal is the last word.
+                Ok(()).into()
             }
             fn after(&self) -> LiveCheck {
                 panic!("a refused caller publishes nothing")
@@ -716,13 +714,18 @@ mod tests {
             files.sort();
             files
         };
-        let left = listing();
         assert!(journal.exists());
         assert_eq!(fs::read_to_string(&native).unwrap(), "new native", "half published");
+        let names = || listing().into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        let mut expected = names();
+        expected.retain(|name| *name != journal.file_name().unwrap());
         let error = guarded_batch(&edits, &Refused).unwrap_err();
         assert_eq!(format!("{error:#}"), "switched off");
-        assert_eq!(listing(), left, "files, backups and journal untouched");
-        // Still wanted: the interrupted pair is put back, then this edit applies.
+        assert!(!journal.exists(), "the interrupted pair is finished");
+        assert_eq!(fs::read_to_string(&native).unwrap(), "old native", "put back, and nothing of the refused edit");
+        assert_eq!(fs::read_to_string(&generated).unwrap(), "old generated");
+        assert_eq!(names(), expected, "no backup or journal of its own");
+        // Still wanted: this edit applies.
         guarded_batch(&edits, &check).unwrap();
         assert_eq!(fs::read_to_string(&native).unwrap(), "new native");
         assert_eq!(fs::read_to_string(&generated).unwrap(), "new generated");
