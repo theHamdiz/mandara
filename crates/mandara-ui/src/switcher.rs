@@ -550,7 +550,7 @@ pub struct SwitcherView {
 impl SwitcherView {
     /// Track the hold gesture and defer committed window activation until the exclusive overlay is released.
     fn new(mode: Mode, opening: Opening, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let Opening { list, selected, sections, from } = opening;
+        let Opening { list, selected, sections, from, recency: _ } = opening;
         cx.on_release(|this: &mut Self, cx| {
             if let Some(id) = this.committed.take() {
                 crate::windows::activate(id, cx);
@@ -767,6 +767,9 @@ struct Opening {
     selected: usize,
     sections: Vec<groups::Section>,
     from: Option<u64>,
+    /// Grouped: the windows' ids most recent first, for [`capture_order`]
+    /// (empty when flat, where `list` already is in that order).
+    recency: Vec<u64>,
 }
 
 /// Opens on `list` (most recent first), grouped by workspace when `grouped`
@@ -776,9 +779,22 @@ struct Opening {
 fn open_with(mut list: Vec<Toplevel>, forward: bool, grouped: Option<(&groups::Places, bool)>) -> Opening {
     let from = list.first().map(|t| t.id);
     let picked = list.get(initial_selection(list.len(), forward)).map(|t| t.id);
+    let recency = if grouped.is_some() { list.iter().map(|t| t.id).collect() } else { Vec::new() };
     let sections = grouped.map(|(places, only_current)| groups::group(&mut list, places, only_current)).unwrap_or_default();
     let selected = picked.and_then(|id| list.iter().position(|t| t.id == id)).unwrap_or(0);
-    Opening { list, selected, sections, from }
+    Opening { list, selected, sections, from, recency }
+}
+
+/// The order previews are copied in, as indices into `list`: most recent
+/// first whatever order the view shows, so the window Alt+Tab picks (the
+/// previous one) and those after it arrive first. `recency` is the ids
+/// most recent first; empty, `list` already is in that order.
+fn capture_order(list: &[Toplevel], recency: &[u64]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..list.len()).collect();
+    if !recency.is_empty() {
+        order.sort_by_cached_key(|&i| recency.iter().position(|&id| id == list[i].id).unwrap_or(usize::MAX));
+    }
+    order
 }
 
 /// The selection `delta` windows on from `selected` among `count`, wrapping:
@@ -853,11 +869,11 @@ fn render_image(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
 /// [`Thumbs`] and re-renders the overlay. Switching the plugin off stops
 /// the batch before its next window, and captures finishing after the
 /// previews were released are dropped; a newer batch replaces this one.
-fn capture_previews(list: &[Toplevel], scale: f32, cursor: bool, cx: &mut App) {
+fn capture_previews(list: &[Toplevel], order: &[usize], scale: f32, cursor: bool, cx: &mut App) {
     let thumbs = cx.default_global::<Thumbs>();
     let (generation, stop) = (thumbs.generation, thumbs.start_batch());
-    let targets: Vec<mandara_services::window_capture::Target> = list.iter().map(|t| mandara_services::window_capture::Target { app_id: t.app_id.clone(), title: t.title.clone() }).collect();
-    let ids: Vec<u64> = list.iter().map(|t| t.id).collect();
+    let targets: Vec<mandara_services::window_capture::Target> = order.iter().map(|&i| mandara_services::window_capture::Target { app_id: list[i].app_id.clone(), title: list[i].title.clone() }).collect();
+    let ids: Vec<u64> = order.iter().map(|&i| list[i].id).collect();
     let w = (config(cx).read(cx).get().switcher.thumbnail_width * scale).min(THUMB_MAX_PHYSICAL_W).round() as u32;
     let max = (w, (w as f32 * THUMB_ASPECT * 2.0).round() as u32);
     let (tx, rx) = async_channel::unbounded::<(u64, Arc<RenderImage>)>();
@@ -975,7 +991,7 @@ pub fn show(mode: Mode, forward: bool, grouped: bool, cx: &mut App) -> Result<se
     if list.is_empty() {
         return Ok(json!({ "open": false, "windows": 0 }));
     }
-    let opening = if grouped || cfg.group_by_workspace {
+    let mut opening = if grouped || cfg.group_by_workspace {
         let focused = crate::outputs::focused_monitor(cx);
         let hub = crate::hub::hub(cx).read(cx);
         // The measured outputs (never a blocking query on the UI thread).
@@ -985,12 +1001,14 @@ pub fn show(mode: Mode, forward: bool, grouped: bool, cx: &mut App) -> Result<se
     } else {
         open_with(list, forward, None)
     };
+    // Used here only: the open switcher keeps none of it.
+    let recency = std::mem::take(&mut opening.recency);
     let (list, selected) = (&opening.list, opening.selected);
     if cfg.previews && cfg.style == SwitcherStyle::Carousel {
         // Drop previews of windows that are gone.
         let live: Vec<u64> = windows.read(cx).list().iter().map(|t| t.id).collect();
         cx.default_global::<Thumbs>().images.retain(|id, _| live.contains(id));
-        capture_previews(list, LAST_SCALE.with(|s| s.get()), false, cx);
+        capture_previews(list, &capture_order(list, &recency), LAST_SCALE.with(|s| s.get()), false, cx);
     }
     let (n, section_count) = (list.len(), opening.sections.len());
     let handle = cx.open_window(surface(mode, cx), move |window, cx| cx.new(|cx| SwitcherView::new(mode, opening, window, cx))).map_err(|e| format!("{e:#}"))?;
@@ -1641,6 +1659,21 @@ mod tests {
         let flat = open_with(list, true, None);
         assert!(flat.sections.is_empty());
         assert_eq!((flat.list.iter().map(|t| t.id).collect::<Vec<_>>(), flat.selected), (vec![1, 2, 3, 4, 5], 1));
+    }
+
+    /// Previews are copied most recent first whatever the grouped order,
+    /// so the window Alt+Tab picks comes first; flat, in list order as before.
+    #[test]
+    fn previews_are_captured_most_recent_first() {
+        let (list, clients, navigation) = grouped_fixture();
+        let places = groups::Places { clients: &clients, navigation: &navigation, positions: &[], focused_output: Some("DP-1") };
+        let opening = open_with(list.clone(), true, Some((&places, false)));
+        let captured: Vec<u64> = capture_order(&opening.list, &opening.recency).into_iter().map(|i| opening.list[i].id).collect();
+        assert_eq!(captured, [1, 2, 3, 4, 5], "shown as {:?}", opening.list.iter().map(|t| t.id).collect::<Vec<_>>());
+        assert_eq!(opening.list[capture_order(&opening.list, &opening.recency)[1]].id, opening.list[opening.selected].id, "the picked window right after the current one");
+        let flat = open_with(list, true, None);
+        assert!(flat.recency.is_empty(), "flat keeps nothing extra");
+        assert_eq!(capture_order(&flat.list, &flat.recency), [0, 1, 2, 3, 4]);
     }
 
     /// "This workspace only" with grouping: its filter picks the windows,
