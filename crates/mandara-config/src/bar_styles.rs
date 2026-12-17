@@ -1316,8 +1316,11 @@ pub(crate) struct SideGapMove {
     pub bar: String,
     /// The bar's own gap ([`own_gap`]) in the config the move was made on.
     pub found: f32,
-    /// `true`: its style went and gave the gap back. `false`: a style that
-    /// moves the sides in came and recorded the gap it found.
+    /// `true`: a style that moves the sides in went and gave the gap back
+    /// (where it lands, the bar gives back whatever its own style holds,
+    /// even when the copy the move was made on had nothing to give back).
+    /// `false`: a style that moves the sides in came and recorded the gap
+    /// it found.
     pub restore: bool,
     /// The gap older edits of a joined patch left on the bar before this
     /// move ([`crate::patch::ConfigPatch::extend`]): the move starts from
@@ -1347,9 +1350,10 @@ impl SideGapMove {
 }
 
 /// The side gaps styles moved between `before` and `after`, by bar: a
-/// style that owned the gap went and `after` holds the gap it gave back
-/// (a gap you set in the same edit is yours, not a move), or a style that
-/// moves the sides in took the gap over.
+/// style that moves the sides in went and `after` holds the gap it gave
+/// back, or the gap the bar had when the gap was already yours (a gap you
+/// set in the same edit is yours, not a move), or a style that moves the
+/// sides in took the gap over.
 ///
 /// Only the two snapshots are compared, so one case reads as a move: you
 /// set the gap to exactly the one the style recorded and then leave the
@@ -1365,8 +1369,14 @@ pub(crate) fn side_gap_moves<'a>(
 ) -> impl Iterator<Item = SideGapMove> + 'a {
     after.bars.bars.iter().flat_map(move |(id, new)| {
         let old = before.bars.bars.get(id);
+        // A style that moves the sides in went, and the bar keeps the gap
+        // it gives back: the one it found while it owned the gap, else the
+        // bar's own. Even then the move carries leaving the style, so the
+        // bar it lands on gives back whatever its style holds there (one
+        // picked again since).
         let gave_back = old.and_then(|old| {
-            let was = owned_side_gap(old)?;
+            old.style?.side_gap()?;
+            let was = own_gap(old);
             (new.style != old.style && new.side_gap == was).then_some(was)
         });
         let took = old.and_then(|old| {
@@ -1411,8 +1421,13 @@ pub(crate) fn reconcile_side_gaps(
         let own = m.gap_before(was);
         if m.restore {
             // Unless the patch put a style that moves the sides in there.
+            // The record of the style that went goes with it, as clearing
+            // it there does.
             if owned_side_gap(bar).is_none() {
                 bar.side_gap = own;
+                if bar.style.and_then(BarStyle::side_gap).is_none() {
+                    bar.style_items.side_gap_was = None;
+                }
             }
         } else if let Some(gap) = bar.style.and_then(BarStyle::side_gap) {
             let found = if own == m.found {

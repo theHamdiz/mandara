@@ -75,7 +75,9 @@ and a Look of yours that changes the bar opens again.
   afterwards, even one set back to the pier's own 12 px. Picking or
   leaving the pier from an older copy of your settings works from the
   side inset your bar has when the change lands, so it never puts back
-  an inset you already changed. Two cases still count as the pier's: an
+  an inset you already changed, and leaving it from a copy where the
+  inset was already yours still gives back the inset a pier picked
+  again since was keeping. Two cases still count as the pier's: an
   inset you change in the file and put back to 12 px before Mandara reads
   it again, and, from an older copy, an inset you set to the very one the
   pier saved in the same change that leaves the pier (an inset set since

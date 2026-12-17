@@ -985,7 +985,9 @@ when you set it back to the pier's own 12 px. Picking or clearing the
 style from an older copy of your settings (another Studio window, a save
 racing yours) works out the gap it records or gives back from the bar
 as it is when the change lands, so it never puts back a gap set in
-between; a gap you set yourself from an older copy is an ordinary edit,
+between, and clearing it from a copy where the gap was already yours
+still gives back the gap a pier picked again in between was keeping; a
+gap you set yourself from an older copy is an ordinary edit,
 and the last one saved wins, as for every setting. Mandara tells your gap
 from the pier's by comparing the settings before and after a change, so
 two cases still count as the pier's: a gap you change in the file and put
