@@ -166,17 +166,20 @@ pub fn thumbnail_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
     if out.exists() {
         return Ok(out);
     }
-    let img = match open_still(path) {
-        Ok(img) => img,
+    let thumb = match open_still(path) {
+        Ok(img) => cover(&img, THUMB_W, THUMB_H),
         // A video not converted yet: its first frame through ffmpeg, so
-        // the picker shows it (choosing it converts it).
+        // the picker shows it (choosing it converts it). ffmpeg makes it
+        // at the thumbnail's size.
         Err(e) if mandara_media::is_video(path) => {
-            let png = mandara_services::video_convert::frame(path).map_err(|_| e)?;
-            std::sync::Arc::new(image::load_from_memory(&png).map_err(|e| format!("{}: {e}", path.display()))?)
+            let Ok(Some(rgb)) = mandara_services::video_convert::frame(path, (THUMB_W, THUMB_H)).map(|rgb| image::RgbImage::from_raw(THUMB_W, THUMB_H, rgb)) else {
+                return Err(e);
+            };
+            image::DynamicImage::ImageRgb8(rgb)
         }
         Err(e) => return Err(e),
     };
-    save_jpeg(&cover(&img, THUMB_W, THUMB_H), &out, THUMB_QUALITY)?;
+    save_jpeg(&thumb, &out, THUMB_QUALITY)?;
     Ok(out)
 }
 

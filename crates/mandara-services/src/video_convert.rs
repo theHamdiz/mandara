@@ -30,10 +30,6 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(15);
 const NICE: i32 = 10;
 /// Most `ffmpeg -encoders` output read.
 const MAX_LISTING: usize = 1024 * 1024;
-/// Widest [`frame`] (a picker thumbnail is far smaller).
-pub const FRAME_WIDTH: u32 = 1280;
-/// Largest [`frame`] PNG read (1280 × 1280 RGB is under 5 MiB raw).
-const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 /// Longest diagnostic kept for a failure message.
 const MAX_REASON: usize = 400;
 /// Longest `-progress` line kept while it is being read.
@@ -137,18 +133,21 @@ pub fn tool() -> Result<(PathBuf, Encoder), ConvertError> {
     Ok((ffmpeg, encoder))
 }
 
-/// The first frame of `source`, as a PNG at most [`FRAME_WIDTH`] wide
-/// (a thumbnail for a video not converted yet). Blocking.
-pub fn frame(source: &Path) -> Result<Vec<u8>, ConvertError> {
+/// The first frame of `source` (a thumbnail for a video not converted
+/// yet), scaled and cropped to fill exactly `width` × `height`, as 8-bit
+/// RGB rows: the size drawn, whatever the clip's shape or bit depth, with
+/// no image to encode or decode. Blocking.
+pub fn frame(source: &Path, (width, height): (u32, u32)) -> Result<Vec<u8>, ConvertError> {
     let ffmpeg = ffmpeg().ok_or(ConvertError::NoFfmpeg)?;
+    let size = width as usize * height as usize * 3;
     let mut grab = Command::new(ffmpeg);
     grab.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
         .arg(input(source))
         .args(["-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn", "-vf"])
-        .arg(format!("scale=w=min(iw\\,{FRAME_WIDTH}):h=-2"))
-        .args(["-c:v", "png", "-f", "image2pipe", "pipe:1"]);
-    let png = query(grab, MAX_FRAME_BYTES)?;
-    if png.is_empty() { Err(ConvertError::Failed(t("ffmpeg wrote nothing").to_string())) } else { Ok(png) }
+        .arg(format!("scale=w={width}:h={height}:force_original_aspect_ratio=increase,crop={width}:{height}"))
+        .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
+    let rgb = query(grab, size)?;
+    if rgb.len() == size { Ok(rgb) } else { Err(ConvertError::Failed(t("ffmpeg wrote nothing").to_string())) }
 }
 
 /// The `ffmpeg` arguments that convert `source` into `out` (a WebM).
@@ -394,9 +393,10 @@ mod tests {
         assert!(bytes.windows(5).any(|w| w == b"V_AV1"), "AV1 inside");
         assert!(!partial(&out).exists(), "no partial file left");
         assert!(!seen.is_empty());
-        // A thumbnail frame of a clip not converted yet.
-        let png = frame(&src).unwrap();
-        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        // A thumbnail frame of a clip not converted yet: the size drawn,
+        // whatever the clip's shape, in 8-bit RGB.
+        assert_eq!(frame(&src, (48, 30)).unwrap().len(), 48 * 30 * 3);
+        assert_eq!(frame(&src, (30, 48)).unwrap().len(), 30 * 48 * 3);
         // Cancelled before it starts: nothing is written.
         let gone = dir.path().join("cache").join("gone.webm");
         assert_eq!(convert(&src, &gone, &AtomicBool::new(true), &mut |_| {}), Err(ConvertError::Cancelled));
