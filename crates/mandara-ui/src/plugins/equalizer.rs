@@ -512,11 +512,7 @@ pub fn register(r: &mut PluginRegistry) {
         ID,
         CommandSpec::new("equalizer save", tk("Save the curve you hear as a new preset of yours"), |a, cx| {
             let name = a.rest(0);
-            edit(cx, |s, device| {
-                let (curve, _) = s.effective(device);
-                let saved = s.save_as(&name, curve).map_err(eq::NameError::message)?;
-                s.select(&saved, device).map(|_| ())
-            })
+            edit(cx, |s, device| s.save_heard(&name, device).map(|_| ()))
         })
         .arg(ArgSpec::required("name", ArgKind::String, tk("the new preset's name")))
         .example("equalizer save Desk speakers"),
