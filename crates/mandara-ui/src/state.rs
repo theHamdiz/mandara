@@ -329,23 +329,31 @@ fn shell_declined(settings: Vec<String>, cx: &mut App) {
     cx.set_global(ShellDeclined(all.into()));
 }
 
-/// Settings the shell declined whose save is still running, by ticket. The
-/// notice shows them once the save is done, and a reply to a later change
-/// that applied them clears them meanwhile, as it would on the notice.
+/// Settings the shell declined that no save has written yet, by ticket.
+/// The notice shows them once a save that started after they were held
+/// succeeds (Studio's own, or a retry), and a reply to a later change that
+/// applied them clears them meanwhile, as it would on the notice.
 #[derive(Default)]
 struct DeclinedWaiting {
     next: u64,
     waiting: Vec<(u64, Vec<String>)>,
+    /// Advances with every report of declined settings, repeats included,
+    /// so a restart can tell whether a shell declined anything since.
+    generation: u64,
 }
 impl Global for DeclinedWaiting {}
 
 impl DeclinedWaiting {
-    /// Holds `settings` until [`DeclinedWaiting::release`] with the ticket.
-    fn hold(&mut self, settings: Vec<String>) -> u64 {
-        let ticket = self.next;
+    /// Holds `settings` until a save written after this releases them.
+    fn hold(&mut self, settings: Vec<String>) {
+        self.waiting.push((self.next, settings));
         self.next += 1;
-        self.waiting.push((ticket, settings));
-        ticket
+        self.generation += 1;
+    }
+
+    /// The tickets held now: a save queued after this has their edits.
+    fn tickets(&self) -> Vec<u64> {
+        self.waiting.iter().map(|(ticket, _)| *ticket).collect()
     }
 
     /// Forgets what `applied` covers (see [`still_declined`]).
@@ -357,19 +365,56 @@ impl DeclinedWaiting {
         }
     }
 
-    /// What is left of the settings held with `ticket`.
-    fn release(&mut self, ticket: u64) -> Vec<String> {
-        match self.waiting.iter().position(|(held, _)| *held == ticket) {
-            Some(at) => self.waiting.swap_remove(at).1,
-            None => Vec::new(),
-        }
+    /// What is left of the settings held with `tickets`, now saved.
+    fn release(&mut self, tickets: &[u64]) -> Vec<String> {
+        let mut released = Vec::new();
+        self.waiting.retain_mut(|(ticket, settings)| {
+            let saved = tickets.contains(ticket);
+            if saved {
+                released.append(settings);
+            }
+            !saved
+        });
+        released
     }
+}
+
+/// [`DeclinedWaiting::tickets`] of this process.
+fn waiting_tickets(cx: &App) -> Vec<u64> {
+    cx.try_global::<DeclinedWaiting>().map(DeclinedWaiting::tickets).unwrap_or_default()
+}
+
+/// A save queued when `tickets` were held is on disk: what they declined
+/// goes on the notice, and a later failing save is news again.
+fn on_saved(tickets: &[u64], cx: &mut App) {
+    SAVE_FAILING.store(false, std::sync::atomic::Ordering::Relaxed);
+    if tickets.is_empty() {
+        return;
+    }
+    let declined = cx.default_global::<DeclinedWaiting>().release(tickets);
+    shell_declined(declined, cx);
+}
+
+/// Whether a shell declined settings that no save has written yet: a
+/// restart then has to wait for Studio's save.
+pub fn declined_waiting(cx: &App) -> bool {
+    cx.try_global::<DeclinedWaiting>().is_some_and(|waiting| !waiting.waiting.is_empty())
+}
+
+/// Whether the notice names settings the running shell declined.
+pub fn declined_shown(cx: &App) -> bool {
+    cx.try_global::<ShellDeclined>().is_some_and(|declined| !declined.0.is_empty())
+}
+
+/// Counts reports of declined settings; see [`clear_shell_declined`].
+pub fn declined_generation(cx: &App) -> u64 {
+    cx.try_global::<DeclinedWaiting>().map_or(0, |waiting| waiting.generation)
 }
 
 /// Forgets the declined settings the shell has now applied: it read the
 /// setting itself, or a whole list or section around it.
 fn shell_applied(applied: &[String], cx: &mut App) {
-    if cx.try_global::<DeclinedWaiting>().is_some_and(|waiting| !waiting.waiting.is_empty()) {
+    if declined_waiting(cx) {
         cx.global_mut::<DeclinedWaiting>().applied(applied);
     }
     let Some(declined) = cx.try_global::<ShellDeclined>().filter(|declined| !declined.0.is_empty()) else {
@@ -396,10 +441,12 @@ fn still_declined(declined: &[String], applied: &[String]) -> Option<Vec<String>
         .then(|| declined.iter().filter(|setting| !covers(setting)).cloned().collect())
 }
 
-/// Forgets [`ShellDeclined`]: the shell is restarting into this version,
-/// which reads them from the saved file.
-pub fn clear_shell_declined(cx: &mut App) {
-    if cx.try_global::<ShellDeclined>().is_some_and(|declined| !declined.0.is_empty()) {
+/// Forgets [`ShellDeclined`]: a shell restarted into this version, which
+/// reads them from the saved file. Unless a shell declined something since
+/// `generation` ([`declined_generation`], taken before the restart): the
+/// new one may have, and still runs with its previous value.
+pub fn clear_shell_declined(generation: u64, cx: &mut App) {
+    if declined_generation(cx) == generation && declined_shown(cx) {
         cx.set_global(ShellDeclined::default());
     }
 }
@@ -473,11 +520,13 @@ pub fn save_now(cx: &mut App) -> gpui::Task<Result<(), String>> {
 
 /// Saves pending preferences before handing over to another shell process.
 pub fn flush_config(cx: &mut App) -> Result<(), String> {
-    let Some(reply) = queue_save(cx) else {
-        return Ok(());
-    };
-    let saved = reply.recv_blocking().map_err(|error| error.to_string())??;
-    finish_save(saved, cx)
+    let tickets = waiting_tickets(cx);
+    if let Some(reply) = queue_save(cx) {
+        let saved = reply.recv_blocking().map_err(|error| error.to_string())??;
+        finish_save(saved, cx)?;
+    }
+    on_saved(&tickets, cx);
+    Ok(())
 }
 
 /// Mutates the shared config in memory (instantly visible to every surface)
@@ -516,23 +565,16 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut ShellConfig)) {
             // here, so the file has it for the shell's next start. Studio
             // says so once the file has it.
             Ok(Delivery::Partial { applied, declined }) => {
-                let ticket = cx.update(|cx| {
-                    shell_applied(&applied, cx);
-                    cx.default_global::<DeclinedWaiting>().hold(declined)
-                });
-                let saved = cx.update(save_now).await;
                 cx.update(|cx| {
-                    // Less what later replies applied while this saved.
-                    let declined = cx.default_global::<DeclinedWaiting>().release(ticket);
-                    match saved {
-                        Ok(()) => shell_declined(declined, cx),
-                        // Retried, and you hear if saving keeps failing.
-                        Err(error) => {
-                            tracing::warn!("saving what the running shell couldn't apply: {error}");
-                            schedule_flush(cx);
-                        }
-                    }
+                    shell_applied(&applied, cx);
+                    cx.default_global::<DeclinedWaiting>().hold(declined);
                 });
+                // The notice names them once a save has them: this one, or
+                // a retry, and you hear if saving keeps failing.
+                if let Err(error) = cx.update(save_now).await {
+                    tracing::warn!("saving what the running shell couldn't apply: {error}");
+                    cx.update(schedule_flush);
+                }
             }
         })
         .detach();
@@ -559,9 +601,14 @@ enum Saving {
 }
 
 async fn save_once(cx: &mut gpui::AsyncApp) -> Saving {
-    let Some(reply) = cx.update(queue_save) else { return Saving::Done };
+    // Held before this save is queued: their edits are in it.
+    let (tickets, reply) = cx.update(|cx| (waiting_tickets(cx), queue_save(cx)));
+    let Some(reply) = reply else {
+        cx.update(|cx| on_saved(&tickets, cx));
+        return Saving::Done;
+    };
     match reply.recv().await {
-        Ok(Ok(saved)) => match cx.update(|cx| finish_save(saved, cx)) {
+        Ok(Ok(saved)) => match cx.update(|cx| finish_save(saved, cx).map(|()| on_saved(&tickets, cx))) {
             Ok(()) => Saving::Done,
             Err(error) => Saving::Failed(error),
         },
@@ -581,10 +628,7 @@ fn schedule_flush(cx: &mut App) {
                     cx.background_executor().timer(delay).await;
                 }
                 match save_once(cx).await {
-                    Saving::Done => {
-                        SAVE_FAILING.store(false, std::sync::atomic::Ordering::Relaxed);
-                        return;
-                    }
+                    Saving::Done => return,
                     Saving::Superseded => return,
                     Saving::Failed(error) => {
                         tracing::error!("failed to persist config: {error}");
@@ -836,15 +880,44 @@ mod tests {
     #[test]
     fn a_later_reply_clears_a_setting_whose_save_is_still_running() {
         let mut waiting = DeclinedWaiting::default();
-        let first = waiting.hold(vec!["bars.main.layout".into(), "studio".into()]);
-        let second = waiting.hold(vec!["studio".into()]);
+        waiting.hold(vec!["bars.main.layout".into(), "studio".into()]);
+        let first = waiting.tickets();
+        waiting.hold(vec!["studio".into()]);
         waiting.applied(&["bars.main.layout".into()]);
-        assert_eq!(waiting.release(first), ["studio"]);
-        assert_eq!(waiting.release(second), ["studio"]);
-        assert!(waiting.release(first).is_empty(), "released once");
-        let third = waiting.hold(vec!["bars.main.layout".into()]);
+        assert_eq!(waiting.release(&first), ["studio"]);
+        assert!(waiting.release(&first).is_empty(), "released once");
+        let second = waiting.tickets();
+        waiting.hold(vec!["bars.main.layout".into()]);
         waiting.applied(&["bars".into()]);
-        assert!(waiting.release(third).is_empty());
+        assert_eq!(waiting.release(&waiting.tickets()), ["studio"]);
+        assert!(waiting.tickets().is_empty());
+        assert_eq!(second.len(), 1);
+    }
+
+    /// A save releases only what was held when it was queued: a setting
+    /// declined meanwhile waits for a save that has it, through retries.
+    #[test]
+    fn a_save_announces_only_what_it_wrote() {
+        let mut waiting = DeclinedWaiting::default();
+        waiting.hold(vec!["bars.main.layout".into()]);
+        let queued = waiting.tickets();
+        waiting.hold(vec!["studio".into()]);
+        assert_eq!(waiting.release(&queued), ["bars.main.layout"]);
+        // The save for `studio` failed: it waits for the retry.
+        assert_eq!(waiting.tickets().len(), 1);
+        let retry = waiting.tickets();
+        assert_eq!(waiting.release(&retry), ["studio"]);
+    }
+
+    /// Every report advances the count, a repeat of the same setting too:
+    /// a restart clears the notice only when nothing came in since.
+    #[test]
+    fn every_decline_counts_for_a_restart() {
+        let mut waiting = DeclinedWaiting::default();
+        waiting.hold(vec!["studio".into()]);
+        let before = waiting.generation;
+        waiting.hold(vec!["studio".into()]);
+        assert_ne!(waiting.generation, before);
     }
 
     #[test]

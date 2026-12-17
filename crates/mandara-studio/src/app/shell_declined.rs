@@ -52,25 +52,54 @@ const RESTART_POLL: Duration = Duration::from_millis(250);
 /// Set while a restart from Studio runs, so clicks don't stack restarts.
 static RESTARTING: AtomicBool = AtomicBool::new(false);
 
-/// Restarts the running shell into the saved settings: Studio saves its
-/// pending changes first, and forgets the settings the old shell declined
-/// only once a new shell answers. Until then (or when it never does), the
-/// notice stays.
+/// How a restart from Studio goes.
+#[derive(Debug, PartialEq)]
+enum Restart {
+    /// Nothing waits on it: the shell saves its own settings and restarts.
+    Direct,
+    /// The notice names declined settings: it goes once a new shell answers.
+    Watched,
+    /// A declined setting isn't saved yet: Studio saves first (no restart
+    /// when that fails, or the new shell would start without it), then as
+    /// [`Restart::Watched`].
+    SavedFirst,
+}
+
+fn restart_plan(waiting: bool, shown: bool) -> Restart {
+    match (waiting, shown) {
+        (true, _) => Restart::SavedFirst,
+        (false, true) => Restart::Watched,
+        (false, false) => Restart::Direct,
+    }
+}
+
+/// Restarts the running shell. When the old one declined settings, Studio
+/// saves those first if it hasn't yet, and forgets them only once a new
+/// shell answers that hasn't declined anything since. Until then (or when
+/// none does), the notice stays.
 pub(super) fn restart_shell(cx: &mut App) {
     let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() else {
         return;
     };
+    let plan = restart_plan(mandara_ui::state::declined_waiting(cx), mandara_ui::state::declined_shown(cx));
+    if plan == Restart::Direct {
+        ipc.fire(vec!["restart".into()]);
+        return;
+    }
     let info = cx.try_global::<crate::perf::ShellInfo>().cloned();
     if RESTARTING.swap(true, Ordering::AcqRel) {
         return;
     }
-    let saved = mandara_ui::state::save_now(cx);
+    let saved = (plan == Restart::SavedFirst).then(|| mandara_ui::state::save_now(cx));
     cx.spawn(async move |cx| {
-        if let Err(error) = saved.await {
-            tracing::warn!("Studio couldn't save before restarting the shell, so it keeps running: {error}");
+        if let Some(saved) = saved
+            && let Err(error) = saved.await
+        {
+            tracing::warn!("Studio couldn't save what the shell declined, so the shell keeps running: {error}");
             RESTARTING.store(false, Ordering::Release);
             return;
         }
+        let generation = cx.update(|cx| mandara_ui::state::declined_generation(cx));
         let (done, answered) = async_channel::bounded(1);
         let waiting = std::thread::Builder::new().name("mandara-restart".into()).spawn(move || {
             let identity = || info.as_ref().and_then(|info| (info.0)()).as_ref().and_then(crate::perf::shell_identity);
@@ -80,7 +109,7 @@ pub(super) fn restart_shell(cx: &mut App) {
         let replaced = waiting.is_ok() && answered.recv().await == Ok(true);
         RESTARTING.store(false, Ordering::Release);
         if replaced {
-            cx.update(mandara_ui::state::clear_shell_declined);
+            cx.update(|cx| mandara_ui::state::clear_shell_declined(generation, cx));
         }
     })
     .detach();
@@ -168,6 +197,16 @@ mod tests {
         assert!(!restart_and_wait(|| Ok(()), answers(vec![shell(10, "a"), None, None]), SHORT, SOON));
         // None answered before: any shell that answers now is new.
         assert!(replaced(None, Some("pid 10")));
+    }
+
+    /// Only a declined setting Studio hasn't saved yet holds a restart up;
+    /// with nothing declined it restarts as it always did.
+    #[test]
+    fn only_an_unsaved_declined_setting_waits_for_studio_to_save() {
+        assert_eq!(restart_plan(false, false), Restart::Direct);
+        assert_eq!(restart_plan(false, true), Restart::Watched);
+        assert_eq!(restart_plan(true, false), Restart::SavedFirst);
+        assert_eq!(restart_plan(true, true), Restart::SavedFirst);
     }
 
     #[test]
