@@ -29,7 +29,7 @@ running can finish; disabling the plugin prevents a follow-up refresh.
 </tr>
 </table>
 
-The 100 first-party plugins (52 of them ship switched off, marked *opt-in*):
+The 101 first-party plugins (53 of them ship switched off, marked *opt-in*):
 
 | Plugin | What it does |
 |---|---|
@@ -62,6 +62,7 @@ The 100 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Network** | Wi-Fi and wired connectivity, with a switch per saved VPN |
 | **Bluetooth** | Bluetooth devices |
 | **Audio** | Output/input selection, volume and microphone |
+| **Equalizer** | A ten-band equalizer for everything you hear, run by PipeWire: built-in and your own presets, a preset per output, a response curve and automatic clipping protection ([details](#equalizer)) *(opt-in)* |
 | **Quick settings** | Toggles for the sidebar, and an optional brightness chip for the bar |
 | **Screenshot** | Region, window and screen capture, and screen recording (GPU Screen Recorder, wf-recorder or the built-in AV1 encoder) with pause, sound and recent recordings |
 | **Clipboard** | Clipboard history sorted by kind, with collections |
@@ -467,6 +468,74 @@ panel or `mandara msg prayer adhan stop`. The recording is
 by Adam-synagda, released into the public domain (CC0 1.0) on Wikimedia
 Commons, fetched as Commons' MP3 rendering; the same recording plays at
 Fajr.
+
+## Equalizer
+
+The **Equalizer** plugin (opt-in) shapes everything you hear with ten bands
+(31 Hz to 16 kHz, ±12 dB) and a preamp. It needs only PipeWire: no separate
+effects app.
+
+- **Presets.** Flat, Bass boost, Vocal, Night (softer lows and highs for
+  late listening), Treble boost, Loudness and Laptop speakers are built in.
+  Moving a band on one of them makes it *Custom*; save that as a preset of
+  yours, then rename, delete, import or export it. An output can have its
+  own preset (headphones and speakers rarely want the same curve), so
+  switching outputs switches the curve.
+- **The panel.** On / off, the presets, the response curve of the curve you
+  hear, ten upright band sliders and the preamp. *Automatic preamp* (on by
+  default) lowers the level by the largest boost, so a boost never clips;
+  switch it off to set the preamp yourself. Right-click the bar icon to
+  turn the equalizer on or off.
+- **Studio → Audio & Media → Equalizer** holds the same switches, the
+  per-output presets and your presets (save, rename, delete, import and
+  export). The launcher finds it by name or by words like *bass* and *eq*,
+  and offers to switch the plugin on when it's off.
+- **How it runs.** While it's on, Mandara starts a small `pipewire -c`
+  process with PipeWire's filter-chain module and its built-in biquad
+  filters (a low shelf, eight peaking bands and a high shelf, plus the
+  preamp). It adds an output named *Mandara Equalizer* that plays to your
+  real output, and makes it the default; the volume keys still change the
+  real output. Turning the equalizer off, or quitting the shell, stops that
+  process and gives the default back. The process can't outlive the shell
+  (it gets SIGTERM when the shell goes), and a leftover from a crash is
+  cleaned up at the next start. Its config lives in
+  `$XDG_RUNTIME_DIR/mandara/`; nothing is written to `~/.config/pipewire`.
+- **Live changes.** Presets and bands apply at once (`pw-cli set-param`),
+  without a gap in the sound; plugging in or switching outputs restarts the
+  process on the new output. If it stops unexpectedly it is restarted after
+  1, 2, 4, 8 and 16 s, then a notification says it gave up.
+- **When it can't run.** Without the `pipewire` program the equalizer stays
+  off and says so. The filter-chain module and its biquads come with
+  PipeWire on most distributions; where they're split out, `mandara install`
+  adds them (Arch `pipewire-audio`, Alpine `pipewire-filter-graph` and
+  `pipewire-filter-graph-builtin`; `pw-cli` comes from Fedora's
+  `pipewire-utils` and Alpine's `pipewire-tools`).
+- **Resources.** Off (as shipped), nothing runs and nothing is kept. On,
+  the shell keeps one small worker thread, and the audio work happens in
+  the separate PipeWire process.
+
+### Preset files
+
+Exported presets are small TOML files named `<name>.equalizer.toml`
+(at most 16 KiB; unknown keys are refused):
+
+```toml
+# Mandara equalizer preset (docs/plugins.md#equalizer)
+format = "mandara-equalizer-preset"
+version = 1
+name = "Warm speakers"
+preamp_db = -4.0
+bands_hz = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+gains_db = [4.0, 3.0, 1.5, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0]
+```
+
+`gains_db` holds ten gains from −12 to 12 dB, `preamp_db` −24 to 6 dB (used
+when automatic preamp is off), and `bands_hz` is optional but must list
+the ten bands above when present. Names are up to 48 characters, can't be
+a built-in preset's name, and an import whose name you already use gets a
+number added. Settings live in `[plugins.settings.equalizer]`
+([configuration](configuration.md)). Commands: `mandara msg equalizer …`
+([commands](commands.md)).
 
 ## Radio
 

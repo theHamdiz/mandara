@@ -103,7 +103,8 @@ and Aeon (see [Immutable systems](#immutable-systems)); on NixOS, use the
 runtime libraries it installs, one by one so a missing package never stops
 it, fonts and colour emoji, Papirus icons, `xdg-utils`, the desktop portals
 of your compositors, and the services Studio talks to: PipeWire and
-WirePlumber (sound), NetworkManager and its OpenVPN plugin (Network panel,
+WirePlumber (sound, plus the filter-chain filters and `pw-cli` the opt-in
+equalizer uses where a distribution packages them apart), NetworkManager and its OpenVPN plugin (Network panel,
 `.ovpn` import), BlueZ (Bluetooth, enabled for you), polkit, GNOME Keyring
 with its PAM module, AccountsService (Users), GeoClue (location), UDisks2
 (drives), UPower and power-profiles-daemon (battery, profiles), i2c-tools

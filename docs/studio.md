@@ -249,7 +249,7 @@ all displays disconnect and restores its surfaces when a display returns.
 | Page | What it covers |
 |---|---|
 | **Displays** | **Arrangement**: the canvas, a card per display under it with two or more (also one that's off), Apply / Reset with a keep-or-revert countdown, and the selected display's power, resolution, refresh rate, scale, rotation and adaptive sync in aligned rows; **Shell on each display** (bar, dock, OSDs, launcher & pop-ups, notifications, wallpaper); **Profiles** as same-size cards (Apply, Delete, *Connected*), *Save as profile*, keep after restart and the revert / auto-profile settings; **Monitor brightness** (DDC/CI); **Night light**. |
-| **Audio & Media** | Per-app mixer and outputs, default devices (rename, hide), volume step and ceiling, ignored players, shell sounds, visualizer and lyrics. |
+| **Audio & Media** | Per-app mixer and outputs, default devices (rename, hide), volume step and ceiling, ignored players, shell sounds, the equalizer, visualizer and lyrics. |
 | **Network & Bluetooth** | Connection details, the network password dialog, VPNs (WireGuard / OpenVPN import), hotspot with QR, saved networks, static IP / DNS; Bluetooth devices, pairing dialog, auto-connect, adapter. |
 | **Power & Idle** | Status, idle timeouts (mains / battery), lock behaviour, idle commands, battery alerts (the Power panel's style, Classic or Modern, and the bar battery's pulses: coral while critical, a gentle breath while charging) and profiles, the power menu editor (entries, style, and the dock's **Position**: opposite the sidebar, left, right, top center or bottom center — at the top or bottom it hangs from the bar there, one piece with it in the edge-frame styles and a card next to a floating bar, or from the screen edge when the bar is elsewhere, which the preview says; the grid always opens in the middle, and so do the **Cards**, separate floating cards in a **Row** or a **Column** under *Card layout*, which locks the position with that reason), event hooks. |
 | **Input** | Keyboard layouts and labels, repeat, Num Lock; mouse and touchpad; focus follows mouse. The cursor lives on Themes → Cursors (a card here links there). |
@@ -438,7 +438,9 @@ and verifies models, and provides a dry-run test bench. See
   follows sets that player's own volume when it allows it, as in the shell),
   default devices you can rename and hide, per-app outputs (calls to the
   headset, music to speakers), volume step and 100 % / 150 % ceiling,
-  ignored media players, shell sounds with previews.
+  ignored media players, shell sounds with previews, and the equalizer
+  when its plugin is on (presets, a preset per output, your presets with
+  import and export).
 - **Displays**: drag monitors on an arrangement canvas (edges snap), pick
   resolution, refresh rate, scale, rotation, adaptive sync and on / off over
   `wlr-output-management` (MangoWM, Niri, Hyprland). Every change applies
