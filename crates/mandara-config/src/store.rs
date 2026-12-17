@@ -237,7 +237,6 @@ impl ConfigStore {
         bytes: &[u8],
         repairs: &[crate::salvage::Repair],
     ) -> Result<(PathBuf, bool)> {
-        use std::os::unix::fs::OpenOptionsExt as _;
         let name = self
             .path
             .file_name()
@@ -253,21 +252,12 @@ impl ConfigStore {
         let copy = self
             .path
             .with_file_name(format!("{name}.invalid-{:016x}", hash_bytes(key.as_bytes())));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&copy)
-        {
-            Ok(mut file) => {
-                file.write_all(bytes)?;
-                file.sync_all()?;
-                remove_old_damaged_copies(&self.path, name, &copy);
-                Ok((copy, true))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok((copy, false)),
-            Err(error) => Err(error).with_context(|| format!("creating {}", copy.display())),
+        let new = publish_copy(&copy, bytes, |file, bytes| file.write_all(bytes))
+            .with_context(|| format!("creating {}", copy.display()))?;
+        if new {
+            remove_old_damaged_copies(&self.path, name, &copy);
         }
+        Ok((copy, new))
     }
 
     /// What loading dropped from a damaged file, when it had to
@@ -649,12 +639,18 @@ struct Carried {
 /// entries without one can't be told apart, and theirs aren't carried.
 #[derive(Clone)]
 struct EntryFields {
-    /// The keys from the top of the file to the list.
-    list: Vec<String>,
-    /// The field that tells the list's entries apart, and this entry's.
-    field: &'static str,
-    id: String,
+    /// The way from the top of the file to the entry, through each list by
+    /// the identity of its entry (lists inside entries too).
+    at: Vec<Step>,
     fields: toml::Table,
+}
+
+/// One step of [`EntryFields::at`].
+#[derive(Clone)]
+enum Step {
+    Key(String),
+    /// The one entry of a list whose `field` is `id`.
+    Entry(&'static str, String),
 }
 
 /// What `text` has that the config read from it doesn't: the values no
@@ -733,41 +729,36 @@ fn collect(file: &toml::Table, known: &toml::Table, out: &mut toml::Table) {
     }
 }
 
-/// [`EntryFields`] of the entries of `file`'s lists, matched in `known` (the
-/// same file read into a config) by an identity unique in both lists.
-fn collect_entries(
-    file: &toml::Table,
-    known: &toml::Table,
-    path: &mut Vec<String>,
-    out: &mut Vec<EntryFields>,
-) {
+/// [`EntryFields`] of the entries of `file`'s lists, and of the lists in
+/// those entries, each matched in `known` (the same file read into a
+/// config) by its identity ([`crate::salvage::identities`]), unique there.
+fn collect_entries(file: &toml::Table, known: &toml::Table, at: &mut Vec<Step>, out: &mut Vec<EntryFields>) {
     use toml::Value;
     for (key, value) in file {
         match (known.get(key), value) {
             (Some(Value::Table(known)), Value::Table(file)) => {
-                path.push(key.clone());
-                collect_entries(file, known, path, out);
-                path.pop();
+                at.push(Step::Key(key.clone()));
+                collect_entries(file, known, at, out);
+                at.pop();
             }
             (Some(Value::Array(known)), Value::Array(items)) => {
-                let field = crate::salvage::identity_field(items);
-                let Some(field) = field.filter(|field| crate::salvage::identity_field(known) == Some(*field)) else {
-                    continue;
-                };
-                for item in items {
-                    let (Some(id), Some(entry)) = (item.get(field).and_then(Value::as_str), item.as_table()) else {
+                for (item, id) in items.iter().zip(crate::salvage::identities(items)) {
+                    let (Some((field, id)), Some(entry)) = (id, item.as_table()) else {
                         continue;
                     };
-                    let Some(Value::Table(read)) = crate::salvage::entry(known, field, id) else {
+                    let Some(Value::Table(read)) = crate::salvage::entry(known, field, &id) else {
                         continue;
                     };
+                    at.push(Step::Key(key.clone()));
+                    at.push(Step::Entry(field, id));
                     let mut fields = toml::Table::new();
                     collect(entry, read, &mut fields);
                     if !fields.is_empty() {
-                        let mut list = path.clone();
-                        list.push(key.clone());
-                        out.push(EntryFields { list, field, id: id.to_string(), fields });
+                        out.push(EntryFields { at: at.clone(), fields });
                     }
+                    collect_entries(entry, read, at, out);
+                    at.pop();
+                    at.pop();
                 }
             }
             _ => {}
@@ -775,13 +766,19 @@ fn collect_entries(
     }
 }
 
-/// The list at `parents` and `last` in `table`.
-fn list_at<'t>(table: &'t mut toml::Table, parents: &[String], last: &str) -> Option<&'t mut Vec<toml::Value>> {
-    let mut at = table;
-    for key in parents {
-        at = at.get_mut(key)?.as_table_mut()?;
+/// The table at `at` in `table`, each list entry found by its identity.
+fn entry_at<'t>(table: &'t mut toml::Table, at: &[Step]) -> Option<&'t mut toml::Table> {
+    let (Step::Key(first), rest) = at.split_first()? else {
+        return None;
+    };
+    let mut value = table.get_mut(first)?;
+    for step in rest {
+        value = match step {
+            Step::Key(key) => value.as_table_mut()?.get_mut(key)?,
+            Step::Entry(field, id) => crate::salvage::entry_mut(value.as_array_mut()?, field, id)?,
+        };
     }
-    at.get_mut(last)?.as_array_mut()
+    value.as_table_mut()
 }
 
 /// Adds `unknown` to `table` where `table` has no value of its own, and
@@ -813,13 +810,7 @@ fn merge_unknown(table: &mut toml::Table, unknown: toml::Table) -> toml::Table {
 fn merge_entries(table: &mut toml::Table, entries: &[EntryFields]) -> Vec<EntryFields> {
     let mut added = Vec::new();
     for entry in entries {
-        let Some((last, parents)) = entry.list.split_last() else {
-            continue;
-        };
-        let Some(items) = list_at(table, parents, last) else {
-            continue;
-        };
-        let Some(target) = crate::salvage::entry_mut(items, entry.field, &entry.id).and_then(toml::Value::as_table_mut) else {
+        let Some(target) = entry_at(table, &entry.at) else {
             continue;
         };
         let fields = merge_unknown(target, entry.fields.clone());
@@ -1073,6 +1064,40 @@ fn remove_old_damaged_copies(config: &Path, file_name: &str, keep: &Path) {
 }
 
 /// Unpublished config bytes stay private before final permissions are restored.
+/// Puts `bytes` at `copy` (private) only once all of them are written and
+/// synced, so a copy under that name is always whole: a write that fails
+/// (a full disk, a file size limit) leaves no copy, and the next save tries
+/// again instead of taking a part of one as kept. `Ok(false)` when the copy
+/// is already there.
+fn publish_copy(
+    copy: &Path,
+    bytes: &[u8],
+    write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<bool> {
+    match fs::symlink_metadata(copy) {
+        // An empty one is what a failed write of an earlier version left.
+        Ok(meta) if meta.len() > 0 || bytes.is_empty() => return Ok(false),
+        Ok(_) => fs::remove_file(copy)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let name = copy.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    let part = copy.with_file_name(format!(".{name}.{}.part", std::process::id()));
+    // One left by a process with the same pid that stopped half way.
+    let _ = fs::remove_file(&part);
+    let mut file = private_temporary(&part)?;
+    let published = write(&mut file, bytes)
+        .and_then(|()| file.sync_all())
+        // Never over a copy another process published meanwhile.
+        .and_then(|()| fs::hard_link(&part, copy));
+    let _ = fs::remove_file(&part);
+    match published {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 fn private_temporary(path: &Path) -> std::io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt as _;
     fs::OpenOptions::new()
@@ -1560,6 +1585,58 @@ mod tests {
         assert!(!shell.announced(), "but nobody told you yet");
         shell.mark_announced().unwrap();
         assert!(ConfigStore::open(&path).unwrap().repaired().unwrap().announced());
+    }
+
+    /// A copy whose write fails leaves nothing under the copy's name, so
+    /// the next save makes it again instead of taking it as kept.
+    #[test]
+    fn a_copy_is_published_only_once_it_is_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let copy = root.path().join("config.toml.invalid-0123456789abcdef");
+        let full = |_: &mut fs::File, _: &[u8]| Err(std::io::Error::from_raw_os_error(27));
+        assert!(publish_copy(&copy, b"[bar]\n", full).is_err());
+        assert!(!copy.exists(), "no part of a copy under its name");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0, "nor anywhere else");
+        let write = |file: &mut fs::File, bytes: &[u8]| file.write_all(bytes);
+        assert!(publish_copy(&copy, b"[bar]\n", write).unwrap());
+        assert_eq!(fs::read(&copy).unwrap(), b"[bar]\n");
+        assert!(!publish_copy(&copy, b"[bar]\n", write).unwrap(), "kept once");
+        // What a failed write of an earlier version left is made again.
+        fs::write(&copy, "").unwrap();
+        assert!(publish_copy(&copy, b"[bar]\n", write).unwrap());
+        assert_eq!(fs::read(&copy).unwrap(), b"[bar]\n");
+    }
+
+    /// Fields a newer version added inside a list inside a list entry
+    /// (a display profile's outputs) survive a save, by each one's identity.
+    #[test]
+    fn a_newer_field_in_a_nested_list_entry_survives_a_save() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let mut store = ConfigStore::open(&path).unwrap();
+        store.update(|c| {
+            let output = |name: &str| crate::outputs::OutputConfig { name: name.into(), ..Default::default() };
+            c.displays.profiles = vec![crate::outputs::DisplayProfile {
+                id: "work".into(),
+                name: "Work".into(),
+                outputs: vec![output("DP-1"), output("HDMI-A-1")],
+            }];
+        });
+        store.flush().unwrap();
+        let mut table = file_table(&path);
+        let outputs = table["displays"]["profiles"][0]["outputs"].as_array_mut().unwrap();
+        outputs[0].as_table_mut().unwrap().insert("future_option".into(), "kept".into());
+        fs::write(&path, toml::to_string(&table).unwrap()).unwrap();
+        write_newer(&path, |_| {});
+        let mut store = ConfigStore::open(&path).unwrap();
+        store.update(|c| c.motion.mass += 1.0);
+        store.flush().unwrap();
+        let after = file_table(&path);
+        let outputs = after["displays"]["profiles"][0]["outputs"].as_array().unwrap();
+        let dp = outputs.iter().find(|output| output["name"].as_str() == Some("DP-1")).unwrap();
+        assert_eq!(dp["future_option"].as_str(), Some("kept"));
+        let hdmi = outputs.iter().find(|output| output["name"].as_str() == Some("HDMI-A-1")).unwrap();
+        assert!(hdmi.get("future_option").is_none(), "not moved to a neighbour");
     }
 
     /// The log names the setting and the kind of value, never the value.

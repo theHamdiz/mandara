@@ -242,7 +242,7 @@ impl Work<'_> {
         for picked in skeletons(table.len()) {
             let mut trial = stripped.clone();
             for (index, (key, value)) in table.iter().enumerate() {
-                if picked.contains(&index) {
+                if picked.keeps(index) {
                     trial.insert(key.clone(), value.clone());
                 }
             }
@@ -258,7 +258,7 @@ impl Work<'_> {
         };
         // Then the file's other values back one by one.
         for (index, ((key, value), fallback)) in table.into_iter().zip(fallbacks).enumerate() {
-            if skeleton.contains(&index) {
+            if skeleton.keeps(index) {
                 continue;
             }
             put(root, nav, &key, Some(value.clone()));
@@ -293,19 +293,25 @@ impl Work<'_> {
             set(root, nav, Value::Array(items));
             return false;
         }
-        let field = identity_field(&items);
-        for (index, item) in items.into_iter().enumerate() {
-            raw.push(Step::Item {
-                index,
-                id: identity(&item, field),
-            });
+        let ids = identities(&items);
+        let guarded = runs_commands(raw);
+        for (index, (item, id)) in items.into_iter().zip(ids).enumerate() {
+            raw.push(Step::Item { index, id });
             let position = push(root, nav, item.clone());
             if !self.fits(root) {
                 nav.push(Step::Item {
                     index: position,
                     id: None,
                 });
-                let contained = self.refine(root, nav, raw);
+                let before = self.repairs.len();
+                let mut contained = self.refine(root, nav, raw);
+                if contained && guarded && self.repairs[before..].iter().any(|repair| repair.removed) {
+                    // A value it had to guess (a default where the entry in
+                    // use has none to keep) could widen when it runs: the
+                    // entry in use takes its place whole, or none does.
+                    self.repairs.truncate(before);
+                    contained = false;
+                }
                 nav.pop();
                 if !contained {
                     pop(root, nav);
@@ -327,52 +333,88 @@ impl Work<'_> {
     }
 }
 
-/// Most keys a table can have for [`skeletons`] to try pairs of them, and
-/// all of them but one: tables that need either (a tagged entry with a
-/// required field, a wallpaper theme whose seed is the problem) are small.
+/// Most keys a table can have for [`skeletons`] to try pairs of them:
+/// tables that need a pair (a tagged entry with one required field) are
+/// small.
 const PAIRED_KEYS: usize = 24;
 
-/// The sets of a table's `count` keys tried, in turn, as the keys it needs
-/// before it reads at all: none, each one alone, and, in a table of at most
-/// [`PAIRED_KEYS`] keys, each pair and every key but one. At most about
-/// `count` sets past that size, so an entry that never reads (a kind this
-/// version doesn't know) costs a bounded number of trials.
-fn skeletons(count: usize) -> impl Iterator<Item = Vec<usize>> {
-    let small = count <= PAIRED_KEYS;
-    let pairs = (0..count)
-        .filter(move |_| small)
-        .flat_map(move |one| (one + 1..count).map(move |two| vec![one, two]));
-    // With three keys or fewer, these are the pairs (or all of them, alone).
-    let all_but_one = (0..count)
-        .filter(move |_| small && count > 3)
-        .map(move |left_out| (0..count).filter(|key| *key != left_out).collect());
-    std::iter::once(Vec::new())
-        .chain((0..count).map(|one| vec![one]))
-        .chain(pairs)
-        .chain(all_but_one)
+/// A set of a table's keys, by position, kept as the file has them.
+#[derive(Debug, PartialEq)]
+enum Skeleton {
+    /// Every key but this one.
+    AllBut(usize),
+    /// Just these.
+    Only(Vec<usize>),
 }
 
-/// The field that tells a list's entries apart, as preference patches
-/// address them: `id`, else `name`, when every entry has its own (set,
-/// unique in the list, and as loading keeps it: a padded one is trimmed, so
-/// a save would no longer find it). Otherwise no entry has an identity, and
-/// the list is carried over as a whole: a repaired value is never put into
-/// a different entry that has the same name.
-pub(crate) fn identity_field(items: &[Value]) -> Option<&'static str> {
-    ["id", "name"].into_iter().find(|field| {
-        let mut seen = HashSet::with_capacity(items.len());
-        items.iter().all(|item| {
-            item.get(*field)
-                .and_then(Value::as_str)
-                .is_some_and(|id| !id.is_empty() && id.trim() == id && seen.insert(id))
-        })
+impl Skeleton {
+    fn keeps(&self, index: usize) -> bool {
+        match self {
+            Self::AllBut(left_out) => index != *left_out,
+            Self::Only(keys) => keys.contains(&index),
+        }
+    }
+}
+
+/// The sets of a table's `count` keys tried, in turn, as the keys it needs
+/// before it reads at all, most first so the file's own kind and fields win
+/// over the value in use: every key but one, then (in a table of at most
+/// [`PAIRED_KEYS`] keys) each pair, each key alone, and none. About `2 *
+/// count` sets past that size, so an entry that never reads (a kind this
+/// version doesn't know) costs a bounded number of trials.
+fn skeletons(count: usize) -> impl Iterator<Item = Skeleton> {
+    let small = count <= PAIRED_KEYS;
+    let all_but_one = (0..count).filter(move |_| count > 1).map(Skeleton::AllBut);
+    // With three keys, the pairs are all of them but one; with two, so are
+    // the single keys.
+    let pairs = (0..count)
+        .filter(move |_| small && count > 3)
+        .flat_map(move |one| (one + 1..count).map(move |two| Skeleton::Only(vec![one, two])));
+    let singles = (0..count).filter(move |_| count > 2).map(|one| Skeleton::Only(vec![one]));
+    all_but_one.chain(pairs).chain(singles).chain(std::iter::once(Skeleton::Only(Vec::new())))
+}
+
+/// Lists whose entries run a command on their own (an idle behaviour, an
+/// event hook): an entry with a value this version can't read keeps the
+/// entry in use under its identity, or is left out. A default in its place
+/// (any power source, an enabled switch, another event) could run the
+/// command where it never ran before.
+const RUNS_COMMANDS: [[&str; 2]; 2] = [["idle", "behaviors"], ["hooks", "rules"]];
+
+fn runs_commands(raw: &[Step]) -> bool {
+    RUNS_COMMANDS.iter().any(|list| {
+        raw.len() == list.len()
+            && raw.iter().zip(list).all(|(step, key)| matches!(step, Step::Key(have) if have == key))
     })
 }
 
-/// A list entry's identity under its list's [`identity_field`].
-fn identity(item: &Value, field: Option<&'static str>) -> Option<(&'static str, String)> {
-    let field = field?;
-    Some((field, item.get(field)?.as_str()?.to_string()))
+/// Each entry's identity, as preference patches address entries: its `id`,
+/// else its `name` (the first field every entry sets), when it is as
+/// loading keeps it (a padded one is trimmed, so a save would no longer
+/// find it) and no other entry's comes to the same once trimmed. An entry
+/// without one is never matched with another: its list is carried over as
+/// a whole, and a repaired value is never put into a different entry.
+/// A field that gives every entry an identity wins over one that doesn't.
+pub(crate) fn identities(items: &[Value]) -> Vec<Option<(&'static str, String)>> {
+    let by = |field: &'static str| {
+        let ids: Vec<&str> = items.iter().filter_map(|item| item.get(field)?.as_str()).collect();
+        if ids.len() != items.len() || ids.iter().any(|id| id.trim().is_empty()) {
+            return None;
+        }
+        let shared = |id: &str| ids.iter().filter(|other| other.trim() == id).count() > 1;
+        Some(
+            ids.iter()
+                .map(|id| (id.trim() == *id && !shared(id)).then(|| (field, id.to_string())))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let fields: Vec<_> = ["id", "name"].into_iter().filter_map(by).collect();
+    fields
+        .iter()
+        .find(|ids| ids.iter().all(Option::is_some))
+        .or(fields.first())
+        .cloned()
+        .unwrap_or_else(|| vec![None; items.len()])
 }
 
 /// The one entry of `items` with this identity: none when two have it (the
@@ -652,7 +694,7 @@ mod tests {
                 if let Some(item) = items.first() {
                     steps.push(Step::Item {
                         index: 0,
-                        id: identity(item, identity_field(items)),
+                        id: identities(items).swap_remove(0),
                     });
                     strings(item, steps, out);
                     steps.pop();
@@ -883,30 +925,34 @@ mod tests {
         assert_eq!(items[0]["id"].as_str(), Some("future-1"));
     }
 
-    /// Entries that share a name, or a list where only some entries have
-    /// one, can't be told apart by name: the list is carried over whole, so
-    /// saving untouched writes each newer value back into its own entry and
-    /// keeps every one of them.
+    /// Entries that share an id, or a list where some entries have none,
+    /// can't be told apart: the list is carried over whole, so saving
+    /// untouched writes each newer value back into its own entry and keeps
+    /// every one of them.
     #[test]
-    fn a_list_whose_names_dont_tell_entries_apart_is_kept_whole() {
-        for (what, second) in [("a shared name", "dim"), ("an entry without a name", "")] {
+    fn a_list_whose_ids_dont_tell_entries_apart_is_kept_whole() {
+        let cases = [
+            ("a shared id", "a", ["desktop.widgets.items[1].place.anchor", "desktop.widgets.items[b].place.anchor"]),
+            ("an entry without an id", "", ["desktop.widgets.items[1].place.anchor", "desktop.widgets.items[2].place.anchor"]),
+        ];
+        for (what, second, expected) in cases {
             let text = format!(
-                "[[idle.behaviors]]\nname = \"dim\"\npower = \"ac\"\ntimeout_s = 60\n\
-                 [[idle.behaviors]]\nname = \"{second}\"\npower = \"{FUTURE}\"\ntimeout_s = 300\n\
-                 [[idle.behaviors]]\nname = \"lock\"\npower = \"{FUTURE}\"\ntimeout_s = 600\n"
+                "[[desktop.widgets.items]]\nid = \"a\"\nkind = \"clock\"\n[desktop.widgets.items.place]\nanchor = \"top\"\n\
+                 [[desktop.widgets.items]]\nid = \"{second}\"\nkind = \"clock\"\n[desktop.widgets.items.place]\nanchor = \"{FUTURE}\"\n\
+                 [[desktop.widgets.items]]\nid = \"b\"\nkind = \"clock\"\n[desktop.widgets.items.place]\nanchor = \"{FUTURE}\"\n"
             );
             let file: Table = toml::from_str(&text).unwrap();
             let salvaged = salvage(&text, None).unwrap();
             let paths: Vec<String> = salvaged.repairs.iter().map(Repair::path).collect();
-            assert_eq!(paths, ["idle.behaviors[1].power", "idle.behaviors[2].power"], "{what}");
-            let behaviors = &salvaged.config.idle.behaviors;
-            assert_eq!(behaviors.len(), 3, "{what}");
-            assert_eq!(behaviors[0].power, crate::power::PowerSource::Ac, "{what}");
+            assert_eq!(paths, expected, "{what}");
+            let widgets = &salvaged.config.desktop.widgets.items;
+            assert_eq!(widgets.len(), 3, "{what}");
+            assert_eq!(widgets[0].place.anchor, crate::desktop_widgets::Anchor::Top, "{what}");
             let after = crate::profiles::to_table(&salvaged.config).unwrap();
             let mut out = after.clone();
             restore(&mut out, &after, &preserved(&file, &salvaged.repairs));
             assert_eq!(
-                out["idle"]["behaviors"], file["idle"]["behaviors"],
+                out["desktop"]["widgets"]["items"], file["desktop"]["widgets"]["items"],
                 "{what}: not written back as it was"
             );
         }
@@ -914,7 +960,8 @@ mod tests {
 
     /// The config in use has two behaviours named `dim`; the file has one,
     /// with a power source this version can't read. Neither of the two in
-    /// use is its own, so it takes the default, and the file keeps its value.
+    /// use is its own, so it has nothing to keep and is left out (a default
+    /// would run it on any power source); the file keeps it.
     #[test]
     fn a_value_is_never_taken_from_an_entry_whose_name_is_shared() {
         use crate::power::PowerSource;
@@ -928,11 +975,9 @@ mod tests {
         };
         base.idle.behaviors = vec![dim(PowerSource::Ac, 60), dim(PowerSource::Battery, 300)];
         let salvaged = salvage(&text, Some(&base)).unwrap();
-        assert_eq!(salvaged.repairs.len(), 1);
+        assert_eq!(salvaged.repairs.iter().map(Repair::path).collect::<Vec<_>>(), ["idle.behaviors[dim]"]);
         assert!(salvaged.repairs[0].removed, "nothing in use took its place");
-        let behaviors = &salvaged.config.idle.behaviors;
-        assert_eq!(behaviors.len(), 1);
-        assert_eq!((behaviors[0].power, behaviors[0].timeout_s), (PowerSource::default(), 300));
+        assert!(salvaged.config.idle.behaviors.is_empty());
         // Unique in use, the value in use is taken as before.
         base.idle.behaviors.truncate(1);
         let salvaged = salvage(&text, Some(&base)).unwrap();
@@ -955,16 +1000,46 @@ mod tests {
         }
     }
 
-    /// An entry that never reads costs about one trial per key once it has
-    /// many: no pairs, no every-key-but-one.
+    /// The same with keys this version ignores beside it, and when the file
+    /// changes from a preset while Mandara runs: the file's kind wins.
+    #[test]
+    fn a_wallpaper_theme_is_kept_among_extra_keys_and_over_the_preset_in_use() {
+        let extra: String = (0..21).map(|n| format!("later_{n} = {n}\n")).collect();
+        let text = format!(
+            "[theme.source]\nkind = \"wallpaper\"\npath = \"/w/dunes.jpg\"\nvariant = \"vibrant\"\nseed = \"later\"\n{extra}"
+        );
+        let mut preset = ShellConfig::default();
+        preset.theme.source = mandara_theme::ThemeSource::Preset { preset: "mandara-obsidian".into() };
+        for base in [None, Some(&preset)] {
+            let salvaged = salvage(&text, base).unwrap();
+            let paths: Vec<String> = salvaged.repairs.iter().map(Repair::path).collect();
+            assert_eq!(paths, ["theme.source.seed"], "over a preset: {}", base.is_some());
+            assert!(
+                matches!(&salvaged.config.theme.source, mandara_theme::ThemeSource::Wallpaper { path, seed: 0, .. } if path.to_str() == Some("/w/dunes.jpg")),
+                "{:?}",
+                salvaged.config.theme.source
+            );
+        }
+        // A kind this version can't read keeps the one in use.
+        let future = text.replace("kind = \"wallpaper\"", &format!("kind = \"{FUTURE}\""));
+        let salvaged = salvage(&future, Some(&preset)).unwrap();
+        assert_eq!(salvaged.config.theme.source, preset.theme.source);
+    }
+
+    /// An entry that never reads costs about two trials per key once it has
+    /// many: no pairs.
     #[test]
     fn the_trials_for_an_entry_that_never_reads_are_bounded() {
-        assert_eq!(skeletons(4).count(), 1 + 4 + 6 + 4);
-        assert_eq!(skeletons(3).count(), 1 + 3 + 3, "all but one are the pairs");
-        assert_eq!(skeletons(PAIRED_KEYS).count(), 1 + PAIRED_KEYS + PAIRED_KEYS * (PAIRED_KEYS - 1) / 2 + PAIRED_KEYS);
-        assert_eq!(skeletons(1000).count(), 1 + 1000);
-        let keys: usize = skeletons(1000).map(|picked| picked.len()).sum();
-        assert_eq!(keys, 1000, "each key alone, once");
+        assert_eq!(skeletons(1).count(), 1);
+        assert_eq!(skeletons(2).count(), 2 + 1, "all but one are the single keys");
+        assert_eq!(skeletons(3).count(), 3 + 3 + 1, "all but one are the pairs");
+        assert_eq!(skeletons(4).count(), 4 + 6 + 4 + 1);
+        let pairs = PAIRED_KEYS * (PAIRED_KEYS - 1) / 2;
+        assert_eq!(skeletons(PAIRED_KEYS).count(), PAIRED_KEYS + pairs + PAIRED_KEYS + 1);
+        assert_eq!(skeletons(1000).count(), 1000 + 1000 + 1, "no pairs past the bound");
+        // Most keys first: the file's own kind and required fields.
+        assert_eq!(skeletons(1000).next(), Some(Skeleton::AllBut(0)));
+        assert_eq!(skeletons(1000).last(), Some(Skeleton::Only(Vec::new())));
     }
 
     /// A widget whose id loading changes (` clock-1 ` is trimmed) has no
@@ -985,6 +1060,65 @@ mod tests {
         let mut out = saved.clone();
         restore(&mut out, &saved, &preserved(&file, &salvaged.repairs));
         assert_eq!(out["desktop"]["widgets"]["items"], file["desktop"]["widgets"]["items"], "written back as it was");
+    }
+
+    /// A sibling with a padded id has no identity, but the others keep
+    /// theirs: on a reload, a widget's unreadable anchor keeps its value.
+    #[test]
+    fn a_padded_sibling_leaves_the_other_widgets_their_identity() {
+        let text = format!(
+            "[[desktop.widgets.items]]\nid = \" clock-1 \"\nkind = \"clock\"\n\
+             [[desktop.widgets.items]]\nid = \"monitor-1\"\nkind = \"monitor\"\n\
+             [desktop.widgets.items.place]\nanchor = \"{FUTURE}\"\n"
+        );
+        let file: Table = toml::from_str(&text).unwrap();
+        let ids = identities(file["desktop"]["widgets"]["items"].as_array().unwrap());
+        assert_eq!(ids, [None, Some(("id", "monitor-1".to_string()))]);
+        let mut base = salvage(&text, None).unwrap().config;
+        let monitor = base.desktop.widgets.items.iter_mut().find(|widget| widget.id == "monitor-1").unwrap();
+        monitor.place.anchor = crate::desktop_widgets::Anchor::BottomRight;
+        let salvaged = salvage(&text, Some(&base)).unwrap();
+        assert_eq!(salvaged.repairs.iter().map(Repair::path).collect::<Vec<_>>(), ["desktop.widgets.items[monitor-1].place.anchor"]);
+        let monitor = salvaged.config.desktop.widgets.items.iter().find(|widget| widget.id == "monitor-1").unwrap();
+        assert_eq!(monitor.place.anchor, crate::desktop_widgets::Anchor::BottomRight);
+        // Ids that come to the same once trimmed belong to neither.
+        let twins: Vec<Value> = ["clock-1", " clock-1"].iter().map(|id| Value::Table(Table::from_iter([("id".to_string(), Value::from(*id))]))).collect();
+        assert_eq!(identities(&twins), [None, None]);
+    }
+
+    /// An idle behaviour or event hook with a value this version can't read
+    /// never runs with a default in its place: it keeps the one in use under
+    /// its name, or is left out.
+    #[test]
+    fn a_command_is_never_run_more_widely_than_before() {
+        use crate::power::{HookEvent, PowerSource};
+        let behaviours = format!(
+            "[[idle.behaviors]]\nname = \"dim\"\ncommand = \"dim\"\npower = \"battery\"\n\
+             [[idle.behaviors]]\nname = \"dim\"\ncommand = \"suspend\"\npower = \"{FUTURE}\"\n\
+             [[hooks.rules]]\nevent = \"{FUTURE}\"\ncommand = \"backup\"\n"
+        );
+        for base in [None, Some(ShellConfig::default())] {
+            let salvaged = salvage(&behaviours, base.as_ref()).unwrap();
+            let commands: Vec<&str> = salvaged.config.idle.behaviors.iter().map(|b| b.command.as_str()).collect();
+            assert_eq!(commands, ["dim"], "the one whose power source didn't read is left out");
+            assert!(salvaged.config.hooks.rules.is_empty(), "no hook on another event");
+            assert!(salvaged.repairs.iter().all(|repair| repair.removed));
+        }
+        // Under its own name, it keeps the conditions in use.
+        let named = behaviours.replacen("name = \"dim\"\ncommand = \"suspend\"", "name = \"sleep\"\ncommand = \"suspend\"", 1);
+        let mut base = ShellConfig::default();
+        base.idle.behaviors = vec![crate::power::IdleBehavior {
+            name: "sleep".into(),
+            command: "suspend".into(),
+            power: PowerSource::Ac,
+            ..Default::default()
+        }];
+        base.hooks.rules = vec![crate::power::HookRule { event: HookEvent::WallpaperChanged, command: "backup".into(), ..Default::default() }];
+        let salvaged = salvage(&named, Some(&base)).unwrap();
+        let sleep = salvaged.config.idle.behaviors.iter().find(|b| b.name == "sleep").unwrap();
+        assert_eq!(sleep.power, PowerSource::Ac);
+        // A hook has no identity: left out rather than run on another event.
+        assert!(salvaged.config.hooks.rules.is_empty());
     }
 
     #[test]

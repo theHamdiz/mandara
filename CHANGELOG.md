@@ -22,8 +22,10 @@ longer costs you settings.
   restart it, and the shell names such a setting once instead of on every
   start. A setting inside a list whose entries share an id or name can't be
   told apart from its neighbours: it is kept only until you change that
-  list, and the copy Mandara keeps beside the config still has it. The log
-  names such a setting without its value. (#364)
+  list, and the copy Mandara keeps beside the config still has it. An idle
+  behaviour or event hook with a value this version can't read is left out
+  rather than run with a default. The log names such a setting without its
+  value. (#364)
 
 ## 0.53.1 — 2026-12-16
 

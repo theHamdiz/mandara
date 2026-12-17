@@ -50,29 +50,47 @@ layout, one desktop widget's style). Every other value still loads. At
 start the setting takes its default; when the file changes while Mandara
 runs, it keeps the value already in use. A list entry this version can't
 read at all (a desktop widget of a newer kind) is left out of the running
-shell. Mandara names each such setting once in its log, with the kind of
-value but never the value itself. Before it saves anything over such a
-file, at start or after the file changed, Mandara keeps the file as it was
-beside it as `config.toml.invalid-<hash>` (the first such copy and the two
-newest are kept), and the shell tells you about each set of such values
-once, in a notification naming them, also when Studio or `mandara setup`
-met them first. Later starts with the same values stay quiet. The value itself stays in the file as written: saving carries its
-text over for as long as you leave that setting alone, so upgrading again
-finds it there. Pick a different value for that setting yourself and your
-choice replaces it; picking the value Mandara already shows for it leaves
-the file as it is. Inside a list, the value is found again by its entry's
-`id` (or `name`) when every entry in the list has its own. In a list whose
-entries can't be told apart that way (two with the same id, or none with
-one), it is kept only while you leave the whole list alone: the first change
-anywhere in that list saves it with the values Mandara shows, and the copy
-beside the config still has the old one. Studio → Maintenance → Config names these values too, and its Repair
-rewrites the file without them. A file that isn't TOML at all is not
-loaded: defaults run in memory and nothing is saved over the file until it
-is fixed (Studio → Maintenance → Config can rewrite it). Keys a newer
-version added that this one doesn't know are carried along when it saves,
-also after a value was repaired, and also inside a list entry that has its
-own `id` or `name`, for as long as that entry is there. Comments in the file are not kept:
-Mandara rewrites it on every save.
+shell. So is an idle behaviour (`[[idle.behaviors]]`) or event hook
+(`[[hooks.rules]]`) with a value Mandara can't read and has no value in use
+to keep for, at start too: a default in its place (any power source,
+switched on, another event) could run its command where it never ran
+before. Mandara names each such setting once in its log, with the kind of
+value but never the value itself.
+
+Mandara keeps the file as it was beside it as `config.toml.invalid-<hash>`,
+once for each set of such values: the first time it meets that set, at
+start or after the file changed, and before it saves anything over the
+file. A file you edit later that still has the same values isn't copied
+again, so that copy doesn't have your newest comments or layout. The first
+such copy and the two newest are kept. The shell tells you about each set
+of such values once, in a notification naming them, also when Studio or
+`mandara setup` met them first. Later starts with the same values stay
+quiet.
+
+The value itself stays in the file as written: saving carries its text
+over for as long as you leave that setting alone, so upgrading again finds
+it there. Pick a different value for that setting yourself and your choice
+replaces it; picking the value Mandara already shows for it leaves the file
+as it is. One exception: the single `[bar]` table older versions wrote
+moves into `[bars]` when it is read, so a value under `[bar]` this version
+can't read is not written back, and only the `config.toml.invalid-<hash>`
+copy keeps it. Copy it from there before newer copies replace that one.
+Inside a list, the value is found again by its entry's `id` (or `name`)
+when that entry has its own: set, used by no other entry, and without
+spaces around it. For an entry without one (two with the same id, or none
+at all), the value is kept only while you leave the whole list alone: the
+first change anywhere in that list saves it with the values Mandara shows,
+and the copy beside the config still has the old one. Studio → Maintenance
+→ Config names these values too, and its Repair rewrites the file without
+them.
+
+A file that isn't TOML at all is not loaded: defaults run in memory and
+nothing is saved over the file until it is fixed (Studio → Maintenance →
+Config can rewrite it). Keys a newer version added that this one doesn't
+know are carried along when it saves, also after a value was repaired, and
+also inside a list entry that has its own `id` or `name` (and inside lists
+in such an entry), for as long as that entry is there. Comments in the file
+are not kept: Mandara rewrites it on every save.
 
 **A newer Studio and an older shell.** After an update, Studio may already
 be the new version while the shell still runs the old one until it
