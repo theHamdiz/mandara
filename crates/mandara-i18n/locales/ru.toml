@@ -2967,6 +2967,7 @@
 "Import a profile" = "Импортировать профиль"
 "Imported {name} — switch it on above" = "Импортировано: {name} — включите его выше"
 "Imported — the previous settings are in {folder}" = "Импортировано — прежние настройки в {folder}"
+"Not imported — Profiles & backups was switched off" = "Не импортировано — «Профили и резервные копии» выключены"
 "Importing…" = "Импорт…"
 "In {minutes} min" = "Через {minutes} мин"
 "Include the pointer" = "Включать указатель"

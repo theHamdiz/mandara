@@ -2975,6 +2975,7 @@
 "Import a profile" = "استيراد ملف تعريف"
 "Imported {name} — switch it on above" = "تم استيراد {name} — فعّله أعلاه"
 "Imported — the previous settings are in {folder}" = "تم الاستيراد — الإعدادات السابقة في {folder}"
+"Not imported — Profiles & backups was switched off" = "لم يتم الاستيراد — تم إيقاف الملفات الشخصية والنسخ الاحتياطية"
 "Importing…" = "جارٍ الاستيراد…"
 "In {minutes} min" = "خلال {minutes} د"
 "Include the pointer" = "تضمين المؤشر"

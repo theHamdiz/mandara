@@ -2277,6 +2277,7 @@
 "Import a profile" = "프로필 가져오기"
 "Imported {name} — switch it on above" = "{name}을(를) 가져왔습니다 — 위에서 켜세요"
 "Imported — the previous settings are in {folder}" = "가져왔습니다 — 이전 설정은 {folder}에 있습니다"
+"Not imported — Profiles & backups was switched off" = "가져오지 않음 — 프로필 및 백업이 꺼졌습니다"
 "Importing…" = "가져오는 중…"
 "Improved" = "개선됨"
 "In front" = "앞쪽"

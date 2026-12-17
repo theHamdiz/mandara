@@ -3056,6 +3056,7 @@
 "Import a profile" = "プロファイルをインポート"
 "Imported {name} — switch it on above" = "{name} をインポートしました — 上でオンにしてください"
 "Imported — the previous settings are in {folder}" = "インポートしました — 以前の設定は {folder} にあります"
+"Not imported — Profiles & backups was switched off" = "インポートしませんでした — プロファイルとバックアップがオフになりました"
 "Importing…" = "インポート中…"
 "In {minutes} min" = "{minutes} 分後"
 "Include the pointer" = "ポインターを含める"

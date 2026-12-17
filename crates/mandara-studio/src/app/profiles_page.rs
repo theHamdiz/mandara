@@ -193,6 +193,20 @@ pub(super) fn plugin_on(plugins: &mandara_config::PluginsConfig, cx: &App) -> bo
     cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::profiles::on(plugins), |r| r.is_enabled(mandara_ui::plugins::profiles::ID, plugins))
 }
 
+/// Puts an admitted import in place of `c` while Profiles & backups is
+/// still `on` (its word when the import lands), keeping the live plugin
+/// permissions (they can have changed while the file was read). Switched
+/// off or removed meanwhile, the import is dropped: Undo no longer records,
+/// so it could replace an edit made since with no way back.
+fn apply_import(c: &mut ShellConfig, mut next: ShellConfig, on: bool) -> bool {
+    if !on {
+        return false;
+    }
+    profiles::keep_plugin_authority(&mut next, c);
+    *c = next;
+    true
+}
+
 /// What a page reset says. Undo is offered only while Profiles & backups
 /// is on (`recorded`): switched off, Studio keeps no history to undo it.
 fn reset_note(page: &str, recorded: bool) -> String {
@@ -795,20 +809,19 @@ impl StudioView {
                 this.update(cx, |_, cx| {
                     match result {
                         Ok((next, backup)) => {
-                            // Permissions can have changed while this ran: keep the live ones.
+                            // Profiles & backups switched off or removed
+                            // while this ran: the import is dropped.
+                            let on = plugin_on(&config(cx).read(cx).snapshot().plugins, cx);
                             update_config(cx, move |c| {
-                                let mut next = next;
-                                profiles::keep_plugin_authority(&mut next, c);
-                                *c = next;
+                                apply_import(c, next, on);
                             });
-                            form::clear("import-path", cx);
-                            st(cx).note = Some((
-                                tf(
-                                    "Imported — the previous settings are in {folder}",
-                                    &[("folder", &backup.display())],
-                                ),
-                                false,
-                            ));
+                            let note = if on {
+                                form::clear("import-path", cx);
+                                (tf("Imported — the previous settings are in {folder}", &[("folder", &backup.display())]), false)
+                            } else {
+                                (t("Not imported — Profiles & backups was switched off").into(), true)
+                            };
+                            st(cx).note = Some(note);
                         }
                         Err(e) => st(cx).note = Some((e, true)),
                     }
@@ -1005,6 +1018,27 @@ mod tests {
         assert!(reset_note("Input", true).contains("Undo"));
         let off = reset_note("Input", false);
         assert!(off.contains("Input") && !off.contains("Undo"), "{off}");
+    }
+
+    /// An import confirmed, then Profiles & backups switched off before it
+    /// lands, leaves the settings (and an edit made meanwhile) as they are.
+    #[test]
+    fn an_import_landing_after_profiles_is_off_is_dropped() {
+        let mut next = ShellConfig::default();
+        next.bar_mut().height = 30.0;
+        let mut live = ShellConfig::default();
+        live.bar_mut().height = 27.0;
+        live.plugins.disabled.push(mandara_ui::plugins::profiles::ID.to_string());
+        let before = live.clone();
+        let on = mandara_ui::plugins::profiles::on(&live.plugins);
+        assert!(!apply_import(&mut live, next.clone(), on));
+        assert_eq!(live, before, "the edit made meanwhile stays");
+
+        let mut live = ShellConfig::default();
+        live.bar_mut().height = 27.0;
+        let on = mandara_ui::plugins::profiles::on(&live.plugins);
+        assert!(apply_import(&mut live, next, on));
+        assert_eq!(live.bar().height, 30.0, "still on: the import lands");
     }
 
     #[test]

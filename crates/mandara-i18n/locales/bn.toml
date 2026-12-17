@@ -2277,6 +2277,7 @@
 "Import a profile" = "একটি প্রোফাইল ইমপোর্ট করুন"
 "Imported {name} — switch it on above" = "{name} ইমপোর্ট করা হয়েছে — উপরে এটি চালু করুন"
 "Imported — the previous settings are in {folder}" = "ইমপোর্ট করা হয়েছে — আগের সেটিংস {folder}-এ আছে"
+"Not imported — Profiles & backups was switched off" = "ইমপোর্ট হয়নি — প্রোফাইল ও ব্যাকআপ বন্ধ করা হয়েছে"
 "Importing…" = "ইমপোর্ট হচ্ছে…"
 "Improved" = "উন্নত"
 "In front" = "সামনে"

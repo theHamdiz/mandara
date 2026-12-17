@@ -3057,6 +3057,7 @@
 "Import a profile" = "प्रोफ़ाइल इम्पोर्ट करें"
 "Imported {name} — switch it on above" = "{name} इम्पोर्ट किया गया — ऊपर इसे चालू करें"
 "Imported — the previous settings are in {folder}" = "इम्पोर्ट किया गया — पिछली सेटिंग्स {folder} में हैं"
+"Not imported — Profiles & backups was switched off" = "इंपोर्ट नहीं हुआ — प्रोफ़ाइल और बैकअप बंद कर दिया गया"
 "Importing…" = "इम्पोर्ट हो रहा है…"
 "In {minutes} min" = "{minutes} मिनट में"
 "Include the pointer" = "पॉइंटर शामिल करें"

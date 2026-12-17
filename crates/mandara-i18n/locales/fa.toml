@@ -2277,6 +2277,7 @@
 "Import a profile" = "وارد کردن یک نمایه"
 "Imported {name} — switch it on above" = "{name} وارد شد — آن را در بالا روشن کنید"
 "Imported — the previous settings are in {folder}" = "وارد شد — تنظیمات قبلی در {folder} است"
+"Not imported — Profiles & backups was switched off" = "وارد نشد — نمایه‌ها و پشتیبان‌ها خاموش شد"
 "Importing…" = "در حال وارد کردن…"
 "Improved" = "بهبودیافته"
 "In front" = "در جلو"

@@ -3620,6 +3620,7 @@ Imported {name}
 Imported {name} — switch it on above
 Imported · unverified
 Imported — the previous settings are in {folder}
+Not imported — Profiles & backups was switched off
 Importing…
 Improved
 In Mandara

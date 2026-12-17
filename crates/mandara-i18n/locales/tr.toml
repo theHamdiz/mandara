@@ -2968,6 +2968,7 @@
 "Import a profile" = "Profil içe aktar"
 "Imported {name} — switch it on above" = "{name} içe aktarıldı — yukarıdan açın"
 "Imported — the previous settings are in {folder}" = "İçe aktarıldı — önceki ayarlar {folder} içinde"
+"Not imported — Profiles & backups was switched off" = "İçe aktarılmadı — Profiller ve yedekler kapatıldı"
 "Importing…" = "İçe aktarılıyor…"
 "In {minutes} min" = "{minutes} dk içinde"
 "Include the pointer" = "İşaretçiyi dahil et"
