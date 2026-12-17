@@ -633,6 +633,10 @@ fn run_shell() -> Result<()> {
                     let _ = reply.try_send(WireResponse::ok(serde_json::Value::from("alive")));
                     continue;
                 }
+                if ipc::skip_when_abandoned(&args, &reply) {
+                    tracing::debug!("dropping an IPC request nobody waits for: {}", args.first().map_or("", String::as_str));
+                    continue;
+                }
                 let output = cx.update(|cx| {
                     if args.first().map(String::as_str) == Some("commands") {
                         return Ok(mandara_plugins::Output::Value(cx.global::<PluginRegistry>().commands.catalog_json()));

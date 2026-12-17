@@ -19,8 +19,21 @@
 //! checks the plugin's grant there again (a grant withdrawn in the shell
 //! but not yet seen by Studio is refused), applies each `set` all or none
 //! to its own config and answers with what really happened ([`command`]).
-//! Only when no shell is running does Studio commit them itself, with its
-//! own live grants (it saves the config itself then).
+//! A replacement isn't checked against Studio's copy then (it may be
+//! behind the shell's): the waiting change goes along before it, so the
+//! shell lands the newer one if it can and the older one otherwise.
+//!
+//! Only when nothing listens on the shell's socket (so nothing was sent)
+//! does Studio commit the requests itself, after checking its own live
+//! grants. It never does that through its own config copy, whose edits go
+//! on to the shell as a plain config patch without the plugin's identity:
+//! it changes the saved config file itself, under the file's lock, and
+//! only where the grant saved there is still the one Studio saw (a grant
+//! the shell withdrew and saved before it stopped wins), each `set` all or
+//! none against the file as it is. Studio then reads the file like any
+//! other edit, and nothing is forwarded. When the shell took the requests
+//! but no answer came back in time, the plugin gets [`OUTCOME_UNKNOWN`]:
+//! the change may or may not have landed, and Studio doesn't commit it.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -44,9 +57,19 @@ const WRITE_TICK: std::time::Duration = std::time::Duration::from_millis(50);
 pub enum RelayError {
     /// No shell is running: Studio commits the requests itself.
     Offline(String),
-    /// The shell couldn't take them; every request gets this answer.
+    /// The shell refused them all, applying none; every request gets this
+    /// answer.
     Failed(String),
+    /// They were sent but no answer came back (a timeout, a broken
+    /// connection): they may have landed. Every request gets
+    /// [`OUTCOME_UNKNOWN`].
+    Unknown(String),
 }
+
+/// The answer to a `set` the shell took but didn't answer in time: unlike
+/// a refusal, the change may have landed (or still land). Read the setting
+/// to see.
+pub const OUTCOME_UNKNOWN: &str = "the shell didn't answer in time: the change may have landed (read the setting to see)";
 
 /// Installed by the Studio bootstrap when it runs on its own: hands a
 /// write tick's requests to the running shell and returns its answers, one
@@ -62,6 +85,10 @@ struct Change {
     id: u64,
     scope: String,
     request: SettingsRequest,
+    /// When the shell commits (Studio on its own): the waiting change this
+    /// one replaced, sent before it, so a newer one the shell refuses
+    /// leaves it. At most one.
+    previous: Option<Box<Change>>,
 }
 
 impl Change {
@@ -127,16 +154,18 @@ pub(super) fn run(plugin: &str, scope: &str, r: &Request, cx: &mut App) -> Optio
             let config = crate::state::config(cx).read(cx).snapshot();
             Some(settings_scope::read(&config, &pointer).map(|value| json!({ "pointer": pointer, "value": value })))
         }
-        Ok(request) => queue(Change { plugin: plugin.to_string(), id: r.id, scope: scope.to_string(), request }, cx),
+        Ok(request) => queue(Change { plugin: plugin.to_string(), id: r.id, scope: scope.to_string(), request, previous: None }, cx),
     }
 }
 
 /// Queues a request: a newer change to the same settings from the same
 /// plugin replaces the waiting one (which is answered as replaced) once
-/// the live config would take it.
+/// the live config would take it. When the shell commits, its config
+/// decides that: the waiting one goes along before it instead.
 fn queue(change: Change, cx: &mut App) -> Option<Result<Value, String>> {
+    let relayed = cx.has_global::<SettingsRelay>();
     let replaces = PENDING.with(|p| p.borrow().changes.iter().any(|c| c.same_settings(&change)));
-    if replaces && let SettingsRequest::Set(changes) = &change.request {
+    if replaces && !relayed && let SettingsRequest::Set(changes) = &change.request {
         // A refused replacement must not cost the waiting change its turn.
         // Checked on one copy of the live config, thrown away after.
         let mut copy = crate::state::config(cx).read(cx).get().clone();
@@ -145,7 +174,7 @@ fn queue(change: Change, cx: &mut App) -> Option<Result<Value, String>> {
         }
     }
     let plugin = change.plugin.clone();
-    let queued = PENDING.with(|p| coalesce(&mut p.borrow_mut().changes, change));
+    let queued = PENDING.with(|p| coalesce(&mut p.borrow_mut().changes, change, relayed));
     match queued {
         Err(()) => Some(Err("too many setting changes are waiting; try again".into())),
         Ok(replaced) => {
@@ -176,14 +205,36 @@ fn schedule(cx: &mut App) {
     }
 }
 
+/// Requests `pending` holds, each change's previous one counted.
+fn requests(pending: &[Change]) -> usize {
+    pending.iter().map(|c| 1 + usize::from(c.previous.is_some())).sum()
+}
+
 /// Adds `change` to `pending`, replacing a waiting change to the same
-/// settings from the same plugin (returned as its id and answer). `Err`
-/// when [`MAX_PENDING`] requests already wait.
-fn coalesce(pending: &mut Vec<Change>, change: Change) -> Result<Option<(u64, Value)>, ()> {
-    let replaced = pending.iter().position(|c| c.same_settings(&change)).map(|at| pending.remove(at)).map(|old| (old.id, old.replaced()));
-    if pending.len() >= MAX_PENDING {
+/// settings from the same plugin (returned as its id and answer). With
+/// `keep_previous` (the shell checks the newer one), the waiting change
+/// stays as the newer one's previous, and only one it held is replaced.
+/// `Err` when [`MAX_PENDING`] requests already wait (the waiting one then
+/// stays as it was).
+fn coalesce(pending: &mut Vec<Change>, mut change: Change, keep_previous: bool) -> Result<Option<(u64, Value)>, ()> {
+    let Some(at) = pending.iter().position(|c| c.same_settings(&change)) else {
+        if requests(pending) >= MAX_PENDING {
+            return Err(());
+        }
+        pending.push(change);
+        return Ok(None);
+    };
+    if !keep_previous {
+        let old = pending.remove(at);
+        pending.push(change);
+        return Ok(Some((old.id, old.replaced())));
+    }
+    if pending[at].previous.is_none() && requests(pending) >= MAX_PENDING {
         return Err(());
     }
+    let mut old = pending.remove(at);
+    let replaced = old.previous.take().map(|p| (p.id, p.replaced()));
+    change.previous = Some(Box::new(old));
     pending.push(change);
     Ok(replaced)
 }
@@ -205,8 +256,20 @@ fn write(cx: &mut App) {
         std::mem::take(&mut p.changes)
     });
     // A revoked grant, an unloaded plugin or a cancelled request drops the
-    // change unanswered, like a network request.
-    let changes: Vec<(Change, u64)> = changes.into_iter().filter_map(|c| wanted(&c, cx).map(|a| (c, a.generation))).collect();
+    // change unanswered, like a network request. A previous change goes
+    // first.
+    let mut wanted_now = Vec::with_capacity(requests(&changes));
+    for mut c in changes {
+        if let Some(previous) = c.previous.take()
+            && let Some(access) = wanted(&previous, cx)
+        {
+            wanted_now.push((*previous, access.generation));
+        }
+        if let Some(access) = wanted(&c, cx) {
+            wanted_now.push((c, access.generation));
+        }
+    }
+    let changes = wanted_now;
     if changes.is_empty() {
         return;
     }
@@ -236,29 +299,35 @@ fn commit_here(changes: Vec<Change>, cx: &mut App) {
 fn forward(relay: SettingsRelay, changes: Vec<(Change, u64)>, cx: &mut App) {
     PENDING.with(|p| p.borrow_mut().relaying = true);
     let remote: Vec<Remote> = changes.iter().map(|(c, generation)| Remote { plugin: c.plugin.clone(), generation: *generation, scope: c.scope.clone(), request: c.request.clone() }).collect();
-    let changes: Vec<Change> = changes.into_iter().map(|(c, _)| c).collect();
     cx.spawn(async move |cx| {
         let result = mandara_services::runtime::unblock(move || (relay.0)(&remote)).await;
         cx.update(|cx| {
             PENDING.with(|p| p.borrow_mut().relaying = false);
             match result {
                 Ok(answers) => {
-                    for (c, result) in changes.iter().zip(answers_of(answers, changes.len())) {
+                    let requests: Vec<&SettingsRequest> = changes.iter().map(|(c, _)| &c.request).collect();
+                    for ((c, _), result) in changes.iter().zip(answers_of(answers, &requests)) {
                         deliver(&c.plugin, c.id, result, cx);
                     }
                 }
-                // No shell to commit them: Studio saves the config itself
-                // now, so its own live grants decide.
+                // Nothing was sent, and no shell commits them: Studio does,
+                // on the saved file, where its live grants still hold.
                 Err(RelayError::Offline(why)) => {
-                    tracing::debug!("plugin settings: no shell ({why}); Studio commits them");
-                    let still: Vec<Change> = changes.into_iter().filter(|c| wanted(c, cx).is_some()).collect();
+                    tracing::debug!("plugin settings: no shell ({why}); Studio commits them to the file");
+                    let still: Vec<(Change, u64)> = changes.into_iter().filter(|(c, generation)| wanted(c, cx).is_some_and(|a| a.generation == *generation)).collect();
                     if !still.is_empty() {
-                        commit_here(still, cx);
+                        commit_offline(still, cx);
                     }
                 }
                 Err(RelayError::Failed(why)) => {
-                    for c in &changes {
+                    for (c, _) in &changes {
                         deliver(&c.plugin, c.id, Err(why.clone()), cx);
+                    }
+                }
+                Err(RelayError::Unknown(why)) => {
+                    tracing::debug!("plugin settings: no answer from the shell ({why})");
+                    for (c, _) in &changes {
+                        deliver(&c.plugin, c.id, Err(OUTCOME_UNKNOWN.to_string()), cx);
                     }
                 }
             }
@@ -268,24 +337,113 @@ fn forward(relay: SettingsRelay, changes: Vec<(Change, u64)>, cx: &mut App) {
     .detach();
 }
 
-/// The shell's answers, one per request; any other shape answers every
-/// request with an error (nothing is assumed to have landed).
-fn answers_of(answers: Value, count: usize) -> Vec<Result<Value, String>> {
-    let wrong = || (0..count).map(|_| Err("the shell's answer didn't match the request".to_string())).collect();
-    let Value::Array(list) = answers else { return wrong() };
-    if list.len() != count {
-        return wrong();
+/// The shell's answers, one per request, each `{"ok": answer}` of the
+/// request's own shape ([`fits`]) or `{"error": why}`. The shell ran the
+/// requests, so an answer of any other shape says nothing of what landed:
+/// [`OUTCOME_UNKNOWN`], never success.
+fn answers_of(answers: Value, requests: &[&SettingsRequest]) -> Vec<Result<Value, String>> {
+    let unknown = || Err(OUTCOME_UNKNOWN.to_string());
+    let Value::Array(list) = answers else { return requests.iter().map(|_| unknown()).collect() };
+    if list.len() != requests.len() {
+        return requests.iter().map(|_| unknown()).collect();
     }
     list.into_iter()
-        .map(|answer| match answer {
-            Value::Object(mut map) => match (map.remove("ok"), map.remove("error")) {
-                (Some(ok), None) => Ok(ok),
+        .zip(requests)
+        .map(|(answer, request)| match answer {
+            Value::Object(mut map) if map.len() == 1 => match (map.remove("ok"), map.remove("error")) {
+                (Some(ok), None) if fits(request, &ok) => Ok(ok),
                 (None, Some(Value::String(why))) => Err(why),
-                _ => Err("the shell's answer didn't match the request".to_string()),
+                _ => unknown(),
             },
-            _ => Err("the shell's answer didn't match the request".to_string()),
+            _ => unknown(),
         })
         .collect()
+}
+
+/// Whether `answer` is what [`commit`] answers `request`: `{pointer,
+/// value}` for a `get` or a single `set` (its own pointer; the value may
+/// be anything, `null` included), `{changes: [{pointer, value}, …]}` for a
+/// batch, every pointer the request's, in order.
+fn fits(request: &SettingsRequest, answer: &Value) -> bool {
+    let one = |answer: &Value, pointer: &str| answer.as_object().is_some_and(|m| m.len() == 2 && m.get("pointer").and_then(Value::as_str) == Some(pointer) && m.contains_key("value"));
+    match request {
+        SettingsRequest::Get(pointer) => one(answer, pointer),
+        SettingsRequest::Set(changes) => match changes.as_slice() {
+            [(pointer, _)] => one(answer, pointer),
+            changes => answer.as_object().is_some_and(|m| {
+                m.len() == 1 && m.get("changes").and_then(Value::as_array).is_some_and(|list| list.len() == changes.len() && list.iter().zip(changes).all(|(answer, (pointer, _))| one(answer, pointer)))
+            }),
+        },
+    }
+}
+
+/// A request Studio commits itself (no shell running), with what it is
+/// checked against on the saved file: the grant generation Studio saw and
+/// the plugin's declared permissions.
+struct Offline {
+    change: Change,
+    generation: u64,
+    permissions: Vec<String>,
+}
+
+/// Commits requests to the saved config file itself (off the UI thread),
+/// answers each, and reads the file back like any other edit.
+fn commit_offline(changes: Vec<(Change, u64)>, cx: &mut App) {
+    let path = crate::state::config(cx).read(cx).path().to_path_buf();
+    let mut list = Vec::with_capacity(changes.len());
+    for (change, generation) in changes {
+        match super::discovered(&change.plugin) {
+            Some(d) => list.push(Offline { permissions: d.permissions.clone(), change, generation }),
+            None => deliver(&change.plugin, change.id, Err(mandara_i18n::t("Plugin permissions changed. Try again.").to_string()), cx),
+        }
+    }
+    if list.is_empty() {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let (list, outcomes) = mandara_services::runtime::unblock(move || {
+            let outcomes = commit_saved(&path, &list);
+            (list, outcomes)
+        })
+        .await;
+        cx.update(|cx| {
+            for (o, result) in list.iter().zip(outcomes) {
+                deliver(&o.change.plugin, o.change.id, result, cx);
+            }
+            crate::state::reload_config_from_disk(cx).detach();
+        });
+    })
+    .detach();
+}
+
+/// Commits `list` to the config file at `path`, in one write, each request
+/// checked against the file as it is ([`saved_commit`]).
+fn commit_saved(path: &std::path::Path, list: &[Offline]) -> Vec<Result<Value, String>> {
+    match mandara_config::store::edit_file(path, |saved| Ok::<_, std::convert::Infallible>(list.iter().map(|o| saved_commit(saved, o)).collect::<Vec<_>>())) {
+        Ok(Ok(outcomes)) => outcomes,
+        Ok(Err(never)) => match never {},
+        Err(why) => list.iter().map(|_| Err(format!("{why:#}"))).collect(),
+    }
+}
+
+/// One request against the saved config: refused unless the plugin is on
+/// there and its saved grant is still the one Studio saw (any change to a
+/// grant, switching the plugin off included, gives it a new generation)
+/// and allows the request; a `set` lands all or none against the file.
+fn saved_commit(saved: &mut mandara_config::ShellConfig, o: &Offline) -> Result<Value, String> {
+    let plugin = &o.change.plugin;
+    let access = Access::from_grant(&o.permissions, saved.plugins.grants.get(plugin));
+    if access.generation != o.generation || saved.plugins.is_removed(plugin) || saved.plugins.disabled.iter().any(|d| d == plugin) {
+        return Err(mandara_i18n::t("Plugin permissions changed. Try again.").to_string());
+    }
+    let operation = match o.change.request {
+        SettingsRequest::Get(_) => "get",
+        SettingsRequest::Set(_) => "set",
+    };
+    if let Some(why) = access.refuse(&Capability::Settings(o.change.scope.clone()), operation) {
+        return Err(why);
+    }
+    commit(saved, &o.change.scope, &o.change.request)
 }
 
 /// `plugins settings <requests>`: Studio's plugin settings requests,
@@ -324,9 +482,23 @@ fn authorize(r: &Remote, cx: &App) -> Result<(), String> {
 }
 
 /// Plugin `plugin` cancelled these, or unloaded (`None`): their waiting
-/// requests go. (Ones already handed to the shell are answered to nobody.)
+/// requests go, a previous one too. (Ones already handed to the shell are
+/// answered to nobody.)
 pub(super) fn stop(plugin: &str, ids: Option<&[u64]>) {
-    PENDING.with(|p| p.borrow_mut().changes.retain(|c| c.plugin != plugin || ids.is_some_and(|ids| !ids.contains(&c.id))));
+    PENDING.with(|p| cancel(&mut p.borrow_mut().changes, plugin, ids));
+}
+
+fn cancel(pending: &mut Vec<Change>, plugin: &str, ids: Option<&[u64]>) {
+    let cancelled = |c: &Change| c.plugin == plugin && ids.is_none_or(|ids| ids.contains(&c.id));
+    *pending = std::mem::take(pending)
+        .into_iter()
+        .filter_map(|mut c| {
+            if c.previous.as_deref().is_some_and(cancelled) {
+                c.previous = None;
+            }
+            if cancelled(&c) { c.previous.map(|p| *p) } else { Some(c) }
+        })
+        .collect();
 }
 
 #[cfg(test)]
@@ -334,30 +506,88 @@ mod tests {
     use super::*;
 
     fn change(plugin: &str, id: u64, pointers: &[&str]) -> Change {
-        Change { plugin: plugin.into(), id, scope: "/style".into(), request: SettingsRequest::Set(pointers.iter().map(|p| (p.to_string(), json!(1))).collect()) }
+        Change { plugin: plugin.into(), id, scope: "/style".into(), request: SettingsRequest::Set(pointers.iter().map(|p| (p.to_string(), json!(1))).collect()), previous: None }
+    }
+
+    fn ids(pending: &[Change]) -> Vec<(u64, Option<u64>)> {
+        pending.iter().map(|c| (c.id, c.previous.as_ref().map(|p| p.id))).collect()
     }
 
     #[test]
     fn a_newer_change_replaces_the_waiting_one_and_the_queue_is_bounded() {
         let mut pending = Vec::new();
-        assert_eq!(coalesce(&mut pending, change("a", 1, &["/style/radius_scale"])), Ok(None));
-        assert_eq!(coalesce(&mut pending, change("b", 2, &["/style/radius_scale"])), Ok(None), "another plugin's change waits too");
-        assert_eq!(coalesce(&mut pending, change("a", 3, &["/style/radius_scale"])), Ok(Some((1, json!({"pointer": "/style/radius_scale", "replaced": true})))));
+        assert_eq!(coalesce(&mut pending, change("a", 1, &["/style/radius_scale"]), false), Ok(None));
+        assert_eq!(coalesce(&mut pending, change("b", 2, &["/style/radius_scale"]), false), Ok(None), "another plugin's change waits too");
+        assert_eq!(coalesce(&mut pending, change("a", 3, &["/style/radius_scale"]), false), Ok(Some((1, json!({"pointer": "/style/radius_scale", "replaced": true})))));
         assert_eq!(pending.iter().map(|c| c.id).collect::<Vec<_>>(), [2, 3], "one change per plugin and setting, newest last");
         // A batch replaces only a batch of exactly the same settings.
-        assert_eq!(coalesce(&mut pending, change("a", 4, &["/style/radius_scale", "/style/shadows"])), Ok(None));
-        assert_eq!(coalesce(&mut pending, change("a", 5, &["/style/radius_scale", "/style/shadows"])).unwrap().unwrap().0, 4);
+        assert_eq!(coalesce(&mut pending, change("a", 4, &["/style/radius_scale", "/style/shadows"]), false), Ok(None));
+        assert_eq!(coalesce(&mut pending, change("a", 5, &["/style/radius_scale", "/style/shadows"]), false).unwrap().unwrap().0, 4);
         assert_eq!(pending.iter().map(|c| c.id).collect::<Vec<_>>(), [2, 3, 5]);
         // A read waiting for the shell is never replaced.
-        let get = |id| Change { plugin: "a".into(), id, scope: "/style".into(), request: SettingsRequest::Get("/style/radius_scale".into()) };
-        assert_eq!(coalesce(&mut pending, get(6)), Ok(None));
-        assert_eq!(coalesce(&mut pending, get(7)), Ok(None));
+        let get = |id| Change { plugin: "a".into(), id, scope: "/style".into(), request: SettingsRequest::Get("/style/radius_scale".into()), previous: None };
+        assert_eq!(coalesce(&mut pending, get(6), false), Ok(None));
+        assert_eq!(coalesce(&mut pending, get(7), false), Ok(None));
         for id in 10..10 + (MAX_PENDING as u64 - 5) {
-            assert!(coalesce(&mut pending, change("a", id, &[&format!("/style/k{id}")])).is_ok());
+            assert!(coalesce(&mut pending, change("a", id, &[&format!("/style/k{id}")]), false).is_ok());
         }
-        assert_eq!(coalesce(&mut pending, change("a", 99, &["/style/other"])), Err(()), "bounded");
-        assert!(coalesce(&mut pending, change("a", 100, &["/style/radius_scale"])).is_ok(), "replacing still fits");
+        assert_eq!(coalesce(&mut pending, change("a", 99, &["/style/other"]), false), Err(()), "bounded");
+        assert!(coalesce(&mut pending, change("a", 100, &["/style/radius_scale"]), false).is_ok(), "replacing still fits");
         assert_eq!(pending.len(), MAX_PENDING);
+    }
+
+    /// When the shell commits, Studio's copy may be behind it, so a
+    /// replacement isn't judged there: the waiting change goes along before
+    /// the newer one, and the shell lands the newer one if it can, the
+    /// older one otherwise. At most one previous change waits, counted in
+    /// the bound; a replacement that doesn't fit leaves the waiting one.
+    #[test]
+    fn a_relayed_replacement_keeps_the_waiting_change_for_the_shell() {
+        let mut pending = Vec::new();
+        assert_eq!(coalesce(&mut pending, change("a", 1, &["/theme/source/preset"]), true), Ok(None));
+        assert_eq!(coalesce(&mut pending, change("a", 2, &["/theme/source/preset"]), true), Ok(None), "the waiting one isn't dropped");
+        assert_eq!(ids(&pending), [(2, Some(1))]);
+        assert_eq!(coalesce(&mut pending, change("a", 3, &["/theme/source/preset"]), true), Ok(Some((1, json!({"pointer": "/theme/source/preset", "replaced": true})))), "only the oldest goes");
+        assert_eq!(ids(&pending), [(3, Some(2))]);
+        assert_eq!(requests(&pending), 2);
+        for id in 10..10 + (MAX_PENDING as u64 - 2) {
+            assert!(coalesce(&mut pending, change("a", id, &[&format!("/style/k{id}")]), true).is_ok());
+        }
+        assert_eq!(requests(&pending), MAX_PENDING);
+        assert_eq!(coalesce(&mut pending, change("a", 50, &["/style/k10"]), true), Err(()), "a previous wouldn't fit");
+        assert!(pending.iter().any(|c| c.id == 10 && c.previous.is_none()), "the waiting one stays");
+        assert!(coalesce(&mut pending, change("a", 51, &["/theme/source/preset"]), true).is_ok(), "replacing a previous fits");
+        assert_eq!(requests(&pending), MAX_PENDING);
+        // The shell lands them in order: a newer one it refuses leaves the
+        // previous one landed.
+        let mut shell = mandara_config::ShellConfig::default();
+        let previous = SettingsRequest::Set(vec![("/style/shadows".into(), json!(!shell.style.shadows))]);
+        let newer = SettingsRequest::Set(vec![("/style/shadows".into(), json!("yes"))]);
+        assert!(commit(&mut shell, "/style", &previous).is_ok());
+        assert!(commit(&mut shell, "/style", &newer).is_err());
+        assert_eq!(shell.style.shadows, !mandara_config::ShellConfig::default().style.shadows);
+    }
+
+    /// Cancelling a change keeps the one it replaced waiting, and
+    /// cancelling that one keeps the newer one.
+    #[test]
+    fn cancelling_keeps_the_other_of_a_pair() {
+        let pair = || {
+            let mut pending = Vec::new();
+            coalesce(&mut pending, change("a", 1, &["/style/shadows"]), true).unwrap();
+            coalesce(&mut pending, change("a", 2, &["/style/shadows"]), true).unwrap();
+            coalesce(&mut pending, change("b", 3, &["/style/shadows"]), true).unwrap();
+            pending
+        };
+        let mut pending = pair();
+        cancel(&mut pending, "a", Some(&[2]));
+        assert_eq!(ids(&pending), [(1, None), (3, None)]);
+        let mut pending = pair();
+        cancel(&mut pending, "a", Some(&[1]));
+        assert_eq!(ids(&pending), [(2, None), (3, None)]);
+        let mut pending = pair();
+        cancel(&mut pending, "a", None);
+        assert_eq!(ids(&pending), [(3, None)]);
     }
 
     #[test]
@@ -374,13 +604,107 @@ mod tests {
     /// request; an answer of the wrong shape never reads as success.
     #[test]
     fn the_shells_answers_are_matched_to_requests_in_order() {
+        let one = SettingsRequest::Set(vec![("/style/shadows".into(), json!(false))]);
+        let two = one.clone();
         let answers = json!([{"ok": {"pointer": "/style/shadows", "value": false}}, {"error": "Plugin permissions changed. Try again."}]);
-        let got = answers_of(answers, 2);
+        let got = answers_of(answers, &[&one, &two]);
         assert_eq!(got[0], Ok(json!({"pointer": "/style/shadows", "value": false})));
         assert_eq!(got[1], Err("Plugin permissions changed. Try again.".into()));
         for wrong in [json!([{"ok": 1}]), json!({"ok": 1}), json!([{"ok": 1, "error": "x"}, 5]), Value::Null] {
-            assert!(answers_of(wrong, 2).iter().all(Result::is_err));
+            assert!(answers_of(wrong, &[&one, &two]).iter().all(|r| *r == Err(OUTCOME_UNKNOWN.to_string())));
         }
+    }
+
+    /// A success is the request's own answer, or it isn't one: a missing
+    /// body, another pointer or a batch of another length reads as an
+    /// unknown outcome. A stored `null` inside a valid answer is a value.
+    #[test]
+    fn a_success_must_have_the_requests_shape() {
+        let single = SettingsRequest::Set(vec![("/style/shadows".into(), json!(false))]);
+        let get = SettingsRequest::Get("/style/shadows".into());
+        let batch = SettingsRequest::Set(vec![("/style/shadows".into(), json!(false)), ("/style/borders".into(), json!(true))]);
+        let unknown = || vec![Err::<Value, String>(OUTCOME_UNKNOWN.to_string())];
+        assert_eq!(answers_of(json!([{"ok": null}]), &[&single]), unknown());
+        assert_eq!(answers_of(json!([{"ok": {"pointer": "/style/borders", "value": true}}]), &[&single]), unknown());
+        assert_eq!(answers_of(json!([{"ok": {"pointer": "/style/shadows"}}]), &[&get]), unknown());
+        assert_eq!(answers_of(json!([{"ok": {"pointer": "/style/shadows", "value": null}}]), &[&get]), [Ok(json!({"pointer": "/style/shadows", "value": null}))]);
+        assert_eq!(answers_of(json!([{"ok": {"changes": [{"pointer": "/style/shadows", "value": false}]}}]), &[&batch]), unknown());
+        assert_eq!(answers_of(json!([{"ok": {"pointer": "/style/shadows", "value": false}}]), &[&batch]), unknown());
+        let whole = json!({"changes": [{"pointer": "/style/shadows", "value": false}, {"pointer": "/style/borders", "value": true}]});
+        assert_eq!(answers_of(json!([{ "ok": whole.clone() }]), &[&batch]), [Ok(whole)]);
+        // What `commit` answers always fits.
+        let mut config = mandara_config::ShellConfig::default();
+        for request in [&single, &get, &batch] {
+            assert!(fits(request, &commit(&mut config, "/style", request).unwrap()));
+        }
+    }
+
+    /// A grant for `settings:/style` saved for plugin `moon`.
+    fn granted(path: &std::path::Path) -> (mandara_config::store::ConfigStore, u64) {
+        let mut store = mandara_config::store::ConfigStore::open(path).unwrap();
+        store.update(|c| {
+            c.plugins.set_granted("moon", "settings:/style", true);
+        });
+        store.flush().unwrap();
+        let generation = store.get().plugins.grants["moon"].generation;
+        (store, generation)
+    }
+
+    fn offline(id: u64, generation: u64, scope: &str, changes: Vec<(String, Value)>) -> Offline {
+        Offline { change: Change { plugin: "moon".into(), id, scope: scope.into(), request: SettingsRequest::Set(changes), previous: None }, generation, permissions: vec![format!("settings:{scope}")] }
+    }
+
+    /// With no shell running, Studio commits to the saved file, where the
+    /// grant as last saved decides: one the shell withdrew and saved before
+    /// it stopped is refused, even though Studio still has the old one.
+    #[test]
+    fn an_offline_commit_checks_the_grant_saved_in_the_file() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let (mut store, generation) = granted(&path);
+        let shadows = !store.get().style.shadows;
+        let set = |id| offline(id, generation, "/style", vec![("/style/shadows".into(), json!(shadows))]);
+        assert_eq!(commit_saved(&path, &[set(1)]), [Ok(json!({"pointer": "/style/shadows", "value": shadows}))]);
+        assert_eq!(mandara_config::store::ConfigStore::open(&path).unwrap().get().style.shadows, shadows);
+        // The shell withdraws and grants it again, and saves; Studio's copy
+        // still has the generation it saw.
+        store.update(|c| {
+            c.plugins.set_granted("moon", "settings:/style", false);
+        });
+        store.update(|c| {
+            c.plugins.set_granted("moon", "settings:/style", true);
+        });
+        store.update(|c| c.style.shadows = !shadows);
+        store.flush().unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(commit_saved(&path, &[set(2)]), [Err(mandara_i18n::t("Plugin permissions changed. Try again.").to_string())]);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes, "nothing is written");
+        // Switched off in the file: refused too.
+        store.update(|c| c.plugins.disabled.push("moon".into()));
+        store.flush().unwrap();
+        let now = store.get().plugins.grants["moon"].generation;
+        assert!(commit_saved(&path, &[offline(3, now, "/style", vec![("/style/shadows".into(), json!(shadows))])])[0].is_err());
+    }
+
+    /// A preset Studio commits offline lands whole or not at all against
+    /// the file: a bar the shell removed (and saved) fails the whole batch.
+    #[test]
+    fn an_offline_preset_lands_whole_or_not_at_all() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let mut store = mandara_config::store::ConfigStore::open(&path).unwrap();
+        store.update(|c| {
+            c.plugins.set_granted("moon", "settings:/bars", true);
+        });
+        store.flush().unwrap();
+        let generation = store.get().plugins.grants["moon"].generation;
+        let primary = store.get().bars.primary_id().unwrap().to_string();
+        let accent = !store.get().bar().accent_line;
+        let batch = vec![(format!("/bars/{primary}/accent_line"), json!(accent)), ("/bars/gone/accent_line".into(), json!(true))];
+        let bytes = std::fs::read(&path).unwrap();
+        let answers = commit_saved(&path, &[offline(1, generation, "/bars", batch)]);
+        assert!(answers[0].as_ref().unwrap_err().contains("no setting"), "{answers:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes, "nothing of a refused batch lands");
     }
 
     /// The shell commits a batch all or none against its own config: a
