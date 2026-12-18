@@ -515,13 +515,17 @@ pub fn checker(target: Target) -> &'static dyn CompositorCheck {
 pub fn config_tree(target: Target, root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
-    let mut stack = vec![normalize(root)];
-    let lua = lua_root(target, root);
+    let start = normalize(root);
+    let mut stack = vec![start.clone()];
+    let mut lua = false;
     while let Some(file) = stack.pop() {
         if !seen.insert(file.clone()) || !file.is_file() {
             continue;
         }
         let text = read_small(&file).unwrap_or_default();
+        if file == start {
+            lua = lua_root(target, root, &text);
+        }
         let mut children: Vec<PathBuf> = included_files(target, include_base(lua, root, &file), &text)
             .into_iter()
             .map(|p| normalize(&p))
