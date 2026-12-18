@@ -371,6 +371,9 @@ fn run() -> Result<()> {
         Some(Cmd::Run) => run_shell().inspect_err(|error| {
             if let Some(code) = supervisor::exit_code_for(error) {
                 tracing::error!("{error:#}");
+                // As `main` returning the error would print it, which
+                // `exit` skips: a text console routes logs to the journal.
+                eprintln!("Error: {error:?}");
                 std::process::exit(code);
             }
         }),
