@@ -197,7 +197,7 @@ impl Drop for Permit {
 pub fn serve(path: &Path) -> Result<async_channel::Receiver<Request>> {
     if path.exists() {
         if UnixStream::connect(path).is_ok() {
-            bail!("another Mandara instance is already running ({})", path.display());
+            return Err(crate::supervisor::NotTheInstance::AnotherInstance(path.to_path_buf()).into());
         }
         std::fs::remove_file(path).with_context(|| format!("removing stale socket {}", path.display()))?;
     }
@@ -584,5 +584,15 @@ mod tests {
         first.write_all(b"ping\n").unwrap();
         assert_eq!(answer_of(first), WireResponse::ok(json!("pong")));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_second_instance_is_refused_with_the_supervisors_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("mandara.sock");
+        let _live = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let refused = serve(&socket).expect_err("a live instance answers");
+        assert_eq!(crate::supervisor::exit_code_for(&refused), Some(crate::supervisor::NOT_THE_INSTANCE_CODE));
+        assert!(refused.to_string().starts_with("another Mandara instance is already running"));
     }
 }
